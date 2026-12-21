@@ -56,7 +56,8 @@ export default host => {
 
     return {
         from: {
-            message(m, session) {
+            message(m) {
+                const session = host.asking;
                 // The user's own switch, for messages as a whole.
                 if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return {}; }
                 const by = made.get(print(m.channelId, m.body.content));
@@ -64,7 +65,7 @@ export default host => {
                 const kind = ROUTES[m.kind];
                 const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));
                 if (out.pending === undefined) return check(m, out, session);
-                host.later(out.pending, session, text => check(m, read(text), session));
+                host.later(out.pending, text => check(m, read(text), session));
                 return out;
             },
         },

@@ -204,7 +204,7 @@ export default host => ({
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
 - `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
 - `connected()` and `disconnected()` are explained above.
-- `host.later(n, session, convert)` passes on an answer that comes later (see `message.send.js`).
+- `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
 
 **2. The React Native half**, `runtime/host/react-native/toast.js`:
 
@@ -254,6 +254,50 @@ Put it in a file of its own, `runtime/test/phone_<id>_test.mjs`. For the runtime
 
 Run it with `node runtime/test/run_all.mjs phone`.
 
+### Things Discord draws often: rows and lists
+
+The names and texts in rows of messages, members, chats and channels, the typing text and the colours of names. Discord draws them while the user scrolls, so **drawing never waits for a plugin**. Don't use `cinder.call` there.
+
+A row takes the last answer it has, at once. New questions go to the plugins together, and a row is drawn again only when its answer has changed. The runtime's halves are done and tested. For React Native, `react-native/lib/drawn.js` does the other side:
+
+```js
+import { drawn } from "./lib/drawn.js";
+
+export default cinder => {
+    const names = drawn(cinder, keys => { /* tell Discord to draw the rows of these keys again */ });
+    return {
+        module(exports, { path }) {
+            if (path !== "modules/chat/useTypingText.tsx") return;
+            // Replace the function that makes the text:
+            //   const answer = names.get("some", "some", text);
+            //   return answer ? ...answer.parts... : text;
+            // then cinder.ready();
+        },
+        on: names.on,
+    };
+};
+```
+
+| Feature | Question | Answer |
+| --- | --- | --- |
+| `text.messageHeader` | `message` | text after the time |
+| `text.authorName` | `message, name` | the new name |
+| `text.memberRow` | `"text", guildId, userId, isOwner` or `"crown", guildId` | text after the name, or the id of the owner |
+| `text.dmRow` | `channelId, userId` | text after the name |
+| `text.channelRow` | `channelId, name` | the new name |
+| `text.typing` | `"several"` or `"some", text` | the new text |
+| `color.user` | `kind, guildId, userId, name` | `"#rrggbb"` |
+
+- `get` gives `undefined` for "leave it as it is".
+- A text is `{ parts: ["12 ms ", { icon }], tip }`. Pictures only come when `image.inline` is `yes`, which a client says when it can draw them.
+- `message` is written as Discord's API does (`channel_id`, not `channelId`), with only the fields of the shape `message` in `gateway.json`.
+- `redraw` needs nothing from a client. The runtime's half does it alone.
+- **Elements** (`slot.message`, `slot.serverList`, `slot.account`, `slot.settingsFooter`) come by themselves: `on.set(name, tree)` gets the tree of a place, or null when it is empty. A tap goes back with `cinder.post("click", id)`, typing with `cinder.post("input", id, text)`.
+- **A double tap** (`message.click`) is no drawing: there `cinder.call("click", message)` is right.
+- An empty file in `react-native/` would claim that the feature is being looked for. Add it when it finds something.
+
+`runtime/test/phone_drawn_test.mjs` has an example for every one of these. Start your half's test from it.
+
 ### Before you open a pull request
 
 - `node runtime/host/table.mjs --check` and `node runtime/test/run_all.mjs phone` pass.
@@ -290,7 +334,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `message.send` | Run the send and edit listeners on a message the user typed, once. The runtime builds it on http.request; a host may call it earlier. | - | `http` | - |
 | `clipboard` | Copy text. | `copy` | - | @webpack/common |
 | `links` | Open a web link. | `openUrl` | - | cinder |
-| `navigate` | Go to a channel, a message or a profile. | `navigate` | - | @webpack/common, cinder, plugin JumpToTop, plugin KeepCurrentChannel |
+| `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder, plugin JumpToTop, plugin KeepCurrentChannel |
 | `links.hook` | See, change or stop a link Discord is about to open. | - | `openLink` | - |
 | `toast` | A short message on screen. | `toast` | - | @api/Notifications, @webpack/common |
 | `notice` | The bar across the top, with a button. | `noticeShow` `noticeClear` | `noticeEvent` | @api/Notices |
@@ -316,7 +360,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.authorName` | The author’s name on a message. | - | `messageAuthorName` | - |
 | `text.memberRow` | Text after a name in the member list, and the owner’s crown. | - | `memberDecoration` `guildOwner` | - |
 | `text.dmRow` | Text after a name in the list of private chats. | - | `dmDecoration` | - |
-| `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` `paneChannel` | plugin ShowHiddenChannels |
+| `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
 | `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @utils/misc, cinder/stores, plugin Updater |

@@ -267,7 +267,9 @@
    "functions": [
     "navigate"
    ],
-   "calls": [],
+   "calls": [
+    "paneChannel"
+   ],
    "reactNative": "Discord’s own router, and the sheet of a user’s profile.",
    "size": "S",
    "android": "same"
@@ -540,7 +542,7 @@
    "calls": [
     "messageClick"
    ],
-   "reactNative": "double_tap_to_react: a double tap.",
+   "reactNative": "modules/double_tap_to_react/native: a double tap.",
    "size": "M",
    "android": "same"
   },
@@ -552,7 +554,7 @@
    "calls": [
     "messageDecoration"
    ],
-   "reactNative": "RowGenerator.",
+   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
    "size": "M",
    "android": "same"
   },
@@ -564,7 +566,7 @@
    "calls": [
     "messageAuthorName"
    ],
-   "reactNative": "RowGenerator.",
+   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
    "size": "S",
    "android": "same"
   },
@@ -577,7 +579,7 @@
     "memberDecoration",
     "guildOwner"
    ],
-   "reactNative": "The member list’s row.",
+   "reactNative": "The member list’s row. Its file isn’t known yet.",
    "size": "M",
    "android": "same"
   },
@@ -589,7 +591,7 @@
    "calls": [
     "dmDecoration"
    ],
-   "reactNative": "MessagesItemChannel.",
+   "reactNative": "modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx",
    "size": "S",
    "android": "same"
   },
@@ -601,10 +603,9 @@
     "channelListRows"
    ],
    "calls": [
-    "channelListName",
-    "paneChannel"
+    "channelListName"
    ],
-   "reactNative": "ChannelItem.",
+   "reactNative": "modules/guild_sidebar/native/ChannelItem.tsx",
    "size": "S",
    "android": "same"
   },
@@ -617,7 +618,7 @@
     "typingSeveral",
     "typingDecorate"
    ],
-   "reactNative": "useTypingText.",
+   "reactNative": "modules/chat/useTypingText.tsx",
    "size": "S",
    "android": "same"
   },
@@ -642,7 +643,7 @@
     "decorationsChanged"
    ],
    "calls": [],
-   "reactNative": "Change listeners of the stores the rows use.",
+   "reactNative": "Nothing. The runtime’s half does it alone.",
    "size": "S",
    "android": "same"
   },
@@ -655,7 +656,7 @@
     "imageMarker"
    ],
    "calls": [],
-   "reactNative": "Rows take icons as data. No markers in the text.",
+   "reactNative": "Rows take icons as data. Says ready when it can draw them; it gets them inside texts.",
    "size": "M",
    "android": "same"
   },
