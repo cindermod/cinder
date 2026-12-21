@@ -13,7 +13,9 @@ Linux:
 - _lx_inline_icons: the settings sidebar reads the page icon table itself right after the page
   title call, where 2.0.101989 calls icon(page);
 - _lxn: when the optional text field finders fail (2.0.102086: ui_app_notify), the names they
-  would have set raise PatchError with their error, not KeyError, so the other lookups go on.
+  would have set raise PatchError with their error, not KeyError, so the other lookups go on;
+- _lx_stores_id_pair: App::notify (ui_app_notify) stores its entity id's high half from edx
+  itself (2.0.102086), where 2.0.102033 copies it to ecx first.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_canary_drift.py`.
 """
 import os, struct, sys
@@ -295,6 +297,23 @@ def test_lxn_missing_text_name():
         assert False, "a name nothing set"
     except P.PatchError as e:
         assert "not found" in str(e)
+
+
+# App::notify's head on 2.0.102086 (0x16b700d0): six pushes, sub rsp, 0xc8; mov ebp, edx;
+# mov r15d, esi; mov r13, rdi; mov [rsp], esi; mov [rsp + 4], edx
+NOTIFY_102086 = "554157415641554154534881ecc800000089d54189f74989fd89342489542404"
+NOTIFY_102033 = "89d1" "893424" "894c2404"    # mov ecx, edx; mov [rsp], esi; mov [rsp + 4], ecx
+NOT_NOTIFY = ["5541565348837f4800757589d589f34989fe48c74748ffffffff",   # ids kept in ebx, ebp
+              "4156534883ec284c89cb4d89c14989c889d189f24889fe4c8d7424104c89"]   # mov ecx, edx, no stores
+
+
+def test_notify_id_pair():
+    assert P._lx_stores_id_pair(dis([NOTIFY_102086])[:16])
+    assert P._lx_stores_id_pair(dis([NOTIFY_102033])[:16])
+    for code in NOT_NOTIFY:
+        assert not P._lx_stores_id_pair(dis([code])[:16])
+    # the high half from a register that is not edx
+    assert not P._lx_stores_id_pair(dis(["893424", "895c2404"]))   # mov [rsp], esi; mov [rsp + 4], ebx
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):

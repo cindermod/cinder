@@ -7628,12 +7628,21 @@ def _linux_native_text(img, S, F):
         for u in inner:
             if _lx_ncallers(img, u) < 1000:
                 continue
-            head = img.disasm(u, u + 0x40)[:16]
-            lo = {x.op_str.split(", ")[1] for x in head if x.mnemonic == "mov" and x.op_str == "dword ptr [rsp], esi"}
-            hi = [x for x in head if x.mnemonic == "mov" and re.match(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", x.op_str)]
-            if lo and hi and any(x.op_str == "ecx, edx" for x in head):
+            if _lx_stores_id_pair(img.disasm(u, u + 0x40)[:16]):
                 notify.add(u)
     S["ui_app_notify"] = _one(notify, "ui_app_notify")
+
+
+def _lx_stores_id_pair(head):
+    """App::notify's head stores the entity id pair it gets in esi, edx to the stack:
+    `mov dword ptr [rsp], esi; mov dword ptr [rsp + 4], r32`, r32 being edx or a copy of it
+    (2.0.102033 copies it to ecx first; 2.0.102086 stores edx itself and copies it to ebp)."""
+    import re
+    lo = any(x.mnemonic == "mov" and x.op_str == "dword ptr [rsp], esi" for x in head)
+    hi = {x.op_str.split(", ")[1] for x in head
+          if x.mnemonic == "mov" and re.match(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", x.op_str)}
+    copies = {"edx"} | {x.op_str.split(", ")[0] for x in head if x.mnemonic == "mov" and x.op_str.endswith(", edx")}
+    return lo and bool(hi) and (bool(hi & copies) or any(x.op_str == "ecx, edx" for x in head))
 
 
 def _lxn(name):
