@@ -1,7 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { defaults } from '../admin/settings.mjs';
-import { inventory, listing, match, devices, channels, published } from '../components/map-status.mjs';
+import {
+  versionGroups,
+  inventory,
+  listing,
+  match,
+  devices,
+  channels,
+  published,
+} from '../components/map-status.mjs';
 
 const key = 'win/x64/canary',
   build = '2.0.102047';
@@ -91,4 +99,24 @@ test('owner inventory includes unpublished maps and links only to the exact inde
   const tableOnly = { ...defaults, showMapHistory: false };
   assert.equal(listing(id, item(), tableOnly, feed), 'Published');
   assert.equal(listing(id, item(), tableOnly, { targets: { [key]: { build: '1' } } }), 'List hidden');
+});
+
+test('version history merges sources per target and respects publication controls', () => {
+  const past = { build: '2.0.10', checked };
+  const versions = { targets: { [key]: { build, checked, history: [past, { build: 'bad' }, past] } } };
+  const id = key + '/2.0.10';
+  const mapIndex = published({
+    format: 1,
+    maps: [{ ...entry, discord: { ...entry.discord, build: '2.0.10' } }, entry],
+  });
+  const rows = versionGroups(versions, mapIndex, defaults).get(key);
+  assert.equal(rows.size, 2);
+  assert.equal(rows.get(past.build).map.status, entry.status);
+  assert.equal(rows.get(build).current, true);
+  const hidden = { ...defaults, hiddenMaps: [id] };
+  assert.equal(versionGroups(versions, mapIndex, hidden).get(key).get(past.build).map, undefined);
+  assert.equal(versionGroups(versions, mapIndex, { ...defaults, hiddenChannels: ['canary'] }).size, 0);
+  assert.equal(versionGroups(versions, mapIndex, { ...defaults, hiddenDevices: ['win/x64'] }).size, 0);
+  assert.equal(versionGroups(null, mapIndex, { ...defaults, showMapHistory: false }).size, 0);
+  assert.equal(versionGroups(null, mapIndex, hidden, true).get(key).size, 2);
 });
