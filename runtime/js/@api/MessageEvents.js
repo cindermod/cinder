@@ -41,14 +41,15 @@ const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id,
 // Runs the listeners in order. True when one cancelled the message: that is final, the ones after it
 // aren't asked (what the host does with it: js/cinder.js httpStep). Where the host can't wait inside
 // the request, an async listener makes this a promise of that, and the listeners after it run when
-// it is done.
+// it is done; once the host has its answer (over(): the time is up), no other listener starts.
 // save() keeps what listeners may change and returns a function that puts it back.
-function run(listeners, args, what, save) {
+function run(listeners, args, what, save, over) {
     const list = [...listeners];
     const waits = C.host.has("wait");
     const cancelled = r => !!r?.cancel;
     const from = i => {
         for (; i < list.length; i++) {
+            if (over()) return false;   // answered already: nothing done now has an effect
             const l = list[i];
             if (!listeners.has(l)) continue;   // its plugin stopped meanwhile
             try {
@@ -58,6 +59,7 @@ function run(listeners, args, what, save) {
                 else if (r && typeof r.then === "function") {
                     const next = i + 1;
                     const after = v => {
+                        if (over()) return false;
                         if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
                         return cancelled(v) || from(next);
                     };
@@ -78,7 +80,7 @@ function run(listeners, args, what, save) {
 }
 const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 
-function onSend(body, { path }) {
+function onSend(body, { path, isAnswered }) {
     if (!sendListeners.size || typeof body !== "object" || !body) return;
     const channelId = path.split("/")[2];
     const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
@@ -105,7 +107,7 @@ function onSend(body, { path }) {
             Object.assign(options, { flags, allowedMentions: mentions });
         };
     };
-    return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save),
+    return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save, isAnswered ?? (() => false)),
         cancelled => cancelled ? C.CANCEL : sendBody(body, messageObj, options));
 }
 
@@ -120,12 +122,12 @@ function sendBody(body, messageObj, options) {
     return out;
 }
 
-function onEdit(body, { path }) {
+function onEdit(body, { path, isAnswered }) {
     if (!editListeners.size || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
     const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     const save = () => { const content = messageObj.content; return () => { messageObj.content = content; }; };
-    return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save),
+    return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save, isAnswered ?? (() => false)),
         cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
 }
 
