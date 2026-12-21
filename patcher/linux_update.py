@@ -335,9 +335,10 @@ def _tick(root, lx, paths, opener, now, tell):
     # says now may not be what was on screen: a check can change it meanwhile). A wish for another
     # release or build than update.json names goes.
     # TODO: relax this once the manifest's signature is checked (the manifest-signing PR).
-    bind = False
+    bind = fresh = False
     if req in ("install", "restart") and mode != "off":
         if scope or newest:
+            fresh = True   # (tested against update.json after this round's check, which may be its first)
             st["wanted"] = True
             if scope:
                 st["wanted_for"] = scope
@@ -347,7 +348,7 @@ def _tick(root, lx, paths, opener, now, tell):
             U.save_state(paths, st)
         else:
             _log(f"an {req} request that names no release: nothing is installed for it")
-    if not bind:
+    if not fresh:
         drop_unwanted(paths, st)
     try:
         last = float(st["checked_at"])
@@ -359,6 +360,7 @@ def _tick(root, lx, paths, opener, now, tell):
         or (st.get("state") == "failed" and now - last >= RETRY_EVERY)
     if (mode == "off" and req != "check") or not due:
         st["mode"] = mode
+        drop_unwanted(paths, st)   # (a yes for another release than update.json names: no check to wait for)
         U.save_state(paths, st)   # (also its age: the launcher script asks again after CHECK_EVERY)
         return 0
     st, m, fbase = check(paths, root, lx, cfg, discord_build(root, lx), opener, now)

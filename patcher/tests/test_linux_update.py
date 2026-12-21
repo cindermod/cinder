@@ -477,6 +477,21 @@ def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():
         assert h.apply(now=1004 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == REPLACEMENT
 
 
+def test_a_request_before_the_first_check_is_kept_for_it():
+    # install.sh --check-update asks before the launcher's updater has ever checked
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+    h.tick(Web(), now=1000)
+    st = h.state()
+    assert st["state"] == "staged" and st.get("wanted_for") == {"version": "0.15.0", "build": NEW}, st
+    assert h.apply(now=1001) == LU.EXIT_RELAUNCH
+    # and one for another build than that first check finds: nothing
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": REPLACEMENT})
+    h.tick(Web(), now=1000)
+    assert not h.state().get("wanted") and h.state()["state"] == "available" and h.apply(now=1001) == 0
+
+
 def test_a_request_is_read_once():
     h = Home("notify")
     h.tick(Web(), now=1000)
