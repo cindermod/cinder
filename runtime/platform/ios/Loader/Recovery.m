@@ -1,11 +1,11 @@
 #import "Recovery.h"
 
-static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCrashes = @"crashes", *const kSkip = @"skip";
+static NSString *const kBuild = @"build", *const kRan = @"ran", *const kArmed = @"armed", *const kCrashes = @"crashes", *const kSkip = @"skip";
 
 @implementation CinderRecovery {
     NSURL *_file;
     NSString *_build;
-    BOOL _armed;
+    BOOL _ran, _armed;
     NSInteger _crashes, _skip;
 }
 
@@ -17,15 +17,34 @@ static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCras
     return self;
 }
 
+- (NSInteger)skipsLeft {
+    @synchronized (self) { return _skip; }
+}
+
 - (BOOL)save {
-    NSDictionary *state = @{kBuild: _build, kArmed: @(_armed), kCrashes: @(_crashes), kSkip: @(_skip)};
+    NSDictionary *state = @{kBuild: _build, kRan: @(_ran), kArmed: @(_armed), kCrashes: @(_crashes), kSkip: @(_skip)};
     [NSFileManager.defaultManager createDirectoryAtURL:_file.URLByDeletingLastPathComponent
                            withIntermediateDirectories:YES attributes:nil error:nil];
     return [state writeToURL:_file error:nil];
 }
 
 - (BOOL)begin {
-    @synchronized (self) { return [self start]; }
+    @synchronized (self) {
+        NSDictionary *last = [NSDictionary dictionaryWithContentsOfURL:_file error:nil];
+        if ([last[kBuild] isEqual:_build]) {
+            _crashes = MAX(0, [last[kCrashes] integerValue]);
+            _skip = MAX(0, [last[kSkip] integerValue]);
+            if ([last[kArmed] boolValue]) {
+                _crashes++;
+                _skip = 1 << MIN(_crashes - 1, 3);
+            } else if ([last[kRan] boolValue]) {
+                _crashes = MAX(0, _crashes - 1);
+            }
+        }
+        _ran = _armed = _skip == 0;
+        if (!_ran) _skip--;
+        return [self save] && _ran;
+    }
 }
 
 - (BOOL)arm {
@@ -41,33 +60,6 @@ static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kCras
         _armed = NO;
         [self save];
     }
-}
-
-- (void)worked {
-    @synchronized (self) {
-        if (!_armed && !_crashes) return;
-        _armed = NO;
-        _crashes = 0;
-        [self save];
-    }
-}
-
-- (BOOL)start {
-    NSDictionary *state = [NSDictionary dictionaryWithContentsOfURL:_file error:nil];
-    if ([state[kBuild] isEqual:_build]) {
-        _crashes = MAX(0, [state[kCrashes] integerValue]);
-        _skip = MAX(0, [state[kSkip] integerValue]);
-        if ([state[kArmed] boolValue]) {
-            _crashes++;
-            _skip = 1 << MIN(_crashes - 1, 3);
-        }
-    }
-    if (_skip > 0) {
-        _skip--;
-        [self save];
-        return NO;
-    }
-    return [self arm];
 }
 
 @end

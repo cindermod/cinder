@@ -2,6 +2,7 @@
 // whole JSON body in memory. That is the one place both a sent and an edited message pass, so nothing
 // in Discord's own code has to change. Requests from anything but Phoenix are left alone.
 #import "PhoenixMessages.h"
+#import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
 
 static BOOL isAPI(NSURL *url) {
@@ -10,11 +11,60 @@ static BOOL isAPI(NSURL *url) {
         && [url.path hasPrefix:@"/api/"];
 }
 
+static NSMutableOrderedSet<NSData *> *changedElsewhere(void) {
+    static NSMutableOrderedSet *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ set = [NSMutableOrderedSet new]; });
+    return set;
+}
+
+static NSData *fingerprint(NSString *text, NSString *channel) {
+    NSData *data = [[NSString stringWithFormat:@"%@\n%@", channel, text] dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableData *digest = [NSMutableData dataWithLength:CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256(data.bytes, (CC_LONG)data.length, digest.mutableBytes);
+    return digest;
+}
+
+void CinderMarkChanged(NSString *text, NSString *channel) {
+    NSMutableOrderedSet *set = changedElsewhere();
+    @synchronized (set) {
+        [set addObject:fingerprint(text, channel)];
+        if (set.count > 500) [set removeObjectAtIndex:0];
+    }
+}
+
+static BOOL wasChanged(NSString *text, NSString *channel) {
+    NSMutableOrderedSet *set = changedElsewhere();
+    @synchronized (set) { return set.count && [set containsObject:fingerprint(text, channel)]; }
+}
+
+// A GIF from the picker or a shared invite: a message that is only that link. The user chose the link,
+// so a plugin must not break it.
+static BOOL isPickedLink(NSString *text) {
+    text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if ([text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return NO;
+    NSURLComponents *link = [NSURLComponents componentsWithString:text];
+    if (![@[@"http", @"https"] containsObject:link.scheme.lowercaseString ?: @""]) return NO;
+    NSString *host = [@"." stringByAppendingString:link.host.lowercaseString ?: @""];
+    for (NSString *site in @[@".tenor.com", @".tenor.co", @".giphy.com", @".klipy.com", @".discord.gg"])
+        if ([host hasSuffix:site]) return YES;
+    if ([host hasSuffix:@".discord.com"] || [host hasSuffix:@".discordapp.com"])
+        if ([link.path hasPrefix:@"/invite/"]) return YES;
+    // A favourite GIF can be on any site.
+    return [@[@"gif", @"gifv", @"webp", @"mp4", @"webm"] containsObject:link.path.pathExtension.lowercaseString];
+}
+
+// Discord refuses more than 2,000 characters, or 4,000 with Nitro. Whoever types more than 2,000 has it.
+static BOOL canSend(NSString *changed, NSString *text) {
+    NSString *visible = [changed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return visible.length && changed.length <= (text.length > 2000 ? 4000 : 2000);
+}
+
 NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform) {
     static NSRegularExpression *route;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/([0-9]+)/messages(/[0-9]+)?$" options:0 error:nil];
+        route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/([0-9]+)/messages(?:(/[0-9]+)|/announcement)?$" options:0 error:nil];
     });
     if (!body.length || !isAPI(request.URL) || [request valueForHTTPHeaderField:@"Content-Encoding"]) return nil;
     NSString *path = request.URL.path;
@@ -25,9 +75,11 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
     NSMutableDictionary *message = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
     if (![message isKindOfClass:NSMutableDictionary.class]) return nil;
     NSString *text = message[@"content"];
-    if (![text isKindOfClass:NSString.class] || !text.length) return nil;
-    NSString *changed = transform(text, [path substringWithRange:[match rangeAtIndex:1]]);
-    if (!changed || [changed isEqualToString:text]) return nil;
+    if (![text isKindOfClass:NSString.class] || !text.length || isPickedLink(text)) return nil;
+    NSString *channel = [path substringWithRange:[match rangeAtIndex:1]];
+    if (wasChanged(text, channel)) return nil;
+    NSString *changed = transform(text, channel);
+    if (!changed || [changed isEqualToString:text] || !canSend(changed, text)) return nil;
     message[@"content"] = changed;
     return [NSJSONSerialization dataWithJSONObject:message options:NSJSONWritingWithoutEscapingSlashes error:nil];
 }
@@ -41,11 +93,16 @@ BOOL CinderReplaceMethod(Class cls, SEL selector, id (^make)(IMP original)) {
     return YES;
 }
 
-static NSURLRequest *withBody(NSURLRequest *request, NSData *body) {
+static NSMutableURLRequest *withLength(NSURLRequest *request, NSData *body) {
     NSMutableURLRequest *changed = [request mutableCopy];
-    changed.HTTPBody = body;
     if ([request valueForHTTPHeaderField:@"Content-Length"])
         [changed setValue:@(body.length).stringValue forHTTPHeaderField:@"Content-Length"];
+    return changed;
+}
+
+static NSURLRequest *withBody(NSURLRequest *request, NSData *body) {
+    NSMutableURLRequest *changed = withLength(request, body);
+    changed.HTTPBody = body;
     return changed;
 }
 
@@ -78,7 +135,7 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
         SEL selector = @selector(uploadTaskWithRequest:fromData:completionHandler:);
         return ^id(id session, NSURLRequest *request, NSData *data, id done) {
             NSData *body = rewrite(__builtin_return_address(0), request, data);
-            return ((id (*)(id, SEL, id, id, id))original)(session, selector, request, body ?: data, done);
+            return ((id (*)(id, SEL, id, id, id))original)(session, selector, body ? withLength(request, body) : request, body ?: data, done);
         };
     };
     // URLSession is a class cluster. Hook each class that has its own version of a method.
