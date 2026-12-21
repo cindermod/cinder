@@ -29,6 +29,7 @@ targets:
     dependencies:
       - target: CinderRuntime
       - target: CinderAction
+      - target: CinderComposer
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.Cinder
@@ -61,10 +62,37 @@ targets:
         CINDER_HOST_ID: dev.inimi.Cinder
         APPLICATION_EXTENSION_API_ONLY: YES
         LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
+  CinderComposer:
+    type: app-extension
+    platform: iOS
+    sources: [Composer]
+    info:
+      path: Generated/Composer-Info.plist
+      properties:
+        CFBundleDisplayName: Cinder
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        NSExtension:
+          NSExtensionPointIdentifier: com.apple.keyboard-service
+          NSExtensionPrincipalClass: $(PRODUCT_MODULE_NAME).InputViewController
+          NSExtensionAttributes:
+            IsASCIICapable: false
+            PrefersRightToLeft: false
+            PrimaryLanguage: en-US
+            RequestsOpenAccess: false
+    dependencies:
+      - target: CinderRuntime
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(CINDER_HOST_ID).CinderComposer
+        CINDER_HOST_ID: dev.inimi.Cinder
+        APPLICATION_EXTENSION_API_ONLY: YES
+        LD_RUNPATH_SEARCH_PATHS: "$(inherited) @executable_path/../../Frameworks"
   CinderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests]
+    sources: [Tests, Composer/Panel.swift]
     dependencies:
       - target: Cinder
       - target: CinderRuntime
@@ -74,6 +102,10 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cinder.app/Cinder"
         BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
+  CinderComposer:
+    build:
+      targets:
+        CinderComposer: all
   CinderAction:
     build:
       targets:
