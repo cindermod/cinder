@@ -107,6 +107,24 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     actions(p).sendMessage("1", { content: "typed 2" });
     check("nonsense: the original", texts(sent)[1], ["send", "typed 2"]);
 }
+{   // ---- what Discord wouldn't take is sent as it was typed ----
+    const p = await startPhone({ client: ["message.send"] });
+    p.client.state("message.send", "yes");
+    const ask = (before, after, client = p.client) => {
+        p.C.http = () => JSON.stringify({ content: after });
+        const out = client.from("message.send", "message", { kind: "send", channelId: "1", body: { content: before } });
+        return [out.body?.content.length ?? null, p.outcomes.at(-1)];
+    };
+    const a = n => "a".repeat(n);
+    check("empty", ask("/x", " \n"), [null, "empty"]);
+    check("2000 at most", [ask("/x", a(2000)), ask("/x", a(2001))], [[2000, "changed"], [null, "too-long"]]);
+    check("4000 for an account that can", [ask(a(2001), a(4000)), ask(a(2001), a(4001))], [[4000, "changed"], [null, "too-long"]]);
+    // Discord's other client sends the same message on.
+    ask("/hi", "hi hello");
+    const other = p.startClient(["message.send"]);
+    check("changed once in all", other.from("message.send", "message", { kind: "send", channelId: "1", body: { content: "hi hello" } }), {});
+    check("another channel is another message", ask("hi hello", "x", { from: (f, n, m) => other.from(f, n, { ...m, channelId: "2" }) }), [1, "changed"]);
+}
 {   // ---- too late ----
     const sent = [];
     const p = await answering(JSON.stringify({ pending: 1 }), sent);
@@ -132,7 +150,7 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
 {   // ---- a client comes and goes ----
     const p = await startPhone({ plugins: ["textReplace"], settings: REPLACE, client: ["toast", "message.send"] });
     let changes = 0;
-    p.C.hostChanged = () => changes++;
+    p.C.hostChanged = (then => () => { changes++; then(); })(p.C.hostChanged);
     p.client.state("toast", "yes");
     p.client.state("toast", "yes");
     check("a change is told once", changes, 1);
@@ -145,10 +163,13 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     globalThis.__native.toast("x");
     await p.settle();
     check("one toast", p.sent, [["toast", "show", "x", 0]]);
+    check("a plugin stops while the client lacks what it needs", p.status("TextReplace"), { state: "no", missing: ["message.send"], without: [], started: false });
     p.host.disconnect(next.session);
     check("gone", p.state("toast"), "starting");
     check("the saved settings are untouched", JSON.stringify([...p.saved]), before);
-    ok("and the plugin is still on", p.C.plugins.find(x => x.name === "TextReplace").started);
+    const third = p.startClient(["message.send"]);
+    third.state("message.send", "yes");
+    check("and it runs again, once", [p.status("TextReplace").started, third.from("message.send", "message", { kind: "send", channelId: "1", body: { content: "/hi" } })], [true, { body: { content: "hello", tts: false } }]);
 }
 {   // ---- not in this version of Discord ----
     const p = await startPhone({ discord: { "a.tsx": () => ({}), ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({ i })])) } });
@@ -191,5 +212,32 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
         { session_id: "this-device", user: { id: "1" }, sessions: [{ session_id: "this-device" }, { session_id: "other-device" }] });
     check("this device's voice state is the only one of its kind", ["mine", "pc"].map(session_id => pick("VOICE_STATE_UPDATE", { user_id: "1", channel_id: "2", session_id }).session_id), ["this-device", "other-device"]);
     check("a new session", [pick("READY", { session_id: "next" }).session_id, pick("VOICE_STATE_UPDATE", { session_id: "mine" }).session_id], ["this-device", "other-device"]);
+}
+{   // ---- a plugin's own settings, and its requests ----
+    const trees = new Map(), requests = [];
+    const p = await startPhone({
+        plugins: ["textReplace"], settings: REPLACE,
+        system: {
+            "settings.component": { set(slot, tree) { trees.set(slot, tree); } },
+            fetch: { start(...a) { requests.push(a); return true; } },
+        },
+    });
+    const ui = (name, ...args) => p.host.from(0, "settings.component", name, JSON.stringify(args));
+    check("nothing is made while the page is closed", trees.size, 0);
+    ui("expanded", "TextReplace", true); p.tick(300);
+    const inputs = [];
+    const walk = n => { if (n.t === "input") inputs.push(n); (n.c ?? []).forEach(walk); };
+    const slot = "setting:TextReplace:replace";
+    walk(JSON.parse(trees.get(slot)));
+    ok("the rule editor is a tree with fields", inputs.some(i => i.v === "/hi") || inputs.length > 0, JSON.stringify(inputs));
+    ui("expanded", "TextReplace", false); p.tick(300);
+    check("and gone when it is closed", trees.get(slot), "");
+
+    let text;
+    fetch("https://example.invalid/a", { method: "POST", body: "é", headers: { "X-A": "1" } }).then(r => r.text()).then(t => text = t);
+    check("a request", requests, [["1", "POST", "https://example.invalid/a", { "x-a": "1" }, "w6k=", false]]);
+    p.host.from(0, "fetch", "done", JSON.stringify(["1", 200, "", "HTTP/1.1 200\r\nContent-Type: text/plain\r\n", "w7w="]));
+    await p.settle();
+    check("its answer", text, "ü");
 }
 done();
