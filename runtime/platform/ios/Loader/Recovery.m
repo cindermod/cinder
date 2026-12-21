@@ -1,12 +1,23 @@
 #import "Recovery.h"
 
-static NSString *const kBuild = @"build", *const kRan = @"ran", *const kArmed = @"armed", *const kCrashes = @"crashes", *const kSkip = @"skip";
+static NSString *const kBuild = @"build", *const kArmed = @"armed", *const kSettled = @"settled";
+static NSString *const kCrashes = @"crashes", *const kSkip = @"skip";
 
 @implementation CinderRecovery {
     NSURL *_file;
     NSString *_build;
-    BOOL _ran, _armed;
+    BOOL _armed, _settled;
     NSInteger _crashes, _skip;
+}
+
++ (instancetype)notesFor:(NSString *)part {
+    // The installed app and Cinder, so a new package starts without old crashes.
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+    NSString *binary = [NSBundle bundleForClass:self].executablePath;
+    NSDate *built = [NSFileManager.defaultManager attributesOfItemAtPath:binary error:nil].fileModificationDate;
+    NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    return [[self alloc] initWithFile:[folder URLByAppendingPathComponent:[NSString stringWithFormat:@"Cinder/%@.plist", part]]
+                                build:[NSString stringWithFormat:@"%@ %.0f", version, built.timeIntervalSince1970]];
 }
 
 - (instancetype)initWithFile:(NSURL *)file build:(NSString *)build {
@@ -22,7 +33,7 @@ static NSString *const kBuild = @"build", *const kRan = @"ran", *const kArmed = 
 }
 
 - (BOOL)save {
-    NSDictionary *state = @{kBuild: _build, kRan: @(_ran), kArmed: @(_armed), kCrashes: @(_crashes), kSkip: @(_skip)};
+    NSDictionary *state = @{kBuild: _build, kArmed: @(_armed), kSettled: @(_settled), kCrashes: @(_crashes), kSkip: @(_skip)};
     [NSFileManager.defaultManager createDirectoryAtURL:_file.URLByDeletingLastPathComponent
                            withIntermediateDirectories:YES attributes:nil error:nil];
     return [state writeToURL:_file error:nil];
@@ -37,13 +48,13 @@ static NSString *const kBuild = @"build", *const kRan = @"ran", *const kArmed = 
             if ([last[kArmed] boolValue]) {
                 _crashes++;
                 _skip = 1 << MIN(_crashes - 1, 3);
-            } else if ([last[kRan] boolValue]) {
+            } else if ([last[kSettled] boolValue]) {
                 _crashes = MAX(0, _crashes - 1);
             }
         }
-        _ran = _armed = _skip == 0;
-        if (!_ran) _skip--;
-        return [self save] && _ran;
+        BOOL left = _skip > 0;
+        if (left) _skip--;
+        return [self save] && !left;
     }
 }
 
@@ -58,6 +69,17 @@ static NSString *const kBuild = @"build", *const kRan = @"ran", *const kArmed = 
     @synchronized (self) {
         if (!_armed) return;
         _armed = NO;
+        _settled = YES;
+        [self save];
+    }
+}
+
+- (void)worked {
+    @synchronized (self) {
+        if (!_armed && !_crashes) return;
+        _armed = NO;
+        _settled = YES;
+        _crashes = 0;
         [self save];
     }
 }

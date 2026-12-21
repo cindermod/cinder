@@ -111,7 +111,7 @@ targets:
   CinderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests, Composer/Panel.swift, Loader/Recovery.m, Loader/PhoenixMessages.m, Loader/PhoenixSettings.m]
+    sources: [Tests, Composer/Panel.swift, Loader/Recovery.m, Loader/HookWatch.m, Loader/PhoenixMessages.m, Loader/PhoenixSettings.m]
     dependencies:
       - target: Cinder
       - target: CinderRuntime

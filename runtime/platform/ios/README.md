@@ -87,9 +87,13 @@ For an isolated development fixture, supply an independently trusted test public
 `CinderLoader` starts Cinder in an app that was not built from source. It shows the welcome once the app is active and adds Cinder to Discord's React Native client:
 
 - **User Settings** gets a Cinder section at the top. Its row opens Cinder's settings. Touching and holding with three fingers opens them too.
-- **Messages you send or edit** go through the enabled plugins first. They use the same saved settings as the settings screen, so a change counts from the next message.
+- **Messages you type or edit** go through the enabled plugins first, each one once. They use the same saved settings as the settings screen, so a change counts from the next message. Sending a failed message again, GIF links and things without text are left alone. If a plugin fails, or its result is empty or longer than Discord allows, your own text is sent.
 
-It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, Cinder does the same there without any React Native: a Cinder row at the end of User Settings, under Log Out, and the plugins on messages you send or edit.
+**Change my messages** in Cinder's settings switches the message part off at once. The next start then leaves that hook out completely. After switching it on again, close and reopen Discord.
+
+Cinder's settings say when messages stay as they are, and why. They claim that messages are changed only after the message box has been seen to use the module that was hooked, which happens when a chat is first opened. In Phoenix it is once its own requests come past the plugins.
+
+It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, Cinder does the same there without any React Native. The Cinder row is then at the end of User Settings, under Log Out.
 
 You need an IPA you already have whose binaries are not encrypted. Nothing here decrypts an App Store app, and the packager refuses one.
 
@@ -104,24 +108,28 @@ xcrun devicectl device install app --device <udid> out/Payload/DiscordTest.app
 
 The copy gets its own bundle id and sits next to the App Store Discord. It has no extensions, so no push notification previews, share sheet or screen broadcast, and `discord://` links keep opening the original. A free Apple account's signature lasts seven days and allows three apps per phone; installing again over the app keeps its login. Using a modified client is against Discord's terms.
 
+Checked with Discord 359.0 (127764). The packager warns about any other version: the loader may crash there at the start, or find nothing to hook. Read the next section before you try one.
+
 ### How the hook works
 
-React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `Loader/host.js` there. That script wraps the module system's `__d` and recognises three modules by what they export: the settings registry, `createList`, and the message actions. Nothing depends on module numbers. A module that changed leaves its part off.
+React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `Loader/host.js` there. That script wraps the module system's `__d` and recognises three modules by what they export: the settings registry, `createList`, and the message actions. Nothing depends on module numbers. Whatever looks like the message actions is hooked until the message box turns out to depend on one of them. A module that changed leaves its part off.
 
 Two things are tied to the Discord version:
 
 - **Bytecode.** Discord's Hermes can't read source, so `bundle.mjs` compiles `host.js` with React Native's own compiler. 359.0 reads bytecode version 98.
 - **`jsi.h`.** The bridge is C++ and must use the header Discord was built with. 359.0 has React Native 0.86.0, which `prepare.sh` downloads and checks. For 359.0 the header's virtual table was compared with the one in the app's `hermesvm`.
 
-If the app dies while the hook goes in, the next launch leaves it out once. The app's `Cinder.iOS.host` preference says what is running: `started`, then `setting`, `section` and `messages`, and `composer` once the message box turns out to use the module that was hooked.
+`Loader/HookWatch.m` keeps a bad hook from locking you out. A note is on disk before a new engine is touched, and it goes away once Discord's code runs in it. If the app crashes in between, or hangs and you close it after eight seconds or more, the next start leaves React Native alone. Each further failure in a row doubles the starts without the hook, up to eight. Closing the app in the first seconds doesn't count.
+
+The app's `Cinder.iOS.host` preference says what is running: `started`, `running` once Discord's code runs, then `setting`, `section` and `messages`, and `composer` once the message box turns out to use what was hooked. `skipped` means this start goes without the hook.
 
 `Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts, plugin names and fixed words, never text or ids:
 
-- `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook.
-- `changed`, `same`, `off`: what the plugins did. `engine`, `limits`, `setup`, `too-long`, `plugin`: why they couldn't.
+- `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook. `bridge`: a call to Cinder failed and the message went out unchanged.
+- `changed`, `same`, `off`: what the plugins did. `empty`, `too-long`: Discord would refuse the result. `engine`, `limits`, `setup`, `plugin`: why they couldn't.
 - `start-…`: how the plugin engine started. `plugins`: the ones that are on.
 
-A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that plugins don't change messages.
+A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that messages stay as they are. It should leave its hook out when `CinderMessages.isOn` says no.
 
 iOS does not allow unsigned code changes at run time, so hooks into Discord's native code would have to be made in the package before signing. There are none.
 
@@ -129,10 +137,10 @@ iOS does not allow unsigned code changes at run time, so hooks into Discord's na
 
 Phoenix's logic and interface are Rust (`PhoenixFatClient.framework`), but they run on a Swift host that draws with UIKit and sends with URLSession. Cinder hooks the host, not the Rust code. The host also asks Discord for updates to the Rust part, and an edit to the shipped binary would stop working after such an update without anyone noticing.
 
-- **Messages** (`Loader/PhoenixMessages.m`). A sent message is a `POST` to `/channels/<id>/messages` and an edit a `PATCH` to `/channels/<id>/messages/<id>`, both with a JSON body. In announcement channels Phoenix's outbox can send the same message to `/messages/announcement`, so that counts too. Cinder changes `content` in requests that Phoenix's own code hands to URLSession, and nothing else. A message that is only a GIF or invite link stays as it is. Scheduled messages and the first message of a thread or forum post use other addresses and are not changed. Phoenix shows your text as you typed it until Discord answers with the sent message.
+- **Messages** (`Loader/PhoenixMessages.m`). A sent message is a `POST` to `/channels/<id>/messages` and an edit a `PATCH` to `/channels/<id>/messages/<id>`, both with a JSON body. In announcement channels Phoenix's outbox can send the same message to `/messages/announcement`, so that counts too. Cinder changes `content` in requests that Phoenix's own code hands to URLSession, and nothing else. A message that is only a GIF, invite or gift link stays as it is, and so does one that Cinder's React Native hook has already changed. Scheduled messages and the first message of a thread or forum post use other addresses and are not changed. Phoenix shows your text as you typed it until Discord answers with the sent message.
 - **Settings** (`Loader/PhoenixSettings.m`). Phoenix names its rows for UI tests (`settings.row.account`, `settings.row.logout`). When a scroll view contains one, Cinder adds its row below the last item, in space made with the bottom inset. If Discord keeps undoing that inset, Cinder takes the row away instead of fighting over it. The row is not in search results.
-- **Crashes** (`Loader/Recovery.m`). Before a part starts, and again before its first real use, it leaves a note on disk. If the app dies while the note is there, the next launch goes without that part. Another crash right after it is back doubles the launches without it, up to eight. Each launch that ends well takes one crash off the count, and a new build starts over.
+- **Crashes** (`Loader/Recovery.m`). Before a part starts, and again before its first real use, it leaves a note on disk. If the app dies while the note is there, the next launch goes without that part. Another crash right after it is back doubles the launches without it, up to eight. Each launch in which the part got through takes one crash off the count, and a new build starts over. The React Native hook uses the same notes, and Cinder's settings say when a part comes back.
 
-`Cinder.iOS.host` lists what happened under `phoenixParts`: `messages-ready` and `settings-ready` once the hooks are in, `messages` once Phoenix's requests come past them, `settings` once the row was on screen. `-skipped` means left out after a crash, `-missing` that this Discord has no place for it. The packager warns about the last one before you install.
+`Cinder.iOS.host` lists what happened under `phoenixParts`: `messages-ready` and `settings-ready` once the hooks are in, `messages` once Phoenix's requests come past them, `settings` once the row was on screen. `-skipped` means left out after a crash, `-missing` that this Discord has no place for it, and `messages-off` that **Change my messages** was off at the start. The packager warns about the last one before you install.
 
 `PhoenixHost/run.sh` checks all of this on a Mac, without a phone or account: it runs the real Phoenix framework in a simulator with the network cut off, uses the row, and crashes the app on purpose. Run it for each new Discord version. Phoenix's settings page and sending need an account, so those two still need a try on a phone.

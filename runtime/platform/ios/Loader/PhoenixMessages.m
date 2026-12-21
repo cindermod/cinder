@@ -38,26 +38,20 @@ static BOOL wasChanged(NSString *text, NSString *channel) {
     @synchronized (set) { return set.count && [set containsObject:fingerprint(text, channel)]; }
 }
 
-// A GIF from the picker or a shared invite: a message that is only that link. The user chose the link,
-// so a plugin must not break it.
+// A GIF from the picker, or a shared invite or gift: a message that is only that link. The user didn't
+// type it, so a plugin must not break it.
 static BOOL isPickedLink(NSString *text) {
     text = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     if ([text rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return NO;
     NSURLComponents *link = [NSURLComponents componentsWithString:text];
     if (![@[@"http", @"https"] containsObject:link.scheme.lowercaseString ?: @""]) return NO;
     NSString *host = [@"." stringByAppendingString:link.host.lowercaseString ?: @""];
-    for (NSString *site in @[@".tenor.com", @".tenor.co", @".giphy.com", @".klipy.com", @".discord.gg"])
+    for (NSString *site in @[@".tenor.com", @".tenor.co", @".giphy.com", @".klipy.com", @".discord.gg", @".discord.gift"])
         if ([host hasSuffix:site]) return YES;
     if ([host hasSuffix:@".discord.com"] || [host hasSuffix:@".discordapp.com"])
-        if ([link.path hasPrefix:@"/invite/"]) return YES;
+        if ([link.path hasPrefix:@"/invite/"] || [link.path hasPrefix:@"/gifts/"]) return YES;
     // A favourite GIF can be on any site.
     return [@[@"gif", @"gifv", @"webp", @"mp4", @"webm"] containsObject:link.path.pathExtension.lowercaseString];
-}
-
-// Discord refuses more than 2,000 characters, or 4,000 with Nitro. Whoever types more than 2,000 has it.
-static BOOL canSend(NSString *changed, NSString *text) {
-    NSString *visible = [changed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    return visible.length && changed.length <= (text.length > 2000 ? 4000 : 2000);
 }
 
 NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransform transform) {
@@ -79,7 +73,7 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
     NSString *channel = [path substringWithRange:[match rangeAtIndex:1]];
     if (wasChanged(text, channel)) return nil;
     NSString *changed = transform(text, channel);
-    if (!changed || [changed isEqualToString:text] || !canSend(changed, text)) return nil;
+    if (!changed || [changed isEqualToString:text]) return nil;
     message[@"content"] = changed;
     return [NSJSONSerialization dataWithJSONObject:message options:NSJSONWritingWithoutEscapingSlashes error:nil];
 }
