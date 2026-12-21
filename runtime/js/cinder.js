@@ -1519,6 +1519,149 @@
     // What an http handler returns to stop a request (see __cinder.http).
     const CANCEL = Object.freeze({ cinderCancel: true });
 
+    // ---- REST bodies, and answers that come later (docs/host-contract.md) ------------------------
+    // A handler that returns a promise is waited for:
+    // - where the host can wait inside a request (feature "wait": the desktop core's runJobs and
+    //   waitIO), right there, for up to 5 s, as MessageEvents and GifProviderSwitcher always did;
+    // - on a host that answers later (host.full() and __native.httpDone), the answer is
+    //   {"pending": n}, and __native.httpDone(n, answer) follows once with "", a new body or
+    //   CANCEL. The handlers after it run when it is done. If that takes longer than LATER_MS, the
+    //   answer is "" (the host sends Discord's original after 5 s anyway) and what comes later is
+    //   dropped. A handler whose plugin is switched off meanwhile is left out; the others go on.
+    // - anywhere else the promise is left out (logged once).
+    // Answers of one queue go to the host in the order the requests came, so a message sent after a
+    // slow one is never sent before it: one that is ready waits for those before it. Sends and edits
+    // are one queue; every other route is its own.
+    const LATER_MS = 4500;
+    const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
+    let laterSeq = 0;
+    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
+    const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
+    const LATER = Symbol("later");
+    const laterTold = new Set();
+
+    function httpBody(key, path, status, text, asked) {
+        const res = key.startsWith("res:");
+        const route = key.slice(4);
+        const fns = [];
+        for (const p of plugins) {
+            const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
+            if (fn) fns.push([p.name, fn, p, p.name]);
+        }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        const queued = laterQueues.get(queueOf(key))?.length > 0;
+        if (!fns.length && !queued) return "";
+        let body = text, json = false;
+        try { body = JSON.parse(text); json = true; } catch { }
+        const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null };
+        const out = runHttp(job);
+        return out === LATER || queued ? later(job, out) : out;
+    }
+
+    // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
+    function runHttp(job) {
+        for (; job.i < job.fns.length; job.i++) {
+            const [who, fn, self, o] = job.fns[job.i];
+            if (job.resumed && o && !byName.get(o)?.started) continue;
+            let r;
+            try { r = runAs(o, fn, self, job.body, job.info); } catch (e) { report(`${who} http ${job.key}`, e); continue; }
+            if (isThenable(r)) {
+                if (hostHas("wait")) {
+                    const got = settleHere(r, `${who} http ${job.key}`);
+                    if (!got.done) continue;
+                    r = got.value;
+                } else if (hostFull() && realFn("httpDone")) {
+                    job.wait = r;
+                    return LATER;
+                } else {
+                    if (!laterTold.has(who)) {
+                        laterTold.add(who);
+                        console.warn(`[${who}] http ${job.key}: an answer that comes later needs a host that waits or answers later; left out`);
+                    }
+                    continue;
+                }
+            }
+            const step = httpStep(job, who, r);
+            if (step !== undefined) return step;
+        }
+        if (!job.changed) return "";
+        return typeof job.body === "string" && !job.json ? job.body : JSON.stringify(job.body);
+    }
+    // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
+    function httpStep(job, who, r) {
+        if (r === CANCEL) {
+            if (hostFull()) return "CANCEL";
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request; sent without that handler's change`);
+            return undefined;
+        }
+        if (r !== undefined) { job.body = r; job.changed = true; }
+        return undefined;
+    }
+
+    // A promise waited for inside the request (the desktop core): its jobs and network callbacks run
+    // here (runJobs, waitIO). { done, value }; not done after 5 s.
+    function settleHere(v, where) {
+        let value, done = false;
+        v.then(r => { value = r; done = true; }, e => { done = true; report(where, e); });
+        N.runJobs();
+        const until = Date.now() + 5000;
+        while (!done && Date.now() < until) N.waitIO(50);
+        if (!done) console.warn(`${where}: no answer within 5 s; left out`);
+        return { done, value };
+    }
+
+    // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
+    function later(job, out) {
+        const n = ++laterSeq;
+        const q = queueOf(job.key);
+        if (!laterQueues.has(q)) laterQueues.set(q, []);
+        const entry = { n, done: false, answer: "", timer: 0 };
+        laterQueues.get(q).push(entry);
+        const finish = answer => {
+            if (entry.done) return;
+            entry.done = true;
+            entry.answer = answer;
+            timerApi.clear(entry.timer);
+            flushLater(q);
+        };
+        entry.timer = timerApi.setTimeout(() => {
+            if (entry.done) return;
+            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; Discord's original is sent`);
+            finish("");
+        }, LATER_MS);
+        if (out === LATER) waitLater(job, entry, finish); else finish(out);
+        return JSON.stringify({ pending: n });
+    }
+    function waitLater(job, entry, finish) {
+        const p = job.wait;
+        job.wait = null;
+        const [who, , , o] = job.fns[job.i];
+        const go = (r, failed) => {
+            if (entry.done) return;   // too late: the original was answered
+            job.resumed = true;
+            let out;
+            if (failed) report(`${who} http ${job.key}`, r);
+            else if (!o || byName.get(o)?.started) out = httpStep(job, who, r);
+            if (out === undefined) {
+                job.i++;
+                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = ""; }
+            }
+            if (out === LATER) waitLater(job, entry, finish); else finish(out);
+        };
+        try { p.then(r => go(r, false), e => go(e, true)); } catch (e) { go(e, true); }
+    }
+    function flushLater(q) {
+        const list = laterQueues.get(q);
+        if (!list) return;
+        while (list.length && list[0].done) {
+            const e = list.shift();
+            try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
+        }
+        if (!list.length) laterQueues.delete(q);
+    }
+
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
@@ -1682,34 +1825,11 @@
         // (docs/host-contract.md "Cancelling"), so it is only answered to a host that can stop a
         // request (host.full()). The desktop core can't (core/http.cpp only replaces the body):
         // there that handler leaves the body as it is, the others go on, and it is logged.
+        // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            const res = key.startsWith("res:");
-            const route = key.slice(4);
-            const fns = [];
-            for (const p of plugins) {
-                const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
-                if (fn) fns.push([p.name, fn, p, p.name]);
-            }
-            for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-            if (!fns.length) return "";
-            let body = text, json = false;
-            try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
-                let r;
-                try { r = runAs(o, fn, self, body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
-                if (r === CANCEL) {
-                    if (hostFull()) return "CANCEL";
-                    console.warn(`[${who}] http ${key}: cancelled, but this host can't stop a request; sent without that handler's change`);
-                    continue;
-                }
-                if (r !== undefined) { body = r; changed = true; }
-            }
-            if (!changed) return "";
-            return typeof body === "string" && !json ? body : JSON.stringify(body);
+            return httpBody(key, path, status, text, asked);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open
