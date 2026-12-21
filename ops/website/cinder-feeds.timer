@@ -1,0 +1,10 @@
+[Unit]
+Description=Check Discord desktop versions every 15 minutes
+
+[Timer]
+OnBootSec=60s
+OnUnitInactiveSec=15min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target
