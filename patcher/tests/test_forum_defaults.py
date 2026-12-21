@@ -1,0 +1,41 @@
+"""OverrideForumDefaults' finder (phxpatch._forum_defaults): which of a forum view resolver's three
+calls are the layout and sort getters (phxpatch._forum_getter_pair). The real build is checked by
+test_build_scans.py; these are the cases a build could bring.
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_forum_defaults.py`.
+"""
+import os, sys
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import phxpatch  # noqa: E402
+
+LAYOUT, SORT, MATCH_ALL, BOTH, LAYOUT2 = 0x100, 0x200, 0x300, 0x400, 0x500
+is_layout = {LAYOUT, BOTH, LAYOUT2}.__contains__
+is_sort = {SORT, BOTH}.__contains__
+pair = lambda calls: phxpatch._forum_getter_pair(calls, is_layout, is_sort)
+
+
+def test_the_two_getters_in_any_order():
+    assert pair([SORT, MATCH_ALL, LAYOUT]) == (LAYOUT, SORT)   # 2.0.101989's order
+    assert pair([LAYOUT, SORT, MATCH_ALL]) == (LAYOUT, SORT)
+
+
+def test_one_function_of_both_shapes_is_refused():
+    # Astra's case (hub 832): it would be both hooks' target.
+    assert pair([BOTH, MATCH_ALL, MATCH_ALL]) is None
+    assert pair([BOTH, SORT, MATCH_ALL]) is None
+    assert pair([BOTH, LAYOUT, MATCH_ALL]) is None
+
+
+def test_a_missing_or_doubled_getter_is_refused():
+    assert pair([LAYOUT, MATCH_ALL, MATCH_ALL]) is None
+    assert pair([SORT, MATCH_ALL, MATCH_ALL]) is None
+    assert pair([LAYOUT, LAYOUT2, SORT]) is None
+
+
+if __name__ == "__main__":
+    for k, v in list(globals().items()):
+        if k.startswith("test_"):
+            v()
+    print("ok")

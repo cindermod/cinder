@@ -13,6 +13,16 @@ irm https://cinder.inimi.dev/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## First launch
+
+Start Discord through Cinder and sign in. After Discord connects, look for **Welcome to Cinder**.
+Open **User Settings → Cinder Settings → Plugins** to choose your plugins. If the build cannot
+show a dialog, look for a banner or a desktop notification instead.
+
+Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
+or updating Cinder while keeping those settings won’t show it again. Existing installations see it
+once when they first run a build that includes the welcome.
+
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
@@ -295,9 +305,13 @@ runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`):
-  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. On Linux/macOS, when
-  Cinder needs that update, the pause is cleared only once the update is installed, so a failed
-  download leaves it paused.
+  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. The release manifest
+  is not signed yet, so an update is installed only after a yes: on Linux/macOS `install.sh` asks
+  (`[y/N]` in a terminal, an Update / Not now window with `--gui`; `--yes` without `--gui` counts as
+  yes; with no way to ask nothing is installed); on Windows `-Gui` only asks the watcher to check,
+  and the watcher asks in a window before it installs. TODO: relax this once the manifest's
+  signature is verified. On Linux/macOS, when Cinder needs that update, the pause is cleared only
+  once the update is installed, so a failed or declined update leaves it paused.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
      `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
@@ -433,7 +447,7 @@ the draft and the `/dl` upload are published by hand.
    GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
    ```
 
-   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
    before anything is created when:
@@ -442,7 +456,7 @@ the draft and the `/dl` upload are published by hand.
    - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
-     github.com/InimicalPart/cinder;
+     github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.

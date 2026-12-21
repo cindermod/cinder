@@ -1717,10 +1717,12 @@ function Do-CheckUpdate {
         Say "Discord $target is supported by Cinder $($script:Release) ($($c.status))."
         $cfg = $script:LCfg
         # -Gui never installs: if only the new release supports $target, Cinder stays paused for it and
-        # the launcher's updater is asked to install that release (it unpauses once it is in).
+        # the launcher's updater is asked to check; it asks the user before installing that release
+        # (the release manifest is not signed yet; TODO: may ask for 'install' again once it is) and
+        # unpauses once it is in.
         if ($Gui -and (Needs-NewCinder $script:InstalledVersion $c.cinder)) {
             if (-not $cfg['pin']) { $cfg['paused'] = $target }
-            Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'install'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
+            Save-Json (Join-Path $script:CinderHome 'update-request.json') @{ action = 'check'; at = (Get-Date).ToUniversalTime().ToString('s') + 'Z' }
         } else { $cfg.Remove('paused'); $cfg.Remove('pin') }
         Save-Json $script:LauncherCfg $cfg
         $script:Record['discord_build'] = $target; Save-Json $script:RecordPath $script:Record
@@ -1736,7 +1738,7 @@ function Do-CheckUpdate {
                         if (Needs-NewCinder $script:InstalledVersion $c.cinder) { Say $t; Gui-Note $t }
                         else { Say "Cinder $($script:Release) is out; updates are off (launcher.json `"updates`"), so it is not installed." }
                     }
-                    else { Say "Cinder $($script:Release) is out; the launcher's updater installs it (launcher.json `"updates`")." }
+                    else { Say "Cinder $($script:Release) is out; the launcher's updater offers it (it installs by itself only with `"updates`": `"auto`" in launcher.json)." }
                 }
                 return
             }
