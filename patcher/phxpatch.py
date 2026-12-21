@@ -5950,6 +5950,84 @@ def _rip_target(i):
     return i.address + i.size + (d if m.group(1) == "+" else -d)
 
 
+def _pending_sum_parts(ins):
+    """The direct call targets of a small function, in order, when it adds two qwords off its
+    stack (`add r64, qword ptr [rsp + X]`) and saturates the sum to u32 (`mov reg, 0xffffffff`,
+    then `cmovae`); None when it does not."""
+    calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+    adds = any(x.mnemonic == "add" and x.op_str.startswith("r") and ", qword ptr [rsp + " in x.op_str for x in ins)
+    sat = any(x.mnemonic == "mov" and x.op_str.endswith(", 0xffffffff") for x in ins) \
+        and any(x.mnemonic == "cmovae" for x in ins)
+    return calls if adds and sat else None
+
+
+def _pending_counts(img):
+    """NoPendingCount: Phoenix's badge counts of incoming friend requests and of message requests
+    (web's RelationshipStore.getPendingCount / MessageRequestStore.getMessageRequestsCount).
+
+    The pending friend request count is two store counts added, A(out, store)[+8] +
+    B(out, store)[+8], saturated to u32, and Phoenix inlines that sum where it shows it:
+      friends_row(store) -> u32: the sum alone. The DM list's Friends row (the function naming
+          "dm-friends-link") calls it for its badge; it calls A and B and nothing else.
+      home_total(store) -> u32: the sum plus the low half of message_requests(store), saturated
+          (`add eax, ..` then a cmov to 0xffffffff); it calls A, B and message_requests and
+          nothing else.
+    message_requests(store) returns (requests, spam) in rax:rdx. The DM list's Message Requests
+    row (the function naming "dm-message-requests-link") calls it: the row shows when requests +
+    spam > 0 and its badge is requests. It is not hooked (a C++ hook cannot return rax:rdx, and
+    zeroing it would hide the row); the runtime only calls it, for home_total's own part.
+    0xcb8f8b0, 0xccecba0 and 0xcbc2280 on 2.0.101989 (A 0xcd867d0, B 0xcd8b0c0)."""
+    cache = img.__dict__.setdefault("_pending_counts_cache", {})
+    if cache:
+        return cache
+
+    def small(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return list(img.disasm(b, e)) if b == f and e - b <= 0x80 else None
+
+    rows = set()
+    for body, _ in funcs_referencing(img, "dm-friends-link"):
+        for f in _callees(img, body):
+            ins = small(f)
+            calls = _pending_sum_parts(ins) if ins else None
+            if calls and len(calls) == 2 and calls[0] != calls[1]:
+                rows.add((f, calls[0], calls[1]))
+    if len(rows) != 1:
+        raise PatchError(f"pending_friends_row: expected 1 two-count sum called by the Friends row, "
+                         f"found {[tuple(hex(v) for v in r) for r in sorted(rows)]}")
+    row, a, b = rows.pop()
+
+    mr_callees = set()
+    for body, _ in funcs_referencing(img, "dm-message-requests-link"):
+        mr_callees |= _callees(img, body)
+    homes = set()
+    for site in _call_sites(img, a):
+        try:
+            f = img.func_of(site)[0]
+        except PatchError:
+            continue
+        ins = small(f)
+        calls = _pending_sum_parts(ins) if ins else None
+        if not calls or len(calls) != 3 or calls[:2] != [a, b] or calls[2] in (a, b) or calls[2] not in mr_callees:
+            continue
+        after = [x for x in ins if x.address > next(x.address for x in ins if x.mnemonic == "call"
+                                                       and x.op_str == hex(calls[2]))]
+        if any(x.mnemonic == "add" and x.op_str.startswith("eax, e") for x in after) \
+                and any(x.mnemonic.startswith("cmov") for x in after):
+            homes.add((f, calls[2]))
+    if len(homes) != 1:
+        raise PatchError(f"pending_home_total: expected 1 sum of the two counts and the message request count, "
+                         f"found {[tuple(hex(v) for v in h) for h in sorted(homes)]}")
+    home, mr = homes.pop()
+    if row == home:
+        raise PatchError("pending_home_total: the same function as pending_friends_row")
+    cache.update(row=row, home=home, message_requests=mr, a=a, b=b)
+    return cache
+
+
 def _tray_icon_load(img):
     """NoSystemBadge: the tray icon loader, load(out, state u8 in dl, scale in r8d, ..) (0x806e4f8 on
     2.0.101321, 0x8c2f408 on 2.0.101652, 0x9b5e0c4 on 2.0.101989). It builds a table of the six
@@ -6719,6 +6797,11 @@ SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["pain
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
 SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
 SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+# NoPendingCount: the friend request badge count, the friends + message requests total, and the
+# message request count (called, not hooked)
+SYMBOLS.append(("pending_friends_row", lambda img: _pending_counts(img)["row"], "discord.exe"))
+SYMBOLS.append(("pending_home_total", lambda img: _pending_counts(img)["home"], "discord.exe"))
+SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["message_requests"], "discord.exe"))
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
