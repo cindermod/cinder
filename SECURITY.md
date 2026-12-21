@@ -97,6 +97,12 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 
+### Message history
+
+MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
+direct messages, requires enabling file logging. Existing preferences and logs are preserved.
+Disable file logging to stop future writes.
+
 ## Where the signing key lives
 
 Maps are built and signed automatically on one build machine of Inimi's (docs/map-schedule.md). The
