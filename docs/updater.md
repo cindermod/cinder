@@ -126,7 +126,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
   "latest": "0.15.0",
   "latest_build": "0.15.0+def5678",
   "notes": "...",
-  "notes_url": "https://github.com/InimicalPart/cinder/releases/tag/v0.15.0",
+  "notes_url": "https://github.com/cindermod/cinder/releases/tag/v0.15.0",
   "checked": "2026-12-19T10:00:00Z",
   "checked_at": 1797645600,
   "error": null,

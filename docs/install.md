@@ -433,7 +433,7 @@ the draft and the `/dl` upload are published by hand.
    GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
    ```
 
-   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
    before anything is created when:
@@ -442,7 +442,7 @@ the draft and the `/dl` upload are published by hand.
    - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
-     github.com/InimicalPart/cinder;
+     github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
