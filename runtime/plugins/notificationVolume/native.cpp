@@ -37,23 +37,34 @@ play_t g_play_orig = nullptr;
 
 constexpr const char* kPlugin = "NotificationVolume";
 
-// The setting as a factor, re-read only when the settings change. 100, unset or not a number:
-// no change (Vencord's default).
-std::atomic<unsigned> g_gen{~0u};
-std::atomic<float> g_factor{1.0f};
+// The settings' generation (high half) and the factor read at it (low half, a float's bits), in one
+// value: two threads reading at once can't leave one's factor under the other's generation.
+std::atomic<u64> g_cache{0xffffffffull << 32};
 
-void refresh() {
-    unsigned gen = cinder_settings_generation();
-    if (g_gen.load(std::memory_order_acquire) == gen) return;
-    nlohmann::json v = cinder_setting(kPlugin, "notificationVolume");
-    double pct = v.is_number() ? v.get<double>() : 100.0;
-    if (!std::isfinite(pct)) pct = 100.0;
-    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-    g_factor.store((float)(pct / 100.0), std::memory_order_relaxed);
-    g_gen.store(gen, std::memory_order_release);
+// The setting as a factor, re-read only when the settings change, so a sound takes the settings
+// lock once. 1 (no change) while the plugin is off; 100, unset or not a number too (Vencord's default).
+float factor() {
+    const u64 gen = cinder_settings_generation();   // before the values: a change after it is read next time
+    u64 cached = g_cache.load(std::memory_order_acquire);
+    float f;
+    if (cached >> 32 == gen) {
+        const uint32_t bits = (uint32_t)cached;
+        memcpy(&f, &bits, 4);
+        return f;
+    }
+    double pct = 100.0;
+    if (cinder_plugin_enabled(kPlugin, false)) {
+        nlohmann::json v = cinder_setting(kPlugin, "notificationVolume");
+        if (v.is_number()) pct = v.get<double>();
+        if (!std::isfinite(pct)) pct = 100.0;
+        pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    }
+    f = (float)(pct / 100.0);
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    g_cache.store(gen << 32 | bits, std::memory_order_release);
+    return f;
 }
-
-bool enabled() { return cinder_plugin_enabled(kPlugin, false); }
 
 // A volume times the factor; negative or NaN: silent.
 float scaled(float volume, float f) {
@@ -62,9 +73,7 @@ float scaled(float volume, float f) {
 }
 
 u64 __fastcall play_hook(u64 a1, u64 a2, u64 a3, float volume, u64 a5, u64 a6, u64 a7, u64 a8) {
-    if (!enabled()) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
-    refresh();
-    float f = g_factor.load(std::memory_order_relaxed);
+    float f = factor();
     if (f == 1.0f) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
     float v = scaled(volume, f);
     return g_play_orig(a1, a2, a3, v > 1.0f ? 1.0f : v, a5, a6, a7, a8);
@@ -83,9 +92,7 @@ void* g_tramps[kKinds] = {};
 // check it), so changing it in place reaches this call only. No upper limit: the factor is at most
 // 1, so it is never louder than Phoenix's, whatever scale the voice engine takes.
 void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
-    if (!enabled()) return;
-    refresh();
-    float f = g_factor.load(std::memory_order_relaxed);
+    float f = factor();
     if (f == 1.0f) return;
     uint8_t* at = nullptr;
     if (kind == kSend) {
