@@ -81,3 +81,22 @@ Run `./build-runtime.sh` to build an unsigned arm64 iPhone release and stage the
 From the repository root, run `python3 tools/ios_map.py /path/to/stock.ipa /path/to/map.json` before signing. It verifies the signed target against both bundle version numbers, compares the stock framework hash, rejects binary edits and checks the exact staged runtime. It reads two fixed ZIP members without extracting the IPA.
 
 For an isolated development fixture, supply an independently trusted test public key with `--development-public-key /path/to/development.pub`. Only experimental maps work in this mode. This check does not publish maps, install apps, or establish that a plugin ran inside a particular host.
+
+## Run it inside a Discord IPA on your own phone
+
+`CinderLoader` starts Cinder in an app that was not built from source. It shows the welcome once the app is active, and a three-finger touch and hold opens the settings. It does not change menus, read messages or alter what is sent, and it does not turn on a client Discord has not enabled for the account.
+
+You need an IPA you already have whose binaries are not encrypted. Nothing here decrypts an App Store app, and the packager refuses one.
+
+```sh
+xcodegen generate
+xcodebuild -project Cinder.xcodeproj -scheme CinderLoader -configuration Release \
+  -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/release" CODE_SIGNING_ALLOWED=NO build
+python3 ../../../tools/ios_package.py Discord.ipa build/release/Build/Products/Release-iphoneos out
+./sign-app.sh out/Payload/DiscordTest.app dev.inimi.DiscordTest
+xcrun devicectl device install app --device <udid> out/Payload/DiscordTest.app
+```
+
+The copy gets its own bundle id and sits next to the App Store Discord. It has no extensions, so no push notification previews, share sheet or screen broadcast, and `discord://` links keep opening the original. A free Apple account's signature lasts seven days and allows three apps per phone. Using a modified client is against Discord's terms.
+
+iOS does not allow unsigned code changes at run time, so hooks into Discord's native code have to be made in the package before signing. There are none yet: the bundled plugins only act on drafts passed to `CinderClient`.

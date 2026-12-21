@@ -22,6 +22,18 @@ targets:
         DEFINES_MODULE: YES
         APPLICATION_EXTENSION_API_ONLY: YES
         ENABLE_DEBUG_DYLIB: NO
+  CinderLoader:
+    type: framework
+    platform: iOS
+    sources: [Loader]
+    dependencies:
+      - target: CinderRuntime
+        embed: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.CinderLoader
+        DEFINES_MODULE: NO
+        ENABLE_DEBUG_DYLIB: NO
   Cinder:
     type: application
     platform: iOS
@@ -102,6 +114,10 @@ targets:
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cinder.app/Cinder"
         BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:
+  CinderLoader:
+    build:
+      targets:
+        CinderLoader: all
   CinderComposer:
     build:
       targets:

@@ -32,8 +32,12 @@ public struct CinderSettings: View {
 }
 
 public struct CinderWelcome: View {
+    private let hint: String?
     private let proceed: () -> Void
-    public init(proceed: @escaping () -> Void) { self.proceed = proceed }
+    public init(hint: String? = nil, proceed: @escaping () -> Void) {
+        self.hint = hint
+        self.proceed = proceed
+    }
     public var body: some View {
         VStack(spacing: 17) {
             Spacer()
@@ -42,6 +46,9 @@ public struct CinderWelcome: View {
             Text("Welcome to Cinder").font(.largeTitle.bold()).multilineTextAlignment(.center)
             Text("Choose your plugins and see what they change before you send a message.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
+            if let hint {
+                Text(hint).font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)
+            }
             Spacer()
             Button(action: proceed) {
                 Label("Choose plugins", systemImage: "slider.horizontal.3")
