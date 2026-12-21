@@ -13,7 +13,6 @@
 #import "Host.h"
 #import "Loader.h"
 #import "Phoenix.h"
-#import "PhoenixMessages.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHost = @"Cinder.iOS.host";
@@ -21,6 +20,8 @@ static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed 
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
 static NSString *const kHintSettings = @"You find Cinder at the top of Discord's settings. Touching and holding with three fingers opens it too.";
 static NSString *const kHintPhoenix = @"You find Cinder at the end of Discord's settings, under Log Out. Touching and holding with three fingers opens it too.";
+
+static NSString *const kComposer = @"message.send=yes";  // the message box uses the hooked module
 
 static CinderLoader *loader;
 
@@ -47,15 +48,19 @@ static CinderLoader *loader;
 
     loader.host = [NSMutableDictionary new];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
-    BOOL on = CinderMessages.isOn;
+    BOOL on = CinderHost.shared.changesMessages;
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
-    CinderMessages *messages = [CinderMessages new];
-    CinderTransform transform = ^(NSString *text, NSString *channel) {
-        return [messages transform:text channel:channel outcome:^(NSString *outcome) {
-            [loader count:outcome plugins:messages.plugins];
-        }];
+    CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
+    CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };
+    if (on) loader.transform = ^NSString *(NSString *text, NSString *channel) {
+        static NSInteger session;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            session = [CinderHost.shared connect:@"phoenix" features:@[@"message.send"] receive:^(NSString *feature, NSString *name, NSString *args) {}];
+            [CinderHost.shared state:session feature:@"message.send" is:@"yes"];
+        });
+        return [CinderHost.shared messageIn:session text:text channel:channel];
     };
-    if (on) loader.transform = transform;
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
                                                                  clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
     if (![watch begin]) {
@@ -69,26 +74,17 @@ static CinderLoader *loader;
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { [watch leaving]; }];
 
-    CinderTransform once = ^(NSString *text, NSString *channel) {
-        NSString *changed = transform(text, channel);
-        if (changed) CinderMarkChanged(changed, channel);
-        return changed;
-    };
-    BOOL hooked = CinderHookReactNative(on ? once : nil, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
+    BOOL hooked = CinderHookReactNative(on ? @[] : @[@"message.send"], ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
+        if ([part isEqualToString:@"started"]) [CinderHost.shared prepare];
         if ([part isEqualToString:@"running"]) {
             [watch engineRuns];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [watch settle:loader.composer]; });
         }
-        if ([part isEqualToString:@"messages"])
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                NSString *outcome = [messages prepare];
-                [loader count:[@"start-" stringByAppendingString:outcome] plugins:messages.plugins];
-            });
         dispatch_async(dispatch_get_main_queue(), ^{
             [loader reactNative:part];
-            if ([part isEqualToString:@"composer"]) [watch settle:YES];
+            if ([part isEqualToString:kComposer]) [watch settle:YES];
         });
-    }, ^(NSString *what) { [loader count:what plugins:nil]; });
+    }, ^(NSString *what) { [loader count:what]; });
     if (!hooked) {
         if (on) loader.messages = CinderMessagesStateUnsupported;
         os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
@@ -100,11 +96,10 @@ static CinderLoader *loader;
     if (loader.client) [loader describeHost];
 }
 
-- (void)count:(NSString *)what plugins:(NSArray *)plugins {
+- (void)count:(NSString *)what {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.counts) self.counts = [NSMutableDictionary new];
         self.counts[what] = @([self.counts[what] integerValue] + 1);
-        if (plugins) self.counts[@"plugins"] = plugins;
         [NSUserDefaults.standardUserDefaults setObject:self.counts forKey:kMessages];
         [NSUserDefaults.standardUserDefaults synchronize];  // the app may be closed right after a send
     });
@@ -119,7 +114,7 @@ static CinderLoader *loader;
         if (self.messages == CinderMessagesStateActive) self.messages = CinderMessagesStateLooking;
     } else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
-    if ([part isEqualToString:@"composer"]) {
+    if ([part isEqualToString:kComposer]) {
         self.composer = YES;
         [CinderLoader messagesHooked];
     } else if (self.client) [self describeHost];
@@ -144,7 +139,7 @@ static CinderLoader *loader;
     self.client.skipsLeft = self.skipsLeft;
     self.client.messages = self.messages;
     self.client.rowLeftOut = [phoenix ?: parts containsObject:phoenix ? @"settings-skipped" : @"skipped"];
-    self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings
+    self.client.settingsHint = [parts containsObject:@"settings.open=yes"] ? kHintSettings
         : [phoenix containsObject:@"settings-ready"] ? kHintPhoenix : kHint;
 }
 
@@ -211,7 +206,7 @@ static CinderLoader *loader;
 
 - (CinderClient *)cinder {
     if (!self.client) {
-        self.client = [CinderClient new];
+        self.client = [[CinderClient alloc] initWithHost:CinderHost.shared];
         [self describeHost];
     }
     return self.client;

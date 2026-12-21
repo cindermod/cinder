@@ -2,14 +2,20 @@ import SwiftUI
 
 public struct CinderSettings: View {
     @ObservedObject private var runtime: CinderRuntime
+    @State private var search = ""
     public init(runtime: CinderRuntime) { self.runtime = runtime }
 
     private var notice: (title: String, detail: String)? { runtime.messages.notice(on: runtime.changesMessages, skipsLeft: runtime.skipsLeft) }
     private var inDiscord: Bool { runtime.messages != .drafts }
+    private var found: [Bundled.Plugin] {
+        search.isEmpty ? runtime.plugins : runtime.plugins.filter {
+            $0.name.localizedCaseInsensitiveContains(search) || $0.description.localizedCaseInsensitiveContains(search)
+        }
+    }
 
     public var body: some View {
-        Form {
-            if inDiscord {
+        List {
+            if inDiscord, search.isEmpty {
                 Section {
                     Toggle("Change my messages", isOn: $runtime.changesMessages)
                         .accessibilityIdentifier("changesMessages")
@@ -19,38 +25,152 @@ public struct CinderSettings: View {
                             .accessibilityIdentifier("messagesNotice")
                     }
                 } footer: {
-                    Text(notice?.detail ?? "The plugins below act on messages you type or edit. They run on this phone.")
+                    Text(notice?.detail ?? "Plugins can act on messages you type or edit. They run on this phone.")
                 }
             }
-            Section {
-                Toggle("Text Replace", isOn: $runtime.preferences.textReplace)
-                    .accessibilityIdentifier("textReplace")
-                if runtime.preferences.textReplace {
-                    TextField("Shortcut", text: $runtime.preferences.find)
-                        .autocorrectionDisabled().textInputAutocapitalization(.never)
-                    TextField("Replacement", text: $runtime.preferences.replace, axis: .vertical)
-                }
-            } header: { Text("Plugins") } footer: {
-                Text(inDiscord ? "Replaces the shortcut wherever it appears in a message." : "Expand a shortcut in a draft. Start with /brb for “be right back”.")
-            }
-            Section {
-                Toggle("Send Timestamps", isOn: $runtime.preferences.timestamps)
-                    .accessibilityIdentifier("timestamps")
-            } footer: { Text(verbatim: "Type a time between backticks, like `18:00`, for Discord’s local time format.") }
-            Section {
-                LabeledContent("Active plugins", value: notice == nil ? String(runtime.active.count) : "None")
-                if let error = runtime.error { Text(error).foregroundStyle(.red) }
-            } footer: {
-                if !inDiscord { Text("Plugins run locally on the drafts you choose to preview.") }
-                if runtime.rowLeftOut {
+            section("Plugins", found.filter(runtime.isAvailable))
+            section("Not available on this platform", found.filter { !runtime.isAvailable($0) })
+            if runtime.rowLeftOut, search.isEmpty {
+                Section {} footer: {
                     Text("Discord closed unexpectedly, so the Cinder row is left out of Discord’s settings for now. Touch and hold with three fingers to open this screen.")
                         .accessibilityIdentifier("rowLeftOut")
                 }
             }
         }
+        .searchable(text: $search, prompt: "Search plugins")
         .navigationTitle("Cinder Settings")
-        .animation(.easeInOut(duration: 0.2), value: runtime.preferences.textReplace)
+        .onAppear { runtime.refresh() }
     }
+
+    @ViewBuilder private func section(_ title: String, _ plugins: [Bundled.Plugin]) -> some View {
+        if !plugins.isEmpty {
+            Section(title) {
+                ForEach(plugins, id: \.name) { plugin in
+                    NavigationLink { PluginPage(runtime: runtime, plugin: plugin) } label: {
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack {
+                                Text(plugin.name)
+                                Spacer()
+                                if runtime.isAvailable(plugin), runtime.isOn(plugin) { Text("On").foregroundStyle(.orange) }
+                            }
+                            Text(plugin.description).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                        }
+                    }.accessibilityIdentifier("plugin-" + plugin.name)
+                }
+            }
+        }
+    }
+}
+
+/// A plugin's page, made from what its file says about its options.
+struct PluginPage: View {
+    @ObservedObject var runtime: CinderRuntime
+    let plugin: Bundled.Plugin
+
+    private var available: Bool { runtime.isAvailable(plugin) }
+
+    var body: some View {
+        Form {
+            Section {
+                Toggle("Use this plugin", isOn: Binding(get: { available && runtime.isOn(plugin) }, set: { runtime.setOn(plugin.name, $0) }))
+                    .disabled(!available || plugin.required)
+                    .accessibilityIdentifier("enabled")
+            } header: { Text(plugin.description).textCase(nil).font(.subheadline) } footer: {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
+                    if !plugin.authors.isEmpty { Text("By " + plugin.authors.joined(separator: ", ")) }
+                }
+            }
+            if available {
+                let state = runtime.host.optionState(plugin.name)
+                ForEach(plugin.options.filter { !state.hidden.contains($0.key) }, id: \.key) { option in
+                    OptionView(runtime: runtime, plugin: plugin.name, option: option).disabled(state.disabled.contains(option.key))
+                }
+            }
+        }
+        .navigationTitle(plugin.name)
+        .navigationBarTitleDisplayMode(.inline)
+        .onAppear { if available { runtime.open(plugin.name, true) } }
+        .onDisappear { runtime.open(plugin.name, false) }
+    }
+}
+
+/// One option, by its type (OptionType in js/cinder.js).
+private struct OptionView: View {
+    @ObservedObject var runtime: CinderRuntime
+    let plugin: String
+    let option: Bundled.Plugin.Option
+
+    private var value: Any? { runtime.value(plugin, option) }
+    private func save(_ value: Any) { runtime.set(plugin, option.key, value) }
+    /// "showInChat" as "Show in chat".
+    private var title: String {
+        let words = option.key.replacingOccurrences(of: "([a-z0-9])([A-Z])", with: "$1 $2", options: .regularExpression)
+        return words.prefix(1).uppercased() + words.dropFirst().lowercased()
+    }
+
+    var body: some View {
+        switch option.type {
+        case 0:
+            section { TextOption(title: title, text: value as? String ?? "", multiline: option.multiline ?? false, number: false) { save($0) } }
+        case 1:
+            section {
+                TextOption(title: title, text: (value as? NSNumber)?.stringValue ?? "", multiline: false, number: true) {
+                    if let n = Double($0.replacingOccurrences(of: ",", with: ".")), n.isFinite { save(n) }
+                }
+            }
+        case 3:
+            section { Toggle(title, isOn: Binding(get: { value as? Bool ?? false }, set: { save($0) })).accessibilityIdentifier(option.key) }
+        case 4:
+            section {
+                let choices = option.choices ?? []
+                Picker(title, selection: Binding(get: { choices.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
+                                                 set: { if choices.indices.contains($0) { save(choices[$0].value.value) } })) {
+                    ForEach(choices.indices, id: \.self) { Text(choices[$0].label).tag($0) }
+                }
+            }
+        case 5:
+            section { SliderOption(title: title, value: (value as? NSNumber)?.doubleValue ?? 0, markers: option.markers ?? []) { save($0) } }
+        case 6:
+            if let tree = runtime.trees["setting:\(plugin):\(option.key)"] { Section { TreeView(node: tree, runtime: runtime).padding(.vertical, 6) } }
+        default: EmptyView()   // kept by the plugin itself
+        }
+    }
+
+    private func section<Content: View>(@ViewBuilder _ content: () -> Content) -> some View {
+        Section { content() } footer: { Text(option.description) }
+    }
+}
+
+private struct TextOption: View {
+    let title: String, text: String, multiline: Bool, number: Bool
+    let save: (String) -> Void
+    @State private var typed: String?
+
+    var body: some View {
+        TextField(title, text: Binding(get: { typed ?? text }, set: { typed = $0; save($0) }), axis: multiline ? .vertical : .horizontal)
+            .keyboardType(number ? .numbersAndPunctuation : .default)
+            .autocorrectionDisabled().textInputAutocapitalization(.never)
+    }
+}
+
+private struct SliderOption: View {
+    let title: String, value: Double, markers: [Double]
+    let save: (Double) -> Void
+    @State private var moving: Double?
+
+    var body: some View {
+        let low = markers.first ?? 0, high = max(markers.last ?? 100, low + 1), now = moving ?? value
+        VStack(alignment: .leading) {
+            LabeledContent(title, value: now.formatted(.number.precision(.fractionLength(0...2))))
+            Slider(value: Binding(get: { min(max(now, low), high) }, set: { moving = $0 }), in: low...high) { editing in
+                if !editing, let moving { save(moving.rounded(toPlaces: high - low > 10 ? 0 : 2)) }
+            }.accessibilityLabel(title)
+        }
+    }
+}
+private extension Double {
+    func rounded(toPlaces places: Int) -> Double { let f = pow(10, Double(places)); return (self * f).rounded() / f }
 }
 
 public struct CinderWelcome: View {

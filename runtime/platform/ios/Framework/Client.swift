@@ -34,6 +34,11 @@ public final class CinderClient: NSObject {
         self.init(runtime: CinderRuntime())
     }
 
+    /// With the host whose plugins the app's hooks use.
+    @objc public convenience init(host: CinderHost) {
+        self.init(runtime: CinderRuntime(host: host))
+    }
+
     public init(runtime: CinderRuntime) {
         self.runtime = runtime
         super.init()
