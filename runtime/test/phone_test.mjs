@@ -183,13 +183,31 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
 }
 {   // ---- what plugins see of the gateway ----
     const { makeFilter } = await import("../host/gateway.mjs");
-    const pick = makeFilter({ READY: ["session_id", "user.id", "sessions"], VOICE_STATE_UPDATE: ["user_id", "channel_id", "session_id"], MESSAGE_CREATE: ["id", "mentions.id", "embeds"] });
-    check("only the named fields", pick("MESSAGE_CREATE", { id: "1", content: "private", mentions: [{ id: "2", email: "x" }], embeds: [{ title: "t", access_token: "s" }] }),
-        { id: "1", mentions: [{ id: "2" }], embeds: [{ title: "t" }] });
+    const shapes = { user: ["id", "avatar"], embed: ["title", "author:maker", "access_token"], maker: ["name"], session: ["session_id", "status"], message: ["id", "author:user", "mentions", "mentions:user", "embeds:embed", "referenced_message:message"] };
+    const pick = makeFilter({ shapes, events: { READY: ["session_id", "user:user", "sessions:session"], VOICE_STATE_UPDATE: ["user_id", "channel_id", "session_id"], MESSAGE_CREATE: "message", SESSIONS_REPLACE: "session" } });
+    check("only the named fields", pick("MESSAGE_CREATE", { id: "1", content: "private", mentions: [{ id: "2", email: "x" }, "3"], embeds: [{ title: "t", access_token: "s", author: { name: "n", email: "x" } }] }),
+        { id: "1", mentions: [{ id: "2" }, "3"], embeds: [{ title: "t", author: { name: "n" } }] });
+    check("an author isn't sign-in data", pick("MESSAGE_CREATE", { author: { id: "1" } }), { author: { id: "1" } });
+    check("a value that became an object", pick("MESSAGE_CREATE", { id: { new_secret: "s" }, author: "s", mentions: [["s2", { new_secret: "s" }]] }), { mentions: [["s2", {}]] });
+    check("a shape in itself", pick("MESSAGE_CREATE", { id: "1", referenced_message: { id: "2", content: "x", referenced_message: null } }), { id: "1", referenced_message: { id: "2", referenced_message: null } });
+    check("a list as the event", pick("SESSIONS_REPLACE", [{ session_id: "all", x: 1 }, { session_id: "pc", status: "idle" }]), [{ session_id: "all" }, { session_id: "other-device", status: "idle" }]);
     check("other events aren't passed on", [pick("VOICE_SERVER_UPDATE", { token: "s", endpoint: "e" }), pick("constructor", {})], [undefined, undefined]);
     check("sign-in data never", pick("READY", { session_id: "mine", resume_gateway_url: "wss", analytics_token: "s", auth_session_id_hash: "h", user: { id: "1", token: "s", phone: "p" }, sessions: [{ session_id: "mine" }, { session_id: "pc" }] }),
         { session_id: "this-device", user: { id: "1" }, sessions: [{ session_id: "this-device" }, { session_id: "other-device" }] });
     check("this device's voice state is the only one of its kind", ["mine", "pc"].map(session_id => pick("VOICE_STATE_UPDATE", { user_id: "1", channel_id: "2", session_id }).session_id), ["this-device", "other-device"]);
     check("a new session", [pick("READY", { session_id: "next" }).session_id, pick("VOICE_STATE_UPDATE", { session_id: "mine" }).session_id], ["this-device", "other-device"]);
+    // The real list, with an event as Discord sends it and secrets in it.
+    const list = JSON.parse((await import("node:fs")).readFileSync(new URL("../host/gateway.json", import.meta.url), "utf8"));
+    const real = makeFilter(list);
+    const user = { id: "1", username: "u", email: "SECRET", phone: "SECRET", mfa_enabled: "SECRET", premium_type: "SECRET" };
+    const out = real("READY", { session_id: "SECRET", auth_token: "SECRET", analytics_token: "SECRET", qos_token: "SECRET", resume_gateway_url: "SECRET", auth_session_id_hash: "SECRET", static_client_session_id: "SECRET",
+        experiments: "SECRET", guild_experiments: "SECRET", apex_experiments: "SECRET", feature_flags: "SECRET", country_code: "SECRET", user_settings_proto: "SECRET", connected_accounts: ["SECRET"], user, users: [user],
+        guilds: [{ id: "2", properties: { name: "g", premium_tier: "SECRET" }, channels: [{ id: "3", type: 0, permission_overwrites: [{ id: "2", type: 0, allow: "0", deny: "1024" }] }], brand_new: "SECRET" }],
+        merged_members: [[{ user_id: "1", roles: ["4"] }]], sessions: [{ session_id: "SECRET", activities: [{ name: "a", secrets: { join: "SECRET" }, session_id: "SECRET" }] }] });
+    check("READY through the real list", [JSON.stringify(out).includes("SECRET"), out.session_id, out.user, out.guilds[0].channels[0].permission_overwrites[0].deny, out.merged_members[0][0].roles, out.sessions[0].activities[0].name],
+        [false, "this-device", { id: "1", username: "u" }, "1024", ["4"], "a"]);
+    check("no event that carries a key", ["VOICE_SERVER_UPDATE", "STREAM_SERVER_UPDATE", "AUTH_SESSION_CHANGE", "ENTITLEMENT_CREATE"].filter(t => t in list.events), []);
+    const { NEVER } = await import("../host/gateway.mjs");
+    check("the list names no sign-in field", [...Object.values(list.shapes), ...Object.values(list.events)].flat().filter(n => NEVER.test(n.split(":")[0])), []);
 }
 done();
