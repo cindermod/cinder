@@ -5003,6 +5003,78 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def _forum_getter_pair(calls, is_layout, is_sort):
+    """(layout, sort) from a forum view resolver's three calls: exactly one call of each shape,
+    two different functions, and neither of the shape of the other (one function matching both
+    shapes is no answer: it would be hooked twice). None otherwise."""
+    layout = {c for c in calls if is_layout(c)}
+    sort = {c for c in calls if is_sort(c)}
+    if len(layout) != 1 or len(sort) != 1 or layout & sort:
+        return None
+    return layout.pop(), sort.pop()
+
+
+def _forum_defaults(img):
+    """OverrideForumDefaults: Phoenix's forum default getters (web's channel record
+    getDefaultLayout / getDefaultSortOrder), both (store, channel_id):
+      layout -> u8: 2 (gallery) for a media channel (`cmp word ptr [c + T], 0x10`) or one with the
+                flag 0x400000 (`test dword ptr [c + F], 0x400000`), else default_forum_layout when
+                it is 1 or 2, else 1 (list);
+      sort   -> bool: 1 (date posted) when the same flag is set (`test byte ptr [c + F+2], 0x40`),
+                else default_sort_order (an Option<bool>: `cmp byte ptr [x + O+1], 1` then
+                `and al, byte ptr [x + O]`).
+    The forum view's state resolver calls both, and a third getter (tag "match all"), in a row; it
+    is found two calls down from the forum body (the function naming "forum-grid"). The admin
+    channel settings do not call them (they read the channel's own fields). 0xcd90610 (layout) and
+    0xcd919f0 (sort), resolver 0x113fcd41, on 2.0.101989."""
+    cache = img.__dict__.setdefault("_forum_defaults_cache", {})
+    if cache:
+        return cache
+
+    def small(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return list(img.disasm(b, e)) if b == f and e - b <= 0x100 else None
+
+    def is_layout(f):
+        ins = small(f)
+        return bool(ins) and any(x.mnemonic == "cmp" and x.op_str.startswith("word ptr [") and x.op_str.endswith(", 0x10") for x in ins) \
+            and any(x.mnemonic == "test" and x.op_str.startswith("dword ptr [") and x.op_str.endswith(", 0x400000") for x in ins) \
+            and any((x.mnemonic, x.op_str) == ("mov", "al, 2") for x in ins)
+
+    def is_sort(f):
+        ins = small(f)
+        return bool(ins) and any(x.mnemonic == "test" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 0x40") for x in ins) \
+            and any(x.mnemonic == "cmp" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 1") for x in ins) \
+            and any(x.mnemonic == "and" and x.op_str.startswith("al, byte ptr [") for x in ins)
+
+    hits = set()
+    seen = set()
+    for body, _ in funcs_referencing(img, "forum-grid"):
+        for c1 in _callees(img, body):
+            for f in [c1, *_callees(img, c1)]:
+                if f in seen:
+                    continue
+                seen.add(f)
+                ins = small(f)
+                if not ins:
+                    continue
+                calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+                if len(calls) != 3:
+                    continue
+                pair = _forum_getter_pair(calls, is_layout, is_sort)
+                if pair:
+                    hits.add((f, *pair))
+    if len(hits) != 1:
+        raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
+                         f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
+    resolver, layout, sort = hits.pop()
+    cache.update(resolver=resolver, layout=layout, sort=sort)
+    return cache
+
+
 def _image_link_hide(img):
     """ImageLink: Phoenix's check for hiding a message's text when that text is only the link that
     made its image or gif embed (Discord web's `SimpleEmbedTypes.has(embed.type) &&
@@ -5937,6 +6009,84 @@ def _rip_target(i):
     return i.address + i.size + (d if m.group(1) == "+" else -d)
 
 
+def _pending_sum_parts(ins):
+    """The direct call targets of a small function, in order, when it adds two qwords off its
+    stack (`add r64, qword ptr [rsp + X]`) and saturates the sum to u32 (`mov reg, 0xffffffff`,
+    then `cmovae`); None when it does not."""
+    calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+    adds = any(x.mnemonic == "add" and x.op_str.startswith("r") and ", qword ptr [rsp + " in x.op_str for x in ins)
+    sat = any(x.mnemonic == "mov" and x.op_str.endswith(", 0xffffffff") for x in ins) \
+        and any(x.mnemonic == "cmovae" for x in ins)
+    return calls if adds and sat else None
+
+
+def _pending_counts(img):
+    """NoPendingCount: Phoenix's badge counts of incoming friend requests and of message requests
+    (web's RelationshipStore.getPendingCount / MessageRequestStore.getMessageRequestsCount).
+
+    The pending friend request count is two store counts added, A(out, store)[+8] +
+    B(out, store)[+8], saturated to u32, and Phoenix inlines that sum where it shows it:
+      friends_row(store) -> u32: the sum alone. The DM list's Friends row (the function naming
+          "dm-friends-link") calls it for its badge; it calls A and B and nothing else.
+      home_total(store) -> u32: the sum plus the low half of message_requests(store), saturated
+          (`add eax, ..` then a cmov to 0xffffffff); it calls A, B and message_requests and
+          nothing else.
+    message_requests(store) returns (requests, spam) in rax:rdx. The DM list's Message Requests
+    row (the function naming "dm-message-requests-link") calls it: the row shows when requests +
+    spam > 0 and its badge is requests. It is not hooked (a C++ hook cannot return rax:rdx, and
+    zeroing it would hide the row); the runtime only calls it, for home_total's own part.
+    0xcb8f8b0, 0xccecba0 and 0xcbc2280 on 2.0.101989 (A 0xcd867d0, B 0xcd8b0c0)."""
+    cache = img.__dict__.setdefault("_pending_counts_cache", {})
+    if cache:
+        return cache
+
+    def small(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return list(img.disasm(b, e)) if b == f and e - b <= 0x80 else None
+
+    rows = set()
+    for body, _ in funcs_referencing(img, "dm-friends-link"):
+        for f in _callees(img, body):
+            ins = small(f)
+            calls = _pending_sum_parts(ins) if ins else None
+            if calls and len(calls) == 2 and calls[0] != calls[1]:
+                rows.add((f, calls[0], calls[1]))
+    if len(rows) != 1:
+        raise PatchError(f"pending_friends_row: expected 1 two-count sum called by the Friends row, "
+                         f"found {[tuple(hex(v) for v in r) for r in sorted(rows)]}")
+    row, a, b = rows.pop()
+
+    mr_callees = set()
+    for body, _ in funcs_referencing(img, "dm-message-requests-link"):
+        mr_callees |= _callees(img, body)
+    homes = set()
+    for site in _call_sites(img, a):
+        try:
+            f = img.func_of(site)[0]
+        except PatchError:
+            continue
+        ins = small(f)
+        calls = _pending_sum_parts(ins) if ins else None
+        if not calls or len(calls) != 3 or calls[:2] != [a, b] or calls[2] in (a, b) or calls[2] not in mr_callees:
+            continue
+        after = [x for x in ins if x.address > next(x.address for x in ins if x.mnemonic == "call"
+                                                       and x.op_str == hex(calls[2]))]
+        if any(x.mnemonic == "add" and x.op_str.startswith("eax, e") for x in after) \
+                and any(x.mnemonic.startswith("cmov") for x in after):
+            homes.add((f, calls[2]))
+    if len(homes) != 1:
+        raise PatchError(f"pending_home_total: expected 1 sum of the two counts and the message request count, "
+                         f"found {[tuple(hex(v) for v in h) for h in sorted(homes)]}")
+    home, mr = homes.pop()
+    if row == home:
+        raise PatchError("pending_home_total: the same function as pending_friends_row")
+    cache.update(row=row, home=home, message_requests=mr, a=a, b=b)
+    return cache
+
+
 def _tray_icon_load(img):
     """NoSystemBadge: the tray icon loader, load(out, state u8 in dl, scale in r8d, ..) (0x806e4f8 on
     2.0.101321, 0x8c2f408 on 2.0.101652, 0x9b5e0c4 on 2.0.101989). It builds a table of the six
@@ -6706,6 +6856,11 @@ SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["pain
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
 SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
 SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+# NoPendingCount: the friend request badge count, the friends + message requests total, and the
+# message request count (called, not hooked)
+SYMBOLS.append(("pending_friends_row", lambda img: _pending_counts(img)["row"], "discord.exe"))
+SYMBOLS.append(("pending_home_total", lambda img: _pending_counts(img)["home"], "discord.exe"))
+SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["message_requests"], "discord.exe"))
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
@@ -6726,6 +6881,9 @@ SYMBOLS.append(("masked_link_download_ret", _masked_link_download_ret, "discord.
 SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_attachment_ret, "discord.exe"))
 # NoSystemBadge: the tray icon loader (its state 1 is the unread icon)
 SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
+# OverrideForumDefaults: the forum default layout and sort order getters
+SYMBOLS.append(("forum_default_layout", lambda img: _forum_defaults(img)["layout"], "discord.exe"))
+SYMBOLS.append(("forum_default_sort", lambda img: _forum_defaults(img)["sort"], "discord.exe"))
 
 
 def _workspace_hooks(img):
