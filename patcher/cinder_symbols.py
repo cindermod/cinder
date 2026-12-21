@@ -4,7 +4,7 @@ is not good enough to start Cinder. Plain data (standard library only): the Wind
 
     (name, on, required)
     on        the platforms whose patcher finds it: w = Windows (phxpatch.SYMBOLS), l = Linux
-              (phxpatch.LINUX_SYMBOLS), m = macOS (mac_symbols.build_map and mac_ui_symbols.SYMBOLS)
+              (cinder-scan: SYMBOLS in scanner/src/finders/mod.rs), m = macOS (mac_symbols.build_map and mac_ui_symbols.SYMBOLS)
     required  the platforms where a build without it is refused (Windows: update.py; macOS:
               cinder_mac.REQUIRED). Linux records the same intent but does not enforce it:
               linux.py turns any missing symbol's feature off and starts.
@@ -151,7 +151,7 @@ GROUPS = [
     ]),
     ("Plugin element sites: plugin elements in Discord's UI (ui/ui_inject.cpp, mac ui_inject_mac.cpp)", [
         ("ui_site_rail_item", "wlm", ""),
-        ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site (see LINUX_UI_SITES)
+        ("ui_site_account_panel", "wm", ""),           # Linux and 2.0.101989: a frame region, no site
         ("user_panels_child_call", "w", ""),          # a call site: used where ui_site_account_panel is gone
         ("ui_site_typing", "wlm", ""),
         ("ui_site_chatbar_gift", "wlm", ""),
@@ -316,45 +316,6 @@ GROUPS = [
         ("client_mods_false", "w", ""),
     ]),
 ]
-
-# Linux symbols and fields only cinder-scan (scanner/src/finders) looks for. The Python Linux scan
-# (phxpatch.LINUX_SYMBOLS, linux_fields) is being retired and gets no new finders, so its maps lack
-# these: scanner/tests/oracle.py leaves them out of its comparison, and the registry tests
-# (patcher/tests/test_symbol_decls.py) check that these are exactly what the two scans differ by.
-LINUX_RUST_ONLY = (
-    "message_menu_entry_item",
-    "message_menu_collect",
-    "menu_user_build",
-    "menu_user_collect",
-    "menu_user_kind_build",
-    "menu_user_build_guild",
-    "menu_user_build_members",
-    "menu_channel_build",
-    "menu_gdm_build",
-    "menu_finish",
-    "menu_items_grow",
-    "menu_item_new_inner",
-    "menu_profile_actions_build",
-    "menu_guild_build",
-    "menu_guild_finish",
-    "menu_guild_click",
-    "menu_guild_item_new",
-    "menu_guild_items_grow",
-    "menu_search_result_build",
-    "menu_role_item",
-    "menu_role_open",
-    "menu_emoji_build",
-    "menu_chain_item_new",
-    "menu_chain_icon",
-    "menu_chain_set_click",
-    "menu_chain_push",
-    "menu_chain_alloc",
-    "toast_show",
-)
-LINUX_RUST_ONLY_FIELDS = (
-    "menu_ctx_message",
-    "menu_user_by_kind",
-)
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}
 DECLS = [d for _, ds in GROUPS for d in ds]

@@ -32,8 +32,8 @@ sign: Inimi's step. Asks for the map signing
 password without echo; the key stays in memory. Nothing is written
 unless the key is the one in patcher/map_pubkey.py.
 
-Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
-or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned:
+Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan,
+fetch needs brotli. Windows x64 and Linux x64 builds can be scanned:
 tools/mapplatforms.py has one adapter per platform, and the others say why they can't be scanned yet.
 """
 import argparse

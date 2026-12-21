@@ -368,7 +368,7 @@ void click_actions_note_menu(uint8_t* ctx) {
 
 #ifdef __linux__
 // Clicks on plugin elements (ui_inject) on Linux, apart from message clicks: Phoenix's
-// Hitbox::is_hovered and the listener offsets from the symbol map (phxpatch _lx_listener_fields),
+// Hitbox::is_hovered and the listener offsets from the symbol map (listener_fields in scanner/src/finders/misc.rs),
 // and Cinder's own push (Phoenix's Linux build allocates with malloc/free).
 static void* lx_alloc8(size_t align, size_t size) {
     void* p = nullptr;

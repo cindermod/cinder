@@ -172,6 +172,6 @@ One list per role, read by every place that installs or checks them:
 
 | File | For | Read by |
 |---|---|---|
-| `patcher/requirements-scan.txt` | the Python scanner (`phxpatch.py`: the Windows and macOS scans, and the reference `scanner/tests` compares the Rust Linux scanner with) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
+| `patcher/requirements-scan.txt` | the Python scanner (`phxpatch.py`: the Windows and macOS scans) | `installer/requirements-build.txt`, `patcher/requirements-test.txt` (Linux installs need none of it: their scanner is `cinder-scan`) |
 | `patcher/requirements-test.txt` | the Python tests and installer dry runs | CI (`pip install -r`) |
 | `installer/requirements-build.txt` | `installer/build.py` (Cinder.exe, scanner frozen in) | `installer/build.py`, which checks it before building |

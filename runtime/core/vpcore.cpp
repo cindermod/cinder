@@ -324,7 +324,7 @@ static bool patch_code(uint8_t* at, const uint8_t* bytes, size_t n) {
 
 // Phoenix's crash reporter uploads to Sentry with every loaded library listed, Cinder's included.
 // Its gate has a "no DSN in this build" outcome: the DSN checks into it (crash_reports_gate_branch,
-// _2..., one per path through CRASH_REPORTS; phxpatch _lx_crash_gate) become unconditional, so
+// _2..., one per path through CRASH_REPORTS; crash_gate in scanner/src/finders/text.rs) become unconditional, so
 // Phoenix logs "crash reports off". cinder_symbol has already checked each site's bytes.
 static bool crash_reports_off() {
     int patched = 0;

@@ -22,7 +22,7 @@ python tools/mapjob.py --root <root> --cinder-min 0.39.0 [--channels stable,ptb,
 - `3`: another run holds the lock.
 - `4`: the run itself stopped with an error (for example `fetch` raised, or the disk filled up), or `last-run.json` couldn't be written. The error is in `last-run.json` (`problems`) when it could be written, and in the job's output. `job.lock` is removed either way.
 
-**Needs:** Python 3.11+, `brotli` (`tools/requirements-maps.txt`), `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux), and for `--to` an `rsync` or `scp` that logs in to the map server with a key, without a prompt. The job never asks for anything.
+**Needs:** Python 3.11+, `brotli` (`tools/requirements-maps.txt`), `patcher/requirements-scan.txt` for the win scan, `cinder-scan` for the linux one, and for `--to` an `rsync` or `scp` that logs in to the map server with a key, without a prompt. The job never asks for anything.
 
 ## The signing key on the build machine
 

@@ -28,7 +28,7 @@ def test_every_registered_symbol_reads_as_words():
     names = set()
     try:
         import phxpatch
-        names |= {n for n, _, _ in phxpatch.SYMBOLS} | {n for n, _ in phxpatch.LINUX_SYMBOLS}
+        names |= {n for n, _, _ in phxpatch.SYMBOLS}
     except ImportError:   # numpy, pefile, capstone missing: the declarations still cover it
         pass
     try:

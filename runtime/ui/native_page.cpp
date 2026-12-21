@@ -2629,7 +2629,7 @@ void* sw_label_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inne
 void* sw_desc_inlined(void* out, void* self, SStr* s) { return sw_set(g_sw_inner_desc, out, self, s); }
 
 #ifndef _WIN32
-// Optional: button style fields from the patcher (Linux: phxpatch._lx_button_style, macOS:
+// Optional: button style fields from the patcher (Linux: button_style in scanner/src/finders/native.rs, macOS:
 // mac_ui_symbols._button_style); plain text buttons without them.
 void read_button_styles() {
     int64_t* const style[] = {&g_btn_variant, &g_btn_scale, &g_btn_icon};

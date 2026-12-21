@@ -472,7 +472,7 @@ void* chat_hook_for(int i) { return chat_hooks_of(i, typename MakeSeq<kChatKindC
 // ("settings-footer-version", Click to copy version), under its text and above the links, where
 // Vencord's info rows are. Each line is drawn with Phoenix's own Text in the build line's
 // typography variant and colour (so it follows the theme), and is added to the text the element
-// copies. Two of the footer's own pieces are changed (phxpatch _lx_footer_text finds them):
+// copies. Two of the footer's own pieces are changed (scanner/src/finders/footer.rs finds them):
 //   - the call that puts the build line's row into the element (footer_version_child_call) goes to
 //     footer_child, which hands it a column of that row and Cinder's lines instead;
 //   - footer_copy_text (called by the footer alone) is hooked: it reads the version info whose

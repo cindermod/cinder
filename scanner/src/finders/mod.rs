@@ -1,7 +1,6 @@
-//! The Linux finders: phxpatch.py's LINUX_SYMBOLS and linux_fields, in the same order, so the map
-//! this writes is byte for byte the one the Python scan writes.
+//! The Linux finders, in the order the map lists what they find (tests/golden checks it byte for byte).
 //!
-//! One module per group of finders; each ports the Python named in its header.
+//! One module per group of finders. Most are ported from the Python named in their header (lib.rs).
 pub mod footer;
 pub mod gateway;
 pub mod menus;
@@ -21,7 +20,7 @@ use util::{Fields, Miss, Scan, R};
 
 pub type Finder = fn(&Scan, &str) -> R<u64>;
 
-/// phxpatch's LINUX_SYMBOLS, in order: (name, its group, the group's finder).
+/// Every Linux symbol, in the map's order: (name, its group, the group's finder).
 pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("gateway_peek", "gateway", gateway::symbol),
     ("gateway_parse_a", "gateway", gateway::symbol),
@@ -117,8 +116,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("rest_encode_body", "net", net::symbol),
     ("rest_future_poll", "net", net::symbol),
     ("rest_future_drop", "net", net::symbol),
-    // cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY): no Python finder, so they come
-    // after the symbols the Python scan also looks for.
+    // Added after the port, so after the ported ones.
     ("message_menu_entry_item", "menus", menus::symbol),
     ("message_menu_collect", "menus", menus::symbol),
     ("menu_user_build", "navmenus", navmenus::symbol),
@@ -149,7 +147,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("toast_show", "toast", toast::symbol),
 ];
 
-/// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
+/// The field finders, in order: each adds its fields to the map (later keys keep their first
 /// position, like dict.update) or adds an error. The second item is the symbol group whose search
 /// the fields come from: they run right after that group's symbols, on the same thread.
 pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
@@ -164,7 +162,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (misc::request_frame_force, None),              // _lx_request_frame_force
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
-    // cinder-scan only (LINUX_RUST_ONLY_FIELDS), after the Python scan's fields
+    // added after the port
     (menus::fields, Some("menus")),           // menu_ctx_message
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
 ];
@@ -286,7 +284,7 @@ pub fn scan_threads(flag: Option<&str>) -> Result<usize, String> {
     threads(flag, std::env::var("CINDER_SCAN_THREADS").ok().as_deref(), std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
-/// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
+/// The whole scan: symbols, then fields. `only`: look for these symbols alone (and no fields), for
 /// checking one group. The finder chains run on the image's pool (`Elf::open`'s threads); the
 /// result does not depend on how many (each finder's result depends only on the image). Progress
 /// comes as the scan goes: a Look as each symbol's finder starts, a Hit as one finds its symbol.

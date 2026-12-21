@@ -73,18 +73,6 @@ def test_windows_registry():
     assert all(C.is_declared(n) or C.is_pattern_helper(n) for n in P.OPTIONAL_SYMBOLS)
 
 
-def test_linux_registry():
-    """The Python Linux scan finds every Linux symbol but those only cinder-scan looks for."""
-    P = _phxpatch()
-    reg = [n for n, _ in P.LINUX_SYMBOLS]
-    rust_only = set(C.LINUX_RUST_ONLY)
-    assert not set(reg) & rust_only, f"the Python scan has finders for {sorted(set(reg) & rust_only)}: not Rust-only"
-    assert set(reg) | rust_only == set(C.declared("l")), (
-        f"registered, not declared: {sorted(set(reg) - set(C.declared('l')))}; "
-        f"declared, not registered: {sorted(set(C.declared('l')) - set(reg) - rust_only)}")
-    assert P.LINUX_OPTIONAL_SYMBOLS == set(reg) - set(C.required("l"))
-
-
 RUST_FINDERS = os.path.join(REPO, "scanner", "src", "finders")
 
 
@@ -96,54 +84,13 @@ def _rust_symbols():
     return re.findall(r'^\s*\("([a-z0-9_]+)", "[a-z_]+", \w+::symbol\),', body, re.M)
 
 
-def test_rust_linux_registry():
-    """cinder-scan finds exactly the Linux symbols, each once, the Rust-only ones last (after the
-    Python scan's, so a map keeps the Python scan's order for those)."""
+def test_linux_registry():
+    """cinder-scan finds exactly the Linux symbols, each once."""
     names = _rust_symbols()
     assert len(names) == len(set(names)), "a symbol twice in cinder-scan's SYMBOLS"
     assert set(names) == set(C.declared("l")), (
         f"in cinder-scan, not declared: {sorted(set(names) - set(C.declared('l')))}; "
         f"declared, not in cinder-scan: {sorted(set(C.declared('l')) - set(names))}")
-    k = len(C.LINUX_RUST_ONLY)
-    assert names[len(names) - k:] == list(C.LINUX_RUST_ONLY), "the Rust-only symbols must come last, in LINUX_RUST_ONLY's order"
-    assert all(C.is_declared(n) and "l" in dict((d[0], d[1]) for d in C.DECLS)[n] for n in C.LINUX_RUST_ONLY)
-    assert not set(C.LINUX_RUST_ONLY) & set(C.required("l")), "a Rust-only symbol must not be required"
-
-
-def test_rust_only_fields_are_found_and_read():
-    """Each Rust-only field is written by a cinder-scan finder and read by the runtime."""
-    rust = "".join(open(p).read() for p in glob.glob(os.path.join(RUST_FINDERS, "*.rs")))
-    runtime = {f for _, text in runtime_sources() for f in FIELD.findall(text)}
-    for f in C.LINUX_RUST_ONLY_FIELDS:
-        assert f'"{f}"' in rust, f"{f}: no cinder-scan finder writes it"
-        assert f in runtime, f"{f}: the runtime does not read it (cinder_field)"
-
-
-def test_oracle_skips_only_the_rust_only_names(tmp_path=None):
-    """scanner/tests/oracle.py: a Rust map with the Rust-only symbols and fields is the Python one;
-    any other difference is not."""
-    import json, pathlib, subprocess, tempfile
-    if tmp_path is None:   # the minimal runner below
-        tmp_path = pathlib.Path(tempfile.mkdtemp())
-    oracle = os.path.join(REPO, "scanner", "tests", "oracle.py")
-    sym = {"a": {"rva": 1, "head": "00"}}
-    py = {"map": {"symbols": dict(sym), "fields": {"f": 1}}, "errors": []}
-    extra_s = {n: {"rva": 2 + i, "head": "11"} for i, n in enumerate(C.LINUX_RUST_ONLY)}
-    extra_f = {n: 3 for n in C.LINUX_RUST_ONLY_FIELDS}
-
-    def run(rust):
-        (tmp_path / "r.json").write_text(json.dumps(rust))
-        (tmp_path / "p.json").write_text(json.dumps(py))
-        return subprocess.run([sys.executable, oracle, str(tmp_path / "r.json"), str(tmp_path / "p.json")],
-                              capture_output=True, text=True)
-
-    r = run({"symbols": {**sym, **extra_s}, "fields": {"f": 1, **extra_f}})
-    assert r.returncode == 0, r.stdout
-    assert "rust only" in r.stdout
-    r = run({"symbols": {**sym, **extra_s, "b": {"rva": 9, "head": "22"}}, "fields": {"f": 1, **extra_f}})
-    assert r.returncode == 1, r.stdout
-    r = run({"symbols": {**sym, **extra_s}, "fields": {"f": 1, **extra_f, "g": 4}})
-    assert r.returncode == 1, r.stdout
 
 
 def test_mac_registry():

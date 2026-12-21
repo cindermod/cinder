@@ -1160,7 +1160,7 @@ def _frame_stores(c, site, fend, out_reg="8"):
 @_cached
 def _button_style(c):
     """Button style fields, written by Phoenix's call sites right after Button::new (as on Linux,
-    phxpatch._lx_button_style):
+    button_style in scanner/src/finders/native.rs):
       ui_button_icon     u16, 0xffff in new; of those, the halfword callers set to icon ids most
       ui_button_scale    u8, 2 (medium) in new; of those, the byte callers set to 1 (small) most
       ui_button_variant  u8; the byte callers set to the most different small values (0 primary,

@@ -1,10 +1,8 @@
 # Reference symbol maps
 
-For each Phoenix build listed, the `vp-symbols.json` that patcher/linux.py's Python scan wrote,
-byte for byte, followed by the symbols and fields only `cinder-scan` looks for
-(patcher/cinder_symbols.py `LINUX_RUST_ONLY`, `LINUX_RUST_ONLY_FIELDS`: last in "symbols" and in
-"fields"). Those were added from a reviewed `cinder-scan` run, each entry Python wrote kept as it
-was; `cargo test --test rust_only` with `CINDER_TEST_PHOENIX` set checks them one by one.
+For each Phoenix build listed, its `vp-symbols.json`. The first entries are what the old Python scan
+wrote, byte for byte. The later ones (the menus and `toast_show`, and the fields `menu_ctx_message`
+and `menu_user_by_kind`) came after it and are from a reviewed `cinder-scan` run.
 `cinder-scan` has to write exactly these files. Each is named by its `version` (the
 first 12 hex digits of the binary's sha256).
 
@@ -19,11 +17,9 @@ counts): the map has to equal the reference at each, and the errors (`--errors`)
 at each. The scan's output may not depend on its thread count; how it splits the work at a given
 count also depends on timing (threads share one budget), so the unit tests (`cargo test`) check
 every split that can occur against one thread. Check the release binary too
-(`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc. While the
-Python Linux finders still exist, `tests/oracle.py` also compares against a live Python run.
+(`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc.
 
 To add a build:
-1. Make sure the Python scan (or, once it is gone, a reviewed Rust scan) finds every symbol that
-   build has.
+1. Review `cinder-scan`'s map: it finds every symbol that build has, each at the right function.
 2. Add its map here.
 3. Add a row to the table above.

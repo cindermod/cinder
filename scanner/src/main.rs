@@ -36,8 +36,8 @@ fn status_kib(key: &str) -> u64 {
 
 fn hex(h: impl AsRef<[u8]>) -> String { h.as_ref().iter().map(|b| format!("{b:02x}")).collect() }
 
-/// `dump-index <binary> <needles...>`: digests of every index, to diff against
-/// patcher/tests/dump_index.py's output for the same binary.
+/// `dump-index <binary> <needles...>`: digests of every index, to diff between two
+/// versions of cinder-scan on the same binary.
 fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
     let img = Elf::open(path, cinder_scan::finders::scan_threads(None)?)?;

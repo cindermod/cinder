@@ -1,6 +1,6 @@
-//! The user, channel and group DM menus on Linux (runtime/ui/nav_menus.cpp): no Python finder,
-//! cinder-scan only (patcher/cinder_symbols.py LINUX_RUST_ONLY). Checked on 2.0.101686 and
-//! 2.0.101989, which build these menus as Windows 2.0.101989 does, in the SysV ABI:
+//! The user, channel and group DM menus on Linux (runtime/ui/nav_menus.cpp): written here first,
+//! not ported. Checked on 2.0.101686 and 2.0.101989, which build these menus as Windows 2.0.101989
+//! does, in the SysV ABI:
 //!   - menu_channel_build(out, channel, ...) and menu_gdm_build(out, channel, ...): the one function
 //!     of channel_menu.rs referring to "Collapse All Categories", and of group_dm.rs to "Leave Group".
 //!     Both push their items inline (`if len == cap { grow_one(&vec) }`, then `imul rdi, len, size`

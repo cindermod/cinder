@@ -190,15 +190,13 @@ class Win(Platform):
 
 class Linux(Platform):
     """Linux x64: the Phoenix binary is never patched (the runtime is preloaded), so a map is its
-    symbols and fields only, with no edits. The scan is the Rust cinder-scan when this host has it,
-    else patcher/phxpatch.py's Linux finders (the _lx_* ones; numpy, capstone and pefile); both
-    write the same map for a build (scanner/tests/golden.sh). build.json's "scanner" says which one
-    ran, and the pipeline copies it into the map's checks."""
+    symbols and fields only, with no edits. The scan is cinder-scan (scanner/, Rust): a host
+    without it cannot make linux maps. build.json's "scanner" says which one ran, and the pipeline
+    copies it into the map's checks."""
     name = "linux"
     arches = ("x64",)
     not_scannable = {"arm64": "linux arm64: no arm64 finders or runtime (and Discord ships no linux arm64 build)"}
     EXE = "bin/discord-phoenix"
-    PY_MODULES = ("numpy", "capstone", "pefile")          # what phxpatch imports
     SCAN_TIMEOUT = 3600
 
     def exe(self, stock):
@@ -224,20 +222,12 @@ class Linux(Platform):
         named = f"CINDER_SCAN={env} is not a file, " if env else ""
         return None, f"{named}no {exe} on PATH or in scanner/target/release"
 
-    def python_ok(self):
-        import importlib.util
-        lacking = [m for m in self.PY_MODULES if importlib.util.find_spec(m) is None]
-        return not lacking, f"the Python finders need {', '.join(lacking)} (patcher/requirements-scan.txt)"
-
     def scanner(self):
-        """("cinder-scan", path), ("python", None), or raise NotScannable with why neither is here."""
+        """cinder-scan's path, or raise NotScannable with why there is none."""
         path, why = self.native()
-        if path:
-            return "cinder-scan", path
-        ok, why_py = self.python_ok()
-        if ok:
-            return "python", None
-        raise NotScannable(f"linux: needs cinder-scan ({why}; build it with cargo in scanner/), or {why_py}")
+        if not path:
+            raise NotScannable(f"linux: needs cinder-scan ({why}; build it with cargo in scanner/)")
+        return path
 
     def available(self):
         try:
@@ -276,25 +266,10 @@ class Linux(Platform):
             errors = [tuple(e) for e in json.load(f)]
         return names, m["symbols"], m["fields"], errors
 
-    def scan_python(self, binary):
-        """patcher/phxpatch.py's Linux scan, as patcher/linux.py runs it: (names, symbols, fields,
-        errors)."""
-        import phxpatch
-        img = phxpatch.open_image(binary)
-        names = phxpatch.symbol_names(img)
-        syms, errors = phxpatch.symbols(img)
-        fields, ferrors = phxpatch.linux_fields(img)
-        return names, syms, fields, [tuple(e) for e in errors + ferrors]
-
-    def scanner_id(self, kind, helper):
-        """What made the map, for its checks: the helper's sha256 (cinder-scan has no --version), or
-        the patcher's hash as linux.py keys its scan cache by."""
+    def scanner_id(self, helper):
+        """What made the map, for its checks: the helper's sha256 (cinder-scan has no --version)."""
         import patchmap
-        if kind == "cinder-scan":
-            return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"
-        import buildinfo
-        names = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
-        return f"python phxpatch patcher:{buildinfo.patcher_hash(PATCHER, names)}"
+        return f"cinder-scan sha256:{patchmap.sha256_file(helper)}"
 
     def scan(self, stock, work):
         """The binary's symbols and fields into work/<phoenix-build>/ (build.json with no edits and
@@ -309,12 +284,9 @@ class Linux(Platform):
         binary = os.path.join(stock, *self.EXE.split("/"))
         if not os.path.isfile(binary):
             raise ValueError(f"{stock}: no {self.EXE}")
-        kind, helper = self.scanner()
+        helper = self.scanner()
         sha = patchmap.sha256_file(binary)
-        if kind == "cinder-scan":
-            names, syms, fields, errors = self.scan_native(helper, binary, sha, work)
-        else:
-            names, syms, fields, errors = self.scan_python(binary)
+        names, syms, fields, errors = self.scan_native(helper, binary, sha, work)
         required = set(cinder_symbols.required("l"))
         optional = {n for n in names if cinder_symbols.is_declared(n) and n not in required}
         why = {}
@@ -329,7 +301,7 @@ class Linux(Platform):
         hard += [{"patch": n, "error": e} for n, e in errors if n not in names]   # "fields"
         folder = os.path.join(work, name)
         os.makedirs(folder, exist_ok=True)
-        info = {"version": name, "status": "failed" if hard else "ok", "scanner": self.scanner_id(kind, helper),
+        info = {"version": name, "status": "failed" if hard else "ok", "scanner": self.scanner_id(helper),
                 "sources": {self.EXE: sha}, "edits": [], "errors": hard, "warnings": warnings}
         with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(info, f, indent=2)
@@ -344,8 +316,8 @@ class Linux(Platform):
 
     def verify(self, m, stock):
         """patchmap.verify for the file hashes; the symbol heads are checked against the binary as
-        the scanners read it: each PT_LOAD at its address and .rela.dyn's R_X86_64_RELATIVE
-        relocations applied for a load base of 0 (phxpatch.ElfImage), so a head in the GOT or
+        cinder-scan reads it: each PT_LOAD at its address and .rela.dyn's R_X86_64_RELATIVE
+        relocations applied for a load base of 0 (scanner/src/image.rs), so a head in the GOT or
         .data.rel.ro matches as scanned."""
         import patchmap
         problems, states = patchmap.verify({**m, "symbols": {}}, stock)
@@ -371,7 +343,7 @@ class Linux(Platform):
 
 
 class LoadedElf:
-    """An x86-64 ELF read as phxpatch.ElfImage maps it (PT_LOAD segments at their addresses, zero
+    """An x86-64 ELF read as cinder-scan maps it (PT_LOAD segments at their addresses, zero
     past each one's file bytes, R_X86_64_RELATIVE relocations from .rela.dyn applied at load base
     0), for a few short reads. Plain Python: no numpy, any host."""
 
