@@ -4,7 +4,8 @@
 set -e
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/cinder-modal-queue-test.$$
-${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -I. test/modal_queue_test.cpp -o "$out"
+. test/sanitize.inc
+${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra $SAN_FLAGS -I. test/modal_queue_test.cpp -o "$out"
 if "$out"; then rc=0; else rc=$?; fi
 rm -f "$out"
 exit $rc

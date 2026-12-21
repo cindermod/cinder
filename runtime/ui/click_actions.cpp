@@ -15,16 +15,21 @@
 // Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
 #include <windows.h>
 #include "core/seh.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <mutex>
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <thread>
 #include "MinHook.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "json.hpp"
+#include "ui/key_settle.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
@@ -254,6 +259,7 @@ const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (vo
 std::mutex g_key_mu;
 std::string g_key_cmds;
 ULONGLONG g_key_cmds_at = 0;
+KeySettle g_key_settle;   // under g_key_mu
 std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move
 void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (phase != kPhaseBubble || g_failed) return;
@@ -261,8 +267,12 @@ void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         if (g_key_cmds.empty()) return;
+        // g_key_cmds_at is when they may run (later than queued when a jump has to settle first):
+        // a move before then (the user's own) leaves them for the posted one.
+        ULONGLONG now = GetTickCount64();
+        if (now < g_key_cmds_at) return;
         res.swap(g_key_cmds);
-        if (GetTickCount64() - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
+        if (now - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
     }
     run_commands(res, 0, window, app, true);
 }
@@ -485,8 +495,14 @@ bool click_actions_install() {
     return g_on;
 }
 
+// Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
+bool click_actions_on() { return g_on && !g_failed && g_mouse_move_list; }
+
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
-// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor.
+// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
+// "settle": N (a jump to the message was opened in the same keypress), they wait N ms, and so do the
+// commands of later presses until then (ui/key_settle.h), so the reply or edit starts in the view
+// the jump opened rather than racing it.
 void click_actions_run_later(const std::string& res) {
     if (!g_on || g_failed || !g_mouse_move_list) {
         static std::atomic<bool> told{false};
@@ -495,25 +511,59 @@ void click_actions_run_later(const std::string& res) {
                    : !g_on ? "message clicks are off on this build" : "the mouse-move listeners are unknown");
         return;
     }
+    unsigned settle = 0;
+    {
+        auto j = nlohmann::json::parse(res, nullptr, false);
+        if (j.is_object() && j.contains("settle") && j["settle"].is_number_unsigned())
+            settle = (unsigned)std::min<uint64_t>(2000, j["settle"].get<uint64_t>());
+    }
+    uint64_t post_in = 0, at = 0;
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         g_key_cmds = res;
-        g_key_cmds_at = GetTickCount64();
+        at = g_key_cmds_at = g_key_settle.queue(GetTickCount64(), settle, &post_in);
     }
 #ifdef _WIN32
-    HWND w = GetForegroundWindow();
-    DWORD pid = 0;
-    GetWindowThreadProcessId(w, &pid);
-    if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
-    POINT pt{};
-    GetCursorPos(&pt);
-    ScreenToClient(w, &pt);
-    // Phoenix skips a move to where the mouse already is, so one pixel over and back.
-    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
-    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+    auto post = [] {
+        HWND w = GetForegroundWindow();
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
+        POINT pt{};
+        GetCursorPos(&pt);
+        ScreenToClient(w, &pt);
+        // Phoenix skips a move to where the mouse already is, so one pixel over and back.
+        PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
+        PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+    };
+    if (post_in == KeySettle::kNone) return;   // the move already on its way finds them
+    if (!post_in) return post();
+    try {
+        // Until key_move's clock reads `at`: Sleep alone can return a tick early, and the move would
+        // be skipped with nothing to post another (the 1-in-4 stuck settle).
+        std::thread([post, at] {
+            if (!key_settle_wait(at, [] { return (uint64_t)GetTickCount64(); }, [](uint64_t n) { Sleep((DWORD)n); }))
+                vp_log("clicks: the tick clock didn't reach the settle deadline, posting the move anyway");
+            post();
+        }).detach();
+    } catch (const std::exception& e) {
+        // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
+    }
 #else
+    (void)post_in; (void)at;
     vp_log("clicks: keybind commands are not run on this platform yet");
 #endif
+}
+
+// Drops keybind commands that haven't run yet (the channel changed or their plugin stopped while a
+// jump settled). Whether any were waiting.
+bool click_actions_drop_key_commands() {
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    bool had = !g_key_cmds.empty();
+    g_key_cmds.clear();
+    return had;
 }
 
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
