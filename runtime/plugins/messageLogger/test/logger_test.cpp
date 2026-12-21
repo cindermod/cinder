@@ -9,6 +9,7 @@
 #include <windows.h>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <string>
 #include "core/log.h"
@@ -259,6 +260,63 @@ int main() {
     msg_in("MESSAGE_CREATE", "910", "15920", "a");
     msg_in("MESSAGE_UPDATE", "910", "15920", "b");
     check(!entry("910", "15920").is_null(), "ignoreChannels: moved out of the category (CHANNEL_UPDATE), logged");
+
+    // ---- An edit or delete waits for the queued frames only if they matter to it ---------------
+    {
+        settings("");
+        create("2001", "44", "cached");
+        cinder_defer_drain();
+        std::promise<void> gate;
+        std::shared_future<void> open = gate.get_future().share();
+        cinder_defer([open] { open.wait(); });   // the background thread is busy, as while it reads READY
+        event("READY", {{"user", {{"id", "44"}}}, {"guilds", json::array()}});
+        create("2002", "45", "queued");
+        auto returns = [](std::future<std::string>& f) { return f.wait_for(std::chrono::milliseconds(300)) == std::future_status::ready; };
+        auto unknown_edit = std::async(std::launch::async, [] { return edit("2003", "45", "never seen"); });
+        auto unknown_del = std::async(std::launch::async, [] { return del("2004"); });
+        bool edit_now = returns(unknown_edit), del_now = returns(unknown_del);
+        auto queued_del = std::async(std::launch::async, [] { return del("2002"); });
+        auto cached_del = std::async(std::launch::async, [] { return del("2001"); });
+        bool queued_waits = !returns(queued_del), cached_waits = !returns(cached_del);
+        gate.set_value();
+        check(edit_now && unknown_edit.get().empty(), "an edit of an unknown message does not wait for the queue");
+        check(del_now && unknown_del.get().empty(), "a delete of an unknown message does not wait for the queue");
+        check(queued_waits && content_of(queued_del.get()).find("queued") == 0, "a delete of a queued message waits for it and keeps it");
+        check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for the queue and keeps it");
+    }
+    // ---- READY and GUILD_CREATE: only the user's id and the servers' channels are read ---------
+    {
+        settings(R"("ignoreChannels":"777","ignoreSelf":true)");
+        // the same keys elsewhere, and channels without a parent, must not count
+        json user = {{"username", "x"}, {"nested", {{"id", "9"}}}, {"id", "51"}};
+        json channels = {{{"id", "920"}, {"parent_id", "777"}, {"recipients", {{{"id", "921"}, {"parent_id", "777"}}}}, {"tags", {{"id", "0"}}}},
+                         {{"id", "922"}, {"parent_id", nullptr}}, {{"parent_id", "777"}}};
+        json guild = {{"id", "g3"}, {"roles", {{{"id", "923"}, {"parent_id", "777"}}}}, {"channels", channels},
+                      {"threads", {{{"id", "924"}, {"parent_id", "777"}}}}};
+        event("READY", {{"sessions", {{{"id", "8"}}}}, {"user", user}, {"guilds", {guild}},
+                        {"private_channels", {{{"id", "925"}, {"parent_id", "777"}}}}, {"users", {{{"id", "52"}}}}});
+        int n = 0;
+        auto logged = [&](const char* channel, const char* author) {
+            std::string id = "30" + std::to_string(n++);
+            for (const char* t : {"MESSAGE_CREATE", "MESSAGE_UPDATE"})
+                feed(t, json({{"t", t}, {"op", 0}, {"d", {{"id", id}, {"channel_id", channel}, {"content", t}, {"author", {{"id", author}}}}}}).dump());
+            return !entry(channel, id.c_str()).is_null();
+        };
+        check(!logged("920", "45") && !logged("924", "45"), "READY: a server's channels and threads get their parents");
+        check(logged("921", "45") && logged("922", "45") && logged("923", "45") && logged("925", "45"), "READY: nothing else does");
+        check(!logged("922", "51") && logged("922", "9") && logged("922", "52"), "READY: the user's id is d.user.id");
+        size_t errors = msglog_stats().parse_errors;
+        feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"60"},"guilds":[)J");
+        feed("READY", R"J({"t":"READY","op":0,"d":null})J");
+        cinder_defer_drain();
+        check(msglog_stats().parse_errors == errors + 2 && !logged("920", "45") && !logged("922", "51"), "READY: a broken frame changes nothing");
+        // an id that is no string, and a server moved out of the category by a later GUILD_CREATE
+        event("GUILD_CREATE", {{"id", "g3"}, {"channels", {{{"id", "920"}, {"parent_id", nullptr}}, {{"id", 924}, {"parent_id", "777"}}}}});
+        check(logged("920", "45") && !logged("924", "45"), "GUILD_CREATE: updates the parents of its own channels");
+        // an id that is only the user's
+        event("READY", {{"user", {{"id", "61"}}}});
+        check(logged("924", "45") && logged("922", "51") && !logged("922", "61"), "READY: replaces what the one before set");
+    }
 
     settings(R"("logToFile":true)");
     create("995", "44", "before");

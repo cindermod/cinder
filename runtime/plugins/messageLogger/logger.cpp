@@ -33,6 +33,8 @@
 #include <cctype>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 #include "json.hpp"
 
 using json = nlohmann::json;
@@ -419,17 +421,82 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
+// The user id and the channels' parents in a READY or GUILD_CREATE frame, read without building the
+// JSON tree: READY is megabytes (12.8 MB with 99 servers), and what is needed of it is a few hundred
+// KB. In READY the servers are in d.guilds; in GUILD_CREATE d is the server.
+struct ServerScan : json::json_sax_t {
+    enum At : uint8_t { Skip, Frame, D, User, Guilds, Guild, Channels, Channel };
+    const bool ready;
+    bool saw_d = false, saw_user = false;
+    std::string self_id;
+    std::vector<std::pair<std::string, std::string>> channels;   // id, parent id (empty: none)
+
+    explicit ServerScan(bool is_ready) : ready(is_ready) {}
+
+    bool start_object(std::size_t) override {
+        At a = Skip;
+        if (path_.empty()) a = Frame;
+        else if (path_.back() == Frame && key_ == "d") { a = ready ? D : Guild; saw_d = true; }
+        else if (path_.back() == D && key_ == "user") { a = User; saw_user = true; }
+        else if (path_.back() == Guilds) a = Guild;
+        else if (path_.back() == Channels) { a = Channel; id_.clear(); parent_.clear(); }
+        path_.push_back(a);
+        return true;
+    }
+    bool end_object() override {
+        if (path_.back() == Channel && !id_.empty()) channels.emplace_back(std::move(id_), std::move(parent_));
+        path_.pop_back();
+        return true;
+    }
+    bool start_array(std::size_t) override {
+        At a = Skip;
+        if (!path_.empty() && path_.back() == D && key_ == "guilds") a = Guilds;
+        else if (!path_.empty() && path_.back() == Guild && (key_ == "channels" || key_ == "threads")) a = Channels;
+        path_.push_back(a);
+        return true;
+    }
+    bool end_array() override { path_.pop_back(); return true; }
+    bool key(string_t& k) override {
+        if (path_.back() != Skip) key_ = k;
+        return true;
+    }
+    bool string(string_t& v) override {
+        if (path_.empty()) return true;
+        if (path_.back() == User && key_ == "id") self_id = v;
+        else if (path_.back() == Channel && key_ == "id") id_ = v;
+        else if (path_.back() == Channel && key_ == "parent_id") parent_ = v;
+        return true;
+    }
+    bool null() override { return true; }
+    bool boolean(bool) override { return true; }
+    bool number_integer(number_integer_t) override { return true; }
+    bool number_unsigned(number_unsigned_t) override { return true; }
+    bool number_float(number_float_t, const string_t&) override { return true; }
+    bool binary(binary_t&) override { return true; }
+    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
+
+private:
+    std::vector<At> path_;                // what each open object or array is
+    std::string key_, id_, parent_;       // the last key in an object that is read; the open channel
+};
+
+void read_servers(const std::string& t, const std::string& frame) {
+    ServerScan scan(t == "READY");
+    bool ok = json::sax_parse(frame, &scan) && scan.saw_d;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!ok) { g_stats.parse_errors++; return; }
+    if (scan.ready) {
+        if (scan.saw_user) g_self_id = std::move(scan.self_id);
+        g_parent.clear();
+    }
+    for (auto& [id, parent] : scan.channels) {
+        if (parent.empty()) g_parent.erase(id);
+        else g_parent[id] = std::move(parent);
+    }
+}
+
 std::string process(const std::string& t, const json& frame) {
     const json& d = frame["d"];
-    if (t == "READY") {
-        if (d.contains("user") && d["user"].is_object()) g_self_id = str(d["user"], "id");
-        g_parent.clear();
-        auto gs = d.find("guilds");
-        if (gs != d.end() && gs->is_array())
-            for (const json& g : *gs) if (g.is_object()) { note_channels(g, "channels"); note_channels(g, "threads"); }
-        return {};
-    }
-    if (t == "GUILD_CREATE") { note_channels(d, "channels"); note_channels(d, "threads"); return {}; }
     if (t == "THREAD_LIST_SYNC") { note_channels(d, "threads"); return {}; }
     if (t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "THREAD_CREATE" || t == "THREAD_UPDATE") { note_channel(d); return {}; }
     if (t == "CHANNEL_DELETE" || t == "THREAD_DELETE") { g_parent.erase(str(d, "id")); return {}; }
@@ -520,8 +587,7 @@ bool msglog_wants(const std::string& t) {
            channel_event(t);
 }
 
-static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
-    json frame = json::parse(p, p + n, nullptr, false);
+static std::string handle(const std::string& t, json frame) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (frame.is_discarded() || !frame.contains("d") || !frame["d"].is_object()) {
         g_stats.parse_errors++;
@@ -538,10 +604,45 @@ static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
     catch (const json::exception&) { g_stats.parse_errors++; return {}; }
 }
 
+// The frames waiting for Cinder's background thread, oldest first.
+struct Queued { bool create; std::string frame; };
+static std::mutex g_queued_mu;
+static std::deque<std::shared_ptr<const Queued>> g_queued;
+
+static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
+    auto q = std::make_shared<const Queued>(Queued{t == "MESSAGE_CREATE", std::string((const char*)p, n)});
+    {
+        std::lock_guard<std::mutex> lk(g_queued_mu);
+        g_queued.push_back(q);
+    }
+    cinder_defer([t, q] {
+        // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
+        struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
+        if (t == "READY" || t == "GUILD_CREATE") read_servers(t, q->frame);
+        else handle(t, json::parse(q->frame, nullptr, false));
+    });
+}
+
+// Whether a queued frame can change what an edit or delete of this message does: the message is
+// queued itself, or it is cached and the queue may hold the user's id or its channel's parent.
+// The text search can only find too many.
+static bool needs_queue(const std::string& id) {
+    {
+        std::lock_guard<std::mutex> lk(g_queued_mu);
+        if (g_queued.empty()) return false;
+        for (const auto& q : g_queued)
+            if (q->create && q->frame.find(id) != std::string::npos) return true;
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    return find(id) != nullptr;
+}
+
 // Runs on Phoenix's gateway thread, so only what can change the frame stays there. READY (Cinder
-// reads the user id and channels from megabytes of JSON), MESSAGE_CREATE (cached) and the channel
-// events never change it: they are copied and parsed on Cinder's background thread. An edit or delete may be rewritten, so it is
-// handled here, after the queued messages are in the cache.
+// reads the user id and channels from megabytes of JSON), MESSAGE_CREATE (cached), the channel
+// events and MESSAGE_DELETE_BULK (logged only) never change it: they are copied and read on
+// Cinder's background thread. An edit or delete may be rewritten, so it is handled here. It waits
+// for the queued frames only if they matter to it: right after login READY is still being read, and
+// waiting for that on every edit held up all of Discord's events.
 std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     if (!msglog_wants(t)) return {};
     // READY and the channel events are read even while the plugin is off: the user's id decides
@@ -554,13 +655,13 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
         json v = cinder_setting("MessageLogger", "ignoreChannels");
         if (!v.is_string() || v.get<std::string>().find_first_not_of(" ,") == std::string::npos) return {};
     }
-    if (t == "READY" || t == "MESSAGE_CREATE" || channel_event(t)) {
-        auto copy = std::make_shared<std::string>((const char*)p, n);
-        cinder_defer([t, copy] { handle(t, (const uint8_t*)copy->data(), copy->size()); });
+    if (t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_DELETE_BULK" || channel_event(t)) {
+        queue_frame(t, p, n);
         return {};
     }
-    cinder_defer_drain();
-    return handle(t, p, n);
+    json frame = json::parse(p, p + n, nullptr, false);
+    if (frame.is_object() && frame.contains("d") && frame["d"].is_object() && needs_queue(str(frame["d"], "id"))) cinder_defer_drain();
+    return handle(t, std::move(frame));
 }
 
 MsgLogStats msglog_stats() {
