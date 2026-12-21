@@ -1,0 +1,102 @@
+{
+  "version": "osx-x64-5514f334428d",
+  "symbols": {
+    "gateway_peek": {
+      "rva": 235959424,
+      "head": "554889e54157415641554154534883ec"
+    },
+    "icon_names": {
+      "rva": 306700959,
+      "head": "4163636573736962696c697479204163"
+    },
+    "ui_site_rail_item": {
+      "rva": 30771929,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_typing": {
+      "rva": 64079150,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_chatbar_gift": {
+      "rva": 20096364,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_chatbar_gif": {
+      "rva": 39295950,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_chatbar_emoji": {
+      "rva": 39297983,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_chatbar_sticker": {
+      "rva": 39300589,
+      "head": "554889e5415741564154534881ec400e"
+    },
+    "ui_site_chatbar_apps": {
+      "rva": 56522787,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_chatbar_send": {
+      "rva": 67402075,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "ui_site_settings_footer": {
+      "rva": 90727881,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "click_hitbox_is_hovered": {
+      "rva": 195515024,
+      "head": "488b8e284300004883f9097247488b8e"
+    },
+    "paint_line": {
+      "rva": 194786784,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "text_align_x": {
+      "rva": 195778304,
+      "head": "554889e5415741564155415453504989"
+    },
+    "rich_text_glyph_runs": {
+      "rva": 172005568,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "paint_svg": {
+      "rva": 195703808,
+      "head": "554889e54881ec80000000488b45104c"
+    },
+    "bytes_static_clone": {
+      "rva": 264158960,
+      "head": "4889f84889570848894f1048c7471800"
+    },
+    "ws_buffer_frame_a": {
+      "rva": 147664103,
+      "head": "554889e5415741564154534883ec5048"
+    },
+    "ws_buffer_frame_b": {
+      "rva": 236231859,
+      "head": "554889e5415741564154534883ec5048"
+    },
+    "rest_encode_body": {
+      "rva": 238041738,
+      "head": "554889e541574156534881ec08010000"
+    },
+    "rest_future_poll": {
+      "rva": 237455700,
+      "head": "554889e54157415641554154534881ec"
+    },
+    "rest_future_drop": {
+      "rva": 236512470,
+      "head": "554889e50fb687081f000085c0740f83"
+    }
+  },
+  "fields": {
+    "ui_element_id": 968,
+    "ui_window_viewport": 15392,
+    "rail_items": 896,
+    "listeners_mouse_down": 408,
+    "app_propagate": 1520,
+    "text_run_size": 48,
+    "rest_future_size": 7952
+  }
+}

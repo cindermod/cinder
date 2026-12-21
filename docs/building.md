@@ -116,11 +116,14 @@ The Linux scan (which of Discord's functions are where) is `cinder-scan`, in Rus
 and needs only Python's standard library. `./install-linux.sh` builds it with the first command and
 copies it into `~/.local/share/cinder/app`. It needs Rust 1.85 or newer (`rust-version` in
 `scanner/Cargo.toml`); Debian and Ubuntu LTS ship an older one, so there it comes from
-https://rustup.rs. The release build is a static musl binary made in an Alpine container (docker),
-so it runs on any x86-64 Linux; `make_manifest.py --collect` refuses one that is dynamically linked
-or not x86-64. Its licenses (the crates it links, mimalloc, Capstone, musl) are in
-`THIRD_PARTY_NOTICES.md`, which goes into the release bundle with it; `patcher/tests/test_notices.py`
-checks that every crate in `scanner/Cargo.lock` that the binary links is named there.
+https://rustup.rs. It reads an Intel Mac Phoenix too (an x86-64 Mach-O, or a fat file's x86_64
+slice) with the same finders, and names that map `osx-x64-<sha256, 12 digits>` instead of
+`linux-<...>`; nothing on Linux uses that. The release build is a static musl binary made in an
+Alpine container (docker), so it runs on any x86-64 Linux; `make_manifest.py --collect` refuses one
+that is dynamically linked or not x86-64. Its licenses (the crates it links, mimalloc, Capstone,
+musl) are in `THIRD_PARTY_NOTICES.md`, which goes into the release bundle with it;
+`patcher/tests/test_notices.py` checks that every crate in `scanner/Cargo.lock` that the binary links
+is named there.
 
 ## Python packages
 
