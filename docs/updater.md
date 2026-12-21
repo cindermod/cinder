@@ -348,7 +348,16 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
   `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
   paths outside), `staged.json` last. Mode "notify" (the default) says a new release once with
-  notify-send. `cinder --updates auto|notify|off` sets the mode.
+  notify-send (once per build). `cinder --updates auto|notify|off` sets the mode.
+- exactly the build: a stage counts only for the release and build `update.json` names
+  (`latest`, `latest_build`; `staged.json` "build"), so a release published again under the same
+  version with another build is downloaded again, and nothing else is installed. Since the
+  manifest is not signed yet, in mode "notify" a yes (an "install" or "restart" request, `cinder
+  --update-now`) is for one release and build only (`update.json` "wanted_for"): the one the
+  request names (`install.sh --check-update`'s), else the one `update.json` offered when it came
+  (the one shown), else (none offered, or `cinder --update-now`) the one that round's check finds.
+  A newer release or another build drops the yes and is said again; nothing goes in until it is
+  asked for. The check, the stage and the install each test this.
 - apply: `linux.py --apply-staged` in the foreground, before the pause and the scan, while no
   Discord runs (a start that only hands a link to a running Discord leaves it). Under
   `update.lock`, `app` goes aside as `app.prev` and `linux.json` as `linux.json.prev`; the staged
@@ -364,7 +373,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 - the launcher's `install.sh --check-update --gui` (a new Discord build) no longer installs a
   newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
   the release left to the updater's mode; a build that needs the newer release pauses Cinder and
-  writes an "install" request (none with updates off), as `install.ps1 -Gui` does. By hand
+  writes an "install" request for that release and build (none with updates off), as
+  `install.ps1 -Gui` does. By hand
   (`install.sh --check-update`, `--update`) it installs as before.
 - a fresh install (`install.sh`, `install-linux.sh`) clears `update.json`, `updates/` and
   `app.prev`; `--uninstall` removes them. A rollback removes `runtime/stamp`, so the next start

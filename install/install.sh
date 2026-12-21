@@ -2179,8 +2179,17 @@ do_check_update() {
             if grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then
                say "Discord $target needs Cinder $release, but Cinder updates are off (launcher.json \"updates\"), so Cinder stays paused."
             else
-               write_file "$state_dir/update-request.json" 644 "{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\"}"
-               say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
+               # The request names the release and its exact build: the updater installs only that
+               # one (another build of it, or a newer release, waits to be asked for again). They
+               # come from the unsigned manifest and go into JSON: version characters only.
+               rq_build=${release_build:-$release}
+               case "$release/$rq_build" in
+                  /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
+                  *) rq="{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"version\": \"$release\", \"build\": \"$rq_build\"}"
+                     vlog "asking the updater: $rq"
+                     write_file "$state_dir/update-request.json" 644 "$rq"
+                     say "Discord $target needs Cinder $release: paused until the launcher's updater installs it." ;;
+               esac
             fi
          else
             say "Cinder $release is out; the launcher's updater installs it (launcher.json \"updates\")."
