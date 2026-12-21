@@ -29,6 +29,7 @@ const READY = () => ({
     read_state: { entries: [], partial: false, version: 1 }, user_guild_settings: { entries: [], partial: false, version: 1 },
     sessions: [{ session_id: "SECRET-session", status: "online", client_info: { client: "mobile", os: "ios", version: 0 }, active: true }],
 });
+// A plugin starts when the phone has all it needs; system: {...} stands in for what others build.
 const started = async (got, extra = {}) => {
     const p = await startPhone({ ...extra, discord: { ...gateway(got), ...extra.discord } });
     // What crosses from Discord's engine into the runtime.
@@ -67,7 +68,7 @@ const started = async (got, extra = {}) => {
     ok("and none in the log", !SECRET.test(p.log.join()) && !p.log.some(l => l.includes("general")));
 }
 {   // ---- a real plugin: RelationshipNotifier, from its normal file ----
-    const p = await started([], { plugins: ["relationshipNotifier"] });
+    const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: { show() { } }, navigate: {} } });
     const shown = [];
     globalThis.__native.notify = (title, body) => { if (title === "Relationship Notifier") shown.push(body); };   // the feature notify isn't built yet
     await p.receive("READY", READY());
@@ -84,7 +85,7 @@ const started = async (got, extra = {}) => {
     check("nothing went wrong", p.log.filter(l => l.startsWith("error")), []);
 }
 {   // ---- an event is copied only while something listens to it ----
-    const p = await started([], { plugins: ["newGuildSettings"] });
+    const p = await started([], { plugins: ["newGuildSettings"], system: { "menu.guild": {} } });
     const count = async (type, d) => { const n = p.crossed.length; await p.receive(type, d); return p.crossed.length - n; };
     const JOIN = ["GUILD_JOIN_REQUEST_UPDATE", { guild_id: "30", status: "PENDING", request: { user_id: "10" } }], CALL = ["CALL_CREATE", { channel_id: "40", ringing: ["10"] }];
     check("a plugin that is on names it", await count(...JOIN), 1);

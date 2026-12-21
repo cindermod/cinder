@@ -13,13 +13,53 @@ const ROUTES = {
     edit: { route: "PATCH /channels/:id/messages/:id", path: m => `/channels/${m.channelId}/messages/${m.messageId}` },
 };
 
-export default host => ({
-    from: {
-        message(m, session) {
-            const kind = ROUTES[m.kind];
-            const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));
-            if (out.pending !== undefined) host.later(out.pending, session, read);
-            return out;
+// Discord's limit for an account, or for one with Nitro. Discord has checked what the user typed, not
+// what the plugins made of it. A longer original shows that the account has the higher one.
+const LIMIT = 2000, NITRO_LIMIT = 4000;
+
+const same = (a, b) => [a, b].every(o => Object.keys(o).every(k => JSON.stringify(a[k]) === JSON.stringify(b[k])));
+
+export default host => {
+    // The two clients of an app can both see one message: Discord's React Native client may send
+    // through Phoenix. What the plugins made for one is left alone when it comes from the other.
+    // Only numbers made from the last 500 texts are kept.
+    const made = new Map();   // number -> session
+    const print = (channelId, text) => {
+        let a = 0xdeadbeef, b = 0x41c6ce57;
+        for (const c of `${channelId}\n${text}`) { const n = c.codePointAt(0); a = Math.imul(a ^ n, 2654435761); b = Math.imul(b ^ n, 1597334677); }
+        return (b >>> 0) * 2097152 + (a >>> 11);
+    };
+
+    // The answer for a message m, with what Discord wouldn't take left out.
+    function check(m, out, session) {
+        if (out.cancel) { host.report("cancelled"); return out; }
+        // The runtime gives a new body also when nothing in it changed.
+        if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
+        const { content } = out.body, before = m.body.content;
+        if (typeof content !== "string") { host.report("plugin"); return {}; }
+        if (!content.trim() && before.trim()) { host.report("empty"); return {}; }
+        if (content.length > (before.length > LIMIT ? NITRO_LIMIT : LIMIT)) { host.report("too-long"); return {}; }
+        if (content !== before) {
+            made.set(print(m.channelId, content), session);
+            if (made.size > 500) made.delete(made.keys().next().value);
+        }
+        host.report("changed");
+        return out;
+    }
+
+    return {
+        from: {
+            message(m, session) {
+                // The user's own switch, for messages as a whole.
+                if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return {}; }
+                const by = made.get(print(m.channelId, m.body.content));
+                if (by !== undefined && by !== session) return {};
+                const kind = ROUTES[m.kind];
+                const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));
+                if (out.pending === undefined) return check(m, out, session);
+                host.later(out.pending, session, text => check(m, read(text), session));
+                return out;
+            },
         },
-    },
-});
+    };
+};

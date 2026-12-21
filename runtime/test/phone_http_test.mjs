@@ -5,6 +5,7 @@ import { check, done, ok } from "./harness.mjs";
 import * as routes from "../host/routes.mjs";
 
 const FEATURES = ["http.block", "http.url", "http.request", "http.response"];
+// A plugin starts when the phone has all it needs; system: {...} stands in for what others build.
 const start = async (server, options = {}) => {
     const p = await startPhone({ ...options, discord: { ...server.modules, ...options.discord } });
     p.crossed = watch(p);
@@ -45,7 +46,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
 }
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
-    const p = await start(server, { plugins: ["relationshipNotifier"] });
+    const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: {}, navigate: {} } });
     const options = { url: "/users/@me/guilds/30", body: { lurking: false }, headers: { Authorization: "SECRET" }, reason: "x" };
     await http(p).del(options);
     ok("Discord's own request goes out as it was", server.sent[0].options === options);
@@ -66,6 +67,9 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     const file = { filename: "my name.png", id: "0" };
     p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "a" }, true, { attachmentsToUpload: [file] });
     check("the message names it the same", [file.filename, sent[0][1].content], ["file.png", "aa"]);
+    const alone = { filename: "my name.png", id: "0" };
+    p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "" }, true, { attachmentsToUpload: [alone] });
+    check("also a file without text", [alone.filename, sent[1][1].content], ["file.png", ""]);
     await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename }] } });
     check("the message's request isn't changed a second time", server.sent[1].body.content, "aa");
 }
@@ -75,7 +79,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
         const q = new URLSearchParams(query);
         return url.endsWith("/search") ? { status: 200, body: { messages: [] } } : { status: 200, body: pages.messages.slice(0, +q.get("limit")) };
     });
-    const p = await start(server, { plugins: ["noBlockedMessages", "betterSearch"], settings: { NoBlockedMessages: { ignoreMessages: true } } });
+    const p = await start(server, { plugins: ["noBlockedMessages", "betterSearch"], system: { "gateway.rewrite": {} }, settings: { NoBlockedMessages: { ignoreMessages: true } } });
     p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, relationships: [{ id: "66", type: 2, user: { id: "66", username: "x" } }] } }));
     const r = await http(p).get({ url: "/channels/1/messages", query: { limit: 50, before: undefined, around: null }, oldFormErrors: true });
     check("a bigger page is asked for, in Discord's own shape", [server.sent[0].url, server.sent[0].query, server.sent[0].options.oldFormErrors], ["/channels/1/messages", "limit=100", true]);
@@ -98,7 +102,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
 {   // ---- http.response: iLoveSpam; refused requests; callbacks ----
     let status = 200;
     const server = api(() => status === 200 ? { status, body: [message(1, 5, { author: { id: "5", public_flags: (1 << 20) | 64 } })] } : status ? { status, body: { code: 50001, message: "Missing Access" } } : undefined);
-    const p = await start(server, { plugins: ["iLoveSpam"] });
+    const p = await start(server, { plugins: ["iLoveSpam"], system: { "gateway.rewrite": {} } });
     const get = callback => http(p).get({ url: "/channels/1/messages", query: { limit: 50 } }, callback);
     check("the flag is gone", (await get()).body[0].author.public_flags, 64);
     const called = [];
@@ -193,7 +197,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
 }
 {   // ---- what stays closed ----
     const server = api(() => ({ status: 200, body: { token: "SECRET" } }));
-    const p = await start(server, { plugins: ["betterSessions"] });
+    const p = await start(server, { plugins: ["betterSessions"], system: { toast: {} } });
     ok("the log says which", p.log.some(l => l.includes("GET /auth/sessions isn't open to plugins on phones")));
     const { addHttpInterceptor } = p.shim("@api/Http");
     let calls = 0;
