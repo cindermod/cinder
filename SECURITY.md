@@ -53,7 +53,9 @@ Out of scope:
 - **Bugs in Discord itself.** Report those to Discord.
 - **Plugins you add yourself** (the `userplugins` folder). They run with the same power as
   Cinder: they can make requests as your account through Discord's client and fetch from the
-  internet. Only install user plugins you trust.
+  internet. Only install user plugins you trust. Cinder's fetch API automatically follows
+  redirects only for GET and HEAD requests without custom headers, a body or an @ in the URL.
+  Other requests return the redirect response to the plugin.
 - **That Discord's executable is no longer signed after patching.** The patched copy has its
   certificate removed by design.
 - **That using a client mod is against Discord's Terms of Service.** That is a risk every user
@@ -108,9 +110,23 @@ If anything below is not true, that is a vulnerability: please report it.
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
-  anywhere. Plugins make Discord API requests through Discord's own client.
+  anywhere. Plugins make Discord API requests through Discord's own client. Plugins that watch or
+  change outgoing gateway commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get
+  IDENTIFY and RESUME with the token replaced by a placeholder; what goes out to Discord carries
+  the real token, which a plugin can neither read nor replace through those commands.
+- **Plugin requests:** a plugin's `fetch` is refused when a header name is not a plain token or a
+  header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
+  paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
+  `%5c`.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
+- **Updates ask first:** the release manifest is not signed yet, so its sums are only as
+  trustworthy as the download server. Until it is, no Cinder update is downloaded or installed
+  without the user's yes: Update now on the Updater page, the launcher's window while Cinder is
+  paused for a Discord build, or `install.sh --check-update`'s question. The exceptions are
+  "Automatically update" (launcher.json `"updates": "auto"`, off by default), which the user turns
+  on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
+  --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).
 
 ### Message history
 

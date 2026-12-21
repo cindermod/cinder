@@ -205,6 +205,7 @@ DESCRIPTIONS = {
     "typing_dots_anim_ret": "the typing dots' animation check",
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",
+    "sound_play": "the app sounds player",
     "masked_link_paste": "pasting a link over selected text",
     "masked_link_domain_trusted": "the trusted link domains check",
     "masked_link_domain_trusted_ret": "where a link asks if it's trusted",
@@ -212,6 +213,9 @@ DESCRIPTIONS = {
     "masked_link_download_warning": "the suspicious download warning",
     "masked_link_download_ret": "a link's download warning call",
     "masked_link_download_attachment_ret": "an attachment's download warning",
+    "pending_friends_row": "the friend requests badge count",
+    "pending_home_total": "the friend and DM requests total",
+    "message_requests_count": "the message requests count",
     "tray_icon_load": "the tray icon",
     "experiment_eval_bool": "the experiment check",
     "loading_tip_text": "the connecting screen's tip",
@@ -269,6 +273,7 @@ DESCRIPTIONS = {
     "profile_roles_section": "the profile roles section",
     "rtc_panel_text": "the voice call panel text",
     "rtc_status_label": "the voice call status label",
+    "voice_call_idle_check": "the idle DM call check",
     "emoji_query": "the emoji search",
     "emoji_search": "the emoji autocomplete search",
     "emoji_rows_drop": "the emoji autocomplete row cleanup",
@@ -279,6 +284,8 @@ DESCRIPTIONS = {
     "dm_order_update": "the DM list order update",
     "dm_order_rebuild": "the DM list order rebuild",
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
+    "forum_default_layout": "the forum default layout",
+    "forum_default_sort": "the forum default sort order",
     # Detections
     "client_mods_false": "the client mod detection flag",
 }
@@ -344,9 +351,9 @@ GROUPS = [
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("taskbar", ("tray_",)),
-    ("lists", ("member_row_", "dm_", "channel_list_")),
+    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
-    ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
+    ("voice", ("voice_", "rtc_", "volume_", "spotify_", "sound_")),
 ]
 OTHER = "helpers"
 
