@@ -3,7 +3,7 @@
 // it doesn't have in one go, and draws a row again when its answer changes. react-native/lib/drawn.js is
 // the client's side; a client in another language does the same with these three messages:
 //
-//   From the client: ask([[key, ...question], ...])   key: any text, one for each thing it draws. The same key
+//   From the client: rows([[key, ...question], ...])   key: any text, one for each thing it draws. The same key
 //                                                     with another question replaces the first.
 //                    forget([key, ...])               it isn't drawn any more
 //   To the client:   answers([[key, answer], ...])    only what changed. null: nothing (any more).
@@ -31,7 +31,7 @@ export function drawn(host, answer) {
     }
     return {
         from: {
-            ask(list) {
+            rows(list) {
                 for (const [key, ...question] of list) {
                     const before = asked.get(key);
                     asked.delete(key);   // to the end: the newest

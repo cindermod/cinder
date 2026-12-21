@@ -37,6 +37,8 @@ export function start(bridge, features) {
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
+    const asked = new Map();       // number of a question -> { resolve, timer }
+    let questions = 0;
     const searching = new Set();   // the features that still want to see modules
 
     function setState(id, state) {
@@ -58,6 +60,15 @@ export function start(bridge, features) {
                     const out = bridge.from(session, id, name, JSON.stringify(args));
                     return out === undefined || out === null ? undefined : JSON.parse(out);
                 } catch (e) { tell("report", "bridge"); return undefined; }
+            },
+            // Asks without holding up Discord: a promise for the answer. null when it failed, undefined when
+            // none came within so many ms. Then it counts as never asked, whatever comes later.
+            ask(ms, name, ...args) {
+                return new Promise(resolve => {
+                    const n = ++questions;
+                    asked.set(n, { resolve, timer: setTimeout(() => { if (asked.delete(n)) resolve(undefined); }, ms) });
+                    cinder.post("ask", n, name, args);
+                });
             },
             // Tells the runtime something. Use it for everything that needs no answer.
             post(name, ...args) { tell("post", session, id, name, JSON.stringify(args)); },
@@ -90,6 +101,15 @@ export function start(bridge, features) {
                 waiting.delete(list[0]);
                 clearTimeout(w.timer);
                 w.resolve(list[1]);
+                return;
+            }
+            if (name === "asked") {
+                const q = asked.get(list[0]);
+                if (q) {
+                    asked.delete(list[0]);
+                    clearTimeout(q.timer);
+                    q.resolve(list[1]);
+                } else if (list[1] && list[1].pending !== undefined) tell("post", session, id, "gaveUp", JSON.stringify([list[1].pending]));
                 return;
             }
             const f = running.get(id);
