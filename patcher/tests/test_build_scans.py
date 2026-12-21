@@ -113,6 +113,7 @@ EXPECTED = {
             "tray_icon_load": 0x9b5e0c4,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
+            "sound_play": 0x9b7c214,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
             "user_panels_child_call": 0x8d5ae01,
             "slider_new": 0xaa0c520, "volume_to_slider_position": 0xa2d92a4, "volume_slider_call_ret": 0x456ffcf,
