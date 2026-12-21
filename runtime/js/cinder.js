@@ -1561,7 +1561,10 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null };
+        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null, over: false };
+        // For a handler that works on after it returned (MessageEvents): true once the host has its
+        // answer (the time ran out), so it starts nothing more.
+        info.isAnswered = () => job.over;
         const out = runHttp(job);
         return out === LATER || queued ? later(job, out) : out;
     }
@@ -1569,6 +1572,7 @@
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
         for (; job.i < job.fns.length; job.i++) {
+            if (job.over) return "";
             const [who, fn, self, o] = job.fns[job.i];
             if (job.resumed && o && !byName.get(o)?.started) continue;
             let r;
@@ -1631,7 +1635,7 @@
         laterQueues.get(q).push(entry);
         const finish = answer => {
             if (entry.done) return;
-            entry.done = true;
+            entry.done = job.over = true;
             entry.answer = answer;
             timerApi.clear(entry.timer);
             flushLater(q);
