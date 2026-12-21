@@ -46,12 +46,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 website/publish.py
-      - name: Verify the public deployment
+      - name: Verify the public build digest
+        shell: bash
         run: |
+          # Cloudflare can challenge HTML requests from hosted runners. The
+          # origin checks HTML, CSS, JS and maps and rolls back on failure.
           for attempt in {1..20}; do
             if curl -fsS --max-time 8 https://cinder.inimi.dev/static/build.txt | cmp -s website/dist/static/build.txt -; then
-              curl -fsS --max-time 12 https://cinder.inimi.dev/ | cmp website/dist/index.html -
-              curl -fsS --max-time 12 https://cinder.inimi.dev/maps/index.json -o /dev/null
+              echo "The public build matches the generated site."
               exit 0
             fi
             sleep 10
