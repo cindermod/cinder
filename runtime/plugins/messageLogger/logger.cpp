@@ -604,13 +604,20 @@ static std::string handle(const std::string& t, json frame) {
     catch (const json::exception&) { g_stats.parse_errors++; return {}; }
 }
 
+// Whether ignoreChannels lists anything: the channels' parents matter only then.
+static bool ignores_channels() {
+    json v = cinder_setting("MessageLogger", "ignoreChannels");
+    return v.is_string() && v.get<std::string>().find_first_not_of(" ,") != std::string::npos;
+}
+
 // The frames waiting for Cinder's background thread, oldest first.
-struct Queued { bool create; std::string frame; };
+enum class Kind : uint8_t { Login, Message, Channel };   // READY; message frames; servers and channels
+struct Queued { Kind kind; std::string frame; };
 static std::mutex g_queued_mu;
 static std::deque<std::shared_ptr<const Queued>> g_queued;
 
 static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
-    auto q = std::make_shared<const Queued>(Queued{t == "MESSAGE_CREATE", std::string((const char*)p, n)});
+    auto q = std::make_shared<const Queued>(Queued{t == "READY" ? Kind::Login : channel_event(t) ? Kind::Channel : Kind::Message, std::string((const char*)p, n)});
     {
         std::lock_guard<std::mutex> lk(g_queued_mu);
         g_queued.push_back(q);
@@ -631,16 +638,22 @@ static bool has_escaped_digit(const std::string& s) {
     return false;
 }
 
-// Whether a queued frame can change what an edit or delete of this message does: the message is
-// queued itself, or it is cached and the queue may hold the user's id or its channel's parent.
-// The text search can only find too many.
+// Whether a queued frame can change what an edit or delete of this message does: a frame about the
+// message itself, or, for a cached message, READY (the user's id decides whose message it is) and,
+// while ignoreChannels lists something, a channel event (the parent of the message's channel). Other
+// messages and channel updates do not count: in a busy server one is nearly always queued, and
+// waiting for it held up Discord's events for up to 0.2 s. The text search can only find too many.
 static bool needs_queue(const std::string& id) {
+    bool login = false, channels = false;
     {
         std::lock_guard<std::mutex> lk(g_queued_mu);
-        if (g_queued.empty()) return false;
-        for (const auto& q : g_queued)
-            if (q->create && (q->frame.find(id) != std::string::npos || has_escaped_digit(q->frame))) return true;
+        for (const auto& q : g_queued) {
+            if (q->kind == Kind::Login) login = true;
+            else if (q->kind == Kind::Channel) channels = true;
+            else if (q->frame.find(id) != std::string::npos || has_escaped_digit(q->frame)) return true;
+        }
     }
+    if (!login && !(channels && ignores_channels())) return false;
     std::lock_guard<std::mutex> lk(g_mu);
     return find(id) != nullptr;
 }
@@ -659,10 +672,7 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
     // GUILD_CREATE can be megabytes (copying 1.6 MB costs ~0.5 ms here): only while ignoreChannels
     // lists something. Servers in READY and the small channel events are always read.
-    if (t == "GUILD_CREATE") {
-        json v = cinder_setting("MessageLogger", "ignoreChannels");
-        if (!v.is_string() || v.get<std::string>().find_first_not_of(" ,") == std::string::npos) return {};
-    }
+    if (t == "GUILD_CREATE" && !ignores_channels()) return {};
     if (t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_DELETE_BULK" || channel_event(t)) {
         queue_frame(t, p, n);
         return {};

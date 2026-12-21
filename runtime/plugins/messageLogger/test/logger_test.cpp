@@ -287,7 +287,32 @@ int main() {
         check(del_now && unknown_del.get().empty(), "a delete of an unknown message does not wait for the queue");
         check(queued_waits && content_of(queued_del.get()).find("queued") == 0, "a delete of a queued message waits for it and keeps it");
         check(escaped_waits && content_of(escaped_del.get()).find("escaped") == 0, "... also when its id has an escaped digit");
-        check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for the queue and keeps it");
+        check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for READY and keeps it");
+    }
+    // A busy server: other messages and channel updates are queued nearly all the time.
+    for (bool ignoring : {false, true}) {
+        settings(ignoring ? R"("ignoreChannels":"777")" : "");
+        create("2011", "45", "first");
+        create("2012", "45", "second");
+        cinder_defer_drain();
+        std::promise<void> gate;
+        std::shared_future<void> open = gate.get_future().share();
+        cinder_defer([open] { open.wait(); });
+        create("2013", "45", "someone else's");
+        auto returns = [](std::future<std::string>& f) { return f.wait_for(std::chrono::milliseconds(300)) == std::future_status::ready; };
+        auto other = std::async(std::launch::async, [] { return del("2011"); });
+        bool other_now = returns(other);
+        // the cached message's channel moves into the ignored category
+        event("CHANNEL_UPDATE", {{"id", "900"}, {"parent_id", "777"}});
+        auto moved = std::async(std::launch::async, [] { return del("2012"); });
+        bool moved_now = returns(moved);
+        gate.set_value();
+        check(other_now && content_of(other.get()).find("first") == 0, "a delete of a cached message does not wait for other messages, and keeps it");
+        std::string kept = moved.get();
+        if (ignoring) check(!moved_now && kept.empty(), "with ignoreChannels it waits for a channel event, and ignores the message");
+        else check(moved_now && content_of(kept).find("second") == 0, "without ignoreChannels it does not wait for a channel event");
+        event("CHANNEL_UPDATE", {{"id", "900"}, {"parent_id", nullptr}});
+        cinder_defer_drain();
     }
     // ---- READY and GUILD_CREATE: only the user's id and the servers' channels are read ---------
     {
