@@ -219,7 +219,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VoiceChatDoubleClick | ➖ |  | Join voice chats via double click instead of single click | Not started; needs double-click on channel list rows |
 | VoiceDownload | ✅ | ⭐ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
 | VoiceMessages | ✅ | ⭐ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file. Phoenix records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder; the waveform estimate for speech-mode audio is kept on purpose |
-| VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session; back to 200% after a restart (triage: docs/triage/volume-booster.md) |
+| VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session. Across restarts as Vencord: synced as 200, kept here and put back when it comes back unchanged (not checked live; docs/triage/volume-booster.md) |
 | WebContextMenus | 🚫 |  | Re-adds context menus missing in the web version of Discord: Links & Images (Copy/Open Link/Image), Text Area (Copy, Cut, Paste, SpellCheck) | Web only |
 | WebKeybinds | 🚫 |  | Re-adds keybinds missing in the web version of Discord. Only works fully on Vesktop/Legcord, not inside your browser | Web only |
 | WebPWA | 🚫 |  | Makes Discord installable as an App (PWA). Enables notification badges, global key-binds and Discord's custom title bar. | Browser only |
