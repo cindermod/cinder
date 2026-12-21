@@ -64,7 +64,19 @@ builds. A matching map does not imply launch compatibility.
 
 Installer ratings come from install/compat.json whenever main changes. The
 owner can adjust visibility, descriptions and page messages at /admin.
+Open **Patch maps** to search the live index, inspect a file with **View JSON**
+and select **Manage**. The publication label describes visibility on Builds.
+Hiding a listing leaves the JSON accessible at its original URL. Check Builds
+and Pages for site-wide visibility controls if a map is still hidden.
+
+Choose an owner review or leave it on Automatic to show only the source status.
+Reviews follow the file SHA-256, so a replacement starts with no owner review.
+Notes and visibility follow the build, platform, architecture and channel.
+Publish changes together or restore a revision in History. An owner review
+cannot promote an unsigned or experimental file into the public list.
 Display settings cannot change map files, signing or executable releases.
+Only the single Discord ID configured on the origin can open the editor.
+Deploy the admin service before publishing an export that uses new settings.
 
 ## Publishing to https://cinder.inimi.dev/
 

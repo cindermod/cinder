@@ -11,14 +11,25 @@ export const devices = [
   ['linux/arm64', 'Arm64', 'Not supported yet'],
 ];
 
-export function published(index) {
+export const verification = {
+  'verified-static': 'Static checks only',
+  verified: 'Launch verified',
+  supported: 'Supported',
+  experimental: 'Experimental',
+};
+export function eligible(map) {
+  return map.signed && ['verified-static', 'verified', 'supported'].includes(map.status);
+}
+
+export function inventory(index) {
   if (index?.format !== 1 || !Array.isArray(index.maps)) throw Error('Bad map index');
   const results = new Map();
   for (const entry of index.maps) {
-    if (entry.signed !== true || !['verified-static', 'verified', 'supported'].includes(entry.status))
-      continue;
+    if (!entry) continue;
     const { channel, platform, arch, build } = entry.discord ?? {};
     if (
+      typeof platform !== 'string' ||
+      typeof channel !== 'string' ||
       !Object.hasOwn(systems, platform) ||
       !Object.hasOwn(channels, channel) ||
       !['x64', 'arm64'].includes(arch) ||
@@ -31,10 +42,40 @@ export function published(index) {
       arch,
       channel,
       build,
-      status: entry.status,
+      status:
+        typeof entry.status === 'string' && Object.hasOwn(verification, entry.status)
+          ? entry.status
+          : 'unknown',
+      signed: entry.signed === true,
+      hash:
+        typeof entry.sha256 === 'string' && /^[a-f0-9]{64}$/.test(entry.sha256) ? entry.sha256 : null,
+      href:
+        entry.name === [channel, platform, arch, build].join('-') + '.json'
+          ? '/maps/' + entry.name
+          : null,
     });
   }
   return results;
+}
+
+export function published(index) {
+  return new Map([...inventory(index)].filter(([, map]) => eligible(map)));
+}
+
+export function listing(id, map, site, feed) {
+  if (!eligible(map)) return 'Ineligible';
+  if (site.hiddenMaps.includes(id)) return 'Hidden';
+  if (site.hiddenPages.includes('builds')) return 'Builds page hidden';
+  if (site.hiddenChannels.includes(map.channel)) return 'Channel hidden';
+  const device = map.platform + '/' + map.arch;
+  if (site.hiddenDevices.includes(device)) return 'Device hidden';
+  if (!site.showMapHistory) {
+    if (!devices.some(([name]) => name === device)) return 'List hidden';
+    const current = feed?.targets?.[device + '/' + map.channel]?.build;
+    if (!current) return 'Feed unavailable';
+    if (current !== map.build) return 'List hidden';
+  }
+  return 'Published';
 }
 
 export function match(key, feed, maps, compat, now = Date.now()) {
