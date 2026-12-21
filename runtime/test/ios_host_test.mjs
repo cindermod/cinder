@@ -29,7 +29,7 @@ function start({ transform = () => null, factories }) {
             }
             return m.module.exports;
         };
-        for (const [id, f] of Object.entries(factories)) __d(f, id, []);
+        for (const [id, f] of Object.entries(factories)) __d(f, id, f.deps || []);
     `, ctx);
     return { r: ctx.__r, calls, ctx };
 }
@@ -47,8 +47,21 @@ const factories = () => ({
         exports.default = {
             _sendMessage(...args) { return ["inner", ...args]; },
             sendMessage(...args) { sent.push(["send", ...args]); return this === exports.default; },
-            editMessage(...args) { sent.push(["edit", ...args]); }
+            editMessage(...args) { sent.push(["edit", ...args]); },
+            getSendMessageOptions() {}
         };
+    },
+    composer: Object.assign(function (g, r, d, a, module, exports) {
+        exports.chatInputHandleSendText = () => {};
+    }, { deps: ["lists", "messages"] }),
+    // Discord's translation tables: a function for every name, own properties included.
+    translations(g, r, d, a, module, exports) {
+        const any = () => () => [];
+        exports.default = new Proxy({}, {
+            get: any,
+            has: () => true,
+            getOwnPropertyDescriptor: () => ({ value: any(), writable: true, enumerable: true, configurable: true })
+        });
     },
     lazy(g, r, d, a, module, exports) {
         Object.defineProperty(exports, "default", { get() { throw Error("must not be read"); }, enumerable: true });
@@ -62,6 +75,9 @@ const overview = () => ({ sections: [{ label: "Account Settings", settings: ["AC
     const { r, calls, ctx } = start({ transform: t => t.replace("/brb", "be right back"), factories: factories() });
     assert.equal(Object.getOwnPropertyDescriptor(ctx, "__d").get, undefined, "__d is a plain function afterwards");
     r("lazy"); r("replaced");
+    r("translations");
+    assert.deepEqual(calls.ready, [], "a table that has every name is not the module we look for");
+    r("composer");
     assert.throws(() => r("throws"), /discord's own error/);
 
     // The overview without a registered row must not get a section that can't be drawn.
@@ -110,7 +126,7 @@ const overview = () => ({ sections: [{ label: "Account Settings", settings: ["AC
     assert.equal(calls.count.inner, 1);
     assert.equal(calls.transform.length, 3);
 
-    assert.deepEqual(calls.ready.sort(), ["messages", "section", "setting"]);
+    assert.deepEqual(calls.ready.sort(), ["composer", "messages", "section", "setting"]);
     assert.deepEqual(calls.failed, []);
 }
 {

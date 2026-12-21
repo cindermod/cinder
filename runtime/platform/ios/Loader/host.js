@@ -11,7 +11,10 @@
     if (!host) return;
 
     const KEY = "CINDER";
-    const own = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    // Discord's translation tables are proxies that have a function for every name you ask for, and
+    // they load first. An object that also has this one is such a table, not what we look for.
+    const own = (o, k) => hasOwn(o, k) && !hasOwn(o, "cinder: no module has this");
     // Reading a getter could load a module early, so only plain values count.
     const value = (o, k) => {
         const d = Object.getOwnPropertyDescriptor(o, k);
@@ -77,23 +80,38 @@
         return true;
     }
 
-    const ready = { setting: false, section: false, messages: false };
-    let waiting = 3;
+    const ready = { setting: false, section: false, messages: false, composer: false };
+    let waiting = 4;
     function done(part) {
         ready[part] = true;
         waiting--;
         host.ready(part);
     }
 
-    function inspect(exports) {
+    // The message box must depend on the module we hooked. If this never reports, the hook sits
+    // on something else.
+    let messagesId, composerDeps;
+    function checkComposer() {
+        if (messagesId !== undefined && composerDeps && Array.prototype.includes.call(composerDeps, messagesId)) done("composer");
+    }
+
+    function inspect(exports, id, deps) {
         if (!exports || typeof exports !== "object") return;
         if (!ready.setting && own(exports, "SETTING_RENDERER_CONFIG") && addSetting(exports)) done("setting");
         if (!ready.section && own(exports, "createList") && own(exports, "createPressable") && addSection(exports)) done("section");
         if (!ready.messages) {
             const actions = value(exports, "default");
-            if (actions && typeof actions === "object" && typeof value(actions, "sendMessage") === "function" &&
-                typeof value(actions, "editMessage") === "function" && typeof value(actions, "_sendMessage") === "function" &&
-                hookMessages(actions)) done("messages");
+            if (actions && typeof actions === "object" && own(actions, "sendMessage") &&
+                ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"].every(k => typeof value(actions, k) === "function") &&
+                hookMessages(actions)) {
+                messagesId = id;
+                done("messages");
+                checkComposer();
+            }
+        }
+        if (!ready.composer && own(exports, "chatInputHandleSendText")) {
+            composerDeps = deps;
+            checkComposer();
         }
     }
 
@@ -101,7 +119,7 @@
         return function (factory, id, dependencies) {
             return define.call(this, function (g, require, importDefault, importAll, module, exports, deps) {
                 factory.call(this, g, require, importDefault, importAll, module, exports, deps);
-                if (waiting) try { inspect(module.exports); } catch (e) { host.failed(String(e && e.message)); }
+                if (waiting) try { inspect(module.exports, id, deps); } catch (e) { host.failed(String(e && e.message)); }
             }, id, dependencies);
         };
     }

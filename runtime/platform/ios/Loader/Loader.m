@@ -76,6 +76,7 @@ static CinderLoader *loader;
         self.counts[what] = @([self.counts[what] integerValue] + 1);
         if (plugins) self.counts[@"plugins"] = plugins;
         [NSUserDefaults.standardUserDefaults setObject:self.counts forKey:kMessages];
+        [NSUserDefaults.standardUserDefaults synchronize];  // the app may be closed right after a send
     });
 }
 
