@@ -283,6 +283,8 @@ DESCRIPTIONS = {
     "dm_order_update": "the DM list order update",
     "dm_order_rebuild": "the DM list order rebuild",
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
+    "forum_default_layout": "the forum default layout",
+    "forum_default_sort": "the forum default sort order",
     # Detections
     "client_mods_false": "the client mods flag",
 }
@@ -348,9 +350,9 @@ GROUPS = [
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("taskbar", ("tray_",)),
-    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_")),
+    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
-    ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
+    ("voice", ("voice_", "rtc_", "volume_", "spotify_", "sound_")),
 ]
 OTHER = "helpers"
 
