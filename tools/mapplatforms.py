@@ -6,9 +6,10 @@ and the patched files, as patcher/update.py writes for Windows), and how a map's
 and checked on its files. adapter(platform, arch) raises NotScannable, with the reason, for a target
 the pipeline can't make maps for yet; fetch skips those.
 
-"win" x64 and "linux" x64 are wired in, and "osx", "ios", "android" and "win" arm64 (symbols-only,
-with the mac arm64 finders; android through patcher/elf_arm64.py, win arm64 through
-patcher/pe_arm64.py). A platform with more than one arch may have an adapter per arch
+"win" x64 and "linux" x64 are wired in, and "osx", "ios" and "android" arm64 (symbols-only, with
+the mac arm64 finders; android through patcher/elf_arm64.py). "win" arm64 is wired in too, with
+the mac arm64 finders through patcher/pe_arm64.py: symbols, fields and two edits, checked
+statically only (no ARM64 runtime yet, no device check). A platform with more than one arch may have an adapter per arch
 (ARCH_PLATFORMS); adapter() picks it.
 """
 import json
