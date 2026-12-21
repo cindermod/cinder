@@ -3,6 +3,7 @@
 // in Discord's own code has to change. Requests from anything but Phoenix are left alone.
 #import "PhoenixMessages.h"
 #import <CommonCrypto/CommonDigest.h>
+#import <dlfcn.h>
 #import <objc/runtime.h>
 
 static BOOL isAPI(NSURL *url) {
@@ -213,4 +214,9 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
         free(methods);
     }
     return hooked;
+}
+
+BOOL CinderIsPhoenix(const void *code) {
+    Dl_info info;
+    return code && dladdr(code, &info) && info.dli_fname && strstr(info.dli_fname, "/PhoenixFatClient.framework/");
 }

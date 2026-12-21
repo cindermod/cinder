@@ -33,4 +33,7 @@ FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), Cind
 /// Replaces an instance method of `cls`, also one it inherits, leaving other classes alone. `make`
 /// gets the original and returns the block to run instead: (id self, arguments...).
 FOUNDATION_EXPORT BOOL CinderReplaceMethod(Class cls, SEL selector, id (^make)(IMP original));
+
+/// Whether this address is in Discord's PhoenixFatClient framework.
+FOUNDATION_EXPORT BOOL CinderIsPhoenix(const void *_Nullable code);
 NS_ASSUME_NONNULL_END
