@@ -98,4 +98,59 @@ const plain = sent => () => ({ default: {
     p.discord.r(ACTIONS).default.sendMessage("1", { content: "omw" });
     check("and that one is changed", sent.pop()[2].content, "omw home");
 }
+{   // ---- a plugin cancels, or works on its answer (the runtime's own code, no stand-in) ----
+    const sent = [];
+    const p = await startPhone({ ...OMW, discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
+    const actions = p.discord.r(ACTIONS).default, events = p.shim("@api/MessageEvents");
+    const texts = () => sent.splice(0).map(x => x[x[0] === "edit" ? 3 : 2].content);
+    let answer, asked = 0;
+    events.addMessagePreSendListener((_, m) => answer(m));
+    events.addMessagePreSendListener(() => { asked++; });
+
+    answer = () => ({ cancel: true });
+    actions.sendMessage("1", { content: "no" });
+    await p.settle(); p.tick(10000); p.discord.fire(60000); await p.settle();
+    check("cancelled: nothing is sent, now or later", [sent.length, p.outcomes.at(-1)], [0, "cancelled"]);
+    check("the listeners after it aren't asked", asked, 0);
+
+    // Two messages, and the first is the slow one.
+    const waiting = [];
+    answer = m => new Promise(done => waiting.push(() => { m.content += "!"; done(); }));
+    actions.sendMessage("1", { content: "omw first" });
+    actions.sendMessage("1", { content: "second" });
+    await p.settle();
+    check("nothing is sent while a plugin works", sent.length, 0);
+    waiting[1]?.(); await p.settle();
+    check("the second doesn't overtake the first", sent.length, 0);
+    waiting[0](); await p.settle(); waiting[1]?.(); await p.settle();
+    check("both, in order, changed once", texts(), ["omw home first!", "second!"]);
+
+    answer = () => new Promise(done => waiting.push(() => done({ cancel: true })));
+    waiting.length = 0;
+    actions.sendMessage("1", { content: "later no" });
+    await p.settle(); waiting[0](); await p.settle(); p.tick(10000); p.discord.fire(60000); await p.settle();
+    check("cancelled later: nothing is sent", sent.length, 0);
+
+    waiting.length = 0;
+    actions.sendMessage("1", { content: "too slow" });
+    await p.settle(); p.tick(4600); await p.settle();
+    check("the runtime's time is up: the original, once", texts(), ["too slow"]);
+    waiting[0](); await p.settle(); p.discord.fire(60000); await p.settle();
+    check("what comes after that counts for nothing", sent.length, 0);
+
+    answer = () => { throw Error("the plugin broke"); };
+    actions.sendMessage("1", { content: "omw" });
+    await p.settle();
+    check("a plugin that breaks is left out, the others count", texts(), ["omw home"]);
+}
+{   // ---- Translate answers later for every message ----
+    const sent = [];
+    const p = await startPhone({ plugins: ["textReplace", "translate"], settings: OMW.settings, system: { fetch: { start: () => true } },
+        discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
+    check("it runs, or says what is missing", typeof p.status("Translate").started, "boolean");
+    const actions = p.discord.r(ACTIONS).default;
+    for (const content of ["omw", "two", "three"]) actions.sendMessage("1", { content });
+    await p.settle();
+    check("every message goes out, in order, without waiting for a timer", sent.map(x => x[2].content), ["omw home", "two", "three"]);
+}
 done();

@@ -54,7 +54,8 @@ export function start({ boot, plugins }) {
         } finally { syncing = false; }
     }
     // Set before anyone else can: the settings and the plugins follow every change.
-    C.hostChanged = () => { sync(); link.changed?.(); };
+    const read = C.hostChanged;
+    C.hostChanged = () => { read(); sync(); link.changed?.(); };
     sync();
 
     return globalThis.__phone = {
