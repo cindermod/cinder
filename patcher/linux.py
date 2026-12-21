@@ -311,14 +311,6 @@ def scanner_binary(env=True):
     return next((c for c in cands if c and os.path.isfile(c)), None)
 
 
-def is_elf(path):
-    try:
-        with open(path, "rb") as f:
-            return f.read(4) == b"\x7fELF"
-    except OSError:
-        return False
-
-
 def cannot_run(path):
     return (f"cinder: {path} cannot be run: it is not executable, or its folder is on a filesystem "
             "mounted noexec")
@@ -1303,8 +1295,6 @@ def doctor(root):
               "\nInstall the missing programs with your distribution's package manager.")
     else:
         print("\nEverything Cinder can use is there.")
-    if not scan_ok:
-        print("Scanner packages: they are set up at the next `cinder --rescan` (needs internet once).")
     return 0
 
 

@@ -9,9 +9,17 @@ import unittest
 import build
 import build_coverage as coverage
 import handbook
+from check_export import PreviewCheck
 
 
 class SiteTests(unittest.TestCase):
+    def test_visible_checkbox_prop(self):
+        page = PreviewCheck()
+        page.feed('<input checked aria-checked="true"><script>{"defaultChecked": true}</script>')
+        page.feed('<style>.defaultChecked { color: green }</style><!-- defaultChecked -->')
+        with self.assertRaisesRegex(ValueError, 'Visible defaultChecked'):
+            page.feed('<p>Leave <strong>this option</strong> defaultChecked.</p>')
+
     def test_public_ratings(self):
         with tempfile.TemporaryDirectory() as tmp:
             out = Path(tmp)

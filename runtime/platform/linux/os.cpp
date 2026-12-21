@@ -319,7 +319,7 @@ FetchResult run(const std::string& method, const std::string& url,
     c.easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     c.easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 10L);
     c.easy_setopt(h, CURLOPT_TIMEOUT, 60L);
-    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, follow ? 1L : 0L);
+    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, follow && fetch_can_follow(method, url, headers, body) ? 1L : 0L);
     c.easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
     c.easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
