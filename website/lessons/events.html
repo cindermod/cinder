@@ -1,0 +1,19 @@
+<p class="lead">Build SessionCount, a plugin that counts message events in each channel. A local command reports the count. Disabling the plugin clears it.</p>
+<p>Complete <a href="dev-first-plugin.html">the Node setup</a> first. This example can run independently of Wave.</p>
+<h2>1. Decide what counts</h2>
+<p>A Flux event is a notification inside the client. A <code>MESSAGE_CREATE</code> action gives this plugin a <code>channelId</code> and a <code>message</code>. Count each delivery with a human author, including your own messages. Ignore bots so the local reply can’t count itself.</p>
+<p>We only keep channel IDs and totals in memory. An event delivered twice counts twice. This measures activity since the plugin started, not the channel’s history.</p>
+<pre><code>node runtime/tools/new-plugin.mjs SessionCount</code></pre>
+<h2>2. Handle the event and the command</h2>
+<p>Replace the generated plugin. The <code>flux</code> field lets Cinder manage subscriptions. Exporting <code>count</code> lets the test inspect one channel without exposing the whole map.</p>
+@@file:plugins/sessionCount/index.ts@@
+<p>On systems with command support, type <code>/sessioncount</code> in a channel. <code>sendBotMessage</code> displays a local reply. A built-in text command returning <code>{ content }</code> can send a real message, so use the local API for diagnostics.</p>
+<h2>3. Replay an event safely</h2>
+<p>Replace the generated test. <code>C.flux</code> receives the original frame shape. The runtime converts <code>channel_id</code> to the action’s <code>channelId</code>. The fake <code>inject</code> records the local reply, and one turn of the Node event loop lets the command finish.</p>
+@@file:test/sessionCount_test.mjs@@
+<pre><code>node runtime/test/sessionCount_test.mjs
+node runtime/tools/build_plugins.mjs --only sessionCount</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>All eight checks should pass. Remove <code>totals.clear()</code> temporarily and run again. The disabled and restart cases should fail. Restore the cleanup and confirm both turn green.</p></div>
+<h2>4. Know what owns the work</h2>
+<p>Cinder registers declarative commands and Flux handlers while a plugin is enabled. You own the data those callbacks create. For manual subscriptions, keep a stable function reference, subscribe in <code>start()</code>, and unsubscribe with the same reference in <code>stop()</code>. Put recurring work there too. Top-level code runs again at reload.</p>
+<p>Linux can run the event logic even on builds without slash-command support. Check the behaviour with the test before diagnosing a missing command in the client. See <a href="dev-platforms.html#coverage">the platform checklist</a>.</p>
