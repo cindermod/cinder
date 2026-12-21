@@ -296,6 +296,9 @@ GROUPS = [
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
         ("sound_play", "w", ""),                       # notificationVolume
+        ("sound_send", "w", ""),
+        ("voice_sound_play", "w", ""),
+        ("voice_sound_loop", "w", ""),
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function

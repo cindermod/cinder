@@ -14,7 +14,6 @@ const [{ default: Plugin }] = await bundle(["plugins/notificationVolume/index.ts
 C.sync();
 
 const def = Plugin.settings.def;
-ok("the description says which sounds it doesn't cover", /not yet the incoming call ring or the join and leave sounds/.test(Plugin.description));
 check("named as Vencord's", Plugin.name, "NotificationVolume");
 check("Vencord's one setting", Object.keys(def), ["notificationVolume"]);
 const s = def.notificationVolume;
@@ -25,6 +24,6 @@ const native = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.
 ok("native reads notificationVolume, 100 when unset", /cinder_setting\(kPlugin, "notificationVolume"\)/.test(native) && /v\.is_number\(\) \? v\.get<double>\(\) : 100\.0/.test(native));
 ok("native checks the plugin under its name", /kPlugin = "NotificationVolume"/.test(native) && /NativePatch reg\{"NotificationVolume"/.test(native));
 ok("off: Phoenix's own call", /if \(!enabled\(\)\) return g_play_orig\(a1, a2, a3, volume, a5, a6, a7, a8\)/.test(native));
-ok("the symbol native.cpp asks for is the patcher's", native.includes('cinder_symbol_opt("sound_play")'));
+ok("the symbols native.cpp asks for are the patcher's", native.includes('cinder_symbol_opt("sound_play")') && native.includes('{"sound_send", "voice_sound_play", "voice_sound_loop"}'));
 
 done();
