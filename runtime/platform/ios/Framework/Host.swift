@@ -60,7 +60,7 @@ struct JSON: Decodable {
 }
 
 /// The runtime (cinder.js and the plugins that are on) and its link to the rest of the app. It starts
-/// when a plugin is on or the settings are open. Any thread; runtime/host/kernel.mjs has the other half.
+/// with the first call that needs it. Any thread; runtime/host/kernel.mjs has the other half.
 @objc(CinderHost)
 public final class CinderHost: NSObject, @unchecked Sendable {
     /// Discord gets its original after this.
@@ -100,16 +100,12 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     // MARK: the runtime
 
-    private var somethingIsOn: Bool {
-        Bundled.info.plugins.contains { ["as-is", "hook"].contains($0.verdict) && store.isOn($0.name, byDefault: $0.enabledByDefault) }
-    }
-
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
 
-    /// Starts the runtime if a plugin is on, so the first message doesn't wait for it.
+    /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {
-        thread.async { [weak self] in if let self, self.somethingIsOn { self.start() } }
+        thread.async { [weak self] in _ = self?.start() }
     }
 
     @discardableResult private func start() -> Bool {
@@ -208,6 +204,18 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         return nil
     }
 
+    #if DEBUG
+    /// For tests: a script in the runtime's world, and its result as text.
+    func evaluate(_ script: String) -> String? {
+        thread.sync(timeout: 30) { [weak self] in
+            guard let self, self.start(), let context = self.context else { return "not started" }
+            context.exception = nil
+            let out = context.evaluateScript(script)
+            return context.exception.map { "threw " + ($0.toString() ?? "") } ?? out?.toString()
+        }
+    }
+    #endif
+
     // MARK: clients of Discord's
 
     /// A client started, with these features. `receive(feature, name, args)` is called on Cinder's
@@ -239,7 +247,6 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Asks the runtime's half of a feature. nil when it has nothing to say, fails or takes too long.
     @objc(ask:feature:name:args:)
     public func ask(_ session: Int, _ feature: String, _ name: String, _ args: String) -> String? {
-        guard isLive || somethingIsOn else { return nil }
         return thread.sync(timeout: Self.patience) { [weak self] in
             guard let self, self.start() else { return nil }
             return self.from(session, feature, name, args)
@@ -283,7 +290,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Call it after changing a setting in the store.
     func changed(_ plugin: String, _ key: String) {
         thread.async { [weak self] in
-            guard let self, self.phone != nil || self.somethingIsOn, self.start() else { return }
+            guard let self, self.start() else { return }
             if key != "enabled" { _ = self.from(0, "settings.component", "changed", JSON.text([plugin, key]) ?? "[]") }
             self.phone?.invokeMethod("sync", withArguments: [])
             self.onChange?()

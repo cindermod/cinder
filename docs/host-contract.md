@@ -234,7 +234,7 @@ export default cinder => {
 - Read with `cinder.value(object, name)`. It never runs a getter, which could load a module too early.
 - `cinder.missing()` says that this Discord doesn't have it. Without `ready()` that happens by itself after a minute, unless the module has `late: true` because Discord loads its part only when it is used.
 - `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
-- An error here switches off this feature and nothing else.
+- An error here never reaches Discord. The feature goes on looking, and gives up after ten.
 
 **3. The Phoenix half**, `runtime/platform/ios/Phoenix/toast.m`: a class named `CinderPhoenix_toast` (dots in the id become `_`) with the protocol `CinderFeature`, described in `runtime/platform/ios/Framework/Feature.swift`. A system half is the same with `CinderSystem_<id>`.
 

@@ -23,6 +23,8 @@ function read(text) {
 // what the plugins made of it. A longer original shows that the account has the higher one.
 const LIMIT = 2000, NITRO_LIMIT = 4000;
 
+const same = (a, b) => [a, b].every(o => Object.keys(o).every(k => JSON.stringify(a[k]) === JSON.stringify(b[k])));
+
 export default host => {
     // The two clients of an app can both see one message: Discord's React Native client may send
     // through Phoenix. What the plugins made for one is left alone when it comes from the other.
@@ -37,7 +39,8 @@ export default host => {
     // The answer for a message m, with what Discord wouldn't take left out.
     function check(m, out, session) {
         if (out.cancel) { host.report("cancelled"); return out; }
-        if (!out.body) { host.report("same"); return {}; }
+        // The runtime gives a new body also when nothing in it changed.
+        if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
         const { content } = out.body, before = m.body.content;
         if (typeof content !== "string") { host.report("plugin"); return {}; }
         if (!content.trim() && before.trim()) { host.report("empty"); return {}; }

@@ -1,6 +1,18 @@
 # Cinder for iOS
 
-The CinderRuntime framework runs the shared JavaScript plugin lifecycle in JavaScriptCore. The SwiftUI app is a development host for testing the framework on an iPhone or simulator. It processes drafts the user supplies. It has no access to another app’s session, message history or composer.
+The CinderRuntime framework runs Cinder's normal runtime and the normal plugin files in JavaScriptCore: `runtime/js/cinder.js`, the modules next to it and `runtime/plugins/*`. There is no iOS version of a plugin. What a plugin can do on a phone, and how to add more, is in [the host contract](../../../docs/host-contract.md); which plugins can work is in [the phone table](../../../docs/mobile-plugins.md).
+
+The SwiftUI app is a development host for testing the framework on an iPhone or simulator. It processes drafts the user supplies. It has no access to another app’s session, message history or composer.
+
+| Part | What it is |
+| --- | --- |
+| `Framework/Host.swift` | Runs the runtime on a thread of its own and connects it to the system and to Discord's clients |
+| `Framework/Store.swift` | The settings, in the layout of desktop's `settings.json` |
+| `Framework/Settings.swift`, `Tree.swift` | The plugin list, and pages made from what each plugin says about its options |
+| `System/<id>.swift` | Host functions that iOS does itself: clipboard, links, requests |
+| `Phoenix/<id>.m` | Host functions for Discord's Phoenix client |
+| `Loader/` | Starts Cinder inside Discord |
+| `bundle.mjs` | Makes `Generated/cinder.bin`, which the linker puts into the framework, and the script for Discord's engine |
 
 ## Try it locally
 
@@ -13,12 +25,12 @@ open Cinder.xcodeproj
 
 Choose the Cinder scheme and an iOS 16 or newer simulator, then run. For your own iPhone choose your team in Signing & Capabilities and use a unique bundle ID in `project.yml` if needed. Regenerate after changing the project definition or JavaScript sources. Xcode signs the app and embedded framework.
 
-1. Tap **Choose plugins** and turn on **Text Replace**. Both plugins start disabled.
+1. Tap **Choose plugins** and open **TextReplace**. Turn it on and add a rule, for example `/brb` with “be right back”.
 2. In **Compose**, enter `/brb`. The preview should say “be right back”.
-3. Enable **Send Timestamps**, enter a time such as `` `18:00` `` and check for a Discord timestamp in the preview.
+3. Turn on **SendTimestamps**, enter a time such as `` `18:00` `` and check for a Discord timestamp in the preview.
 4. Use **Share draft** to choose a destination. Relaunch the app to check that the welcome stays dismissed and the settings persist.
 
-Run the Cinder scheme’s tests with Command-U. The bridge also runs a Node smoke test during project generation. It packages only the two bundled plugins and the shared runtime. Drafts are passed as values to JavaScriptCore. No downloaded JavaScript is evaluated.
+Run the Cinder scheme’s tests with Command-U. `node runtime/test/run_all.mjs phone` runs the same runtime and plugin files in Node against a small copy of Discord. Drafts are passed as values to JavaScriptCore. No downloaded JavaScript is evaluated.
 
 ## Use the composer panel
 
@@ -33,7 +45,7 @@ The panel has its own local preferences. It cannot change the containing app's m
 
 ## Share selected text with the action extension
 
-The Cinder scheme includes a plain-text action extension. It runs in its own process and has separate plugin preferences. Select text in an app that offers the iOS share sheet, choose **Share**, then **Cinder** in the actions list. On first use choose plugins, then open **Plugin settings** to enable Text Replace or Send Timestamps. **Copy and close** writes the preview to the clipboard so you can paste it into a composer. Cancel leaves the clipboard unchanged.
+The Cinder scheme includes a plain-text action extension. It runs in its own process and has separate plugin preferences. Select text in an app that offers the iOS share sheet, choose **Share**, then **Cinder** in the actions list. On first use choose plugins, then open **Plugin settings** to turn on TextReplace or SendTimestamps. **Copy and close** writes the preview to the clipboard so you can paste it into a composer. Cancel leaves the clipboard unchanged.
 
 The action doesn't alter another app's menus, read its account, replace a message in place or send messages. Availability depends on the source app offering text sharing. The system may put the action under **Edit Actions**.
 
@@ -87,7 +99,7 @@ For an isolated development fixture, supply an independently trusted test public
 `CinderLoader` starts Cinder in an app that was not built from source. It shows the welcome once the app is active and adds Cinder to Discord's React Native client:
 
 - **User Settings** gets a Cinder section at the top. Its row opens Cinder's settings. Touching and holding with three fingers opens them too.
-- **Messages you type or edit** go through the enabled plugins first, each one once. They use the same saved settings as the settings screen, so a change counts from the next message. Sending a failed message again, GIF links and things without text are left alone. If a plugin fails, or its result is empty or longer than Discord allows, your own text is sent.
+- **Messages you type or edit** go through the enabled plugins first, each one once. They use the same saved settings as the settings screen, so a change counts from the next message. Each plugin acts as it does on desktop: TextReplace and SendTimestamps change what you send, Unindent and ClearURLs also what you edit. Sending a failed message again, GIF links and things without text are left alone. If a plugin fails, or its result is empty or longer than Discord allows, your own text is sent.
 
 **Change my messages** in Cinder's settings switches the message part off at once. The next start then leaves that hook out completely. After switching it on again, close and reopen Discord.
 
@@ -112,24 +124,25 @@ Checked with Discord 359.0 (127764). The packager warns about any other version:
 
 ### How the hook works
 
-React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `Loader/host.js` there. That script wraps the module system's `__d` and recognises three modules by what they export: the settings registry, `createList`, and the message actions. Nothing depends on module numbers. Whatever looks like the message actions is hooked until the message box turns out to depend on one of them. A module that changed leaves its part off.
+React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `runtime/host/react-native` there. It wraps the module system's `__d` and shows each module to the features that look for one. They recognise it by its source path, which Discord's modules say while they load, or by what it exports. Nothing depends on module numbers. Whatever looks like the message actions is hooked until the message box turns out to depend on one of them. A module that changed leaves its part off.
 
 Two things are tied to the Discord version:
 
-- **Bytecode.** Discord's Hermes can't read source, so `bundle.mjs` compiles `host.js` with React Native's own compiler. 359.0 reads bytecode version 98.
+- **Bytecode.** Discord's Hermes can't read source, so `bundle.mjs` compiles that script with React Native's own compiler. 359.0 reads bytecode version 98.
 - **`jsi.h`.** The bridge is C++ and must use the header Discord was built with. 359.0 has React Native 0.86.0, which `prepare.sh` downloads and checks. For 359.0 the header's virtual table was compared with the one in the app's `hermesvm`.
 
 `Loader/HookWatch.m` keeps a bad hook from locking you out. A note is on disk before a new engine is touched, and it goes away once Discord's code runs in it. If the app crashes in between, or hangs and you close it after eight seconds or more, the next start leaves React Native alone. Each further failure in a row doubles the starts without the hook, up to eight. Closing the app in the first seconds doesn't count.
 
-The app's `Cinder.iOS.host` preference says what is running: `started`, `running` once Discord's code runs, then `setting`, `section` and `messages`, and `composer` once the message box turns out to use what was hooked. `skipped` means this start goes without the hook.
+The app's `Cinder.iOS.host` preference says what is running: `started`, `running` once Discord's code runs, then each feature with its state, for example `settings.open=yes`. `message.send=yes` means that the message box turned out to use what was hooked. `skipped` means this start goes without the hook.
 
-`Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts, plugin names and fixed words, never text or ids:
+`Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts and fixed words, never text or ids:
 
 - `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook. `bridge`: a call to Cinder failed and the message went out unchanged.
-- `changed`, `same`, `off`: what the plugins did. `empty`, `too-long`: Discord would refuse the result. `engine`, `limits`, `setup`, `plugin`: why they couldn't.
-- `start-…`: how the plugin engine started. `plugins`: the ones that are on.
+- `changed`, `same`, `off`, `cancelled`: what the plugins did. `empty`, `too-long`: Discord would refuse the result. `plugin`: the result wasn't a text.
+- `exception`: something in Cinder's engine failed. `engine`: it didn't start.
+- `setting`, `section`, `messages`: parts of Discord that were found.
 
-A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that messages stay as they are. It should leave its hook out when `CinderMessages.isOn` says no.
+A loader for another Discord client connects to `CinderHost` and calls `[CinderLoader messagesHooked]` once its messages really go through it. Until then Cinder's settings say that messages stay as they are. It should leave its hook out when `CinderHost.shared.changesMessages` says no.
 
 iOS does not allow unsigned code changes at run time, so hooks into Discord's native code would have to be made in the package before signing. There are none.
 

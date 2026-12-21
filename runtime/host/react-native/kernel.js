@@ -76,7 +76,7 @@ export function start(bridge, features) {
             report: word => tell("report", word),
         };
         try {
-            running.set(id, { feature: features[id](cinder), state: "starting" });
+            running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
             searching.add(id);
         } catch (e) { tell("failed", `${id}: ${e && e.message}`); }
     }
@@ -117,7 +117,11 @@ export function start(bridge, features) {
         for (const id of [...searching]) {
             const f = running.get(id);
             if (!f.feature.module) { setState(id, "yes"); continue; }
-            try { f.feature.module(exports, info); } catch (e) { searching.delete(id); setState(id, "missing"); tell("failed", `${id}: ${e && e.message}`); }
+            // One odd module of Discord's says nothing about the others, so the feature goes on looking.
+            try { f.feature.module(exports, info); } catch (e) {
+                if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
+                tell("failed", `${id}: ${e && e.message}`);
+            }
         }
     }
 

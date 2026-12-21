@@ -1,0 +1,101 @@
+// The hook on messages in Discord's React Native client (runtime/host/react-native/message.send.js).
+import { startPhone } from "./phone.mjs";
+import { check, done, ok } from "./harness.mjs";
+
+const OMW = { plugins: ["textReplace"], settings: { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", replace: "omw home", onlyIfIncludes: "" }], regexRules: [] } } };
+const ACTIONS = "actions/MessageActionCreators.tsx", CHAT = "modules/chat_input/native/ChatInput.tsx";
+const chatInput = [() => ({ chatInputHandleSendText() { } }), [ACTIONS]];
+const plain = sent => () => ({ default: {
+    sendMessage(...a) { sent.push(["send", ...a]); return this; }, editMessage(...a) { sent.push(["edit", ...a]); },
+    _sendMessage(...a) { sent.push(["inner", ...a]); }, getSendMessageOptions() { },
+} });
+
+{   // Discord 359.0 as its bytecode has it: the first message to someone makes the channel and then calls
+    // sendMessage again with the same message; a retry sends the stored text in a new object.
+    const wire = [];
+    const discord = {
+        [ACTIONS]: () => {
+            const actions = {
+                async sendMessage(channel, message, wait = true, options = {}) {
+                    if (channel === "placeholder") return actions.sendMessage("2", message, wait, options);
+                    return actions._sendMessage(channel, message, options);
+                },
+                _sendMessage(channel, message, options) { wire.push([channel, message.content, options.location]); },
+                editMessage(channel, id, message) { wire.push(["edit", message.content]); },
+                getSendMessageOptions() { },
+            };
+            return { default: actions };
+        },
+        [CHAT]: chatInput,
+    };
+    const p = await startPhone({ ...OMW, discord });
+    let asked = 0;
+    p.C.http = (http => (...a) => { asked++; return http(...a); })(p.C.http);
+    const actions = p.discord.r(ACTIONS).default, typed = { location: "chat_input" };
+    await actions.sendMessage("1", { content: "omw" }, undefined, typed);
+    await actions.sendMessage("placeholder", { content: "omw" }, undefined, typed);
+    check("changed once, also in a new chat", wire.splice(0), [["1", "omw home", "chat_input"], ["2", "omw home", "chat_input"]]);
+    check("asked once each", asked, 2);
+    await actions.sendMessage("placeholder", { content: "hello" }, undefined, typed);
+    check("one the plugins left alone isn't asked about twice either", asked, 3);
+    wire.length = 0;
+    await actions.sendMessage("1", { content: "omw home" }, undefined, { location: "explicit_retry" });
+    await actions.sendMessage("1", { content: "https://tenor.com/omw" }, undefined, { location: "gif_reply" });
+    check("retries and GIF links stay as they are", wire.splice(0).map(x => x[1]), ["omw home", "https://tenor.com/omw"]);
+    for (const location of ["thread_creation", "a place of the future", undefined]) await actions.sendMessage("1", { content: "omw" }, undefined, { location });
+    await actions.sendMessage("1", { content: "omw" });
+    check("typed anywhere else", wire.splice(0).map(x => x[1]), Array(4).fill("omw home"));
+    // Only sendMessage and editMessage change text; what other code hands to the inner one is not typed.
+    actions._sendMessage("1", { content: "omw" }, {});
+    check("the inner one is counted, not changed", [wire.splice(0)[0][1], p.reports.includes("inner")], ["omw", true]);
+}
+{   // ---- what goes in and what comes out ----
+    const sent = [];
+    const p = await startPhone({ plugins: ["textReplace", "unindent"], settings: OMW.settings, discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
+    const actions = p.discord.r(ACTIONS).default, options = { nonce: 1 };
+    const original = { content: "omw soon", tts: false };
+    ok("keeps this", actions.sendMessage("1", original, undefined, options, "more") === actions);
+    const [, channel, message, wait, passed, more] = sent.pop();
+    check("all arguments arrive", [channel, message, wait === undefined, passed === options, more], ["1", { content: "omw home soon", tts: false }, true, true, "more"]);
+    check("Discord's own object is not changed", original.content, "omw soon");
+    const same = { content: "hello" };
+    actions.sendMessage("1", same);
+    ok("nothing to change: the same object goes through", sent.pop()[2] === same);
+    actions.sendMessage("1", { content: "" });
+    actions.editMessage("1", "2", undefined, "more");
+    check("no text", sent.splice(0).map(x => x.length), [5, 5]);
+    actions.editMessage("1", "2", { content: "```\n  a\n```" }, "more");
+    check("an edit goes to the plugins that change edits", sent.pop(), ["edit", "1", "2", { content: "```\na\n```", tts: false }, "more"]);
+}
+{   // ---- the rest of a message, by Discord's names ----
+    const sent = [];
+    const p = await startPhone({ discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
+    let body;
+    p.C.http = (key, path, status, text) => { body = JSON.parse(text); return JSON.stringify({ ...body, flags: 4096, allowed_mentions: { parse: [], replied_user: false } }); };
+    const options = { messageReference: { channel_id: "1", message_id: "2" }, stickerIds: ["3"], location: "chat_input" };
+    p.discord.r(ACTIONS).default.sendMessage("1", { content: "hi" }, true, options);
+    check("plugins see the reply and the stickers", body, { content: "hi", tts: false, message_reference: { channel_id: "1", message_id: "2" }, sticker_ids: ["3"] });
+    check("and can change the flags and the mentions", sent.pop()[4], { ...options, allowedMentions: { parse: [], replied_user: false }, flags: 4096 });
+    check("Discord's own options are not changed", Object.keys(options).length, 3);
+}
+{   // ---- whatever breaks in the bridge, the message goes out and Discord's modules load ----
+    const sent = [], broken = () => { throw Error("bridge"); };
+    const p = await startPhone({
+        ...OMW, bridge: { state: broken, from: broken, post: broken, report: broken, failed: broken },
+        discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput, ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({})])) },
+    });
+    const actions = p.discord.r(ACTIONS).default;
+    actions.sendMessage("1", { content: "omw" });
+    actions.editMessage("1", "2", { content: "omw" }, "extra");
+    check("as it was typed", sent, [["send", "1", { content: "omw" }, null, null], ["edit", "1", "2", { content: "omw" }, "extra"]], v => JSON.stringify(v, (_, x) => x === undefined ? null : x));
+}
+{   // ---- something that only looks like the message module loads first; the message box doesn't use it ----
+    const sent = [];
+    const p = await startPhone({ ...OMW, discord: { "decoy.tsx": plain([]), "other.tsx": [() => ({ chatInputHandleSendText() { } }), ["x"]] } });
+    check("not confirmed by a module the message box doesn't use", p.state("message.send"), "starting");
+    p.discord = p.startDiscord({ "decoy.tsx": plain([]), [ACTIONS]: plain(sent), [CHAT]: chatInput });
+    check("confirmed by the real one", p.state("message.send"), "yes");
+    p.discord.r(ACTIONS).default.sendMessage("1", { content: "omw" });
+    check("and that one is changed", sent.pop()[2].content, "omw home");
+}
+done();

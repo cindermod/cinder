@@ -8,6 +8,8 @@
 //       system: { clipboard: { copy(text) {} } }   what the system side does. Can return a value.
 //       discord: { "path/to/File.tsx": () => ({ ...exports }) }   Discord's modules, in load order.
 //   })                                          (path: its deps: [f, ["path", ...]])
+//   bridge: { from() { throw ... } } replaces parts of the native bridge, to break them.
+//
 //   phone.C              __cinder         phone.shim("@webpack/common")   a shim's exports
 //   phone.discord.r(path)   Discord's module, after Cinder has seen it
 //   phone.state("toast") what hostInfo says
@@ -23,7 +25,7 @@ import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without } = {}) {
+export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge } = {}) {
     const { modules, info } = await runtime(plugins);
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
@@ -99,6 +101,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
             failed: text => failed.push(text),
+            ...bridge,
         };
         script.runInContext(ctx);
         ctx.files = Object.entries({ "utils/ImportTracker.tsx": () => { const s = new Set(); return { clear() { }, size: () => s.size, fileFinishedImporting: p => { s.add(p); } }; }, ...files })
