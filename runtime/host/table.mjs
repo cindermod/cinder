@@ -16,10 +16,11 @@ const listed = features.flatMap(f => f.functions);
 for (const n of natives) if (listed.filter(x => x === n).length !== 1) problems.push(`__native.${n} must be in exactly one feature`);
 for (const n of listed) if (!natives.includes(n)) problems.push(`contract.json names __native.${n}, which js.cpp doesn't have`);
 
-const { events } = JSON.parse(read("gateway.json"));
-const { NEVER } = await import("./gateway.mjs");
-for (const [type, fields] of Object.entries(events)) for (const f of fields)
-    if (f.split(".").some(p => NEVER.test(p))) problems.push(`gateway.json: ${type} must not pass on ${f}`);
+const gateway = JSON.parse(read("gateway.json"));
+const { NEVER, makeFilter } = await import("./gateway.mjs");
+for (const [name, fields] of [...Object.entries(gateway.shapes), ...Object.entries(gateway.events)]) for (const f of [fields].flat())
+    if (NEVER.test(f.split(":")[0])) problems.push(`gateway.json: ${name} must not pass on ${f}`);
+try { makeFilter(gateway); } catch (e) { problems.push(e.message); }
 
 const ids = new Set(features.map(f => f.id));
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
