@@ -5,6 +5,7 @@ import os
 import struct
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -116,6 +117,7 @@ def test_build_map():
         assert m["symbols"] == {"gateway_peek": {"rva": "0x1040", "head": HEAD.hex()}}
         assert m["fields"] == {"row_message_id": 2040}
         assert m["missing"] == ["menu_user_kind_build"]
+        assert abs(m["made"] - time.time()) < 60
         assert m["checks"] == {}
         m = pm.build_map(d, "win", "x64", "canary", "0.36.0", "supported", {"scans": "65/65"})
         assert m["status"] == "supported" and m["checks"] == {"scans": "65/65"}

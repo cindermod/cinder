@@ -11,6 +11,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+import cinder_symbols  # noqa: E402
 import ed25519  # noqa: E402
 import mapapply  # noqa: E402
 import map_pubkey  # noqa: E402
@@ -21,6 +22,10 @@ STOCK = bytes(range(256)) * 4 + b"CERT" * 16          # a "certificate" in the l
 DLL = b"media core" * 50
 BUILD = "2.0.101989"
 EXPECT = {"build": BUILD, "platform": "win", "arch": "x64", "channel": "stable"}
+
+
+# Not in this build, says the made-up map: every other symbol the finders know (so it isn't stale).
+MISSING = [n for n in cinder_symbols.declared("w") if n != "gateway_peek"]
 
 
 def sha(b):
@@ -55,7 +60,7 @@ def make_map(**over):
         "edits": edits(),
         "symbols": {"gateway_peek": {"rva": "0x1040", "head": "41574156"}},
         "fields": {"row_message_id": 2040},
-        "missing": ["menu_user_kind_build"],
+        "missing": MISSING,
         "checks": {"scans": "65/65"},
         "signature": None,
     }
@@ -232,7 +237,8 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
     assert info["status"] == "ok" and info["patch_map"]["status"] == "supported"
     assert info["patch_map"]["files"]["Discord.exe"] == "patched"
     assert info["sources"]["Discord.exe"] == sha(STOCK)
-    assert info["warnings"] == [{"patch": "symbol:menu_user_kind_build", "error": "not in the patch map"}]
+    assert info["warnings"] == [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in MISSING]
+    assert info["patch_map"]["not_looked_for"] == [] and info["patch_map"]["made"] == 0
     assert json.loads((dst / "vp-symbols.json").read_text())["symbols"]["gateway_peek"]["rva"] == 0x1040
     assert "using the signed patch map" in capsys.readouterr().out
     launcher = os.path.join(os.path.dirname(os.path.dirname(HERE)), "launcher")

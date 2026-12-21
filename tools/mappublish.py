@@ -9,8 +9,8 @@ published), whose name is its map_name and whose status is at least --min-status
 supported one only with a passing live launch in checks.live: mapverify.live_ok); and TREE/index.json
 listing them, each with its sha256 and the stock sha256 of its files (Linux clients pick their map
 by the binary's hash). The bytes of each map are copied as they are. Maps already in TREE stay (old
-builds keep their maps) unless a DIR has a newer copy. index.json is written last, so a client
-never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
+builds keep their maps) unless a DIR has another copy that isn't older (its signed "made").
+index.json is written last, so a client never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
 the same way (rsync when the host has it, else scp), and only index.json and the maps it lists, checked
 again into a staging folder (stage()). Pure stdlib.
 """
@@ -24,7 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
-from mapapply import _TOKEN, map_name  # noqa: E402
+from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
 import mapruntime  # noqa: E402
 
@@ -89,6 +89,9 @@ def publishable(path, pubkey, min_status="verified-static", *, strict_runtime=Fa
     return m, None
 
 
+OLDER = "older than the map in the tree"     # publish()'s refusal of a map a refreshed one replaced
+
+
 def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     """Copy every publishable map in dirs into tree and rewrite tree/index.json. Returns
     (published names, [(path, why not)])."""
@@ -105,25 +108,25 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
         for fn in sorted(os.listdir(d)):
             if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):
                 continue
-            if existing and fn in sources and "runtime" in index[fn]:
+            if existing and fn in sources:
                 continue
             path = os.path.join(d, fn)
             m, why = publishable(path, pubkey, min_status, strict_runtime=True)
             if m is None:
                 refused.append((path, why))
                 continue
-            # A stale input folder must not undo a migrated map of the same name.
-            if fn in index:
-                if existing and "runtime" not in m:
-                    continue
-                if "runtime" in index[fn] and "runtime" not in m:
-                    refused.append((path, "legacy map would replace a runtime record"))
-                    continue
-                if existing:
-                    refused.append((sources.pop(fn), "legacy map would replace a runtime record"))
-            index[fn] = index_entry(fn, m, path)
             if not existing:
+                previous = sources.get(fn, os.path.join(tree, fn))
+                there, _ = publishable(previous, pubkey, min_status)
+                if there is not None:
+                    if made(m) < made(there):
+                        refused.append((path, OLDER))
+                        continue
+                    if "runtime" in there and "runtime" not in m:
+                        refused.append((path, "legacy map would replace a runtime record"))
+                        continue
                 sources[fn] = path
+            index[fn] = index_entry(fn, m, path)
 
     for fn, path in sources.items():
         dst = os.path.join(tree, fn)
