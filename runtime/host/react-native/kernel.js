@@ -67,7 +67,7 @@ export function start(bridge, features) {
                 return new Promise(resolve => {
                     const n = ++questions;
                     asked.set(n, { resolve, timer: setTimeout(() => { if (asked.delete(n)) resolve(undefined); }, ms) });
-                    cinder.post("ask", n, name, args);
+                    cinder.post(":ask", n, name, args);
                 });
             },
             // Tells the runtime something. Use it for everything that needs no answer.
@@ -103,7 +103,7 @@ export function start(bridge, features) {
                 w.resolve(list[1]);
                 return;
             }
-            if (name === "asked") {
+            if (name === ":asked") {
                 const q = asked.get(list[0]);
                 if (q) {
                     asked.delete(list[0]);

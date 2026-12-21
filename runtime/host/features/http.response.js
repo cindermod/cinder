@@ -6,9 +6,9 @@ import { http, read } from "./lib/http.js";
 const answer = text => { const out = read(text); return out.cancel ? {} : out; };
 
 export default http("res:", "httpResponse", host => ({
-    response(route, path, status, body, asked, session) {
+    response(route, path, status, body, asked) {
         const out = answer(host.cinder("http", `res:${route}`, path, status, body, asked));
-        if (out.pending !== undefined) host.later(out.pending, session, answer);
+        if (out.pending !== undefined) host.later(out.pending, answer);
         return out;
     },
 }));

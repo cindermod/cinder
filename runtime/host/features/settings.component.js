@@ -18,6 +18,9 @@ export default host => ({
         expanded(plugin, open) { host.cinder("settingsExpanded", plugin, open ? "1" : ""); },
         click(id) { host.cinder("uiClick", String(id), "0"); },
         input(id, text) { host.cinder("uiInput", id, text); },
-        changed(plugin, key) { host.cinder("settingChanged", plugin, key); },
+        changed(plugin, key) {
+            host.cinder("settingChanged", plugin, key);
+            globalThis.__native.requestRedraw();   // it can change what the plugin shows in rows
+        },
     },
 });

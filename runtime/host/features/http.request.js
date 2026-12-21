@@ -8,10 +8,10 @@ import { http, read } from "./lib/http.js";
 const MESSAGES = new Set(["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"]);
 
 export default http("req:", "httpRequest", host => ({
-    request(route, path, body, asked, session) {
+    request(route, path, body, asked) {
         const answer = text => { const out = read(text); return out.cancel ? { cancel: stopped(route) } : out; };
         const out = answer(host.cinder("http", `req:${route}`, path, 0, body, asked));
-        if (out.pending !== undefined) host.later(out.pending, session, answer);
+        if (out.pending !== undefined) host.later(out.pending, answer);
         return out;
     },
 }), route => MESSAGES.has(route));

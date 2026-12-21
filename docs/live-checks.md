@@ -37,6 +37,23 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## NoPendingCount
+Windows, 2.0.101989. Needs the alt, not friends with the main account. Each count is its own result:
+write down what each one did.
+1. Plugin off: from the alt, send a friend request and a DM that lands in Message Requests. Note the
+   badge on the DM list's Friends row, the one on the Message Requests row, and any other badge that
+   went up by 2 (the total of both).
+2. Plugin on, all settings on, restart:
+   - Friends row: no badge. The request is still there under Friends > Pending.
+   - The total: gone, or back to what it was before step 1.
+   - Message Requests row: still there, and still with its badge (not covered yet).
+   - Nitro offers count, if the account has one: unchanged (not covered yet).
+3. "Hide incoming friend requests count" off, restart: the Friends row shows 1 again and the total
+   counts only the friend request.
+4. That one on and "Hide message requests count" off, restart: no Friends badge, and the total counts
+   only the message request.
+5. Plugin off, restart: every badge as in step 1.
+
 ## FakeProfileThemes
 1. On the alt, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
    bio ending in the invisible text it makes).
@@ -95,3 +112,39 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
 7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
 8. With the settings open, switch accounts: the list reloads for the new account. Message then never
    opens the old account's DM.
+
+## OverrideForumDefaults
+
+Windows, 2.0.101989 (the only build the getters were compared on). Needs a server with a forum
+channel whose own default layout is List and sort is Recently Active (the channel settings), and
+ideally a media channel.
+- Plugin on, Default Layout "Gallery", Default Sort Order "Date Posted": open the forum. Posts show
+  as a gallery, newest post first, and the "Sort & View" menu shows Gallery and Date Posted.
+- In that menu pick List: the forum switches to a list (per-channel choice still works).
+- Open the forum's channel settings (as an admin): its default layout and sort order still show the
+  server's values (List, Recently Active), and saving another setting does not change them.
+- A media channel with Default Layout "List": it shows as a list (Vencord does the same).
+- Plugin off: the forum and media channel are back to the server's defaults (after reopening them).
+
+## SpotifyCrack (keepSpotifyActivityOnIdle)
+
+Any platform, with Spotify connected to the account (normal use, nothing extra is sent).
+1. Turn on SpotifyCrack's "Keep Spotify activity playing when idling".
+2. Play a track in Spotify; the log shows `presence sent: status online, ... spotify true`.
+3. Leave the computer alone for over 10 minutes while it plays, so Phoenix goes idle by itself.
+4. The log shows once either `Phoenix kept your Spotify activity when it went idle` or
+   `Phoenix dropped your Spotify activity when it went idle`. Post which one.
+
+## VolumeBooster
+
+Windows. Changes a synced setting (a user's volume): only on an account Inimi says may be used,
+and set it back after.
+1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
+   call or DM call with them. The log shows `sent u:<id> 250% as 200%, kept here`. If it shows
+   `sent at 200% as Phoenix had them: u:<id>` instead, Phoenix capped it before sending: note it.
+2. Restart Discord. The log shows `READY: put back u:<id> 250%`, and the slider shows 250%.
+   If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
+3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
+   stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
+4. Plugin off: a volume over 200 can't be set (the slider stops at 200%), nothing is logged.
+5. Set the volume back to what it was.

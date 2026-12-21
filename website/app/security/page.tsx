@@ -12,7 +12,7 @@ export default function Security() {
         </h1>
         <p className="lead">
           Cinder runs inside Discord alongside your signed-in account. Read what changes on your
-          computer, what gets defaultChecked and what access you give plugins.
+          computer, what Cinder checks and what access you give plugins.
         </p>
         <div className="notice">
           <strong>Found a problem?</strong> <a href="#report">Report it privately</a> before sharing

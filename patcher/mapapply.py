@@ -19,6 +19,8 @@ import hashlib
 import json
 import os
 import re
+import sys
+import tempfile
 import threading
 import time
 import urllib.request
@@ -92,7 +94,7 @@ def check_signature(m, pubkey_b64, backend=None):
         pub = base64.b64decode(pubkey_b64, validate=True)
         raw = base64.b64decode(sig[len(SIG_PREFIX):], validate=True)
         msg = signing_bytes(m)
-    except (ValueError, TypeError):
+    except (ValueError, TypeError, RecursionError):
         return False
     if backend in (None, "nacl"):
         try:
@@ -161,9 +163,9 @@ def _sha256(path):
 
 def _write_atomic(path, data):
     os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    tmp = f"{path}.{os.getpid()}.map-tmp"
+    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".")
     try:
-        with open(tmp, "wb") as f:
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
         os.replace(tmp, path)
     except BaseException:
@@ -173,6 +175,50 @@ def _write_atomic(path, data):
 
 
 # --- checking and applying a map
+
+# Revocations ship with the trusted client, never with the unsigned hosted index.
+# Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
+REVOKED_MAPS = frozenset()
+VERSION_FLOOR = (0, 53, 1)  # source checkout or package without version.txt
+
+
+def _version(v):
+    if not isinstance(v, str) or not re.fullmatch(r"[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,9}", v):
+        raise MapError("invalid Cinder version")
+    return tuple(map(int, v.split(".")))
+
+
+def _client_version():
+    folder = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+              else os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    try:
+        with open(os.path.join(folder, "version.txt"), encoding="utf-8") as f:
+            return _version(f.read(128).strip().split("+", 1)[0])
+    except FileNotFoundError:
+        return VERSION_FLOOR
+
+
+def _parts(rel):
+    if not isinstance(rel, str) or not rel or any(ord(c) < 32 or c in "\\:" for c in rel):
+        raise MapError("invalid map file path")
+    parts = rel.split("/")
+    for part in parts:
+        if not part or part.endswith((".", " ")) or re.fullmatch(
+                r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])", part.split(".")[0]):
+            raise MapError("invalid map file path")
+    return parts
+
+
+def _inside(root, rel):
+    root = os.path.realpath(root)
+    path = os.path.join(root, *_parts(rel))
+    try:
+        if os.path.commonpath((root, os.path.realpath(path))) == root:
+            return path
+    except ValueError:
+        pass
+    raise MapError("map file resolves outside the selected folder")
+
 
 def check_map(m, expect, pubkey=None):
     """Raise MapError unless the map is format 1, signed with pubkey (default map_pubkey.PUBLIC_KEY)
@@ -185,9 +231,25 @@ def check_map(m, expect, pubkey=None):
         raise MapError("no public key to check the map's signature with")
     if not check_signature(m, pub):
         raise MapError("the signature doesn't verify")
-    have = m.get("discord")
-    if not isinstance(have, dict):
-        raise MapError("missing map target")
+    if m.get("status") not in ("verified-static", "verified", "supported"):
+        raise MapError("unapproved map status")
+    if _version(m.get("cinder_min")) > _client_version():
+        raise MapError("map requires a newer Cinder")
+    if hashlib.sha256(signing_bytes(m)).hexdigest() in REVOKED_MAPS:
+        raise MapError("this map was revoked")
+    if not isinstance(m.get("files"), dict) or not isinstance(m.get("discord"), dict):
+        raise MapError("invalid map metadata")
+    seen = set()
+    for rel, hashes in m["files"].items():
+        _parts(rel)
+        if rel.casefold() in seen or not isinstance(hashes, dict):
+            raise MapError("duplicate or malformed map file")
+        seen.add(rel.casefold())
+    if not isinstance(m.get("edits", []), list):
+        raise MapError("invalid map edits")
+    for edit in m.get("edits", []):
+        _parts(edit.get("file") if isinstance(edit, dict) else None)
+    have = m["discord"]
     for k in ("build", "app_build", "platform", "arch", "channel"):
         want = (expect or {}).get(k)
         if want is not None and have.get(k) != want:
@@ -221,7 +283,8 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
         raise MapError(f"edits for files the map doesn't list: {sorted(unknown)}")
     plan, result = [], {}
     for rel, h in m.get("files", {}).items():
-        src = os.path.join(install_dir, *rel.split("/"))
+        src = _inside(install_dir, rel)
+        _inside(out_dir, rel)
         if not os.path.isfile(src):
             raise MapError(f"{rel}: not in {install_dir}")
         got = _sha256(src)
@@ -247,7 +310,7 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
         plan.append((rel, new, src))
         result[rel] = "patched"
     for rel, new, src in plan:
-        dst = os.path.join(out_dir, *rel.split("/"))
+        dst = _inside(out_dir, rel)
         if new is None:
             with open(src, "rb") as f:
                 new = f.read()
@@ -429,7 +492,7 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
             return m, where, why
         except MapError as e:
             why.append(f"{where}: {e}")
-        except (OSError, ValueError) as e:
+        except (OSError, ValueError, RecursionError) as e:
             why.append(f"{where}: unreadable ({e})")
     kind, base = map_source(env)
     if not hosted or kind != "base":
@@ -457,7 +520,7 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
         except MapError as e:
             why.append(f"{url}: {e}")
             continue
-        except ValueError as e:
+        except (ValueError, RecursionError) as e:
             why.append(f"{url}: unreadable ({e})")
             continue
         if cache_dir:

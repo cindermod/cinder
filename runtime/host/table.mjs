@@ -7,13 +7,13 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks } = JSON.parse(read("contract.json"));
+const { features, hooks, itself } = JSON.parse(read("contract.json"));
 const plugins = JSON.parse(read("plugins.json"));
 const problems = [];
 
 const natives = [...read("../core/js.cpp").matchAll(/\{"([a-zA-Z]+)", (?:cinder_)?n_/g)].map(m => m[1]);
 const listed = features.flatMap(f => f.functions);
-for (const n of natives) if (listed.filter(x => x === n).length !== 1) problems.push(`__native.${n} must be in exactly one feature`);
+for (const n of natives) if (!itself[n] && listed.filter(x => x === n).length !== 1) problems.push(`__native.${n} must be in exactly one feature`);
 for (const n of listed) if (!natives.includes(n)) problems.push(`contract.json names __native.${n}, which js.cpp doesn't have`);
 
 const gateway = JSON.parse(read("gateway.json"));
