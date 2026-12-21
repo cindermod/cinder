@@ -24,7 +24,7 @@ public struct CinderSettings: View {
             Section {
                 LabeledContent("Active plugins", value: String(runtime.active.count))
                 if let error = runtime.error { Text(error).foregroundStyle(.red) }
-            } footer: { Text("Plugins run locally on drafts in this app. Share the result when you’re ready.") }
+            } footer: { Text("Plugins run locally on the drafts you choose to preview.") }
         }
         .navigationTitle("Cinder Settings")
         .animation(.easeInOut(duration: 0.2), value: runtime.preferences.textReplace)
@@ -40,7 +40,7 @@ public struct CinderWelcome: View {
             Image(systemName: "flame.fill")
                 .font(.system(size: 66)).foregroundStyle(.orange.gradient)
             Text("Welcome to Cinder").font(.largeTitle.bold()).multilineTextAlignment(.center)
-            Text("Choose your plugins, try them on a draft, then share it with Discord.")
+            Text("Choose your plugins and see what they change before you send a message.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             Spacer()
             Button(action: proceed) {

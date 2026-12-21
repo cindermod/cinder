@@ -41,16 +41,33 @@ When embedding in your own app, set `CINDER_HOST_ID` to the app identifier, give
 
 ## Embed in a source project
 
-Link and embed the CinderRuntime framework in the target. Own one instance per session on the main actor. Show `CinderWelcome` while `welcomeSeen` is false, call `completeWelcome()` when the user chooses to proceed, and present `CinderSettings(runtime: runtime)` for plugin configuration.
+Link and embed CinderRuntime in the app target. A UIKit host owns one `CinderClient` per session. Use the same instance for launch, settings and draft previews. The client also exposes an Objective-C interface in `CinderRuntime-Swift.h`.
 
 ```swift
+import UIKit
 import CinderRuntime
 
 @MainActor
-func preview(_ draft: String, using runtime: CinderRuntime) throws -> String {
-    try runtime.transform(draft)
+final class ClientPresentation {
+    private let cinder = CinderClient()
+
+    func onFirstAppearance(in host: UIViewController) {
+        guard host.presentedViewController == nil,
+              let welcome = cinder.welcomeControllerIfNeeded() else { return }
+        host.present(welcome, animated: true)
+    }
+
+    func showPluginSettings(in host: UIViewController) {
+        host.present(cinder.settingsController(), animated: true)
+    }
+
+    func preview(_ draft: String) throws -> String {
+        try cinder.previewDraft(draft)
+    }
 }
 ```
+
+Call the presentation methods from the host's own view lifecycle and settings action. Call `preview` on the original draft once and show the result to the user. Cinder leaves navigation and sending to the app. A SwiftUI host can instead own a `CinderRuntime` and use `CinderWelcome`, `CinderSettings` and `transform` directly. These entry points require app source integration. Shipping the framework in an IPA alone does not call them.
 
 Handle errors before offering to share. The input and result each have a 4,000 UTF-16 code unit limit. See [the example host](Host/CinderApp.swift) and [lifecycle tests](Tests/RuntimeTests.swift).
 

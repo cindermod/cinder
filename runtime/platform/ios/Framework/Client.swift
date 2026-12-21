@@ -1,0 +1,63 @@
+import SwiftUI
+import UIKit
+
+/// A source-linked client's entry point. The host owns the lifecycle, navigation
+/// and draft. No background listeners or automatic access to the host's UI.
+@MainActor
+@objc(CinderClient)
+public final class CinderClient: NSObject {
+    private let runtime: CinderRuntime
+    private weak var onboarding: UIViewController?
+
+    @objc public override convenience init() {
+        self.init(runtime: CinderRuntime())
+    }
+
+    public init(runtime: CinderRuntime) {
+        self.runtime = runtime
+        super.init()
+    }
+
+    /// Call from a visible host scene. A dismissed, unfinished welcome can
+    /// be retried. Two scenes cannot present the same welcome concurrently.
+    @objc public func welcomeControllerIfNeeded() -> UIViewController? {
+        guard !runtime.welcomeSeen, onboarding == nil else { return nil }
+        let controller = UIHostingController(rootView: ClientSetup(runtime: runtime, showWelcome: true))
+        controller.modalPresentationStyle = .fullScreen
+        onboarding = controller
+        return controller
+    }
+
+    /// Present this from the client's settings menu.
+    @objc public func settingsController() -> UIViewController {
+        UIHostingController(rootView: ClientSetup(runtime: runtime, showWelcome: false))
+    }
+
+    /// Call once for the draft the user has chosen to preview. The host
+    /// decides whether the result should replace the draft or be discarded.
+    @objc(previewDraft:error:)
+    public func previewDraft(_ draft: String) throws -> String {
+        try runtime.transform(draft)
+    }
+}
+
+private struct ClientSetup: View {
+    @ObservedObject var runtime: CinderRuntime
+    let showWelcome: Bool
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            if showWelcome && !runtime.welcomeSeen {
+                CinderWelcome { runtime.completeWelcome() }
+            } else {
+                CinderSettings(runtime: runtime)
+                    .toolbar {
+                        ToolbarItem(placement: .confirmationAction) {
+                            Button("Done") { dismiss() }
+                        }
+                    }
+            }
+        }.tint(.orange)
+    }
+}
