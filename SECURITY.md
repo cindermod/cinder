@@ -53,7 +53,9 @@ Out of scope:
 - **Bugs in Discord itself.** Report those to Discord.
 - **Plugins you add yourself** (the `userplugins` folder). They run with the same power as
   Cinder: they can make requests as your account through Discord's client and fetch from the
-  internet. Only install user plugins you trust.
+  internet. Only install user plugins you trust. Cinder's fetch API automatically follows
+  redirects only for GET and HEAD requests without custom headers, a body or an @ in the URL.
+  Other requests return the redirect response to the plugin.
 - **That Discord's executable is no longer signed after patching.** The patched copy has its
   certificate removed by design.
 - **That using a client mod is against Discord's Terms of Service.** That is a risk every user
