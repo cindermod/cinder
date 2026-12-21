@@ -64,6 +64,8 @@ Out of scope:
 
 If anything below is not true, that is a vulnerability: please report it.
 
+- **Windows installer** — CinderInstaller.exe restricts DLL lookup to System32 at load time and
+  before using the delayed graphics and compression imports. It exits if it cannot set that policy.
 - **Patch maps** (prebuilt patch data the installer can download) are signed with Ed25519. Where
   the installer uses maps, it applies a map only when its signature verifies against the public key shipped in
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
