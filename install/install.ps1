@@ -603,6 +603,31 @@ function Init-Paths {
     $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
 }
 
+# True while another process holds Path's lock: the self-update's update.lock (launcher/updater.py
+# file_lock, a byte lock on the file's first byte).
+function Lock-Held([string]$Path) {
+    if (-not (Test-Path -LiteralPath $Path)) { return $false }
+    try { $f = [IO.File]::Open($Path, 'Open', 'ReadWrite', 'ReadWrite, Delete') } catch { return $true }
+    try { $f.Lock(0, 1); $f.Unlock(0, 1); return $false } catch { return $true } finally { $f.Dispose() }
+}
+
+# A swap cut short (power loss, a kill) between its two renames leaves no app\: the Cinder that was
+# installed is aside as app.old (Put-App) or app.prev (the launcher's self-update, launcher/updater.py
+# swap_in). It goes back before anything reads app\ (the installed version, the shortcuts' target),
+# so Discord starts with Cinder again even if this run then fails. app.old first: it is newer than an
+# app.prev a self-update kept. Not while the self-update holds update.lock: it finishes or rolls back
+# by itself.
+function App-Leftovers {
+    if (Test-Path -LiteralPath $script:AppDir) { return }
+    foreach ($aside in "$($script:AppDir).old", "$($script:AppDir).prev") {
+        if (-not (Test-Path -LiteralPath (Join-Path $aside 'Cinder.exe'))) { continue }
+        if (Lock-Held (Join-Path $script:CinderHome 'update.lock')) { Log "no $($script:AppDir), but a self-update is running: left to it"; return }
+        Log "no $($script:AppDir): a swap was cut short; the previous Cinder is in $aside"
+        Act "move $aside back to $($script:AppDir)" { Move-Item -LiteralPath $aside $script:AppDir } $aside
+        return
+    }
+}
+
 # Registry reads. A dry run with -TestHome reads <TestHome>\registry.json instead (path -> value).
 function Get-RegValue([string]$Key, [string]$Name) {
     if ($TestHome) {
@@ -1547,10 +1572,11 @@ function First-Build {
 }
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
-# or the release's maps folder) when one matches this exact build, else the local scan (experimental).
+# the release's maps folder, or the hosted maps at cinder.inimi.dev) when one matches this exact
+# build, else the local scan (experimental).
 function Patch-Source {
     if ($DryRun) {
-        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder" }
+        $m = if ($env:CINDER_MAP_URL) { "the patch map at $($env:CINDER_MAP_URL)" } else { "a signed patch map from the release's maps folder or cinder.inimi.dev/maps" }
         Log "would build with $m if it is signed and matches this Discord build, else with the local scan (experimental)"
         return $null
     }
@@ -1840,6 +1866,7 @@ function Main {
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
     $script:LogPath = Join-Path $script:Work 'install.log'
     $script:TickWatch = [Diagnostics.Stopwatch]::StartNew(); $script:TickIndex = 0
+    App-Leftovers
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'

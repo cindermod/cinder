@@ -18,12 +18,21 @@
 
 // Cinder: Vencord listens for keydown on the page. Here the four combos are plugin keybinds, which
 // Cinder catches in Phoenix's window. Replies start through CREATE_PENDING_REPLY and edits through
-// MessageActions.startEditMessage, which run Phoenix's own Reply and Edit. Phoenix has no
-// CHANNEL_SELECT or DELETE_PENDING_REPLY for plugins, so the place is forgotten when the selected
-// channel changes, and after you send a message there (the reply went out) or the message being
-// edited changes (the edit was saved). Replies and edits you start yourself are not seen, so the
-// next keypress starts from the newest message. Going past the newest message does nothing (Phoenix's
-// reply bar is its own). Phoenix scrolls to the message itself, if it does at all.
+// MessageActions.startEditMessage, which run Phoenix's own Reply and Edit. The place is forgotten on
+// CHANNEL_SELECT (as Vencord), and, since Phoenix has no DELETE_PENDING_REPLY or MESSAGE_END_EDIT
+// for plugins, after you send a message there (the reply went out) or the message being edited
+// changes (the edit was saved). Replies and edits you start yourself are not seen, so the next
+// keypress starts from the newest message. Going past the newest message does nothing (Phoenix's
+// reply bar is its own).
+// Off-screen messages: Vencord measures the message on the page and jumps to it when it is out of
+// view. Phoenix doesn't tell plugins what is on screen, so here a message counts as off-screen when
+// more than OFFSCREEN_AFTER messages away from where the view is: the newest messages, or the
+// message the last jump went to (so going back down jumps back, and holding the key jumps once per
+// OFFSCREEN_AFTER messages, not on every press). The jump goes through MessageActions.jumpToMessage
+// (Phoenix's discord:// handler); the reply or edit then starts once the view has moved, and so do
+// those of presses until then (Cinder waits for it, ui/key_settle.h, and drops them if the channel
+// changes first). Where message clicks are off (2.0.101989 for now) the keys are left to Phoenix.
+// As Vencord, the keys work wherever focus is in the window, not only in the chat box.
 
 import { plugins as Plugins, isPluginEnabled } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
@@ -36,6 +45,7 @@ import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStor
 let currentlyReplyingId: string | null = null;
 let currentlyEditingId: string | null = null;
 let trackedChannelId: string | null = null;
+let viewAt: string | null = null;   // the message the last jump went to; null: the newest messages
 
 const enum MentionOptions {
     DISABLED,
@@ -64,9 +74,39 @@ const settings = definePluginSettings({
     }
 });
 
+export const OFFSCREEN_AFTER = 10;
+
+function place(channelId: string, messageId: string) {
+    const all: Message[] = MessageStore.getMessages(channelId)?._array ?? [];
+    const idx = all.findIndex(m => m.id === messageId);
+    const newest = all.length - 1;
+    const at = viewAt ? all.findIndex(m => m.id === viewAt) : -1;
+    return { idx, newest, view: at === -1 ? newest : at };
+}
+
+export function isOffScreen(channelId: string, messageId: string) {
+    const { idx, view } = place(channelId, messageId);
+    return idx !== -1 && Math.abs(view - idx) > OFFSCREEN_AFTER;
+}
+
+export const viewAnchor = () => viewAt;
+
+function jumpIfOffScreen(channelId: string, messageId: string) {
+    if (!isOffScreen(channelId, messageId)) return;
+    const { idx, newest } = place(channelId, messageId);
+    MessageActions.jumpToMessage({
+        channelId,
+        messageId,
+        flash: false,   // (Phoenix's jump takes neither: it opens the message's link)
+        jumpType: "INSTANT"
+    });
+    viewAt = newest - idx <= OFFSCREEN_AFTER ? null : messageId;
+}
+
 function reset() {
     currentlyReplyingId = null;
     currentlyEditingId = null;
+    viewAt = null;
 }
 
 export default definePlugin({
@@ -76,6 +116,8 @@ export default definePlugin({
     tags: ["Chat", "Shortcuts"],
     settings,
 
+    // Its keys only start replies and edits: left to Phoenix where those can't run.
+    keybindsNeedMessageClicks: true,
     keybinds: [
         { key: "ArrowUp", ctrl: true },
         { key: "ArrowDown", ctrl: true },
@@ -100,10 +142,16 @@ export default definePlugin({
     },
 
     flux: {
+        CHANNEL_SELECT({ channelId }: any) {
+            reset();
+            trackedChannelId = channelId ?? null;
+        },
         MESSAGE_CREATE({ message }: any) {
             // Your own message in the channel: the reply was sent.
-            if (message?.channel_id === trackedChannelId && message?.author?.id === UserStore.getCurrentUser()?.id)
+            if (message?.channel_id === trackedChannelId && message?.author?.id === UserStore.getCurrentUser()?.id) {
                 currentlyReplyingId = null;
+                viewAt = null;   // sending scrolls to the newest
+            }
         },
         MESSAGE_UPDATE({ message }: any) {
             if (message?.id && message.id === currentlyEditingId) currentlyEditingId = null;
@@ -194,6 +242,7 @@ function nextReply(isUp: boolean) {
         showMentionToggle: !channel?.isPrivate?.() && message.author.id !== meId,
         _isQuickReply: true
     });
+    jumpIfOffScreen(message.channel_id, message.id);
 }
 
 // handle next/prev edit
@@ -204,4 +253,5 @@ function nextEdit(isUp: boolean) {
     if (!message) return;
 
     MessageActions.startEditMessage(message.channel_id, message.id, message.content);
+    jumpIfOffScreen(message.channel_id, message.id);
 }

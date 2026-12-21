@@ -111,4 +111,16 @@ check("\"request\" interceptors still replace bodies", C.http("req:POST /y", "/y
 check("\"request\" interceptors are not asked for URLs", url("POST /y", "/y"), "");
 offReq();
 
+// ---- response handlers see both URLs ----------------------------------------------------------------
+// core/http.cpp passes the URL that was sent as path and, when a url handler replaced it, Phoenix's
+// own as the 5th argument (askedPath); otherwise askedPath is path.
+const seen = [];
+const offRes = M.addHttpInterceptor("response", "GET /z", (body, req) => { seen.push([req.path, req.askedPath]); });
+C.http("res:GET /z", "/z?limit=100", "200", "[]", "/z?limit=50");
+C.http("res:GET /z", "/z?limit=50", "200", "[]", "");
+C.http("res:GET /z", "/z?limit=50", "200", "[]");
+check("response: path is what was sent, askedPath what Phoenix asked for (or path)", seen,
+    [["/z?limit=100", "/z?limit=50"], ["/z?limit=50", "/z?limit=50"], ["/z?limit=50", "/z?limit=50"]]);
+offRes();
+
 done();

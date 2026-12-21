@@ -52,6 +52,7 @@ interface VoiceStateChangeEvent {
 type NarratorNative = {
     speak(text: string, voiceURI: string | null, volume: number, rate: number): boolean;
     voices(): NarratorVoice[];
+    stop?(): boolean;   // what is queued and being said is dropped (older builds have none)
 };
 const Native = (): NarratorNative | undefined => {
     const h = VencordNative.pluginHelpers.VcNarrator as Partial<NarratorNative> | undefined;
@@ -372,5 +373,10 @@ export default definePlugin({
                 "SpeechSynthesis not supported or no Narrator voices found. Thus, this plugin will not work. Check my Settings for more info"
             );
         }
+    },
+
+    // Turned off: announcements still queued or being said stop, as speechSynthesis.cancel() would.
+    stop() {
+        try { Native()?.stop?.(); } catch (e) { logger.error("could not stop the narrator", e); }
     },
 });
