@@ -11,10 +11,11 @@
 // can wait inside the request (the desktop core), the request waits for them (__native.waitIO);
 // elsewhere (a phone) the answer comes later (js/cinder.js httpBody): the listeners after an async
 // one run when it is done, and one whose plugin was switched off meanwhile is left out, its changes
-// undone. A listener that returns { cancel: true } stops the message: it
-// isn't sent, and the listeners after it aren't asked (docs/host-contract.md "Cancelling"). Only
-// where the host can stop a request (__cinder.host.full()); the desktop core can't yet, so there the
-// message is sent, without that listener's changes, and that is logged.
+// undone. A listener that returns { cancel: true } stops the message: the listeners after it aren't
+// asked (docs/host-contract.md "Cancelling"), and where the host can stop a request
+// (__cinder.host.full()) it isn't sent. The desktop core can't stop one yet: there the message goes
+// out exactly as the user typed it, without any listener's changes, and that is logged (never half
+// changed).
 // Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
 import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
@@ -37,19 +38,15 @@ function settle(v) {
 
 const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
 
-// Runs the listeners in order. True when one cancelled the message and the host can stop it (the
-// ones after it aren't asked then). Where the host can't wait inside the request, an async listener
-// makes this a promise of that, and the listeners after it run when it is done. save() keeps what
-// listeners may change and returns a function that puts it back.
+// Runs the listeners in order. True when one cancelled the message: that is final, the ones after it
+// aren't asked (what the host does with it: js/cinder.js httpStep). Where the host can't wait inside
+// the request, an async listener makes this a promise of that, and the listeners after it run when
+// it is done.
+// save() keeps what listeners may change and returns a function that puts it back.
 function run(listeners, args, what, save) {
     const list = [...listeners];
     const waits = C.host.has("wait");
-    const cancelled = r => {
-        if (!r?.cancel) return false;
-        if (C.host.full()) return true;
-        console.warn(`[MessageEvents] ${what}: cancelled, but this host can't stop a message yet; it is sent`);
-        return false;
-    };
+    const cancelled = r => !!r?.cancel;
     const from = i => {
         for (; i < list.length; i++) {
             const l = list[i];
