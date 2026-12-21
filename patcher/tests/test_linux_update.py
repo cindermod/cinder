@@ -533,6 +533,23 @@ def test_restart_waits_for_the_rest_of_discord():
     assert len(h.runs) == 1 and h.read("app", "VERSION").strip() == NEW
 
 
+def test_restart_installs_no_stage_of_another_build():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install"})
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW}
+    saved = LU.wait_exit
+
+    def closing(pid, **k):   # while Discord closes, a check finds the release under another build
+        U.update_state(h.paths, lambda st: st.update(latest_build=REPLACEMENT))
+    LU.wait_exit = closing
+    try:
+        assert LU.apply_staged(h.root, h.lx(), run=h.install, now=2000, after_pid=12345, tell=lambda *a: None) == 0
+    finally:
+        LU.wait_exit = saved
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD
+
+
 # ---------------------------------------------------------------- linux.py around it
 
 def test_launcher_text():
