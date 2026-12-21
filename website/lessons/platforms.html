@@ -17,7 +17,7 @@ runtime\test\qjs_smoke.cmd</code></pre>
 <p>The script uses each source’s base filename for its object. A second file named <code>native.cpp</code> would overwrite the existing MessageLogger object. Keep filenames unique. TypeScript-only plugins need no change to the array.</p>
 <pre><code>bash runtime/platform/mac/build.sh
 sh runtime/test/qjs_smoke.sh</code></pre>
-<p>Look for <code>runtime/out/mac/libcinder.dylib</code>. For ByteCount, also check for <code>runtime/out/mac/obj/byteCount.o</code>. The runtime log is <code>~/Library/Application Support/Cinder/cinder.log</code>. See the <a href="https://github.com/InimicalPart/cinder/blob/main/docs/mac-install.md">Mac setup guide</a> for the distinction between building the library and installing the app.</p>
+<p>Look for <code>runtime/out/mac/libcinder.dylib</code>. For ByteCount, also check for <code>runtime/out/mac/obj/byteCount.o</code>. The runtime log is <code>~/Library/Application Support/Cinder/cinder.log</code>. See the <a href="https://github.com/cindermod/cinder/blob/main/docs/mac-install.md">Mac setup guide</a> for the distinction between building the library and installing the app.</p>
 <h2 id="linux">Linux · x86-64</h2>
 <p>Use GCC and G++ with C++20 support, Python 3, Node.js and npm. The build looks for plugin C++ files automatically, subject to the skip list in the script. Limit parallel jobs if memory is tight.</p>
 <pre><code>JOBS=2 sh runtime/build.sh

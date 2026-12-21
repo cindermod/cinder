@@ -10,7 +10,6 @@ on:
       - 'install/compat.json'
       - 'runtime/plugins/*/index.*'
       - 'runtime/ui/native_page.cpp'
-      - 'website/publish.py'
       - '.github/workflows/website.yml'
   workflow_dispatch:
 
@@ -37,11 +36,18 @@ jobs:
           # Re-running an older job must never roll back newer site changes.
           ref: refs/heads/main
           persist-credentials: false
-      - name: Test and build the static site
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Test and build the Next.js site
         run: |
-          node --check website/static/effects.js
-          python3 -m unittest discover -s website
-          python3 website/build.py
+          cd website
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+          python3 check_export.py
       - name: Publish changed files to site-dist
         env:
           GH_TOKEN: ${{ github.token }}
@@ -52,7 +58,7 @@ jobs:
           # Cloudflare can challenge HTML requests from hosted runners. The
           # origin checks HTML, CSS, JS and maps and rolls back on failure.
           for attempt in {1..20}; do
-            if curl -fsS --max-time 8 https://cinder.inimi.dev/static/build.txt | cmp -s website/dist/static/build.txt -; then
+            if curl -fsS --max-time 8 https://cinder.inimi.dev/static/build.txt | cmp -s website/out/static/build.txt -; then
               echo "The public build matches the generated site."
               exit 0
             fi

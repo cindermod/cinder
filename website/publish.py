@@ -1,13 +1,13 @@
-"""Publish only changed static files. Run from the repository root after build.py."""
+"""Publish only changed static files. Run from the repository root after the Next.js export."""
 import base64
 import hashlib
 import json
 import os
 from pathlib import Path
-import re
+from deploy import allowed
 import subprocess
 
-DIST = Path('website/dist')
+DIST = Path('website/out')
 BRANCH = 'site-dist'
 MARKER = 'static/build.txt'
 
@@ -27,10 +27,10 @@ def files():
             raise ValueError(f'Unexpected symlink {name}')
         if path.is_dir() or name == MARKER:
             continue
-        if not re.fullmatch(r'[a-z0-9-]+\.html|static/[a-zA-Z0-9_-]+\.(?:png|svg|txt|css|js)', name):
+        if not allowed(name):
             raise ValueError(f'Unexpected output {name}')
         output[name] = path.read_bytes()
-    for name in ('index.html', 'install.html', 'static/night.css', 'static/effects.js'):
+    for name in ('index.html', 'install.html', 'builds.html', 'admin.html', 'static/compat.json', 'static/night.css'):
         if not output[name]:
             raise ValueError(f'Empty file {name}')
     digest = hashlib.sha256()
