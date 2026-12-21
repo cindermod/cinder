@@ -1,0 +1,119 @@
+1:"$Sreact.fragment"
+2:"static/chunks/app/page-e967c2086ba7c8c2.js"
+3:I[2486,["974","$2"],"Site"]
+4:"static/chunks/app/layout-4ebfc1f15a92b08b.js"
+5:I[2191,["177","$4"],"default"]
+6:I[2486,["974","$2"],"PageContent"]
+7:I[7121,[],""]
+8:I[4581,[],""]
+f:"static/chunks/app/%5Bchapter%5D/page-6d0c1fa15c1226b8.js"
+10:I[7310,["96","$f"],"default"]
+14:"ViewportBoundary"
+15:I[484,[],"$14"]
+16:"MetadataBoundary"
+17:I[484,[],"$16"]
+18:"$Sreact.suspense"
+19:I[6869,[],"IconMark"]
+:HL["/_next/static/css/34bbeb31938b4fee.css","style"]
+:HL["/static/spark.svg","image"]
+a:X
+d:X
+d:C
+11:T1d7d,<div class="rail inner course">
+  <aside aria-label="Chapters"><a href="/developers">Developer guide</a><a aria-current="page" href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a href="/dev-native"><span>04</span>Native C++ helpers</a><a href="/dev-platforms"><span>05</span>Build for desktop</a><a href="/dev-testing"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="/developers">← Developer guide</a>
+    <div class="chapter-label">Chapter 1 of 6 · Beginner</div>
+    <h1>Your first plugin</h1>
+    <p class="lead">Turn <code>hi o/</code> into <code>hi 👋</code> before a message leaves the composer. You’ll make a setting, connect it to a hook and test the result with a fake send.</p>
+<div class="checkpoint"><strong>Before you start</strong><p>You need a Cinder checkout and Node.js with npm. The project tests use Node 26. You can finish this chapter offline after installing dependencies. No C++ compiler, Discord account or native runtime is needed.</p></div>
+<h2>1. Set up your checkout</h2>
+<p>If you already have the source, open a terminal at the folder containing <code>runtime</code>. Otherwise, with repository access, clone it first. Submodules include the native dependencies for later chapters.</p>
+<pre><code>git clone --recurse-submodules https://github.com/cindermod/cinder.git
+cd cinder</code></pre>
+<p>Keep your terminal at the root for every chapter. Install the project’s pinned JavaScript tools once.</p>
+<pre><code>node --version
+npm ci --prefix runtime/tools</code></pre>
+<h2>2. Generate a working starting point</h2>
+<pre><code>node runtime/tools/new-plugin.mjs Wave
+node runtime/test/wave_test.mjs</code></pre>
+<p>You should see two passing signature checks. The generator made a sample that adds a signature to messages. It refuses to overwrite an existing folder or test. If the files already exist, inspect them before continuing.</p>
+<ul>
+  <li><code>runtime/plugins/wave/index.ts</code> is the built-in plugin. The folder starts with a lowercase letter. Its display name is <strong>Wave</strong>.</li>
+  <li><code>runtime/test/wave_test.mjs</code> runs the plugin through the same Cinder JavaScript that the client loads.</li>
+</ul>
+<h2>3. Replace the plugin</h2>
+<p>Replace the entire contents of the first file with the code below. Keep the example author for local experiments. Use your own name and numeric Discord ID before contributing.</p>
+<figure class="listing"><figcaption>runtime/plugins/wave/index.ts</figcaption><pre><code><span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> settings = definePluginSettings({
+    wave: {
+        type: OptionType.STRING,
+        description: <span class="tok-string">&quot;Replace o/ with&quot;</span>,
+        <span class="tok-keyword">default</span>: <span class="tok-string">&quot;👋&quot;</span>
+    }
+});
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;Wave&quot;</span>,
+    description: <span class="tok-string">&quot;Wave hello with o/&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    settings,
+
+    onBeforeMessageSend(_, msg) {
+        msg.content = msg.content.replaceAll(
+            <span class="tok-string">&quot;o/&quot;</span>, settings.store.wave
+        );
+    }
+});</code></pre></figure>
+<p><code>definePluginSettings</code> defines one text field. Each time the send hook runs, it reads <code>settings.store.wave</code>, so a changed preference takes effect on the next message. The first hook argument is a channel ID. The underscore tells readers we’re ignoring it.</p>
+<p>The hook edits the existing message object. <code>replaceAll</code> matches the literal characters anywhere, including inside another word. That trade-off keeps the first example small.</p>
+<h2>4. Test the behaviour</h2>
+<p>Replace the generated test too. The old assertions would still expect a signature. Here a small in-memory store takes the place of saved preferences, and the fake request stays inside the test process.</p>
+<figure class="listing"><figcaption>runtime/test/wave_test.mjs</figcaption><pre><code><span class="tok-keyword">import</span> { BOOT_IMPORTS, bootCinder, bundle, check, done } <span class="tok-keyword">from</span> <span class="tok-string">&quot;./harness.mjs&quot;</span>;
+
+<span class="tok-keyword">const</span> values = <span class="tok-keyword">new</span> Map();
+<span class="tok-keyword">const</span> C = bootCinder({
+    pluginEnabled: () =&gt; <span class="tok-keyword">true</span>,
+    settingGet: (p, k) =&gt; values.get(p + <span class="tok-string">&quot;.&quot;</span> + k),
+    settingSet: (p, k, v) =&gt; values.set(p + <span class="tok-string">&quot;.&quot;</span> + k, v)
+});
+<span class="tok-keyword">const</span> { <span class="tok-keyword">default</span>: plugin } = <span class="tok-keyword">await</span> bundle(<span class="tok-string">&quot;plugins/wave/index.ts&quot;</span>, {
+    imports: BOOT_IMPORTS
+});
+C.sync();
+
+<span class="tok-keyword">function</span> send(content) {
+    <span class="tok-keyword">const</span> result = C.http(<span class="tok-string">&quot;req:POST /channels/:id/messages&quot;</span>,
+        <span class="tok-string">&quot;/channels/123/messages&quot;</span>, 0, JSON.stringify({ content }));
+    <span class="tok-keyword">return</span> result ? JSON.parse(result).content : content;
+}
+check(<span class="tok-string">&quot;default&quot;</span>, send(<span class="tok-string">&quot;hi o/&quot;</span>), <span class="tok-string">&quot;hi 👋&quot;</span>);
+plugin.settings.store.wave = <span class="tok-string">&quot;hello&quot;</span>;
+check(<span class="tok-string">&quot;custom&quot;</span>, send(<span class="tok-string">&quot;o/ o/&quot;</span>), <span class="tok-string">&quot;hello hello&quot;</span>);
+check(<span class="tok-string">&quot;unchanged&quot;</span>, send(<span class="tok-string">&quot;hi&quot;</span>), <span class="tok-string">&quot;hi&quot;</span>);
+done();</code></pre></figure>
+<pre><code>node runtime/test/wave_test.mjs
+node runtime/tools/build_plugins.mjs --only wave</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>Expect <code>3/3 passed</code> and a bundle at <code>runtime/out/gen/plugins/wave/index.js</code>. A successful bundle confirms the imports resolve and the syntax parses. It doesn’t type-check TypeScript.</p></div>
+<h2>5. Change one thing</h2>
+<p>Try a different trigger. Change <code>"o/"</code> to <code>"/wave"</code> in the plugin and run the test before changing it. The first two cases should fail. Update those inputs and add this case before <code>done()</code> to catch an accidental double space.</p>
+<pre><code>check("new trigger", send("hi /wave!"), "hi hello!");</code></pre>
+<p>To try the plugin in the desktop app, follow <a href="/dev-platforms">the platform build steps</a>. To keep learning in Node, continue to the next chapter.</p>
+
+    <div class="chapter-links"><a href="/dev-events">Events and commands →</a></div>
+  </article>
+</div>e:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[[["$","$L10",null,{}],["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$11"}}]],null,"$L12"]}],"p":"$@13","v":null,"s":"$a"}}]]
+b:[["children",{"s":{"n":"chapter","t":"d","k":"dev-first-plugin","s":["_not-found","_global-error","admin","builds","developers","guide","install","library","project","security"]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}]}]]}],"p":"$@c","v":"$d","s":"$a"},"c":"$Qe"}]]
+0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/34bbeb31938b4fee.css","precedence":"next"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}]}]}]]}],"p":"$@9","v":null,"s":"$a"},"c":"$Qb"},"h":{"r":["$","$1","h",{"children":[null,["$","$L15",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#0b102b"}]]}],["$","$L17",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$18",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Your first plugin"}],["$","meta","1",{"name":"description","content":"Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix."}],["$","link","2",{"rel":"icon","href":"/static/spark.svg"}],["$","$L19","3",{}]]}]}],null]}],null]}],"p":"$@1a","v":null,"s":"$a"}},"u":"$@1b","b":"2900a23617367d0e6f7a"}
+1c:I[484,[],"OutletBoundary"]
+12:["$","$L1c",null,{"children":["$","$18",null,{"name":"Next.MetadataOutlet","children":"$@1d"}]}]
+a:300
+1d:null
+1b:true
+a:C
+c:"$undefined"
+9:"$undefined"
+1a:"$undefined"
+13:"$undefined"

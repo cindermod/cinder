@@ -1,0 +1,74 @@
+1:"$Sreact.fragment"
+2:"static/chunks/app/page-e967c2086ba7c8c2.js"
+3:I[2486,["974","$2"],"Site"]
+4:"static/chunks/app/layout-4ebfc1f15a92b08b.js"
+5:I[2191,["177","$4"],"default"]
+6:I[2486,["974","$2"],"PageContent"]
+7:I[7121,[],""]
+8:I[4581,[],""]
+d:I[484,[],"OutletBoundary"]
+e:"$Sreact.suspense"
+10:"ViewportBoundary"
+11:I[484,[],"$10"]
+13:"MetadataBoundary"
+14:I[484,[],"$13"]
+16:I[7123,[],"default",1]
+:HL["/_next/static/css/34bbeb31938b4fee.css","style"]
+:HL["/static/spark.svg","image"]
+a:X
+b:[["children",{"s":"__PAGE__","h":512,"d":{"r":["$","$1","c",{"children":["$Lc",null,["$","$Ld",null,{"children":["$","$e",null,{"name":"Next.MetadataOutlet","children":"$@f"}]}]]}],"p":false,"v":null}}]]
+9:[["children",{"s":{"n":"chapter","t":"d","k":"dev-platforms","s":["_not-found","_global-error","admin","builds","developers","guide","install","library","project","security"]},"h":131584,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],"p":false,"v":"$a"},"c":"$Qb"}]]
+0:{"P":null,"c":["","dev-platforms"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/34bbeb31938b4fee.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}]}]}]]}],"p":false,"v":null},"c":"$Q9"},"h":{"r":["$","$1","h",{"children":[null,["$","$L11",null,{"children":"$L12"}],["$","$L14",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$e",null,{"name":"Next.Metadata","children":"$L15"}]}],null]}],null]}],"p":false,"v":null}},"m":"$undefined","G":["$16",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"2900a23617367d0e6f7a"}
+17:"static/chunks/app/%5Bchapter%5D/page-6d0c1fa15c1226b8.js"
+18:I[7310,["96","$17"],"default"]
+a:C
+19:T16b6,<div class="rail inner course">
+  <aside aria-label="Chapters"><a href="/developers">Developer guide</a><a href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a href="/dev-native"><span>04</span>Native C++ helpers</a><a aria-current="page" href="/dev-platforms"><span>05</span>Build for desktop</a><a href="/dev-testing"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="/developers">← Developer guide</a>
+    <div class="chapter-label">Chapter 5 of 6 · Cross-platform</div>
+    <h1>Build for desktop</h1>
+    <p class="lead">Turn tested plugin files into a runtime for your computer. Each desktop has its own build script. You only need the one for your target.</p>
+<h2>Prepare the source</h2>
+<p>Start from a full checkout. Run these commands at the repository root. Skip the npm step if you already installed the locked dependencies in chapter one.</p>
+<pre><code>git submodule update --init --recursive
+npm ci --prefix runtime/tools
+node runtime/tools/build_plugins.mjs</code></pre>
+<p>QuickJS and MinHook are submodules. An empty <code>runtime/third_party/quickjs</code> usually means the first command hasn’t completed. The bundler writes JavaScript to <code>runtime/out/gen/plugins</code>. The native build embeds it into the runtime.</p>
+<div class="dev-links"><a href="#windows">Windows</a><a href="#mac">macOS</a><a href="#linux">Linux</a><a href="#coverage">Feature support</a></div>
+<h2 id="windows">Windows · x64</h2>
+<p>Install the Visual Studio C++ toolchain, Node.js, npm and Python. Check the <code>vcvars64.bat</code> path in <code>runtime\build.cmd</code>. The checked-in script expects Visual Studio 18 Community. If your edition lives elsewhere, point the local script at your installation.</p>
+<pre><code>runtime\build.cmd
+runtime\test\qjs_smoke.cmd</code></pre>
+<p>The script compiles plugin <code>.cpp</code> files and produces <code>runtime\out\vpcore.dll</code>. Check <code>runtime\out\obj</code> for a plugin’s compiler log. The runtime log is typically <code>%LOCALAPPDATA%\Cinder\vpcore.log</code>.</p>
+<h2 id="mac">macOS · Apple silicon</h2>
+<p>Install Xcode Command Line Tools, Node.js, npm and Python 3. Check that <code>clang++ --version</code> works. If you’re building ByteCount, edit <code>runtime/platform/mac/build.sh</code> before compiling. Add this entry <strong>inside</strong> the existing <code>SRCS=(...)</code> array alongside the other plugin sources.</p>
+<pre><code>plugins/byteCount/byteCount.cpp</code></pre>
+<p>The script uses each source’s base filename for its object. A second file named <code>native.cpp</code> would overwrite the existing MessageLogger object. Keep filenames unique. TypeScript-only plugins need no change to the array.</p>
+<pre><code>bash runtime/platform/mac/build.sh
+sh runtime/test/qjs_smoke.sh</code></pre>
+<p>Look for <code>runtime/out/mac/libcinder.dylib</code>. For ByteCount, also check for <code>runtime/out/mac/obj/byteCount.o</code>. The runtime log is <code>~/Library/Application Support/Cinder/cinder.log</code>. See the <a href="https://github.com/cindermod/cinder/blob/main/docs/mac-install.md">Mac setup guide</a> for the distinction between building the library and installing the app.</p>
+<h2 id="linux">Linux · x86-64</h2>
+<p>Use GCC and G++ with C++20 support, Python 3, Node.js and npm. The build looks for plugin C++ files automatically, subject to the skip list in the script. Limit parallel jobs if memory is tight.</p>
+<pre><code>JOBS=2 sh runtime/build.sh
+sh runtime/test/qjs_smoke.sh</code></pre>
+<p>The library is <code>runtime/out/libcinder.so</code>. A development install made with <code>./install-linux.sh --dev</code> uses the checkout’s build. A release install keeps its own copy. The normal runtime log is <code>~/.local/share/cinder/vpcore.log</code>.</p>
+<h2 id="coverage">Plan for differences</h2>
+<p>Use the project’s <a href="/builds">build matrix</a> to identify the OS, processor and Discord channel. A passing Node test can’t tell you whether Phoenix exposes a particular control on that platform.</p>
+<dl class="plugin-api">
+  <div><dt>Wave</dt><dd>Check a draft with no trigger and another with two. Confirm the replacement follows the saved setting. Use the fake send test for repeatable results.</dd></div>
+  <div><dt>SessionCount</dt><dd>Test event delivery separately from the command. The Linux client described here lacks the slash-command hook. Count updates can still work.</dd></div>
+  <div><dt>CopyReference</dt><dd>Test the message menu on Windows and macOS. The Linux implementation in this checkout lacks plugin menu items. Report that case as unavailable.</dd></div>
+  <div><dt>ByteCount</dt><dd>Check both helper discovery and the returned number. A correct number alone could come from the fallback. Record the path that ran.</dd></div>
+</dl>
+<h2>Run a desktop check</h2>
+<p>Building a library does not update an installed release. Start a development build that uses the new library. In <strong>User Settings → Cinder → Plugins</strong>, enable one example at a time. Check its behaviour, turn it off and repeat after a restart. Read <a href="/security#plugins">the account and plugin risks</a> before using a client mod.</p>
+<div class="checkpoint"><strong>What the smoke test proves</strong><p>QuickJS loads each bundled module and reloads it twice. It catches missing globals and import errors. It doesn’t exercise the plugin’s handlers or prove a native control works in Discord.</p></div>
+
+    <div class="chapter-links"><a href="/dev-native">← Native C++ helpers</a><a href="/dev-testing">Test and contribute →</a></div>
+  </article>
+</div>c:[["$","$L18",null,{}],["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$19"}}]]
+12:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#0b102b"}]]
+1a:I[6869,[],"IconMark"]
+f:null
+15:[["$","title","0",{"children":"Build for desktop"}],["$","meta","1",{"name":"description","content":"Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix."}],["$","link","2",{"rel":"icon","href":"/static/spark.svg"}],["$","$L1a","3",{}]]

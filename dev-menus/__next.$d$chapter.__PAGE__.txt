@@ -1,0 +1,110 @@
+1:"$Sreact.fragment"
+2:"static/chunks/app/page-e967c2086ba7c8c2.js"
+3:I[2486,["974","$2"],"Site"]
+4:"static/chunks/app/layout-4ebfc1f15a92b08b.js"
+5:I[2191,["177","$4"],"default"]
+6:I[2486,["974","$2"],"PageContent"]
+7:I[7121,[],""]
+8:I[4581,[],""]
+f:"static/chunks/app/%5Bchapter%5D/page-6d0c1fa15c1226b8.js"
+10:I[7310,["96","$f"],"default"]
+14:"ViewportBoundary"
+15:I[484,[],"$14"]
+16:"MetadataBoundary"
+17:I[484,[],"$16"]
+18:"$Sreact.suspense"
+19:I[6869,[],"IconMark"]
+:HL["/_next/static/css/34bbeb31938b4fee.css","style"]
+:HL["/static/spark.svg","image"]
+a:X
+d:X
+d:C
+11:T203a,<div class="rail inner course">
+  <aside aria-label="Chapters"><a href="/developers">Developer guide</a><a href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a aria-current="page" href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a href="/dev-native"><span>04</span>Native C++ helpers</a><a href="/dev-platforms"><span>05</span>Build for desktop</a><a href="/dev-testing"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="/developers">← Developer guide</a>
+    <div class="chapter-label">Chapter 3 of 6 · Intermediate</div>
+    <h1>Menus and Vencord ports</h1>
+    <p class="lead">Port a familiar Vencord interaction to Phoenix. CopyReference adds one message action that copies a channel ID and a message ID together.</p>
+<h2>1. Separate behaviour from rendering</h2>
+<p>Start with the input and result. For a message with channel <code>10</code> and ID <code>50</code>, clicking <strong>Copy reference</strong> should place <code>10/50</code> on the clipboard. Opening the menu alone should leave it untouched.</p>
+<p>For a real port, keep the original licence and authors. Compare the original imports against <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">Cinder’s API list</a>. Keep supported hooks. Replace a React menu patch with a supported menu action. If Phoenix has no equivalent, document the gap.</p>
+<h2>2. Create a TSX entry point</h2>
+<pre><code>node runtime/tools/new-plugin.mjs CopyReference</code></pre>
+<p>Rename the new <code>index.ts</code> to <code>index.tsx</code> in your editor. Keep just one entry point. Replace its contents below. The helper finds the group that already contains Copy ID. If the menu has no such group, optional chaining leaves it alone.</p>
+<figure class="listing"><figcaption>runtime/plugins/copyReference/index.tsx</figcaption><pre><code><span class="tok-keyword">import</span> { findGroupChildrenByChildId } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/ContextMenu&quot;</span>;
+<span class="tok-keyword">import</span> { copyToClipboard } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/clipboard&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+<span class="tok-keyword">import</span> { Menu } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@webpack/common&quot;</span>;
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;CopyReference&quot;</span>,
+    description: <span class="tok-string">&quot;Copy a channel and message ID together&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+
+    contextMenus: {
+        message(children, { message }) {
+            <span class="tok-keyword">if</span> (!message?.id || !message.channel_id) <span class="tok-keyword">return</span>;
+            <span class="tok-keyword">const</span> group = findGroupChildrenByChildId(<span class="tok-string">&quot;copy-id&quot;</span>, children);
+            group?.push(
+                &lt;Menu.MenuItem
+                    id=<span class="tok-string">&quot;copy-reference&quot;</span>
+                    label=<span class="tok-string">&quot;Copy reference&quot;</span>
+                    icon=<span class="tok-string">&quot;Copy&quot;</span>
+                    action={() =&gt; copyToClipboard(
+                        message.channel_id + <span class="tok-string">&quot;/&quot;</span> + message.id
+                    )}
+                /&gt;
+            );
+        }
+    }
+});</code></pre></figure>
+<p>Cinder turns the JSX into a description of a native menu item. The callback closes over the selected message, so the clipboard changes only on a click.</p>
+<h2>3. Check both sides of the click</h2>
+<p>Replace the generated test. The fake clipboard is a variable, so your actual clipboard stays untouched.</p>
+<figure class="listing"><figcaption>runtime/test/copyReference_test.mjs</figcaption><pre><code><span class="tok-keyword">import</span> { BOOT_IMPORTS, bootCinder, bundle, check, done } <span class="tok-keyword">from</span> <span class="tok-string">&quot;./harness.mjs&quot;</span>;
+
+<span class="tok-keyword">let</span> copied;
+<span class="tok-keyword">const</span> C = bootCinder({
+    pluginEnabled: () =&gt; <span class="tok-keyword">true</span>,
+    copy: text =&gt; { copied = text; }
+});
+<span class="tok-keyword">await</span> bundle(<span class="tok-string">&quot;plugins/copyReference/index.tsx&quot;</span>, { imports: BOOT_IMPORTS });
+C.sync();
+
+<span class="tok-keyword">const</span> data = { id: <span class="tok-string">&quot;50&quot;</span>, channel_id: <span class="tok-string">&quot;10&quot;</span>, author: { id: <span class="tok-string">&quot;7&quot;</span> }, content: <span class="tok-string">&quot;&quot;</span> };
+<span class="tok-keyword">const</span> menu = JSON.parse(C.messageMenu(<span class="tok-string">&quot;CopyReference&quot;</span>, JSON.stringify(data)));
+<span class="tok-keyword">const</span> item = menu.add.find(row =&gt; row.label === <span class="tok-string">&quot;Copy reference&quot;</span>);
+check(<span class="tok-string">&quot;action available&quot;</span>, !!item, <span class="tok-keyword">true</span>);
+check(<span class="tok-string">&quot;opening the menu does not copy&quot;</span>, copied, undefined);
+C.menuAction(<span class="tok-string">&quot;CopyReference&quot;</span>, item.id);
+check(<span class="tok-string">&quot;copied after click&quot;</span>, copied, <span class="tok-string">&quot;10/50&quot;</span>);
+done();</code></pre></figure>
+<pre><code>node runtime/test/copyReference_test.mjs
+node runtime/tools/build_plugins.mjs --only copyReference</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>Three checks should pass. On a build with message menus, enable the plugin and open a message menu. After clicking Copy reference, paste into a local editor to confirm the two IDs. Avoid sharing real IDs in a test report.</p></div>
+<h2>What carries over from Vencord?</h2>
+    <dl class="plugin-api">
+      <div><dt>Settings</dt><dd><code>@api/Settings</code> exposes <code>definePluginSettings</code>. Use <code>STRING</code>, <code>BOOLEAN</code>, <code>NUMBER</code>, <code>SELECT</code> or <code>SLIDER</code> for standard controls. The runtime also defines <code>BIGINT</code>, <code>COMPONENT</code> and <code>CUSTOM</code>.</dd></div>
+      <div><dt>Messages and events</dt><dd>Subscribe to events such as <code>MESSAGE_CREATE</code> in <code>flux</code>. Use <code>@api/MessageEvents</code> for send and edit hooks. Cinder also lets you set <code>options.flags</code> on send. Returning <code>{ cancel: true }</code> won’t stop a send.</dd></div>
+      <div><dt>Commands and menus</dt><dd>Declare slash commands with <code>commands</code> or register them through <code>@api/Commands</code>. Add message actions with <code>contextMenus</code> and <code>@api/ContextMenu</code>. Linux still lacks these menu and command hooks.</dd></div>
+      <div><dt>Native UI</dt><dd>Phoenix renders native controls. JSX creates Cinder elements. There’s no React tree or webpack bundle to patch. <code>@webpack/common</code> exposes compatible helpers and stores. Cinder adds <code>@api/Gateway</code> and <code>@api/Http</code> for network events.</dd></div>
+      <div><dt>Styles and themes</dt><dd>Windows and Linux support Phoenix colour themes. Cinder can read colour variables from CSS themes. Selectors, layout rules and <code>managedStyle</code> don’t apply. Theme support on macOS is still pending.</dd></div>
+    </dl>
+<p>Compare the <a href="/developers#demo">two Wave source listings</a> for a plugin that needs no API changes. For a larger port, use the same test inputs on both clients and list any intentional differences in the pull request.</p>
+
+    <div class="chapter-links"><a href="/dev-events">← Events and commands</a><a href="/dev-native">Native C++ helpers →</a></div>
+  </article>
+</div>e:[["children",{"s":"__PAGE__","h":160,"d":{"r":["$","$1","c",{"children":[[["$","$L10",null,{}],["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$11"}}]],null,"$L12"]}],"p":"$@13","v":null,"s":"$a"}}]]
+b:[["children",{"s":{"n":"chapter","t":"d","k":"dev-menus","s":["_not-found","_global-error","admin","builds","developers","guide","install","library","project","security"]},"h":131168,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}]}]]}],"p":"$@c","v":"$d","s":"$a"},"c":"$Qe"}]]
+0:{"t":{"t":{"s":"","h":262224,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/34bbeb31938b4fee.css","precedence":"next"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","template":["$","$L8",null,{}],"notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]]}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}]}]}]]}],"p":"$@9","v":null,"s":"$a"},"c":"$Qb"},"h":{"r":["$","$1","h",{"children":[null,["$","$L15",null,{"children":[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#0b102b"}]]}],["$","$L17",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$18",null,{"name":"Next.Metadata","children":[["$","title","0",{"children":"Menus and Vencord ports"}],["$","meta","1",{"name":"description","content":"Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix."}],["$","link","2",{"rel":"icon","href":"/static/spark.svg"}],["$","$L19","3",{}]]}]}],null]}],null]}],"p":"$@1a","v":null,"s":"$a"}},"u":"$@1b","b":"2900a23617367d0e6f7a"}
+1c:I[484,[],"OutletBoundary"]
+12:["$","$L1c",null,{"children":["$","$18",null,{"name":"Next.MetadataOutlet","children":"$@1d"}]}]
+a:300
+1d:null
+1b:true
+a:C
+c:"$undefined"
+9:"$undefined"
+1a:"$undefined"
+13:"$undefined"

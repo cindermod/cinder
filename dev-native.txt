@@ -1,0 +1,149 @@
+1:"$Sreact.fragment"
+2:"static/chunks/app/page-e967c2086ba7c8c2.js"
+3:I[2486,["974","$2"],"Site"]
+4:"static/chunks/app/layout-4ebfc1f15a92b08b.js"
+5:I[2191,["177","$4"],"default"]
+6:I[2486,["974","$2"],"PageContent"]
+7:I[7121,[],""]
+8:I[4581,[],""]
+d:I[484,[],"OutletBoundary"]
+e:"$Sreact.suspense"
+10:"ViewportBoundary"
+11:I[484,[],"$10"]
+13:"MetadataBoundary"
+14:I[484,[],"$13"]
+16:I[7123,[],"default",1]
+:HL["/_next/static/css/34bbeb31938b4fee.css","style"]
+:HL["/static/spark.svg","image"]
+a:X
+b:[["children",{"s":"__PAGE__","h":512,"d":{"r":["$","$1","c",{"children":["$Lc",null,["$","$Ld",null,{"children":["$","$e",null,{"name":"Next.MetadataOutlet","children":"$@f"}]}]]}],"p":false,"v":null}}]]
+9:[["children",{"s":{"n":"chapter","t":"d","k":"dev-native","s":["_not-found","_global-error","admin","builds","developers","guide","install","library","project","security"]},"h":131584,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],"p":false,"v":"$a"},"c":"$Qb"}]]
+0:{"P":null,"c":["","dev-native"],"q":"","i":false,"t":{"t":{"s":"","h":262672,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/34bbeb31938b4fee.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}]}]}]]}],"p":false,"v":null},"c":"$Q9"},"h":{"r":["$","$1","h",{"children":[null,["$","$L11",null,{"children":"$L12"}],["$","$L14",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$e",null,{"name":"Next.Metadata","children":"$L15"}]}],null]}],null]}],"p":false,"v":null}},"m":"$undefined","G":["$16",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"2900a23617367d0e6f7a"}
+17:"static/chunks/app/%5Bchapter%5D/page-6d0c1fa15c1226b8.js"
+18:I[7310,["96","$17"],"default"]
+a:C
+19:T2d39,<div class="rail inner course">
+  <aside aria-label="Chapters"><a href="/developers">Developer guide</a><a href="/dev-first-plugin"><span>01</span>Your first plugin</a><a href="/dev-events"><span>02</span>Events and commands</a><a href="/dev-menus"><span>03</span>Menus and Vencord ports</a><a aria-current="page" href="/dev-native"><span>04</span>Native C++ helpers</a><a href="/dev-platforms"><span>05</span>Build for desktop</a><a href="/dev-testing"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="/developers">← Developer guide</a>
+    <div class="chapter-label">Chapter 4 of 6 · Advanced</div>
+    <h1>Native C++ helpers</h1>
+    <p class="lead">Build ByteCount, a plugin that reports how many UTF-8 bytes a draft uses. Keep a working TypeScript version, then move one small calculation into C++.</p>
+<div class="checkpoint"><strong>When is native code worth it?</strong><p>For a message of typical length, TypeScript is enough. This example makes the boundary easy to test. In a real plugin, choose C++ for a platform API you need or a measured bottleneck. A synchronous helper blocks JavaScript until it returns.</p></div>
+<h2>1. Define the contract</h2>
+<p>Count encoded bytes, not visible characters. A smile or a wave can take more bytes than a letter. Edit the field and compare the measurements. The browser demo uses its own UTF-8 encoder as a reference.</p>
+<div class="byte-lab" hidden>
+  <label for="byte-input">Sample text</label>
+  <input id="byte-input" value="hi 👋" maxlength="160" spellcheck="false">
+  <output for="byte-input"></output>
+</div>
+<p><code>hi 👋</code> contains four Unicode code points and takes seven UTF-8 bytes. The native helper receives a JSON argument array with one string and returns an integer, including zero for an empty string. Invalid input returns JSON <code>null</code>.</p>
+<pre><code>node runtime/tools/new-plugin.mjs ByteCount</code></pre>
+<h2>2. Make the TypeScript path work first</h2>
+<p>Replace the generated entry point. The <code>for…of</code> loop visits Unicode code points. Each range adds the corresponding UTF-8 width. The send hook logs only the total, leaving the message unchanged.</p>
+<figure class="listing"><figcaption>runtime/plugins/byteCount/index.ts</figcaption><pre><code><span class="tok-keyword">import</span> definePlugin <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> helper = VencordNative.pluginHelpers.ByteCount;
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">function</span> byteLength(text: string) {
+    <span class="tok-keyword">let</span> n = 0;
+    <span class="tok-keyword">for</span> (<span class="tok-keyword">const</span> char <span class="tok-keyword">of</span> text) {
+        <span class="tok-keyword">const</span> cp = char.codePointAt(0)!;
+        n += cp &lt; 128 ? 1 : cp &lt; 2048 ? 2 : cp &lt; 65536 ? 3 : 4;
+    }
+    <span class="tok-keyword">return</span> n;
+}
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">function</span> measure(text: string) {
+    <span class="tok-keyword">return</span> helper.utf8Size?.(text) ?? byteLength(text);
+}
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;ByteCount&quot;</span>,
+    description: <span class="tok-string">&quot;Log the UTF-8 byte count of outgoing text&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    onBeforeMessageSend(_, msg) {
+        console.log(<span class="tok-string">&quot;UTF-8 bytes&quot;</span>, measure(msg.content ?? <span class="tok-string">&quot;&quot;</span>));
+    }
+});</code></pre></figure>
+<p>On a build without this helper, <code>utf8Size?.(text)</code> returns <code>undefined</code>. The <code>??</code> operator selects the fallback without treating a valid zero as missing. It won’t hide an exception thrown inside the helper.</p>
+<h2>3. Test both branches in Node</h2>
+<p>Replace the generated test. The first run advertises no helpers. The second advertises one and uses Node’s byte counter to stand in for C++. The final check catches a plugin that silently uses the fallback every time.</p>
+<figure class="listing"><figcaption>runtime/test/byteCount_test.mjs</figcaption><pre><code><span class="tok-keyword">import</span> { bootCinder, bundle, check, done } <span class="tok-keyword">from</span> <span class="tok-string">&quot;./harness.mjs&quot;</span>;
+
+<span class="tok-keyword">const</span> native = process.argv.includes(<span class="tok-string">&quot;--with-helper&quot;</span>);
+<span class="tok-keyword">let</span> calls = 0;
+bootCinder({
+    nativeHelpers: name =&gt; JSON.stringify(
+        native &amp;&amp; name === <span class="tok-string">&quot;ByteCount&quot;</span> ? [<span class="tok-string">&quot;utf8Size&quot;</span>] : []
+    ),
+    nativeCall(plugin, name, args) {
+        <span class="tok-keyword">if</span> (plugin !== <span class="tok-string">&quot;ByteCount&quot;</span> || name !== <span class="tok-string">&quot;utf8Size&quot;</span>) throw Error(name);
+        calls++;
+        <span class="tok-keyword">return</span> JSON.stringify(Buffer.byteLength(JSON.parse(args)[0]));
+    }
+});
+<span class="tok-keyword">const</span> { measure } = <span class="tok-keyword">await</span> bundle(<span class="tok-string">&quot;plugins/byteCount/index.ts&quot;</span>);
+<span class="tok-keyword">for</span> (<span class="tok-keyword">const</span> [text, expected] <span class="tok-keyword">of</span> [[<span class="tok-string">&quot;&quot;</span>, 0], [<span class="tok-string">&quot;hi&quot;</span>, 2], [<span class="tok-string">&quot;é&quot;</span>, 2], [<span class="tok-string">&quot;水&quot;</span>, 3], [<span class="tok-string">&quot;👋&quot;</span>, 4]]) {
+    check(<span class="tok-string">&quot;bytes &quot;</span> + text, measure(text), expected);
+}
+check(<span class="tok-string">&quot;helper calls&quot;</span>, calls, native ? 5 : 0);
+done();</code></pre></figure>
+<pre><code>node runtime/test/byteCount_test.mjs
+node runtime/test/byteCount_test.mjs --with-helper</code></pre>
+<p>Expect six checks per run. <code>Buffer</code> belongs in this Node test. The plugin itself runs in QuickJS.</p>
+<h2>4. Register the real helper</h2>
+<p>Create <code>byteCount.cpp</code> next to the plugin’s <code>index.ts</code>. The filename is deliberately unique for the Mac build. The implementation borrows the JSON string by reference for the duration of the call and counts its bytes.</p>
+<figure class="listing"><figcaption>runtime/plugins/byteCount/byteCount.cpp</figcaption><pre><code>#include <span class="tok-string">&quot;core/plugins.h&quot;</span>
+#include &lt;string&gt;
+
+<span class="tok-keyword">using</span> json = nlohmann::json;
+
+<span class="tok-keyword">static</span> json utf8_size(<span class="tok-keyword">const</span> json&amp; args) {
+    <span class="tok-keyword">if</span> (!args.is_array() || args.size() != 1 || !args[0].is_string())
+        <span class="tok-keyword">return</span> nullptr;
+    <span class="tok-keyword">return</span> args[0].get_ref&lt;<span class="tok-keyword">const</span> std::string&amp;&gt;().size();
+}
+
+<span class="tok-keyword">static</span> NativeHelper bytes{<span class="tok-string">&quot;ByteCount&quot;</span>, <span class="tok-string">&quot;utf8Size&quot;</span>, utf8_size, <span class="tok-keyword">true</span>};</code></pre></figure>
+<p>The constructor registers the exact pair <code>ByteCount</code> and <code>utf8Size</code>. The final <code>true</code> declares this helper portable. It uses only its arguments and Cinder’s registry. If code depends on a particular Phoenix build, that guarantee no longer holds.</p>
+<p>The bridge serializes the arguments, calls the registered function and decodes the JSON result. JSON null comes back as JavaScript <code>undefined</code>. Prefer small, bounded inputs. Keep network calls, disk I/O and long loops off this path.</p>
+<h2>5. Compile and test the C++ implementation</h2>
+<p>Create the file below under <code>runtime/test</code>. It links the project’s actual registry. The empty logger replaces the host logging function for this test executable only.</p>
+<figure class="listing"><figcaption>runtime/test/byteCount_test.cpp</figcaption><pre><code>#include <span class="tok-string">&quot;core/plugins.h&quot;</span>
+#include &lt;cassert&gt;
+#include &lt;string&gt;
+
+<span class="tok-comment">// This standalone test has no host logger.</span>
+<span class="tok-keyword">void</span> vp_log(<span class="tok-keyword">const</span> char*, ...) {}
+
+int main() {
+    <span class="tok-keyword">using</span> json = nlohmann::json;
+    <span class="tok-keyword">const</span> <span class="tok-keyword">auto</span>* helper = cinder_native_helper(<span class="tok-string">&quot;ByteCount&quot;</span>, <span class="tok-string">&quot;utf8Size&quot;</span>);
+    assert(helper &amp;&amp; helper-&gt;portable);
+    assert(helper-&gt;fn(json::array({<span class="tok-string">&quot;&quot;</span>})) == 0);
+    assert(helper-&gt;fn(json::array({<span class="tok-string">&quot;hi&quot;</span>})) == 2);
+    assert(helper-&gt;fn(json::array({<span class="tok-string">&quot;\xc3\xa9&quot;</span>})) == 2);
+    assert(helper-&gt;fn(json::array({<span class="tok-string">&quot;\xe6\xb0\xb4&quot;</span>})) == 3);
+    assert(helper-&gt;fn(json::array({<span class="tok-string">&quot;\xf0\x9f\x91\x8b&quot;</span>})) == 4);
+    assert(helper-&gt;fn(json::array({42})).is_null());
+    assert(helper-&gt;fn(json::array()).is_null());
+}</code></pre></figure>
+<p>From the repository root on macOS or Linux, use a C++20 compiler.</p>
+<pre><code>c++ -std=c++20 -Iruntime -Iruntime/third_party/json runtime/core/plugins.cpp runtime/plugins/byteCount/byteCount.cpp runtime/test/byteCount_test.cpp -o byte-count-test
+./byte-count-test</code></pre>
+<p>On Windows, run these lines in an x64 Visual Studio developer command prompt.</p>
+<pre><code>cl /nologo /std:c++20 /EHsc /Iruntime /Iruntime\third_party\json runtime\core\plugins.cpp runtime\plugins\byteCount\byteCount.cpp runtime\test\byteCount_test.cpp /Fe:byte-count-test.exe
+byte-count-test.exe</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>The test exits successfully without printing anything. It looks up the registered helper and checks ASCII, accented text, a Chinese character, an emoji and invalid argument shapes. A missing registration fails the first assertion.</p></div>
+<h2>6. Include it in a real build</h2>
+<p>Follow the <a href="/dev-platforms">build instructions</a>, especially the source list on Mac. A JavaScript reload cannot load a new C++ object. Rebuild, fully restart the runtime and verify that the helper is present. If you’re unsure which branch ran, temporarily log <code>typeof helper.utf8Size</code> inside <code>measure</code>. Expect <code>function</code> on the native build and <code>undefined</code> on a fallback build.</p>
+<p>Trace the bridge in <a href="https://github.com/cindermod/cinder/blob/main/runtime/core/plugins.h">the helper contract</a>, <a href="https://github.com/cindermod/cinder/blob/main/runtime/core/plugins.cpp">the registry</a> and <a href="https://github.com/cindermod/cinder/blob/main/runtime/js/cinder.js">the JavaScript wrapper</a>.</p>
+
+    <div class="chapter-links"><a href="/dev-menus">← Menus and Vencord ports</a><a href="/dev-platforms">Build for desktop →</a></div>
+  </article>
+</div>c:[["$","$L18",null,{}],["$","div",null,{"dangerouslySetInnerHTML":{"__html":"$19"}}]]
+12:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#0b102b"}]]
+1a:I[6869,[],"IconMark"]
+f:null
+15:[["$","title","0",{"children":"Native C++ helpers"}],["$","meta","1",{"name":"description","content":"Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix."}],["$","link","2",{"rel":"icon","href":"/static/spark.svg"}],["$","$L1a","3",{}]]

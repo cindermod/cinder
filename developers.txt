@@ -1,0 +1,76 @@
+1:"$Sreact.fragment"
+2:"static/chunks/app/developers/page-89424d275ef2b996.js"
+3:I[2486,["232","$2"],"Site"]
+4:"static/chunks/app/layout-4ebfc1f15a92b08b.js"
+5:I[2191,["177","$4"],"default"]
+6:I[2486,["232","$2"],"PageContent"]
+7:I[7121,[],""]
+8:I[4581,[],""]
+c:I[2486,["232","$2"],"SiteText"]
+11:"ViewportBoundary"
+12:I[484,[],"$11"]
+14:"MetadataBoundary"
+15:I[484,[],"$14"]
+16:"$Sreact.suspense"
+18:I[7123,[],"default",1]
+:HL["/_next/static/css/34bbeb31938b4fee.css","style"]
+:HL["/static/spark.svg","image"]
+a:X
+b:[["children",{"s":"__PAGE__","h":512,"d":{"r":["$","$1","c",{"children":[["$","article",null,{"className":"rail inner story developers","children":[["$","h1",null,{"children":["$","$Lc",null,{"field":"","children":"Developer guide"}]}],["$","p",null,{"className":"lead","children":"Build a Discord Phoenix plugin with TypeScript, add a native helper when you need one, and test both without opening Discord."}],["$","div",null,{"className":"course-start","children":[["$","a",null,{"href":"/dev-first-plugin","children":"Build your first plugin →"}],["$","a",null,{"href":"#chapters","children":"Browse chapters"}]]}],["$","section",null,{"id":"chapters","children":[["$","h2",null,{"children":"Choose a chapter"}],["$","ol",null,{"className":"chapters","dangerouslySetInnerHTML":{"__html":"<li><a href=\"/dev-first-plugin\"><small>01 · Beginner</small><h3>Your first plugin</h3><p>Add a setting and change outgoing text with Wave.</p></a></li><li><a href=\"/dev-events\"><small>02 · Intermediate</small><h3>Events and commands</h3><p>Count messages by channel and show the result locally.</p></a></li><li><a href=\"/dev-menus\"><small>03 · Intermediate</small><h3>Menus and Vencord ports</h3><p>Add a copy action with TSX and learn which APIs carry over.</p></a></li><li><a href=\"/dev-native\"><small>04 · Advanced</small><h3>Native C++ helpers</h3><p>Pass data across the JavaScript boundary and keep a fallback.</p></a></li><li><a href=\"/dev-platforms\"><small>05 · Cross-platform</small><h3>Build for desktop</h3><p>Compile and check a runtime on Windows, macOS or Linux.</p></a></li><li><a href=\"/dev-testing\"><small>06 · Reference</small><h3>Test and contribute</h3><p>Debug reloads, catch regressions and prepare a pull request.</p></a></li>"}}]]}],"$Ld","$Le","$Lf"]}],null,"$L10"]}],"p":false,"v":null}}]]
+9:[["children",{"s":"developers","h":512,"d":{"r":["$","$1","c",{"children":[null,["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":"$undefined","forbidden":"$undefined","unauthorized":"$undefined"}]]}],"p":false,"v":"$a"},"c":"$Qb"}]]
+0:{"P":null,"c":["","developers"],"q":"","i":false,"t":{"t":{"s":"","h":528,"d":{"r":["$","$1","c",{"children":[[["$","link","0",{"rel":"stylesheet","href":"/_next/static/css/34bbeb31938b4fee.css","precedence":"next","crossOrigin":"$undefined","nonce":"$undefined"}]],["$","html",null,{"lang":"en","children":["$","body",null,{"children":["$","$L3",null,{"children":[["$","a",null,{"className":"skip","href":"#content","children":"Skip navigation"}],["$","$L5",null,{}],["$","main",null,{"id":"content","children":["$","$L6",null,{"children":["$","$L7",null,{"parallelRouterKey":"children","error":"$undefined","errorStyles":"$undefined","errorScripts":"$undefined","template":["$","$L8",null,{}],"templateStyles":"$undefined","templateScripts":"$undefined","notFound":[[["$","title",null,{"children":"404: This page could not be found."}],["$","div",null,{"style":{"fontFamily":"system-ui,\"Segoe UI\",Roboto,Helvetica,Arial,sans-serif,\"Apple Color Emoji\",\"Segoe UI Emoji\"","height":"100vh","textAlign":"center","display":"flex","flexDirection":"column","alignItems":"center","justifyContent":"center"},"children":["$","div",null,{"children":[["$","style",null,{"dangerouslySetInnerHTML":{"__html":"body{color:#000;background:#fff;margin:0}.next-error-h1{border-right:1px solid rgba(0,0,0,.3)}@media (prefers-color-scheme:dark){body{color:#fff;background:#000}.next-error-h1{border-right:1px solid rgba(255,255,255,.3)}}"}}],["$","h1",null,{"className":"next-error-h1","style":{"display":"inline-block","margin":"0 20px 0 0","padding":"0 23px 0 0","fontSize":24,"fontWeight":500,"verticalAlign":"top","lineHeight":"49px"},"children":404}],["$","div",null,{"style":{"display":"inline-block"},"children":["$","h2",null,{"style":{"fontSize":14,"fontWeight":400,"lineHeight":"49px","margin":0},"children":"This page could not be found."}]}]]}]}]],[]],"forbidden":"$undefined","unauthorized":"$undefined"}]}]}],["$","footer",null,{"children":["$","div",null,{"className":"rail","children":[["$","a",null,{"className":"brand","href":"/","children":[["$","img",null,{"width":"24","height":"24","src":"/static/spark.svg","alt":""}],"Cinder"]}],["$","a",null,{"href":"/project#team","children":"Contributors"}],["$","a",null,{"href":"/install","children":"Install"}],["$","a",null,{"href":"/security","children":"Security"}],["$","p",null,{"children":"An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk."}]]}]}]]}]}]}]]}],"p":false,"v":null},"c":"$Q9"},"h":{"r":["$","$1","h",{"children":[null,["$","$L12",null,{"children":"$L13"}],["$","$L15",null,{"children":[["$","div",null,{"hidden":true,"children":["$","$16",null,{"name":"Next.Metadata","children":"$L17"}]}],null]}],null]}],"p":false,"v":null}},"m":"$undefined","G":["$18",[]],"S":true,"r":"$undefined","s":"$undefined","a":"$undefined","p":"$undefined","d":"$undefined","b":"2900a23617367d0e6f7a"}
+19:I[8950,["232","$2"],"default"]
+1c:I[484,[],"OutletBoundary"]
+a:C
+d:["$","section",null,{"id":"demo","children":[["$","h2",null,{"children":"Try Wave in your browser"}],["$","p",null,{"children":["One rule inspired by ",["$","a",null,{"href":"/library#TextReplace","children":"TextReplace"}]," turns ",["$","code",null,{"children":"o/"}]," ","into a greeting. Edit either field to preview the result. Nothing gets sent to Discord."]}],["$","$L19",null,{}],["$","a",null,{"className":"textlink","href":"/dev-first-plugin","children":"Follow the Wave tutorial →"}]]}]
+1a:T480,<span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> settings = definePluginSettings({
+    wave: {
+        type: OptionType.STRING,
+        description: <span class="tok-string">&quot;Replace o/ with&quot;</span>,
+        <span class="tok-keyword">default</span>: <span class="tok-string">&quot;👋&quot;</span>
+    }
+});
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;Wave&quot;</span>,
+    description: <span class="tok-string">&quot;Wave hello with o/&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    settings,
+
+    onBeforeMessageSend(_, msg) {
+        msg.content = msg.content.replaceAll(
+            <span class="tok-string">&quot;o/&quot;</span>, settings.store.wave
+        );
+    }
+});1b:T480,<span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> settings = definePluginSettings({
+    wave: {
+        type: OptionType.STRING,
+        description: <span class="tok-string">&quot;Replace o/ with&quot;</span>,
+        <span class="tok-keyword">default</span>: <span class="tok-string">&quot;👋&quot;</span>
+    }
+});
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;Wave&quot;</span>,
+    description: <span class="tok-string">&quot;Wave hello with o/&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    settings,
+
+    onBeforeMessageSend(_, msg) {
+        msg.content = msg.content.replaceAll(
+            <span class="tok-string">&quot;o/&quot;</span>, settings.store.wave
+        );
+    }
+});e:["$","section",null,{"children":[["$","h2",null,{"children":"One plugin, two clients"}],["$","p",null,{"children":["Both versions use ",["$","code",null,{"children":"definePluginSettings"}]," to save the replacement. When you send a message, ",["$","code",null,{"children":"onBeforeMessageSend"}]," reads that setting and changes the text. For this example, only the file path changes."]}],["$","div",null,{"className":"editors","children":[["$","div",null,{"children":[["$","h3",null,{"children":"Cinder"}],["$","code",null,{"children":"runtime/plugins/wave/index.ts"}],["$","pre",null,{"tabIndex":0,"aria-label":"Cinder plugin source","children":["$","code",null,{"dangerouslySetInnerHTML":{"__html":"$1a"}}]}]]}],["$","div",null,{"children":[["$","h3",null,{"children":"Vencord"}],["$","code",null,{"children":"src/plugins/wave/index.ts"}],["$","pre",null,{"tabIndex":0,"aria-label":"Vencord plugin source","children":["$","code",null,{"dangerouslySetInnerHTML":{"__html":"$1b"}}]}]]}]]}],["$","p",null,{"children":["Replace the sample author with your own details. The"," ",["$","a",null,{"href":"https://github.com/cindermod/cinder/blob/main/runtime/plugins/textReplace/index.tsx","children":"full TextReplace plugin"}]," ","handles lists of rules and regular expressions too."]}]]}]
+f:["$","section",null,{"children":[["$","h2",null,{"children":"Source and reference"}],["$","p",null,{"children":"These guides require access to the private Cinder repository."}],["$","div",null,{"className":"dev-links","children":[["$","a",null,{"href":"https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md","children":"Plugin API and tests"}],["$","a",null,{"href":"https://github.com/cindermod/cinder/blob/main/docs/building.md","children":"Build guide"}],["$","a",null,{"href":"https://github.com/cindermod/cinder/blob/main/docs/themes.md","children":"Themes"}],["$","a",null,{"href":"https://github.com/cindermod/cinder/blob/main/CONTRIBUTING.md","children":"Contributing"}]]}]]}]
+10:["$","$L1c",null,{"children":["$","$16",null,{"name":"Next.MetadataOutlet","children":"$@1d"}]}]
+13:[["$","meta","0",{"charSet":"utf-8"}],["$","meta","1",{"name":"viewport","content":"width=device-width, initial-scale=1"}],["$","meta","2",{"name":"theme-color","content":"#0b102b"}]]
+1e:I[6869,[],"IconMark"]
+17:[["$","title","0",{"children":"Developer guide"}],["$","meta","1",{"name":"description","content":"Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix."}],["$","link","2",{"rel":"icon","href":"/static/spark.svg"}],["$","$L1e","3",{}]]
+1d:null
