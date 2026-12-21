@@ -48,7 +48,7 @@ static void hookMessages(const void *image, CinderRecovery *notes, CinderTransfo
             done = YES;
             if (![notes arm]) return;
             out = transform(text, channel);
-            [notes worked];
+            [notes settle];
         });
         return done ? out : transform(text, channel);
     };
@@ -68,11 +68,21 @@ static void hookSettings(CinderRecovery *notes, dispatch_block_t open, void (^st
             @try {
                 if (!CinderPlaceSettingsRow(scroll, open, ^BOOL { return shown || [notes arm]; }) || shown) return;
                 shown = YES;
-                after(kRowSeconds, ^{ [notes worked]; });
+                after(kRowSeconds, ^{ [notes settle]; });
                 status(@"settings");
             } @catch (NSException *) {}
         };
     });
+    // Phoenix's boxes and navigator can list their elements for VoiceOver themselves.
+    for (NSString *name in @[@"_TtC14LibdiscordHost9ScrollBox", @"_TtC14LibdiscordHost7BoxView", @"_TtC14LibdiscordHost12NavigatorBox"]) {
+        Class cls = NSClassFromString(name);
+        if (![cls isSubclassOfClass:UIView.class]) continue;
+        CinderReplaceMethod(cls, @selector(accessibilityElements), ^id(IMP original) {
+            return ^NSArray *(UIView *view) {
+                return CinderWithSettingsRow(view, ((NSArray *(*)(id, SEL))original)(view, @selector(accessibilityElements)));
+            };
+        });
+    }
     status(@"settings-ready");
 }
 

@@ -46,10 +46,40 @@ static UIView *find(UIView *view, BOOL (^match)(UIView *)) {
     return nil;
 }
 
+// What VoiceOver can reach: a view's own list if it has one, otherwise its subviews.
+static BOOL reaches(UIView *view, UIView *goal, int depth) {
+    if (view == goal) return YES;
+    if (depth > 60 || view.hidden || view.accessibilityElementsHidden || view.isAccessibilityElement) return NO;
+    for (id child in view.accessibilityElements ?: view.subviews)
+        if (child == goal || ([child isKindOfClass:UIView.class] && reaches(child, goal, depth + 1))) return YES;
+    return NO;
+}
+
+// Runs `then` once `ready` says YES, or after `seconds`: a first start can take long.
+static void when(BOOL (^ready)(void), double seconds, dispatch_block_t then) {
+    if (seconds <= 0 || ready()) return then();
+    after(0.5, ^{ when(ready, seconds - 0.5, then); });
+}
+
 static NSArray *parts(void) { return [NSUserDefaults.standardUserDefaults dictionaryForKey:@"Cinder.iOS.host"][@"phoenixParts"]; }
 
+static UIView *box(UIWindow *window) {
+    return find(window, ^BOOL(UIView *view) { return [NSStringFromClass(view.class) hasSuffix:@"ScrollBox"]; });
+}
+
+static int g_layouts;
+
+static void countLayouts(Class cls) {
+    Method method = class_getInstanceMethod(cls, @selector(layoutSubviews));
+    IMP original = method_getImplementation(method);
+    method_setImplementation(method, imp_implementationWithBlock(^(UIView *view) {
+        g_layouts++;
+        ((void (*)(id, SEL))original)(view, @selector(layoutSubviews));
+    }));
+}
+
 static void checkRow(UIWindow *window) {
-    UIScrollView *scroll = (UIScrollView *)find(window, ^BOOL(UIView *view) { return [NSStringFromClass(view.class) hasSuffix:@"ScrollBox"]; });
+    UIScrollView *scroll = (UIScrollView *)box(window);
     check([scroll isKindOfClass:UIScrollView.class], @"Phoenix shows a scroll view");
     check(find(window, ^BOOL(UIView *view) { return view.accessibilityIdentifier.length > 0; }) != nil, @"Phoenix names its views");
     NSArray *names = @[@"settings.row.account", @"settings.row.logout"];
@@ -66,14 +96,31 @@ static void checkRow(UIWindow *window) {
         }
         UIControl *row = (UIControl *)find(scroll, ^BOOL(UIView *view) { return [view.accessibilityIdentifier isEqual:@"cinder.settings"]; });
         check(row != nil, @"the Cinder row is there");
+        check(reaches(window, row, 0), @"VoiceOver reaches it");
         scroll.contentOffset = CGPointMake(0, MAX(0, scroll.contentSize.height + scroll.contentInset.bottom - scroll.bounds.size.height));
         [scroll layoutIfNeeded];
         check([window hitTest:[row convertPoint:CGPointMake(100, 20) toView:window] withEvent:nil] == row, @"it can be reached and tapped");
-        [row sendActionsForControlEvents:UIControlEventTouchUpInside];
-        after(2, ^{
+        CFTimeInterval start = CACurrentMediaTime();
+        for (int i = 0; i < 1000; i++) {
+            [scroll setNeedsLayout];
+            [scroll layoutIfNeeded];
+        }
+        printf("     1000 layouts of this page took %.0f ms\n", 1000 * (CACurrentMediaTime() - start));
+        // At rest nothing may ask for another layout: that would be Phoenix and Cinder answering each other.
+        countLayouts(scroll.class);
+        g_layouts = 0;
+        after(3, ^{
+            check(g_layouts <= 2 && scroll.contentInset.bottom > 0, @"the page stays at rest with it");
+            printf("     %d layouts in 3 s\n", g_layouts);
+            [row sendActionsForControlEvents:UIControlEventTouchUpInside];
+        });
+        after(5, ^{
             check([NSStringFromClass(window.rootViewController.presentedViewController.class) containsString:@"CinderRuntime"], @"it opens Cinder's settings");
-            check([parts() containsObject:@"messages"], @"Phoenix's own API requests come past the plugins");
-            exit(g_failed ? 1 : 0);
+            BOOL (^asked)(void) = ^{ return [parts() containsObject:@"messages"]; };
+            when(asked, 40, ^{
+                check(asked(), @"Phoenix's own API requests come past the plugins");
+                exit(g_failed ? 1 : 0);
+            });
         });
     });
 }
@@ -88,18 +135,23 @@ int main(int argc, char **argv) {
             check(NO, [NSString stringWithFormat:@"Phoenix loads: %s", dlerror()]);
             return 1;
         }
+        [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.host"];  // from the last run
         BOOL crash = [NSUserDefaults.standardUserDefaults boolForKey:@"crash"];
-        after(crash ? 6 : 25, ^{
-            NSString *found = [parts() componentsJoinedByString:@" "];
-            if (crash) {
-                printf("crashing with %s\n", found.UTF8String);
-                fflush(stdout);
-                abort();
-            }
-            UIWindow *window;
+        __block UIWindow *window;
+        BOOL (^started)(void) = ^BOOL {
             for (UIScene *scene in UIApplication.sharedApplication.connectedScenes)
                 for (UIWindow *w in ((UIWindowScene *)scene).windows) if (w.isKeyWindow) window = w;
-            checkRow(window);
+            NSArray *found = parts();
+            if (crash) return [found containsObject:@"messages"] || [found containsObject:@"messages-skipped"];
+            return [found containsObject:@"settings-ready"] && [NSStringFromClass([box(window) class]) hasSuffix:@"ScrollBox"];
+        };
+        when(started, 90, ^{
+            if (!crash) return after(2, ^{ checkRow(window); });
+            after(1, ^{
+                printf("crashing with %s\n", [parts() componentsJoinedByString:@" "].UTF8String);
+                fflush(stdout);
+                abort();
+            });
         });
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(appDelegate()));
     }

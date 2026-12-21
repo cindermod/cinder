@@ -60,6 +60,34 @@ static NSString *g_length;
 @implementation Child
 @end
 
+/// Counts how often someone looks for a settings row here.
+@interface CountedView : UIView
+@property(nonatomic) int asked;
+@end
+@implementation CountedView
+- (NSString *)accessibilityIdentifier {
+    self.asked++;
+    return nil;
+}
+@end
+
+/// Undoes any inset in its own layout, which asks for the next one.
+@interface StubbornScroll : UIScrollView
+@property(nonatomic) int changes;
+@end
+@implementation StubbornScroll
+- (void)setContentInset:(UIEdgeInsets)inset {
+    if (!UIEdgeInsetsEqualToEdgeInsets(inset, self.contentInset)) self.changes++;
+    [super setContentInset:inset];
+    [self setNeedsLayout];
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.contentInset.bottom) self.contentInset = UIEdgeInsetsZero;
+    CinderPlaceSettingsRow(self, ^{}, ^{ return YES; });
+}
+@end
+
 @interface PhoenixTests : XCTestCase
 @end
 
@@ -68,12 +96,15 @@ static NSString *g_length;
 - (void)testRewritesSentAndEditedMessagesOnly {
     NSDictionary *message = @{@"content": @"hi / \"é\" 🔥", @"nonce": @"1183000000000000000", @"tts": @NO, @"flags": @4096,
                               @"attachments": @[@{@"id": @"0", @"duration_secs": @1.25}], @"message_reference": @{@"message_id": @"9"}};
-    for (NSArray *route in @[@[@"POST", kSend], @[@"PATCH", kEdit], @[@"POST", @"https://canary.discord.com/api/channels/123/messages"]]) {
+    for (NSArray *route in @[@[@"POST", kSend], @[@"PATCH", kEdit], @[@"POST", @"https://canary.discord.com/api/channels/123/messages"],
+                             @[@"POST", @"https://discord.com/api/v9/channels/123/messages/announcement"]]) {
         NSMutableDictionary *expected = [message mutableCopy];
         expected[@"content"] = @"HI / \"É\" 🔥 in 123";
         XCTAssertEqualObjects(parsed(CinderRewriteMessage(request(route[0], route[1]), json(message), upper)), expected);
     }
     for (NSArray *route in @[@[@"PATCH", kSend], @[@"POST", kEdit], @[@"GET", kSend], @[@"DELETE", kEdit],
+                             @[@"PATCH", @"https://discord.com/api/v9/channels/123/messages/announcement"],
+                             @[@"POST", @"https://discord.com/api/v9/channels/123/messages/456/crosspost"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/typing"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/messages/456/ack"],
                              @[@"POST", @"https://discord.com/api/v9/channels/123/messages/bulk-delete"],
@@ -97,6 +128,42 @@ static NSString *g_length;
     XCTAssertNil(CinderRewriteMessage(send, body, upper));
 }
 
+- (void)testKeepsPickedLinks {
+    NSMutableURLRequest *send = request(@"POST", kSend);
+    for (NSString *link in @[@"https://tenor.com/view/cat-123", @"https://media.tenor.com/a/cat.mp4 ", @"https://giphy.com/gifs/x",
+                             @"https://klipy.com/gifs/x", @"https://example.org/a/cat.GIF?size=2", @"https://discord.gg/abc",
+                             @"https://discord.com/invite/abc", @"https://ptb.discord.com/invite/abc"])
+        XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": link}), upper), @"%@", link);
+    for (NSString *text in @[@"https://example.org/page", @"look https://discord.gg/abc", @"https://nottenor.com/view/1", @"https://discord.com/channels/1/2", @"a: b"])
+        XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": text}), upper), @"%@", text);
+}
+
+- (void)testChangesAMessageOnce {
+    NSMutableURLRequest *send = request(@"POST", kSend);
+    CinderTransform more = ^NSString *(NSString *text, NSString *channel) { return [text stringByAppendingString:@"!"]; };
+    CinderMarkChanged(@"once!", @"123");
+    XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"React Native's hook wrote it");
+    XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"also when it is sent again");
+    XCTAssertEqualObjects(parsed(CinderRewriteMessage(send, json(@{@"content": @"other"}), more))[@"content"], @"other!");
+    XCTAssertNotNil(CinderRewriteMessage(request(@"POST", @"https://discord.com/api/v9/channels/9/messages"), json(@{@"content": @"once!"}), more));
+    for (int i = 0; i < 500; i++) CinderMarkChanged(@(i).stringValue, @"1");
+    XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"only the last ones are kept");
+}
+
+- (void)testNeverSendsWhatDiscordRefuses {
+    NSString *(^sent)(NSUInteger, NSString *) = ^NSString *(NSUInteger length, NSString *changed) {
+        NSString *text = [@"" stringByPaddingToLength:length withString:@"a" startingAtIndex:0];
+        return parsed(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": text}), ^(NSString *t, NSString *c) { return changed; }))[@"content"];
+    };
+    NSString *(^long_)(NSUInteger) = ^(NSUInteger length) { return [@"" stringByPaddingToLength:length withString:@"b" startingAtIndex:0]; };
+    XCTAssertNil(sent(5, @""));
+    XCTAssertNil(sent(5, @" \n"));
+    XCTAssertEqual(sent(5, long_(2000)).length, 2000u);
+    XCTAssertNil(sent(5, long_(2001)));
+    XCTAssertEqual(sent(2001, long_(4000)).length, 4000u, @"only Nitro can type more than 2,000");
+    XCTAssertNil(sent(2001, long_(4001)));
+}
+
 - (void)testHooksEveryWayASessionSends {
     static BOOL mine = YES;
     static int seen;
@@ -109,7 +176,7 @@ static NSString *g_length;
     NSData *body = json(@{@"content": @"hi"});
     NSMutableURLRequest *send = request(@"POST", kSend), *plain = request(@"POST", kSend);
     send.HTTPBody = body;
-    [send setValue:@(body.length).stringValue forHTTPHeaderField:@"Content-Length"];
+    for (NSMutableURLRequest *r in @[send, plain]) [r setValue:@(body.length).stringValue forHTTPHeaderField:@"Content-Length"];
     NSURLSessionTask *(^start)(int, dispatch_block_t) = ^NSURLSessionTask *(int way, dispatch_block_t done) {
         void (^finish)(NSData *, NSURLResponse *, NSError *) = ^(NSData *d, NSURLResponse *r, NSError *e) { done(); };
         if (way == 0) return [session dataTaskWithRequest:send];
@@ -126,7 +193,7 @@ static NSString *g_length;
             [start(way, ^{ [done fulfill]; }) resume];
             [self waitForExpectations:@[done] timeout:10];
             XCTAssertEqualObjects(parsed(g_body), @{@"content": own ? @"HI in 123" : @"hi"}, @"way %d", way);
-            if (way < 2) XCTAssertEqual(g_length.integerValue, (NSInteger)g_body.length);
+            XCTAssertEqual(g_length.integerValue, (NSInteger)g_body.length, @"way %d", way);
             XCTAssertEqual(seen, own, @"changed once, not once per class: way %d", way);
             Dl_info info, me;
             XCTAssertTrue(dladdr(caller, &info) && dladdr((__bridge const void *)PhoenixTests.class, &me));
@@ -175,11 +242,12 @@ static NSString *g_length;
     __block int opened = 0;
     dispatch_block_t open = ^{ opened++; };
     BOOL (^yes)(void) = ^{ return YES; };
-    NSUInteger views = scroll.subviews.count;
-    XCTAssertNil(CinderPlaceSettingsRow(scroll, open, ^{ return NO; }), @"left out when the crash note can't be written");
-    XCTAssertEqual(scroll.subviews.count, views);
-
-    [NSThread sleepForTimeInterval:0.6];
+    UIView *other;
+    UIScrollView *unsafe = [self settingsIn:window page:&other];
+    NSUInteger views = unsafe.subviews.count;
+    XCTAssertNil(CinderPlaceSettingsRow(unsafe, open, ^{ return NO; }), @"left out when the crash note can't be written");
+    XCTAssertEqual(unsafe.subviews.count, views);
+    [unsafe removeFromSuperview];
     UIControl *row = CinderPlaceSettingsRow(scroll, open, yes);
     XCTAssertTrue(CGRectEqualToRect(row.frame, CGRectMake(16, 816, 358, 56)), @"%@", NSStringFromCGRect(row.frame));
     XCTAssertEqual(scroll.contentInset.bottom, 72, @"the same space below as before");
@@ -223,6 +291,79 @@ static NSString *g_length;
     XCTAssertEqual(scroll.contentInset.bottom, 0);
 }
 
+- (void)testOneRowWithPagesInsidePages {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    UIView *page;
+    UIScrollView *inner = [self settingsIn:window page:&page];
+    UIScrollView *outer = [[UIScrollView alloc] initWithFrame:window.bounds];
+    outer.contentSize = CGSizeMake(780, 844);
+    [window addSubview:outer];
+    [outer addSubview:inner];
+    BOOL (^yes)(void) = ^{ return YES; };
+    XCTAssertNil(CinderPlaceSettingsRow(outer, ^{}, yes));
+    XCTAssertEqual(CinderPlaceSettingsRow(inner, ^{}, yes).superview, inner);
+}
+
+- (void)testLooksThreeTimesThenOnlyWhenThePageChanges {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:window.bounds];
+    CountedView *view = [[CountedView alloc] initWithFrame:CGRectMake(0, 0, 390, 50)];
+    [scroll addSubview:view];
+    scroll.contentSize = CGSizeMake(390, 2000);
+    [window addSubview:scroll];
+    BOOL (^yes)(void) = ^{ return YES; };
+    for (int i = 0; i < 200; i++) CinderPlaceSettingsRow(scroll, ^{}, yes);
+    XCTAssertEqual(view.asked, 1, @"not for every step of a scroll");
+    for (int i = 0; i < 4; i++) {
+        [NSThread sleepForTimeInterval:0.55];
+        CinderPlaceSettingsRow(scroll, ^{}, yes);
+    }
+    XCTAssertEqual(view.asked, 3);
+    scroll.contentSize = CGSizeMake(390, 2100);
+    CinderPlaceSettingsRow(scroll, ^{}, yes);
+    XCTAssertEqual(view.asked, 4);
+}
+
+- (void)testStopsWhenThePageKeepsUndoingTheInset {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    UIView *page;
+    StubbornScroll *scroll = [[StubbornScroll alloc] initWithFrame:CGRectMake(0, 0, 390, 700)];
+    UIScrollView *model = [self settingsIn:window page:&page];
+    [scroll addSubview:page];
+    scroll.contentSize = model.contentSize;
+    [model removeFromSuperview];
+    [window addSubview:scroll];
+    for (int i = 0; i < 50; i++) {
+        [scroll setNeedsLayout];
+        [scroll layoutIfNeeded];
+    }
+    XCTAssertLessThan(scroll.changes, 15, @"changed the inset %d times", scroll.changes);
+    XCTAssertEqual(scroll.contentInset.bottom, 0);
+    for (UIView *view in scroll.subviews) XCTAssertNotEqualObjects(view.accessibilityIdentifier, @"cinder.settings");
+    int before = scroll.changes;
+    [scroll setNeedsLayout];
+    [scroll layoutIfNeeded];
+    XCTAssertEqual(scroll.changes, before);
+}
+
+- (void)testVoiceOverLists {
+    UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 390, 844)];
+    UIView *page;
+    UIScrollView *scroll = [self settingsIn:window page:&page];
+    UIControl *row = CinderPlaceSettingsRow(scroll, ^{}, ^{ return YES; });
+    UIView *first = page.subviews[0].subviews[0], *last = page.subviews[1].subviews[0], *bar = [UIView new];
+    [window addSubview:bar];
+    XCTAssertNil(CinderWithSettingsRow(window, nil));
+    XCTAssertEqualObjects(CinderWithSettingsRow(window, @[first, last, bar]), (@[first, last, row, bar]));
+    UIAccessibilityElement *text = [[UIAccessibilityElement alloc] initWithAccessibilityContainer:last];
+    XCTAssertEqualObjects(CinderWithSettingsRow(window, @[first, text, bar]), (@[first, text, row, bar]));
+    XCTAssertEqualObjects(CinderWithSettingsRow(scroll, @[page]), (@[page, row]));
+    XCTAssertEqualObjects(CinderWithSettingsRow(window, @[scroll, bar]), (@[scroll, bar]), @"found inside the scroll view");
+    XCTAssertEqualObjects(CinderWithSettingsRow(window, @[last, row]), (@[last, row]));
+    XCTAssertEqualObjects(CinderWithSettingsRow(window, @[bar]), @[bar], @"covered, like the settings");
+    XCTAssertEqualObjects(CinderWithSettingsRow(page, @[first]), @[first], @"not in this view");
+}
+
 - (void)testRecovery {
     NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"%@/note.plist", NSUUID.UUID.UUIDString]];
     CinderRecovery *(^launch)(NSString *) = ^(NSString *build) { return [[CinderRecovery alloc] initWithFile:file build:build]; };
@@ -231,27 +372,37 @@ static NSString *g_length;
     [app settle];
     app = launch(@"1");
     XCTAssertTrue([app begin], @"a good start stays on");
-    // It dies here: never settled. Skips 1, 2, 4, 8, 8 launches, and always starts on the next one.
+    // It dies here: never settled. Each crash right after it is back doubles the launches without it.
     for (NSNumber *skipped in @[@1, @2, @4, @8, @8]) {
-        for (int i = 0; i < skipped.intValue; i++) XCTAssertFalse([launch(@"1") begin], @"%@: %d", skipped, i);
-        app = launch(@"1");
-        XCTAssertTrue([app begin]);
+        for (int i = 0; i < skipped.intValue; i++) {
+            app = launch(@"1");
+            XCTAssertFalse([app begin], @"%@: %d", skipped, i);
+            XCTAssertEqual(app.skipsLeft, skipped.intValue - 1 - i);
+        }
+        XCTAssertTrue([launch(@"1") begin]);
     }
     XCTAssertTrue([launch(@"2") begin], @"a new build starts over");
-    app = launch(@"2");
-    XCTAssertFalse([app begin]);
-    app = launch(@"2");
-    XCTAssertTrue([app begin]);
-    [app settle];
-    XCTAssertTrue([app arm]);  // dies in the risky part, after a good start
+
+    // Now and then a crash, with good launches in between, costs one launch each time.
+    for (int crash = 0; crash < 6; crash++) {
+        XCTAssertFalse([launch(@"2") begin], @"crash %d", crash);
+        for (int good = 0; good < 2; good++) {
+            app = launch(@"2");
+            XCTAssertTrue([app begin], @"crash %d, launch %d", crash, good);
+            [app settle];
+        }
+        XCTAssertTrue([launch(@"2") begin]);
+    }
     XCTAssertFalse([launch(@"2") begin]);
-    XCTAssertFalse([launch(@"2") begin], @"a good start alone doesn't forget the crashes");
-    app = launch(@"2");
-    XCTAssertTrue([app begin]);
-    [app worked];
-    XCTAssertTrue([launch(@"2") begin]);
-    XCTAssertFalse([launch(@"2") begin]);
-    XCTAssertTrue([launch(@"2") begin], @"only one launch is skipped again");
+
+    // The start goes well each time, but the risky part after it doesn't.
+    for (NSNumber *skipped in @[@2, @4]) {
+        app = launch(@"2");
+        XCTAssertTrue([app begin]);
+        [app settle];
+        XCTAssertTrue([app arm]);
+        for (int i = 0; i < skipped.intValue; i++) XCTAssertFalse([launch(@"2") begin], @"%@: %d", skipped, i);
+    }
 
     NSURL *blocked = [NSURL fileURLWithPath:@"/dev/null/note.plist"];
     XCTAssertFalse([[[CinderRecovery alloc] initWithFile:blocked build:@"1"] begin], @"no note, no risk");
