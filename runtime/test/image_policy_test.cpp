@@ -13,6 +13,14 @@ int main() {
         auto p = reinterpret_cast<const uint8_t*>(s.data());
         assert(decode(p, s.size()) == id);
         assert(decode(p, s.size()-1) == 0);
+        assert(s.size() == encoded_bytes);
+        for (size_t i = 4; i < s.size(); i += session_marker::digit_bytes) {
+            assert(s.compare(i, 3, session_marker::separator) == 0);
+            char saved = s[i];
+            s[i] = 0;
+            assert(decode(p, s.size()) == 0);
+            s[i] = saved;
+        }
         s[2] = 0;
         assert(decode(p, s.size()) == 0);
     }
