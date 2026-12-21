@@ -1591,6 +1591,10 @@
     }
     // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
     function httpStep(job, who, r) {
+        if (r === CANCEL && job.key.startsWith("res:")) {
+            console.warn(`[${who}] http ${job.key}: a response can't be cancelled; left as it is`);
+            return undefined;
+        }
         if (r === CANCEL) {
             if (hostFull()) return "CANCEL";
             console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request; sent without that handler's change`);
@@ -1650,7 +1654,9 @@
             }
             if (out === LATER) waitLater(job, entry, finish); else finish(out);
         };
-        try { p.then(r => go(r, false), e => go(e, true)); } catch (e) { go(e, true); }
+        // Promise.resolve: never before http() has returned {"pending": n} to the host (it learns n
+        // from that), not even for a thenable that calls back at once.
+        Promise.resolve(p).then(r => go(r, false), e => go(e, true));
     }
     function flushLater(q) {
         const list = laterQueues.get(q);

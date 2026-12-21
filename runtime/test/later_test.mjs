@@ -107,7 +107,22 @@ const p7 = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow fail"))
 fail(new Error("no network")); await settled();
 check("a failed listener: left out, the others go on", answers.map(([n, a]) => [n, said(a)]), [[p7.pending, "slow fail [fast]"]]);
 
-// ---- every pending number answered exactly once ------------------------------------------------
+// Slow was switched off and on above, so it now runs after Fast.
+// ---- never before the host has the number ----------------------------------------------------------
+// The host learns n from http()'s answer, so httpDone(n) must not come while http() still runs: not
+// for a promise that is already done, not for a thenable that calls back at once.
+answers.length = 0;
+gate = { then(ok) { ok(); return this; } };   // Slow returns gate.then(...): this thenable again
+const p8 = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow at once")));
+check("a thenable that answers at once: still pending, nothing answered during http()", [typeof p8.pending, answers], ["number", []]);
+await settled();
+check("... answered right after, once", answers.map(([n, a]) => [n, said(a)]), [[p8.pending, "slow at once [fast] [slow]"]]);
+answers.length = 0;
+gate = Promise.resolve();
+const p9 = JSON.parse(C.http(SEND, "/channels/1/messages", 0, body("slow done")));
+check("a promise already done: nothing answered during http()", answers, []);
+await settled();
+check("... answered after", answers.map(([n, a]) => [n, said(a)]), [[p9.pending, "slow done [fast] [slow]"]]);
 check("Fast ran under its own plugin", Fast.started, true);
 
 // ---- Translate: auto-translate before sending ------------------------------------------------
@@ -137,6 +152,7 @@ check("Fast ran under its own plugin", Fast.started, true);
     check("gifs: pending while Tenor answers", typeof p.pending, "number");
     await settled(); reply(); await settled(); await settled();
     check("gifs: Tenor's answer, once", answers.map(([n, a]) => [n, JSON.parse(a)]), [[p.pending, []]]);
+    enabled.set("GifProviderSwitcher", false); C.sync();
 }
 
 // ---- a host that can neither wait nor answer later -----------------------------------------------
