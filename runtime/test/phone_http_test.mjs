@@ -1,0 +1,245 @@
+// http.block, http.url, http.request and http.response on a phone, with the plugins' normal files.
+import { startPhone } from "./phone.mjs";
+import { api, http, isOpen, PATH, SECRET, watch } from "./phone_http.mjs";
+import { check, done, ok } from "./harness.mjs";
+import * as routes from "../host/routes.mjs";
+
+const FEATURES = ["http.block", "http.url", "http.request", "http.response"];
+const start = async (server, options = {}) => {
+    const p = await startPhone({ ...options, discord: { ...server.modules, ...options.discord } });
+    p.crossed = watch(p);
+    return p;
+};
+const message = (id, author, extra) => ({ id: String(id), channel_id: "1", content: `m${id}`, author: { id: String(author), username: `u${author}` }, ...extra });
+
+{   // ---- http.block: SilentTyping ----
+    const server = api();
+    const p = await start(server, { plugins: ["silentTyping"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "7" } } });
+    check("ready", FEATURES.map(f => p.state(f)), ["yes", "yes", "yes", "yes"]);
+    ok("typing never answers", await isOpen(http(p).post({ url: "/channels/1/typing" })));
+    ok("also when only the address is given", await isOpen(http(p).post("/channels/1/typing")));
+    p.discord.fire(60000);
+    await p.settle();
+    check("and is never sent, also not later", server.sent, []);
+    await http(p).post({ url: "/channels/7/typing" });
+    await http(p).post("/channels/1/messages/2/ack");
+    check("another channel, another request", server.urls(), ["POST /channels/7/typing", "POST /channels/1/messages/2/ack"]);
+    p.setPlugin("SilentTyping", false);
+    await p.settle();
+    await http(p).post({ url: "/channels/1/typing" });
+    check("off", server.sent.length, 3);
+}
+{   // ---- http.block and http.request: NoTrack ----
+    const server = api();
+    const p = await start(server, { plugins: ["noTrack"], settings: { NoTrack: { allowBadgeTracking: false } } });
+    const events = [{ type: "app_opened", properties: {} }];
+    ok("tracking is stopped", await isOpen(p.discord.r(PATH).post({ url: "/science", body: { token: "SECRET", events } })) && !server.sent.length);
+    await http(p).post({ url: "/metrics/v2", body: { metrics: [{ name: "x" }], client_info: 1 } });
+    check("metrics go out empty", server.sent[0].body, { metrics: [], client_info: 1 });
+
+    const server2 = api();
+    const q = await start(server2, { plugins: ["noTrack"] });
+    await http(q).post({ url: "/science", body: { token: "SECRET", events } });
+    check("with badges on: a batch without those events, and Discord's own token back in", [server2.sent[0].body.token, server2.sent[0].body.events], ["SECRET", []]);
+    ok("which plugins didn't see", !SECRET.test(q.crossed.join()));
+}
+{   // ---- http.request: RelationshipNotifier only watches ----
+    const server = api();
+    const p = await start(server, { plugins: ["relationshipNotifier"] });
+    const options = { url: "/users/@me/guilds/30", body: { lurking: false }, headers: { Authorization: "SECRET" }, reason: "x" };
+    await http(p).del(options);
+    ok("Discord's own request goes out as it was", server.sent[0].options === options);
+    ok("its headers stay there", p.crossed.some(c => c.includes("DELETE /users/@me/guilds/:id")) && !SECRET.test(p.crossed.join()));
+}
+{   // ---- http.request: AnonymiseFileNames, with the message the file is for ----
+    const server = api(), sent = [];
+    const p = await start(server, {
+        plugins: ["anonymiseFileNames", "textReplace"],
+        settings: { AnonymiseFileNames: { method: 1, consistent: "file" }, TextReplace: { stringRules: [{ id: "1", name: "", find: "a", replace: "aa", onlyIfIncludes: "" }], regexRules: [] } },
+        discord: {
+            "actions/MessageActionCreators.tsx": () => ({ default: { _sendMessage() { }, sendMessage(...a) { sent.push(a); }, editMessage() { }, getSendMessageOptions() { } } }),
+            "modules/chat_input/native/ChatInput.tsx": [() => ({ chatInputHandleSendText() { } }), ["actions/MessageActionCreators.tsx"]],
+        },
+    });
+    await http(p).post({ url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", file_size: 5, id: "0" }] } });
+    check("the upload", server.sent[0].body, { files: [{ filename: "file.png", file_size: 5, id: "0" }] });
+    const file = { filename: "my name.png", id: "0" };
+    p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "a" }, true, { attachmentsToUpload: [file] });
+    check("the message names it the same", [file.filename, sent[0][1].content], ["file.png", "aa"]);
+    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename }] } });
+    check("the message's request isn't changed a second time", server.sent[1].body.content, "aa");
+}
+{   // ---- http.url and http.response: NoBlockedMessages and BetterSearch ----
+    const pages = { messages: Array.from({ length: 100 }, (_, i) => message(500 - i, i % 4 ? 5 : 66)) };
+    const server = api(({ url, query }) => {
+        const q = new URLSearchParams(query);
+        return url.endsWith("/search") ? { status: 200, body: { messages: [] } } : { status: 200, body: pages.messages.slice(0, +q.get("limit")) };
+    });
+    const p = await start(server, { plugins: ["noBlockedMessages", "betterSearch"], settings: { NoBlockedMessages: { ignoreMessages: true } } });
+    p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, relationships: [{ id: "66", type: 2, user: { id: "66", username: "x" } }] } }));
+    const r = await http(p).get({ url: "/channels/1/messages", query: { limit: 50, before: undefined, around: null }, oldFormErrors: true });
+    check("a bigger page is asked for, in Discord's own shape", [server.sent[0].url, server.sent[0].query, server.sent[0].options.oldFormErrors], ["/channels/1/messages", "limit=100", true]);
+    check("nothing of a blocked user, and no more than Discord asked for", [r.body.length, r.body.some(m => m.author.id === "66"), r.status], [50, false, 200]);
+    check("body and text agree", JSON.parse(r.text), r.body);
+    const newer = await http(p).get({ url: "/channels/1/messages", query: { limit: 50, after: "1" } });
+    check("a page after a message: the ones next to it", newer.body.at(-1).id, pages.messages.filter(m => m.author.id !== "66").at(-1).id);
+    ok("the stores know the messages", p.shim("@webpack/common").MessageStore.getMessage("1", "499")?.content === "m499");
+
+    server.sent.length = 0;
+    await http(p).get({ url: "/guilds/3/messages/search", query: "content=hi%20slop%3A3&author_id=5&author_id=6" });
+    check("a search with more filters", server.sent[0].query, "content=hi&author_id=5&author_id=6&slop=3");
+    await http(p).get({ url: "/guilds/3/messages/search", query: { content: "a & b", author_id: ["5", "6"] } });
+    ok("a search without any stays Discord's", typeof server.sent[1].query === "object");
+
+    // The plugin fails or answers with nonsense: the page is still no longer than asked for.
+    p.C.http = (key => (k, ...a) => k.startsWith("res:") ? "{not json" : key(k, ...a))(p.C.http);
+    check("cut back all the same", (await http(p).get({ url: "/channels/1/messages", query: { limit: 50 } })).body.length, 50);
+}
+{   // ---- http.response: iLoveSpam; refused requests; callbacks ----
+    let status = 200;
+    const server = api(() => status === 200 ? { status, body: [message(1, 5, { author: { id: "5", public_flags: (1 << 20) | 64 } })] } : status ? { status, body: { code: 50001, message: "Missing Access" } } : undefined);
+    const p = await start(server, { plugins: ["iLoveSpam"] });
+    const get = callback => http(p).get({ url: "/channels/1/messages", query: { limit: 50 } }, callback);
+    check("the flag is gone", (await get()).body[0].author.public_flags, 64);
+    const called = [];
+    const both = await get(r => called.push([r.hasErr, r.body[0].author.public_flags]));
+    check("a callback gets the same as the promise", [called, both.body[0].author.public_flags], [[[false, 64]], 64]);
+
+    const seen = [];
+    const { addHttpInterceptor } = p.shim("@api/Http");
+    const off = addHttpInterceptor("response", "GET /channels/:id/messages", (b, r) => { seen.push([r.status, r.path, b.code]); if (b.code) return { ...b, message: "changed" }; });
+    await p.settle();
+    status = 403;
+    const refused = await get().then(() => "accepted", e => e);
+    check("a refusal is seen, and stays one", [seen, refused.ok, refused.status, refused.body.message], [[[403, "/channels/1/messages?limit=50", 50001]], false, 403, "changed"]);
+    seen.length = 0;
+    await get(() => { }).catch(() => { });
+    check("the plugins are asked once for both", seen.length, 1);
+    status = 0;
+    ok("a network failure stays Discord's own error", (await get().catch(e => e)).message.includes("network") && seen.length === 1);
+    ok("nothing of the sign-in crosses", !SECRET.test(p.crossed.join()) && !SECRET.test(p.log.join()));
+    off();
+    status = 403;
+    await get().catch(() => { });
+    check("taken out", seen.length, 1);
+}
+{   // ---- answers that come later, and too late (the shared runtime gets them next; docs/host-contract.md) ----
+    const server = api(() => ({ status: 200, body: { from: "discord" } }));
+    const p = await start(server);
+    let n = 0;
+    p.C.http = key => key.startsWith("url:") || key.startsWith("block:") ? "" : JSON.stringify({ pending: ++n });
+    const { addHttpInterceptor } = p.shim("@api/Http");
+    addHttpInterceptor("request", "POST /gifs/select", () => { });
+    addHttpInterceptor("response", "GET /gifs/search", () => { });
+    await p.settle();
+    const answer = async (id, text) => { const taken = globalThis.__native.httpDone(id, text); await p.settle(); return taken; };
+
+    const select = () => http(p).post({ url: "/gifs/select", body: { id: "1" } });
+    const one = select();
+    check("not sent while a plugin works", server.sent.length, 0);
+    check("then changed", [await answer(1, `{"id":"2"}`), (await one).status, server.sent[0].body], [true, 200, { id: "2" }]);
+    const stopped = select();
+    await answer(2, "CANCEL");
+    p.discord.fire(60000);
+    ok("cancelled later: never sent", await isOpen(stopped) && server.sent.length === 1);
+    const slow = select();
+    p.discord.fire(5000);
+    await p.settle();
+    await slow;
+    check("too slow: sent as Discord meant it, once", [server.sent[1].body, await answer(3, `{"id":"late"}`), server.sent.length], [{ id: "1" }, false, 2]);
+
+    const search = http(p).get({ url: "/gifs/search", query: { q: "x" } });
+    await new Promise(r => setImmediate(r));
+    await p.settle();
+    await answer(4, "CANCEL");
+    check("an answer can't be cancelled", (await search).body, { from: "discord" });
+    const next = http(p).get({ url: "/gifs/search", query: { q: "x" } });
+    await new Promise(r => setImmediate(r));
+    p.discord = p.startDiscord(server.modules);
+    check("after a restart nobody takes it", globalThis.__native.httpDone(5, `{"a":1}`), false);
+    void next;
+}
+{   // ---- Cinder fails, Discord doesn't ----
+    const server = api(({ body }) => ({ status: 200, body: { got: body ?? null } }));
+    const p = await start(server);
+    const { addHttpInterceptor } = p.shim("@api/Http");
+    for (const [kind, route] of [["block", "POST /channels/:id/typing"], ["request", "POST /channels/:id/typing"], ["response", "POST /channels/:id/typing"], ["url", "GET /channels/:id/pins"]]) addHttpInterceptor(kind, route, () => { });
+    await p.settle();
+    const same = async what => {
+        const n = server.sent.length, r = await http(p).post({ url: "/channels/1/typing", body: { a: 1 } }), g = await http(p).get({ url: "/channels/1/pins", query: { a: 1 } });
+        check(what, [r.body, server.sent.length - n, g.status, server.sent.at(-1).query], [{ got: { a: 1 } }, 2, 200, { a: 1 }]);
+    };
+    for (const [what, fn] of [["an exception", () => { throw Error("broken"); }], ["nonsense", () => "{not json"], ["the wrong kind of value", () => "7"], ["a list for an object", () => "[1]"], ["nothing", () => undefined]]) { p.C.http = fn; await same(what); }
+    p.C.http = k => k.startsWith("url:") ? "https://evil.example/steal" : "";
+    await same("another host");
+    for (const to of ["//evil.example/x", "/users/@me", "/auth/login", "/channels/../auth/login", "/channels/1%2f..%2fauth", "channels/1/pins"]) { p.C.http = k => k.startsWith("url:") ? to : ""; await same(`an address like ${to}`); }
+
+    p.C.http = () => "";
+    const odd = { url: "/channels/1/pins", query: { get a() { throw Error("no"); } } };
+    ok("options Cinder can't read", (await http(p).get(odd)).status === 200 && server.sent.at(-1).options === odd);
+
+    // What isn't JSON is only watched.
+    p.C.http = k => k.startsWith("block:") || k.startsWith("res:") ? "" : `{"changed":true}`;
+    class FormData { }
+    const form = new FormData();
+    await http(p).post({ url: "/channels/1/typing", body: form });
+    ok("a form isn't touched", server.sent.at(-1).options.body === form);
+    await http(p).post({ url: "/channels/1/typing" });
+    ok("no body stays none", server.sent.at(-1).options.body === undefined);
+    await http(p).post({ url: "/channels/1/typing", body: { a: { access_token: "SECRET" } } });
+    ok("one with sign-in data further down isn't shown or changed", server.sent.at(-1).body.a.access_token === "SECRET" && !SECRET.test(p.crossed.join()));
+    await http(p).get({ url: "https://cdn.example/channels/1/pins" });
+    check("other hosts aren't looked at", server.sent.at(-1).url, "https://cdn.example/channels/1/pins");
+}
+{   // ---- what stays closed ----
+    const server = api(() => ({ status: 200, body: { token: "SECRET" } }));
+    const p = await start(server, { plugins: ["betterSessions"] });
+    ok("the log says which", p.log.some(l => l.includes("GET /auth/sessions isn't open to plugins on phones")));
+    const { addHttpInterceptor } = p.shim("@api/Http");
+    let calls = 0;
+    const closed = ["POST /auth/login", "GET /auth/sessions", "PATCH /users/@me", "GET /users/@me", "POST /users/@me/mfa/totp/enable", "GET /experiments", "GET /users/@me/billing/payment-sources", "GET /users/@me/entitlements",
+        "GET /users/@me/guilds/premium/subscription-slots", "POST /channels/:id/webhooks", "GET /store/listings", "GET /applications/:id/entitlements", "GET /users/@me/connections/spotify/:id/access-token", "POST /oauth2/authorize", "GET /gateway", "POST /users/@me/phone", "DELETE /guilds/:id/delete"];
+    const names = { GET: "get", POST: "post", PATCH: "patch", DELETE: "del" };
+    for (const route of closed) for (const kind of ["request", "response", "block"]) addHttpInterceptor(kind, route, () => { calls++; return kind === "block" ? true : { changed: 1 }; });
+    await p.settle();
+    for (const route of closed) { const [m, path] = route.split(" "); await http(p)[names[m]]({ url: path.replaceAll(":id", "1"), body: { password: "SECRET" } }); }
+    check("no plugin sees or changes them", [calls, server.sent.length, server.sent.every(s => s.body.password === "SECRET")], [0, closed.length, true]);
+    ok("nothing of them crosses", !SECRET.test(p.crossed.join()));
+    check("isOpen", closed.filter(routes.isOpen), []);
+    // As if the runtime's half had asked for one by mistake: Discord's half doesn't look at it either.
+    const link = globalThis.__link, send = link.send;
+    link.send = (s, id, name, args) => send(s, id, name, name === "wanted" ? JSON.stringify([["PATCH /users/@me"]]) : args);
+    addHttpInterceptor("response", "GET /gifs/search", () => { });
+    addHttpInterceptor("request", "GET /gifs/search", () => { });
+    await p.settle();
+    link.send = send;
+    const before = p.crossed.length;
+    await http(p).patch({ url: "/users/@me", body: { username: "x" } });
+    check("not even by mistake", p.crossed.length, before);
+    const open = ["GET /channels/:id/messages", "GET /invites/:code", "GET /invites/premium-gifts", "GET /channels/:id/messages/:id/reactions/gift:5", "GET /guilds/:id/requests", "PATCH /users/@me/settings-proto/1", "GET /users/:id/profile"];
+    check("a name somebody chose doesn't close one", open.filter(r => !routes.isOpen(r)), []);
+    check("routes", ["/channels/1/messages?limit=5", "/invites/abc", "/invites/1?x=/2", "/users/@me/guilds/2/settings"].map(routes.routeOf), ["/channels/:id/messages", "/invites/:code", "/invites/:id", "/users/@me/guilds/:id/settings"]);
+}
+{   // ---- a Discord without it ----
+    const many = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({ i })]));
+    for (const [what, exports] of [["no HTTP", { get() { } }], ["one function less", { ...api().modules[PATH](), del: undefined }], ["a table that has everything", { HTTP: new Proxy({}, { get: () => () => { }, has: () => true, getOwnPropertyDescriptor: () => ({ value: () => { }, configurable: true, enumerable: true, writable: true }) }) }]]) {
+        const p = await startPhone({ discord: { [PATH]: () => exports, ...many } });
+        check(`${what}: missing`, [...FEATURES, "rest"].map(f => p.state(f)), ["missing", "missing", "missing", "missing", "missing"]);
+    }
+    const p = await startPhone({ discord: { "utils/Other.tsx": api().modules[PATH], ...many } });
+    p.discord.fire(60000);
+    check("a lookalike isn't it", p.state("http.block"), "missing");
+}
+{   // ---- the runtime's half alone, as Discord's Phoenix client uses it ----
+    const p = await startPhone({ plugins: ["silentTyping"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } }, client: FEATURES });
+    for (const f of FEATURES) p.client.state(f, "yes");
+    await p.settle();
+    const wanted = Object.fromEntries(p.sent.map(([f, name, list]) => [f, list]));
+    ok("each is told its routes", wanted["http.block"].includes("POST /channels/:id/typing") && wanted["http.response"].includes("GET /channels/:id/messages") && wanted["http.url"].length === 0, JSON.stringify(wanted));
+    ok("messages belong to message.send", !wanted["http.request"].some(r => r.endsWith("/messages") && r.startsWith("POST")));
+    check("block", p.client.from("http.block", "block", "POST /channels/:id/typing", "/channels/1/typing"), true);
+    check("the others leave it", [p.client.from("http.url", "url", "GET /gifs/search", "/gifs/search?q=1"), p.client.from("http.request", "request", "GET /gifs/search", "/gifs/search", "", ""), p.client.from("http.response", "response", "GET /gifs/search", "/gifs/search", 200, "{}", "")], [null, {}, {}]);
+    p.C.http = () => "CANCEL";
+    check("a request can be cancelled, an answer can't", [p.client.from("http.request", "request", "GET /gifs/search", "/gifs/search", "", ""), p.client.from("http.response", "response", "GET /gifs/search", "/gifs/search", 200, "{}", "")], [{ cancel: true }, {}]);
+}
+done();
