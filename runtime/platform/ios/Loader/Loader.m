@@ -33,6 +33,7 @@ static CinderLoader *loader;
 @property(nonatomic) CinderMessagesState messages;  // main thread only
 @property(nonatomic) NSInteger skipsLeft;    // launches after this one that leave messages alone
 @property(nonatomic) BOOL composer;
+@property(nonatomic, strong) CinderMessages *plugins;
 @property(nonatomic, copy) CinderTransform transform;  // nil when the user has switched it off
 @end
 
@@ -55,6 +56,7 @@ static CinderLoader *loader;
             [loader count:outcome plugins:messages.plugins];
         }];
     };
+    loader.plugins = messages;
     if (on) loader.transform = transform;
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
                                                                  clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
@@ -71,7 +73,7 @@ static CinderLoader *loader;
 
     CinderTransform once = ^(NSString *text, NSString *channel) {
         NSString *changed = transform(text, channel);
-        if (changed) CinderMarkChanged(changed, channel);
+        if (changed) CinderMarkChanged(text, changed, nil);
         return changed;
     };
     BOOL hooked = CinderHookReactNative(on ? once : nil, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
@@ -79,11 +81,7 @@ static CinderLoader *loader;
             [watch engineRuns];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [watch settle:loader.composer]; });
         }
-        if ([part isEqualToString:@"messages"])
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-                NSString *outcome = [messages prepare];
-                [loader count:[@"start-" stringByAppendingString:outcome] plugins:messages.plugins];
-            });
+        if ([part isEqualToString:@"messages"]) [loader startPlugins];
         dispatch_async(dispatch_get_main_queue(), ^{
             [loader reactNative:part];
             if ([part isEqualToString:@"composer"]) [watch settle:YES];
@@ -98,6 +96,14 @@ static CinderLoader *loader;
 + (void)messagesHooked {
     loader.messages = CinderMessagesStateActive;
     if (loader.client) [loader describeHost];
+}
+
+// Ahead of the first message, so that one doesn't wait for it.
+- (void)startPlugins {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *outcome = [self.plugins prepare];
+        [self count:[@"start-" stringByAppendingString:outcome] plugins:self.plugins.plugins];
+    });
 }
 
 - (void)count:(NSString *)what plugins:(NSArray *)plugins {
@@ -132,6 +138,7 @@ static CinderLoader *loader;
     // What the loader said at launch was about React Native.
     NSNumber *state = @{@"messages": @(CinderMessagesStateActive), @"messages-ready": @(CinderMessagesStateLooking),
                         @"messages-skipped": @(CinderMessagesStateSkipped), @"messages-missing": @(CinderMessagesStateUnsupported)}[part];
+    if ([part isEqualToString:@"messages-ready"]) [self startPlugins];
     if (state) {
         self.messages = state.integerValue;
         self.skipsLeft = skipsLeft;
@@ -187,7 +194,8 @@ static CinderLoader *loader;
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
         }
-        CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; });
+        CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
+                          ^{ [self count:@"draft" plugins:nil]; });
         [self showWelcome];
     });
 }

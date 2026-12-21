@@ -1,12 +1,18 @@
 // Runs Discord's real Phoenix framework with Cinder in the simulator, offline and without an account
 // (see run.sh). Every network task is cancelled before it starts. It checks what a phone would show:
-// Phoenix's own requests come past Cinder's hook, and the Cinder row works in one of Phoenix's scroll
-// views. The settings page itself needs an account, so two cards named like its rows stand in for it.
+// Phoenix's own requests come past Cinder's hook, a text changed right before a press is the one Phoenix
+// sends, and the Cinder row works in one of Phoenix's scroll views. Chats and the settings page need an
+// account, so a signed-out form and two cards named like the settings rows stand in for them.
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
+#import <objc/message.h>
 #import <objc/runtime.h>
 
+// PhoenixDraft.h
+extern BOOL CinderHookDrafts(NSString *send, BOOL (^isBox)(UIView *), NSString *(^transform)(NSString *, NSString *), dispatch_block_t changed);
+
 static int g_failed;
+static NSString *g_body;  // of the last request that carried the form's field
 
 static void check(BOOL ok, NSString *what) {
     printf("%s %s\n", ok ? "ok  " : "FAIL", what.UTF8String);
@@ -35,6 +41,21 @@ static void stayOffline(void) {
             if (method_getName(methods[i]) == @selector(resume)) method_setImplementation(methods[i], cancel);
         free(methods);
     }
+    SEL send = @selector(dataTaskWithRequest:completionHandler:);
+    for (Class cls = object_getClass(session); cls && cls != NSObject.class; cls = class_getSuperclass(cls)) {
+        unsigned count = 0;
+        Method *methods = class_copyMethodList(cls, &count);
+        for (unsigned i = 0; i < count; i++) {
+            if (method_getName(methods[i]) != send) continue;
+            IMP original = method_getImplementation(methods[i]);
+            method_setImplementation(methods[i], imp_implementationWithBlock(^id(id me, NSURLRequest *request, id done) {
+                NSString *body = [[NSString alloc] initWithData:request.HTTPBody ?: NSData.data encoding:NSUTF8StringEncoding];
+                if ([body containsString:@"\"login\""]) g_body = body;
+                return ((id (*)(id, SEL, id, id))original)(me, send, request, done);
+            }));
+        }
+        free(methods);
+    }
 }
 
 static UIView *find(UIView *view, BOOL (^match)(UIView *)) {
@@ -44,6 +65,19 @@ static UIView *find(UIView *view, BOOL (^match)(UIView *)) {
         if (found) return found;
     }
     return nil;
+}
+
+static UIView *named(UIView *in, NSString *name) {
+    return find(in, ^BOOL(UIView *view) { return [view.accessibilityIdentifier isEqual:name]; });
+}
+
+// What a finger on one of Phoenix's buttons ends in: its recognizer calls -pressed.
+static void press(UIView *button) {
+    for (UIGestureRecognizer *recognizer in button.gestureRecognizers)
+        for (id entry in [recognizer valueForKey:@"_targets"]) {
+            id target = [entry valueForKey:@"_target"];
+            if ([target respondsToSelector:NSSelectorFromString(@"pressed")]) ((void (*)(id, SEL))objc_msgSend)(target, NSSelectorFromString(@"pressed"));
+        }
 }
 
 // What VoiceOver can reach: a view's own list if it has one, otherwise its subviews.
@@ -67,6 +101,33 @@ static UIView *box(UIWindow *window) {
     return find(window, ^BOOL(UIView *view) { return [NSStringFromClass(view.class) hasSuffix:@"ScrollBox"]; });
 }
 
+// The sign-in form's field and its "Forgot your password?" button, as message box and send button.
+static void checkDraft(UIWindow *window, dispatch_block_t then) {
+    check([parts() containsObject:@"draft-ready"], @"Phoenix has the message box and buttons Cinder needs");
+    NSString *forgot = @"Forgot your password?";
+    CinderHookDrafts(forgot, ^BOOL(UIView *box) { return [box.accessibilityIdentifier isEqual:@"login"]; },
+                     ^NSString *(NSString *text, NSString *channel) { return [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello there"]; }, ^{});
+    press(named(window, @"Log In"));
+    when(^BOOL { return named(window, forgot) != nil; }, 10, ^{
+        after(1, ^{
+            UITextField *field = (UITextField *)find(window, ^BOOL(UIView *view) { return [view isKindOfClass:UITextField.class] && [view.accessibilityIdentifier isEqual:@"login"]; });
+            [field becomeFirstResponder];
+            [field insertText:@"one /hi two"];
+            check([field.text isEqual:@"one /hi two"], @"nothing changes while typing");
+            press(named(window, forgot));
+            check([field.text isEqual:@"one hello there two"], @"the text changes on the press");
+            when(^BOOL { return g_body != nil; }, 10, ^{
+                check([g_body containsString:@"one hello there two"], @"and Phoenix uses the changed text for that press");
+                after(4, ^{
+                    check([field.text isEqual:@"one /hi two"], @"what was typed comes back when nothing was sent");
+                    [field resignFirstResponder];
+                    then();
+                });
+            });
+        });
+    });
+}
+
 static int g_layouts;
 
 static void countLayouts(Class cls) {
@@ -78,7 +139,7 @@ static void countLayouts(Class cls) {
     }));
 }
 
-static void checkRow(UIWindow *window) {
+static void checkRow(UIWindow *window, dispatch_block_t then) {
     UIScrollView *scroll = (UIScrollView *)box(window);
     check([scroll isKindOfClass:UIScrollView.class], @"Phoenix shows a scroll view");
     check(find(window, ^BOOL(UIView *view) { return view.accessibilityIdentifier.length > 0; }) != nil, @"Phoenix names its views");
@@ -119,7 +180,7 @@ static void checkRow(UIWindow *window) {
             BOOL (^asked)(void) = ^{ return [parts() containsObject:@"messages"]; };
             when(asked, 40, ^{
                 check(asked(), @"Phoenix's own API requests come past the plugins");
-                exit(g_failed ? 1 : 0);
+                [window.rootViewController dismissViewControllerAnimated:NO completion:then];
             });
         });
     });
@@ -146,7 +207,7 @@ int main(int argc, char **argv) {
             return [found containsObject:@"settings-ready"] && [NSStringFromClass([box(window) class]) hasSuffix:@"ScrollBox"];
         };
         when(started, 90, ^{
-            if (!crash) return after(2, ^{ checkRow(window); });
+            if (!crash) return after(2, ^{ checkRow(window, ^{ checkDraft(window, ^{ exit(g_failed ? 1 : 0); }); }); });
             after(1, ^{
                 printf("crashing with %s\n", [parts() componentsJoinedByString:@" "].UTF8String);
                 fflush(stdout);
