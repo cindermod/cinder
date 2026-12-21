@@ -6,12 +6,13 @@ import vm from "node:vm";
 const source = fs.readFileSync(new URL("../platform/ios/Loader/host.js", import.meta.url), "utf8");
 
 function start({ transform = () => null, factories }) {
-    const calls = { ready: [], failed: [], opened: 0, transform: [] };
+    const calls = { ready: [], failed: [], opened: 0, transform: [], count: {} };
     const ctx = vm.createContext({});
     ctx.__cinderHost = {
         transform(text, channel) { calls.transform.push([text, channel]); return transform(text); },
         openSettings() { calls.opened++; },
         ready(part) { calls.ready.push(part); },
+        count(what) { calls.count[what] = (calls.count[what] || 0) + 1; },
         failed(why) { calls.failed.push(why); }
     };
     vm.runInContext(source, ctx);
@@ -44,7 +45,7 @@ const factories = () => ({
     },
     messages(g, r, d, a, module, exports) {
         exports.default = {
-            _sendMessage() {},
+            _sendMessage(...args) { return ["inner", ...args]; },
             sendMessage(...args) { sent.push(["send", ...args]); return this === exports.default; },
             editMessage(...args) { sent.push(["edit", ...args]); }
         };
@@ -102,6 +103,11 @@ const overview = () => ({ sections: [{ label: "Account Settings", settings: ["AC
     assert.equal(sent.pop()[2], plain);
     actions.sendMessage("1", { content: "" });
     actions.editMessage("1", "2", undefined);
+    assert.equal(calls.transform.length, 3);
+
+    assert.deepEqual(calls.count, { send: 3, edit: 2 });
+    assert.deepEqual([...actions._sendMessage("1", plain)], ["inner", "1", plain], "counted, not changed");
+    assert.equal(calls.count.inner, 1);
     assert.equal(calls.transform.length, 3);
 
     assert.deepEqual(calls.ready.sort(), ["messages", "section", "setting"]);

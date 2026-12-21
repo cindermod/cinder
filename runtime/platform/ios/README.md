@@ -115,4 +115,12 @@ Two things are tied to the Discord version:
 
 If the app dies while the hook goes in, the next launch leaves it out once. The app's `Cinder.iOS.host` preference says what is running: `started`, then `setting`, `section` and `messages`.
 
+`Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts, plugin names and fixed words, never text or ids:
+
+- `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook.
+- `changed`, `same`, `off`: what the plugins did. `engine`, `limits`, `setup`, `too-long`, `plugin`: why they couldn't.
+- `start-…`: how the plugin engine started. `plugins`: the ones that are on.
+
+A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that plugins don't change messages.
+
 iOS does not allow unsigned code changes at run time, so hooks into Discord's native code would have to be made in the package before signing. There are none.

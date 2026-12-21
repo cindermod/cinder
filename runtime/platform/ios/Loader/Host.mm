@@ -14,6 +14,7 @@ namespace {
 CinderTransform g_transform;
 dispatch_block_t g_open;
 void (^g_status)(NSString *);
+void (^g_count)(NSString *);
 void (*g_original)(id, SEL, id, jsi::Runtime *);
 
 struct Script : jsi::Buffer {
@@ -50,6 +51,10 @@ void install(jsi::Runtime &rt) {
         g_status(string(rt, args, n, 0));
         return jsi::Value::undefined();
     });
+    method(rt, host, "count", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        g_count(string(rt, args, n, 0));
+        return jsi::Value::undefined();
+    });
     method(rt, host, "failed", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         g_status([@"failed: " stringByAppendingString:string(rt, args, n, 0)]);
         return jsi::Value::undefined();
@@ -69,7 +74,8 @@ void didInitializeRuntime(id self, SEL cmd, id instance, jsi::Runtime *rt) {
 }
 }  // namespace
 
-BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSettings, void (^status)(NSString *)) {
+BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSettings, void (^status)(NSString *),
+                           void (^count)(NSString *)) {
     SEL selector = NSSelectorFromString(@"instance:didInitializeRuntime:");
     Method m = class_getInstanceMethod(NSClassFromString(@"RCTHost"), selector);
     // (id instance, jsi::Runtime &): leave a build with another signature alone.
@@ -80,6 +86,7 @@ BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSetti
     g_transform = [transform copy];
     g_open = [openSettings copy];
     g_status = [status copy];
+    g_count = [count copy];
     g_original = (decltype(g_original))method_setImplementation(m, (IMP)didInitializeRuntime);
     return YES;
 }

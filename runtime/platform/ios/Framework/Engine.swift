@@ -61,26 +61,49 @@ public final class CinderMessages: NSObject {
     private let lock = NSLock()
     private var context: PluginContext?
     private var applied: CinderRuntime.Preferences?
-    private var active = false
+    private var running: [String] = []
 
     @objc public override convenience init() { self.init(defaults: .standard) }
     public init(defaults: UserDefaults) { self.defaults = defaults }
 
+    /// The plugins that are on, by name.
+    @objc public var plugins: [String] { lock.withLock { running } }
+
+    /// Starts the engine with the saved settings, so the first message doesn't wait for it.
+    @objc public func prepare() -> String { run(nil, channel: "").outcome }
+
     /// The text to send, or nil to send the original.
-    @objc public func transform(_ text: String, channel: String) -> String? {
+    @objc public func transform(_ text: String, channel: String) -> String? { run(text, channel: channel).text }
+
+    /// As `transform`, and reports one fixed word: off, ready, same, changed, or what failed
+    /// (engine, limits, setup, too-long, plugin). It never contains anything from the message.
+    @objc public func transform(_ text: String, channel: String, outcome: (String) -> Void) -> String? {
+        let result = run(text, channel: channel)
+        outcome(result.outcome)
+        return result.text
+    }
+
+    private func run(_ text: String?, channel: String) -> (text: String?, outcome: String) {
         lock.lock()
         defer { lock.unlock() }
         let preferences = PluginStore.load(defaults)
-        guard preferences.textReplace || preferences.timestamps else { return nil }
+        guard preferences.textReplace || preferences.timestamps else { running = []; return (nil, "off") }
         do {
             let context = try self.context ?? PluginContext()
             self.context = context
             if applied != preferences {
-                active = false
+                applied = nil
+                running = []
+                running = try context.configure(preferences)
                 applied = preferences
-                active = try !context.configure(preferences).isEmpty
             }
-            return active ? try context.transform(text, channel: channel) : nil
-        } catch { return nil }
+            guard let text else { return (nil, "ready") }
+            let output = try context.transform(text, channel: channel)
+            return output == text ? (nil, "same") : (output, "changed")
+        } catch PluginContext.Failure.limits { return (nil, "limits")
+        } catch PluginContext.Failure.setup { return (nil, "setup")
+        } catch is PluginContext.Failure { return (nil, "engine")
+        } catch CinderRuntime.DraftError.tooLong { return (nil, "too-long")
+        } catch { return (nil, "plugin") }
     }
 }
