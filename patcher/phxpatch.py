@@ -5565,12 +5565,32 @@ def _sound_play(img):
     for site in _call_sites(img, fn):
         head = list(img.disasm(max(site - 0x60, 0), site))
         head = [x for x in head if x.address + x.size <= site][-16:]
-        xmm3 = any(x.op_str.startswith("xmm3, ") and x.mnemonic in ("movaps", "movss") for x in head)
-        slots = {int(m.group(1), 16) for x in head for m in [re.match(r"(?:byte|word|dword|qword) ptr \[rsp \+ (0x[0-9a-f]+)\], ", x.op_str)] if m}
-        if not xmm3 or 0x38 not in slots or any(v >= 0x40 for v in slots):
+        if not _sound_play_caller_ok(head):
             raise PatchError(f"sound_play: the call at {site:#x} does not pass a volume in xmm3 and stack slots 5 to 8")
     cache["v"] = fn
     return fn
+
+
+def _sound_play_caller_ok(head):
+    """What a call to sound_play (NotificationVolume) must set up in the instructions before it: the
+    volume in xmm3 and the four stack arguments, [rsp + 0x20] to [rsp + 0x38] (slots 5 to 8), and
+    nothing past them. Slots 6 and 7 are a pair the player copies together (a tag and its value):
+    on 2.0.101989 three of the four callers store 0 in slot 6 and leave slot 7 unset, so slot 7 may
+    be missing only when slot 6 is the constant 0. A `setcc` writes a slot too (slot 5 is a sete)."""
+    xmm3 = any(x.op_str.startswith("xmm3, ") and x.mnemonic in ("movaps", "movss") for x in head)
+    wrote = {}
+    for x in head:
+        m = re.match(r"(?:byte|word|dword|qword) ptr \[rsp \+ (0x[0-9a-f]+)\](?:, (.+))?$", x.op_str)
+        if not m or not (x.mnemonic.startswith("mov") or x.mnemonic.startswith("set")):
+            continue
+        if m.group(2) is None and not x.mnemonic.startswith("set"):
+            continue
+        wrote[int(m.group(1), 16)] = m.group(2)
+    if not xmm3 or any(v >= 0x40 for v in wrote):
+        return False
+    if not {0x20, 0x28, 0x38} <= wrote.keys():
+        return False
+    return 0x30 in wrote or wrote[0x28] == "0"
 
 
 def _masked_link_paste(img):
