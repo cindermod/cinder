@@ -59,7 +59,9 @@ export async function runtime(only) {
         .map(async f => { modules[f.slice(0, -3)] = await commonjs(readFileSync(join(root, "js", f), "utf8"), f); }));
     modules["cinder/version"] = await commonjs(`export const version = ${JSON.stringify(only ? "0.0.0" : version())}; export const gitHash = "";`, "cinder/version.js");
 
-    const folders = only ?? Object.keys(plugins);
+    const has = readdirSync(join(root, "plugins"));
+    // One that plugins.json doesn't know isn't in the app until someone has looked at it.
+    const folders = only ?? Object.keys(plugins).filter(f => has.includes(f));
     await Promise.all(folders.map(async folder => {
         const entry = ["index.tsx", "index.ts", "index.jsx", "index.js"].map(f => join(root, "plugins", folder, f)).find(existsSync);
         if (!entry) throw new Error(`no plugin ${folder}`);
