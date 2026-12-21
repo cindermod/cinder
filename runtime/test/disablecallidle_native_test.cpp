@@ -1,7 +1,8 @@
 // DisableCallIdle's native side (plugins/disableCallIdle/native.cpp) with core/plugins.cpp, without
 // Phoenix: when Cinder starts it (the startup gate), the one-byte change to the call idle check and
 // its undoing through the setCamp helper, the pattern check before every write, and the page
-// protection around it. Settings, symbols, VirtualProtect and FlushInstructionCache are stubbed
+// protection around it (a failed restore or flush reported, the page's own protection kept and
+// given back before the next change). Settings, symbols, VirtualProtect and FlushInstructionCache are stubbed
 // below; "Phoenix's code" is a buffer holding the 989 handler's bytes.
 //   sh test/disablecallidle_native_test.sh   (from runtime/; Linux)
 #include <windows.h>
@@ -41,19 +42,25 @@ nlohmann::json cinder_setting(const char*, const char*) { return nullptr; }
 // The page's protection as VirtualProtect leaves it, every call, and whether the byte was only
 // written while the page was writable.
 static DWORD g_prot = PAGE_EXECUTE_READ;
-static int g_protects = 0, g_flushes = 0, g_protect_fail = 0;
+// g_protect_fail: the number of the first call that fails, g_protect_fails how many fail from it.
+static int g_protects = 0, g_flushes = 0, g_protect_fail = 0, g_protect_fails = 1;
+static bool g_flush_fail = false;
 static const void* g_flushed = nullptr;
 static const void* g_protected = nullptr;
 BOOL VirtualProtect(void* p, size_t n, DWORD prot, DWORD* old) {
     g_protects++;
-    if (g_protect_fail && g_protects == g_protect_fail) return FALSE;
+    if (g_protect_fail && g_protects >= g_protect_fail && g_protects < g_protect_fail + g_protect_fails) return FALSE;
     if (n != 1) return FALSE;
     g_protected = p;
     *old = g_prot;
     g_prot = prot;
     return TRUE;
 }
-BOOL FlushInstructionCache(HANDLE, const void* p, size_t n) { g_flushes++; g_flushed = n == 1 ? p : nullptr; return TRUE; }
+BOOL FlushInstructionCache(HANDLE, const void* p, size_t n) {
+    g_flushes++;
+    g_flushed = n == 1 ? p : nullptr;
+    return g_flush_fail ? FALSE : TRUE;
+}
 
 // 2.0.101989's handler around the check: call accessor; nop; cmp rax, 1; jne rel32; ...
 static uint8_t g_code[16];
@@ -68,6 +75,8 @@ static void reset(const char* build, bool sym = true) {
     g_logs.clear();
     g_prot = PAGE_EXECUTE_READ;
     g_protects = g_flushes = g_protect_fail = 0;
+    g_protect_fails = 1;
+    g_flush_fail = false;
     g_flushed = g_protected = nullptr;
 }
 static bool logged(const char* what) {
@@ -133,6 +142,64 @@ int main() {
     CHECK(helper({true}) == false && code_is(0x01) && g_flushes == flushes);
     CHECK(logged("could not be made writable"));
     g_protect_fail = 0;
+
+    // Giving the protection back failing: the byte is written (and flushed) but setCamp says false
+    // and logs it; the page is left writable, as the failure leaves it. The next change gives the
+    // page its own protection back first (not the writable one), then changes the byte.
+    CHECK(code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
+    g_logs.clear();
+    g_protect_fail = g_protects + 2;   // the second call: the restore
+    flushes = g_flushes;
+    CHECK(helper({true}) == false && code_is(0x7f) && g_flushes == flushes + 1);
+    CHECK(g_prot == PAGE_EXECUTE_READWRITE);
+    CHECK(logged("could not get its protection (0x20) back, will retry"));
+    g_protect_fail = 0;
+    g_logs.clear();
+    protects = g_protects;
+    CHECK(helper({false}) == true && code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
+    CHECK(g_protects == protects + 3 && logged("has its protection back"));
+
+    // ... and while giving it back keeps failing: no change at all, not even a new
+    // VirtualProtect that would save the writable protection as the page's own.
+    g_protect_fail = g_protects + 2;
+    CHECK(helper({true}) == false && code_is(0x7f) && g_prot == PAGE_EXECUTE_READWRITE);
+    g_protect_fail = g_protects + 1;
+    g_protect_fails = 3;
+    for (int i = 0; i < 3; i++) {
+        g_logs.clear();
+        protects = g_protects;
+        CHECK(helper({false}) == false && code_is(0x7f) && g_protects == protects + 1);
+        CHECK(logged("still has not got its protection (0x20) back, not changed"));
+    }
+    g_protect_fail = 0;
+    g_protect_fails = 1;
+    CHECK(helper({false}) == true && code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
+
+    // A pending restore is retried even when the byte is already what is wanted.
+    g_protect_fail = g_protects + 2;
+    CHECK(helper({true}) == false && g_prot == PAGE_EXECUTE_READWRITE);
+    g_protect_fail = 0;
+    protects = g_protects;
+    CHECK(helper({true}) == true && code_is(0x7f) && g_prot == PAGE_EXECUTE_READ && g_protects == protects + 1);
+
+    // The flush failing: the change and the protection are done, setCamp says false and logs it.
+    g_logs.clear();
+    g_flush_fail = true;
+    CHECK(helper({false}) == false && code_is(0x01) && g_prot == PAGE_EXECUTE_READ);
+    CHECK(logged("could not be flushed"));
+    g_flush_fail = false;
+    CHECK(helper({true}) == true && code_is(0x7f));
+    CHECK(helper({false}) == true && code_is(0x01));
+
+    // start() again (a reload) with a restore still pending gives the old page its protection back.
+    g_protect_fail = g_protects + 2;
+    CHECK(helper({true}) == false && g_prot == PAGE_EXECUTE_READWRITE);
+    g_protect_fail = 0;
+    g_logs.clear();
+    cinder_install_native_patches(true);
+    CHECK(g_prot == PAGE_EXECUTE_READ && logged("has its protection back"));
+    // (the check now reads 7f, so this start() leaves the plugin off: not Phoenix's bytes)
+    CHECK(logged("is not Phoenix's `cmp rax, 1; jne`, off"));
 
     // Startup with the plugin off: the check is found, nothing written until start().
     g_enabled = false;

@@ -21,7 +21,8 @@ const Native = VencordNative.pluginHelpers.DisableCallIdle as { setCamp?(on: boo
 
 export default definePlugin({
     name: "DisableCallIdle",
-    description: "Disables automatically getting kicked from a DM voice call after 3 minutes and being moved to an AFK voice channel.",
+    // Vencord's also says "and being moved to an AFK voice channel": not on Cinder yet (see above).
+    description: "Disables automatically getting kicked from a DM voice call after 3 minutes.",
     tags: ["Voice", "Utility"],
     authors: [Devs.Nuckyz],
 
