@@ -205,6 +205,9 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
     timer = timer or Timer()
     target = f"{channel}-{platform}-{arch}-{os.path.basename(os.path.normpath(stock)).replace('phoenix-', '', 1)}"
     plat = mapplatforms.adapter(platform, arch, need_scan=scan is None)
+    found = plat.channel_of(stock)
+    if found not in (None, channel):
+        raise ValueError(f"{stock}: this is Discord's {found} app, not {channel}: no map was made")
     scan = scan or plat.scan
     tmp = None
     if work is None:

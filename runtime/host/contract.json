@@ -817,5 +817,9 @@
   "callIdle": "The check that ends an idle call after 3 minutes, if phones have it",
   "soundVolume": "The volume of Discord’s own sounds",
   "forumDefaults": "The default layout and order of a forum"
+ },
+ "itself": {
+  "hostInfo": "What the host is and what it can do.",
+  "httpDone": "An answer of __cinder.http that comes later. Desktop doesn’t have it: it waits."
  }
 }
