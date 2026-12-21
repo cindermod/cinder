@@ -13,6 +13,16 @@ irm https://cinder.inimi.dev/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## First launch
+
+Start Discord through Cinder and sign in. After Discord connects, look for **Welcome to Cinder**.
+Open **User Settings → Cinder Settings → Plugins** to choose your plugins. If the build cannot
+show a dialog, look for a banner or a desktop notification instead.
+
+Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
+or updating Cinder while keeping those settings won’t show it again. Existing installations see it
+once when they first run a build that includes the welcome.
+
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
