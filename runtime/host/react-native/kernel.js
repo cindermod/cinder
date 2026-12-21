@@ -6,8 +6,13 @@
 //       module(exports, info) {...}   every module, until the feature is ready. info: { path, id, deps, require }
 //       on: { show(text, kind) {...} }  what features/<id>.js sends
 //       late: true                    Discord loads the module only when it is used: never "missing"
+//       several: true                 it has more than one place: module() goes on after ready()
 //   })
 // docs/host-contract.md has a complete example.
+//
+// Discord loads most modules only when they are first used. cinder.find(path) gives the exports of one
+// that has loaded, cinder.library(test) those of a package, which has no path. cinder.load(path, like)
+// loads one that nothing has used yet; see there.
 //
 // start(bridge, features): bridge is what the native side provides.
 //   connect(idsJSON) -> session      this engine is there, with these features
@@ -34,6 +39,35 @@ export function start(bridge, features) {
     // Telling the native side something must never stop anything of Discord's.
     const tell = (what, ...args) => { try { return bridge[what](...args); } catch (e) { return undefined; } };
 
+    // ---- finding and loading Discord's modules --------------------------------------------------
+    const defined = [];          // [number, its dependencies' numbers] of every module, loaded or not
+    const numbers = new Map();   // path -> number, for this start only: a new build has other numbers
+    const loaded = new Map();    // path -> module
+    const packages = [];         // the modules that have loaded and have no path: React and so on
+    let metroRequire;
+    const find = path => { const m = loaded.get(path); return m && m.exports; };
+    const packageWith = test => packages.find(p => { try { return p.module.exports && test(p.module.exports); } catch (e) { return false; } });
+    const library = test => { const p = packageWith(test); return p && p.module.exports; };
+    // Loads a module Discord hasn't used yet, as Discord itself would. A module only says its path while it
+    // loads, so it is found by what it depends on. like has one entry for each dependency: its path, a
+    // test for a package, or null for one that can be anything. Only what matches all of those that have
+    // loaded is tried, and only when few others match. Those are of the same kind, so use this for
+    // components and icons, and otherwise only for what Discord would load at this moment itself.
+    function load(path, like, few = 8) {
+        if (loaded.has(path)) return find(path);
+        const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : numbers.get(p);
+        const want = like.map(number);
+        if (!metroRequire || want.filter(n => n !== undefined).length < 3) return undefined;
+        const known = new Set(numbers.values());
+        const match = defined.filter(([id, deps]) => !known.has(id) && deps && deps.length === want.length && want.every((n, i) => n === undefined || n === deps[i]));
+        if (match.length > few) return undefined;
+        for (const [id] of match) {
+            try { metroRequire(id); } catch (e) { tell("report", "load"); }
+            if (loaded.has(path)) break;
+        }
+        return find(path);
+    }
+
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
@@ -43,13 +77,13 @@ export function start(bridge, features) {
         const f = running.get(id);
         if (!f || f.state === state) return;
         f.state = state;
-        if (state === "yes") searching.delete(id);
+        if (state === "yes" && !f.feature.several) searching.delete(id);
         tell("state", session, id, state);
     }
 
     for (const id of Object.keys(features)) {
         const cinder = {
-            own, value, replace,
+            own, value, replace, find, library, load,
             ready: () => setState(id, "yes"),
             missing: () => setState(id, "missing"),
             // Asks the runtime and waits. undefined when it fails.
@@ -135,11 +169,15 @@ export function start(bridge, features) {
 
     function wrap(define) {
         return function (factory, id, dependencies) {
+            defined.push([id, dependencies]);
             return define.call(this, function (g, require, importDefault, importAll, module, exports, deps) {
                 loading.push(undefined);
                 let path;
                 try { factory.call(this, g, require, importDefault, importAll, module, exports, deps); } finally { path = loading.pop(); }
                 count();
+                metroRequire = require;
+                if (path === undefined) packages.push({ id, module });
+                else { loaded.set(path, module); numbers.set(path, id); }
                 if (searching.size) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
             }, id, dependencies);
         };
