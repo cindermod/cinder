@@ -13,7 +13,10 @@
 // The write is one byte (a thread in the handler sees the old or the new compare), made only when
 // the 4 bytes are `cmp rax, 1` or `cmp rax, 0x7f` followed by a jne (anything else is refused and
 // logged), under VirtualProtect, then the page's protection is restored and the instruction cache
-// flushed. index.ts's start()/stop() set it through the setCamp helper.
+// flushed. If giving the protection back fails, the original is kept and given back before any
+// later change (setCamp, start(), stop()); no change is made while that keeps failing. Either
+// failure is logged and makes setCamp answer false. index.ts's start()/stop() set it through the
+// setCamp helper.
 // Not covered: the move to a server's AFK channel when idle (Vencord's handleIdleUpdate); where
 // Phoenix does that, if it does, is not located.
 #include <windows.h>
@@ -34,6 +37,19 @@ constexpr uint8_t kPhoenix = 0x01, kCamp = 0x7f;
 
 uint8_t* g_check = nullptr;   // the handler's cmp; null where it was not found or checked
 std::mutex g_mu;
+// The page's own protection, while it still has to be given back (a VirtualProtect that failed).
+bool g_restore_pending = false;
+DWORD g_saved_prot = 0;
+
+// Gives the page its saved protection back if an earlier change could not. Under g_mu.
+bool restore_pending() {
+    if (!g_restore_pending) return true;
+    DWORD was = 0;
+    if (!VirtualProtect(g_check + 3, 1, g_saved_prot, &was)) return false;
+    g_restore_pending = false;
+    vp_log("DisableCallIdle: the call idle check's page has its protection back");
+    return true;
+}
 
 // The check as the patcher found it, ours or Phoenix's: cmp rax, 01 or 7f, then a jne.
 bool looks_right(const uint8_t* p) {
@@ -49,6 +65,13 @@ bool set_camp(bool camp) {
         vp_log("DisableCallIdle: the call idle check is not `cmp rax, 1; jne` any more, left alone");
         return false;
     }
+    // Protection first: making the page writable again now would save the writable protection as
+    // the one to give back.
+    if (!restore_pending()) {
+        vp_log("DisableCallIdle: the call idle check's page still has not got its protection (0x%lx) back, not changed",
+               (unsigned long)g_saved_prot);
+        return false;
+    }
     uint8_t want = camp ? kCamp : kPhoenix;
     if (g_check[3] == want) return true;
     DWORD old = 0;
@@ -57,11 +80,21 @@ bool set_camp(bool camp) {
         return false;
     }
     g_check[3] = want;
-    DWORD was = 0;
-    VirtualProtect(g_check + 3, 1, old, &was);
-    FlushInstructionCache(GetCurrentProcess(), g_check + 3, 1);
     vp_log("DisableCallIdle: idle DM calls are %s", camp ? "kept (camp in DM)" : "left as Phoenix does");
-    return true;
+    bool ok = true;
+    DWORD was = 0;
+    if (!VirtualProtect(g_check + 3, 1, old, &was)) {
+        g_saved_prot = old;
+        g_restore_pending = true;
+        vp_log("DisableCallIdle: the call idle check's page could not get its protection (0x%lx) back, will retry",
+               (unsigned long)old);
+        ok = false;
+    }
+    if (!FlushInstructionCache(GetCurrentProcess(), g_check + 3, 1)) {
+        vp_log("DisableCallIdle: the instruction cache could not be flushed after the change");
+        ok = false;
+    }
+    return ok;
 }
 
 nlohmann::json set_camp_helper(const nlohmann::json& args) {
@@ -81,6 +114,10 @@ bool checked_build(const char* build) {
 void start() {
     {
         std::lock_guard<std::mutex> lock(g_mu);
+        // A protection still to give back belongs to the check found before: try it, then forget it.
+        if (g_check && !restore_pending())
+            vp_log("DisableCallIdle: the old call idle check's page could not get its protection back");
+        g_restore_pending = false;
         g_check = nullptr;   // set again below only when this build's check is found and right
     }
     const char* build = cinder_build();

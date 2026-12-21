@@ -16,6 +16,7 @@ C.sync();
 
 check("named as Vencord's", Plugin.name, "DisableCallIdle");
 check("no settings, as Vencord's", Plugin.settings, undefined);
+ok("the description says only what Cinder does: no AFK channel move yet", /kicked from a DM voice call/.test(Plugin.description) && !/AFK/i.test(Plugin.description));
 check("Cinder's start of the enabled plugin sets the check", calls, [true]);
 Plugin.stop();
 Plugin.start();
