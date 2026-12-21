@@ -570,15 +570,30 @@ def test_one_round_at_a_time():
     assert w.asked and h.state()["state"] == "staged"
 
 
+SHOWN = {"version": "0.15.0", "build": NEW}   # what the Updater page sends with Update now and Restart
+
+
 def test_restart_marks_the_release_without_a_check():
     h = Home("notify")
-    U.write_json(h.paths.request, {"action": "install"})
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
     h.tick(Web(), now=1000)
     assert h.state()["state"] == "staged"
     w = Web()
-    U.write_json(h.paths.request, {"action": "restart"})
+    U.write_json(h.paths.request, {"action": "restart", **SHOWN})
     h.tick(w, now=1060)   # (the Updater page's Restart: Discord is closing to install it)
     assert not w.asked and h.state()["state"] == "staged" and not os.path.exists(h.paths.request)
+    assert h.state().get("wanted_for") == SHOWN
+
+
+def test_a_restart_for_another_build_than_the_staged_one_installs_nothing():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
+    h.tick(Web(), now=1000)
+    # the page was drawn for +replacement (a check saw it), and update.json went back to +def
+    U.write_json(h.paths.request, {"action": "restart", "version": "0.15.0", "build": REPLACEMENT})
+    h.tick(Web(), now=1060)
+    assert not h.state().get("wanted") and h.state()["state"] == "staged"
+    assert h.apply(now=1070) == 0 and not h.runs
 
 
 def test_restart_waits_for_the_rest_of_discord():
@@ -597,7 +612,7 @@ def test_restart_waits_for_the_rest_of_discord():
 
 def test_restart_installs_no_stage_of_another_build():
     h = Home("notify")
-    U.write_json(h.paths.request, {"action": "install"})
+    U.write_json(h.paths.request, {"action": "install", **SHOWN})
     h.tick(Web(), now=1000)
     assert h.state()["state"] == "staged" and h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW}
     saved = LU.wait_exit
