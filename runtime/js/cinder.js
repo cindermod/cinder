@@ -543,6 +543,11 @@
 
     // skip(owner): leaves out the handlers and subscribers of that plugin (or shared module).
     function runFlux(type, makeAction, skip) {
+        for (const _ of runFluxSteps(type, makeAction, skip)) { }
+    }
+    // The same, one handler or listener per step: a big event (READY) is handed over in slices
+    // (core/flux_slices.h), and other threads may run JS between two steps.
+    function* runFluxSteps(type, makeAction, skip) {
         const handlers = [];
         for (const p of plugins) if (p.started && p.flux?.[type] && !skip?.(p.name)) handlers.push([p, p.flux[type]]);
         let subs = fluxListeners.get(type);
@@ -554,9 +559,11 @@
                 const r = runAs(p.name, fn, p, action);
                 if (r && typeof r.catch === "function") r.catch(e => report(`${p.name} flux ${type}`, e));
             } catch (e) { report(`${p.name} flux ${type}`, e); }
+            yield;
         }
         for (const fn of subs ?? []) {
             try { callOwned(fn, undefined, action); } catch (e) { report(`flux listener ${type}`, e); }
+            yield;
         }
     }
 
@@ -642,9 +649,32 @@
         }
         return out;
     }
+    // A plugin whose keys only start a reply or edit (keybindsNeedMessageClicks: true) leaves them to
+    // Phoenix on builds where those can't run (__native.messageClicksOn() false), logged once. That
+    // can also happen later (message clicks turn off after a fault): its keys are given back then.
+    const releaseKeys = p => { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; };
+    const clicksOff = p => p.keybindsNeedMessageClicks && N.messageClicksOn?.() === false;
+    // The keypress whose reply/edit may still be waiting to run (natively, after a jump settles):
+    // dropped if the channel changes or a plugin that queued it stops first.
+    let pendingKeyCmds = null;   // { channelId, owners: Set of plugin names }
+    const dropKeyCmds = why => {
+        if (!pendingKeyCmds) return;
+        pendingKeyCmds = null;
+        if (N.dropKeyCommands?.()) N.log("info", `keybind: queued reply/edit dropped (${why})`);
+    };
     pluginHooks.add({
-        start(p) { if (p.keybinds) for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true); },
-        stop(p) { for (const [vk, m] of p.keybindCombos ?? []) N.keyWant?.(vk, m, false); p.keybindCombos = undefined; },
+        start(p) {
+            if (!p.keybinds) return;
+            if (clicksOff(p)) {
+                console.info(`[${p.name}] keybinds left to Phoenix: message clicks are off on this build, so replies and edits can't start`);
+                return;
+            }
+            for (const [vk, m] of (p.keybindCombos = keybindCombos(p))) N.keyWant?.(vk, m, true);
+        },
+        stop(p) {
+            releaseKeys(p);
+            if (pendingKeyCmds?.owners.has(p.name)) dropKeyCmds(`${p.name} stopped`);
+        },
     });
     // core/links.cpp -> core/js.cpp: a wanted combo was pressed (and swallowed).
     function keyDown(vk, mods, repeat) {
@@ -655,10 +685,19 @@
         // Commands for Phoenix (reply/edit, see queueUiCommand) queued while the handlers run are
         // returned as messageClick's are; "" = none.
         const cmds = [];
+        const owners = new Set();
         uiQueue = cmds;
+        uiNavigated = false;
         try {
             for (const p of plugins) {
                 if (!p.started || !p.keybindCombos?.some(([v, m]) => v === vk && m === mods)) continue;
+                if (clicksOff(p)) {
+                    // This press is lost (already taken from Phoenix); the next ones go to Phoenix.
+                    releaseKeys(p);
+                    console.info(`[${p.name}] keybinds given back to Phoenix: message clicks turned off, so replies and edits can't start`);
+                    continue;
+                }
+                const before = cmds.length;
                 const e = {
                     type: "keydown", key, code, keyCode: vk, which: vk,
                     ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
@@ -668,11 +707,15 @@
                     const r = p.onKeyDown ? runAs(p.name, p.onKeyDown, p, e) : undefined;
                     if (r && typeof r.catch === "function") r.catch(err => report(`${p.name} onKeyDown`, err));
                 } catch (err) { report(`${p.name} onKeyDown`, err); }
+                if (cmds.length > before) owners.add(p.name);
             }
         } finally {
             uiQueue = null;
         }
-        return cmds.length ? JSON.stringify({ cmds }) : "";
+        // These replace any still waiting (ui/click_actions.cpp keeps one keypress's).
+        if (cmds.length) pendingKeyCmds = { channelId: globalThis.__cinder.selectedChannel?.() ?? null, owners };
+        // A jump opened in the same keypress: the commands wait for it to settle (ui/click_actions.cpp).
+        return cmds.length ? JSON.stringify(uiNavigated ? { cmds, settle: UI_SETTLE_MS } : { cmds }) : "";
     }
 
     // ---- flux (gateway dispatches, shaped like Discord's Flux actions) --------------------------
@@ -870,6 +913,8 @@
     ];
     const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
+    let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
+    const UI_SETTLE_MS = 400;
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
@@ -1155,7 +1200,6 @@
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
-    // A gateway dispatch (or one a plugin made) for the stores and the plugins' flux handlers.
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
     function ownsInitialGuild(name) {
         const p = byName.get(name);
@@ -1164,33 +1208,101 @@
         return false;
     }
 
+    // A gateway dispatch (or one a plugin made) for the stores and the plugins' flux handlers.
     function fluxIn(type, frameText) {
         let d;
         try { d = JSON.parse(frameText).d; } catch (e) { return report(`flux ${type}: bad frame`, e); }
+        for (const _ of fluxSteps(type, d)) { }
+    }
+    // Its steps: the stores (READY in many steps: cinder/stores.js storeSteps), then each handler.
+    // fed: the stores have had it already (feedEarly), with what they knew before.
+    function* fluxSteps(type, d, fed) {
         // Discord's Flux sends voice changes as VOICE_STATE_UPDATES, each with the channel the
         // user was in before (oldChannelId), which the stores no longer know once they are fed.
         const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
-        const oldVoiceChannel = voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
-        globalThis.__cinder.storeFeed?.(type, d);
-        runFlux(type, () => fluxAction(type, d));
+        const oldVoiceChannel = fed ? fed.oldVoiceChannel : voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined;
+        if (!fed) {
+            const feed = globalThis.__cinder.storeSteps?.(type, d);
+            if (feed) yield* feed;
+        }
+        yield;
+        yield* runFluxSteps(type, () => fluxAction(type, d));
         // Since 2.0.101989 the guild being viewed comes as INITIAL_GUILD (before READY, which then
         // leaves its channels out), where it was a GUILD_CREATE: GUILD_CREATE handlers and
         // subscribers get it as one, unless their plugin handles INITIAL_GUILD itself.
-        if (type === "INITIAL_GUILD") runFlux("GUILD_CREATE", () => fluxAction("GUILD_CREATE", d), ownsInitialGuild);
+        if (type === "INITIAL_GUILD") yield* runFluxSteps("GUILD_CREATE", () => fluxAction("GUILD_CREATE", d), ownsInitialGuild);
         if (voiceUid) runFlux("VOICE_STATE_UPDATES", () => ({
             type: "VOICE_STATE_UPDATES",
             voiceStates: [{ ...camel(d), userId: voiceUid, channelId: d.channel_id ?? undefined, oldChannelId: oldVoiceChannel ?? undefined }],
         }));
         globalThis.__cinder.uiSchedule?.();
         // Discord's web client dispatches CONNECTION_OPEN once READY is handled.
-        if (type === "READY") runFlux("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+        if (type === "READY") yield* runFluxSteps("CONNECTION_OPEN", () => ({ type: "CONNECTION_OPEN" }));
+    }
+
+    // Gateway events whose store update a gateway rewrite ran ahead of their flux job (core/js_lock.h
+    // js_feed_ahead), by the id core/js.cpp gave the job: { d, oldVoiceChannel }, or { bad } when
+    // the frame did not parse (reported then).
+    const fedEarly = new Map();
+    function feedEarly(id, type, frameText) {
+        let d;
+        try { d = JSON.parse(frameText).d; } catch (e) { fedEarly.set(id, { bad: true }); return report(`flux ${type}: bad frame`, e); }
+        const voiceUid = type === "VOICE_STATE_UPDATE" ? d?.user_id ?? d?.member?.user?.id : undefined;
+        const fed = { d, oldVoiceChannel: voiceUid ? globalThis.__cinder.voiceChannelOf?.(voiceUid) : undefined };
+        fedEarly.set(id, fed);
+        globalThis.__cinder.storeFeed?.(type, d);
+    }
+
+    // A big gateway event handed over in slices by core/js.cpp (core/flux_slices.h): the frame comes
+    // in pieces, put back together here, then fluxStep runs fluxSteps a few ms at a time. Between two
+    // calls other threads may run JS (a gateway rewrite, a click): they find the stores partly fed.
+    let sliced = null;   // { type, stack, root, bad, task }
+    const FLUX_STEP_MS = 4;
+    const defineOwn = (o, k, v) => Object.defineProperty(o, k, { value: v, writable: true, enumerable: true, configurable: true });
+    function fluxPiece(op, key, text) {
+        const s = sliced;
+        if (!s || s.bad) return;
+        const top = s.stack[s.stack.length - 1];
+        const name = key ? (key.includes("\\") ? JSON.parse(key) : key.slice(1, -1)) : undefined;
+        const add = (k, v) => Array.isArray(top) ? top.push(v) : defineOwn(top, k, v);
+        try {
+            switch (+op) {
+                case 0: { const o = JSON.parse(text); for (const k of Object.keys(o)) add(k, o[k]); break; }   // members (as JSON.parse: a key again keeps its place, takes the later value)
+                case 1: { for (const v of JSON.parse(text)) top.push(v); break; }   // elements
+                case 2: case 3: {   // an object / array opens
+                    const c = +op === 2 ? {} : [];
+                    if (top === undefined) s.root = c; else add(name, c);
+                    s.stack.push(c);
+                    break;
+                }
+                case 4:   // it closes: the frame is complete with the outermost
+                    s.stack.pop();
+                    if (!s.stack.length) s.task = fluxSteps(s.type, s.root?.d);
+                    break;
+            }
+        } catch (e) { s.bad = true; report(`flux ${s.type}: bad frame`, e); }
+    }
+    function fluxStep() {
+        const s = sliced;
+        if (!s?.task) { sliced = null; return ""; }
+        const end = N.now() + FLUX_STEP_MS;
+        for (;;) {
+            let r;
+            try { r = runAs(null, () => s.task.next()); } catch (e) { report(`flux ${s.type}`, e); r = { done: true }; }
+            if (r.done) { sliced = null; return ""; }
+            if (N.now() >= end) return "more";
+        }
     }
 
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
         // handlers and FluxDispatcher subscribers.
-        dispatchFlux: (type, action) => runFlux(type, () => ({ type, ...action })),
+        dispatchFlux: (type, action) => {
+            if (type === "CHANNEL_SELECT" && pendingKeyCmds && pendingKeyCmds.channelId !== (action?.channelId ?? null))
+                dropKeyCmds("the channel changed");
+            return runFlux(type, () => ({ type, ...action }));
+        },
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
@@ -1262,7 +1374,22 @@
 
         // Also called from plugin code (FluxDispatcher.dispatch): the stores' part runs unowned,
         // each handler and listener under its own owner.
-        flux(type, frameText) { runAs(null, fluxIn, undefined, type, frameText); },
+        // id (core/js.cpp's gateway events): the stores may have had it already (feedEarly).
+        flux(type, frameText, id) {
+            const fed = id ? fedEarly.get(id) : undefined;
+            if (!fed) return runAs(null, fluxIn, undefined, type, frameText);
+            fedEarly.delete(id);
+            if (!fed.bad) runAs(null, () => { for (const _ of fluxSteps(type, fed.d, fed)) { } });
+        },
+        // From a gateway rewrite: the store update of a gateway event queued ahead of it.
+        feedEarly(id, type, frameText) { runAs(null, feedEarly, undefined, id, type, frameText); },
+        // A big gateway event in slices (core/js.cpp, core/flux_slices.h): fluxBegin, the pieces of
+        // its frame, then fluxStep until it returns "" (each a call of its own). fluxAbort: the frame
+        // did not cut; native hands it over whole (flux).
+        fluxBegin(type) { sliced = { type, stack: [], root: undefined, bad: false, task: null }; },
+        fluxPiece,
+        fluxAbort() { sliced = null; },
+        fluxStep,
 
         // Incoming gateway dispatches, before Phoenix sees them. Plugin `gateway: { TYPE(d) {} }`
         // handlers and addGatewayInterceptor() functions get the raw payload `d`; returning an
@@ -1296,8 +1423,10 @@
         // key is "req:METHOD /route" or "res:METHOD /route" (snowflakes as :id). Plugin
         // `httpRequest: { "POST /channels/:id/messages"(body, req) {} }` / `httpResponse: {...}` handlers
         // and addHttpInterceptor() functions get the body (parsed JSON, or the raw string) and
-        // { method, path, route, status }; returning a value replaces the body, undefined keeps it.
-        http(key, path, status, text) {
+        // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
+        // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
+        // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
             const res = key.startsWith("res:");
@@ -1311,7 +1440,7 @@
             if (!fns.length) return "";
             let body = text, json = false;
             try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status };
+            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
@@ -1405,6 +1534,8 @@
             }
             return cmds.length || prevented ? JSON.stringify({ cmds, prevented }) : "";
         },
+        // MessageActions.jumpToMessage during a keybind: its reply/edit runs once the view moved.
+        noteNavigate() { if (uiQueue) uiNavigated = true; },
         queueUiCommand(c) {
             if (!uiQueue || !c?.id) return false;
             uiQueue.push(c);

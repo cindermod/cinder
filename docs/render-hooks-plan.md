@@ -12,6 +12,8 @@ below are its RVAs unless marked 101652) and 2.0.101652 (`_ref/phoenix-2.0.10165
 - No ❌ row in PROGRESS.md has a ⭐. The render work that matters for Inimi's list sits in 14 ⭐
   rows: 12 ⚠️ partials (tooltips, hover cards, clickable avatars, profile badges, colours on more
   surfaces, code block backgrounds, typing rows) and 2 ⌛ (ImplicitRelationships, PictureInPicture).
+  ImplicitRelationships has since become ⚠️ with its list in the plugin's settings; the Friends-page
+  section is still render work.
   So the best return is to extend what already works (paint-time recolour, element sites, redraws),
   not to chase the ❌ list.
 - New static finding: Phoenix's gpui keeps the **element id stack** at `Window+0x39d0`
@@ -66,7 +68,7 @@ note says which part of it the group covers.
 
 | Plugin | Status | ⭐ | Part |
 |---|:-:|:-:|---|
-| ImplicitRelationships | ⌛ | ⭐ | a section in the Friends page |
+| ImplicitRelationships | ⚠️ | ⭐ | a section in the Friends page (the list is in its settings for now) |
 | PictureInPicture | ⌛ | ⭐ | a button in the video player (and a PiP surface) |
 | CallTimer | ⚠️ | ⭐ | the timer in the voice member hover card |
 | PlatformIndicators | ⚠️ | ⭐ | profile badges |

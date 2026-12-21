@@ -266,6 +266,24 @@ def release_notes(version, messages, prev, names, base_url="https://cinder.inimi
     return "\n".join(lines) + "\n"
 
 
+def update_notes(messages, limit=make_manifest.NOTES_MAX):
+    """The short plain-text changelog manifest.json carries as `notes` (the update notice and the
+    Updater page show it, launcher/updater.py): release_notes' groups without markdown, cut at a
+    whole line to fit `limit`. None when no commit says anything a user would notice."""
+    groups, _ = group_commits(messages)
+    lines = []
+    for key, heading in GROUPS:
+        if groups[key]:
+            lines += ([""] if lines else []) + [f"{heading}:"] + [f"- {x.replace('**', '')}" for x in groups[key]]
+    out, more = [], "- ... (the full list is on the release page)"
+    for i, line in enumerate(lines):
+        if len("\n".join(out + [line] + ([more] if i < len(lines) - 1 else []))) > limit:
+            out.append(more)
+            break
+        out.append(line)
+    return "\n".join(out) or None
+
+
 # ---- the local part: out folder, assets, sums, notes, /dl tree -------------------------------
 
 def build(args):
@@ -297,8 +315,17 @@ def build(args):
     os.makedirs(stage)
     for name, path in found.items():
         shutil.copy2(path, os.path.join(stage, name))
+    try:
+        head = _git("rev-parse", "HEAD").strip()
+        prev = previous_tag()
+        since = prev or cinder_version.BASE_COMMIT
+        messages = commit_messages(since)
+    except (OSError, subprocess.CalledProcessError):
+        head, prev, since, messages = None, None, None, []
+    # notes / notes_url: what the update notice and the Updater page show of this release.
     manifest = make_manifest.make(stage, dl, args.compat, version=version, build=build_id, now=args.released,
-                                  min_updater=getattr(args, "min_updater", None))
+                                  min_updater=getattr(args, "min_updater", None), notes=update_notes(messages),
+                                  notes_url=f"https://github.com/{GITHUB_REPO}/releases/tag/{tag}")
     shutil.rmtree(stage)
     os.makedirs(assets)
     rows = []
@@ -314,13 +341,6 @@ def build(args):
     sums = os.path.join(assets, "SHA256SUMS")
     rows.append({"name": "SHA256SUMS", "path": sums, "size": os.path.getsize(sums), "sha256": sha256_file(sums)})
 
-    try:
-        head = _git("rev-parse", "HEAD").strip()
-        prev = previous_tag()
-        since = prev or cinder_version.BASE_COMMIT
-        messages = commit_messages(since)
-    except (OSError, subprocess.CalledProcessError):
-        head, prev, since, messages = None, None, None, []
     notes = release_notes(version, messages, prev, [r["name"] for r in rows])
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)

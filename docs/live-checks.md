@@ -7,6 +7,14 @@ their live check in the PR.
 
 Most need a second account: "the alt" below.
 
+## NoOnboardingDelay (stock: nothing to check in Cinder)
+
+Marked stock from the 2.0.101989 code (docs/priority-status.md): Phoenix's onboarding cover waits
+only for the onboarding data. To confirm it, join a server that has onboarding (or rejoin one):
+- the cover ("Welcome to ...", "Let's customize your experience") should move on as soon as the
+  subtitle replaces the spinner, with no fixed 3 s wait as on the web client.
+- If it does wait a fixed time, the row goes back to todo with what was seen.
+
 ## CopyUserURLs
 1. Right-click a member in the member list, an avatar in chat and a DM in the DM list. Each user
    menu ends with "Copy User URL" with the link icon.
@@ -73,3 +81,17 @@ Cloning and deleting a static emoji were checked live; the sticker parts were no
 3. "Copy Sticker Link" copies the sticker's link; "Open Sticker Link" opens it. A Lottie sticker
    (Discord's built-in animated ones) has neither.
 4. Cloning an animated emoji (uploaded as GIF), which is also unchecked.
+
+## ImplicitRelationships
+Needs an account that talks to people it isn't friends with (a throwaway likely has no affinities).
+1. Open the plugin's settings: "Loading..." and then "Implicit — N" with rows of avatar, name and
+   rank, closest first. None is a friend, blocked, a pending request, or you.
+2. Users Cinder hadn't seen show "Loading..." and then their name; none stays "Loading...".
+3. Turn off "sort by affinity": the list is by name, without a restart.
+4. More than 25: "Show more" adds the next 25.
+5. Message on someone you have a DM with opens it; on someone you have none with, a DM opens
+   empty (nothing is sent) and shows in the DM list.
+6. Profile opens discord.com/users/<id> in the browser.
+7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
+8. With the settings open, switch accounts: the list reloads for the new account. Message then never
+   opens the old account's DM.
