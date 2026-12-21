@@ -104,7 +104,9 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Updates ask first:** the release manifest is not signed yet, so its sums are only as
   trustworthy as the download server. Until it is, no Cinder update is downloaded or installed
   without the user's yes: Update now on the Updater page, the launcher's window while Cinder is
-  paused for a Discord build, or `install.sh --check-update`'s question. The exceptions are
+  paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
+  and exact build it was given for: one the download server changes meanwhile (a newer release,
+  the same version published again) is not installed until the user says yes to it. The exceptions are
   "Automatically update" (launcher.json `"updates": "auto"`, off by default), which the user turns
   on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
   --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).

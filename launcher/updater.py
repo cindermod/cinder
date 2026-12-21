@@ -28,7 +28,7 @@ Cinder is paused) or "auto", which the user turns on; TODO: relax this once the 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
 what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
 """
-import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
+import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -443,14 +443,31 @@ TAKING = ".taking"     # update-request.json.<time>.<id>.taking: a request a rou
 TAKING_STALE = 600    # seconds: one this old was left by a round that died while reading it
 
 
-def take_request(paths, full=False):
+def take_request(paths, full=False, now=None):
     """The runtime's request ("check", "install", "restart"), removed once read; None if none.
-    full: (action, the request as read), for the scope an approval names (approval_of)."""
-    req = read_json(paths.request)
-    if not req and not os.path.exists(paths.request):
-        return (None, {}) if full else None
+    full: (action, the request as read), for the scope an approval names (approval_of).
+    The file is first renamed to a name of this round's own (atomic): a request the runtime writes
+    while it is read stays in update-request.json for the next round instead of being removed
+    unread. Taken files left by a round that died (by the time in their name) are removed."""
+    now = time.time() if now is None else now
+    d, base = os.path.split(paths.request)
     with contextlib.suppress(OSError):
-        os.remove(paths.request)
+        for name in os.listdir(d):
+            if name.startswith(base + ".") and name.endswith(TAKING):
+                with contextlib.suppress(ValueError, OSError):
+                    if now - int(name[len(base) + 1:].split(".")[0]) > TAKING_STALE:
+                        os.remove(os.path.join(d, name))
+    mine = f"{paths.request}.{int(now)}.{uuid.uuid4().hex}{TAKING}"
+    try:
+        os.replace(paths.request, mine)
+    except OSError:   # none waiting (or being written just now: the next round takes it)
+        return (None, {}) if full else None
+    try:
+        req = read_json(mine)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(mine)
+    req = req if isinstance(req, dict) else {}
     a = req.get("action")
     a = a if a in ("check", "install", "restart") else None
     return (a, req) if full else a

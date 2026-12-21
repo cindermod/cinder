@@ -1172,6 +1172,47 @@ def test_a_yes_before_the_first_check_is_kept_for_it():
     h.request("install", version="0.15.0", build="0.15.0+other")
     assert h.tick(Web()) is None and not h.started and not h.state().get("wanted")
 
+# ---------------------------------------------------------------- update-request.json, taken once
+
+def _taking(h):
+    d = os.path.dirname(h.paths.request)
+    return sorted(n for n in os.listdir(d) if n.endswith(getattr(updater, "TAKING", ".taking")))
+
+
+def test_an_empty_queue_takes_nothing():
+    h = Home(mode="notify")
+    assert updater.take_request(h.paths) is None and updater.take_request(h.paths, full=True) == (None, {})
+    assert not os.path.exists(h.paths.request) and _taking(h) == []
+
+
+def test_an_install_written_while_an_earlier_check_is_read_is_kept():
+    h = Home(mode="notify")
+    h.request("check")
+    read, clicked = updater.read_json, []
+
+    def click_meanwhile(path):   # the Updater page's Update now, between the read and the removal
+        body = read(path)
+        if os.path.basename(path).startswith("update-request.json") and not clicked:
+            clicked.append(path)
+            h.request("install", **SHOWN)
+        return body
+    updater.read_json = click_meanwhile
+    try:
+        assert updater.take_request(h.paths) == "check"
+    finally:
+        updater.read_json = read
+    assert updater.take_request(h.paths, full=True) == ("install", {"action": "install", **SHOWN})
+    assert not os.path.exists(h.paths.request) and _taking(h) == []
+
+
+def test_a_request_left_taken_by_a_round_that_died_is_cleaned_up():
+    h = Home(mode="notify")
+    old = f"{h.paths.request}.{int(time.time()) - 600 - 5}.dead.taking"
+    new = f"{h.paths.request}.{int(time.time())}.reading.taking"   # another round's, now
+    for p in (old, new):
+        updater.write_json(p, {})
+    assert updater.take_request(h.paths) is None
+    assert not os.path.exists(old) and os.path.exists(new)
 
 if __name__ == "__main__":
     fails = 0
