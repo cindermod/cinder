@@ -9,6 +9,7 @@
 //                      fallback (off by default, other people's messages only) still writes it;
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+#include "core/session_marker.h"
 #include "core/deferred.h"
 #include <memory>
 #include "plugins/messageLogger/logger.h"
@@ -230,10 +231,7 @@ std::string one_line(std::string s, size_t max) {
 // span by span (often word by word), so every word of a marked line carries its own marker, right
 // after the word. Both survive Phoenix's text pipeline with zero width (U+200B/U+2060/U+034F/U+FEFF
 // are dropped, U+200D gets a visible advance, a marker in front of a word is split off).
-//   old edit version: "word" ZWNJ (U+200C)
-//   deleted:          "word" VS15 (U+FE0E)
-const char kZwnj[] = "\xE2\x80\x8C";
-const char kVs15[] = "\xEF\xB8\x8E";
+// Process-local tags come from core/session_marker.h.
 enum Mark { kMarkOld, kMarkDeleted };
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
@@ -269,7 +267,7 @@ bool markable(const std::string& w) {
 // Appends the marker for one word (no spaces) to out.
 void mark_word(std::string& out, const std::string& w, Mark mark) {
     if (w.empty() || !markable(w) || w[0] == '<') { out += w; return; }   // <@mention>, <:emoji:id>, <t:...>
-    out += w + (mark == kMarkDeleted ? kVs15 : kZwnj);
+    out += w + session_marker::tag(mark == kMarkDeleted ? session_marker::Deleted : session_marker::Edited);
 }
 
 bool is_fence(const std::string& line) {
