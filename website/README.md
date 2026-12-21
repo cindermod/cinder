@@ -1,14 +1,21 @@
-# Cinder lookout
+# Cinder website
 
-From the repository root run `python3 website/build.py` with Python 3.9 or later.
-Serve `website/dist/` as a static directory or open its index.html. The build is
-offline, uses only the standard library, and replaces the generated directory.
-There are no release downloads in this preview.
+The App Router in `app/` exports static Next.js pages. Use Node 24, npm and
+Python 3.11 or later. Run these commands from `website/`.
 
-The generator matches plugin entry files to the progress table, taking Windows
-as the default. Only documented exceptions get a separate macOS or Linux
-assessment. The Updater plugin is currently missing from that table and is
-marked unrated. Check the exceptions and descriptions.py when progress changes.
+```sh
+npm ci --ignore-scripts
+npm test
+npm run build
+python3 check_export.py
+```
+
+Use `npm run dev` for local work. `build.py` extracts ratings, authors, listings
+and platform metadata from the repository. Never edit generated/, public/ or
+out/ by hand. Restart the dev server to regenerate these inputs. The separate
+origin services supply /builds.json, /maps/index.json and /api/* in production.
+Without those services the editor stays locked and live data displays its
+unavailable state. Keep real Discord credentials out of local builds.
 
 Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
@@ -36,7 +43,7 @@ Omit `--native` to run only the Node and bundler checks.
 npm ci --prefix runtime/tools
 python3 website/check_examples.py --native
 python3 -m unittest discover -s website
-python3 website/build.py
+npm --prefix website run build
 ```
 
 The example check uses a temporary folder inside runtime/tools and removes it
@@ -46,23 +53,18 @@ support against PROGRESS.md, the native build scripts and docs/writing-plugins.m
 before publishing. Confirm OS-specific changes on the target OS. The Node tests
 use stand-ins for native functions, and the C++ test only exercises the registry.
 
-## Refreshing the Builds page
+## Live build coverage
 
-The site reads an offline snapshot. For the first snapshot, the project supplied the
-map states from its sandbox and the build numbers were rechecked against Discord.
-On a checkout containing the status command, run from the repo root:
+The server reads Discord’s 18 desktop manifest feeds every 15 minutes. It
+keeps the previous version and timestamp on individual failures. The table
+refreshes on page load, every five minutes while visible and on return to a
+stale tab. Exact platform, CPU, channel and version must match a signed
+published entry from /maps/index.json. The history includes mobile research
+builds. A matching map does not imply launch compatibility.
 
-```sh
-python3 tools/mappipeline.py status --out /path/to/actual/maps --json > website/data/builds.json
-date -u +%F > website/data/as-of.txt
-python3 website/build.py
-```
-
-Check the output for feed failures before committing the data. Use the actual map
-directory since checking an empty folder reports every map as missing. A signature
-does not establish launch compatibility. The compatibility line reads
-`install/compat.json` separately. Port labels in `build_coverage.py` require a
-manual review when a new architecture ships. Mobile work is tracked separately.
+Installer ratings come from install/compat.json whenever main changes. The
+owner can adjust visibility, descriptions and page messages at /admin.
+Display settings cannot change map files, signing or executable releases.
 
 ## Publishing to https://cinder.inimi.dev/
 

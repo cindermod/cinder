@@ -1,7 +1,7 @@
 <p class="lead">Port a familiar Vencord interaction to Phoenix. CopyReference adds one message action that copies a channel ID and a message ID together.</p>
 <h2>1. Separate behaviour from rendering</h2>
 <p>Start with the input and result. For a message with channel <code>10</code> and ID <code>50</code>, clicking <strong>Copy reference</strong> should place <code>10/50</code> on the clipboard. Opening the menu alone should leave it untouched.</p>
-<p>For a real port, keep the original licence and authors. Compare the original imports against <a href="https://github.com/InimicalPart/cinder/blob/main/docs/writing-plugins.md">Cinder’s API list</a>. Keep supported hooks. Replace a React menu patch with a supported menu action. If Phoenix has no equivalent, document the gap.</p>
+<p>For a real port, keep the original licence and authors. Compare the original imports against <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">Cinder’s API list</a>. Keep supported hooks. Replace a React menu patch with a supported menu action. If Phoenix has no equivalent, document the gap.</p>
 <h2>2. Create a TSX entry point</h2>
 <pre><code>node runtime/tools/new-plugin.mjs CopyReference</code></pre>
 <p>Rename the new <code>index.ts</code> to <code>index.tsx</code> in your editor. Keep just one entry point. Replace its contents below. The helper finds the group that already contains Copy ID. If the menu has no such group, optional chaining leaves it alone.</p>

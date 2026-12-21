@@ -706,3 +706,31 @@ nav .install-link:hover { background:#ffd094 }
   .course-start { gap:8px 18px }
   .checkpoint,.byte-lab { padding:16px }
 }
+
+.builds .meta { align-items:center }
+#feed-warning { margin-bottom:16px; font-size:.94rem }
+.builds .badge { line-height:1.35 }
+.builds td small:empty { display:none }
+.map-list { margin-top:22px; border:1px solid var(--line); border-radius:14px; padding:16px 20px }
+.map-list summary { cursor:pointer; font-weight:650; color:var(--peach) }
+.map-list p { max-width:76ch; color:var(--sub); margin:12px 0 }
+.map-list li { display:grid; grid-template-columns:1.5fr 1fr 1fr; gap:4px 16px; padding:12px 0; border-top:1px solid var(--line) }
+.map-list li span:last-child { color:var(--sub) }
+.map-list code { margin:0; font-size:1rem }
+@media(max-width:650px) {
+  .map-list li { grid-template-columns:1fr 1fr }
+  .map-list li span:first-child { grid-column:1/-1 }
+  .map-list li span:last-child { text-align:right }
+}
+@media(prefers-reduced-motion:no-preference) {
+  .builds td .updated,.map-list[open] ul { animation:arrive .3s var(--spring) }
+}
+@media(prefers-reduced-motion:reduce) { .motion { display:none } }
+
+:root[data-accent=mint] { --peach:#92ebcb }
+:root[data-accent=lavender] { --peach:#cbbaff }
+.no-scenery .art *, .no-scenery .art *::before { animation:none !important }
+.no-scenery .motion,.no-play #try,.no-play .actions a[href="#try"] { display:none }
+.announcement,.page-note { background:var(--panel); padding:14px 20px; text-align:center; white-space:pre-wrap; overflow-wrap:anywhere }
+.announcement { color:var(--peach); font-weight:650 }
+.page-note { border-radius:14px; margin-block:16px; text-align:left }

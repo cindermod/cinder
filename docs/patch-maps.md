@@ -1,6 +1,6 @@
 # Prebuilt patch maps
 
-Part of [#173](https://github.com/InimicalPart/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
+Part of [#173](https://github.com/cindermod/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
 
 So far this adds the map format, the tools, the entry loader's edits in `build.json`, Ed25519 signing, the client side (local folders and the hosted map tree), the publish step and the live launch gate (`verified`).
 

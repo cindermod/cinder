@@ -1,0 +1,166 @@
+import { createServer } from 'node:http';
+import { randomBytes, createHash } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { pathToFileURL } from 'node:url';
+import { defaults, settings } from './settings.mjs';
+
+const origin = 'https://cinder.inimi.dev';
+const callback = origin + '/api/auth/callback';
+const clientId = '1584575064739676192';
+const random = () => randomBytes(32).toString('base64url');
+const cookie = (key, value, seconds) =>
+  '__Host-cinder-' + key + '=' + value + '; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=' + seconds;
+const getCookie = (req, key) =>
+  req.headers.cookie
+    ?.split(/;\s*/)
+    .find((c) => c.startsWith('__Host-cinder-' + key + '='))
+    ?.split('=')[1];
+const digest = (value) => createHash('sha256').update(value).digest('base64url');
+
+export function server({ owner, file, request = fetch }) {
+  if (!/^[0-9]{17,20}$/.test(owner)) throw Error('Missing Discord owner ID');
+  const pending = new Map(),
+    sessions = new Map();
+  let history = existsSync(file)
+    ? JSON.parse(readFileSync(file, 'utf8'))
+    : [{ revision: 0, at: null, settings: defaults }];
+  settings(history[0].settings);
+  const api = createServer(async (req, res) => {
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    const send = (status, body = {}) => {
+      res.writeHead(status);
+      res.end(JSON.stringify(body));
+    };
+    const redirect = (location) => {
+      res.writeHead(303, { Location: location });
+      res.end();
+    };
+    try {
+      const now = Date.now();
+      for (const queue of [pending, sessions])
+        for (const [id, item] of queue) if (item.expires <= now) queue.delete(id);
+      const { pathname, searchParams } = new URL(req.url, origin);
+      const get = req.method === 'GET';
+      if (get && pathname === '/api/site') return send(200, history[0]);
+      if (get && pathname === '/api/auth/login') {
+        if (pending.size >= 1000) return send(429);
+        const state = random(),
+          verifier = random(),
+          browser = random();
+        pending.set(state, { verifier, browser, expires: now + 600000 });
+        res.setHeader('Set-Cookie', cookie('login', browser, 600));
+        const args = new URLSearchParams({
+          response_type: 'code',
+          client_id: clientId,
+          scope: 'identify',
+          redirect_uri: callback,
+          state,
+          code_challenge: digest(verifier),
+          code_challenge_method: 'S256',
+        });
+        return redirect('https://discord.com/oauth2/authorize?' + args);
+      }
+      if (get && pathname === '/api/auth/callback') {
+        const state = searchParams.get('state'),
+          code = searchParams.get('code');
+        const login = pending.get(state);
+        if (!login || getCookie(req, 'login') !== login.browser) return redirect('/admin?error=state');
+        pending.delete(state);
+        res.setHeader('Set-Cookie', cookie('login', '', 0));
+        if (!code || code.length > 1024) return redirect('/admin?error=cancelled');
+        const token = await request('https://discord.com/api/v10/oauth2/token', {
+          method: 'POST',
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000),
+          body: new URLSearchParams({
+            client_id: clientId,
+            grant_type: 'authorization_code',
+            code,
+            redirect_uri: callback,
+            code_verifier: login.verifier,
+          }),
+        });
+        if (!token.ok) return redirect('/admin?error=discord');
+        const { access_token } = await token.json();
+        if (!access_token) return redirect('/admin?error=discord');
+        const identity = await request('https://discord.com/api/v10/users/@me', {
+          headers: { Authorization: 'Bearer ' + access_token },
+          redirect: 'error',
+          signal: AbortSignal.timeout(10000),
+        });
+        if (!identity.ok) return redirect('/admin?error=discord');
+        const { id, username } = await identity.json();
+        if (id !== owner) return redirect('/admin?error=denied');
+        const session = random();
+        sessions.set(digest(session), { username, expires: now + 8 * 3600000, csrf: random() });
+        res.setHeader('Set-Cookie', [cookie('login', '', 0), cookie('session', session, 28800)]);
+        return redirect('/admin');
+      }
+      const key = digest(getCookie(req, 'session') || '');
+      const user = sessions.get(key);
+      if (!user) return send(401);
+      const panel = () => ({
+        username: user.username,
+        csrf: user.csrf,
+        ...history[0],
+        history: history.slice(1).map(({ revision, at }) => ({ revision, at })),
+      });
+      if (get && pathname === '/api/admin') return send(200, panel());
+      if (
+        req.method !== 'POST' ||
+        req.headers.origin !== origin ||
+        req.headers['x-cinder-csrf'] !== user.csrf
+      )
+        return send(403);
+      if (pathname === '/api/auth/logout') {
+        sessions.delete(key);
+        res.setHeader('Set-Cookie', cookie('session', '', 0));
+        return send(200);
+      }
+      if (pathname !== '/api/admin') return send(404);
+      if (req.headers['content-type'] !== 'application/json') return send(415);
+      const parts = [];
+      let size = 0;
+      for await (const part of req) {
+        size += part.length;
+        if (size > 256 * 1024) return send(413);
+        parts.push(part);
+      }
+      let next;
+      try {
+        const data = JSON.parse(Buffer.concat(parts).toString());
+        if (data.revision !== history[0].revision) return send(409);
+        const value =
+          data.restore === undefined
+            ? data.settings
+            : history.find((h) => h.revision === data.restore)?.settings;
+        next = settings(value);
+      } catch {
+        return send(400);
+      }
+      const updated = [
+        { revision: history[0].revision + 1, at: new Date().toISOString(), settings: next },
+        ...history.slice(0, 20),
+      ];
+      writeFileSync(file + '.tmp', JSON.stringify(updated), { mode: 0o600, flush: true });
+      renameSync(file + '.tmp', file);
+      history = updated;
+      return send(200, panel());
+    } catch {
+      if (req.url.startsWith('/api/auth/callback')) return redirect('/admin?error=discord');
+      return send(500);
+    }
+  });
+  api.requestTimeout = 15000;
+  return api;
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1]).href) {
+  server({ owner: process.env.CINDER_OWNER_ID, file: '/var/lib/cinder-admin/history.json' }).listen(
+    37194,
+    '127.0.0.1',
+  );
+}
