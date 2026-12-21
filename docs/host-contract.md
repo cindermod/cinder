@@ -5,7 +5,7 @@ A plugin is one file. It must run unchanged on Windows, macOS, Linux and phones.
 - **Runtime**: `runtime/js/cinder.js`, the shims next to it (`@api/*`, `@webpack/common`, `cinder/*`) and the built plugins. The same files everywhere.
 - **Host**: the native side that runs them. Today that is the C++ core on desktop. On phones there are two hosts in one app, one for each of Discord's clients (React Native and Phoenix).
 
-Status: the functions exist on desktop. `hostInfo`, the notes in the settings and async answers are **proposed** here and not built yet.
+Status: the functions exist on desktop. The phone side is being built in `runtime/host` and `runtime/platform`. Cancelling a message and async answers also need a change in the shared runtime, which has its own pull request.
 
 ## How the two sides talk
 
@@ -32,9 +32,9 @@ __native.hostInfo() // JSON:
     "toast": "yes",
     "menu.message": "starting",
     "keys": "no",
-    "text.typing": "missing"
-  },
-  "plugins": { "AlwaysTrust": "yes" }
+    "text.typing": "missing",
+    "hook.linkTrust": "yes"
+  }
 }
 ```
 
@@ -48,8 +48,22 @@ __native.hostInfo() // JSON:
 Rules:
 
 - A feature that isn't in the list counts as `no`.
+- A name that begins with `hook.` is a change that only one or two plugins need, for example `hook.linkTrust` for AlwaysTrust.
 - The answer can change. The host then calls `__cinder.hostChanged()`.
-- `plugins` lists the plugins whose own hook this host has. On desktop those are the C++ files next to a plugin.
+
+How a state changes:
+
+```
+           found                    engine restarts, or the other client starts
+starting ---------> yes ------------------------------------------------> starting
+    |                ^
+    | not there      | found after all
+    +---> missing ---+
+```
+
+- When a feature becomes `yes`, its module is told once (`connected`). There it sends the client what is wanted now, for example the list of events.
+- When it stops being `yes`, for any reason, its module is told once (`disconnected`). There it forgets everything that belonged to that client.
+- Neither changes a saved setting, and neither stops a plugin. So changing the client never leaves two listeners.
 - A host without `hostInfo` is an old desktop core. There the runtime takes a feature as `yes` when its functions exist.
 - `hostInfo` holds no names, ids or account data.
 
@@ -68,7 +82,9 @@ The author writes nothing. The plugin build finds the features from what the fil
 
 - fields of `definePlugin` (`contextMenus.message` → `menu.message`, `httpResponse` → `http.response`);
 - imports (`showToast` → `toast`, `openModal` → `modal`);
-- a `.cpp` file next to the plugin → its own hook.
+- a hook of its own (`hook.*`), for plugins that change one view inside Discord. A C++ file next to a plugin doesn't matter by itself: if the host offers the same thing as a feature, the plugin uses that.
+
+For the built-in plugins, `runtime/host/plugins.json` holds the result, checked by hand.
 
 The result decides three cases:
 
@@ -87,15 +103,39 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - The host gives copies of events in the order Discord got them.
 - Only plugins that are switched on are started, and an event is only copied while something listens to it (`fluxWant`, `gatewayWant`).
 
+**Cancelling**
+- If a plugin cancels a message, it isn't sent. That is final, on every platform. No failure, timeout or late answer after it sends the message.
+- The first plugin that cancels decides; the plugins after it aren't asked.
+- The same goes for `http.block` and `composer.refuse`.
+
 **Failure**
-- If the runtime throws, answers with something invalid or takes too long, Discord gets its original data.
-- A message the user sends is changed at most once, and is always sent.
+- Only a failure of Cinder itself falls back to Discord's original: the runtime throws, answers with something invalid, or takes longer than 5 seconds. And only if nothing was cancelled.
+- A message is changed at most once.
 - A host that crashed Discord at start leaves out its hooks next time.
 
+**Answers that come later**
+- `__cinder.http` answers with one of: `""` (leave it), a new body, `CANCEL` (don't send it), or `{"pending": 7}`. After the last one, the runtime calls `__native.httpDone(7, answer)` with one of the first three.
+- The first answer counts. `httpDone` returns false for every other one.
+- The host remembers which client asked. If that client has restarted or been replaced since, the answer is dropped, even if a new client uses the same number.
+- After 5 seconds the host sends the original, and a later answer is dropped.
+- If a plugin is switched off while it works on an answer, its part is left out and the others go on.
+
 **Privacy**
-- The token never reaches the runtime. In gateway commands the host replaces it with a fixed text, and it adds the real one afterwards. Request headers aren't passed on.
 - Messages, ids and names aren't written to a log.
 - `fetch` never uses Discord's session or cookies.
+- On phones, Cinder never handles the token. `rest` hands a request to the client's own function, which adds the sign-in itself. A host that can't do that doesn't have `rest`.
+
+**Gateway events on phones**
+- Plugins get the fields that `runtime/host/gateway.json` names for each event, and nothing else. An event that isn't named isn't passed on. The host drops the rest on its own side, before anything goes to the runtime. `runtime/host/gateway.mjs` does this in JavaScript; a host in another language uses the same list.
+- Sign-in data never gets through, also not inside an allowed field: tokens of any kind, the resume address, session hashes, tokens of voice and stream servers.
+- `session_id` is `this-device` for the session of this device and `other-device` for any other. The stores compare the two to find this device's voice state, so one value for all would be wrong.
+- `gateway.send` isn't available on phones for now.
+
+**Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
+- On phones this comes last.
+- It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
+
+Desktop differs here today: it passes whole gateway events, with only the token replaced, and it has `gateway.send`.
 
 **Links**
 - Links to Discord itself (`https://discord.com/users/<id>`, `/channels/...`) are opened inside the client that is running. On a phone the system could otherwise open another Discord app.
@@ -123,16 +163,98 @@ The runtime sees the same event. The host decides what the user does for it.
 
 These go into their own pull request against `main`, so that they are tested on desktop first:
 
-1. `hostInfo`, `hostChanged`, `cinder/host`, and the platform constants.
-2. The build step that finds what each plugin needs, and the lines on the settings pages.
-3. **Async answers.** Some plugins wait for the internet inside a request (GifProviderSwitcher, and Translate when it translates before sending). On desktop the runtime runs its waiting jobs in the middle of a call (`runJobs`, `waitIO`). Apple's JavaScript engine can't do that. So `__cinder.http` may answer `{"pending": 7}`, and the runtime later calls `__native.httpDone(7, answer)`. After 5 seconds the host goes on with the original. Both phone clients send requests asynchronously, so nothing is blocked.
+1. `hostChanged`, `cinder/host`, and the platform constants.
+2. Cancelling: a listener that returns `{ cancel: true }` stops the message. Today the runtime logs that this isn't supported and sends it.
+3. Answers that come later. Some plugins wait for the internet inside a request (GifProviderSwitcher, and Translate when it translates before sending). On desktop the runtime runs its waiting jobs in the middle of a call (`runJobs`, `waitIO`). Apple's JavaScript engine can't do that.
 4. `speech` as a host function, taken out of VcNarrator's C++.
 5. Opening a profile through `navigate` and not as a web link.
 
-## Tests
+## How to add a host function
 
-- `node runtime/host/table.mjs` fails when a function in `js.cpp` belongs to no feature, or a plugin has no entry.
-- Each host runs the same test file with the real plugin files, against the functions it says it has. A feature may only be `yes` if its test passes. This test file is not written yet.
+On phones, a feature has two halves, because plugins and Discord run in two JavaScript engines (or in one engine and Phoenix's native code). Only text goes between them.
+
+| Half | File | Same for |
+| --- | --- | --- |
+| The runtime's | `runtime/host/features/<id>.js` | every phone, every client |
+| Discord's React Native client | `runtime/host/react-native/<id>.js` | Android and iOS |
+| Discord's Phoenix client | `runtime/platform/ios/Phoenix/<id>.m` | iOS |
+| The system (no hook in Discord) | `runtime/platform/ios/System/<id>.swift` | iOS |
+
+`<id>` is the name of the feature in `contract.json`. **The file is the registration**: there is no list to add it to, so several people can add features at the same time without changing the same file. A client without the file answers `no`.
+
+### Example: toast
+
+A plugin calls `showToast("Copied")`. The shim calls `__native.toast(text, kind)`.
+
+**1. The runtime's half**, `runtime/host/features/toast.js`:
+
+```js
+export default host => ({
+    native: {
+        toast: (text, kind = 0) => host.send("show", String(text), Number(kind) || 0),
+    },
+});
+```
+
+- `native` has exactly the functions that `contract.json` lists for the feature.
+- `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
+- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
+- `connected()` and `disconnected()` are explained above.
+- `host.later(n, session, convert)` passes on an answer that comes later (see `message.send.js`).
+
+**2. The React Native half**, `runtime/host/react-native/toast.js`:
+
+```js
+export default cinder => {
+    let toasts, last = 0;
+    return {
+        module(exports, { path }) {
+            if (path !== "modules/toast/native/ToastActionCreators.tsx") return;
+            toasts = cinder.value(exports, "default");
+            if (typeof cinder.value(toasts, "open") === "function") cinder.ready();
+        },
+        on: {
+            show(text) {
+                const key = `CINDER-${++last}`;
+                toasts.open(key, { key, content: text });
+            },
+        },
+    };
+};
+```
+
+- `module` sees every module Discord loads, until you call `cinder.ready()`. Discord's modules say their own source path while they load, so find them by `path`, and then check that they have what you need. Never use module numbers: they change with every build.
+- Read with `cinder.value(object, name)`. It never runs a getter, which could load a module too early.
+- `cinder.missing()` says that this Discord doesn't have it. Without `ready()` that happens by itself after a minute, unless the module has `late: true` because Discord loads its part only when it is used.
+- `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
+- An error here switches off this feature and nothing else.
+
+**3. The Phoenix half**, `runtime/platform/ios/Phoenix/toast.m`: a class named `CinderPhoenix_toast` (dots in the id become `_`) with the protocol `CinderFeature`, described in `runtime/platform/ios/Framework/Feature.swift`. A system half is the same with `CinderSystem_<id>`.
+
+**4. The test.** `runtime/test/phone.mjs` runs the real runtime, the real plugin files and both halves against a small copy of Discord:
+
+```js
+import { startPhone } from "./phone.mjs";
+const shown = [];
+const phone = await startPhone({
+    plugins: ["copyFileContents"],
+    discord: {
+        "modules/toast/native/ToastActionCreators.tsx": () => ({
+            default: { open(key, toast) { shown.push(toast.content); } },
+        }),
+    },
+});
+```
+
+Put it in a file of its own, `runtime/test/phone_<id>_test.mjs`. For the runtime's half alone, or a Phoenix half, use `client: ["toast"]` instead of `discord`: `phone.sent` then holds what the client would get.
+
+Run it with `node runtime/test/run_all.mjs phone`.
+
+### Before you open a pull request
+
+- `node runtime/host/table.mjs --check` and `node runtime/test/run_all.mjs phone` pass.
+- The real module paths and arguments come from Discord's own bundle, not from another mod.
+- Your test covers: it works, this Discord doesn't have it, and it fails without breaking anything of Discord's.
 
 ## All features
 
@@ -146,6 +268,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | --- | --- | --- | --- | --- |
 | `core` | Log, clock, timers, settings, plugin data, the list of plugins. Every host has it. | `log` `now` `wake` `settingGet` `settingSet` `pluginSettings` `pluginEnabled` `settingsGen` `optionState` `dataLoad` `dataSave` `dataKeepBad` `nativeHelpers` `nativeCall` | `tick` `describe` `sync` `syncOne` `settingChanged` `settingsExpanded` `beginReload` `endReload` `afterInterrupt` | @api/DataStore, @api/Settings, @webpack/common, cinder, cinder/stores, cinder/welcome, plugin GifProviderSwitcher, plugin ShowHiddenChannels |
 | `wait` | Hold a request until a plugin’s async code has an answer. | `runJobs` `waitIO` | - | @api/MessageEvents, plugin GifProviderSwitcher |
+| `settings.open` | A way into Cinder’s settings from Discord’s own. | - | - | - |
 | `settings.pages` | A list of the plugins and a page for each, made from describe(). | - | - | - |
 | `settings.component` | A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>. | `uiSet` `pointerInside` | `uiSchedule` `uiClick` `uiInput` | @api/MessageAccessories, cinder/ui |
 | `fetch` | The plugin’s own web requests. Never with Discord’s session. | `fetch` | `fetchDone` | cinder |

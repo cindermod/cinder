@@ -2,6 +2,7 @@
  "features": [
   {
    "id": "core",
+   "name": "Cinder’s basics",
    "what": "Log, clock, timers, settings, plugin data, the list of plugins. Every host has it.",
    "functions": [
     "log",
@@ -36,6 +37,7 @@
   },
   {
    "id": "wait",
+   "name": "waiting for an answer before a message is sent",
    "what": "Hold a request until a plugin’s async code has an answer.",
    "functions": [
     "runJobs",
@@ -47,7 +49,18 @@
    "android": "can't"
   },
   {
+   "id": "settings.open",
+   "name": "Cinder’s row in Discord’s settings",
+   "what": "A way into Cinder’s settings from Discord’s own.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "createList and SETTING_RENDERER_CONFIG, already hooked.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "settings.pages",
+   "name": "settings pages",
    "what": "A list of the plugins and a page for each, made from describe().",
    "functions": [],
    "calls": [],
@@ -57,6 +70,7 @@
   },
   {
    "id": "settings.component",
+   "name": "this plugin’s own settings",
    "what": "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>.",
    "functions": [
     "uiSet",
@@ -74,6 +88,7 @@
   },
   {
    "id": "fetch",
+   "name": "loading things from the internet",
    "what": "The plugin’s own web requests. Never with Discord’s session.",
    "functions": [
     "fetch"
@@ -87,6 +102,7 @@
   },
   {
    "id": "gateway.events",
+   "name": "following what happens in Discord",
    "what": "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores.",
    "functions": [
     "fluxWant",
@@ -107,6 +123,7 @@
   },
   {
    "id": "gateway.rewrite",
+   "name": "changing what Discord receives",
    "what": "Change or drop a gateway event before Discord handles it.",
    "functions": [
     "gatewayWant",
@@ -121,6 +138,7 @@
   },
   {
    "id": "gateway.send",
+   "name": "changing your status and activity",
    "what": "Change what Discord sends to the gateway (presence, voice state).",
    "functions": [],
    "calls": [
@@ -132,6 +150,7 @@
   },
   {
    "id": "gateway.inject",
+   "name": "updating messages on screen",
    "what": "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message.",
    "functions": [
     "inject"
@@ -143,6 +162,7 @@
   },
   {
    "id": "rest",
+   "name": "asking Discord’s servers",
    "what": "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers.",
    "functions": [
     "rest"
@@ -156,6 +176,7 @@
   },
   {
    "id": "http.request",
+   "name": "changing requests to Discord",
    "what": "Change the body of an API request.",
    "functions": [],
    "calls": [
@@ -167,6 +188,7 @@
   },
   {
    "id": "http.response",
+   "name": "changing Discord’s answers",
    "what": "Change the answer to an API request before Discord sees it.",
    "functions": [],
    "calls": [
@@ -178,6 +200,7 @@
   },
   {
    "id": "http.block",
+   "name": "stopping requests to Discord",
    "what": "Don’t send an API request.",
    "functions": [],
    "calls": [
@@ -189,6 +212,7 @@
   },
   {
    "id": "http.url",
+   "name": "changing Discord’s searches",
    "what": "Change the address and query of an API GET request.",
    "functions": [],
    "calls": [
@@ -200,6 +224,7 @@
   },
   {
    "id": "message.send",
+   "name": "changing messages you send",
    "what": "Run the send and edit listeners on a message the user typed, once. The runtime builds it on http.request; a host may call it earlier.",
    "functions": [],
    "calls": [
@@ -211,6 +236,7 @@
   },
   {
    "id": "clipboard",
+   "name": "copying text",
    "what": "Copy text.",
    "functions": [
     "copy"
@@ -222,6 +248,7 @@
   },
   {
    "id": "links",
+   "name": "opening links",
    "what": "Open a web link.",
    "functions": [
     "openUrl"
@@ -233,6 +260,7 @@
   },
   {
    "id": "navigate",
+   "name": "opening channels and profiles",
    "what": "Go to a channel, a message or a profile.",
    "functions": [
     "navigate"
@@ -244,6 +272,7 @@
   },
   {
    "id": "links.hook",
+   "name": "changing links you open",
    "what": "See, change or stop a link Discord is about to open.",
    "functions": [],
    "calls": [
@@ -256,6 +285,7 @@
   },
   {
    "id": "toast",
+   "name": "short messages on screen",
    "what": "A short message on screen.",
    "functions": [
     "toast"
@@ -267,6 +297,7 @@
   },
   {
    "id": "notice",
+   "name": "the bar at the top",
    "what": "The bar across the top, with a button.",
    "functions": [
     "noticeShow",
@@ -281,6 +312,7 @@
   },
   {
    "id": "notify",
+   "name": "notifications",
    "what": "A system notification while the app is open, and the notification log.",
    "functions": [
     "notify",
@@ -298,6 +330,7 @@
   },
   {
    "id": "menu.message",
+   "name": "the menu of a message",
    "what": "Entries in the menu of a message.",
    "functions": [],
    "calls": [
@@ -310,6 +343,7 @@
   },
   {
    "id": "menu.user",
+   "name": "the menu of a user",
    "what": "Entries in the menu of a user.",
    "functions": [],
    "calls": [
@@ -322,6 +356,7 @@
   },
   {
    "id": "menu.channel",
+   "name": "the menu of a channel",
    "what": "Entries in the menu of a channel, thread or group.",
    "functions": [],
    "calls": [
@@ -334,6 +369,7 @@
   },
   {
    "id": "menu.guild",
+   "name": "the menu of a server",
    "what": "Entries in the menu of a server.",
    "functions": [],
    "calls": [
@@ -346,6 +382,7 @@
   },
   {
    "id": "menu.role",
+   "name": "the menu of a role",
    "what": "Entries in the menu of a role (Vencord’s dev-context).",
    "functions": [],
    "calls": [
@@ -358,6 +395,7 @@
   },
   {
    "id": "menu.expression",
+   "name": "the menu of an emoji or sticker",
    "what": "Entries in the menu of an emoji or sticker.",
    "functions": [],
    "calls": [
@@ -370,6 +408,7 @@
   },
   {
    "id": "menu.element",
+   "name": "this plugin’s own menu",
    "what": "A menu that a plugin’s own element opens.",
    "functions": [
     "contextMenuOpen"
@@ -383,6 +422,7 @@
   },
   {
    "id": "modal",
+   "name": "this plugin’s own window",
    "what": "A plugin’s own window: an element tree, text fields, pictures.",
    "functions": [
     "modalOpen",
@@ -397,6 +437,7 @@
   },
   {
    "id": "commands",
+   "name": "slash commands",
    "what": "Slash commands: run them when sent, and list them while typing.",
    "functions": [],
    "calls": [
@@ -409,6 +450,7 @@
   },
   {
    "id": "composer.text",
+   "name": "the text in the message box",
    "what": "Read, add to and replace the text in the message box.",
    "functions": [
     "draftText",
@@ -424,6 +466,7 @@
   },
   {
    "id": "composer.refuse",
+   "name": "keeping messages from being sent",
    "what": "Keep a typed message from being sent.",
    "functions": [],
    "calls": [
@@ -435,6 +478,7 @@
   },
   {
    "id": "slot.chatbar",
+   "name": "buttons next to the message box",
    "what": "Buttons next to the message box.",
    "functions": [],
    "calls": [],
@@ -444,6 +488,7 @@
   },
   {
    "id": "slot.message",
+   "name": "additions below messages",
    "what": "Elements under a message, or above its text.",
    "functions": [
     "messageTopSlot"
@@ -455,6 +500,7 @@
   },
   {
    "id": "slot.serverList",
+   "name": "additions to the server list",
    "what": "Elements in the server list.",
    "functions": [],
    "calls": [],
@@ -464,6 +510,7 @@
   },
   {
    "id": "slot.account",
+   "name": "the panel of your account",
    "what": "Elements above the account panel.",
    "functions": [],
    "calls": [],
@@ -473,6 +520,7 @@
   },
   {
    "id": "slot.settingsFooter",
+   "name": "text below Discord’s settings",
    "what": "Text under Discord’s settings list.",
    "functions": [],
    "calls": [],
@@ -482,6 +530,7 @@
   },
   {
    "id": "message.click",
+   "name": "tapping messages",
    "what": "A click on a message with its keys and count, and the reply and edit it can start.",
    "functions": [
     "messageClicksOn"
@@ -495,6 +544,7 @@
   },
   {
    "id": "text.messageHeader",
+   "name": "text next to the time of a message",
    "what": "Text and icons after the time of a message.",
    "functions": [],
    "calls": [
@@ -506,6 +556,7 @@
   },
   {
    "id": "text.authorName",
+   "name": "names on messages",
    "what": "The author’s name on a message.",
    "functions": [],
    "calls": [
@@ -517,6 +568,7 @@
   },
   {
    "id": "text.memberRow",
+   "name": "text in the member list",
    "what": "Text after a name in the member list, and the owner’s crown.",
    "functions": [],
    "calls": [
@@ -529,6 +581,7 @@
   },
   {
    "id": "text.dmRow",
+   "name": "text in the list of private chats",
    "what": "Text after a name in the list of private chats.",
    "functions": [],
    "calls": [
@@ -540,6 +593,7 @@
   },
   {
    "id": "text.channelRow",
+   "name": "text in the channel list",
    "what": "The name of a channel in a server’s list.",
    "functions": [
     "channelListRows"
@@ -554,6 +608,7 @@
   },
   {
    "id": "text.typing",
+   "name": "the typing text",
    "what": "The text of the typing indicator.",
    "functions": [],
    "calls": [
@@ -566,6 +621,7 @@
   },
   {
    "id": "color.user",
+   "name": "the colour of names",
    "what": "The colour of a name where Discord doesn’t use the role colour.",
    "functions": [],
    "calls": [
@@ -577,6 +633,7 @@
   },
   {
    "id": "redraw",
+   "name": "updating what is on screen",
    "what": "Draw again after something a plugin shows has changed.",
    "functions": [
     "requestRedraw",
@@ -589,6 +646,7 @@
   },
   {
    "id": "image.inline",
+   "name": "small pictures in text",
    "what": "A small icon or picture inside a line of text.",
    "functions": [
     "iconMarker",
@@ -601,6 +659,7 @@
   },
   {
    "id": "image.decode",
+   "name": "working with pictures",
    "what": "The pixels of a picture, to draw on a canvas.",
    "functions": [
     "decodeImage"
@@ -612,6 +671,7 @@
   },
   {
    "id": "files.pick",
+   "name": "choosing files",
    "what": "Let the user choose a file.",
    "functions": [
     "openFile"
@@ -626,6 +686,7 @@
   },
   {
    "id": "speech",
+   "name": "speaking text aloud",
    "what": "Speak a text aloud. New: today it is inside VcNarrator’s C++.",
    "functions": [],
    "calls": [],
@@ -636,6 +697,7 @@
   },
   {
    "id": "theme",
+   "name": "Discord’s colours",
    "what": "Read and change the client’s colours.",
    "functions": [
     "themeTokens",
@@ -648,6 +710,7 @@
   },
   {
    "id": "assets",
+   "name": "Discord’s own pictures",
    "what": "Replace pictures of Discord’s own.",
    "functions": [
     "assetOverrides",
@@ -660,6 +723,7 @@
   },
   {
    "id": "loading.quotes",
+   "name": "the loading screen",
    "what": "The sentences on the loading screen.",
    "functions": [
     "loadingQuotes",
@@ -672,6 +736,7 @@
   },
   {
    "id": "keys",
+   "name": "keyboard shortcuts",
    "what": "Keyboard shortcuts.",
    "functions": [
     "keyPressedWithin",
@@ -687,6 +752,7 @@
   },
   {
    "id": "voice.elapsed",
+   "name": "the time in a call",
    "what": "How long this account has been in its call, for the native timer.",
    "functions": [],
    "calls": [
@@ -698,6 +764,7 @@
   },
   {
    "id": "native.lists",
+   "name": "lists inside Discord",
    "what": "Lists that C++ plugins ask the runtime for while Discord draws.",
    "functions": [],
    "calls": [
@@ -710,6 +777,7 @@
   },
   {
    "id": "updater",
+   "name": "updating Cinder from inside the app",
    "what": "Cinder’s own updates through its launcher.",
    "functions": [
     "updateInfo",

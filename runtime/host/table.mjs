@@ -15,6 +15,11 @@ const listed = features.flatMap(f => f.functions);
 for (const n of natives) if (listed.filter(x => x === n).length !== 1) problems.push(`__native.${n} must be in exactly one feature`);
 for (const n of listed) if (!natives.includes(n)) problems.push(`contract.json names __native.${n}, which js.cpp doesn't have`);
 
+const { events } = JSON.parse(read("gateway.json"));
+const { NEVER } = await import("./gateway.mjs");
+for (const [type, fields] of Object.entries(events)) for (const f of fields)
+    if (f.split(".").some(p => NEVER.test(p))) problems.push(`gateway.json: ${type} must not pass on ${f}`);
+
 const ids = new Set(features.map(f => f.id));
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
 for (const f of folders) if (!plugins[f]) problems.push(`plugins.json has no entry for ${f}`);
@@ -40,7 +45,7 @@ const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.ma
 
 // The parts of the work: each can be built on its own once the foundation is there.
 const PARTS = [
-    ["Foundation (phase 2)", "core settings.pages settings.component message.send fetch clipboard links"],
+    ["Foundation (phase 2)", "core settings.open settings.pages settings.component message.send fetch clipboard links"],
     ["1. Events and network", "gateway.events gateway.rewrite gateway.send gateway.inject rest http.request http.response http.block http.url"],
     ["2. Menus, windows, messages to the user", "toast notice notify navigate modal menu.message menu.user menu.channel menu.guild menu.role menu.expression menu.element"],
     ["3. Message box and commands", "commands composer.text composer.refuse slot.chatbar"],

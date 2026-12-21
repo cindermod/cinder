@@ -1,0 +1,148 @@
+// The part of a phone host that is the same for every client and system. It runs in the runtime's own
+// JavaScript engine, before cinder.js, and builds globalThis.__native from the files in features/.
+// docs/host-contract.md says how to add one.
+//
+//   plugins <-> cinder.js <-> __native <-> features/<id>.js <-> link <-> the system, or a client of Discord's
+//
+// createHost(link, features, contract): link is what the native side provides.
+//   info       { platform, arch }
+//   native     functions that go into __native as they are (the feature "core")
+//   system     ids of the features the native side implements itself, whatever client runs
+//   send(session, feature, name, args)   to the system (session 0) or to a client. args is JSON text.
+//              Returns JSON text, or nothing. Only the system may answer with a value.
+//   log(level, text)
+//
+// The native side calls the returned object (globalThis.__host):
+//   connect(client) -> session           a client of Discord's started ("react-native", "phoenix").
+//                                        One of the same name that was running is over.
+//   disconnect(session)
+//   state(session, feature, state)       "starting", "yes" or "missing"
+//   from(session, feature, name, args)   a client or the system calls the runtime. JSON text both ways.
+//   info()                               for __native.hostInfo
+export function createHost(link, features, contract) {
+    const STATES = new Set(["starting", "yes", "missing"]);
+    // What a function answers when it can't work. The others answer false.
+    const NOTHING = { draftText: "", themeTokens: "", iconMarker: "", imageMarker: "", nativeHelpers: "[]", channelListRows: 0,
+        themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
+    // The shims have their own way without these, and look whether they are there.
+    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+
+    // A plugin's own hook ("hook.linkTrust") is a feature like any other, without functions.
+    const all = [...contract.features, ...Object.keys(contract.hooks).map(id => ({ id: `hook.${id}`, functions: [] }))];
+    const known = new Set(all.map(f => f.id));
+    const system = new Set(link.system);
+    const sessions = new Map();   // session -> { client, states: Map(feature -> state) }
+    let last = 0, active = 0;     // the client that started last is the one on screen
+    const cinder = (entry, ...args) => globalThis.__cinder?.[entry]?.(...args);
+
+    // ---- states -------------------------------------------------------------------------------
+    function stateOf(id) {
+        if (id === "core" || system.has(id)) return "yes";
+        const client = sessions.get(active);
+        // Before a client has started, nobody knows. A client says what it has when it connects.
+        return client ? client.states.get(id) ?? "no" : modules.has(id) ? "starting" : "no";
+    }
+    const modules = new Map();     // id -> what features/<id>.js made
+    const connected = new Set();   // features whose connected() ran last
+    let announced = "";
+    // Runs after every change. A feature that begins to work gets connected() once, one that stops
+    // disconnected() once, whatever the reason: the client went away, reloaded or was replaced.
+    function changed(restarted) {
+        for (const [id, m] of modules) {
+            const on = stateOf(id) === "yes";
+            if (connected.has(id) && (!on || (restarted && !system.has(id)))) { connected.delete(id); run(id, "disconnected", m.disconnected); }
+            if (on && !connected.has(id)) { connected.add(id); run(id, "connected", m.connected); }
+        }
+        const now = info();
+        if (now !== announced) { announced = now; run("host", "hostChanged", () => cinder("hostChanged")); }
+    }
+    function run(id, what, fn) {
+        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${e?.stack ?? e}`); }
+    }
+    function info() {
+        const states = {};
+        for (const { id } of all) states[id] = stateOf(id);
+        return JSON.stringify({ contract: 1, ...link.info, client: sessions.get(active)?.client ?? null, features: states });
+    }
+
+    function over(session) {
+        sessions.delete(session);
+        for (const [n, w] of waiting) if (w.session === session) waiting.delete(n);
+    }
+
+    // ---- features -----------------------------------------------------------------------------
+    const told = new Set();
+    function unavailable(id) {
+        const who = globalThis.__cinder?.currentOwner?.() ?? "Cinder";
+        if (told.has(who + id)) return;
+        told.add(who + id);
+        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`);
+    }
+    for (const [id, make] of Object.entries(features)) {
+        if (!known.has(id)) throw new Error(`host: ${id} is not in contract.json`);
+        modules.set(id, make({
+            // Tells the system or the client to do something. False when nobody can. The system may
+            // answer with a value; a client works on another thread, so from there it is only true.
+            send(name, ...args) {
+                if (stateOf(id) !== "yes") { unavailable(id); return false; }
+                const out = link.send(system.has(id) ? 0 : active, id, name, JSON.stringify(args));
+                return system.has(id) && typeof out === "string" ? JSON.parse(out) : out !== false;
+            },
+            // The runtime answered {"pending": n}: when httpDone(n, text) comes, the client that asked gets
+            // answer(n, convert(text)). Once. Not when that client is over or has stopped waiting.
+            later(n, session, convert) { waiting.set(n, { id, session, convert }); },
+            cinder,
+            state: () => stateOf(id),
+            log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
+        }));
+    }
+    const waiting = new Map();   // see later()
+    function answer(n, text) {
+        const w = waiting.get(n);
+        if (!waiting.delete(n) || !sessions.has(w.session)) return false;
+        link.send(w.session, w.id, "answer", JSON.stringify([n, w.convert(text)]));
+        return true;
+    }
+    const native = {};
+    for (const f of contract.features) for (const name of f.functions) {
+        const fn = f.id === "core" ? link.native[name] : modules.get(f.id)?.native?.[name];
+        if (fn) native[name] = fn;
+        else if (!ABSENT.has(name)) native[name] = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
+    }
+    native.hostInfo = info;
+    native.httpDone = answer;
+    globalThis.__native = native;
+
+    return globalThis.__host = {
+        connect(client, ids) {
+            for (const [s, c] of sessions) if (c.client === client) over(s);
+            active = ++last;
+            sessions.set(active, { client, states: new Map(ids.map(id => [id, "starting"])) });
+            changed(true);
+            return active;
+        },
+        disconnect(session) {
+            if (!sessions.has(session)) return;
+            over(session);
+            const was = active;
+            active = [...sessions.keys()].pop() ?? 0;
+            changed(was !== active);
+        },
+        state(session, id, state) {
+            const c = sessions.get(session);
+            if (!c || !STATES.has(state) || !c.states.has(id) || c.states.get(id) === state) return;
+            c.states.set(id, state);
+            changed(false);
+        },
+        from(session, id, name, args) {
+            if (session !== 0 && !sessions.has(session)) return;   // a client that is over
+            // The client's time ran out, and it has gone on without the answer.
+            if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
+            const fn = modules.get(id)?.from?.[name];
+            if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
+            const out = fn(...JSON.parse(args), session);
+            return out === undefined ? undefined : JSON.stringify(out);
+        },
+        info,
+    };
+}
