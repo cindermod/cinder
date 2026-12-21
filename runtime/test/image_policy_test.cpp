@@ -24,6 +24,28 @@ int main() {
         s[2] = 0;
         assert(decode(p, s.size()) == 0);
     }
+    // A cached avatar can recover after a 503 without eviction or a new key.
+    using namespace std::chrono_literals;
+    const auto now = FetchState::Clock::time_point{};
+    FetchState fetch;
+    assert(fetch.begin(false, now));
+    assert(!fetch.begin(false, now + 1s));  // still in flight
+    fetch.finish(false, 503, now + 2s);
+    assert(!fetch.loading);
+    assert(!fetch.begin(false, now + 31s));
+    assert(fetch.begin(false, now + 32s));  // hits did not extend the cooldown
+    assert(!fetch.begin(false, now + 32s));
+    fetch.finish(true, 200, now + 33s);
+    assert(!fetch.begin(true, now + 1h));
+
+    fetch = {};  // the slot was reused
+    assert(fetch.begin(false, now));
+    fetch.finish(false, 404, now);
+    assert(!fetch.begin(false, now + 30s));
+    assert(fetch.begin(false, now + 5min));
+    fetch.finish(false, 0, now + 5min);
+    assert(fetch.begin(false, now + 5min + 30s));
+
     struct Slot { int used; bool available; };
     Slot slots[] = {{1, false}, {4, true}, {2, true}};
     auto ready = [](const Slot& s) { return s.available; };
