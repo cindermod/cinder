@@ -27,6 +27,7 @@ const identify = (status, activities, since = 0, afk = false) =>
     C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "secret-token", presence: { status, since, activities, afk } } })) || "same";
 const fresh = () => logs.splice(0);
 
+ok("the description doesn't promise what isn't on Cinder", !/listen along|continue playing/i.test(Plugin.description) && /log whether Phoenix keeps/.test(Plugin.description));
 check("summary: fixed words and numbers only", summary({ status: "idle", since: AWAY, afk: true, activities: [SPOTIFY, CUSTOM, GAME] }),
     "status idle (auto idle), afk true, activity types [2, 4, 0], spotify true");
 check("summary: odd shapes don't throw, and print nothing of theirs", [summary(null), summary({ status: "ada@example.test", activities: [null, { type: "x" }, { type: 1.5 }, { type: 1e9 }] })],
