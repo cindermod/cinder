@@ -79,7 +79,9 @@ export function observe(p: any, fresh = false) {
 
 export default definePlugin({
     name: "SpotifyCrack",
-    description: "Free listen along, no auto-pausing in voice chat, and allows activity to continue playing when idling",
+    // Vencord's also says "free listen along" and "allows activity to continue playing when idling":
+    // neither is on Cinder (see above).
+    description: "No Spotify auto-pausing in voice chat. Can also log whether Phoenix keeps your Spotify activity when idling.",
     tags: ["Media", "Utility", "Activity"],
     authors: [Devs.Cyn, Devs.Nuckyz],
     settings,
