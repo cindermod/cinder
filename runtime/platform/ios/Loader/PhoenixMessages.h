@@ -9,10 +9,21 @@ NS_ASSUME_NONNULL_BEGIN
 /// invite or gift link stays as it is.
 FOUNDATION_EXPORT NSData *_Nullable CinderRewriteMessage(NSURLRequest *request, NSData *_Nullable body, CinderTransform transform);
 
-/// Call with a text that another hook's plugins wrote for a message. CinderRewriteMessage then leaves
-/// it alone, so a message is not changed twice if Discord's other client ever sends through Phoenix.
-/// Keeps only fingerprints, of the last 500. Any thread.
-FOUNDATION_EXPORT void CinderMarkChanged(NSString *text, NSString *channel);
+/// A message whose text was changed before it became a request.
+@interface CinderChange : NSObject
+@property(atomic) BOOL sent;     // its request has been seen
+@property(atomic) BOOL waiting;  // it is still in the message box
+@end
+
+/// Call when plugins have changed `typed` to `changed` somewhere else: in the message box, or in React
+/// Native. CinderRewriteMessage then leaves that message alone, so none is changed twice. `added` are
+/// the new parts, if known: Phoenix can send a text in another form than its box shows (mentions).
+/// Keeps fingerprints and `added` of the last 200, no messages. Any thread.
+FOUNDATION_EXPORT CinderChange *CinderMarkChanged(NSString *typed, NSString *changed, NSArray<NSString *> *_Nullable added);
+/// Whether `text` is only a GIF, invite or gift link. Those stay as they are.
+FOUNDATION_EXPORT BOOL CinderIsPickedLink(NSString *text);
+/// Whether `text` is a changed text that is still in the message box.
+FOUNDATION_EXPORT BOOL CinderIsWaiting(NSString *text);
 
 /// Runs the plugins on messages in the requests that code for which `ours` says YES gives to
 /// URLSession. `seen` is called for each request to Discord's API from there. NO if there is

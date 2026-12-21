@@ -22,6 +22,7 @@ PHOENIX = "Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
 PHOENIX_NEEDS = {
     "the settings entry": (b"_TtC14LibdiscordHost9ScrollBox\0", b"settings.row.account"),
     "changing messages": (b"\0dataTaskWithRequest:completionHandler:\0",),
+    "showing the changed text at once": (b"_TtC14LibdiscordHost8InputBox\0", b"\0chatInput\0", b"8Handlers\0", b"\0hardwareEnterPressed\0"),
 }
 # (version, build) the loader was checked with. host.js is bytecode for this engine and jsi.h its interface.
 TESTED = {("359.0", "127764")}

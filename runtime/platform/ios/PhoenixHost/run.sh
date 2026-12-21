@@ -46,8 +46,8 @@ xcrun simctl spawn "$udid" defaults write $id Cinder.iOS.welcomeSeen -bool YES
 run() { xcrun simctl launch --console-pty "$udid" $id "$@" 2>/dev/null | tr -d '\r' | grep -aE '^(ok|FAIL|crashing|  )' || true; }
 run | tee "$work/result.txt"
 # Two crashes in a row with Cinder in place: on, left out, on.
-for expected in "messages-ready settings-ready messages" "messages-skipped settings-skipped" "messages-ready settings-ready messages"; do
+for expected in "messages-ready draft-ready settings-ready messages" "messages-skipped settings-skipped" "messages-ready draft-ready settings-ready messages"; do
     line=$(run -crash YES)
     if [ "$line" = "crashing with $expected" ]; then echo "ok   $line"; else echo "FAIL $line, expected $expected"; fi
 done | tee -a "$work/result.txt"
-[ "$(grep -c '^ok' "$work/result.txt")" = 11 ] && ! grep -q '^FAIL' "$work/result.txt"
+[ "$(grep -c '^ok' "$work/result.txt")" = 16 ] && ! grep -q '^FAIL' "$work/result.txt"

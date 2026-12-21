@@ -13,6 +13,7 @@
 #import "Host.h"
 #import "Loader.h"
 #import "Phoenix.h"
+#import "PhoenixClient.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHost = @"Cinder.iOS.host";
@@ -52,15 +53,8 @@ static CinderLoader *loader;
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
     CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
     CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };
-    if (on) loader.transform = ^NSString *(NSString *text, NSString *channel) {
-        static NSInteger session;
-        static dispatch_once_t once;
-        dispatch_once(&once, ^{
-            session = [CinderHost.shared connect:@"phoenix" features:@[@"message.send"] receive:^(NSString *feature, NSString *name, NSString *args) {}];
-            [CinderHost.shared state:session feature:@"message.send" is:@"yes"];
-        });
-        return [CinderHost.shared messageIn:session text:text channel:channel];
-    };
+    CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
+    if (on) loader.transform = ^(NSString *text, NSString *channel) { return [CinderPhoenixClient.shared message:text channel:channel]; };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
                                                                  clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
     if (![watch begin]) {
@@ -182,7 +176,8 @@ static CinderLoader *loader;
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
         }
-        CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; });
+        CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
+                          ^{ [self count:@"draft"]; });
         [self showWelcome];
     });
 }
