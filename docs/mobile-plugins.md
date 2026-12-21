@@ -1,0 +1,259 @@
+# Plugins on phones
+
+Made by `node runtime/host/table.mjs` from `runtime/host/contract.json` and `runtime/host/plugins.json`. Change those, not this page. What the names mean is in [host-contract.md](host-contract.md).
+
+This is a plan from reading the code. Nothing in it has been tested on a phone yet, except TextReplace and SendTimestamps.
+
+| | Plugins |
+| --- | --- |
+| Work from their normal file once the host functions exist | 80 |
+| Also need a hook of their own in the phone client | 18 |
+| Need a decision first | 5 |
+| Make no sense on a phone | 11 |
+| **All** | **114** |
+
+## Order of the work
+
+"New" is how many plugins have everything they need once that part is there too, if the parts are built in this order.
+
+| Part | Host functions | New | Total | Plugins |
+| --- | --- | --- | --- | --- |
+| Foundation (phase 2) | `core` `settings.pages` `settings.component` `message.send` `fetch` `clipboard` `links` | 4 | 4 | ClearURLs, SendTimestamps, TextReplace, Unindent |
+| 1. Events and network | `gateway.events` `gateway.rewrite` `gateway.send` `gateway.inject` `rest` `http.request` `http.response` `http.block` `http.url` | 12 | 16 | AnonymiseFileNames, BetterSearch, BlurNSFW, GameActivityToggle, IgnoreActivities, iLoveSpam, NoBlockedMessages, NoProfileThemes, NoReplyMention, NoTrack, OnePingPerDM, SilentTyping |
+| 2. Menus, windows, messages to the user | `toast` `notice` `notify` `navigate` `modal` `menu.message` `menu.user` `menu.channel` `menu.guild` `menu.role` `menu.expression` `menu.element` | 35 | 51 | AccountPanelServerProfile, BetterRoleContext, BetterSessions, BiggerStreamPreview, CopyEmojiMarkdown, CopyFileContents, CopyUserURLs, CustomRPC, Dearrow, ExpressionManager, GreetStickerPicker, HideMedia, ImplicitRelationships, KeepCurrentChannel, MemberCount, MutualGroupDMs, NewGuildSettings, PauseInvitesForever, PermissionsViewer, ReadAllNotificationsButton, RelationshipNotifier, ReplaceGoogleSearch, ReverseImageSearch, ReviewDB, ServerInfo, ShowConnections, ShowTimeoutDuration, UnsuppressEmbeds, UserVoiceShow, ValidReply, ValidUser, ViewIcons, ViewRaw, VoiceDownload, WhoReacted |
+| 3. Message box and commands | `commands` `composer.text` `composer.refuse` `slot.chatbar` | 8 | 59 | BetterFormatting, CustomCommands, FriendInvites, JumpToTop, PreviewMessage, QuickMention, SilentMessageToggle, SpotifyShareCommands |
+| 4. Message rows | `text.messageHeader` `text.authorName` `slot.message` `image.inline` `redraw` `message.click` | 7 | 66 | MessageClickActions, MessageLatency, MessageLinkEmbeds, ShowHiddenThings, ShowMeYourName, Translate, UserMessagesPronouns |
+| 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 9 | 75 | ForceOwnerCrown, PlatformIndicators, RoleColorEverywhere, ServerListIndicators, Settings, ShowHiddenChannels, SpotifyControls, TypingIndicator, TypingTweaks |
+| 6. System | `files.pick` `image.decode` `speech` `links.hook` | 4 | 79 | AddAttachments, OpenInApp, petpet, VcNarrator |
+| 7. Waiting for async code | `wait` | 1 | 80 | GifProviderSwitcher |
+| 8. One hook per plugin | `voice.elapsed` `native.lists` `theme` | 18 | 98 | AlwaysExpandRoles, AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoServerEmojis, NoSystemBadge, NoTypingAnimation, PinDMs, ReplyTimestamp, ShikiCodeblocks, VolumeBooster |
+
+## Host functions by number of plugins
+
+"Needed by" are plugins that don't work without it. "Better with" are plugins that lose a part. Size is a guess for the React Native client: S small, M medium, L large.
+
+| Host function | Needed by | Better with | Size | Where in the React Native client |
+| --- | --- | --- | --- | --- |
+| `gateway.events` | 65 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
+| `rest` | 27 | 0 | S | Discord’s HTTP module. |
+| `menu.message` | 24 | 0 | M | LongPressMessageActionSheet: long press on a message. |
+| `toast` | 21 | 0 | S | design/mana/components/Toast. |
+| `modal` | 13 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
+| `http.response` | 13 | 1 | M | Discord’s HTTP module. |
+| `gateway.inject` | 12 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
+| `fetch` | 12 | 0 | S | No hook. The system’s HTTP client. |
+| `clipboard` | 10 | 1 | S | No hook. The system clipboard. |
+| `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. |
+| `menu.user` | 8 | 1 | M | The profile sheet and its overflow menu. |
+| `settings.component` | 8 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
+| `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
+| `navigate` | 7 | 0 | S | Discord’s own router, and the sheet of a user’s profile. |
+| `links` | 6 | 0 | S | No hook. The system opens it. |
+| `commands` | 5 | 1 | M | The command index store and the composer’s send. |
+| `menu.guild` | 5 | 1 | S | GuildActionSheet. |
+| `http.request` | 5 | 0 | M | Discord’s HTTP module. |
+| `slot.chatbar` | 4 | 3 | M | ChatInput’s action buttons. |
+| `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet. |
+| `composer.text` | 4 | 1 | S | DraftStore and the composer’s ref (insertText, setText). |
+| `text.messageHeader` | 4 | 0 | M | RowGenerator. |
+| `gateway.send` | 3 | 2 | S | The gateway socket’s send. |
+| `image.inline` | 3 | 2 | M | Rows take icons as data. No markers in the text. |
+| `redraw` | 3 | 1 | S | Change listeners of the stores the rows use. |
+| `menu.element` | 2 | 2 | S | No hook. A sheet of our own, on long press. |
+| `slot.message` | 2 | 2 | L | RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own. |
+| `http.block` | 2 | 1 | S | Discord’s HTTP module. |
+| `files.pick` | 2 | 0 | S | No hook. The system’s file and photo picker. |
+| `menu.expression` | 2 | 0 | S | The emoji and sticker sheets. |
+| `text.channelRow` | 2 | 0 | S | ChannelItem. |
+| `text.memberRow` | 2 | 0 | M | The member list’s row. |
+| `color.user` | 1 | 1 | M | Each place on its own: voice users, mentions, typing. |
+| `http.url` | 1 | 1 | S | Discord’s HTTP module. |
+| `menu.role` | 1 | 1 | S | UserProfileRolesCard: a long press we add. |
+| `wait` | 1 | 1 | - | Not possible: Apple’s engine runs no jobs while a call is open. Needs an async way in (see “Changes to the shared runtime”). |
+| `image.decode` | 1 | 0 | S | No hook. The system’s decoder. |
+| `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
+| `message.click` | 1 | 0 | M | double_tap_to_react: a double tap. |
+| `native.lists` | 1 | 0 | S | Part of the hooks that need them. |
+| `slot.account` | 1 | 0 | M | Phones have no such panel. The You tab, or above the tab bar. |
+| `slot.serverList` | 1 | 0 | M | The top of the server list. |
+| `slot.settingsFooter` | 1 | 0 | S | createList, already hooked: a section of ours. |
+| `speech` | 1 | 0 | S | No hook. The system’s speech. |
+| `text.authorName` | 1 | 0 | S | RowGenerator. |
+| `text.typing` | 1 | 0 | S | useTypingText. |
+| `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
+| `notify` | 0 | 12 | S | No hook. The system’s local notifications; asks the user for permission. |
+| `notice` | 0 | 2 | M | NoticeActionCreators, or a sheet of our own. |
+| `composer.refuse` | 0 | 1 | S | The composer’s send. |
+| `text.dmRow` | 0 | 1 | S | MessagesItemChannel. |
+| `theme` | 0 | 1 | L | The theme context provider. |
+
+## Plugins that work from their normal file
+
+"Android" says whether the same contract is enough there: *different* means the Android host needs its own code for something that iOS solves in another way.
+
+| Plugin | Needs | Better with | On a phone | Android |
+| --- | --- | --- | --- | --- |
+| AccountPanelServerProfile | `menu.user` `navigate` `gateway.events` | - | No account panel. An entry in your own profile sheet. | same |
+| AddAttachments | `menu.message` `files.pick` `rest` `fetch` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| AnonymiseFileNames | `http.request` | - | Same as on desktop. | same |
+| BetterFormatting | `message.send` `slot.chatbar` `composer.text` `menu.element` `toast` `clipboard` `gateway.events` | - | The right click on its button becomes a long press. | same |
+| BetterRoleContext | `menu.role` `clipboard` `modal` `gateway.events` | - | Long press on a role in a profile. | same |
+| BetterSearch | `http.url` | - | Same as on desktop. | same |
+| BetterSessions | `http.response` `rest` `toast` `settings.component` `gateway.events` | `notify` | Same as on desktop. | same |
+| BiggerStreamPreview | `menu.user` `modal` `rest` `gateway.events` | - | Same as on desktop. | same |
+| BlurNSFW | `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Shown on tap, like a spoiler, instead of on hover. | same |
+| ClearURLs | `message.send` `fetch` | - | Same as on desktop. | same |
+| CopyEmojiMarkdown | `menu.expression` `clipboard` `toast` | - | Long press on an emoji. | same |
+| CopyFileContents | `menu.message` `fetch` `clipboard` `toast` | `notify` | Same as on desktop. | same |
+| CopyUserURLs | `menu.user` `clipboard` | - | Same as on desktop. | same |
+| CustomCommands | `commands` `rest` `gateway.inject` `settings.component` `modal` `gateway.events` | - | Same as on desktop. | same |
+| CustomRPC | `gateway.send` `rest` `settings.component` `modal` `gateway.events` | - | Same as on desktop. | same |
+| Dearrow | `fetch` `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| ExpressionManager | `menu.message` `menu.expression` `rest` `fetch` `modal` `toast` `clipboard` `gateway.events` | - | Same as on desktop. | same |
+| ForceOwnerCrown | `text.memberRow` `gateway.events` | - | Same as on desktop. | same |
+| FriendInvites | `commands` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| GameActivityToggle | `gateway.send` | - | Little to hide: phones report hardly any activity. | same |
+| GifProviderSwitcher | `http.request` `http.response` `fetch` `gateway.rewrite` `wait` `gateway.events` | - | Waits for another GIF service inside a request: needs the async way in. | same |
+| GreetStickerPicker | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
+| HideMedia | `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | `slot.message` | The hover button becomes the menu entry it already has. | same |
+| IgnoreActivities | `gateway.send` | - | Same as on desktop. | same |
+| iLoveSpam | `gateway.rewrite` `http.response` | - | Same as on desktop. | same |
+| ImplicitRelationships | `settings.component` `rest` `toast` `navigate` `gateway.events` | - | Same as on desktop. | same |
+| JumpToTop | `slot.chatbar` `rest` `navigate` `gateway.events` | - | Same as on desktop. | same |
+| KeepCurrentChannel | `navigate` `gateway.events` | - | Same as on desktop. | same |
+| MemberCount | `menu.message` `rest` `gateway.events` | - | Same as on desktop. | same |
+| MessageClickActions | `message.click` `rest` `gateway.inject` `gateway.events` | - | Double tap to reply or edit. Discord uses it for a reaction, so an option decides. Delete needs something else than holding Backspace. | same |
+| MessageLatency | `text.messageHeader` `image.inline` `gateway.events` | - | No hover: the exact time goes into the text. | same |
+| MessageLinkEmbeds | `slot.message` `rest` `navigate` `gateway.events` | `settings.component` | Same as on desktop. | same |
+| MutualGroupDMs | `menu.message` `gateway.events` | - | Same as on desktop. | same |
+| NewGuildSettings | `http.response` `rest` `menu.guild` `gateway.events` | - | Same as on desktop. | same |
+| NoBlockedMessages | `gateway.rewrite` `http.response` `gateway.events` | `http.url` | Same as on desktop. | same |
+| NoProfileThemes | `http.response` `gateway.events` | - | Same as on desktop. | same |
+| NoReplyMention | `message.send` `gateway.events` | - | Same as on desktop. | same |
+| NoTrack | `http.block` `http.request` | - | Discord’s native crash reporter starts before Cinder and is not covered. | same |
+| OnePingPerDM | `gateway.rewrite` `gateway.events` | - | Only while the app is open. Pushes come from Discord’s servers. | same |
+| OpenInApp | `links.hook` `fetch` `toast` | - | Same as on desktop. | different |
+| PauseInvitesForever | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| PermissionsViewer | `menu.user` `menu.channel` `menu.guild` `modal` `rest` `toast` `clipboard` `gateway.events` | `menu.element` `notify` | Same as on desktop. | same |
+| petpet | `commands` `files.pick` `image.decode` `fetch` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| PlatformIndicators | `text.memberRow` `text.messageHeader` `http.response` `image.inline` `redraw` `gateway.events` | `text.dmRow` | Same as on desktop. | same |
+| PreviewMessage | `slot.chatbar` `composer.text` `commands` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| QuickMention | `menu.message` `composer.text` `gateway.events` | - | Same as on desktop. | same |
+| ReadAllNotificationsButton | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| RelationshipNotifier | `http.request` `toast` `navigate` `gateway.events` | `notify` `notice` | Same as on desktop. | same |
+| ReplaceGoogleSearch | `menu.message` `links` | - | Same as on desktop. | same |
+| ReverseImageSearch | `menu.message` `links` | - | Same as on desktop. | same |
+| ReviewDB | `menu.user` `menu.guild` `modal` `fetch` `links` `toast` `rest` `settings.component` `gateway.events` | `notice` `notify` | Same as on desktop. | same |
+| RoleColorEverywhere | `color.user` `gateway.events` | - | Same as on desktop. | same |
+| SendTimestamps | `message.send` | `slot.chatbar` `modal` `composer.text` `clipboard` | Same as on desktop. | same |
+| ServerInfo | `menu.guild` `modal` `rest` `navigate` `gateway.events` | - | Same as on desktop. | same |
+| ServerListIndicators | `slot.serverList` `gateway.events` | - | Same as on desktop. | same |
+| Settings | `slot.settingsFooter` | - | Same as on desktop. | same |
+| ShowConnections | `menu.message` `http.response` `rest` `clipboard` `links` `toast` | `notify` | Same as on desktop. | same |
+| ShowHiddenChannels | `gateway.rewrite` `text.channelRow` `gateway.events` | `gateway.send` `http.response` `http.block` `composer.refuse` `modal` `menu.channel` `redraw` `image.inline` `gateway.inject` | Same as on desktop. | same |
+| ShowHiddenThings | `text.messageHeader` `gateway.events` | - | Same as on desktop. | same |
+| ShowMeYourName | `text.authorName` `gateway.events` | - | Same as on desktop. | same |
+| ShowTimeoutDuration | `menu.message` `gateway.events` | - | Same as on desktop. | same |
+| SilentMessageToggle | `slot.chatbar` `message.send` `gateway.events` | - | Same as on desktop. | same |
+| SilentTyping | `http.block` | `slot.chatbar` `commands` `gateway.inject` | Same as on desktop. | same |
+| SpotifyControls | `slot.account` `rest` `menu.element` `modal` `clipboard` `fetch` `links` `gateway.events` | - | No account panel. The You tab. | same |
+| SpotifyShareCommands | `commands` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| TextReplace | `message.send` `settings.component` | - | Same as on desktop. | same |
+| Translate | `menu.message` `slot.message` `fetch` `settings.component` `toast` `gateway.events` | `slot.chatbar` `message.send` `wait` `modal` | Translating before sending needs the async way in. | same |
+| TypingIndicator | `text.channelRow` `redraw` `image.inline` `gateway.events` | - | Same as on desktop. | same |
+| TypingTweaks | `text.typing` `gateway.events` | `color.user` `image.inline` | Same as on desktop. | same |
+| Unindent | `message.send` | - | Same as on desktop. | same |
+| UnsuppressEmbeds | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
+| UserMessagesPronouns | `text.messageHeader` `http.response` `redraw` `gateway.events` | - | Same as on desktop. | same |
+| UserVoiceShow | `menu.message` `gateway.events` | - | Same as on desktop. | same |
+| ValidReply | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| ValidUser | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| VcNarrator | `speech` `settings.component` `gateway.events` | `gateway.send` | Same as on desktop. | different |
+| ViewIcons | `menu.user` `menu.guild` `menu.channel` `modal` `gateway.events` | - | Same as on desktop. | same |
+| ViewRaw | `menu.message` `modal` `clipboard` `toast` `gateway.events` | `menu.user` `menu.channel` `menu.guild` `menu.role` | Same as on desktop. | same |
+| VoiceDownload | `menu.message` `links` | - | Same as on desktop. | same |
+| WhoReacted | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+
+## Plugins that need a hook of their own
+
+Their work is done in C++ on desktop, inside one Discord view. The phone client needs its own version of that hook, kept in the host.
+
+| Plugin | Hook | Needs | On a phone | Android |
+| --- | --- | --- | --- | --- |
+| AlwaysExpandRoles | UserProfileRolesCard: start with all roles shown | - | Same as on desktop. | same |
+| AlwaysTrust | MaskedLinkStore: every domain counts as trusted | - | Same as on desktop. | same |
+| BetterGifPicker | The GIF picker: the page it opens on, and what a tap on a GIF does | - | Same as on desktop. | same |
+| CallTimer | The status line of the voice panel | `voice.elapsed` `gateway.events` | Same as on desktop. | same |
+| CharacterCounter | ChatInputCharCounter: always shown | - | Phones have a counter near the limit. This shows it always. | same |
+| DontRoundMyTimestamps | The rounding of relative times | - | Same as on desktop. | same |
+| FavoriteEmojiFirst | The emoji list while typing “:”: its order and filter | `native.lists` `gateway.events` | Same as on desktop. | same |
+| GifPaste | The GIF picker: the page it opens on, and what a tap on a GIF does | `composer.text` | Same as on desktop. | same |
+| ImageLink | createMessageContent: keep the link of a picture | - | Same as on desktop. | same |
+| MessageLogger | How a deleted message looks in its row (colour) | `gateway.rewrite` `http.request` `http.response` `menu.message` `menu.channel` `menu.user` `modal` `gateway.events` | Same as on desktop. | same |
+| NoMaskedUrlPaste | What pasting a link over selected text does | - | First check that phones do this at all. | same |
+| NoServerEmojis | The emoji list while typing “:”: its order and filter | `gateway.events` | Same as on desktop. | same |
+| NoSystemBadge | The number on the app icon | - | The number on the app icon. Discord’s servers also set it with a push, which Cinder can’t see. | different |
+| NoTypingAnimation | The dots of TypingIndicator | - | Same as on desktop. | same |
+| PinDMs | The order of the private chats | `menu.user` `menu.channel` `modal` `gateway.inject` `gateway.events` | Same as on desktop. | same |
+| ReplyTimestamp | RowGenerator: the line above a reply | - | Same as on desktop. | same |
+| ShikiCodeblocks | The colours of code blocks (a native view) | `fetch` | Same as on desktop. | same |
+| VolumeBooster | The range of the volume slider in a user’s sheet | - | The audio engine may cut anything above its own limit. Check that first. | same |
+
+## Plugins that need a decision
+
+Our rules say: nothing that works around paid features, DRM or Discord's rollout. These come close or cross that, so nobody should port them before Inimi has decided.
+
+| Plugin | Why | Would need | Android |
+| --- | --- | --- | --- |
+| ClientTheme | Discord sells custom client themes with Nitro. It is also the largest hook for one plugin. | `theme` `settings.component` | same |
+| Experiments | Turns on features that Discord has not rolled out to the account. | `gateway.rewrite` | same |
+| FakeNitro | Stands in for paid features. | `gateway.rewrite` `http.request` `http.response` `gateway.events` | same |
+| FakeProfileThemes | Imitates Nitro’s profile themes. | `http.response` `settings.component` `clipboard` `toast` `gateway.events` | same |
+| SpotifyCrack | Gets around the limits on listening along. | its own hook | same |
+
+## Plugins that make no sense on a phone
+
+| Plugin | Why |
+| --- | --- |
+| AutoDNDWhilePlaying | Phones don’t detect running games. |
+| BetterUploadButton | The “+” on phones already opens the picker with one tap. |
+| CustomIdle | Phones have no idle timer. Leaving the app is what counts. |
+| FullSearchContext | A long press in search results should already open the full message sheet. Check it once on a phone. |
+| LoadingQuotes | Phones have no loading screen with quotes. |
+| NoF1 | There is no F1 key. |
+| QuickReply | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
+| ShowAllMessageButtons | Phones have no hover bar. The message sheet always shows everything. |
+| Updater | An app on a phone can’t replace itself. Cinder’s screen shows the version. |
+| VoiceMessages | Phones record voice messages themselves. |
+| XSOverlay | Sends notifications to a VR overlay on the same PC. |
+
+## Plugins with C++
+
+"One file" says whether the C++ could move into the shared core, so that the plugin is a single file on every platform.
+
+| Plugin | What the C++ does | One file? |
+| --- | --- | --- |
+| AlwaysExpandRoles | Turns the “expanded” flag of the profile’s role list around. | No. It is a flag inside Discord’s view. |
+| AlwaysTrust | Answers yes to “is this domain trusted” and skips the download warning. | Yes. A call links.trusted(url) makes it one file. |
+| BetterGifPicker | Sets the picker’s start page to Favorites. | No. State inside Discord’s view. |
+| BetterUploadButton | Makes a click upload and a right click open the menu. | Not needed on phones. |
+| CallTimer | Adds the time to the voice panel’s status text. | Yes. The time already comes from JavaScript; a call text.voiceStatus makes it one file. |
+| CharacterCounter | Makes the counter visible and writes “123/2000”. | No. It runs per keystroke inside Discord’s view. |
+| DontRoundMyTimestamps | Replaces the rounding of relative times with rounding down. | Yes. A call text.relativeTime(seconds) makes it one file. |
+| FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, together with NoServerEmojis: a call composer.emojiRows(rows). |
+| GifPaste | Passes “insert” instead of “send” when a GIF is picked. | No. One flag inside Discord’s picker. |
+| ImageLink | Answers no to “hide the text that is only this picture’s link”. | No. A question inside Discord’s row builder. |
+| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines. |
+| NoMaskedUrlPaste | Answers “not a link” when pasting over a selection. | No. Inside Discord’s editor. |
+| NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, with FavoriteEmojiFirst. |
+| NoSystemBadge | Stops the taskbar and tray badge. | No. Each system has its own badge. |
+| NoTypingAnimation | Makes the dots’ animation answer “not running”. | No. Inside Discord’s drawing. |
+| PinDMs | Changes the sort key of pinned chats and makes the list sort again. | Partly. A call dms.order(ids) leaves a few lines per client. |
+| ReplyTimestamp | Adds the time to the name in a reply’s preview. | Yes. A call text.replyName(message, name) makes it one file. |
+| ShikiCodeblocks | Recolours the text of code blocks while it is drawn. | No. Only the theme download is JavaScript already. |
+| ShowAllMessageButtons | Adds the extra buttons to the hover bar. | Not needed on phones. |
+| SpotifyCrack | Stops Discord from pausing Spotify in calls. | No. A task inside Discord. |
+| TypingTweaks | Swaps the strings of the typing bar. | Yes. The texts already come from JavaScript, so with text.typing it is one file. |
+| VcNarrator | Speaks through the system’s voices. | Yes. With the function speech it is one file on every system. |
+| VolumeBooster | Raises the end of the volume slider. | No. Inside Discord’s slider. |
+| XSOverlay | Talks to the overlay over a local socket. | Not needed on phones. |
