@@ -18,6 +18,7 @@ check("named as Vencord's", Plugin.name, "NotificationVolume");
 check("Vencord's one setting", Object.keys(def), ["notificationVolume"]);
 const s = def.notificationVolume;
 check("a slider from 0 to 100, 100 by default, not stuck to markers", [s.markers, s.default, s.stickToMarkers], [[0, 25, 50, 75, 100], 100, false]);
+ok("the slider says what it covers, what 100% is and that soundboard is separate", /call rings, join and leave/.test(s.description) && /100% is their normal level/.test(s.description) && /Soundboard sounds have their own/.test(s.description));
 check("the default read through the store", Plugin.settings.store.notificationVolume, 100);
 
 const native = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../plugins/notificationVolume/native.cpp"), "utf8");
