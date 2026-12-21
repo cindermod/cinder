@@ -33,12 +33,13 @@ export function createHost(link, features, contract) {
     const known = new Set(all.map(f => f.id));
     const system = new Set(link.system);
     const sessions = new Map();   // session -> { client, states: Map(feature -> state) }
+    let asking = 0;               // see host.asking
     let active = 0;               // the client that started last is the one on screen
     const cinder = (entry, ...args) => globalThis.__cinder?.[entry]?.(...args);
 
     // ---- states -------------------------------------------------------------------------------
     function stateOf(id) {
-        if (id === "core" || system.has(id)) return "yes";
+        if (id === "core" || system.has(id) || modules.get(id)?.alone) return "yes";
         const client = sessions.get(active);
         // Before a client has started, nobody knows. A client says what it has when it connects.
         return client ? client.states.get(id) ?? "no" : modules.has(id) ? "starting" : "no";
@@ -89,14 +90,19 @@ export function createHost(link, features, contract) {
                 const out = link.send(system.has(id) ? 0 : active, id, name, JSON.stringify(args));
                 return system.has(id) && typeof out === "string" ? JSON.parse(out) : out !== false;
             },
-            // The runtime answered {"pending": n}: when httpDone(n, text) comes, the client that asked gets
-            // answer(n, convert(text)). Once. Not when that client is over or has stopped waiting.
-            later(n, session, convert) { waiting.set(n, { id, session, convert }); },
+            // Which client is asking, while one of the from functions runs. 0: the system.
+            get asking() { return asking; },
+            // Inside a from function, when the runtime answered {"pending": n}: once httpDone(n, text) comes,
+            // the client that asked gets answer(n, convert(text)). Once. Not when that client is over or has
+            // stopped waiting.
+            later(n, convert) { waiting.set(n, { id, session: asking, convert }); },
             // Gives an element tree to the feature that has its place.
             slot(name, tree) {
                 for (const m of modules.values()) if (m.slot?.(name, tree)) return true;
                 return false;
             },
+            // Every feature that shows something of plugins asks them again (features/redraw.js).
+            again() { for (const [id, m] of modules) if (m.again && stateOf(id) === "yes") run(id, "again", m.again); },
             cinder,
             // A fixed word for diagnostics. Never anything from Discord.
             report: word => link.report?.(word),
@@ -147,8 +153,12 @@ export function createHost(link, features, contract) {
             if (name === "gaveUp") { waiting.delete(JSON.parse(args)[0]); return; }
             const fn = modules.get(id)?.from?.[name];
             if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
-            const out = fn(...JSON.parse(args), session);
-            return out === undefined ? undefined : JSON.stringify(out);
+            const before = asking;
+            asking = session;
+            try {
+                const out = fn(...JSON.parse(args));
+                return out === undefined ? undefined : JSON.stringify(out);
+            } finally { asking = before; }
         },
         info,
     };

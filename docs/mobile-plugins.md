@@ -56,35 +56,35 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `slot.chatbar` | 4 | 3 | M | ChatInput’s action buttons. |
 | `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet. |
 | `composer.text` | 4 | 1 | S | DraftStore and the composer’s ref (insertText, setText). |
-| `text.messageHeader` | 4 | 0 | M | RowGenerator. |
-| `image.inline` | 3 | 2 | M | Rows take icons as data. No markers in the text. |
-| `redraw` | 3 | 1 | S | Change listeners of the stores the rows use. |
+| `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/RowGenerator.tsx |
+| `image.inline` | 3 | 2 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
+| `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
 | `menu.element` | 2 | 2 | S | No hook. A sheet of our own, on long press. |
 | `slot.message` | 2 | 2 | L | RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own. |
 | `http.block` | 2 | 1 | S | Discord’s HTTP module. |
 | `files.pick` | 2 | 0 | S | No hook. The system’s file and photo picker. |
 | `menu.expression` | 2 | 0 | S | The emoji and sticker sheets. |
-| `text.channelRow` | 2 | 0 | S | ChannelItem. |
-| `text.memberRow` | 2 | 0 | M | The member list’s row. |
+| `text.channelRow` | 2 | 0 | S | modules/guild_sidebar/native/ChannelItem.tsx |
+| `text.memberRow` | 2 | 0 | M | The member list’s row. Its file isn’t known yet. |
 | `color.user` | 1 | 1 | M | Each place on its own: voice users, mentions, typing. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
 | `menu.role` | 1 | 1 | S | UserProfileRolesCard: a long press we add. |
 | `image.decode` | 1 | 0 | S | No hook. The system’s decoder. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
-| `message.click` | 1 | 0 | M | double_tap_to_react: a double tap. |
+| `message.click` | 1 | 0 | M | modules/double_tap_to_react/native: a double tap. |
 | `native.lists` | 1 | 0 | S | Part of the hooks that need them. |
 | `slot.account` | 1 | 0 | M | Phones have no such panel. The You tab, or above the tab bar. |
 | `slot.serverList` | 1 | 0 | M | The top of the server list. |
 | `slot.settingsFooter` | 1 | 0 | S | createList, already hooked: a section of ours. |
 | `speech` | 1 | 0 | S | No hook. The system’s speech. |
-| `text.authorName` | 1 | 0 | S | RowGenerator. |
-| `text.typing` | 1 | 0 | S | useTypingText. |
+| `text.authorName` | 1 | 0 | S | modules/messages/native/renderer/RowGenerator.tsx |
+| `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx |
 | `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
 | `notify` | 0 | 12 | S | No hook. The system’s local notifications; asks the user for permission. |
 | `gateway.send` | 0 | 2 | S | Not on phones for now. |
 | `notice` | 0 | 2 | M | NoticeActionCreators, or a sheet of our own. |
 | `composer.refuse` | 0 | 1 | S | The composer’s send. |
-| `text.dmRow` | 0 | 1 | S | MessagesItemChannel. |
+| `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx |
 | `theme` | 0 | 1 | L | The theme context provider. |
 
 ## Plugins that work from their normal file
