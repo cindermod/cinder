@@ -77,7 +77,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Decor | ❌ |  | Create and use your own custom avatar decorations, or pick your favorite from the presets. | Triage: external decoration assets; Phoenix draws Discord CDN ones only |
 | DevCompanion | 🚫 |  | Dev Companion Plugin | Vencord dev tooling |
 | DirectFileDownload | 🏠 |  | Directly download files from Discord instead of opening them in the browser | Phoenix's own download button already saves through a native Save As dialog (checked live) |
-| DisableCallIdle | ⌛ |  | Disables automatically getting kicked from a DM voice call after 3 minutes and being moved to an AFK voice channel. | Needs a hook on Phoenix's call idle timer |
+| DisableCallIdle | ⚠️ |  | Disables automatically getting kicked from a DM voice call after 3 minutes and being moved to an AFK voice channel. | An idle DM call is not left: Phoenix's call idle check takes the answer of its own "camp in DM" experiment bucket (a one-byte change, undone when the plugin is turned off). Not yet: the move to a server's AFK channel when idle, not located in Phoenix (it may not do it). Windows only (2.0.101989). Not checked live yet |
 | DisableDeepLinks | 🚫 |  | Disables Discord's stupid deep linking feature which tries to force you to use their Desktop App | Web only |
 | DontRoundMyTimestamps | ✅ | ⭐ | Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y | Native: relative times round down |
 | DynamicImageModalAPI | 🚫 | ⭐ | Allows you to omit either width or height when opening an image modal | React modals |
