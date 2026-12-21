@@ -274,6 +274,44 @@ def test_win_unpack_in_python_only():
         assert sorted(os.listdir(d)) == ["stock", "x.distro"]           # no .tar or .partial left
 
 
+def test_status_local_map(tmp_path, monkeypatch):
+    import map_pubkey
+    root = str(tmp_path)
+    path, m = mp.make_map(stock_folder(root), "stable", "0.36.0", root, scan=fake_scan())
+    target = m["discord"]
+    assert mp.local_status(root, target) == "unsigned"
+    password = "test only"
+    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
+    signed = mp.sign_file(path, password, pub)
+    assert mp.local_status(root, target) == "signed"
+    write(path, json.dumps({**signed, "status": "changed"}).encode())
+    assert mp.local_status(root, target) == "invalid-signature"
+    write(path, json.dumps({**m, "discord": {**target, "channel": "ptb"}}).encode())
+    assert mp.local_status(root, target) == "invalid-map"
+    write(path, b"{")
+    assert mp.local_status(root, target) == "invalid-map"
+
+
+def test_status_partial_feeds(tmp_path, monkeypatch, capsys):
+    def poll(channels, platforms, arches):
+        assert channels == ("stable",)
+        if platforms == ("win",):
+            raise TimeoutError("offline")
+        if platforms == ("linux",):
+            return [], [{"http": 404}]
+        return [{"build": "2.0.1" if arches == ("arm64",) else "../bad"}], []
+
+    monkeypatch.setattr(mp.dm, "poll", poll)
+    out = tmp_path / "missing"
+    assert mp.main(["status", "--out", str(out), "--channels", "stable", "--json"]) == 0
+    rows = json.loads(capsys.readouterr().out)
+    assert len(rows) == 6
+    assert {r.get("error") for r in rows} == {None, "offline", "HTTP 404", "invalid build number"}
+    assert [r["map"] for r in rows if "map" in r] == ["missing"]
+    assert not out.exists()
+
+
 def make_macho(code):
     """A minimal thin arm64 Mach-O: the header, one LC_SEGMENT_64 __TEXT (vmaddr 0x100000000)
     covering the whole file, then `code` at 0x100."""
@@ -378,3 +416,70 @@ def test_android_map_from_the_arm64_finders(tmp_path):
     (h,) = m["files"].values()
     assert h["patched_sha256"] == h["stock_sha256"]
     assert "gateway_poll" in m["missing"]
+
+
+def test_win_unpack_keeps_the_ptb_and_canary_exe():
+    """PTB and canary builds name the app exe after the channel: fetch must unpack it (and the
+    packaging file that names it), or update.build finds no install to scan."""
+    brotli = pytest.importorskip("brotli")
+    import mapplatforms as mpl
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w") as t:
+        for name, data in (("files/DiscordCanary.exe", b"exe"), ("files/discord-packaging.json",
+                           b'{"runtime_executable": "DiscordCanary.exe"}'), ("files/DiscordHookHelper.exe", b"no")):
+            info = tarfile.TarInfo(name)
+            info.size = len(data)
+            t.addfile(info, io.BytesIO(data))
+    with tempfile.TemporaryDirectory() as d:
+        distro = os.path.join(d, "x.distro")
+        write(distro, brotli.compress(buf.getvalue()))
+        win = mpl.PLATFORMS["win"]
+        dest = win.unpack(distro, os.path.join(d, "stock", "DiscordCanary", "phoenix-2.0.102033"))
+        assert sorted(os.listdir(dest)) == ["DiscordCanary.exe", "discord-packaging.json"]
+        assert win.exe(dest) == "DiscordCanary.exe"
+        import buildinfo
+        assert buildinfo.installed_versions(os.path.dirname(dest)) == [((2, 0, 102033), "phoenix-2.0.102033")]
+
+
+def test_fetch_times_each_phase_and_reuses_kept_downloads():
+    brotli = pytest.importorskip("brotli")
+    with tempfile.TemporaryDirectory() as d:
+        src = stock_folder(os.path.join(d, "src"))
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            t.add(os.path.join(src, "Discord.exe"), arcname="files/Discord.exe")
+        packed = brotli.compress(buf.getvalue())
+        build = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.101989",
+                 "package_sha256": hashlib.sha256(packed).hexdigest(), "url": "x", "deltas": []}
+        fetched = []
+
+        def download(b, folder):
+            fetched.append(b["build"])
+            os.makedirs(folder, exist_ok=True)
+            p = os.path.join(folder, "stable-win-x64-2.0.101989.distro")
+            write(p, packed)
+            return p
+
+        def scan(stock, work):
+            folder = os.path.join(work, os.path.basename(stock))
+            patched_folder(folder)
+            write(os.path.join(folder, "modules", "clips", "clips.exe"), b"dll bytes")
+            return folder
+
+        work, lines = os.path.join(d, "work"), io.StringIO()
+        for run in (1, 2):
+            out = os.path.join(d, f"out{run}")
+            t = mp.Timer(lines)
+            stock = os.path.join(work, "stock", "win-x64", "Discord", "phoenix-2.0.101989")
+            write(os.path.join(stock, "modules", "clips", "clips.exe"), b"dll bytes")   # not in the tar
+            mp.fetch(out, work, ("stable",), "0.36.0", lambda *a: ([build], []), download, scan,
+                     timer=t, keep_downloads=True)
+            phases = [p for _, p, _, _ in t.rows]
+            assert phases == ["poll", "download", "unpack", "scan", "map + static gate", "total"]
+            notes = {p: n for _, p, _, n in t.rows}
+            assert notes["download"].endswith("MB" if run == 1 else "MB, cached")
+            assert "symbols" in notes["map + static gate"]
+        assert fetched == ["2.0.101989"]                  # the second run reused the kept .distro
+        text = lines.getvalue()
+        assert "time: stable-win-x64-2.0.101989 scan " in text and "time: feed poll " in text
+        assert mp.peak_ram_mb() is None or mp.peak_ram_mb() > 0

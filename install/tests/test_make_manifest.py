@@ -1,0 +1,74 @@
+"""install/make_manifest.py: the default <version>/ layout and the flat one for GitHub releases.
+
+Run with `python -m pytest install/tests` or `python install/tests/test_make_manifest.py`.
+"""
+import json, os, sys, tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+import make_manifest  # noqa: E402
+
+COMPAT = os.path.join(os.path.dirname(HERE), "compat.json")
+ASSETS = ("cinder-windows-x86_64.zip", "vpcore-windows-x86_64.dll", "cinder-linux-x86_64.tar.gz")
+
+
+def _release(**kw):
+    tmp = tempfile.mkdtemp()
+    dist, out = os.path.join(tmp, "dist"), os.path.join(tmp, "out")
+    os.makedirs(dist)
+    for n in ASSETS:
+        with open(os.path.join(dist, n), "wb") as f:
+            f.write(n.encode())
+    m = make_manifest.make(dist, out, COMPAT, version="0.15.0", build="0.15.0+abc", now="2026-12-19T00:00:00Z", **kw)
+    return m, out
+
+
+def test_default_layout_is_unchanged():
+    m, out = _release()
+    for f in m["files"]:
+        assert os.path.isfile(os.path.join(out, *f["url"].split("/")))
+        if f["role"] != "script":
+            assert f["url"] == f"0.15.0/{f['name']}"
+    assert "notes" not in m and "notes_url" not in m
+
+
+def test_flat_layout_for_github_release_assets():
+    m, out = _release(flat=True)
+    assert not os.path.exists(os.path.join(out, "0.15.0"))
+    for f in m["files"]:
+        assert f["url"] == f["name"] and os.path.isfile(os.path.join(out, f["name"]))
+    names = sorted(os.listdir(out))
+    assert len(names) == len(set(n.lower() for n in names))   # one folder of assets, no clashes
+    sums = open(os.path.join(out, "SHA256SUMS")).read()
+    assert "cinder-windows-x86_64.zip" in sums and "/" not in sums.replace("0.15.0+", "")
+
+
+def test_notes_go_into_manifest_json_only():
+    m, out = _release(flat=True, notes="Fixes:\r\n- the crash at start\r\n",
+                      notes_url="https://github.com/InimicalPart/cinder/releases/tag/v0.15.0")
+    j = json.load(open(os.path.join(out, "manifest.json"), encoding="utf-8"))
+    assert j["notes"] == "Fixes:\n- the crash at start" and j["notes_url"].endswith("v0.15.0")
+    txt = open(os.path.join(out, "manifest.txt"), encoding="utf-8").read()
+    assert "crash at start" not in txt      # install.sh's records stay as they are
+
+
+def test_notes_checked():
+    for bad in (dict(notes="x" * (make_manifest.NOTES_MAX + 1)), dict(notes_url="http://example.com/x")):
+        try:
+            _release(**bad)
+        except ValueError:
+            continue
+        raise AssertionError(f"accepted {list(bad)}")
+
+
+if __name__ == "__main__":
+    fails = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print(f"PASS {name}")
+            except Exception as e:   # noqa: BLE001
+                fails += 1
+                print(f"FAIL {name}: {e!r}")
+    sys.exit(1 if fails else 0)
