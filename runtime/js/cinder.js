@@ -531,9 +531,24 @@
         f.resolve(new Response(body, { status: Number(status), headers, url: f.url }));
     };
 
-    // window.open: links open in the default browser; app links (spotify:, steam://, ... as in
-    // core/link_schemes.h) in their app. Anything else is refused.
-    globalThis.open = (url) => { N.openUrl(String(url)); return null; };
+    // Opening a link, for window.open, @utils/misc openUrl, Link, Button and @utils/discord.
+    // A link to Discord itself (https://discord.com/channels/..., /users/<id>; ptb. and canary. too)
+    // stays in the client that runs, where the host can open it there: __native.navigate(path, true)
+    // (docs/host-contract.md "Links"; on a phone the system could open another Discord app). Where it
+    // can't (true not returned; macOS has no in-client navigation yet), and for every other link,
+    // __native.openUrl: the default browser, or the app of an app link (spotify:, steam://, ... as in
+    // core/link_schemes.h). Anything else is refused. True when opened.
+    // A desktop core (!hostFull()) opens channels and messages only (core/js.cpp
+    // navigate_path_ok), so a profile isn't asked of it: it opens in the browser, as before.
+    const DISCORD_LINK = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com(\/(?:channels|users)\/[^?#]*)(?:[?#].*)?$/i;
+    function openUrl(url) {
+        const text = String(url);
+        const path = DISCORD_LINK.exec(text)?.[1].replace(/\/+$/, "");
+        const inClient = path && (path.startsWith("/channels/") || hostFull());
+        if (inClient && hostHas("navigate") && N.navigate(path, true) === true) return true;
+        return N.openUrl(text) === true;
+    }
+    globalThis.open = (url) => { openUrl(url); return null; };
     // Vencord plugins call window.open, window.setTimeout and the like.
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
@@ -1517,7 +1532,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
-        host,
+        host, openUrl,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.
