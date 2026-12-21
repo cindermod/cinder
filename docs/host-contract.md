@@ -128,7 +128,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 **Gateway events on phones**
 - Plugins get the fields that `runtime/host/gateway.json` names for each event, and nothing else. Everything else is dropped, and an event that isn't named isn't passed on, so a field Discord adds later never gets through by itself. A name alone (`id`) lets a value through, or a list of values, but never an object. `author:user` lets an object through, with the fields of the shape `user`. The host drops the rest on its own side, before anything goes to the runtime. `runtime/host/gateway.mjs` does this in JavaScript; a host in another language uses the same list.
 - Sign-in data never gets through, also not inside an allowed field: tokens of any kind, the resume address, session hashes, tokens of voice and stream servers.
-- `session_id` is `this-device` for the session of this device and `other-device` for any other. The stores compare the two to find this device's voice state, so one value for all would be wrong.
+- `session_id` is `this-device` for the session of this device, and `other-device-1`, `other-device-2` and so on for the others, in the order they came. The stores compare them to find this device's voice state and to keep the others apart. A number stays the same while the app runs. It is never made from the real id, so no hash either.
 - `gateway.send` isn't available on phones for now.
 
 **Requests on phones** (`http.*`, `rest`)
@@ -243,7 +243,7 @@ export default cinder => {
 - Read with `cinder.value(object, name)`. It never runs a getter, which could load a module too early.
 - `cinder.missing()` says that this Discord doesn't have it. Without `ready()` that happens by itself after a minute, unless the module has `late: true` because Discord loads its part only when it is used.
 - `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
-- An error here switches off this feature and nothing else.
+- An error here never reaches Discord. The feature goes on looking, and gives up after ten.
 
 **3. The Phoenix half**, `runtime/platform/ios/Phoenix/toast.m`: a class named `CinderPhoenix_toast` (dots in the id become `_`) with the protocol `CinderFeature`, described in `runtime/platform/ios/Framework/Feature.swift`. A system half is the same with `CinderSystem_<id>`.
 

@@ -34,7 +34,7 @@ export default cinder => {
     // as if there were a sent message.
     function through(kind, channelId, messageId, message, options, go) {
         const location = options && options.location;
-        if (!message || typeof message.content !== "string" || !message.content || typeof channelId !== "string" ||
+        if (!message || typeof message.content !== "string" || !message.content && !filesOf(options).length || typeof channelId !== "string" ||
             handled.has(message) || NOT_TYPED.has(location)) return go(message, options);
         const before = bodyOf(message, options);
         const use = out => {

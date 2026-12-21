@@ -110,14 +110,14 @@ const settled = async (p, promise) => { for (let i = 0; i < 4; i++) { await p.se
 }
 {   // ---- plugins' own requests don't go through the plugins ----
     const server = api(() => ({ status: 200, body: [] }));
-    const p = await start(server, { plugins: ["silentTyping", "noBlockedMessages"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } } });
+    const p = await start(server, { plugins: ["silentTyping", "noBlockedMessages"], system: { "gateway.rewrite": {} }, settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } } });
     ok("typing", (await settled(p, p.rest.post({ url: "/channels/1/typing", body: {} })))?.ok);
     await settled(p, p.rest.get({ url: "/channels/1/messages", query: { limit: 50 } }));
     check("as asked", server.urls(), ["POST /channels/1/typing", "GET /channels/1/messages?limit=50"]);
 }
 {   // ---- real plugins ----
     const server = api(({ method, url }) => url === "/guilds/30" ? { status: 200, body: { id: "30", features: ["COMMUNITY"], approximate_member_count: 5 } } : { status: 200, body: {} });
-    const p = await start(server, { plugins: ["newGuildSettings"] });
+    const p = await start(server, { plugins: ["newGuildSettings"], system: { "menu.guild": {} } });
     p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" } } }));
     p.C.flux("GUILD_JOIN_REQUEST_UPDATE", JSON.stringify({ d: { guild_id: "30", status: "APPROVED", request: { user_id: "10" } } }));
     await settled(p);
