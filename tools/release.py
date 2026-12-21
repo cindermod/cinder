@@ -26,7 +26,7 @@ from tools/version.py.
 
 Standard library only.
 """
-import argparse, datetime, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
+import argparse, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
 import tempfile, urllib.error, urllib.parse, urllib.request, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))

@@ -302,7 +302,7 @@ def main():
     for name in FUNCS:
         try:
             spec = solver.solve(name)
-        except (StopIteration, phxpatch.PatchError) as e:
+        except (StopIteration, phxpatch.PatchError):
             if name not in legacy:
                 raise
             spec = None   # not a function start (data, or code without .pdata): scan only

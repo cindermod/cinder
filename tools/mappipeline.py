@@ -105,13 +105,6 @@ def peak_ram_mb():
         return None
 
 
-# --- scan
-
-def run_scan(stock, work):
-    """Windows' scan (mapplatforms.Win.scan), kept for callers of the old name."""
-    return mapplatforms.PLATFORMS["win"].scan(stock, work)
-
-
 # --- the static gate
 
 def static_gate(m, stock, plat=None):

@@ -21,7 +21,6 @@ def ctor(shift, head="zero", alloc=True):
     """RenderImage::new as 2.0.101652 (shift 0) or 2.0.101989 (shift 8, rsi) inline it."""
     s = shift
     if s == 0:
-        reg_rm = 1   # rcx
         code = bytes.fromhex("41b801000000")                                  # mov r8d, 1
         code += bytes.fromhex("4c8981") + struct.pack("<i", 0xf0)              # mov [rcx + 0xf0], r8
         code += bytes.fromhex("c781") + struct.pack("<i", 0x138) + bytes.fromhex("0000803f")

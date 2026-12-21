@@ -383,7 +383,6 @@ void cinder_fetch_no_redirect(std::string method, std::string url, std::vector<s
 // research; neither is in the Linux build. A pre-hook asked for is not available.
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void probes_install(const std::wstring&, uint8_t*) {}
-void probes_report() {}
 
 // --- discord:// links. Phoenix (re)writes $XDG_DATA_HOME/applications/
 // <desktop id>.url-handler.desktop (com.discord.libdiscord) on every start, with Exec= its own executable, so a

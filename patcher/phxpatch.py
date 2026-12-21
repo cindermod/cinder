@@ -434,7 +434,6 @@ def sym_gateway_peek(img):
     references the literal "\"READY\"". Called on each inflated text frame
     before the real parse, so hooking it sees every event as plain JSON.
     """
-    fns = funcs_referencing(img, '"READY"')
     exact = set()
     for s in img.strings('"READY"'):
         for site in img.refs(s):
@@ -691,26 +690,6 @@ def canon_src_path(path):
     for old, new in SRC_RENAMES:
         path = path.replace(new, old)
     return path
-
-
-def _location_funcs(img, path, line):
-    """Functions that reference a panic Location {file: &str, line: u32, col: u32} for path:line."""
-    out = set()
-    for path, srva in [(p, s) for p in src_path_variants(path) for s in img.strings(p)]:
-        want = np.uint64(img.base + srva)
-        for sec_rva, q in _qwords(img):
-            for i in np.nonzero(q == want)[0]:
-                slot = sec_rva + int(i) * 8
-                if i + 2 >= len(q) or int(q[i + 1]) != len(path):
-                    continue
-                if int(q[i + 2]) & 0xFFFFFFFF != line:
-                    continue
-                for site in img.refs(slot):
-                    try:
-                        out.add(img.func_of(site))
-                    except PatchError:
-                        pass
-    return out
 
 
 GPUI_TEXT_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
@@ -2349,7 +2328,6 @@ def _win_select(img):
 
 
 def _win_select_find(img):
-    import re, bisect
     into_any, size = _win_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
     ctors = [f for f in _str_id_ctors(img) if any(r.endswith("hosted\\select.rs") for r in func_refs(img, f))]
     if not ctors:
@@ -2542,7 +2520,6 @@ def sym_ui_child_text_input(img):
     """fn(out: *mut Div, parent: *mut Div, input: *mut TextInput) -> out: `call into_any::<
     TextInput>` (it moves the 0x310-byte TextInput), push, move the 0x88-byte Div. Leyline's
     Div::child copies sit together: it is within 0x1000 bytes of the one the Switch row calls last."""
-    import bisect
     row = sym_ui_switch_row(img)
     anchor = _calls_in(img, row, img.func_of(row)[1])[-1]
     if img._funcs is None:
@@ -5218,7 +5195,6 @@ def sym_emoji_search(img):
     (0xe4b8b58 on 2.0.101321, 0xef8f2e0 on 2.0.101652, 0xfbc5341 on 2.0.101989), its only caller;
     the rows it leaves there are what emoji_query returns. Hooked instead of emoji_query so both
     plugins can be on."""
-    import re
     q = _symbol_any(img, "emoji_query")
     beg, end = img.func_of(q)
     ins = list(img.disasm(beg, end))
@@ -8718,7 +8694,6 @@ def file_key(img):
 
 def symbol_names(img):
     """The symbols symbols(img) looks for, in order."""
-    import os
     if img.is_elf:
         return [name for name, _ in LINUX_SYMBOLS]
     here = file_key(img)
@@ -8728,7 +8703,6 @@ def symbol_names(img):
 def symbols(img, progress=None, found=None):
     """progress(done, total, name), if given, is called before each symbol is looked up;
     found(name, rva) after each one that is found (also those found late, through callers)."""
-    import os
     if img.is_elf:
         out, errors = {}, []
         for i, (name, fn) in enumerate(LINUX_SYMBOLS):
@@ -9115,7 +9089,6 @@ OPTIONAL_PATCHES = {
 
 def plan(img, optional=()):
     out, errors = [], []
-    import os
     here = file_key(img)
     for name, fn, files in PATCHES + [OPTIONAL_PATCHES[o] for o in optional]:
         if here not in files:

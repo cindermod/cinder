@@ -293,8 +293,6 @@ bool render_install(int kind, const char* name, uint8_t* target) {
     return g_ok;
 }
 
-bool render_active() { return g_ok; }
-
 void render_report() {
     static LONG last = -1;
     LONG now = g_kind_calls[0] + g_kind_calls[1] + g_kind_calls[2] + g_kind_calls[3];

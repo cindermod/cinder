@@ -133,7 +133,6 @@ def pack(folder, path):
 def lzms(raw):
     """Compresses with Windows' own LZMS (cabinet.dll), which the installer undoes with the same API."""
     import ctypes
-    from ctypes import wintypes
     cab = ctypes.WinDLL("cabinet")
     h = ctypes.c_void_p()
     if not cab.CreateCompressor(5, None, ctypes.byref(h)):   # COMPRESS_ALGORITHM_LZMS

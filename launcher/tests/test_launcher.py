@@ -666,6 +666,7 @@ def test_launcher_error_offers_discord_without_cinder(tmp_path):
     boxes, started = [], []
     with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
             mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "use_channel", lambda channel: None), \
             mock.patch.object(cinder, "setup_logging", lambda: None), \
             mock.patch.object(cinder, "launch", lambda a: 1 / 0), \
             mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES), \

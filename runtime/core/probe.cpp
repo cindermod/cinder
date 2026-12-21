@@ -141,9 +141,3 @@ void probes_install(const std::wstring& list_path, uint8_t* exe_base) {
     MH_ApplyQueued();
     vp_log("probes: %d installed, %d failed (marker \"%s\")", ok, bad, kMarker);
 }
-
-void probes_report() {
-    for (int i = 0; i < g_count; i++)
-        if (g_probes[i].calls)
-            vp_log("probe stats +%#llx calls=%ld hits=%ld", (unsigned long long)g_probes[i].rva, g_probes[i].calls, g_probes[i].hits);
-}

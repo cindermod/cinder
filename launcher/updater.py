@@ -508,7 +508,6 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"),
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
-    last = st.get("last") or {}
     have = parse_version(cur)
     if have is None:
         st.update(state="idle", error="the installed version is unknown (no app\\version.txt)")

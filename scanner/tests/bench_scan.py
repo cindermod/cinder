@@ -5,7 +5,7 @@
 Writes timings (wall per phase, per symbol, per field finder), CPU time, peak RSS and the
 resulting map (for the oracle and to check runs are deterministic).
 """
-import json, os, resource, sys, time
+import json, resource, sys, time
 
 t_start = time.perf_counter()
 patcher, binary, out_path = sys.argv[1:4]
