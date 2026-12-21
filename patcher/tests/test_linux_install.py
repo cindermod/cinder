@@ -374,6 +374,27 @@ def run_main(*argv):
         sys.argv, os.execvpe = saved_argv, saved_exec
 
 
+def test_status_and_doctor_run_to_the_end():
+    """Nothing else runs `cinder --doctor` here: a name left over from the Python scanner's packages
+    made it end in a NameError on every install."""
+    def printed(option):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main(option) == 0
+        return out.getvalue()
+
+    for checkout in (True, False):
+        with temp_home() as h:
+            fake_install(h, checkout)
+            assert h.root in printed("--status")
+            out = printed("--doctor")
+            assert "ok    the scanner: " in out and f"ok    Discord (Phoenix): {h.home}" in out, out
+    with temp_home() as h:   # nothing installed: it says what is missing
+        linux.REPO = os.path.join(h.home, "nowhere")
+        out = printed("--doctor")
+        assert "MISS  the scanner: cinder-scan (reinstall Cinder)" in out and "MISS  Discord (Phoenix)" in out, out
+
+
 def test_uninstall_hands_off_to_the_one_line_installer():
     """`cinder --uninstall` of a script install is install.sh --uninstall: it alone knows the Phoenix
     it downloaded (install.conf), which linux.py's own uninstall would leave behind with no record."""
