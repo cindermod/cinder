@@ -72,7 +72,7 @@ def test_platform_and_signed_maps_are_refused():
     with tempfile.TemporaryDirectory() as d:
         stock, out = stock_folder(d), os.path.join(d, "out")
         with pytest.raises(mp.NotScannable):
-            mp.make_map(stock, "stable", "0.36.0", out, platform="osx", arch="x64", scan=fake_scan())
+            mp.make_map(stock, "stable", "0.36.0", out, platform="ios", arch="x64", scan=fake_scan())
         path, m = mp.make_map(stock, "stable", "0.36.0", out, scan=fake_scan())
         write(path, json.dumps({**m, "signature": "ed25519:AAAA"}).encode())
         with pytest.raises(FileExistsError):
@@ -139,7 +139,7 @@ def test_adapter_registry():
     assert mpl.PLATFORMS["osx"].exe("x") == "Discord.app/Contents/MacOS/Discord"
     assert mpl.adapter("linux", "x64", need_scan=False).exe("x") == "bin/discord-phoenix"   # tools/test_maplinux.py
     for platform, arch, why in (("win", "arm64", "no ARM64 finders/runtime yet"),
-                                ("osx", "x64", "arm64-only"), ("ios", "x64", "no scan for this arch"),
+                                ("ios", "x64", "no scan for this arch"),
                                 ("linux", "arm64", "no arm64 finders or runtime"), ("beos", "x64", "no adapter")):
         with pytest.raises(mpl.NotScannable) as e:
             mpl.adapter(platform, arch)
@@ -212,21 +212,22 @@ def test_fetch_skips_unscannable_and_survives_failures():
     with tempfile.TemporaryDirectory() as d:
         import mapplatforms as mpl
         orig, avail, lavail = mpl.Win.unpack, mpl.Win.available, mpl.Linux.available
-        oorig, oavail = mpl.Osx.unpack, mpl.Osx.available
+        oorig, oavail, xavail = mpl.Osx.unpack, mpl.Osx.available, mpl.OsxX64.available
         mpl.Win.unpack = mpl.Osx.unpack = lambda self, distro, dest: (_ for _ in ()).throw(Unpacked("stop here"))
         mpl.Win.available = mpl.Osx.available = lambda self: (True, "")
+        mpl.OsxX64.available = lambda self: (False, "osx x64: the Python finders need numpy")   # a host without it
         mpl.Linux.available = lambda self: (False, "linux: needs cinder-scan (no cinder-scan here)")   # a host without it
         try:
             done = dict(mp.fetch(os.path.join(d, "out"), os.path.join(d, "work"), ("stable", "ptb"), "0.36.0",
                                  poll, download))
         finally:
             mpl.Win.unpack, mpl.Win.available, mpl.Linux.available = orig, avail, lavail
-            mpl.Osx.unpack, mpl.Osx.available = oorig, oavail
+            mpl.Osx.unpack, mpl.Osx.available, mpl.OsxX64.available = oorig, oavail, xavail
     assert seen["asked"][1:] == (("win", "linux", "osx"), ("x64", "arm64"))
     assert downloads == [("stable", "win", "x64"), ("stable", "osx", "arm64"), ("ptb", "win", "x64")]   # scannable only
     assert done["stable-win-arm64-2.0.101989.json"].startswith("not scannable: win arm64")
     assert done["stable-linux-x64-2.0.101989.json"] == "not scannable: linux: needs cinder-scan (no cinder-scan here)"
-    assert done["stable-osx-x64-2.0.101989.json"].startswith("not scannable: osx x64")
+    assert done["stable-osx-x64-2.0.101989.json"] == "not scannable: osx x64: the Python finders need numpy"
     assert done["stable-osx-arm64-2.0.101989.json"] == "failed: Unpacked: stop here"
     assert done["stable-win-x64-2.0.101989.json"] == "failed: Unpacked: stop here"
     assert done["ptb-win-x64-2.0.101989.json"] == "failed: OSError: connection reset"
@@ -505,3 +506,41 @@ def test_fetch_times_each_phase_and_reuses_kept_downloads():
         text = lines.getvalue()
         assert "time: stable-win-x64-2.0.101989 scan " in text and "time: feed poll " in text
         assert mp.peak_ram_mb() is None or mp.peak_ram_mb() > 0
+
+
+@pytest.mark.parametrize("channel,app", [("stable", "Discord"), ("ptb", "Discord PTB")])
+def test_osx_x64_map_from_the_linux_finders(tmp_path, monkeypatch, channel, app):
+    """osx x64 (Intel Macs): its own adapter (ARCH_PLATFORMS), the Linux finders' scan through
+    MachOX64Image (stood in for here), every symbol optional, and the map's "missing" naming every
+    required("m") symbol without a hit, also those no x64 finder looks for."""
+    pytest.importorskip("numpy")
+    pytest.importorskip("capstone")
+    import mapplatforms as mpl
+    import cinder_symbols
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher", "tests"))
+    from test_macho_x64 import make_macho
+    plat = mpl.adapter("osx", "x64", need_scan=False)
+    assert isinstance(plat, mpl.OsxX64) and mpl.adapter("osx", "arm64", need_scan=False) is mpl.PLATFORMS["osx"]
+    data = make_macho()
+    stock = tmp_path / "phoenix-2.0.101989"
+    exe = f"{app}.app/Contents/MacOS/{app}"
+    assert plat.wants(exe) and plat.wants(f"{app}.app/Contents/Info.plist")
+    write(os.path.join(stock, *exe.split("/")), data)
+    write(os.path.join(stock, f"{app}.app", "Contents", "Info.plist"), b"<plist/>")
+    head = data[0x1000:0x1010].hex()
+    monkeypatch.setattr(plat, "scan_python", lambda b: (["gateway_peek", "gateway_parse_a"],
+                        {"gateway_peek": {"rva": 0x1000, "head": head}}, {}, [("gateway_parse_a", "not found")]))
+    path, m = mp.make_map(str(stock), channel, "0.39.0", str(tmp_path / "out"), "osx", "x64", str(tmp_path / "work"))
+    assert os.path.basename(path) == f"{channel}-osx-x64-2.0.101989.json" and list(m["files"]) == [exe]
+    assert m["status"] == "verified-static", m["checks"]
+    assert m["symbols"] == {"gateway_peek": {"rva": "0x1000", "head": head}} and m["edits"] == []
+    req = set(cinder_symbols.required("m"))
+    assert req - {"gateway_peek"} <= set(m["missing"]) and "gateway_parse_a" in m["missing"]
+    with open(os.path.join(tmp_path, "work", "phoenix-2.0.101989", "build.json"), encoding="utf-8") as f:
+        info = json.load(f)
+    assert info["required_m"]["found"] == 1 and info["required_m"]["of"] == len(req)
+    with open(os.path.join(tmp_path, "work", "phoenix-2.0.101989", "vp-symbols.json"), encoding="utf-8") as f:
+        assert json.load(f)["version"].startswith("osx-x64-")
+    bad = dict(m, symbols={"gateway_peek": {"rva": "0x1000", "head": "00" * 16}})
+    ok, why = mp.static_gate(bad, str(stock))
+    assert not ok and "gateway_peek" in why

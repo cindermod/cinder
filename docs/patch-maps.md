@@ -182,7 +182,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 - **Which targets are wired in:**
   - `win` x64 is, using `patcher/update.py`'s scan. `win` arm64 is too: symbols, fields and two edits (crash-reports-off and the entry loader), with the mac arm64 finders (below). Its maps are checked statically only. There is no Windows ARM64 runtime yet (no ARM64 `vpcore.dll`, hooks not ported) and no map has been checked on a device, so a win arm64 map doesn't make Cinder run on Windows ARM64. A platform can have one adapter per arch: `ARCH_PLATFORMS` maps (platform, arch) to its adapter, and `adapter()` and the static gate pick it from the map's arch.
   - `linux` x64 is (below). `linux` arm64 isn't: there are no arm64 finders or runtime, and Discord ships no linux arm64 build.
-  - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). osx x64 isn't, because `patcher/macho.py` and the runtime are arm64-only.
+  - `osx`, `ios` and `android` arm64 are wired in, with the mac arm64 finders (below). `osx` x64 (Intel Macs) is too, with the Linux x64 finders (below), but only as a symbols-and-fields map: there is no Intel Mac runtime.
 - If `build.json` has a `scanner`, the map's `checks.scanner` records it (the linux adapter sets it), so the signed map says what found its symbols.
 - Tests: `tools/test_mappipeline.py`, with a fake scan, feed and download; `tools/test_maplinux.py` for the linux adapter.
 
