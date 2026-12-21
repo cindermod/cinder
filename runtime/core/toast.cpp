@@ -76,6 +76,11 @@ bool toast_install(uint8_t* /*exe*/) {
     g_show = (Show)cinder_symbol_opt("toast_show");
     uint8_t* current = cinder_symbol_opt("theme_current");
     if (!g_show || !current) { vp_log("toast: toast_show/theme_current not found on this build, toasts are logged only"); return false; }
+    if (!cinder_smolstr_can_make()) {
+        g_show = nullptr;
+        vp_log("toast: SmolStr::new not found on this build, toasts are logged only");
+        return false;
+    }
     MH_STATUS st = MH_CreateHook(current, (void*)&hook_current, (void**)&g_current_orig);
     if (st == MH_OK) st = MH_EnableHook(current);
     vp_log("toast: hook %s", MH_StatusToString(st));
