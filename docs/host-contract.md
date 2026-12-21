@@ -126,7 +126,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - On phones, Cinder never handles the token. `rest` hands a request to the client's own function, which adds the sign-in itself. A host that can't do that doesn't have `rest`.
 
 **Gateway events on phones**
-- Plugins get the fields that `runtime/host/gateway.json` names for each event, and nothing else. An event that isn't named isn't passed on. The host drops the rest on its own side, before anything goes to the runtime. `runtime/host/gateway.mjs` does this in JavaScript; a host in another language uses the same list.
+- Plugins get the fields that `runtime/host/gateway.json` names for each event, and nothing else. Everything else is dropped, and an event that isn't named isn't passed on, so a field Discord adds later never gets through by itself. A name alone (`id`) lets a value through, or a list of values, but never an object. `author:user` lets an object through, with the fields of the shape `user`. The host drops the rest on its own side, before anything goes to the runtime. `runtime/host/gateway.mjs` does this in JavaScript; a host in another language uses the same list.
 - Sign-in data never gets through, also not inside an allowed field: tokens of any kind, the resume address, session hashes, tokens of voice and stream servers.
 - `session_id` is `this-device` for the session of this device and `other-device` for any other. The stores compare the two to find this device's voice state, so one value for all would be wrong.
 - `gateway.send` isn't available on phones for now.
