@@ -88,6 +88,12 @@ export function createHost(link, features, contract) {
                 const out = link.send(system.has(id) ? 0 : active, id, name, JSON.stringify(args));
                 return system.has(id) && typeof out === "string" ? JSON.parse(out) : out !== false;
             },
+            // The same, but always to the client: for a feature the system has too, where the client does a
+            // part better. False when this client can't.
+            sendClient(name, ...args) {
+                if (sessions.get(active)?.states.get(id) !== "yes") return false;
+                return link.send(active, id, name, JSON.stringify(args)) !== false;
+            },
             // The runtime answered {"pending": n}: when httpDone(n, text) comes, the client that asked gets
             // answer(n, convert(text)). Once. Not when that client is over or has stopped waiting.
             later(n, session, convert) { waiting.set(n, { id, session, convert }); },
@@ -109,6 +115,14 @@ export function createHost(link, features, contract) {
         if (fn) native[name] = fn;
         else if (!ABSENT.has(name)) native[name] = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
     }
+    // uiSet(slot, tree) fills modals, settings and every slot.*. A feature that shows one says which:
+    //   slots: { "modal:": (rest of the name, tree) => ... }
+    const uiSet = native.uiSet;
+    native.uiSet = (slot, tree) => {
+        for (const m of modules.values()) for (const [prefix, fn] of Object.entries(m.slots ?? {}))
+            if (slot.startsWith(prefix)) return fn(slot.slice(prefix.length), tree) ?? true;
+        return uiSet(slot, tree);
+    };
     native.hostInfo = info;
     native.httpDone = answer;
     globalThis.__native = native;

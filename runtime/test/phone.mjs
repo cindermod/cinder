@@ -7,7 +7,8 @@
 //       settings: { TextReplace: { ... } },     their saved settings
 //       system: { clipboard: { copy(text) {} } }   what the system side does. Can return a value.
 //       discord: { "path/to/File.tsx": () => ({ ...exports }) }   Discord's modules, in load order.
-//   })                                          (path: its deps: [f, ["path", ...]])
+//   })                                          (path: its deps: [f, ["path", ...]], and a third entry "lazy" for one
+//                                               that loads when it is first required; "npm:react" has no path)
 //   phone.C              __cinder         phone.shim("@webpack/common")   a shim's exports
 //   phone.discord.r(path)   Discord's module, after Cinder has seen it
 //   phone.state("toast") what hostInfo says
@@ -45,6 +46,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
                 pluginEnabled: name => on.has(name),
+                dataLoad: () => undefined, dataSave: () => true,
             },
         },
     });
@@ -113,10 +115,10 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             };
             for (const [path, make, deps] of files) __d((g, require, a, b, module, exports, d) => {
                 const made = make(require);
-                if (path !== "utils/ImportTracker.tsx") require("utils/ImportTracker.tsx").fileFinishedImporting(path);
+                if (path !== "utils/ImportTracker.tsx" && !path.startsWith("npm:")) require("utils/ImportTracker.tsx").fileFinishedImporting(path);
                 if (made && typeof made === "object") Object.defineProperties(exports, Object.getOwnPropertyDescriptors(made)); else module.exports = made;
             }, path, deps);
-            for (const [path] of files) __r(path);
+            for (const [path, , , lazy] of files) if (!lazy) __r(path);
         `, ctx);
         // fire(ms): the timers up to this long have run out.
         return { r: ctx.__r, session, ctx, fire: ms => { for (const t of timers) if (t.ms <= ms) { const f = t.f; t.f = () => { }; f(); } } };
