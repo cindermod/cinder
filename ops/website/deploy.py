@@ -68,8 +68,9 @@ def check():
 
 
 def main():
-    git('fetch', '-q', '--no-tags', '--depth=1', 'git@github.com:InimicalPart/cinder.git',
-        'refs/heads/site-dist:refs/remotes/origin/site-dist')
+    # A depth-one fetch omits ancestry. Mirror only this local tracking ref.
+    git('fetch', '--no-tags', '--depth=1', 'git@github.com:InimicalPart/cinder.git',
+        '+refs/heads/site-dist:refs/remotes/origin/site-dist')
     commit = git('rev-parse', 'refs/remotes/origin/site-dist').decode().strip()
     target = RELEASES / commit
     previous = CURRENT.resolve() if CURRENT.is_symlink() else None
