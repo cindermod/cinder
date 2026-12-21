@@ -117,8 +117,8 @@ def run_scan(stock, work):
 def static_gate(m, stock, plat=None):
     """(ok, why): the map applied to the stock files must give the patched hashes, and every stock
     hash, edit's old bytes and symbol head must match. plat: the mapplatforms adapter (default:
-    the map's platform)."""
-    plat = plat or mapplatforms.PLATFORMS[m["discord"]["platform"]]
+    the map's platform and arch: mapplatforms.for_map)."""
+    plat = plat or mapplatforms.for_map(m)
     problems, states = plat.verify(m, stock)
     problems += [f"{rel}: is the patched build, not stock" for rel, st in states.items() if st != "stock"]
     if problems:
