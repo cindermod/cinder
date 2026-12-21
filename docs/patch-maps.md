@@ -25,6 +25,8 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   "status": "supported",
   "discord": { "build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable" },
   "cinder_min": "0.36.0",
+  "runtime": { "platform": "win", "arch": "x64", "name": "vpcore.dll",
+               "size": 123456, "sha256": "…", "base64": "…" },
   "files": {
     "Discord.exe": { "stock_sha256": "…", "patched_sha256": "…" }
   },
@@ -62,6 +64,28 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
 - `signature`: `"ed25519:<base64>"` over `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `mapapply.canonical_json`). It is `null` until signed.
 
 **Canonical JSON rule:** a map holds only objects with ASCII string keys, lists, ASCII strings, integers and `null`. No floats, no booleans, no non-ASCII text. With only these, any JSON library that sorts keys and drops whitespace writes the same bytes, so a signature checked in another language matches. `patchmap build` refuses a map that breaks the rule (`mapapply.check_plain`).
+
+## Bundling a runtime
+
+A new map for a supported target includes one native library for its exact platform and architecture. The Ed25519 signature covers the library bytes, its fixed filename, its size in bytes and its lowercase SHA-256 digest. The index repeats the metadata and omits the base64 data. A map is limited to 16 MiB including the signature and base64 expansion.
+
+Stage a trusted release build on the map builder and signer. Run the command for the target from the repository root. Each command validates the library header and prints the digest and destination.
+
+```sh
+python3 tools/stage_runtime.py win x64 runtime/out/vpcore.dll
+python3 tools/stage_runtime.py linux x64 runtime/out/libcinder.so
+python3 tools/stage_runtime.py osx arm64 runtime/out/mac/libcinder.dylib
+```
+
+By default the tools read `runtime/out/runtimes/<platform>/<arch>/<name>`. Set `CINDER_RUNTIME_DIR` to an absolute path for a separate, operator-controlled release directory. Keep it separate from incoming maps. The signing machine must have the identical artifact. Copy the original release bytes there if the builder and signer differ. Recompiling the same source can change the hash.
+
+### Rolling out format 1 without a coordinated update
+
+1. Deploy readers first. A valid older signature may cover a map with no `runtime` key. Keep that map and its index entry unchanged until a replacement is ready. Existing format 1 readers verify all signed fields and ignore the extra record. No client loads the bytes as part of validation.
+2. Stage release artifacts before switching builders and signers. Windows x64, Linux x64 and Apple silicon require a matching artifact. Missing, invalid or changed artifacts stop that build. Both signing paths compare the complete record with the staged release. Header checks catch common mistakes, while release provenance depends on the operator controlling that directory.
+3. Windows arm64, Intel macOS, Linux arm64 and mobile arm64 can record an artifact gap explicitly, for example `"runtime": {"platform":"win","arch":"arm64","status":"unavailable"}`. This indicates a map without a usable runtime. It does not enable a scanner or imply client support. A staged artifact takes precedence. An invalid artifact always fails. A missing key, null value or incomplete library cannot stand in for this status on a new map.
+4. Rebuild one target at a time in a fresh output directory, repeat its static checks and any live attestation, then sign and publish alongside the older maps. Never edit signed JSON in place. The index omits the payload bytes and mirrors the signed metadata. Check that the staged index preserves all expected targets before uploading. Empty indexes are refused.
+5. Existing desktop installations continue using their installed runtime. Keep older signed maps for rollback. To roll back a release, restore its corresponding signed map and matching index together.
 
 ## `tools/discord_manifests.py`
 
@@ -144,7 +168,7 @@ launches or compare installed binaries. Feed errors appear in the report and do 
 `stale` lists the maps in a folder that are stale for this checkout's finders ([below](#stale-maps)), with
 the symbols each one lacks: the maps to rebuild. It reads only the maps and `patcher/cinder_symbols.py`.
 
-- **`build`** runs the platform adapter's scan on the stock folder into a temp folder (win: `patcher/update.py`, maps off, a placeholder runtime; linux: below), then makes the map and its `.debug.jsonc` with `build_map`.
+- **`build`** runs the platform adapter's scan on the stock folder into a temp folder (win: `patcher/update.py`, maps off, a temporary placeholder used only for the scan; linux: below), then makes the map and its `.debug.jsonc` with `build_map`.
 - **The static gate** then checks the map against the stock files, in memory:
   - every stock hash and every symbol's `head` must match (the adapter's `verify`: `patchmap.verify`, or for linux the binary as loaded, below);
   - every byte edit's `old` bytes must be in the stock file;
@@ -188,7 +212,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 
 ### The osx and ios adapters
 
-Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which is the shared `native_anchors` rules plus arm64 locators, and `patcher/mac_ui_symbols.py`. Their maps are symbols and fields only: `edits` is empty, and the binary's `patched_sha256` is its `stock_sha256`. The app itself is patched on the device.
+Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which is the shared `native_anchors` rules plus arm64 locators, and `patcher/mac_ui_symbols.py`. Their maps include symbols, fields and a runtime record. For both platforms `edits` is empty, and the binary's `patched_sha256` is its `stock_sha256`. Packaging the runtime is a separate step from running it.
 - **`read_sections`:** the Mach-O's file-backed segments, with RVAs counted from `__TEXT`'s vmaddr as `macho.py` counts them. The gate checks the heads against those segments.
 - **osx:**
   - Exe: `Discord.app/Contents/MacOS/Discord`, from the osx-arm64 `.distro` (`Discord PTB` and `Discord Canary` in both places on those channels); the unpack keeps it and `Info.plist`.
@@ -197,7 +221,7 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - Exe: `Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient` in a decrypted IPA.
   - `unpack` reads the IPA (a zip) in Python and keeps only that binary and `Payload/Discord.app/Info.plist`.
   - The stock folder is named `phoenix-<app version>`, for example `phoenix-359.0`. The app's `CFBundleVersion` becomes the map's `discord.app_build`. A map is keyed by the app version (its name), that build, and the binary's sha256 (`files`).
-  - Nothing is required, because there is no iOS runtime yet.
+  - No host symbols are required for an iOS map. Only a device library can be tagged as an iOS runtime. Simulator and macOS binaries are rejected.
   - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
 
@@ -235,7 +259,7 @@ Android's Phoenix is the same Rust core, built as an arm64 ELF: `lib/arm64-v8a/l
 
 ### The linux adapter
 
-Linux never patches the Phoenix binary (the runtime is preloaded), so a linux map is symbols and fields only: `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
+Linux preloads the runtime. Its map includes the runtime, symbols and fields. `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
 
 - **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
 - **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
@@ -336,7 +360,7 @@ maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for by
   - A map older than the one in the tree (`made`) is not copied over it, so the job's `maps/` folder can't undo a rebuild.
   - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
   - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. It sends only `index.json` and the maps it lists, each checked again (sha256 as indexed, signed with the key) into a staging folder first; anything else left in the tree, such as a map `publish` refused, stays behind, and an index that doesn't check stops the upload before anything is sent. Nothing is deployed unless `--to` is given.
-  - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. The pipeline's own `<out>/index.json` has the same entries.
+  - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "runtime", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. Older entries omit `runtime`. The pipeline's own `<out>/index.json` has the same entries.
 - **The client** (`mapapply.find_map(..., hosted=True, cache_dir=…)`, used by `update.try_map` and `linux.map_symbols`):
   - It reads `<base>/index.json`, then the map for this Discord: on Windows `map_name` of the build, channel, platform and arch, if the index lists it as signed; on Linux, which doesn't know the build or channel, the signed entries for its platform and arch whose `files` give the binary's sha256 (at most 3, newest first).
   - The index isn't signed and is only a hint. Map names are rebuilt from the index entry's `discord` values (lowercase letters, digits, `.` and `_` only), never taken as paths; the downloaded map's sha256 must be the index's; and the map is then checked exactly like a local one (signature, `discord` block, and for Linux the binary's hash), and its `discord` block must give the name it was served under.

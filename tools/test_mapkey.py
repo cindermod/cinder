@@ -9,6 +9,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapkey  # noqa: E402
 import mappipeline as mp  # noqa: E402
@@ -149,7 +151,8 @@ def test_dpapi_round_trip(tmp_path):
 
 
 def a_map(build, status):
-    return {"format": 1, "status": status,
+    from patchmap import runtime_for
+    return {"runtime": runtime_for("win", "x64"), "format": 1, "status": status,
             "discord": {"build": build, "platform": "win", "arch": "x64", "channel": "stable"},
             "cinder_min": "0.39.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [],
             "checks": {}, "signature": None}
