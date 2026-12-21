@@ -502,6 +502,45 @@ def test_a_request_is_read_once():
     assert LU.take_request(h.paths) == ("install", None, False)
 
 
+def taking(h):
+    d = os.path.dirname(h.paths.request)
+    return sorted(n for n in os.listdir(d) if n.endswith(getattr(LU, "TAKING", ".taking")))
+
+
+def test_an_empty_queue_takes_nothing():
+    h = Home("notify")
+    assert LU.take_request(h.paths) == (None, None, False)
+    assert not os.path.exists(h.paths.request) and taking(h) == []
+
+
+def test_an_install_written_while_an_earlier_check_is_read_is_kept():
+    h = Home("notify")
+    U.write_json(h.paths.request, {"action": "check"})
+    read, clicked = U.read_json, []
+
+    def click_meanwhile(path):   # the Updater page's Update now, between the read and the removal
+        body = read(path)
+        if os.path.basename(path).startswith("update-request.json") and not clicked:
+            clicked.append(path)
+            U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+        return body
+    U.read_json = click_meanwhile
+    try:
+        assert LU.take_request(h.paths) == ("check", None, False)
+    finally:
+        U.read_json = read
+    assert LU.take_request(h.paths) == ("install", {"version": "0.15.0", "build": NEW}, False)
+    assert not os.path.exists(h.paths.request) and taking(h) == []
+
+
+def test_a_request_left_taken_by_a_round_that_died_is_cleaned_up():
+    h = Home("notify")
+    old = write(f"{h.paths.request}.{int(time.time()) - LU.TAKING_STALE - 5}.dead{LU.TAKING}", "{}")
+    new = write(f"{h.paths.request}.{int(time.time())}.reading{LU.TAKING}", "{}")   # another round's, now
+    assert LU.take_request(h.paths) == (None, None, False)
+    assert not os.path.exists(old) and os.path.exists(new)
+
+
 def test_a_wish_without_its_release_installs_nothing():
     h = asked_home()
     U.update_state(h.paths, lambda st: st.pop("wanted_for", None))   # (a yes not tied to a release)

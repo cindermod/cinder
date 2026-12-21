@@ -26,7 +26,7 @@ There is no watcher on Linux: the launcher script does both halves at a start.
 update.lock is held while app/ is swapped; update.json "applying" says what was under way, so a
 start after a crash or a power cut puts app.prev back first (finish_interrupted).
 """
-import contextlib, os, shutil, subprocess, sys, tarfile, time
+import contextlib, os, shutil, subprocess, sys, tarfile, time, uuid
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The installed app and the bundle carry updater.py next to this file; a checkout has it in launcher/.
@@ -177,16 +177,35 @@ def drop_unwanted(paths, st):
         U.save_state(paths, st)
 
 
-def take_request(paths):
+TAKING = ".taking"     # update-request.json.<time>.<id>.taking: a request a round has taken
+TAKING_STALE = 600    # seconds: one this old was left by a round that died while reading it
+
+
+def take_request(paths, now=None):
     """update-request.json's (action, scope, newest), read once and removed; (None, None, False) if
     there is none. scope: the release the request names ({"version", "build"}: the one the Updater
     page or install.sh --check-update showed the user), else None; newest: `cinder --update-now`'s
-    (no screen: for whatever release this round's check finds, and it prints which)."""
-    body = U.read_json(paths.request)
-    if not body and not os.path.exists(paths.request):
-        return None, None, False
+    (no screen: for whatever release this round's check finds, and it prints which).
+    The file is first renamed to a name of this round's own (atomic): a request written while it
+    is read stays in update-request.json for the next round instead of being removed unread."""
+    now = time.time() if now is None else now
+    d, base = os.path.split(paths.request)
     with contextlib.suppress(OSError):
-        os.remove(paths.request)
+        for name in os.listdir(d):   # left by a round that died between taking and removing one
+            if name.startswith(base + ".") and name.endswith(TAKING):
+                with contextlib.suppress(ValueError, OSError):
+                    if now - int(name[len(base) + 1:].split(".")[0]) > TAKING_STALE:
+                        os.remove(os.path.join(d, name))
+    mine = f"{paths.request}.{int(now)}.{uuid.uuid4().hex}{TAKING}"
+    try:
+        os.replace(paths.request, mine)
+    except OSError:   # none waiting (or not ours to take now: the next round takes it)
+        return None, None, False
+    try:
+        body = U.read_json(mine)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(mine)
     body = body if isinstance(body, dict) else {}
     action = body.get("action")
     action = action if action in ("check", "install", "restart") else None
@@ -313,7 +332,7 @@ def tick(root, lx, opener=None, now=None, tell=None):
             os.utime(paths.state)   # (the launcher script waits CHECK_EVERY by the file's age)
         return 0
     finish_interrupted(root, lx, now=now)
-    req, scope, newest = take_request(paths)
+    req, scope, newest = take_request(paths, now)
     cfg = config(paths)
     mode = U.mode_of(cfg)
     st = U.load_state(paths)
