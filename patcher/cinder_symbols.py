@@ -281,6 +281,7 @@ GROUPS = [
         ("profile_roles_section", "wm", ""),
         ("rtc_panel_text", "w", ""),                   # callTimer
         ("rtc_status_label", "w", ""),
+        ("voice_call_idle_check", "w", ""),            # disableCallIdle: an instruction, not a function
         ("emoji_query", "w", ""),                      # favoriteEmojiFirst
         ("emoji_search", "w", ""),                     # noServerEmojis
         ("emoji_rows_drop", "w", ""),
@@ -297,6 +298,7 @@ GROUPS = [
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
+        ("sound_play", "w", ""),                       # notificationVolume
         ("masked_link_paste", "w", ""),                # noMaskedUrlPaste
         ("masked_link_domain_trusted", "w", ""),       # alwaysTrust
         ("masked_link_domain_trusted_ret", "w", ""),   # a return address, not a function
@@ -304,6 +306,9 @@ GROUPS = [
         ("masked_link_download_warning", "w", ""),     # alwaysTrust
         ("masked_link_download_ret", "w", ""),         # a return address, not a function
         ("masked_link_download_attachment_ret", "w", ""),  # a return address, not a function
+        ("pending_friends_row", "w", ""),              # noPendingCount
+        ("pending_home_total", "w", ""),
+        ("message_requests_count", "w", ""),           # called, not hooked
         ("tray_icon_load", "w", ""),                   # noSystemBadge
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [

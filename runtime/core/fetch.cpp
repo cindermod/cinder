@@ -41,9 +41,15 @@ FetchResult run(const std::string& method, const std::string& url,
     if (q) {
         DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
         WinHttpSetOption(q, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
-        if (!follow) {
+        if (!follow || !fetch_can_follow(method, url, headers, body)) {
             DWORD off = WINHTTP_DISABLE_REDIRECTS;
-            WinHttpSetOption(q, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off));
+            if (!WinHttpSetOption(q, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off))) {
+                WinHttpCloseHandle(q);
+                WinHttpCloseHandle(c);
+                WinHttpCloseHandle(s);
+                r.error = "could not disable redirects";
+                return r;
+            }
         }
         std::wstring hs;
         for (auto& [k, v] : headers) hs += widen(k) + L": " + widen(v) + L"\r\n";
