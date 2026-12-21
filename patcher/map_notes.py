@@ -88,6 +88,7 @@ TOP = {
     "format": "patch map format",
     "status": "experimental or supported",
     "discord": "the one Discord build this map is for; the installer refuses any other",
+    "runtime": "Cinder library for this OS and CPU, included in the signed bytes",
     "cinder_min": "oldest Cinder this map works with",
     "files": "SHA-256 of each file before (stock) and after (patched); the installer checks both",
     "edits": "what the installer changes, in this order",

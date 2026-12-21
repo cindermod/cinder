@@ -4,7 +4,10 @@ import json
 import os
 import struct
 import sys
+import pytest
 import tempfile
+
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import patchmap as pm  # noqa: E402
@@ -282,13 +285,6 @@ def test_real_public_key():
         assert not pm.check_signature(signed, map_pubkey.PUBLIC_KEY)
 
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-            print(f"ok    {name}")
-
-
 def test_debug_copy():
     """build -o also writes <name>.debug.jsonc: the same data with a comment on every entry."""
     with tempfile.TemporaryDirectory() as d:
@@ -341,3 +337,7 @@ def test_debug_cli_and_notes():
     assert map_notes.edit_note({"kind": "append_section", "name": ".vpload"}).startswith(".vpload: ")
     uses = map_notes.runtime_uses(pm.RUNTIME_DIR, ["menu_ctx_message"])
     assert "core/context_menu.cpp" in uses["menu_ctx_message"]
+
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__]))

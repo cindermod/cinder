@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mappipeline as mp  # noqa: E402
 import mappublish  # noqa: E402
@@ -20,7 +22,8 @@ OTHER = hashlib.sha256(b"someone else's key").digest()
 
 
 def a_map(build="2.0.101989", status="verified-static", channel="stable"):
-    return {"format": 1, "status": status,
+    from patchmap import runtime_for
+    return {"runtime": runtime_for("win", "x64"), "format": 1, "status": status,
             "discord": {"build": build, "platform": "win", "arch": "x64", "channel": channel},
             "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
             "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {"static": "ok"}, "signature": None}

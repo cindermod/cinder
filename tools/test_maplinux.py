@@ -16,6 +16,8 @@ import tempfile
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+
 sys.path.insert(0, HERE)
 import mappipeline as mp  # noqa: E402
 import mapplatforms as mpl  # noqa: E402

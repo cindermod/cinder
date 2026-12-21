@@ -20,7 +20,7 @@ Last updated: 2026-12-22
 
 ## Summary
 
-✅ 82 · 🧩 9 · ⚠️ 45 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
+✅ 82 · 🧩 9 · ⚠️ 46 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
 
 197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -240,7 +240,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | Windows (arm64) | 🚧 | In progress. Patch maps from the mac arm64 finders and win arm64 locators (63 symbols on stable 2.0.101989, every required one) with ARM64 entry-loader and crash-reports-off edits. Not yet: the ARM64 runtime build, the installer, a run on a device |
 | macOS (Intel x64) | ➖ | Planned. Not started |
 | Linux (arm64) | ➖ | Planned. Not started |
-| iOS (`.ipa`) | ➖ | Planned for later: a Cinder build of the mobile app. Not started |
+| iOS (arm64) | ⚠️ | [Swift framework and test host](runtime/platform/ios/README.md) with TextReplace and SendTimestamps on local drafts. No Discord client integration yet. |
 | Android (`.apk`) | ➖ | Planned for later: a Cinder build of the mobile app. Not started |
 
 ## Installer and patcher

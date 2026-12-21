@@ -23,6 +23,8 @@ import threading
 import time
 import urllib.request
 
+import mapruntime
+
 FORMAT = 1
 SIG_PREFIX = "ed25519:"
 MAP_URL_ENV = "CINDER_MAP_URL"
@@ -183,11 +185,17 @@ def check_map(m, expect, pubkey=None):
         raise MapError("no public key to check the map's signature with")
     if not check_signature(m, pub):
         raise MapError("the signature doesn't verify")
-    have = m.get("discord") or {}
-    for k in ("build", "platform", "arch", "channel"):
+    have = m.get("discord")
+    if not isinstance(have, dict):
+        raise MapError("missing map target")
+    for k in ("build", "app_build", "platform", "arch", "channel"):
         want = (expect or {}).get(k)
         if want is not None and have.get(k) != want:
             raise MapError(f"the map is for {k} {have.get(k)!r}, this Discord is {want!r}")
+    try:
+        mapruntime.unpack(m)
+    except ValueError as exc:
+        raise MapError(str(exc)) from exc
 
 
 def symbol_map(m, version):
