@@ -41,8 +41,8 @@
 }
 .admin-grid {
   display: grid;
-  grid-template-columns: 210px minmax(0, 1fr);
-  gap: 40px;
+  grid-template-columns: 166px minmax(0, 1fr);
+  gap: 30px;
   align-items: start;
 }
 .admin .panels {
@@ -205,5 +205,313 @@
       color 0.2s;
   }
 }
-.admin .switch input { min-height:0; border:0 }
-.admin .switch { min-height:44px }
+.admin .switch input {
+  min-height: 0;
+  border: 0;
+}
+.admin .switch {
+  min-height: 44px;
+}
+
+.admin.inner {
+  padding-top: 32px;
+}
+.admin .admin-head h1 {
+  font-size: clamp(2rem, 4vw, 3rem);
+  margin: 0;
+}
+.admin .overline {
+  margin: 0 0 6px;
+}
+.admin .account,
+.map-heading,
+.map-actions,
+.map-search,
+.map-filters,
+.map-status {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.admin .account {
+  font-size: 0.92rem;
+  flex-wrap: wrap;
+}
+.admin .account small,
+.manager small {
+  display: block;
+  color: var(--sub);
+  font-size: 0.84rem;
+}
+.admin .save-bar.idle {
+  display: none;
+}
+.admin .save-bar {
+  z-index: 3;
+}
+
+.manager .map-heading h2 {
+  margin: 0 auto 0 0;
+}
+.manager .map-heading {
+  flex-wrap: wrap;
+  margin-bottom: 8px;
+}
+.manager a {
+  color: var(--peach);
+  text-decoration: none;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.manager a:hover {
+  text-decoration: underline;
+}
+.manager,
+.manager button {
+  font-size: 0.94rem;
+}
+.manager button {
+  padding: 8px 13px;
+}
+.manager .map-filters {
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 20px 0 12px;
+}
+.manager .map-filters button {
+  background: none;
+  border-color: transparent;
+  color: var(--sub);
+  border-radius: 24px;
+}
+.manager .map-filters b {
+  margin-left: 4px;
+  font-variant-numeric: tabular-nums;
+}
+.manager .map-filters button[aria-pressed='true'] {
+  color: var(--peach);
+  background: #ffbb8414;
+  border-color: #ffc48952;
+}
+.manager .map-search {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 155px;
+}
+.manager .map-search .field {
+  margin: 0;
+  min-width: 0;
+}
+.manager .map-count {
+  margin: 12px 0;
+  color: var(--sub);
+  font-size: 0.85rem;
+}
+.map-row {
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: var(--panel);
+  margin-bottom: 10px;
+  overflow-wrap: anywhere;
+  scroll-margin-block: 110px;
+}
+.map-summary {
+  display: grid;
+  grid-template-columns: minmax(180px, 1fr) 1.12fr auto;
+  align-items: center;
+  gap: 15px;
+  padding: 17px 18px;
+}
+.map-build strong {
+  display: block;
+  font-weight: 650;
+  font-size: 1rem;
+}
+.map-build div {
+  margin-top: 5px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.map-build code {
+  font-size: 0.87rem;
+  color: var(--sub);
+  background: none;
+  padding: 0;
+}
+.map-build small,
+.map-status .listed {
+  color: #99e6c6;
+}
+.map-status {
+  align-items: flex-start;
+  flex-direction: column;
+  gap: 3px;
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+.map-status span:first-child {
+  font-weight: 650;
+}
+.map-status span:first-child:before {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+  margin: 0 7px 1px 0;
+}
+.map-status .pending {
+  color: var(--peach);
+}
+.manager .map-actions {
+  font-size: 0.87rem;
+  gap: 16px;
+}
+.map-row:has([aria-expanded='true']) {
+  border-color: var(--peach);
+}
+.manager .map-edit {
+  padding: 15px 20px 22px;
+  background: #0d102788;
+  border-top: 1px solid var(--line);
+}
+.manager .map-edit .field {
+  margin: 16px 0 6px;
+}
+.manager .fingerprint {
+  margin-top: 18px;
+  font-family: monospace;
+  font-size: 0.75rem;
+}
+@media (max-width: 1020px) {
+  .admin-grid {
+    grid-template-columns: 100%;
+    gap: 21px;
+  }
+  .admin .panels {
+    display: flex;
+    flex-wrap: wrap;
+    position: static;
+  }
+}
+@media (max-width: 760px) {
+  .map-summary {
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+  }
+  .map-actions {
+    grid-column: 1/-1;
+    justify-content: space-between;
+  }
+  .admin .panels {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 4px;
+  }
+  .admin .panels button {
+    font-size: 0.89rem;
+    padding: 9px 5px;
+    text-align: center;
+  }
+  .admin .account {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .manager .map-filters {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .manager .map-filters button {
+    font-size: 0.84rem;
+    padding: 9px 4px;
+  }
+  .manager .map-heading h2 {
+    font-size: 1.55rem;
+  }
+  .admin .save-bar {
+    justify-content: space-between;
+  }
+}
+@media (max-width: 500px) {
+  .map-summary {
+    grid-template-columns: 100%;
+    gap: 10px;
+  }
+  .map-status {
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 12px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .manager .map-edit:not([hidden]) {
+    animation: open-map 0.2s ease-out;
+  }
+  @keyframes open-map {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+  }
+}
+
+@media (max-width: 760px) {
+  body:has(.admin.inner) header {
+    display: none;
+  }
+  .admin.inner {
+    padding-top: 18px;
+  }
+  .admin .admin-head {
+    margin-bottom: 14px;
+  }
+  .admin .admin-head h1 {
+    font-size: 1.45rem;
+    margin-top: 3px;
+  }
+  .admin .overline {
+    margin: 0;
+  }
+  .admin .account {
+    font-size: 0.87rem;
+  }
+  .admin .account small {
+    font-size: 0.76rem;
+  }
+  .manager .map-search {
+    grid-template-columns: minmax(0, 1fr) 120px;
+    gap: 7px;
+  }
+  .manager .map-search select,
+  .manager .map-search input {
+    padding: 10px 8px;
+    font-size: 1rem;
+  }
+  .manager .map-heading h2 {
+    width: auto;
+    font-size: 1.35rem;
+  }
+  .manager .map-heading {
+    font-size: 0.84rem;
+    gap: 6px;
+  }
+  .manager .map-heading button {
+    padding: 8px;
+    font-size: 0.84rem;
+  }
+  .manager .map-heading a {
+    margin-right: 0;
+  }
+  .manager p {
+    font-size: 0.89rem;
+  }
+  .manager .map-filters {
+    margin: 12px 0;
+  }
+  .map-edit :is(input, select) {
+    scroll-margin-bottom: 130px;
+  }
+}

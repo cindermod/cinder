@@ -1,7 +1,14 @@
 'use client';
 import { useSite } from './Site';
 import { useEffect, useState } from 'react';
-import { channels, devices, systems, match, published } from './map-status.mjs';
+import { channels, devices, systems, match, published, verification } from './map-status.mjs';
+
+import { reviews } from '../admin/settings.mjs';
+
+function OwnerReview({ map, site }) {
+  const review = map?.hash && site.mapReviews?.[map.hash];
+  return review ? <small>Owner review · {reviews[review]}</small> : null;
+}
 
 const interval = 5 * 60_000;
 const stamp = (iso) =>
@@ -74,6 +81,7 @@ function Cell({ target, channel, data }) {
       <div key={[result.build, result.label, result.rating].join()} className="updated">
         <code>{result.build || '–'}</code>
         {!hidden && <span className={'badge ' + result.state}>{result.label}</span>}
+        {!hidden && <OwnerReview map={data?.maps?.get(key)} site={site} />}
         {!hidden && site.mapNotes[key] && <small>{site.mapNotes[key]}</small>}
         {result.rating && <small>Compatibility · {result.rating}</small>}
         {result.last && <small>{stamp(result.last)}</small>}
@@ -166,7 +174,7 @@ export default function Coverage() {
             doesn’t test a running app.
           </p>
           <ul>
-            {versions.map(({ platform, arch, channel, build, status }) => (
+            {versions.map(({ platform, arch, channel, build, status, hash }) => (
               <li key={[platform, arch, channel, build].join('/')}>
                 <span>
                   {systems[platform]} · {arch} · {channels[channel]}
@@ -174,13 +182,8 @@ export default function Coverage() {
                 </span>
                 <code>{build}</code>
                 <span>
-                  {
-                    {
-                      'verified-static': 'Static checks',
-                      verified: 'Launch verified',
-                      supported: 'Supported',
-                    }[status]
-                  }
+                  {verification[status]}
+                  <OwnerReview map={{ hash }} site={site} />
                 </span>
               </li>
             ))}

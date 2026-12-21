@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { match, devices, channels, published } from '../components/map-status.mjs';
+import { defaults } from '../admin/settings.mjs';
+import { inventory, listing, match, devices, channels, published } from '../components/map-status.mjs';
 
 const key = 'win/x64/canary',
   build = '2.0.102047';
@@ -60,4 +61,34 @@ test('reject malformed indexes and exclude unsigned, experimental and malformed 
     }).size,
     0,
   );
+});
+
+test('owner inventory includes unpublished maps and links only to the exact indexed file', () => {
+  const name = 'canary-win-x64-' + build + '.json';
+  const sha256 = 'c'.repeat(64);
+  const id = key + '/' + build;
+  const item = (extra = {}) =>
+    inventory({ format: 1, maps: [{ ...entry, name, sha256, ...extra }] }).get(id);
+  assert.equal(item().href, '/maps/' + name);
+  assert.equal(item().hash, sha256);
+  assert.equal(item({ name: '../index.json' }).href, null);
+  assert.equal(item({ sha256: 'bad' }).hash, null);
+  assert.equal(listing(id, item(), defaults, feed), 'Published');
+  for (const flags of [{ status: 'experimental' }, { signed: false }, { status: 'unknown' }]) {
+    assert.equal(
+      listing(id, item(flags), { ...defaults, mapReviews: { [sha256]: 'verified' } }, feed),
+      'Ineligible',
+    );
+  }
+  for (const [field, value] of [
+    ['hiddenDevices', 'win/x64'],
+    ['hiddenPages', 'builds'],
+    ['hiddenChannels', 'canary'],
+    ['hiddenMaps', id],
+  ]) {
+    assert.match(listing(id, item(), { ...defaults, [field]: [value] }, feed), /hidden/i);
+  }
+  const tableOnly = { ...defaults, showMapHistory: false };
+  assert.equal(listing(id, item(), tableOnly, feed), 'Published');
+  assert.equal(listing(id, item(), tableOnly, { targets: { [key]: { build: '1' } } }), 'List hidden');
 });

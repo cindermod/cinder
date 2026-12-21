@@ -1,9 +1,10 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { pages } from '../admin/settings.mjs';
-import { channels, devices, systems, published } from './map-status.mjs';
+import MapManager from './MapManager';
+import { channels, devices, systems } from './map-status.mjs';
 
-const sections = ['Overview', 'Builds & maps', 'Pages', 'Plugins', 'History'];
+const sections = ['Patch maps', 'Builds', 'Overview', 'Pages', 'Plugins', 'History'];
 function Switch({ label, checked, change }) {
   return (
     <label className="switch">
@@ -36,8 +37,7 @@ export default function Editor({ plugins }) {
   const [user, setUser] = useState(null),
     [draft, setDraft] = useState(null),
     [panel, select] = useState(sections[0]);
-  const [maps, setMaps] = useState(null),
-    [query, search] = useState(''),
+  const [query, search] = useState(''),
     [status, setStatus] = useState(''),
     [busy, setBusy] = useState(false);
   const [page, edit] = useState('home');
@@ -45,6 +45,7 @@ export default function Editor({ plugins }) {
   function load(value) {
     setUser(value);
     setDraft(value.settings);
+    setStatus('');
   }
   useEffect(() => {
     const error = new URLSearchParams(location.search).get('error');
@@ -70,26 +71,6 @@ export default function Editor({ plugins }) {
         setStatus('The admin service is unavailable. Try again shortly.');
       });
   }, []);
-  useEffect(() => {
-    if (!user) return;
-    let active = true;
-    async function refresh() {
-      try {
-        const r = await fetch('/maps/index.json', { cache: 'no-store' });
-        if (!r.ok) throw Error();
-        const result = published(await r.json());
-        if (active) setMaps([...result]);
-      } catch {
-        if (active) setMaps(false);
-      }
-    }
-    refresh();
-    const timer = setInterval(refresh, 300000);
-    return () => {
-      active = false;
-      clearInterval(timer);
-    };
-  }, [!!user]);
   useEffect(() => {
     if (!dirty) return;
     const warn = (e) => {
@@ -176,7 +157,12 @@ export default function Editor({ plugins }) {
       label={label}
       placeholder={placeholder}
       value={draft[field][id]}
-      onChange={(v) => update(field, { ...draft[field], [id]: v })}
+      onChange={(v) => {
+        const notes = { ...draft[field] };
+        if (v) notes[id] = v;
+        else delete notes[id];
+        update(field, notes);
+      }}
       limit={field === 'pageNotes' ? 10000 : 180}
       area={field === 'pageNotes'}
     />
@@ -199,7 +185,12 @@ export default function Editor({ plugins }) {
           <p className="overline">Cinder · Revision {user.revision}</p>
           <h1>Site settings</h1>
         </div>
-        <button onClick={() => save(undefined, true)}>Sign out · {user.username}</button>
+        <div className="account">
+          <div>
+            <strong>{user.username}</strong> · Only admin<small>Discord ID {user.ownerId}</small>
+          </div>
+          <button onClick={() => save(undefined, true)}>Sign out</button>
+        </div>
       </div>
       <div className="admin-grid">
         <div className="panels">
@@ -217,7 +208,11 @@ export default function Editor({ plugins }) {
           ))}
         </div>
         <fieldset disabled={busy} className="editor">
-          <h2>{panel}</h2>
+          {panel === 'Patch maps' ? (
+            <MapManager {...{ draft, update, visible, note }} saved={user.settings} />
+          ) : (
+            <h2>{panel}</h2>
+          )}
           {panel === 'Overview' && (
             <>
               {text('announcement', 'Site-wide announcement', 500, true)}
@@ -236,7 +231,7 @@ export default function Editor({ plugins }) {
               {toggle('showPlayground', 'Show the plugin playground')}
             </>
           )}
-          {panel === 'Builds & maps' && (
+          {panel === 'Builds' && (
             <>
               <p>
                 These controls affect the website. Signed files and installer behavior stay unchanged.
@@ -257,39 +252,6 @@ export default function Editor({ plugins }) {
                   </div>
                 ))}
               </div>
-              <h3>Patch maps</h3>
-              <Field
-                label="Find a map"
-                value={query}
-                onChange={search}
-                placeholder="Channel, device or build"
-              />
-              {!maps && (
-                <p>
-                  {maps === null
-                    ? 'Checking maps…'
-                    : 'Map index unavailable. Existing settings are preserved.'}
-                </p>
-              )}
-              {maps &&
-                maps
-                  .filter(([id, m]) => includes(id + ' ' + systems[m.platform]))
-                  .map(([id, m]) => (
-                    <div className="editor-row" key={id}>
-                      {visible(
-                        'hiddenMaps',
-                        id,
-                        systems[m.platform] +
-                          ' · ' +
-                          m.arch +
-                          ' · ' +
-                          channels[m.channel] +
-                          ' · ' +
-                          m.build,
-                      )}
-                      {note('mapNotes', id, 'Display note', 'Optional')}
-                    </div>
-                  ))}
             </>
           )}
           {panel === 'Pages' && (
@@ -354,7 +316,7 @@ export default function Editor({ plugins }) {
           )}
         </fieldset>
       </div>
-      <div className="save-bar">
+      <div className={dirty || busy || status ? 'save-bar' : 'save-bar idle'}>
         <span role="status">{status || (dirty ? 'Unpublished changes' : 'Up to date')}</span>
         <button
           disabled={!dirty || busy}
