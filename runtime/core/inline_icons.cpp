@@ -167,7 +167,7 @@ struct ImgSlot {
     float w, h, radius;
     uint64_t used = 0;
     uint32_t generation = 0;
-    bool loading = false;
+    image_policy::FetchState fetch;
     uint8_t* arc = nullptr;
     uint8_t* pixels = nullptr;
 };
@@ -177,7 +177,7 @@ uint64_t g_access = 0;
 uint32_t g_generation = 0;
 
 bool reusable(const ImgSlot& m) {
-    if (m.loading) return false;
+    if (m.fetch.loading) return false;
     if (!m.arc) return true;
 #ifdef _WIN32
     // A paint borrows a strong reference under the same lock. Skip images
@@ -861,7 +861,7 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
     std::string key = url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
     int slot = -1;
     uint32_t generation;
-    bool fresh = false;
+    bool should_fetch;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         for (int i = 0; i < kSlots; ++i) {
@@ -884,13 +884,15 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
             m.h = h;
             m.radius = radius;
             m.generation = ++g_generation;
-            m.loading = fresh = true;
             g_have_images.store(true, std::memory_order_relaxed);
         }
-        g_imgs[slot].used = ++g_access;
-        generation = g_imgs[slot].generation;
+        auto& m = g_imgs[slot];
+        m.used = ++g_access;
+        generation = m.generation;
+        // A retry is still the same image. Keep previously issued markers valid.
+        should_fetch = m.fetch.begin(m.arc != nullptr);
     }
-    if (fresh) {
+    if (should_fetch) {
         int mw = (int)(w * 2), mh = (int)(h * 2);
         cinder_fetch_no_redirect("GET", fetchable(url), {}, "", [slot, generation, mw, mh](FetchResult r) {
             uint8_t* pixels = nullptr;
@@ -902,7 +904,7 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
                 auto& m = g_imgs[slot];   // loading slots cannot be evicted
                 m.pixels = pixels;
                 m.arc = arc;
-                m.loading = false;
+                m.fetch.finish(arc != nullptr, r.status);
             }
             if (arc) native_page_request_redraw();
             else vp_log("inline icons: image failed (HTTP %d)", r.status);

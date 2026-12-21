@@ -1,5 +1,6 @@
 #pragma once
 #include "core/session_marker.h"
+#include <chrono>
 #include <cstdint>
 #include <string>
 
@@ -12,6 +13,29 @@ inline bool allowed(const std::string& url) {
     }
     return true;
 }
+
+// Called under the image cache lock. Retry on demand so neither repeated
+// paints nor a failed request can start a background retry loop.
+struct FetchState {
+    using Clock = std::chrono::steady_clock;
+    bool loading = false;
+    Clock::time_point retry_at = (Clock::time_point::min)();
+
+    bool begin(bool loaded, Clock::time_point now = Clock::now()) {
+        if (loaded || loading || now < retry_at) return false;
+        loading = true;
+        return true;
+    }
+
+    void finish(bool loaded, int status, Clock::time_point now = Clock::now()) {
+        loading = false;
+        if (loaded) return;
+        // Network errors, timeouts and server errors can clear quickly.
+        // Leave longer for rate limits, missing images and decoding failures.
+        const bool transient = status == 0 || status == 408 || status >= 500;
+        retry_at = now + (transient ? std::chrono::seconds(30) : std::chrono::minutes(5));
+    }
+};
 
 // Four variation selectors distinguish a cached line from a replacement in the same slot.
 // IDs start at one and never wrap. Zero also means an invalid or incomplete marker.
