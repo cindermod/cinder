@@ -1,4 +1,5 @@
 'use client';
+import VersionHistory from './VersionHistory';
 import { useSite } from './Site';
 import { useEffect, useState } from 'react';
 import { channels, devices, systems, match, published, verification } from './map-status.mjs';
@@ -164,6 +165,7 @@ export default function Coverage() {
           ))}
         </tbody>
       </table>
+      <VersionHistory data={data} site={site} />
       {site.showMapHistory && versions && (
         <details className="map-list">
           <summary>
