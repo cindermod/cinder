@@ -47,6 +47,55 @@ def test_no_frame_pointer_is_no_answer():
     assert phxpatch._stack_arg_slots([I("push", "rbx"), I("sub", "rsp, 0x20"), I("ret", "")]) is None
 
 
+# The instructions before two of the four calls on 2.0.101989 (0x9b7c0d0 and 0x9b7a9a9): every slot
+# from registers, or slot 6 as 0 (no value) with slot 7 left unset.
+CALL_FULL = [I("mov", "byte ptr [rsp + 0x38], cl"), I("mov", "qword ptr [rsp + 0x30], rdx"),
+             I("mov", "qword ptr [rsp + 0x28], rsi"), I("sete", "byte ptr [rsp + 0x20]"),
+             I("lea", "r8, [rbp - 0x10]"), I("movaps", "xmm3, xmm6")]
+CALL_NONE = [I("sete", "byte ptr [rsp + 0x20]"), I("mov", "byte ptr [rsp + 0x38], 0"),
+             I("mov", "qword ptr [rsp + 0x28], 0"), I("lea", "r8, [rbp + 0x10]"), I("movaps", "xmm3, xmm6")]
+
+
+def without(head, slot):
+    return [x for x in head if f"[rsp + {slot:#x}]" not in x.op_str]
+
+
+def test_the_real_callers_pass():
+    assert phxpatch._sound_play_caller_ok(CALL_FULL)
+    assert phxpatch._sound_play_caller_ok(CALL_NONE)
+    # 0x9fc20c4: the volume loaded with movss
+    assert phxpatch._sound_play_caller_ok(CALL_NONE[:-1] + [I("movss", "xmm3, dword ptr [r10 + 0x118]")])
+
+
+def test_each_missing_slot_is_refused():
+    for slot in (0x20, 0x28, 0x30, 0x38):
+        assert not phxpatch._sound_play_caller_ok(without(CALL_FULL, slot)), hex(slot)
+    for slot in (0x20, 0x28, 0x38):
+        assert not phxpatch._sound_play_caller_ok(without(CALL_NONE, slot)), hex(slot)
+
+
+def test_slot_7_may_be_unset_only_when_slot_6_is_0():
+    # slot 6 from a register says there is a value: slot 7 must be passed
+    assert not phxpatch._sound_play_caller_ok([I("mov", "qword ptr [rsp + 0x28], rsi") if "0x28" in x.op_str else x for x in CALL_NONE])
+    assert not phxpatch._sound_play_caller_ok([I("mov", "qword ptr [rsp + 0x28], 1") if "0x28" in x.op_str else x for x in CALL_NONE])
+
+
+def test_only_the_volume_and_the_last_slot_is_refused():
+    assert not phxpatch._sound_play_caller_ok([I("mov", "byte ptr [rsp + 0x38], cl"), I("movaps", "xmm3, xmm6")])
+
+
+def test_no_volume_or_a_ninth_argument_is_refused():
+    assert not phxpatch._sound_play_caller_ok(CALL_FULL[:-1])
+    assert not phxpatch._sound_play_caller_ok(CALL_FULL + [I("mov", "qword ptr [rsp + 0x40], rax")])
+
+
+def test_reads_and_compares_are_not_writes():
+    # a read from slot 5 or a cmp on it does not pass the argument
+    head = without(CALL_FULL, 0x20)
+    assert not phxpatch._sound_play_caller_ok(head + [I("cmp", "byte ptr [rsp + 0x20], 0")])
+    assert not phxpatch._sound_play_caller_ok(head + [I("movzx", "eax, byte ptr [rsp + 0x20]")])
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):
