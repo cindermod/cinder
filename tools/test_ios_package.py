@@ -61,3 +61,10 @@ def test_never_reuses_discords_bundle_id(tmp_path):
 def test_name_cannot_leave_the_output_folder(tmp_path):
     with pytest.raises(pkg.PackageError, match="letters"):
         pkg.package(tmp_path / "x.ipa", tmp_path, tmp_path / "out", "dev.example.Test", "../Discord")
+
+
+def test_tells_which_phoenix_parts_have_no_place():
+    names = [name for part in pkg.PHOENIX_NEEDS.values() for name in part]
+    assert pkg.phoenix_missing(macho() + b"".join(names)) == []
+    assert pkg.phoenix_missing(macho() + b"".join(n for n in names if b"settings.row" not in n)) == ["the settings entry"]
+    assert pkg.phoenix_missing(macho()) == list(pkg.PHOENIX_NEEDS)

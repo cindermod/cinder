@@ -195,7 +195,7 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - `unpack` reads the IPA (a zip) in Python and keeps only that binary and `Payload/Discord.app/Info.plist`.
   - The stock folder is named `phoenix-<app version>`, for example `phoenix-359.0`. The app's `CFBundleVersion` becomes the map's `discord.app_build`. A map is keyed by the app version (its name), that build, and the binary's sha256 (`files`).
   - The [iOS framework](../runtime/platform/ios/README.md) runs local draft plugins without requiring host symbols. Its arm64 device binary is packaged as `CinderRuntime`. A macOS or simulator binary is rejected.
-  - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
+  - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`. Since 359.0 iOS also ships a Phoenix UI. It draws with UIKit views through a Swift host, and Cinder hooks that host without symbols (see the [iOS README](../runtime/platform/ios/README.md#how-the-phoenix-hooks-work)).
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
 
 ### The android adapter
@@ -205,7 +205,7 @@ Android's Phoenix is the same Rust core, built as an arm64 ELF: `lib/arm64-v8a/l
 - **Pointers:** the ones in `.data.rel.ro` and `.data` are `R_AARCH64_RELATIVE` relocations, read from `.rela.dyn` (plain RELA, or Android's packed `APS2`) or from RELR.
 - **Section names:** `.text`, `.rodata`, `.data.rel.ro` and `.data` answer to the Mach-O names the finders use.
 - **The map:** symbols only, with nothing required. `unpack` reads the APK (a zip) in Python and keeps only `libapp.so`. The stock folder is named `phoenix-<versionCode>`, for example `phoenix-359020`.
-- **Coverage:** the mobile clients ship only Phoenix's Rust core (gateway and REST); their UI is React Native. So a mobile map has the core symbols, and the desktop UI ones are in `missing`.
+- **Coverage:** the mobile clients ship Phoenix's Rust core (gateway and REST), and their UI isn't gpui: it is React Native, or on iOS from 359.0 also Phoenix's own UIKit host. So a mobile map has the core symbols, and the desktop UI ones are in `missing`.
 
 ### The linux adapter
 

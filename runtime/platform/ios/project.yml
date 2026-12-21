@@ -111,13 +111,15 @@ targets:
   CinderTests:
     type: bundle.unit-test
     platform: iOS
-    sources: [Tests, Composer/Panel.swift]
+    sources: [Tests, Composer/Panel.swift, Loader/Recovery.m, Loader/PhoenixMessages.m, Loader/PhoenixSettings.m]
     dependencies:
       - target: Cinder
       - target: CinderRuntime
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.CinderTests
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/Loader"
+        CLANG_ENABLE_OBJC_ARC: YES
         TEST_HOST: "$(BUILT_PRODUCTS_DIR)/Cinder.app/Cinder"
         BUNDLE_LOADER: "$(TEST_HOST)"
 schemes:

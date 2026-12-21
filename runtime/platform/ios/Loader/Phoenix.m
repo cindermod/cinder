@@ -1,0 +1,100 @@
+// Cinder in Discord's Phoenix client. Its interface and logic are Rust, but its host is Swift on UIKit
+// and URLSession, and that is where both hooks are: PhoenixMessages.m and PhoenixSettings.m. Discord's
+// code is not changed. Each part keeps its own note about crashes (Recovery.h).
+#import "Phoenix.h"
+#import <UIKit/UIKit.h>
+#import <dlfcn.h>
+#import <mach-o/dyld.h>
+#import "PhoenixMessages.h"
+#import "PhoenixSettings.h"
+#import "Recovery.h"
+
+static const int64_t kStartSeconds = 10, kRowSeconds = 5;
+
+static const void *phoenixImage(void) {
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "/PhoenixFatClient.framework/")) return _dyld_get_image_header(i);
+    }
+    return NULL;
+}
+
+static CinderRecovery *recovery(NSString *part) {
+    // The installed app and Cinder, so a new package starts without old crashes.
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+    NSString *binary = [NSBundle bundleForClass:CinderRecovery.class].executablePath;
+    NSDate *built = [NSFileManager.defaultManager attributesOfItemAtPath:binary error:nil].fileModificationDate;
+    NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *file = [NSString stringWithFormat:@"Cinder/phoenix-%@.plist", part];
+    return [[CinderRecovery alloc] initWithFile:[folder URLByAppendingPathComponent:file]
+                                          build:[NSString stringWithFormat:@"%@ %.0f", version, built.timeIntervalSince1970]];
+}
+
+static void after(int64_t seconds, dispatch_block_t block) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), block);
+}
+
+static void hookMessages(const void *image, CinderRecovery *notes, CinderTransform transform, void (^status)(NSString *)) {
+    BOOL (^ours)(const void *) = ^BOOL(const void *caller) {
+        Dl_info info;
+        return dladdr(caller, &info) && info.dli_fbase == image;
+    };
+    // The first message starts the plugin engine, so that one is watched for a crash.
+    static dispatch_once_t first, reported;
+    CinderTransform watched = ^NSString *(NSString *text, NSString *channel) {
+        __block NSString *out;
+        __block BOOL done = NO;
+        dispatch_once(&first, ^{
+            done = YES;
+            if (![notes arm]) return;
+            out = transform(text, channel);
+            [notes worked];
+        });
+        return done ? out : transform(text, channel);
+    };
+    BOOL hooked = CinderHookRequests(ours, watched, ^{
+        dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages"); }); });
+    });
+    status(hooked ? @"messages-ready" : @"messages-missing");
+}
+
+static void hookSettings(CinderRecovery *notes, dispatch_block_t open, void (^status)(NSString *)) {
+    Class box = NSClassFromString(@"_TtC14LibdiscordHost9ScrollBox");
+    if (![box isSubclassOfClass:UIScrollView.class]) return status(@"settings-missing");
+    __block BOOL shown = NO;
+    CinderReplaceMethod(box, @selector(layoutSubviews), ^id(IMP original) {
+        return ^(UIScrollView *scroll) {
+            ((void (*)(id, SEL))original)(scroll, @selector(layoutSubviews));
+            @try {
+                if (!CinderPlaceSettingsRow(scroll, open, ^BOOL { return shown || [notes arm]; }) || shown) return;
+                shown = YES;
+                after(kRowSeconds, ^{ [notes worked]; });
+                status(@"settings");
+            } @catch (NSException *) {}
+        };
+    });
+    status(@"settings-ready");
+}
+
+void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings, void (^status)(NSString *)) {
+    static BOOL called;
+    const void *image = phoenixImage();
+    if (called || !image) return;
+    called = YES;
+    CinderRecovery *messages = recovery(@"messages"), *settings = recovery(@"settings");
+    // Both notes are written before either hook goes in, and stay until the app has run for a while,
+    // the user leaves it or it ends by itself (Discord does that to switch clients).
+    BOOL first = [messages begin], second = [settings begin];
+    if (first) hookMessages(image, messages, transform, status);
+    else status(@"messages-skipped");
+    if (second) hookSettings(settings, openSettings, status);
+    else status(@"settings-skipped");
+    dispatch_block_t settle = ^{
+        [messages settle];
+        [settings settle];
+    };
+    after(kStartSeconds, settle);
+    atexit_b(settle);
+    for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { settle(); }];
+}
