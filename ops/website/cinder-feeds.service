@@ -1,0 +1,20 @@
+[Unit]
+Description=Refresh Discord desktop build metadata for Cinder
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=cinder-feeds
+Group=cinder-feeds
+ExecStart=/usr/bin/python3 -I /usr/local/libexec/cinder-feeds.py
+TimeoutStartSec=120
+UMask=0022
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ReadWritePaths=/srv/cinder/feeds
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=

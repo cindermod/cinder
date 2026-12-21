@@ -1,0 +1,36 @@
+import { SiteText } from '../../components/Site';
+import content from '../../generated/content.json';
+import Directory from '../../components/Directory';
+import plugins from '../../generated/plugins.json';
+export const metadata = { title: 'Plugin directory' };
+
+export default function Library() {
+  return (
+    <>
+      <div className="rail inner">
+        <h1>
+          <SiteText field="">Plugin directory</SiteText>
+        </h1>
+        <p className="lead">
+          Cinder includes {content.count} plugins. Manage them under User Settings → Cinder → Plugins.
+        </p>
+        <details className="key">
+          <summary>How to read the ratings</summary>
+          <p>
+            The project tracks Windows x64 first. “Ported” means the team lists it as working. “Partial”
+            means some parts are missing. “Built in” means Cinder provides the feature directly.
+          </p>
+          <p>
+            “Untested” means a port still needs a live check. “Unconfirmed” means the project hasn’t
+            documented a separate result on that system. “Unavailable” indicates a known gap. A plugin
+            without a progress entry is “Unrated”.
+          </p>
+        </details>
+        <Directory records={plugins} date={content.date} />
+        <a className="textlink" href="#content">
+          Back to search
+        </a>
+      </div>
+    </>
+  );
+}

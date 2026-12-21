@@ -64,11 +64,17 @@ Out of scope:
 
 If anything below is not true, that is a vulnerability: please report it.
 
+- **Windows installer** — CinderInstaller.exe restricts DLL lookup to System32 at load time and
+  before using the delayed graphics and compression imports. It exits if it cannot set that policy.
 - **Patch maps** (prebuilt patch data the installer can download) are signed with Ed25519. Where
   the installer uses maps, it applies a map only when its signature verifies against the public key shipped in
   Cinder (`patcher/map_pubkey.py`), its Discord build, platform, architecture and channel match
   the installed Discord, and every file hashes to the map's stock hash before patching and to its
   patched hash after. Otherwise it falls back to scanning Discord locally.
+- **Map acceptance:** the client accepts only verified-static, verified or supported maps that
+  meet the minimum Cinder version. It rejects unsafe paths, files outside the selected folders
+  and revoked payloads. Ship revocations in patcher/mapapply.py as SHA-256 hashes of the canonical
+  signed payload without the signature. Clients need the updated policy to learn of a revocation.
 - **Hosted patch maps:** when no local map fits a new Discord build, the installer and the
   launcher ask `https://cinder.inimi.dev/maps` (or the base URL in `CINDER_MAP_URL`; `off` turns
   this off) for `index.json` and the build's map. The index is not signed and is only used to find
@@ -98,10 +104,19 @@ If anything below is not true, that is a vulnerability: please report it.
   never reaches Discord's Phoenix access gate. Phoenix's own evaluation still runs first (its
   exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
   answer again. Changing the list is a change to what plugins can do (see below).
+- **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
+  or style MessageLogger history. Treat copied decorated text as local UI data. These markers
+  prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
+
+### Message history
+
+MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
+direct messages, requires enabling file logging. Existing preferences and logs are preserved.
+Disable file logging to stop future writes.
 
 ## Where the signing key lives
 
