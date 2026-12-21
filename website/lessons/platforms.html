@@ -1,0 +1,36 @@
+<p class="lead">Turn tested plugin files into a runtime for your computer. Each desktop has its own build script. You only need the one for your target.</p>
+<h2>Prepare the source</h2>
+<p>Start from a full checkout. Run these commands at the repository root. Skip the npm step if you already installed the locked dependencies in chapter one.</p>
+<pre><code>git submodule update --init --recursive
+npm ci --prefix runtime/tools
+node runtime/tools/build_plugins.mjs</code></pre>
+<p>QuickJS and MinHook are submodules. An empty <code>runtime/third_party/quickjs</code> usually means the first command hasn’t completed. The bundler writes JavaScript to <code>runtime/out/gen/plugins</code>. The native build embeds it into the runtime.</p>
+<div class="dev-links"><a href="#windows">Windows</a><a href="#mac">macOS</a><a href="#linux">Linux</a><a href="#coverage">Feature support</a></div>
+<h2 id="windows">Windows · x64</h2>
+<p>Install the Visual Studio C++ toolchain, Node.js, npm and Python. Check the <code>vcvars64.bat</code> path in <code>runtime\build.cmd</code>. The checked-in script expects Visual Studio 18 Community. If your edition lives elsewhere, point the local script at your installation.</p>
+<pre><code>runtime\build.cmd
+runtime\test\qjs_smoke.cmd</code></pre>
+<p>The script compiles plugin <code>.cpp</code> files and produces <code>runtime\out\vpcore.dll</code>. Check <code>runtime\out\obj</code> for a plugin’s compiler log. The runtime log is typically <code>%LOCALAPPDATA%\Cinder\vpcore.log</code>.</p>
+<h2 id="mac">macOS · Apple silicon</h2>
+<p>Install Xcode Command Line Tools, Node.js, npm and Python 3. Check that <code>clang++ --version</code> works. If you’re building ByteCount, edit <code>runtime/platform/mac/build.sh</code> before compiling. Add this entry <strong>inside</strong> the existing <code>SRCS=(...)</code> array alongside the other plugin sources.</p>
+<pre><code>plugins/byteCount/byteCount.cpp</code></pre>
+<p>The script uses each source’s base filename for its object. A second file named <code>native.cpp</code> would overwrite the existing MessageLogger object. Keep filenames unique. TypeScript-only plugins need no change to the array.</p>
+<pre><code>bash runtime/platform/mac/build.sh
+sh runtime/test/qjs_smoke.sh</code></pre>
+<p>Look for <code>runtime/out/mac/libcinder.dylib</code>. For ByteCount, also check for <code>runtime/out/mac/obj/byteCount.o</code>. The runtime log is <code>~/Library/Application Support/Cinder/cinder.log</code>. See the <a href="https://github.com/cindermod/cinder/blob/main/docs/mac-install.md">Mac setup guide</a> for the distinction between building the library and installing the app.</p>
+<h2 id="linux">Linux · x86-64</h2>
+<p>Use GCC and G++ with C++20 support, Python 3, Node.js and npm. The build looks for plugin C++ files automatically, subject to the skip list in the script. Limit parallel jobs if memory is tight.</p>
+<pre><code>JOBS=2 sh runtime/build.sh
+sh runtime/test/qjs_smoke.sh</code></pre>
+<p>The library is <code>runtime/out/libcinder.so</code>. A development install made with <code>./install-linux.sh --dev</code> uses the checkout’s build. A release install keeps its own copy. The normal runtime log is <code>~/.local/share/cinder/vpcore.log</code>.</p>
+<h2 id="coverage">Plan for differences</h2>
+<p>Use the project’s <a href="builds.html">build matrix</a> to identify the OS, processor and Discord channel. A passing Node test can’t tell you whether Phoenix exposes a particular control on that platform.</p>
+<dl class="plugin-api">
+  <div><dt>Wave</dt><dd>Check a draft with no trigger and another with two. Confirm the replacement follows the saved setting. Use the fake send test for repeatable results.</dd></div>
+  <div><dt>SessionCount</dt><dd>Test event delivery separately from the command. The Linux client described here lacks the slash-command hook. Count updates can still work.</dd></div>
+  <div><dt>CopyReference</dt><dd>Test the message menu on Windows and macOS. The Linux implementation in this checkout lacks plugin menu items. Report that case as unavailable.</dd></div>
+  <div><dt>ByteCount</dt><dd>Check both helper discovery and the returned number. A correct number alone could come from the fallback. Record the path that ran.</dd></div>
+</dl>
+<h2>Run a desktop check</h2>
+<p>Building a library does not update an installed release. Start a development build that uses the new library. In <strong>User Settings → Cinder → Plugins</strong>, enable one example at a time. Check its behaviour, turn it off and repeat after a restart. Read <a href="security.html#plugins">the account and plugin risks</a> before using a client mod.</p>
+<div class="checkpoint"><strong>What the smoke test proves</strong><p>QuickJS loads each bundled module and reloads it twice. It catches missing globals and import errors. It doesn’t exercise the plugin’s handlers or prove a native control works in Discord.</p></div>

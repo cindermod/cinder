@@ -521,8 +521,8 @@ PATCH_SOURCE = []
 def map_symbols(phoenix, exe_sha, root):
     """{"version", "symbols", "fields"} from a signed patch map for this exact binary (its sha256 is
     the map's stock_sha256 for the binary, with no edits: on Linux the binary is never patched), or
-    None. Looked for in $CINDER_MAP_URL, the release's maps/ folder and <root>/maps
-    (docs/patch-maps.md)."""
+    None. Looked for in $CINDER_MAP_URL, the release's maps/ folder, <root>/maps, then the hosted
+    map tree (a few seconds at most; a map from it is cached in <root>/maps; docs/patch-maps.md)."""
     sys.path.insert(0, HERE)
     import platform
     import mapapply
@@ -538,7 +538,9 @@ def map_symbols(phoenix, exe_sha, root):
             raise mapapply.MapError("a Linux map has no edits")
 
     found, where, why = mapapply.find_map(expect, [os.path.join(os.path.dirname(HERE), "maps"),
-                                                   os.path.join(root, "maps")], accept=fits)
+                                                   os.path.join(root, "maps")], accept=fits,
+                                          hosted=True, cache_dir=os.path.join(root, "maps"),
+                                          files_hint={name: exe_sha})
     for w in why:
         log(f"patch map refused: {w}")
     if found is None:
