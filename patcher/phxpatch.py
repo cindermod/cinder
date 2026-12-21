@@ -5494,6 +5494,52 @@ _MASKED_LINK_THUNK = [
     ("mov", "rax, rsi"), ("add", "rsp, 0x30"), ("pop", "rsi"), ("ret", "")]
 
 
+# SecretRingToneEnabler: the `jae` past the secret ringtones in the call ring's pick (an instruction)
+SYMBOLS.append(("ringtone_secret_roll", lambda img: _ringtone_secret_roll(img), "discord.exe"))
+
+
+def _ringtone_secret_roll(img):
+    """SecretRingToneEnabler: where Phoenix rolls for a secret ringtone, in the function that picks
+    the incoming call ring (naming "call_ringing_beat" and "call_ringing_snow_halation";
+    0x9b7cd40 on 2.0.101989). Halloween's and winter's rings are chosen before it. The roll is
+    `random % 1000 == k`, as an inverse of 125 multiplied and rotated, compared, and
+        jae <plain ring>; movabs rcx, 0x100000000; and rax, rcx
+    where the `and` keeps one more random bit: rax >> 32 then gives the name's length and rax == 0
+    its pointer. Returns the RVA of that `jae` (0x9b7d045). The runtime makes its rel8 0 (always
+    secret) and the `and` a `mov` (always the second name), so all of it, down to the two names and
+    their lengths, has to be exactly this."""
+    fn = _one({b for b, _ in funcs_referencing(img, "call_ringing_beat")}
+              & {b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")},
+              "ringtone_secret_roll: the function picking the call ring")
+    b, e = img.func_of(fn)
+    ins = list(img.disasm(b, e))
+    ops = [(x.mnemonic, x.op_str) for x in ins]
+    hits = []
+    for k, x in enumerate(ins):
+        if x.mnemonic != "jae" or ops[k + 1:k + 3] != [("movabs", "rcx, 0x100000000"), ("and", "rax, rcx")]:
+            continue
+        before = [("movabs", "rcx, 0x1cac083126e978d5"), ("imul", "rcx, rax"), ("movabs", "rdx, 0x1cac083126e978d1"),
+                  ("add", "rdx, rcx"), ("ror", "rdx, 3"), ("movabs", "rcx, 0x4189374bc6a7f0"), ("cmp", "rdx, rcx")]
+        after = [("mov", "rcx, rax"), ("shr", "rcx, 0x20"), ("test", "rax, rax"), ("lea", "r14, [rcx + rcx*8 + 0x11]")]
+        if k < 7 or ops[k - 7:k] != before or ops[k + 3:k + 7] != after:
+            raise PatchError(f"ringtone_secret_roll: the code around {x.address:#x} is not the known roll")
+        beat, snow, pick, end = ins[k + 7:k + 11]
+        plain = int(x.op_str, 16)
+        if bytes(x.bytes)[0] != 0x73 or (beat.mnemonic, snow.mnemonic) != ("lea", "lea") \
+                or not beat.op_str.startswith("rax, ") or not snow.op_str.startswith("rbx, ") \
+                or (pick.mnemonic, pick.op_str) != ("cmove", "rbx, rax") or (end.mnemonic, end.op_str) != ("jmp", hex(plain)):
+            raise PatchError(f"ringtone_secret_roll: {x.address:#x} does not pick between two names")
+        for lea, name in ((beat, b"call_ringing_beat"), (snow, b"call_ringing_snow_halation")):
+            at = img.rva_to_off(rip_target(lea))
+            if bytes(img.data[at:at + len(name)]) != name:
+                raise PatchError(f"ringtone_secret_roll: {lea.address:#x} is not {name.decode()}")
+        targets = {i.op_str for i in ins if i.mnemonic.startswith("j")}
+        if any(hex(i.address) in targets for i in ins[k - 6:k + 11]):
+            raise PatchError("ringtone_secret_roll: something jumps into the roll")
+        hits.append(x.address)
+    return _one(hits, "ringtone_secret_roll: the roll for a secret ringtone")
+
+
 def _masked_link_paste(img):
     """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
     and the other rich text fields) install it as a trait object; its method masked(out, selection,
