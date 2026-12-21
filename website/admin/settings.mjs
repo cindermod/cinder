@@ -20,8 +20,12 @@ export const reviews = {
   verified: 'Verified by owner',
   outdated: 'Needs update',
 };
+export const notices = { info: 'Info', success: 'Success', warning: 'Warning', critical: 'Critical' };
 export const defaults = {
   announcement: '',
+  announcementType: 'info',
+  announcementTitle: '',
+  announcementEnabled: true,
   accent: 'peach',
   homeTitle: 'Plugins for Discord Phoenix',
   homeButton: 'Install Cinder',
@@ -88,6 +92,7 @@ export function settings(input) {
       result[key] = value;
     }
   }
+  ensure(Object.hasOwn(notices, result.announcementType));
   ensure(['peach', 'mint', 'lavender'].includes(result.accent));
   ensure(!result.hiddenPages.includes('home'));
   return result;

@@ -8,7 +8,7 @@ async function read(path, signal) {
   return response.json();
 }
 
-function useIndex() {
+export function useIndex() {
   const [data, set] = useState(null);
   const [reload, refresh] = useState(0);
   useEffect(() => {

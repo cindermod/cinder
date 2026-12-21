@@ -1,10 +1,16 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { pages } from '../admin/settings.mjs';
-import MapManager from './MapManager';
+import Announcement from './Announcement';
+import { pages, notices } from '../admin/settings.mjs';
+import VersionHistory from './VersionHistory';
+import MapManager, { useIndex } from './MapManager';
 import { channels, devices, systems } from './map-status.mjs';
 
-const sections = ['Patch maps', 'Builds', 'Overview', 'Pages', 'Plugins', 'History'];
+const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'History'];
+function AdminHistory({ draft }) {
+  const [data] = useIndex();
+  return <VersionHistory data={data} site={draft} admin />;
+}
 function Switch({ label, checked, change }) {
   return (
     <label className="switch">
@@ -213,10 +219,50 @@ export default function Editor({ plugins }) {
           ) : (
             <h2>{panel}</h2>
           )}
+          {panel === 'Announcements' && (
+            <>
+              {toggle('announcementEnabled', 'Show announcement across the site')}
+              <div className="notice-types" role="group" aria-label="Announcement type">
+                {Object.entries(notices).map(([id, label]) => (
+                  <button
+                    key={id}
+                    data-notice={id}
+                    aria-pressed={draft.announcementType === id}
+                    onClick={() => update('announcementType', id)}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              {text('announcementTitle', 'Title (optional)')}
+              {text('announcement', 'Site-wide announcement', 500, true)}
+              <div className="notice-tools">
+                <small>{draft.announcement.length} / 500</small>
+                <button
+                  disabled={!draft.announcement && !draft.announcementTitle}
+                  onClick={() => {
+                    update('announcement', '');
+                    update('announcementTitle', '');
+                  }}
+                >
+                  Clear message
+                </button>
+              </div>
+              <h3>Preview</h3>
+              {!draft.announcement.trim() ? (
+                <p>Enter a message to show a banner.</p>
+              ) : (
+                <>
+                  {!draft.announcementEnabled && (
+                    <p>Paused. Your message will stay saved until you switch it on.</p>
+                  )}
+                  <Announcement site={draft} preview />
+                </>
+              )}
+            </>
+          )}
           {panel === 'Overview' && (
             <>
-              {text('announcement', 'Site-wide announcement', 500, true)}
-              {draft.announcement && <div className="announcement">{draft.announcement}</div>}
               {text('homeTitle', 'Homepage tagline')}
               {text('homeButton', 'Install button')}
               <label className="field">
@@ -237,6 +283,7 @@ export default function Editor({ plugins }) {
                 These controls affect the website. Signed files and installer behavior stay unchanged.
                 New maps appear automatically.
               </p>
+              <AdminHistory draft={draft} />
               {toggle('showMapHistory', 'Show the published map list')}
               <h3>Channels</h3>
               <div className="options">

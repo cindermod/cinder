@@ -13,7 +13,7 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
     file = join(dir, 'history.json');
   assert.throws(() => server({ owner: [owner], file }));
   assert.throws(() => server({ owner: owner + ',' + owner, file }));
-  const { mapReviews, ...legacy } = defaults;
+  const { mapReviews, announcementType, announcementTitle, announcementEnabled, ...legacy } = defaults;
   writeFileSync(file, JSON.stringify([{ revision: 0, at: null, settings: legacy }]));
   let identity = '999999999999999999',
     challenge;
@@ -64,6 +64,9 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   const { csrf, settings, ownerId } = await (await get('/api/admin', cookie)).json();
   assert.equal(ownerId, owner);
   assert.deepEqual(settings.mapReviews, {});
+  assert.equal(settings.announcementType, 'info');
+  assert.equal(settings.announcementEnabled, true);
+  assert.equal(settings.announcementTitle, '');
   const post = (body, headers = {}, path = '/api/admin') =>
     fetch(url + path, {
       method: 'POST',
@@ -82,6 +85,9 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
   const hash = 'e'.repeat(64);
   for (const extra of [
     { ownerId: identity },
+    { announcementType: '__proto__' },
+    { announcementEnabled: 1 },
+    { announcementTitle: 'a'.repeat(101) },
     { mapReviews: { [hash]: 'supported' } },
     { mapReviews: { fake: 'testing' } },
   ]) {
@@ -93,13 +99,22 @@ test('Discord PKCE, owner check, session, write protection, persistence and hist
       ...settings,
       mapReviews: { [hash]: 'testing' },
       announcement: 'Live',
+      announcementType: 'warning',
+      announcementTitle: 'Maintenance',
+      announcementEnabled: false,
       hiddenMaps: ['win/x64/stable/1'],
     },
   };
   assert.equal((await post(value)).status, 200);
   assert.equal((await post(value)).status, 409);
   const site = await (await get('/api/site')).json();
-  assert.equal(site.settings.announcement, 'Live');
+  const panel = await (await get('/api/admin', cookie)).json();
+  assert.equal(panel.settings.announcement, 'Live');
+  assert.equal(panel.settings.announcementTitle, 'Maintenance');
+  assert.equal(site.settings.announcement, '');
+  assert.equal(site.settings.announcementType, 'warning');
+  assert.equal(site.settings.announcementEnabled, false);
+  assert.equal(site.settings.announcementTitle, '');
   assert.equal(site.csrf, undefined);
   assert.equal(site.ownerId, undefined);
   assert.equal(site.settings.mapReviews[hash], 'testing');

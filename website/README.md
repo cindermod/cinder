@@ -90,3 +90,17 @@ main can retry a failed deployment. Do not merge site-dist into main.
 The server checks for a new build every two minutes. The workflow checks
 the public content digest at /static/build.txt. The origin verifies the home
 page, install guide, styles, script and map index before accepting a release.
+
+## Version history and announcements
+
+The Builds page and the Builds tab in admin group versions by OS, architecture
+and channel. Each successful manifest poll keeps the last reported version
+and up to 100 prior builds per target. Delta metadata can identify older
+versions between polls. The map index adds builds with no recorded observation
+time, including mobile builds. Dates are last observations, not release dates.
+When a feed fails, the poller preserves its history and marks its data stale.
+
+Use Announcements to choose Info, Success, Warning or Critical, add an optional
+title, preview the message and publish. Pausing an announcement keeps the
+message in the editor and removes its text from the public settings response.
+The editor restores the announcement with other settings in History.
