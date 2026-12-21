@@ -199,8 +199,12 @@ def test_auto_mode_stages_the_bundle():
 
 def test_an_install_request_stages_in_notify_mode():
     h = Home("notify")
-    U.write_json(h.paths.request, {"action": "install"})
+    U.write_json(h.paths.request, {"action": "install"})   # names no release: a check, no yes
     h.tick(Web(), now=1000)
+    st = h.state()
+    assert st["state"] == "available" and not st.get("wanted") and not os.path.exists(h.paths.request), st
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})   # the offer shown
+    h.tick(Web(), now=1001)
     st = h.state()
     assert st["state"] == "staged" and st["wanted"] is True and not os.path.exists(h.paths.request)
 
@@ -402,7 +406,7 @@ def asked_home(**request):
     h = Home("notify")
     h.tick(Web(), now=1000)
     assert h.state()["state"] == "available" and len(h.told) == 1
-    U.write_json(h.paths.request, {"action": "install", **request})
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW, **request})
     h.tick(Web(), now=2000)
     return h
 
@@ -424,7 +428,7 @@ def test_a_yes_is_for_the_release_and_build_it_was_given_for():
     assert not st.get("wanted") and st["state"] == "available" and st["latest"] == "0.16.0", st
     assert not os.path.isdir(h.paths.stage("0.16.0")) and h.apply(now=3000 + LU.CHECK_EVERY) == 0 and not h.runs
     # asked again, for the build now offered: that one goes in
-    U.write_json(h.paths.request, {"action": "install"})
+    U.write_json(h.paths.request, {"action": "install", "version": "0.16.0", "build": "0.16.0+ghi"})
     h.tick(Web(version="0.16.0", build="0.16.0+ghi"), now=3000 + LU.CHECK_EVERY)
     assert h.state().get("wanted_for") == {"version": "0.16.0", "build": "0.16.0+ghi"}
     assert h.apply(now=4000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == "0.16.0+ghi"
@@ -438,6 +442,49 @@ def test_a_request_that_names_a_build_is_for_that_build_only():
     h = asked_home(version="0.15.0", build=NEW)
     assert h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW} and h.state()["state"] == "staged"
     assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+
+
+class Racing(Web):
+    """A Web whose manifest read runs a step first (the user clicks while the check is under way)."""
+
+    def __init__(self, during, **kw):
+        super().__init__(**kw)
+        self.during = during
+
+    def open(self, url, timeout=60):
+        if url == BASE + "/manifest.json" and self.during:
+            self.during, during = None, self.during
+            during()
+        return super().open(url, timeout)
+
+
+def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():
+    for request in ({"action": "install"},                                     # names nothing
+                    {"action": "install", "version": "0.15.0", "build": NEW}):  # the offer on screen
+        h = Home("notify")
+        h.tick(Web(), now=1000)   # 0.15.0+def offered, on the Updater page
+        assert h.state()["state"] == "available"
+        # the background check reads the manifest (now +replacement) as the user clicks Install
+        h.tick(Racing(lambda: U.write_json(h.paths.request, request), build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)
+        h.tick(Web(build=REPLACEMENT), now=1001 + LU.CHECK_EVERY)   # the round the click started
+        st = h.state()
+        assert not st.get("wanted") and st["state"] == "available" and st["latest_build"] == REPLACEMENT, (request, st)
+        assert h.apply(now=1002 + LU.CHECK_EVERY) == 0 and not h.runs, request
+        assert h.read("app", "VERSION").strip() == OLD
+        # the page shows +replacement now; Install for it installs it
+        U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": REPLACEMENT})
+        h.tick(Web(build=REPLACEMENT), now=1003 + LU.CHECK_EVERY)
+        assert h.apply(now=1004 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == REPLACEMENT
+
+
+def test_a_request_is_read_once():
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+    U.write_json(h.paths.request, {"action": "restart", "version": "0.15.0", "build": NEW})
+    assert LU.take_request(h.paths) == ("restart", {"version": "0.15.0", "build": NEW}, False)
+    assert not os.path.exists(h.paths.request) and LU.take_request(h.paths) == (None, None, False)
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0"})   # half a release: none
+    assert LU.take_request(h.paths) == ("install", None, False)
 
 
 def test_a_wish_without_its_release_installs_nothing():
