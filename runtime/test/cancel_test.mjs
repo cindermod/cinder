@@ -23,7 +23,8 @@ async function boot(hostInfo) {
             onBeforeMessageSend(_, m) { globalThis.asked.push("Changer"); m.content += " [B]"; },
             onBeforeMessageEdit(_, __, m) { globalThis.asked.push("Changer edit"); m.content += " [B]"; } });
         export const Raw = definePlugin({ name: "RawStop", description: "d", authors: [],
-            httpRequest: { "POST /channels/:id/typing"() { return globalThis.__cinder.CANCEL; } } });
+            httpRequest: { "POST /channels/:id/typing"() { return globalThis.__cinder.CANCEL; } },
+            httpResponse: { "GET /users/@me"() { return globalThis.__cinder.CANCEL; } } });
     ` }, { imports: BOOT_IMPORTS });
     globalThis.asked = asked;
     C.sync();
@@ -43,6 +44,9 @@ async function boot(hostInfo) {
     check("full host: ... nobody asked after it", asked, ["Stopper edit"]);
     check("full host: an http handler's CANCEL", C.http("req:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "CANCEL");
     check("full host: nothing logged as a warning", logs.filter(([l]) => l === "warn" || l === "error"), []);
+    check("full host: a response can't be cancelled: left as it is", C.http("res:GET /users/@me", "/users/@me", 200, "{}"), "");
+    check("full host: ... and that is said", logs.filter(([l]) => l === "warn").map(([, t]) => t),
+        ["[RawStop] http res:GET /users/@me: a response can't be cancelled; left as it is"]);
 }
 
 // ---- the desktop core: it can't stop a request ---------------------------------------------------

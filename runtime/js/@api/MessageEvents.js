@@ -64,7 +64,7 @@ function run(listeners, args, what, save) {
                         if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
                         return cancelled(v) || from(next);
                     };
-                    return r.then(after, e => {
+                    return Promise.resolve(r).then(after, e => {
                         console.error("[MessageEvents] listener failed", e);
                         undo();
                         return from(next);
