@@ -84,12 +84,17 @@ For an isolated development fixture, supply an independently trusted test public
 
 ## Run it inside a Discord IPA on your own phone
 
-`CinderLoader` starts Cinder in an app that was not built from source. It shows the welcome once the app is active, and a three-finger touch and hold opens the settings. It does not change menus, read messages or alter what is sent, and it does not turn on a client Discord has not enabled for the account.
+`CinderLoader` starts Cinder in an app that was not built from source. It shows the welcome once the app is active and adds Cinder to Discord's React Native client:
+
+- **User Settings** gets a Cinder section at the top. Its row opens Cinder's settings. Touching and holding with three fingers opens them too.
+- **Messages you send or edit** go through the enabled plugins first. They use the same saved settings as the settings screen, so a change counts from the next message.
+
+It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, there is no React Native engine to hook: the welcome and the three-finger gesture still work, and the settings say that plugins only act on drafts.
 
 You need an IPA you already have whose binaries are not encrypted. Nothing here decrypts an App Store app, and the packager refuses one.
 
 ```sh
-xcodegen generate
+./prepare.sh
 xcodebuild -project Cinder.xcodeproj -scheme CinderLoader -configuration Release \
   -destination 'generic/platform=iOS' -derivedDataPath "$PWD/build/release" CODE_SIGNING_ALLOWED=NO build
 python3 ../../../tools/ios_package.py Discord.ipa build/release/Build/Products/Release-iphoneos out
@@ -97,6 +102,17 @@ python3 ../../../tools/ios_package.py Discord.ipa build/release/Build/Products/R
 xcrun devicectl device install app --device <udid> out/Payload/DiscordTest.app
 ```
 
-The copy gets its own bundle id and sits next to the App Store Discord. It has no extensions, so no push notification previews, share sheet or screen broadcast, and `discord://` links keep opening the original. A free Apple account's signature lasts seven days and allows three apps per phone. Using a modified client is against Discord's terms.
+The copy gets its own bundle id and sits next to the App Store Discord. It has no extensions, so no push notification previews, share sheet or screen broadcast, and `discord://` links keep opening the original. A free Apple account's signature lasts seven days and allows three apps per phone; installing again over the app keeps its login. Using a modified client is against Discord's terms.
 
-iOS does not allow unsigned code changes at run time, so hooks into Discord's native code have to be made in the package before signing. There are none yet: the bundled plugins only act on drafts passed to `CinderClient`.
+### How the hook works
+
+React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `Loader/host.js` there. That script wraps the module system's `__d` and recognises three modules by what they export: the settings registry, `createList`, and the message actions. Nothing depends on module numbers. A module that changed leaves its part off.
+
+Two things are tied to the Discord version:
+
+- **Bytecode.** Discord's Hermes can't read source, so `bundle.mjs` compiles `host.js` with React Native's own compiler. 359.0 reads bytecode version 98.
+- **`jsi.h`.** The bridge is C++ and must use the header Discord was built with. 359.0 has React Native 0.86.0, which `prepare.sh` downloads and checks. For 359.0 the header's virtual table was compared with the one in the app's `hermesvm`.
+
+If the app dies while the hook goes in, the next launch leaves it out once. The app's `Cinder.iOS.host` preference says what is running: `started`, then `setting`, `section` and `messages`.
+
+iOS does not allow unsigned code changes at run time, so hooks into Discord's native code would have to be made in the package before signing. There are none.

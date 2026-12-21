@@ -15,7 +15,7 @@ public struct CinderSettings: View {
                     TextField("Replacement", text: $runtime.preferences.replace, axis: .vertical)
                 }
             } header: { Text("Plugins") } footer: {
-                Text("Expand a shortcut in a draft. Start with /brb for “be right back”.")
+                Text(runtime.actsOnMessages ? "Replaces the shortcut in messages you send or edit." : "Expand a shortcut in a draft. Start with /brb for “be right back”.")
             }
             Section {
                 Toggle("Send Timestamps", isOn: $runtime.preferences.timestamps)
@@ -24,7 +24,7 @@ public struct CinderSettings: View {
             Section {
                 LabeledContent("Active plugins", value: String(runtime.active.count))
                 if let error = runtime.error { Text(error).foregroundStyle(.red) }
-            } footer: { Text("Plugins run locally on the drafts you choose to preview.") }
+            } footer: { Text(runtime.actsOnMessages ? "Plugins run on this phone, on the messages you send or edit." : "Plugins run locally on the drafts you choose to preview.") }
         }
         .navigationTitle("Cinder Settings")
         .animation(.easeInOut(duration: 0.2), value: runtime.preferences.textReplace)

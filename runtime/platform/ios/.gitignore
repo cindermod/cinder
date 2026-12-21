@@ -1,3 +1,5 @@
 Cinder.xcodeproj/
 Generated/
 *.log
+vendor/
+build/

@@ -43,4 +43,34 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(try restored.transform("/brb"), "/brb")
         XCTAssertThrowsError(try restored.transform(String(repeating: "a", count: 4001)))
     }
+
+    /// The engine used for sent messages follows the settings screen's saved values.
+    @MainActor func testMessagesFollowSettings() async throws {
+        let suite = UUID().uuidString
+        let store = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { store.removePersistentDomain(forName: suite) }
+        let messages = CinderMessages(defaults: store)
+        let send = { (text: String) in
+            await Task.detached { messages.transform(text, channel: "1") }.value
+        }
+        var out = await send("/brb")
+        XCTAssertNil(out)
+        let settings = CinderRuntime(defaults: store)
+        settings.preferences.textReplace = true
+        out = await send("/brb now")
+        XCTAssertEqual(out, "be right back now")
+        settings.preferences.find = "/hi"
+        settings.preferences.replace = "hello"
+        out = await send("/hi /brb")
+        XCTAssertEqual(out, "hello /brb")
+        settings.preferences.timestamps = true
+        out = await send("`18:00`")
+        XCTAssertTrue(out?.hasPrefix("<t:") == true)
+        out = await send(String(repeating: "a", count: 4001))
+        XCTAssertNil(out)
+        settings.preferences.textReplace = false
+        settings.preferences.timestamps = false
+        out = await send("/hi `18:00`")
+        XCTAssertNil(out)
+    }
 }

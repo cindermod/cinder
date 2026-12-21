@@ -3,7 +3,8 @@
   "private": true,
   "description": "Build-time tools for vpcore.dll: bundles JS/TS plugins with esbuild",
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "hermes-compiler": "250829098.0.14"
   },
   "dependencies": {
     "gifenc": "^1.0.3"
