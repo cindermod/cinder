@@ -12,7 +12,7 @@ PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import phxpatch  # noqa: E402
 
-I = namedtuple("I", "mnemonic op_str")
+I = namedtuple("I", "mnemonic op_str address", defaults=(0,))
 
 # 0x9b7c214's prologue on 2.0.101989: 4 pushes, sub rsp 0xf8, rbp = rsp + 0x80.
 PROLOGUE = [I("push", "rbp"), I("push", "rsi"), I("push", "rdi"), I("push", "rbx"),
@@ -94,6 +94,55 @@ def test_reads_and_compares_are_not_writes():
     head = without(CALL_FULL, 0x20)
     assert not phxpatch._sound_play_caller_ok(head + [I("cmp", "byte ptr [rsp + 0x20], 0")])
     assert not phxpatch._sound_play_caller_ok(head + [I("movzx", "eax, byte ptr [rsp + 0x20]")])
+    assert not phxpatch._sound_play_caller_ok(without(CALL_FULL, 0x30) + [I("push", "qword ptr [rsp + 0x30]")])
+
+
+def test_a_wide_write_past_slot_8_is_a_ninth_argument():
+    for op in ("xmmword ptr [rsp + 0x40], xmm0", "xmmword ptr [rsp + 0x38], xmm0", "ymmword ptr [rsp + 0x28], ymm0"):
+        assert not phxpatch._sound_play_caller_ok(CALL_FULL + [I("movups", op)]), op
+    # any write there, not only a mov
+    assert not phxpatch._sound_play_caller_ok(CALL_FULL + [I("and", "qword ptr [rsp + 0x40], 0")])
+
+
+def test_a_wide_write_can_pass_slots_6_and_7():
+    head = without(without(CALL_FULL, 0x28), 0x30)
+    assert phxpatch._sound_play_caller_ok(head + [I("movups", "xmmword ptr [rsp + 0x28], xmm0")])
+    # but half a slot is not the argument
+    assert not phxpatch._sound_play_caller_ok(without(CALL_FULL, 0x30) + [I("mov", "dword ptr [rsp + 0x30], edx")])
+    assert not phxpatch._sound_play_caller_ok(without(CALL_NONE, 0x28) + [I("mov", "dword ptr [rsp + 0x28], 0")])
+
+
+def test_setup_before_another_call_does_not_count():
+    call = I("call", "0x9edb443")
+    for head in (CALL_FULL, CALL_NONE):
+        assert phxpatch._sound_play_caller_ok([call] + head)
+        assert not phxpatch._sound_play_caller_ok(head + [call])
+        # the slots set again, the volume not: the call may have changed xmm3
+        assert not phxpatch._sound_play_caller_ok(head + [call] + head[:-1])
+
+
+def test_setup_on_only_one_branch_does_not_count():
+    # slot 6 a value, or 0 when the je is not taken; slot 7 unset both ways
+    one = without(CALL_NONE, 0x28)
+    branch = [I("mov", "qword ptr [rsp + 0x28], rsi", 1), I("je", "0x9", 2), I("mov", "qword ptr [rsp + 0x28], 0", 3)]
+    assert not phxpatch._sound_play_caller_ok(one + branch + [I("nop", "", 9)], {9})
+    # everything set before the join, by the way that falls into it
+    head = [x._replace(address=k) for k, x in enumerate(CALL_FULL)]
+    assert phxpatch._sound_play_caller_ok(head, {0})
+    for k in range(1, len(head)):
+        assert not phxpatch._sound_play_caller_ok(head, {k}), k
+
+
+def test_setup_before_a_jump_does_not_count():
+    for jump in ("je", "jmp"):
+        assert not phxpatch._sound_play_caller_ok(CALL_FULL + [I(jump, "0x9b7dd4c")])
+
+
+def test_slot_6_written_again_is_not_0_any_more():
+    # a 0 in one byte of a value does not make it 0
+    assert not phxpatch._sound_play_caller_ok(without(CALL_NONE, 0x28) + [
+        I("mov", "qword ptr [rsp + 0x28], rsi"), I("mov", "byte ptr [rsp + 0x28], 0")])
+    assert not phxpatch._sound_play_caller_ok(CALL_NONE + [I("mov", "qword ptr [rsp + 0x28], rsi")])
 
 
 if __name__ == "__main__":

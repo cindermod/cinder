@@ -14,6 +14,7 @@ const [{ default: Plugin }] = await bundle(["plugins/notificationVolume/index.ts
 C.sync();
 
 const def = Plugin.settings.def;
+ok("the description says which sounds it doesn't cover", /not yet the incoming call ring or the join and leave sounds/.test(Plugin.description));
 check("named as Vencord's", Plugin.name, "NotificationVolume");
 check("Vencord's one setting", Object.keys(def), ["notificationVolume"]);
 const s = def.notificationVolume;
