@@ -37,6 +37,17 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## NotificationVolume
+Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
+1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the
+   alt joining and leaving the call are as loud as with the plugin off.
+2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
+3. At 0, each of them is silent, and the ring still shows and can be answered.
+4. In the call at 0: the alt's voice, a soundboard sound and Go Live audio are as loud as before.
+5. Change the slider during a call: the next join or leave uses the new volume.
+6. Plugin off: everything as in step 1.
+The log has `NotificationVolume: hook MH_OK` and `ring and call sound hooks MH_OK` at startup.
+
 ## FakeProfileThemes
 1. On the alt, add 3y3 colours to the bio (Vencord's FakeProfileThemes "Copy 3y3" output, or any
    bio ending in the invisible text it makes).
