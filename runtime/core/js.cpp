@@ -794,6 +794,30 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
+// __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
+// "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
+// before hostInfo. Nothing about the account or the user is in it.
+JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+#if defined(__linux__)
+    const char* platform = "linux";
+#elif defined(__APPLE__)
+    const char* platform = "macos";
+#elif defined(_WIN32)
+    const char* platform = "windows";
+#else
+    const char* platform = "unknown";
+#endif
+#if defined(_M_ARM64) || defined(__aarch64__)
+    const char* arch = "arm64";
+#elif defined(_M_X64) || defined(__x86_64__)
+    const char* arch = "x64";
+#else
+    const char* arch = "unknown";
+#endif
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
+
 // __native.navigate(path): opens a channel or message, as Vencord's NavigationRouter.transitionTo.
 // Only Discord's channel paths: /channels/@me, /channels/<guild or @me>/<channel>[/<message>], ids
 // digits only, so nothing free-form reaches Phoenix's link handler. The link discord://-<path> goes
@@ -886,6 +910,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
+        {"hostInfo", n_host_info, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
