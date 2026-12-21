@@ -20,6 +20,17 @@ Choose the Cinder scheme and an iOS 16 or newer simulator, then run. For your ow
 
 Run the Cinder scheme’s tests with Command-U. The bridge also runs a Node smoke test during project generation. It packages only the two bundled plugins and the shared runtime. Drafts are passed as values to JavaScriptCore. No downloaded JavaScript is evaluated.
 
+## Use the composer panel
+
+The optional **CinderComposer** keyboard extension displays plugin controls in the keyboard area of an app that allows third-party keyboards. iOS makes it available systemwide after the user enables it. The panel only inserts the shortcut or timestamp the user taps. It has no typing keys, text-context reads, clipboard access, networking or send action. Its Info.plist sets `RequestsOpenAccess` to false.
+
+1. In iOS Settings, choose **General → Keyboard → Keyboards → Add New Keyboard**. Select **Cinder**. Leave Full Access off.
+2. Tap a text field in a supported app. Hold the globe key and select **Cinder**. The welcome appears on the first opening of this panel.
+3. Choose plugins. Turn on **Text Replace**, choose a preset, and enable **Send Timestamps**. Tap **Done**.
+4. Tap a shortcut or choose a time and tap **Insert**. The text appears as a draft. Use the globe to return to the regular keyboard.
+
+The panel has its own local preferences. It cannot change the containing app's menu or appear at app launch. It needs a separate App ID and provisioning profile under the app's identifier. Set `CINDER_HOST_ID` and the version numbers to match the containing application. The embedded framework lives in that app's Frameworks directory.
+
 ## Share selected text with the action extension
 
 The Cinder scheme includes a plain-text action extension. It runs in its own process and has separate plugin preferences. Select text in an app that offers the iOS share sheet, choose **Share**, then **Cinder** in the actions list. On first use choose plugins, then open **Plugin settings** to enable Text Replace or Send Timestamps. **Copy and close** writes the preview to the clipboard so you can paste it into a composer. Cancel leaves the clipboard unchanged.
@@ -46,3 +57,10 @@ Handle errors before offering to share. The input and result each have a 4,000 U
 ## Build a patch map artifact
 
 Run `./build-runtime.sh` to build an unsigned arm64 iPhone release and stage the framework executable for the [map pipeline](../../../docs/patch-maps.md#bundling-a-runtime). The map carries the binary. The embedding app supplies the framework bundle and code signature. A successful framework test does not qualify a Discord build for live verification.
+
+
+## Verify a reference IPA
+
+From the repository root, run `python3 tools/ios_map.py /path/to/stock.ipa /path/to/map.json` before signing. It verifies the signed target against both bundle version numbers, compares the stock framework hash, rejects binary edits and checks the exact staged runtime. It reads two fixed ZIP members without extracting the IPA.
+
+For an isolated development fixture, supply an independently trusted test public key with `--development-public-key /path/to/development.pub`. Only experimental maps work in this mode. This check does not publish maps, install apps, or establish that a plugin ran inside a particular host.
