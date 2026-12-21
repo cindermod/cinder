@@ -108,7 +108,9 @@ xcrun devicectl device install app --device <udid> out/Payload/DiscordTest.app
 
 The copy gets its own bundle id and sits next to the App Store Discord. It has no extensions, so no push notification previews, share sheet or screen broadcast, and `discord://` links keep opening the original. A free Apple account's signature lasts seven days and allows three apps per phone; installing again over the app keeps its login. Using a modified client is against Discord's terms.
 
-Checked with Discord 359.0 (127764). The packager warns about any other version: the loader may crash there at the start, or find nothing to hook. Read the next section before you try one.
+Checked with Discord 359.0 (127764) on an iPhone, in its React Native client: the start, the Cinder section in User Settings, and sent messages. With a rule from `/hi` to `hello`, `/hi` was sent as `hello`, and `` `18:00` `` as a timestamp. Editing a message, sending a failed one again, GIF links, the **Change my messages** switch and the recovery after a bad start are covered by tests only, not yet by use on a phone.
+
+The packager warns about any other version: the loader may crash there at the start, or find nothing to hook. Read the next section before you try one.
 
 ### How the hook works
 
