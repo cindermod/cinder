@@ -354,8 +354,10 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   version with another build is downloaded again, and nothing else is installed. Since the
   manifest is not signed yet, in mode "notify" a yes (an "install" or "restart" request, `cinder
   --update-now`) is for one release and build only (`update.json` "wanted_for"): the one the
-  request names (`install.sh --check-update`'s), else the one `update.json` offered when it came
-  (the one shown), else (none offered, or `cinder --update-now`) the one that round's check finds.
+  request names (`version` and `build`: the Updater page and `install.sh --check-update` send the
+  ones they showed), or for `cinder --update-now` (no screen; its request says `"newest": true`)
+  the one that round's check finds, which it prints. An "install" or "restart" request that names
+  no release is a yes to nothing: a check may have changed `update.json` since the page showed it.
   A newer release or another build drops the yes and is said again; nothing goes in until it is
   asked for. The check, the stage and the install each test this.
 - apply: `linux.py --apply-staged` in the foreground, before the pause and the scan, while no
