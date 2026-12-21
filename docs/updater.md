@@ -10,9 +10,9 @@ The rule everything below follows: **when Cinder cannot run, Discord still start
 Cinder, and the user is told why and when Cinder will try again.** A failure is never silent and
 never a dead shortcut.
 
-## Where things stand (December 2026)
+## Where things stand (20 December 2026)
 
-What already works:
+What works on main:
 
 - A new Phoenix build is noticed (Windows: the sign-in watcher, every 2 minutes, and the launcher
   on every start; Linux: the launcher's stamp; macOS: the launcher) and patched or rescanned
@@ -27,33 +27,41 @@ What already works:
   and say so in `health.json` instead of crashing.
 - `install.ps1 -Update` / `install.sh --update` download a release, check size and SHA-256
   against the manifest, and swap the app folder in (`app.new`, then `app` -> `app.old` -> `app`).
+- Windows, the launcher (#93, `launcher/cinder.py`): a patched Discord that exits within 90 s
+  twice in a row falls back to stock Discord (asked once, `launcher-state.json`), and a build
+  that failed to patch is remembered, not patched again at every start. Stock Discord the
+  launcher started itself (`stock_started`) does not keep `discord://`.
+- Windows, the patcher (#94, `patcher/update.py`): a rebuild that fails writes
+  `build.failed.json` beside the last good build and leaves that build in use.
+- Windows, the watcher (#96): `Discord.lnk` files Discord's updater rewrote are taken back in
+  Replace mode, as `discord://` is.
+- Windows, Cinder's own updates (#108, #149, `launcher/updater.py`): the watcher checks every
+  6 hours, stages the release in `updates/<version>/`, installs it once no Cinder Discord runs,
+  keeps `app.prev` until the new release has started once and rolls back to it when the release
+  cannot patch Discord. Modes auto, notify (default) and off; `update-request.json` for "check
+  now". The watcher's `install.ps1 -CheckUpdate -Gui` no longer installs (and closes Discord):
+  it leaves a newer release to the updater, with a request when the new Discord build needs it.
+- The runtime's Updater page and notices (#130): `updateInfo` / `updateRequest` / `updateQuit`,
+  Windows only.
+- Distribution (#126): `https://cinder.inimi.dev/dl` (`manifest.json`, `<version>/<asset>`),
+  built by `tools/release.py`.
+- The release layout for GitHub and release notes (#102): `make_manifest.py --flat`, `notes` and
+  `notes_url` in the manifest, and `install.ps1` putting back an app swap cut short between its
+  two renames.
 
-What is missing or broken, each the subject of one change (see "Work plan"):
+What is still missing (see "Work plan"):
 
-1. **No crash-loop fallback.** The Windows launcher starts the patched Discord detached and exits.
-   If Cinder makes a new Phoenix build crash at start, every click on Discord (Replace mode) crashes
-   again: no Discord at all. Linux and macOS have the same gap.
-2. **A failed build is retried on every start.** `watch()` remembers failures (in memory); the
-   Windows launcher does not, so each start runs the full scan again (up to ~6 minutes behind a
-   window that cannot be closed) and then asks the same question.
-3. **A failed rebuild destroys the last good build.** `patcher/update.py` writes the failed
-   `build.json` into the existing build folder, so a Cinder update whose patcher cannot handle the
-   installed Discord leaves neither the new nor the old build usable.
-4. **No self-update.** Nothing checks for a new Cinder release unless a new Discord build shows up
-   (and then only through `-CheckUpdate`). There is no "check now", no auto-update setting, no
-   changelog.
-5. **The one automatic update path kills Discord.** When the watcher's `-CheckUpdate` finds a
-   supported Discord build and a newer Cinder, it runs `Do-Install`, which closes every
-   Cinder-started Discord (the user may be in a call) and never restarts it.
-6. **No rollback.** `Put-App` deletes `app.old` right after the swap, before the new release has
-   patched Discord or started once.
-7. **Discord takes its entry points back.** Discord's updater rewrites `Discord.lnk` (Start Menu,
-   desktop, taskbar) on host updates, and stock Discord re-registers `discord://` whenever it
-   starts. The watcher takes back `discord://` only from a Cinder build, and shortcuts not at all,
-   so a Replace install quietly turns into stock Discord. Stock Discord that Cinder itself started
-   (paused build, fallback) is treated like the user starting stock, so it keeps the link handler.
-8. **Distribution.** The base URL was the placeholder `https://cinder.example/dl`; #126 makes it
-   `https://cinder.inimi.dev/dl` (the `/dl` tree: `manifest.json`, `<version>/<asset>`).
+1. **Linux: no crash-loop fallback.** The launcher `exec`s Phoenix, so a runtime that makes a new
+   build crash at start crashes every start. A failed scan starts Discord without Cinder but is
+   run again at the next start (no memo), and stock Discord started that way keeps `discord://`.
+   Branch `feat/linux-crash-fallback`.
+2. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
+   installs a newer release only when a new Discord build arrives (before Discord starts),
+   without modes or rollback (`copy_app` removes `app.old` at once). Branch
+   `feat/linux-self-update`.
+3. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 2.
+   Branch `feat/linux-updater-page`.
+4. **macOS**: none of 1-3 yet (paused).
 
 ## The release manifest and channels
 
@@ -368,7 +376,9 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
 7. Runtime: `updateInfo` / `updateRequest` and the Updater plugin (page where settings pages
    work, notice and toast elsewhere).
 
-Linux and macOS follow 2, 6 and 7 with the same files and states.
+Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). Linux and macOS
+follow 2, 6 and 7 with the same files and states: Linux in `feat/linux-crash-fallback`,
+`feat/linux-self-update` and `feat/linux-updater-page` (on top of the self-update); macOS paused.
 
 ## Testing
 
