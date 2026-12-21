@@ -142,13 +142,35 @@ static NSString *g_length;
 - (void)testChangesAMessageOnce {
     NSMutableURLRequest *send = request(@"POST", kSend);
     CinderTransform more = ^NSString *(NSString *text, NSString *channel) { return [text stringByAppendingString:@"!"]; };
-    CinderMarkChanged(@"once!", @"123");
-    XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"React Native's hook wrote it");
-    XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"also when it is sent again");
-    XCTAssertEqualObjects(parsed(CinderRewriteMessage(send, json(@{@"content": @"other"}), more))[@"content"], @"other!");
-    XCTAssertNotNil(CinderRewriteMessage(request(@"POST", @"https://discord.com/api/v9/channels/9/messages"), json(@{@"content": @"once!"}), more));
-    for (int i = 0; i < 500; i++) CinderMarkChanged(@(i).stringValue, @"1");
-    XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"only the last ones are kept");
+    NSString *(^sent)(NSDictionary *) = ^NSString *(NSDictionary *message) { return parsed(CinderRewriteMessage(send, json(message), more))[@"content"]; };
+    CinderChange *change = CinderMarkChanged(@"once", @"once!", nil);
+    XCTAssertEqualObjects(sent(@{@"content": @"other"}), @"other!");
+    XCTAssertFalse(change.sent);
+    XCTAssertNil(sent(@{@"content": @"once! "}), @"changed before it got here");
+    XCTAssertTrue(change.sent);
+    XCTAssertNil(sent(@{@"content": @"once!"}), @"also when it is sent again");
+    XCTAssertEqualObjects(sent(@{@"content": @"once"}), @"once!", @"the change was not taken, so it is made here");
+    for (int i = 0; i < 200; i++) CinderMarkChanged(@"x", @(i).stringValue, nil);
+    XCTAssertNotNil(sent(@{@"content": @"once!"}), @"only the last ones are kept");
+}
+
+- (void)testRecognisesAChangedMessageInAnotherForm {
+    NSMutableURLRequest *send = request(@"POST", kSend);
+    CinderTransform more = ^NSString *(NSString *text, NSString *channel) { return [text stringByAppendingString:@"!"]; };
+    NSString *(^nonce)(NSTimeInterval) = ^(NSTimeInterval ago) {
+        return @(((unsigned long long)((NSDate.date.timeIntervalSince1970 - ago) * 1000) - 1420070400000ull) << 22).stringValue;
+    };
+    BOOL (^changes)(NSString *, NSString *) = ^BOOL(NSString *text, NSString *when) {
+        return CinderRewriteMessage(send, json(when ? @{@"content": text, @"nonce": when} : @{@"content": text}), more) != nil;
+    };
+    CinderMarkChanged(@"@Bob /hi", @"@Bob hello there", @[@"hello there"]);
+    XCTAssertTrue(changes(@"<@9> /hi", nonce(0)), @"without the new part it still has to be changed");
+    XCTAssertTrue(changes(@"<@9> hello there", nonce(120)), @"sent long before");
+    XCTAssertFalse(changes(@"<@9> hello there", nonce(0)));
+    XCTAssertFalse(changes(@"<@9> hello there", nonce(0)), @"sent again");
+    XCTAssertTrue(changes(@"<@8> hello there", nonce(0)), @"another message");
+    CinderMarkChanged(@":a: /hi", @":a: hello there", @[@"hello there"]);
+    XCTAssertFalse(changes(@"<:a:1> hello there", nil), @"an edit has no nonce");
 }
 
 - (void)testHooksEveryWayASessionSends {
