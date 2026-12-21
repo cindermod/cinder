@@ -5,7 +5,7 @@
 //                                                        checks mayAsk (routes.mjs) again, and never repeats a request.
 // From the client: done(id, status, body, retryAfter)   status 0: no answer. body: the JSON text of the answer without
 //                                                        sign-in data, never a header. retryAfter: seconds, after a 429.
-import { mayAsk } from "../routes.mjs";
+import { cleanRoute, MAKE, mayAsk } from "../routes.mjs";
 
 const LONGEST = 60;   // seconds a request waits for a rate limit; after that the plugin gets the 429
 
@@ -16,6 +16,14 @@ export default host => {
     const now = () => globalThis.__native.now();
     const finish = (id, ...answer) => { if (jobs.delete(id)) host.cinder("restDone", id, ...answer); };
 
+    // A rule of its own (MAKE in routes.mjs) lets a plugin delete only the user's own messages.
+    function mine(method, path) {
+        if (!MAKE[cleanRoute(method, path)]?.own) return true;
+        const [, , channel, , message] = path.split("?")[0].split("/");
+        const { MessageStore, UserStore } = globalThis.__phone.load("cinder/stores");
+        const author = MessageStore.getMessage(channel, message)?.author?.id;
+        return !!author && author === UserStore.getCurrentUser()?.id;
+    }
     function start(id) {
         const job = jobs.get(id);
         if (!job) return;
@@ -28,11 +36,13 @@ export default host => {
         native: {
             // type is only there for files, which would have to be bytes and not text.
             rest(id, method, path, body = "", type = "") {
-                const why = typeof body !== "string" || type ? "files" : !mayAsk(method, path) ? "this address" : "";
+                const why = typeof body !== "string" || type ? "files can't be sent on phones yet"
+                    : !mayAsk(method, path, body) || !mine(method, path) ? "plugins can't ask for this on phones" : "";
                 if (why) {
                     const who = globalThis.__cinder.currentOwner?.() ?? "Cinder";
-                    if (!told.has(who + why)) { told.add(who + why); host.log("info", `${who} asked for something plugins can't on phones: ${why}`); }
-                    return false;
+                    if (!told.has(who + why)) { told.add(who + why); host.log("info", `${who}: ${why}`); }
+                    host.cinder("restDone", id, 0, "", why);
+                    return true;
                 }
                 if (host.state() !== "yes") return host.send("request");   // says why, once
                 jobs.set(id, { method, path, body, limit: `${method} ${path.split("?")[0]}`, again: false });

@@ -4,13 +4,14 @@ import { setTimeout as sleep } from "node:timers/promises";   // the global one 
 
 export const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
 export const SECRET = /SECRET/;
+const copy = body => { try { return body && JSON.parse(JSON.stringify(body)); } catch { return "unreadable"; } };
 // answer({ method, url, query, body }) -> { status, body }, a promise for it, or undefined: the network failed
 export function api(answer = () => ({ status: 200, body: {} })) {
     const sent = [];
     const make = method => (options, callback) => {
         if (typeof options === "string") options = { url: options };
         const { url, query, body } = options;
-        sent.push({ method, url, query, body: body && JSON.parse(JSON.stringify(body)), options });
+        sent.push({ method, url, query, body: copy(body), options });
         const request = { url: `https://discord.com/api/v9${url}`, header: { Authorization: "SECRET-TOKEN", ...options.headers } };
         const result = (async () => {
             const a = await answer(sent.at(-1));
@@ -31,7 +32,9 @@ export function api(answer = () => ({ status: 200, body: {} })) {
     };
     return { modules, sent, urls: () => sent.map(s => `${s.method} ${s.url}${s.query ? `?${typeof s.query === "string" ? s.query : new URLSearchParams(s.query)}` : ""}`) };
 }
-export const http = p => p.discord.r(PATH).HTTP;
+// The functions as Discord calls them. Questions go back and forth between the two engines meanwhile.
+const pump = async p => { for (let i = 0; i < 12; i++) await p.settle(); };
+export const http = (p, exports = p.discord.r(PATH).HTTP) => Object.fromEntries(["get", "post", "put", "patch", "del"].map(m => [m, (...a) => { const r = exports[m](...a); pump(p); return r; }]));
 // Everything that goes between Discord's engine and the runtime, as text.
 export function watch(p) {
     const crossed = [];

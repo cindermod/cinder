@@ -1,6 +1,9 @@
 // The runtime's half of http.block, http.url, http.request and http.response, for both of Discord's clients.
 //
-// To the client:   wanted([routes])   "POST /channels/:id/typing": only these are asked about, whenever that changes
+// To the client:   wanted([routes], [watched])   whenever that changes. "POST /channels/:id/typing". A request
+//                  on one of the first list waits for the answers, for LIMIT ms in all before it is sent and
+//                  again after its answer. Then it goes on unchanged and is counted ("http-late"). One on the
+//                  second list is only told, and waits for nothing. Any other isn't looked at.
 // From the client: see each file. path is "/channels/1/messages?limit=50", without the address of the API;
 //                  body is the JSON text without sign-in data (hide in routes.mjs), "" if it has none.
 // The client asks in this order, and only for routes that are open (routes.mjs): block, url, request, response.
@@ -27,7 +30,8 @@ export const http = (prefix, field, from, closed = () => false) => host => {
     const counted = what => key => {
         if (!key.startsWith(prefix)) return false;
         const route = key.slice(prefix.length);
-        return !open(route) || routes[what](route);
+        // Added outside of any plugin's code: Cinder's stores, which only read.
+        return !open(route) || routes[what](route, !globalThis.__cinder?.currentOwner?.());
     };
     return {
         native: { gatewayWant: counted("add"), gatewayUnwant: counted("remove") },
