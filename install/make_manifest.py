@@ -28,6 +28,12 @@ an os-arch without files is listed as missing and the installers say "not availa
 
 Which Discord builds the release supports comes from compat.json (see its _doc). Every file is
 listed with its size and SHA-256; the installers refuse anything that does not match.
+
+GitHub releases (docs/updater.md): `--flat` puts every file at the top of OUT, with each `url` its
+bare name, so OUT uploads as a release's assets as it is and
+https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--notes FILE` (a
+short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
+update notice; older installers ignore them.
 """
 import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 
@@ -212,11 +218,22 @@ def collect(dist):
     return done
 
 
-def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None):
-    """Writes the release into out. Returns the manifest dict."""
+NOTES_MAX = 4000   # characters: the notice and the Updater page show a short changelog
+
+
+def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None, flat=False, notes=None,
+         notes_url=None):
+    """Writes the release into out. Returns the manifest dict. flat: every file at the top of out
+    (GitHub release assets) instead of under <version>/."""
     if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
         # launchers read it with parse_version: anything else would be ignored, silently
         raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
+    if notes is not None:
+        notes = notes.replace("\r\n", "\n").strip()
+        if len(notes) > NOTES_MAX:
+            raise ValueError(f"notes: {len(notes)} characters, at most {NOTES_MAX} (put the rest behind --notes-url)")
+    if notes_url is not None and not re.fullmatch(r"https://[^\s]+", notes_url):
+        raise ValueError(f"notes_url must be an https:// URL, not {notes_url!r}")
     if version is None:
         version, build = cinder_version()
     build = build or version
@@ -224,14 +241,15 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
     names = sorted(n for n in os.listdir(dist) if os.path.isfile(os.path.join(dist, n)))
     if os.path.isdir(out) and os.listdir(out):
         raise SystemExit(f"{out} is not empty; give an empty or new folder")
-    os.makedirs(os.path.join(out, version), exist_ok=True)
+    sub = "" if flat else version
+    os.makedirs(os.path.join(out, sub) if sub else out, exist_ok=True)
     files = []
     for name in names:
         os_, arch, role = classify(name)
-        dst = os.path.join(out, version, name)
+        dst = os.path.join(out, sub, name) if sub else os.path.join(out, name)
         shutil.copy2(os.path.join(dist, name), dst)
         files.append({"name": name, "os": os_, "arch": arch, "role": role, "size": os.path.getsize(dst),
-                      "sha256": sha256_file(dst), "url": f"{version}/{name}"})
+                      "sha256": sha256_file(dst), "url": f"{sub}/{name}" if sub else name})
     for name in SCRIPTS:
         dst = os.path.join(out, name)
         write_script(os.path.join(HERE, name), dst)
@@ -250,6 +268,10 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
     }
     if min_updater:   # older launchers only tell about this release (launcher/updater.py)
         manifest["min_updater"] = min_updater
+    if notes:
+        manifest["notes"] = notes
+    if notes_url:
+        manifest["notes_url"] = notes_url
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
@@ -300,13 +322,18 @@ def main(argv=None):
     ap.add_argument("--version", help="Cinder version (default: tools/version.py)")
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", help="oldest installed Cinder that may install this release by itself")
+    ap.add_argument("--flat", action="store_true", help="every file at the top of OUT (GitHub release assets)")
+    ap.add_argument("--notes", metavar="FILE", help="short plain-text changelog (UTF-8) for the update notice")
+    ap.add_argument("--notes-url", help="https:// page with the full changelog (the GitHub release)")
     a = ap.parse_args(argv)
     if a.collect:
         collect(a.collect)
         return 0
     if not (a.dist and a.out):
         ap.error("--dist and --out are needed (or --collect DIST)")
-    m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater)
+    notes = open(a.notes, encoding="utf-8").read() if a.notes else None
+    m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater, flat=a.flat, notes=notes,
+             notes_url=a.notes_url)
     print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
     for f in m["files"]:
         print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")

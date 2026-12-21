@@ -154,6 +154,9 @@ done
 # before it (a failed download would leave the old Cinder running unpaused on that build).
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
 has linux-paused-check "is supported by Cinder 0.9.0"
+# The update asks first (the release manifest is not signed yet); a dry run says so and goes on.
+has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
+before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
 before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
 # A release install that updates itself (app/patcher/linux_update.py): from the launcher (--gui)
 # install.sh never installs; the launcher's updater does (docs/updater.md, Linux). This Cinder
@@ -208,6 +211,40 @@ unpaused: [] file: [0]'
    if [ "$pu_got" = "$pu_want" ]; then printf 'ok    %-26s one place: the paused file\n' unit-paused
    else printf 'FAIL  %-26s got: %s\n' unit-paused "$pu_got"; fail=$((fail + 1)); fi
 fi
+
+# check_run_update for real (the script's functions, sourced, do_install stubbed): only a yes
+# installs. No terminal, no --gui and no --yes: no way to ask, nothing installed. --yes without
+# --gui: the user's yes. --gui with no window to ask with (no display): nothing installed. Not
+# updated while only the new release supports the build: paused for it. A manifest version that is
+# not one never reaches a window.
+sed '$d' "$script" >"$out/install-lib.sh"
+au_got=$(sh -c '
+   . "$1"
+   do_install() { echo INSTALLED; }
+   gui_note() { echo "NOTE: $1"; }
+   pause_for() { echo "PAUSED $1"; }
+   os=linux dry_run= verbose= state_dir=/x release=0.9.0 offered= target=2.0.7 DISPLAY= WAYLAND_DISPLAY=
+   installed_version=0.8.1+abc cp_cinder= paused_build=
+   tty_in= gui= yes= check_run_update; echo "--"
+   tty_in= gui= yes=1 check_run_update; echo "--"
+   tty_in= gui=1 yes=1 check_run_update; echo "--"
+   cp_cinder=0.9.0 tty_in= gui= yes= check_run_update; echo "--"
+   release="0.9.0\" & x" tty_in= gui= yes=1 check_run_update
+' sh "$out/install-lib.sh" 2>&1)
+au_want='Not updated. To update: cinder --update
+--
+Updating Cinder and preparing Discord 2.0.7...
+INSTALLED
+--
+Not updated. To update: cinder --update
+NOTE: A Cinder update for this Discord build is available but was not installed. Run the Cinder installer with --update to install it.
+--
+PAUSED 2.0.7
+Not updated. To update: cinder --update
+--
+The manifest'"'"'s version is not a version; not updated.'
+if [ "$au_got" = "$au_want" ]; then printf 'ok    %-26s an update installs only after a yes\n' unit-ask-update
+else printf 'FAIL  %-26s got: %s\n' unit-ask-update "$au_got"; fail=$((fail + 1)); fi
 
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose

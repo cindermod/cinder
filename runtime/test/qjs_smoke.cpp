@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 #include <algorithm>
+#include "core/flux_slices.h"
 extern "C" {
 #include "quickjs.h"
 }
@@ -151,7 +152,7 @@ int main(int argc, char** argv) {
     JS_FreeValue(ctx, r);
 
     // Same boot modules as core/js.cpp.
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\";";
     std::string e = eval_module(ctx, "js/boot.js", boot);
     if (!e.empty()) { printf("FAIL js/boot.js: %s\n", e.c_str()); failed++; }
 
@@ -244,6 +245,82 @@ int main(int argc, char** argv) {
     expect("js_on_stack after the calls returned", js_on_stack(ctx) ? "true" : "false", "false");
     printf("time budget interrupt: %s\n", interrupt_failed ? "FAILED" : "owner and busy plugins reset");
     failed += interrupt_failed;
+    // READY handed over in slices (core/flux_slices.h, as core/js.cpp's JS thread does it) in this
+    // QuickJS, with the real stores: every call (one JsScope, after which a waiting gateway rewrite
+    // goes first) must be short, where the whole frame at once is one long call.
+    int slices_failed = 0;
+    {
+        const char* gen = R"JS(
+            globalThis.__logs = [];
+            __native.log = (lvl, text) => { __logs.push(text); };
+            (() => {
+                const user = i => ({ id: String(100000000000000000n + BigInt(i)), username: "user" + i, global_name: "User " + i, avatar: "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4", discriminator: "0", public_flags: 0 });
+                const chan = (g, i) => ({ id: String(200000000000000000n + BigInt(g * 1000 + i)), type: 0, name: "channel-" + i, position: i, parent_id: "300000000000000000", topic: "a topic " + i, last_message_id: String(400000000000000000n + BigInt(i)), permission_overwrites: [{ id: "1", type: 0, allow: "0", deny: "1024" }] });
+                const guilds = [];
+                for (let g = 0; g < 99; g++) {
+                    const channels = [], roles = [], emojis = [];
+                    for (let k = 0; k < 95; k++) channels.push(chan(g, k));
+                    for (let r = 0; r < 60; r++) roles.push({ id: String(500000000000000000n + BigInt(r)), name: "role" + r, color: 123456, permissions: "1234567", position: r });
+                    for (let e = 0; e < 50; e++) emojis.push({ id: String(600000000000000000n + BigInt(e)), name: "emoji" + e, animated: false, available: true, roles: [] });
+                    guilds.push({ id: String(700000000000000000n + BigInt(g)), properties: { name: "guild " + g, owner_id: "1" }, channels, roles, emojis, member_count: 1000 });
+                }
+                const users = [];
+                for (let i = 0; i < 10000; i++) users.push(user(i));
+                const entries = [];
+                for (let i = 0; i < 9000; i++) entries.push({ id: String(200000000000000000n + BigInt(i)), last_message_id: String(400000000000000000n + BigInt(i)), mention_count: 0 });
+                const merged_members = guilds.map((g, i) => [{ user_id: users[i].id, roles: [], nick: null }]);
+                globalThis.__ready = JSON.stringify({ t: "READY", s: 1, op: 0, d: { v: 9, user: user(1), session_id: "x", guilds, users, private_channels: [], relationships: [], read_state: { entries, partial: false }, merged_members } });
+            })();
+            __ready
+        )JS";
+        std::string text = js(gen);
+        auto call = [&](const char* fn, std::initializer_list<std::string> args) {
+            JSValue g = JS_GetGlobalObject(ctx), c = JS_GetPropertyStr(ctx, g, "__cinder"), f = JS_GetPropertyStr(ctx, c, fn);
+            std::vector<JSValue> argv;
+            for (const std::string& a : args) argv.push_back(JS_NewStringLen(ctx, a.data(), a.size()));
+            JSValue r = JS_Call(ctx, f, c, (int)argv.size(), argv.data());
+            std::string out;
+            if (JS_IsException(r)) { slices_failed++; printf("FAIL slices: %s threw: %s\n", fn, exception_text(ctx).c_str()); }
+            else if (const char* t = JS_IsString(r) ? JS_ToCString(ctx, r) : nullptr) { out = t; JS_FreeCString(ctx, t); }
+            run_jobs(ctx);
+            for (JSValue& v : argv) JS_FreeValue(ctx, v);
+            JS_FreeValue(ctx, r); JS_FreeValue(ctx, f); JS_FreeValue(ctx, c); JS_FreeValue(ctx, g);
+            return out;
+        };
+        double longest = 0, total = 0;
+        unsigned calls = 0, over5 = 0;
+        std::string longest_fn;
+        auto timed = [&](const char* fn, std::initializer_list<std::string> args) {
+            auto t0 = std::chrono::steady_clock::now();
+            std::string r = call(fn, args);
+            double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            if (ms > longest) { longest = ms; longest_fn = fn; }
+            over5 += ms > 5;
+            total += ms;
+            calls++;
+            return r;
+        };
+        bool cut = text.size() >= kFluxSlicedFrameBytes && flux_in_slices("READY", text, timed, [] {});
+        std::string sliced_log = js("__logs.filter(l => l.startsWith(\"stores: READY\")).join(\"|\")");
+        auto t0 = std::chrono::steady_clock::now();
+        call("flux", {"READY", text});
+        double whole = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        std::string whole_log = js("__logs.filter(l => l.startsWith(\"stores: READY\")).pop()");
+        printf("READY of %zu bytes: whole, one call of %.1f ms; in slices, %u calls, %u over 5 ms, the longest %.2f ms (%s; %.0f ms in all)\n",
+               text.size(), whole, calls, over5, longest, longest_fn.c_str(), total);
+        if (!cut) { slices_failed++; printf("FAIL slices: the READY did not cut\n"); }
+        if (sliced_log != "stores: READY as user1: 10000 users, 99 guilds, 9405 channels, 0 relationships") {
+            slices_failed++;
+            printf("FAIL slices: the stores after the slices: %s\n", sliced_log.c_str());
+        }
+        if (whole_log != sliced_log) { slices_failed++; printf("FAIL slices: whole: %s\n", whole_log.c_str()); }
+        // Most calls take under a millisecond. The longest is one that QuickJS's cycle collection
+        // (a pass over the whole heap, about 18 ms with these stores) landed in, which no slicing
+        // shortens. Measured against the whole call, so a sanitizer build's slowdown cancels out.
+        if (longest * 3 > whole) { slices_failed++; printf("FAIL slices: a call took %.1f ms\n", longest); }
+    }
+    failed += slices_failed;
+
     // cinder.js failing (core/js.cpp js_off): its context is freed, with what it made before it
     // threw, and the GC leaves the runtime nearly empty. Here the runtime is freed too: QuickJS
     // asserts (aborts) in JS_FreeRuntime if any value were still referenced.

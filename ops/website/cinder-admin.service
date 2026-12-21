@@ -1,0 +1,28 @@
+[Unit]
+Description=Cinder website settings and Discord sign-in
+After=network.target
+
+[Service]
+Type=simple
+DynamicUser=yes
+StateDirectory=cinder-admin
+StateDirectoryMode=0700
+EnvironmentFile=/etc/cinder-admin.conf
+WorkingDirectory=/usr/local/libexec/cinder-admin
+ExecStart=/usr/bin/node server.mjs
+Restart=on-failure
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+MemoryMax=192M
+
+[Install]
+WantedBy=multi-user.target
