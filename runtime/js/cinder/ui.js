@@ -154,16 +154,19 @@ const TEXT_INPUTS = new Set(["text", "search", "url", "email", "number", "tel", 
 // Mouse handlers on an element: an id the native side reports clicks (0 left, 2 right) and hovers
 // (3 enter, 4 leave) with. "ptr": a pointer cursor and a click listener; "hv": a hover listener.
 // The handlers run under the owner the element was described under (see owned()).
+// hoverBackground (Cinder's own prop, for @components/Button): the background of a clickable element
+// while it is hovered, as CSS's :hover would give it.
 function handlers(p, clicks) {
     const fns = { click: p.onClick, menu: p.onContextMenu, enter: p.onMouseEnter, leave: p.onMouseLeave, owner: C.currentOwner() };
     const ptr = typeof fns.click === "function" || typeof fns.menu === "function";
-    const hv = typeof fns.enter === "function" || typeof fns.leave === "function";
+    fns.hoverBg = ptr ? C.parseColor?.(p.hoverBackground) || 0 : 0;
+    const hv = typeof fns.enter === "function" || typeof fns.leave === "function" || !!fns.hoverBg;
     if (!ptr && !hv) return null;
     if (hv) { fns.hkey = inputPrefix + "/" + hoverSeq++; hoverFns.set(fns.hkey, fns); }
     const click = clickIdFor(inputPrefix + "#" + clickSeq++);
     clickFns.set(click, fns);
     clicks.push(click);
-    return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
+    return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined, bg: fns.hoverBg && hovered.has(fns.hkey) ? fns.hoverBg : 0 };
 }
 
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
@@ -221,6 +224,7 @@ function convert(node, out, clicks) {
     if (!st.gap) kids = mergeText(kids);   // a gap would have separated the runs
     const hd = handlers(p, clicks);
     const click = hd?.click ?? 0;
+    if (hd?.bg) st.bg = hd.bg;
     const inlineKids = kids.every(k => k.t === "text" || k.inline);
     if (INLINE.has(type) && !click && kids.every(k => k.t === "text")) {
         // One run of text, styled; nested runs keep their own style.
@@ -410,7 +414,10 @@ C.uiClick = (id, button) => {
         if (+button === 3) { hovered.add(h.hkey); watchLeave(); } else hovered.delete(h.hkey);
     }
     const fn = ({ 0: h?.click, 2: h?.menu, 3: h?.enter, 4: h?.leave })[+button];
-    if (!fn) return;
+    if (!fn) {
+        if (h?.hoverBg && +button >= 3) schedule(true);
+        return;
+    }
     try {
         C.runAs(h.owner, fn, undefined, { button: +button === 2 ? 2 : 0, preventDefault() {}, stopPropagation() {}, currentTarget: null, target: null });
     } catch (e) { C.report?.("ui click", e); }

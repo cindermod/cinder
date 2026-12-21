@@ -347,6 +347,7 @@ LINUX_RUST_ONLY = (
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
     "menu_user_by_kind",
+    "listeners_mouse_move",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

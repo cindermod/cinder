@@ -55,8 +55,8 @@ constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // po
 constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
-// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
-// verified offset): onMouseEnter/Leave and keybind commands stay off there.
+// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known: onMouseEnter/Leave
+// and keybind commands stay off there.
 size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate, g_mouse_move_list = 0;
 
 using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
@@ -388,8 +388,11 @@ static void plugin_clicks_linux() {
     g_alloc = &lx_alloc8;
     g_dealloc = &lx_free;
     g_push = &own_push;
-    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx)",
-           (unsigned long long)down, (unsigned long long)prop);
+    // As on Windows: gpui keeps mouse-move 0x48 after mouse-down, anything else is not that Vec.
+    int64_t move = cinder_field_opt("listeners_mouse_move", kNoField);
+    g_mouse_move_list = move < 0x1000 && move == down + 0x48 ? (size_t)move : 0;
+    vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#llx, propagate at App+%#llx), hovers %s",
+           (unsigned long long)down, (unsigned long long)prop, g_mouse_move_list ? "on" : "off (mouse-move listeners not found)");
 }
 #endif
 

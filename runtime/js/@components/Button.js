@@ -16,10 +16,19 @@ const COLORS = {
     brand: ["#5865f2", "#ffffff"], red: ["#da373c", "#ffffff"], green: ["#248046", "#ffffff"], grey: ["#4e5058", "#ffffff"],
     primaryLegacy: ["#4e5058", "#ffffff"], transparent: [null, "var(--text-default, #dbdee1)"],
 };
+// The same buttons under the mouse. Links and buttons without a background have none (Discord
+// underlines a link instead, which Phoenix's text cannot do here).
+const HOVER = {
+    primary: "#4752c4", secondary: "#6d6f78", dangerPrimary: "#a12d2f", dangerSecondary: "#6d6f78", overlayPrimary: "#e3e5e8",
+    positive: "#1a6334", brand: "#4752c4", red: "#a12d2f", green: "#1a6334", grey: "#6d6f78", primaryLegacy: "#6d6f78",
+};
 const PADDING = { min: "2px 4px", xs: "2px 8px", small: "4px 12px", medium: "6px 16px", large: "8px 20px", iconOnly: 4 };
 
 export function Button({ variant = "primary", color, look, size = "medium", disabled, onClick, style, children, ...rest }) {
-    const [bg, fg] = COLORS[variant] ?? COLORS[color] ?? COLORS.primary;
+    const kind = COLORS[variant] ? variant : COLORS[color] ? color : "primary";
+    const [bg, fg] = COLORS[kind];
+    // Not over a background the plugin chose itself.
+    const hover = bg && look !== "link" && !disabled && !(style?.background ?? style?.backgroundColor) ? HOVER[kind] : undefined;
     return C.h("div", {
         ...rest,
         style: {
@@ -28,6 +37,7 @@ export function Button({ variant = "primary", color, look, size = "medium", disa
             ...(disabled ? { color: "#80848e" } : {}), ...style,
         },
         onClick: disabled ? undefined : onClick,
+        hoverBackground: hover,
     }, children);
 }
 // Discord's Button.Colors / Looks / Sizes, as Vencord's older plugins use them.
