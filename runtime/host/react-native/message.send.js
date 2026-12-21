@@ -12,6 +12,9 @@ export default cinder => {
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
 
+    // The files of a message. Discord takes their names from here when it makes the request.
+    const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
+
     // What a plugin sees is the body of the request (as on desktop); options is Discord's name for the rest.
     const bodyOf = (message, options) => {
         const o = options || {};
@@ -20,6 +23,8 @@ export default cinder => {
         if (o.allowedMentions) body.allowed_mentions = o.allowedMentions;
         if (o.stickerIds) body.sticker_ids = o.stickerIds;
         if (o.flags) body.flags = o.flags;
+        const files = filesOf(o);
+        if (files.length) body.attachments = files.map((f, i) => ({ id: String(i), filename: f.filename }));
         return body;
     };
     const FIELDS = [["allowed_mentions", "allowedMentions"], ["flags", "flags"]];
@@ -40,6 +45,11 @@ export default cinder => {
             let rest = options;
             for (const [field, name] of FIELDS)
                 if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) rest = Object.assign({}, rest, { [name]: after[field] });
+            const files = filesOf(options), names = Array.isArray(after.attachments) ? after.attachments : [];
+            files.forEach((f, i) => {
+                const name = names[i] && names[i].filename;
+                if (typeof name === "string" && name && name !== f.filename) f.filename = name;
+            });
             handled.add(changed);
             return go(changed, rest);
         };
