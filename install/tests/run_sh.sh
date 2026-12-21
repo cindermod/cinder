@@ -179,6 +179,9 @@ has linux-selfupdate-old "would write $out/home-linux-paused-su-old/.local/share
 # for that release and exactly its build (the updater installs no other one with this request)
 has linux-selfupdate-old '"action": "install", "at": '
 has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
+# asked first (the manifest is not signed yet; a dry run takes yes)
+has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
+before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
 lacks linux-selfupdate-old "Updating Cinder"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
