@@ -5515,9 +5515,11 @@ def _sound_play(img):
     thread. It is what web's Sound.play is for Vencord's patch: the notification sound (the
     function naming "notification sound: playing"), the voice sounds (mute, unmute, push to talk:
     the one naming "voice sound: off"), the play-by-name helper and an async player all call it.
-    Call sounds (join, leave, ringing) go to the voice engine instead, and soundboard sounds too.
-    Its four stack arguments are slots 5 to 8 exactly, and every call site sets xmm3 and those
-    slots (no fifth): a hook can forward all eight as they are. 0x9b7c214 on 2.0.101989."""
+    The sounds in a call (join, leave) and soundboard sounds go to the voice engine instead, and
+    the incoming call ring has its own command to the audio thread.
+    Its four stack arguments are slots 5 to 8 exactly, and every call site sets xmm3 and slots 5, 6
+    and 8, and slot 7 unless slot 6 is 0 (_sound_play_caller_ok), and none past them: a hook can
+    forward all eight as they are. 0x9b7c214 on 2.0.101989."""
     cache = img.__dict__.setdefault("_sound_play_cache", {})
     if "v" in cache:
         return cache["v"]
@@ -5551,34 +5553,50 @@ def _sound_play(img):
     if _stack_arg_slots(ins) != {5, 6, 7, 8}:
         raise PatchError(f"sound_play: {fn:#x} does not read exactly stack slots 5 to 8 ({_stack_arg_slots(ins)})")
     for site in _call_sites(img, fn):
-        head = list(img.disasm(max(site - 0x60, 0), site))
-        head = [x for x in head if x.address + x.size <= site][-16:]
-        if not _sound_play_caller_ok(head):
+        b, e = img.func_of(site)
+        ins = list(img.disasm(b, e))
+        targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+        if site in targets or not _sound_play_caller_ok([x for x in ins if x.address < site], targets):
             raise PatchError(f"sound_play: the call at {site:#x} does not pass a volume in xmm3 and stack slots 5 to 8")
     cache["v"] = fn
     return fn
 
 
-def _sound_play_caller_ok(head):
-    """What a call to sound_play (NotificationVolume) must set up in the instructions before it: the
-    volume in xmm3 and the four stack arguments, [rsp + 0x20] to [rsp + 0x38] (slots 5 to 8), and
-    nothing past them. Slots 6 and 7 are a pair the player copies together (a tag and its value):
-    on 2.0.101989 three of the four callers store 0 in slot 6 and leave slot 7 unset, so slot 7 may
-    be missing only when slot 6 is the constant 0. A `setcc` writes a slot too (slot 5 is a sete)."""
-    xmm3 = any(x.op_str.startswith("xmm3, ") and x.mnemonic in ("movaps", "movss") for x in head)
-    wrote = {}
-    for x in head:
-        m = re.match(r"(?:byte|word|dword|qword) ptr \[rsp \+ (0x[0-9a-f]+)\](?:, (.+))?$", x.op_str)
-        if not m or not (x.mnemonic.startswith("mov") or x.mnemonic.startswith("set")):
+_PTR_BYTES = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32, "zmmword": 64}
+
+
+def _sound_play_caller_ok(before, targets=()):
+    """What a call to sound_play (NotificationVolume) must set up: the volume in xmm3 and the four
+    stack arguments, [rsp + 0x20] to [rsp + 0x38] (slots 5 to 8: u8, u64, u64, u8), and nothing past
+    them. before: the caller's instructions up to the call; targets: the addresses its jumps go to.
+    Only the last straight run counts, after any other call (it may change xmm3 and the slots),
+    jump or jump target (what comes before may be only one of the ways to the call).
+    Slots 6 and 7 are a pair the player copies together (a tag and its value): on 2.0.101989 three
+    of the four callers store 0 in slot 6 and leave slot 7 unset, so slot 7 may be missing only when
+    slot 6 is the constant 0. A `setcc` writes a slot too (slot 5 is a sete)."""
+    xmm3, no_value, wrote = False, False, set()   # wrote: the bytes written, from rsp
+    for x in before:
+        if x.address in targets:
+            xmm3, no_value, wrote = False, False, set()
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            xmm3, no_value, wrote = False, False, set()
             continue
-        if m.group(2) is None and not x.mnemonic.startswith("set"):
+        if x.op_str.startswith("xmm3, ") and x.mnemonic in ("movaps", "movss"):
+            xmm3 = True
+        m = re.match(r"(\w+) ptr \[rsp \+ (0x[0-9a-f]+|\d+)\](?:, (.+))?$", x.op_str)
+        if not m or m.group(1) not in _PTR_BYTES or x.mnemonic in ("cmp", "test", "bt"):
             continue
-        wrote[int(m.group(1), 16)] = m.group(2)
-    if not xmm3 or any(v >= 0x40 for v in wrote):
+        if m.group(3) is None and not x.mnemonic.startswith("set"):
+            continue
+        at, size = int(m.group(2), 0), _PTR_BYTES[m.group(1)]
+        wrote |= set(range(at, at + size))
+        if at < 0x30 and at + size > 0x28:
+            no_value = (x.mnemonic, at, size, m.group(3)) == ("mov", 0x28, 8, "0")
+    if not xmm3 or any(b >= 0x40 for b in wrote):
         return False
-    if not {0x20, 0x28, 0x38} <= wrote.keys():
+    if not {0x20, 0x38} | set(range(0x28, 0x30)) <= wrote:
         return False
-    return 0x30 in wrote or wrote[0x28] == "0"
+    return no_value or set(range(0x30, 0x38)) <= wrote
 
 
 def _masked_link_paste(img):

@@ -32,7 +32,8 @@ const settings = definePluginSettings({
 
 export default definePlugin({
     name: "NotificationVolume",
-    description: "Save your ears and set a separate volume for notifications and in-app sounds",
+    // Vencord's says "notifications and in-app sounds": not all of them on Cinder yet (see above).
+    description: "Save your ears and set a separate volume for notifications and in-app sounds (not yet the incoming call ring or the join and leave sounds in a call)",
     tags: ["Notifications", "Voice"],
     authors: [Devs.philipbry],
     settings
