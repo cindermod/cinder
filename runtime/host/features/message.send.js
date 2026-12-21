@@ -53,6 +53,8 @@ export default host => {
     return {
         from: {
             message(m, session) {
+                // The user's own switch, for messages as a whole.
+                if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return {}; }
                 const by = made.get(print(m.channelId, m.body.content));
                 if (by !== undefined && by !== session) return {};
                 const kind = ROUTES[m.kind];
