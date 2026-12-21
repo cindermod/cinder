@@ -5,13 +5,18 @@
 set -euo pipefail
 app=$1 id=$2 identity=${3:-Apple Development}
 work=$(mktemp -d); trap 'rm -rf "$work"' EXIT
-profile=
+profile= expired=
+now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
 for p in "$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles/"*.mobileprovision; do
     security cms -D -i "$p" -o "$work/p.plist" 2>/dev/null || continue
     appid=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$work/p.plist")
-    [ "${appid#*.}" = "$id" ] && profile=$p && break
+    [ "${appid#*.}" = "$id" ] || continue
+    until=$(plutil -extract ExpirationDate raw -o - "$work/p.plist")
+    [[ "$until" > "$now" ]] || { expired=$until; continue; }
+    profile=$p
+    break
 done
-[ -n "$profile" ] || { echo "no provisioning profile for $id" >&2; exit 1; }
+[ -n "$profile" ] || { echo "no provisioning profile for $id${expired:+: the one here ran out on $expired}. Make a new one in Xcode." >&2; exit 1; }
 [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Info.plist")" = "$id" ] || { echo "bundle id mismatch" >&2; exit 1; }
 team=$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:com.apple.developer.team-identifier' "$work/p.plist")
 cat > "$work/ent.plist" <<PLIST

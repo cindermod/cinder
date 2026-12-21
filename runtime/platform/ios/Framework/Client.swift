@@ -12,16 +12,10 @@ public final class CinderClient: NSObject {
     /// How to open the settings again in this host, shown under the welcome.
     @objc public var settingsHint: String?
 
-    /// True once this host runs the plugins on messages the user sends.
-    @objc public var actsOnMessages: Bool {
-        get { runtime.actsOnMessages }
-        set { runtime.actsOnMessages = newValue }
-    }
-
-    /// True in a loader, where the settings must say so while the plugins can't act on messages.
-    @objc public var insideDiscord: Bool {
-        get { runtime.insideDiscord }
-        set { runtime.insideDiscord = newValue }
+    /// What happens to the messages the user sends. A loader keeps this true; the settings show it.
+    @objc public var messages: CinderMessagesState {
+        get { runtime.messages }
+        set { runtime.messages = newValue }
     }
 
     @objc public override convenience init() {

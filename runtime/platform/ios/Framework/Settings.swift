@@ -4,15 +4,22 @@ public struct CinderSettings: View {
     @ObservedObject private var runtime: CinderRuntime
     public init(runtime: CinderRuntime) { self.runtime = runtime }
 
+    private var notice: (title: String, detail: String)? { runtime.messages.notice(on: runtime.changesMessages) }
+    private var inDiscord: Bool { runtime.messages != .drafts }
+
     public var body: some View {
         Form {
-            if runtime.insideDiscord && !runtime.actsOnMessages {
+            if inDiscord {
                 Section {
-                    Label("Plugins don’t change your messages here yet", systemImage: "exclamationmark.triangle")
-                        .foregroundStyle(.orange)
-                        .accessibilityIdentifier("messagesUnavailable")
+                    Toggle("Change my messages", isOn: $runtime.changesMessages)
+                        .accessibilityIdentifier("changesMessages")
+                    if let notice {
+                        Label(notice.title, systemImage: "exclamationmark.triangle")
+                            .foregroundStyle(.orange)
+                            .accessibilityIdentifier("messagesNotice")
+                    }
                 } footer: {
-                    Text("Cinder can’t reach messages in the Discord interface that is running now (Phoenix). Your choices are saved for when it can.")
+                    Text(notice?.detail ?? "The plugins below act on messages you type or edit. They run on this phone.")
                 }
             }
             Section {
@@ -24,16 +31,18 @@ public struct CinderSettings: View {
                     TextField("Replacement", text: $runtime.preferences.replace, axis: .vertical)
                 }
             } header: { Text("Plugins") } footer: {
-                Text(runtime.actsOnMessages ? "Replaces the shortcut in messages you send or edit." : runtime.insideDiscord ? "Not used in this interface yet." : "Expand a shortcut in a draft. Start with /brb for “be right back”.")
+                Text(inDiscord ? "Replaces the shortcut wherever it appears in a message." : "Expand a shortcut in a draft. Start with /brb for “be right back”.")
             }
             Section {
                 Toggle("Send Timestamps", isOn: $runtime.preferences.timestamps)
                     .accessibilityIdentifier("timestamps")
             } footer: { Text(verbatim: "Type a time between backticks, like `18:00`, for Discord’s local time format.") }
             Section {
-                LabeledContent("Active plugins", value: runtime.insideDiscord && !runtime.actsOnMessages ? "None here" : String(runtime.active.count))
+                LabeledContent("Active plugins", value: notice == nil ? String(runtime.active.count) : "None")
                 if let error = runtime.error { Text(error).foregroundStyle(.red) }
-            } footer: { Text(runtime.actsOnMessages ? "Plugins run on this phone, on the messages you send or edit." : runtime.insideDiscord ? "Saved, but not used in this interface yet." : "Plugins run locally on the drafts you choose to preview.") }
+            } footer: {
+                if !inDiscord { Text("Plugins run locally on the drafts you choose to preview.") }
+            }
         }
         .navigationTitle("Cinder Settings")
         .animation(.easeInOut(duration: 0.2), value: runtime.preferences.textReplace)
@@ -53,7 +62,7 @@ public struct CinderWelcome: View {
             Image(systemName: "flame.fill")
                 .font(.system(size: 66)).foregroundStyle(.orange.gradient)
             Text("Welcome to Cinder").font(.largeTitle.bold()).multilineTextAlignment(.center)
-            Text("Choose your plugins and see what they change before you send a message.")
+            Text("Choose the plugins you want. They run on this phone, and you can change them at any time.")
                 .multilineTextAlignment(.center).foregroundStyle(.secondary)
             if let hint {
                 Text(hint).font(.footnote).multilineTextAlignment(.center).foregroundStyle(.secondary)

@@ -87,9 +87,13 @@ For an isolated development fixture, supply an independently trusted test public
 `CinderLoader` starts Cinder in an app that was not built from source. It shows the welcome once the app is active and adds Cinder to Discord's React Native client:
 
 - **User Settings** gets a Cinder section at the top. Its row opens Cinder's settings. Touching and holding with three fingers opens them too.
-- **Messages you send or edit** go through the enabled plugins first. They use the same saved settings as the settings screen, so a change counts from the next message.
+- **Messages you type or edit** go through the enabled plugins first, each one once. They use the same saved settings as the settings screen, so a change counts from the next message. Sending a failed message again, GIF links and things without text are left alone. If a plugin fails, or its result is empty or longer than Discord allows, your own text is sent.
 
-It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, there is no React Native engine to hook: the welcome and the three-finger gesture still work, and the settings say that plugins only act on drafts.
+**Change my messages** in Cinder's settings switches the message part off at once. The next start then leaves that hook out completely. After switching it on again, close and reopen Discord.
+
+Cinder's settings say when messages stay as they are, and why. They claim that messages are changed only after the message box has been seen to use the module that was hooked, which happens when a chat is first opened.
+
+It does not read other people's messages, keep or log yours, or change which client Discord shows for the account. When Discord runs its Phoenix client instead, there is no React Native engine to hook. The welcome and the three-finger gesture still work.
 
 You need an IPA you already have whose binaries are not encrypted. Nothing here decrypts an App Store app, and the packager refuses one.
 
@@ -104,23 +108,27 @@ xcrun devicectl device install app --device <udid> out/Payload/DiscordTest.app
 
 The copy gets its own bundle id and sits next to the App Store Discord. It has no extensions, so no push notification previews, share sheet or screen broadcast, and `discord://` links keep opening the original. A free Apple account's signature lasts seven days and allows three apps per phone; installing again over the app keeps its login. Using a modified client is against Discord's terms.
 
+Checked with Discord 359.0 (127764). The packager warns about any other version: the loader may crash there at the start, or find nothing to hook. Read the next section before you try one.
+
 ### How the hook works
 
-React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `Loader/host.js` there. That script wraps the module system's `__d` and recognises three modules by what they export: the settings registry, `createList`, and the message actions. Nothing depends on module numbers. A module that changed leaves its part off.
+React Native hands its host each new JavaScript engine before the app's bundle loads (`-[RCTHost instance:didInitializeRuntime:]`). `Loader/Host.mm` runs `Loader/host.js` there. That script wraps the module system's `__d` and recognises three modules by what they export: the settings registry, `createList`, and the message actions. Nothing depends on module numbers. Whatever looks like the message actions is hooked until the message box turns out to depend on one of them. A module that changed leaves its part off.
 
 Two things are tied to the Discord version:
 
 - **Bytecode.** Discord's Hermes can't read source, so `bundle.mjs` compiles `host.js` with React Native's own compiler. 359.0 reads bytecode version 98.
 - **`jsi.h`.** The bridge is C++ and must use the header Discord was built with. 359.0 has React Native 0.86.0, which `prepare.sh` downloads and checks. For 359.0 the header's virtual table was compared with the one in the app's `hermesvm`.
 
-If the app dies while the hook goes in, the next launch leaves it out once. The app's `Cinder.iOS.host` preference says what is running: `started`, then `setting`, `section` and `messages`, and `composer` once the message box turns out to use the module that was hooked.
+`Loader/HookWatch.m` keeps a bad hook from locking you out. A note is on disk before a new engine is touched, and it goes away once Discord's code runs in it. If the app crashes in between, or hangs and you close it after eight seconds or more, the next start leaves React Native alone. Each further failure in a row doubles the starts without the hook, up to eight. Closing the app in the first seconds doesn't count.
+
+The app's `Cinder.iOS.host` preference says what is running: `started`, `running` once Discord's code runs, then `setting`, `section` and `messages`, and `composer` once the message box turns out to use what was hooked. `skipped` means this start goes without the hook.
 
 `Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts, plugin names and fixed words, never text or ids:
 
-- `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook.
-- `changed`, `same`, `off`: what the plugins did. `engine`, `limits`, `setup`, `too-long`, `plugin`: why they couldn't.
+- `send`, `edit`: calls of Discord's functions that Cinder wraps. `inner`: calls of the function every send ends in. If `inner` rises without `send`, something sends around the hook. `bridge`: a call to Cinder failed and the message went out unchanged.
+- `changed`, `same`, `off`: what the plugins did. `empty`, `too-long`: Discord would refuse the result. `engine`, `limits`, `setup`, `plugin`: why they couldn't.
 - `start-…`: how the plugin engine started. `plugins`: the ones that are on.
 
-A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that plugins don't change messages.
+A loader for another Discord client calls `[CinderLoader messagesHooked]` once its messages really go through `CinderMessages`. Until then Cinder's settings say that messages stay as they are. It should leave its hook out when `CinderMessages.isOn` says no.
 
 iOS does not allow unsigned code changes at run time, so hooks into Discord's native code would have to be made in the package before signing. There are none.

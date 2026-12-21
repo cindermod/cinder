@@ -8,11 +8,11 @@
 #import <os/log.h>
 #import <mach-o/dyld.h>
 #import <CinderRuntime/CinderRuntime-Swift.h>
+#import "HookWatch.h"
 #import "Host.h"
 #import "Loader.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
-static NSString *const kHooking = @"Cinder.iOS.hooking";
 static NSString *const kHost = @"Cinder.iOS.host";
 static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed words, never text or ids
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
@@ -26,8 +26,20 @@ static CinderLoader *loader;
 @property(nonatomic) os_log_t log;
 @property(nonatomic, strong) NSMutableDictionary *host;  // what runs where, main thread only
 @property(nonatomic, strong) NSMutableDictionary *counts;  // main thread only
-@property(nonatomic) BOOL messages;
+@property(nonatomic) CinderMessagesState messages;  // main thread only
+@property(nonatomic) BOOL composer;
 @end
+
+// The notes about crashes belong to one installed app and Cinder, so a new package starts without old ones.
+static CinderHookWatch *watchReactNative(void) {
+    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
+    NSString *binary = [NSBundle bundleForClass:CinderLoader.class].executablePath;
+    NSDate *built = [NSFileManager.defaultManager attributesOfItemAtPath:binary error:nil].fileModificationDate;
+    NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    CinderRecovery *notes = [[CinderRecovery alloc] initWithFile:[folder URLByAppendingPathComponent:@"Cinder/react-native.plist"]
+                                                           build:[NSString stringWithFormat:@"%@ %.0f", version, built.timeIntervalSince1970]];
+    return [[CinderHookWatch alloc] initWithRecovery:notes clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
+}
 
 @implementation CinderLoader
 
@@ -39,34 +51,49 @@ static CinderLoader *loader;
     os_log(loader.log, "loaded");
 
     loader.host = [NSMutableDictionary new];
-    // Set while the hook goes in, cleared once the app has been on screen for a while. Still set at
-    // launch: the app died on the way, so this launch goes without the hook.
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    if ([defaults boolForKey:kHooking]) {
-        [defaults removeObjectForKey:kHooking];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
+    BOOL on = CinderMessages.isOn;
+    loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
+    CinderHookWatch *watch = watchReactNative();
+    if (![watch begin]) {
         loader.host[@"reactNative"] = @[@"skipped"];
-        os_log_error(loader.log, "the last start did not finish, leaving React Native alone once");
+        if (on) loader.messages = CinderMessagesStateSkipped;
+        os_log_error(loader.log, "a start did not finish, leaving React Native alone this time");
         return;
     }
+    atexit_b(^{ [watch leaving]; });
+    for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { [watch leaving]; }];
+
     CinderMessages *messages = [CinderMessages new];
-    BOOL hooked = CinderHookReactNative(^(NSString *text, NSString *channel) {
+    CinderTransform transform = ^(NSString *text, NSString *channel) {
         return [messages transform:text channel:channel outcome:^(NSString *outcome) {
             [loader count:outcome plugins:messages.plugins];
         }];
-    }, ^{ [loader showSettings]; }, ^(NSString *part) {
-        if ([part isEqualToString:@"started"]) [defaults setBool:YES forKey:kHooking];
+    };
+    BOOL hooked = CinderHookReactNative(on ? transform : nil, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
+        if ([part isEqualToString:@"running"]) {
+            [watch engineRuns];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [watch settle:loader.composer]; });
+        }
         if ([part isEqualToString:@"messages"])
             dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                 NSString *outcome = [messages prepare];
                 [loader count:[@"start-" stringByAppendingString:outcome] plugins:messages.plugins];
             });
-        dispatch_async(dispatch_get_main_queue(), ^{ [loader reactNative:part]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [loader reactNative:part];
+            if ([part isEqualToString:@"composer"]) [watch settle:YES];
+        });
     }, ^(NSString *what) { [loader count:what plugins:nil]; });
-    if (!hooked) os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
+    if (!hooked) {
+        if (on) loader.messages = CinderMessagesStateUnsupported;
+        os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
+    }
 }
 
 + (void)messagesHooked {
-    loader.messages = YES;
+    loader.messages = CinderMessagesStateActive;
     if (loader.client) [loader describeHost];
 }
 
@@ -83,17 +110,23 @@ static CinderLoader *loader;
 - (void)reactNative:(NSString *)part {
     os_log(self.log, "react native: %{public}@", part);
     // Discord starts a new engine when it reloads itself; its parts report again.
-    if ([part isEqualToString:@"started"]) self.host[@"reactNative"] = @[part];
-    else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
+    if ([part isEqualToString:@"started"]) {
+        self.host[@"reactNative"] = @[part];
+        self.composer = NO;
+        if (self.messages == CinderMessagesStateActive) self.messages = CinderMessagesStateLooking;
+    } else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
-    if ([part isEqualToString:@"messages"]) [CinderLoader messagesHooked];
-    else if (self.client) [self describeHost];
+    if ([part isEqualToString:@"composer"]) {
+        self.composer = YES;
+        [CinderLoader messagesHooked];
+    } else if (self.client) [self describeHost];
 }
 
 - (void)describeHost {
     NSArray *parts = self.host[@"reactNative"];
-    self.client.insideDiscord = YES;
-    self.client.actsOnMessages = self.messages;
+    // No JavaScript engine, and the other client is loaded: the hook has nothing to do with it.
+    BOOL waiting = self.messages != CinderMessagesStateActive && self.messages != CinderMessagesStateLeftOut;
+    self.client.messages = waiting && ![parts containsObject:@"started"] && [self phoenixLoaded] ? CinderMessagesStateOtherClient : self.messages;
     self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings : kHint;
 }
 
@@ -132,9 +165,6 @@ static CinderLoader *loader;
             [window addGestureRecognizer:hold];
             self.window = window;
             [self recordHost:window];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-                [NSUserDefaults.standardUserDefaults removeObjectForKey:kHooking];
-            });
             os_log(self.log, "attached to %{public}@, root %{public}@, phoenix framework loaded: %d",
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
@@ -198,6 +228,7 @@ static CinderLoader *loader;
     static __weak UIViewController *open;
     if (!top || open.presentingViewController) return;
     UIViewController *settings = [[self cinder] settingsController];
+    [self describeHost];
     open = settings;
     [top presentViewController:settings animated:YES completion:^{ os_log(self.log, "settings shown"); }];
 }
