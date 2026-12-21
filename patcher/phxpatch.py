@@ -5482,6 +5482,123 @@ _MASKED_LINK_THUNK = [
     ("mov", "rax, rsi"), ("add", "rsp, 0x30"), ("pop", "rsi"), ("ret", "")]
 
 
+def _stack_arg_slots(ins):
+    """The stack argument slots (5 = the first after rcx, rdx, r8, r9) a function reads through
+    rbp, from its prologue: pushes, `sub rsp, N`, `lea rbp, [rsp + K]`; then `[rbp + X]` is
+    the caller's [rsp + X + K - N - 8*pushes - 8] at the call, and slots start at +0x20 there.
+    None when the prologue is not of that form."""
+    pushes, n, k = 0, None, None
+    for x in ins[:16]:
+        if x.mnemonic == "push":
+            pushes += 1
+        elif x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
+            n = int(x.op_str.split(", ")[1], 16)
+        elif x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + 0x") and n is not None:
+            k = int(x.op_str.split("+ ")[1].rstrip("]"), 16)
+            break
+    if n is None or k is None:
+        return None
+    slots = set()
+    for x in ins:
+        for m in re.finditer(r"\[rbp \+ (0x[0-9a-f]+)\]", x.op_str):
+            at = int(m.group(1), 16) + k - n - 8 * pushes - 8   # offset from the caller's rsp
+            if at >= 0x20:
+                slots.add(5 + (at - 0x20) // 8)
+    return slots
+
+
+def _sound_play(img):
+    """NotificationVolume: Phoenix's play of a bundled in-app sound on its audio thread
+    (discord-desktop-platform/src/sounds.rs), play(rcx, rdx, r8, volume: f32 in xmm3, play: u8,
+    u64, u64, u8): with `play` set it posts a Play command carrying the volume (`movaps xmm6,
+    xmm3` ... `movss dword ptr [rcx + 0x48], xmm6`, tag 0x8000000000000001) to the audio
+    thread. It is what web's Sound.play is for Vencord's patch: the notification sound (the
+    function naming "notification sound: playing"), the voice sounds (mute, unmute, push to talk:
+    the one naming "voice sound: off"), the play-by-name helper and an async player all call it.
+    The sounds in a call (join, leave) and soundboard sounds go to the voice engine instead, and
+    the incoming call ring has its own command to the audio thread.
+    Its four stack arguments are slots 5 to 8 exactly, and every call site sets xmm3 and slots 5, 6
+    and 8, and slot 7 unless slot 6 is 0 (_sound_play_caller_ok), and none past them: a hook can
+    forward all eight as they are. 0x9b7c214 on 2.0.101989."""
+    cache = img.__dict__.setdefault("_sound_play_cache", {})
+    if "v" in cache:
+        return cache["v"]
+    notif = {b for b, _ in funcs_referencing(img, "notification sound: playing")}
+    voice = {b for b, _ in funcs_referencing(img, "voice sound: off")}
+    both = set()
+    for f in notif:
+        both |= _callees(img, f)
+    other = set()
+    for f in voice:
+        other |= _callees(img, f)
+
+    def plays(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        if b != f or e - b > 0x200:
+            return None
+        ins = list(img.disasm(b, e))
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        # the volume from xmm3, stored as a float, in a Play command
+        ok = ("movaps", "xmm6, xmm3") in ops \
+            and any(m == "movss" and o.startswith("dword ptr [") and o.endswith("], xmm6") for m, o in ops) \
+            and ("movabs", "rax, 0x8000000000000001") in ops
+        return ins if ok else None
+
+    hits = [f for f in sorted(both & other) if plays(f)]
+    fn = _one(hits, "sound_play: the function both the notification and the voice sounds call to play")
+    ins = plays(fn)
+    if _stack_arg_slots(ins) != {5, 6, 7, 8}:
+        raise PatchError(f"sound_play: {fn:#x} does not read exactly stack slots 5 to 8 ({_stack_arg_slots(ins)})")
+    for site in _call_sites(img, fn):
+        b, e = img.func_of(site)
+        ins = list(img.disasm(b, e))
+        targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+        if site in targets or not _sound_play_caller_ok([x for x in ins if x.address < site], targets):
+            raise PatchError(f"sound_play: the call at {site:#x} does not pass a volume in xmm3 and stack slots 5 to 8")
+    cache["v"] = fn
+    return fn
+
+
+_PTR_BYTES = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32, "zmmword": 64}
+
+
+def _sound_play_caller_ok(before, targets=()):
+    """What a call to sound_play (NotificationVolume) must set up: the volume in xmm3 and the four
+    stack arguments, [rsp + 0x20] to [rsp + 0x38] (slots 5 to 8: u8, u64, u64, u8), and nothing past
+    them. before: the caller's instructions up to the call; targets: the addresses its jumps go to.
+    Only the last straight run counts, after any other call (it may change xmm3 and the slots),
+    jump or jump target (what comes before may be only one of the ways to the call).
+    Slots 6 and 7 are a pair the player copies together (a tag and its value): on 2.0.101989 three
+    of the four callers store 0 in slot 6 and leave slot 7 unset, so slot 7 may be missing only when
+    slot 6 is the constant 0. A `setcc` writes a slot too (slot 5 is a sete)."""
+    xmm3, no_value, wrote = False, False, set()   # wrote: the bytes written, from rsp
+    for x in before:
+        if x.address in targets:
+            xmm3, no_value, wrote = False, False, set()
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            xmm3, no_value, wrote = False, False, set()
+            continue
+        if x.op_str.startswith("xmm3, ") and x.mnemonic in ("movaps", "movss"):
+            xmm3 = True
+        m = re.match(r"(\w+) ptr \[rsp \+ (0x[0-9a-f]+|\d+)\](?:, (.+))?$", x.op_str)
+        if not m or m.group(1) not in _PTR_BYTES or x.mnemonic in ("cmp", "test", "bt"):
+            continue
+        if m.group(3) is None and not x.mnemonic.startswith("set"):
+            continue
+        at, size = int(m.group(2), 0), _PTR_BYTES[m.group(1)]
+        wrote |= set(range(at, at + size))
+        if at < 0x30 and at + size > 0x28:
+            no_value = (x.mnemonic, at, size, m.group(3)) == ("mov", 0x28, 8, "0")
+    if not xmm3 or any(b >= 0x40 for b in wrote):
+        return False
+    if not {0x20, 0x38} | set(range(0x28, 0x30)) <= wrote:
+        return False
+    return no_value or set(range(0x30, 0x38)) <= wrote
+
+
 def _masked_link_paste(img):
     """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
     and the other rich text fields) install it as a trait object; its method masked(out, selection,
@@ -6582,6 +6699,8 @@ SYMBOLS.append(("gif_picker_chat_pick", _gif_paste, "discord.exe"))
 SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
+# DisableCallIdle: the call idle handler's `cmp rax, 1` on the camp-in-dm answer (an instruction)
+SYMBOLS.append(("voice_call_idle_check", lambda img: _call_idle_check(img), "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
@@ -6590,6 +6709,8 @@ SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
+# NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
+SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
@@ -6988,6 +7109,47 @@ def _callees(img, func):
     except PatchError:
         return set()
     return {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _call_idle_check(img):
+    """DisableCallIdle: the check in Phoenix's call idle handler that decides whether an idle DM
+    call is left (web's CallIdleManager idleTimeout, 3 minutes).
+
+    The handler (the function naming "call_idle_disconnect", a method of the call idle manager)
+    asks the experiment "2026-10-camp-in-dm" (location CallIdleManager; its accessor names
+    "CallIdleManager2026-10-camp-in-dm") and leaves the call only when the accessor answers 1:
+    `call accessor; [nop;] cmp rax, 1; jne skip`. The accessor answers 1 for the default and
+    bucket 0, 0 for bucket 1 ("camp in DM") or when there is no config, and the skip path is the
+    handler's normal end. Returns the RVA of that `cmp rax, 1` (48 83 f8 01): the runtime makes
+    its immediate 0x7f while the plugin is on (the accessor never answers that, so the jne is
+    always taken: bucket 1's outcome) and 01 again when it is off. 0xc4e2197 on 2.0.101989
+    (handler 0xc4e1f70, accessor 0xc796890)."""
+    cache = img.__dict__.setdefault("_call_idle_check_cache", {})
+    if "v" in cache:
+        return cache["v"]
+    accessor = _one(sorted({b for b, _ in funcs_referencing(img, "CallIdleManager2026-10-camp-in-dm")}),
+                    "voice_call_idle_check: the camp-in-dm experiment's accessor")
+    handlers = {b for b, _ in funcs_referencing(img, "call_idle_disconnect")}
+    checks = []
+    for h in sorted(handlers):
+        b, e = img.func_of(h)
+        ins = list(img.disasm(b, e))
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or x.op_str != hex(accessor):
+                continue
+            nxt = [i for i in ins[k + 1:k + 4] if i.mnemonic != "nop"]
+            if len(nxt) < 2:
+                continue
+            cmp, jne = nxt[0], nxt[1]
+            if bytes(cmp.bytes) != b"\x48\x83\xf8\x01" or jne.mnemonic != "jne":
+                raise PatchError(f"voice_call_idle_check: {h:#x} does not test the accessor's answer with `cmp rax, 1; jne`")
+            target = int(jne.op_str, 16)
+            if not b <= target < e:
+                raise PatchError(f"voice_call_idle_check: {h:#x}'s jne leaves the function")
+            checks.append(cmp.address)
+    v = _one(checks, "voice_call_idle_check: the call idle handler's check of the camp-in-dm answer")
+    cache["v"] = v
+    return v
 
 
 def _lxs(name):
@@ -7953,16 +8115,20 @@ LINUX_FOOTER_NAMES = ["footer_copy_text", "footer_version_child_call", "footer_v
 
 def _lx_hitbox_is_hovered(img):
     """Hitbox::is_hovered(&Hitbox: rdi, &Window: rsi) -> bool on Linux, for clicks on plugin
-    elements (ui/click_actions.cpp): a leaf that looks the hitbox id (`mov rdx, [rdi]`) up in the
-    Window's hit test, a SmallVec<[HitboxId; 8]> (`cmp rcx, 9` picks inline or heap), with
-    `cmp [rsi + rdi], rdx` in a loop. Of the functions with that shape, the most called."""
+    elements (ui/click_actions.cpp): it first compares the hitbox id with the Window's captured
+    hitbox, an Option<HitboxId> {tag: u32, id: u64} (`mov ID, [rdi]; cmp dword [rsi + C], 1; ...;
+    cmp [rsi + C + 8], ID`), then looks it up in the hit test, a SmallVec<[HitboxId; 8]>
+    (`cmp LEN, 9`). Of the functions with that shape, the most called. Its neighbour
+    should_handle_scroll has no captured hitbox, and also says yes under elements that block the
+    mouse for everything but the scroll wheel."""
     import re
     cands = []
-    for f in _lx_scan(img, rb"\x48\x83\xf9\x09", max_size=0x80, max_into=0x18):
-        ins = _lx_body(img, f)
-        ops = [(x.mnemonic, x.op_str) for x in ins]
-        if ("mov", "rdx, qword ptr [rdi]") in ops and any(m == "cmp" and re.match(r"^qword ptr \[rsi \+ r\w+\], rdx$", o)
-                                                          for m, o in ops):
+    for f in _lx_scan(img, rb"\x83\xbe....\x01", max_size=0x200, max_into=0x10):
+        ops = [(x.mnemonic, x.op_str) for x in _lx_body(img, f)]
+        ids = [m.group(1) for o, a in ops[:12] if o == "mov" and (m := re.match(r"^(r\w+), qword ptr \[rdi\]$", a))]
+        tags = [int(m.group(1), 16) for o, a in ops[:12] if o == "cmp" and (m := re.match(r"^dword ptr \[rsi \+ (0x[0-9a-f]+)\], 1$", a))]
+        if ids and tags and ("cmp", f"qword ptr [rsi + {tags[0] + 8:#x}], {ids[0]}") in ops[:12] and \
+                any(o == "cmp" and re.match(r"^r\w+, 9$", a) for o, a in ops):
             cands.append((_lx_ncallers(img, f), f))
     cands.sort(reverse=True)
     if not cands or cands[0][0] < 20 or (len(cands) > 1 and cands[1][0] * 2 > cands[0][0]):

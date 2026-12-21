@@ -306,8 +306,8 @@
       "head": "534881ec900600004889fb488d7c2418"
     },
     "click_hitbox_is_hovered": {
-      "rva": 376124336,
-      "head": "488b8e484300004883f9097236488b8e"
+      "rva": 376123952,
+      "head": "488b0f83be201d000001750bb0014839"
     },
     "paint_line": {
       "rva": 374377744,
@@ -495,6 +495,7 @@
     "footer_copy_field": 24,
     "listeners_mouse_down": 408,
     "app_propagate": 1520,
+    "listeners_mouse_move": 480,
     "request_frame_force": 17,
     "text_run_size": 48,
     "rest_future_size": 7952,

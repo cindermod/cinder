@@ -31,6 +31,7 @@
 //     with (gpui Window's mask stack, ptr +0x2cd0, len +0x2cd8: the length is lowered for the draw
 //     and restored; checked on 2.0.101652 and 2.0.101321, left alone elsewhere). Checked live on
 //     2.0.101652: a hovered DM row and styled friends list rows show the icon where text_paint does.
+#include "core/session_marker.h"
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -145,7 +146,8 @@ bool smolstr(const uint8_t* s, const uint8_t** p, size_t* n) {
 // An icon or image marker (see inline_icons.cpp marker_at): EM or FIGURE SPACE, then U+E01xx.
 bool marker_start(const uint8_t* t, size_t n, size_t i) {
     return i + 7 <= n && t[i] == 0xE2 && t[i + 1] == 0x80 && (t[i + 2] == 0x83 || t[i + 2] == 0x87) &&
-           t[i + 3] == 0xF3 && t[i + 4] == 0xA0;
+           t[i + 3] == 0xF3 && t[i + 4] == 0xA0 &&
+           session_marker::matches(t, n, i + 7, t[i + 2] == 0x87 ? session_marker::Image : session_marker::Icon);
 }
 
 void __cdecl on_paint(uintptr_t, uintptr_t state, uintptr_t glyphs, uintptr_t count, uintptr_t, uintptr_t rsp) {
