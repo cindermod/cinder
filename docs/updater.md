@@ -126,7 +126,7 @@ notice and the Updater page, and by `cinder --status` on Linux:
   "latest": "0.15.0",
   "latest_build": "0.15.0+def5678",
   "notes": "...",
-  "notes_url": "https://github.com/InimicalPart/cinder/releases/tag/v0.15.0",
+  "notes_url": "https://github.com/cindermod/cinder/releases/tag/v0.15.0",
   "checked": "2026-12-19T10:00:00Z",
   "checked_at": 1797645600,
   "error": null,
@@ -206,6 +206,9 @@ The order is fixed, and each step can fail without leaving the user without Disc
 3. **Swap**: the new app goes in as `app.new` and is renamed into place; the old one is kept as
    `app.prev` (not deleted). A swap cut short (power loss) is finished or undone at the next start
    of the installer or the applier: `app` missing and `app.prev` present means put `app.prev` back.
+   `install.ps1` does that first thing on every run (`App-Leftovers`, before it reads the installed
+   version), also for its own swap's `app.old`, which it prefers (it is the newer one); not while
+   the applier holds `update.lock`.
 4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
    first when the release lists that build, and put back on a rollback). The patcher (#94, not the
    updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a

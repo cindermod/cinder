@@ -148,10 +148,15 @@ class Platform:
 class Win(Platform):
     name = "win"
     arches = ("x64",)
-    FILES = ("discord.exe", "discord_media_core.dll", "discord_clips.exe")   # what update.build patches
+    # what update.build patches (the app exe is named after the channel), and the file that names it
+    FILES = ("discord.exe", "discordptb.exe", "discordcanary.exe", "discord_media_core.dll", "discord_clips.exe",
+             "discord-packaging.json")
 
     def exe(self, stock):
-        return "Discord.exe"
+        """The app exe update.build patches: Discord.exe, DiscordPTB.exe or DiscordCanary.exe
+        (buildinfo.app_exe: discord-packaging.json, else the channel of the install folder)."""
+        import buildinfo
+        return buildinfo.app_exe(stock)
 
     def available(self):
         import importlib.util

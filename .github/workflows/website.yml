@@ -1,0 +1,68 @@
+name: Website
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'website/**'
+      - 'PROGRESS.md'
+      - 'LICENSE'
+      - 'THIRD_PARTY_NOTICES.md'
+      - 'install/compat.json'
+      - 'runtime/plugins/*/index.*'
+      - 'runtime/ui/native_page.cpp'
+      - '.github/workflows/website.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cinder-website-production
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+    environment:
+      name: website
+      url: https://cinder.inimi.dev/
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Re-running an older job must never roll back newer site changes.
+          ref: refs/heads/main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: website/package-lock.json
+      - name: Test and build the Next.js site
+        run: |
+          cd website
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm test
+          npm run build
+          python3 check_export.py
+      - name: Publish changed files to site-dist
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 website/publish.py
+      - name: Verify the public build digest
+        shell: bash
+        run: |
+          # Cloudflare can challenge HTML requests from hosted runners. The
+          # origin checks HTML, CSS, JS and maps and rolls back on failure.
+          for attempt in {1..20}; do
+            if curl -fsS --max-time 8 https://cinder.inimi.dev/static/build.txt | cmp -s website/out/static/build.txt -; then
+              echo "The public build matches the generated site."
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::The public site did not reach this build. Check the site service on the origin."
+          exit 1
