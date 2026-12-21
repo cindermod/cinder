@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b102b">
+  <meta name="description" content="Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix.">
+  <title>Discord builds and support</title>
+  <link rel="icon" href="static/spark.svg">
+  <link rel="stylesheet" href="static/night.css">
+  <script defer src="static/effects.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip navigation</a>
+<header><nav aria-label="Primary">
+  <a class="brand" href="index.html"><img width="28" height="28" src="static/spark.svg" alt="">Cinder</a>
+  <a href="library.html">Plugins</a>
+  <a aria-current="page" href="builds.html">Builds</a>
+  <a href="guide.html">Guide</a>
+  <a href="developers.html">Developers</a>
+  <a href="security.html">Security</a>
+  <a href="project.html">About</a>
+  <a class="install-link" href="install.html">Install</a>
+</nav></header>
+<main id="content"><div class="rail inner builds">
+  <h1>Discord builds</h1>
+  <p class="lead">Match your device and Discord channel to Cinder’s latest checks. Installers are still in testing.</p>
+  <div class="meta"><span>As of 20 December 2026</span><a href="#key">How to read this table</a></div>
+  <table>
+    <caption class="sr">Desktop devices, latest Discord versions, patch maps and Cinder compatibility</caption>
+    <thead><tr><th scope="col">Device</th><th scope="col">Stable</th><th scope="col">PTB</th><th scope="col">Canary</th></tr></thead>
+    <tbody><tr><th scope="row">Windows<span>x64</span><small>Primary platform</small></th><td><span class="channel">Stable</span><div><code>2.0.101989</code><span class="badge signed"><i aria-hidden="true">✓</i>Signed map</span><small>Compatibility · Partial</small></div></td><td><span class="channel">PTB</span><div><code>2.0.101966</code><span class="badge unsigned"><i aria-hidden="true">◷</i>Awaiting signature</span><small>Compatibility · Unlisted</small></div></td><td><span class="channel">Canary</span><div><code>2.0.102033</code><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><small>Compatibility · Unlisted</small></div></td></tr>
+<tr><th scope="row">Windows<span>Arm64</span><small>In progress</small></th><td><span class="channel">Stable</span><div><code>2.0.101989</code><span class="badge progress"><i aria-hidden="true">◐</i>In progress</span></div></td><td><span class="channel">PTB</span><div><code>2.0.101966</code><span class="badge progress"><i aria-hidden="true">◐</i>In progress</span></div></td><td><span class="channel">Canary</span><div><code>2.0.102033</code><span class="badge progress"><i aria-hidden="true">◐</i>In progress</span></div></td></tr>
+<tr><th scope="row">macOS<span>Apple silicon · Arm64</span><small>Partial support</small></th><td><span class="channel">Stable</span><div><code>2.0.101989</code><span class="badge unsigned"><i aria-hidden="true">◷</i>Awaiting signature</span><small>Compatibility · Unlisted</small></div></td><td><span class="channel">PTB</span><div><code>2.0.101966</code><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><small>Compatibility · Unlisted</small></div></td><td><span class="channel">Canary</span><div><code>2.0.102033</code><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><small>Compatibility · Unlisted</small></div></td></tr>
+<tr><th scope="row">macOS<span>Intel · x64</span><small>Not supported yet</small></th><td><span class="channel">Stable</span><div><code>2.0.101989</code><span class="badge planned"><i aria-hidden="true">×</i>Not supported yet</span></div></td><td><span class="channel">PTB</span><div><code>2.0.101966</code><span class="badge planned"><i aria-hidden="true">×</i>Not supported yet</span></div></td><td><span class="channel">Canary</span><div><code>2.0.102033</code><span class="badge planned"><i aria-hidden="true">×</i>Not supported yet</span></div></td></tr>
+<tr><th scope="row">Linux<span>x86-64</span><small>Partial support</small></th><td><span class="channel">Stable</span><div><code>2.0.101989</code><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><small>Compatibility · Partial</small></div></td><td><span class="channel">PTB</span><div><code>2.0.101966</code><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><small>Compatibility · Unlisted</small></div></td><td><span class="channel">Canary</span><div><code>2.0.102033</code><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><small>Compatibility · Unlisted</small></div></td></tr>
+<tr><th scope="row">Linux<span>Arm64</span><small>Not supported yet</small></th><td><span class="channel">Stable</span><div><code>–</code><span class="badge absent"><i aria-hidden="true">−</i>No build listed</span></div></td><td><span class="channel">PTB</span><div><code>–</code><span class="badge absent"><i aria-hidden="true">−</i>No build listed</span></div></td><td><span class="channel">Canary</span><div><code>–</code><span class="badge absent"><i aria-hidden="true">−</i>No build listed</span></div></td></tr></tbody>
+  </table>
+  <section class="phones">
+    <h2>Phones and tablets</h2>
+    <p><strong>Android and iOS</strong> · Being explored. There’s nothing to install on either platform, including Arm64 devices.</p>
+  </section>
+  <section id="key">
+    <h2>Reading the results</h2>
+    <p>Each cell shows Discord’s build number, then the state of its patch map or platform port. The compatibility line comes from Cinder’s installer data. A signed map can exist for a build where some features are missing.</p>
+    <ul class="legend"><li><span class="badge signed"><i aria-hidden="true">✓</i>Signed map</span><span>The map signature verified. Feature support depends on the build.</span></li><li><span class="badge unsigned"><i aria-hidden="true">◷</i>Awaiting signature</span><span>A map exists. Cinder cannot use it until signed and verified.</span></li><li><span class="badge scan"><i aria-hidden="true">↻</i>No map · local scan</span><span>No map in this snapshot. The launcher can scan a compatible build locally.</span></li><li><span class="badge progress"><i aria-hidden="true">◐</i>In progress</span><span>The port is under development. No installer is available.</span></li><li><span class="badge planned"><i aria-hidden="true">×</i>Not supported yet</span><span>No Cinder build for this architecture.</span></li><li><span class="badge absent"><i aria-hidden="true">−</i>No build listed</span><span>Discord returned no usable build information for this target.</span></li></ul>
+    <p><strong>Supported</strong> means the installer lists the build as working. <strong>Partial</strong> means some features are off. <strong>Unlisted</strong> means there’s no recorded result for that build. The installer may pause Cinder or try the build according to platform policy.</p>
+    <p>A signed map can shorten setup by skipping a scan. Cinder checks its signature and the target files before use. Windows and Linux can use a local scan when a map is missing. The current Mac launcher scans locally even when a map is being prepared.</p>
+    <p>Discord’s Linux Arm64 feed didn’t return a build number. This response alone cannot establish whether Discord ships one.</p>
+    <a class="textlink" href="security.html#maps">How patch maps are checked</a>
+  </section>
+</div>
+</main>
+<footer><div class="rail">
+  <a class="brand" href="index.html"><img width="24" height="24" src="static/spark.svg" alt="">Cinder</a>
+  <a href="project.html#team">Contributors</a><a href="install.html">Install</a><a href="security.html">Security</a>
+  <p>An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk.</p>
+</div></footer>
+</body></html>

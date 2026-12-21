@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b102b">
+  <meta name="description" content="Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix.">
+  <title>Events and commands</title>
+  <link rel="icon" href="static/spark.svg">
+  <link rel="stylesheet" href="static/night.css">
+  <script defer src="static/effects.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip navigation</a>
+<header><nav aria-label="Primary">
+  <a class="brand" href="index.html"><img width="28" height="28" src="static/spark.svg" alt="">Cinder</a>
+  <a href="library.html">Plugins</a>
+  <a href="builds.html">Builds</a>
+  <a href="guide.html">Guide</a>
+  <a aria-current="true" href="developers.html">Developers</a>
+  <a href="security.html">Security</a>
+  <a href="project.html">About</a>
+  <a class="install-link" href="install.html">Install</a>
+</nav></header>
+<main id="content"><div class="rail inner course">
+  <aside aria-label="Chapters"><a href="developers.html">Developer guide</a><a href="dev-first-plugin.html"><span>01</span>Your first plugin</a><a aria-current="page" href="dev-events.html"><span>02</span>Events and commands</a><a href="dev-menus.html"><span>03</span>Menus and Vencord ports</a><a href="dev-native.html"><span>04</span>Native C++ helpers</a><a href="dev-platforms.html"><span>05</span>Build for desktop</a><a href="dev-testing.html"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="developers.html">← Developer guide</a>
+    <div class="chapter-label">Chapter 2 of 6 · Intermediate</div>
+    <h1>Events and commands</h1>
+    <p class="lead">Build SessionCount, a plugin that counts message events in each channel. A local command reports the count. Disabling the plugin clears it.</p>
+<p>Complete <a href="dev-first-plugin.html">the Node setup</a> first. This example can run independently of Wave.</p>
+<h2>1. Decide what counts</h2>
+<p>A Flux event is a notification inside the client. A <code>MESSAGE_CREATE</code> action gives this plugin a <code>channelId</code> and a <code>message</code>. Count each delivery with a human author, including your own messages. Ignore bots so the local reply can’t count itself.</p>
+<p>We only keep channel IDs and totals in memory. An event delivered twice counts twice. This measures activity since the plugin started, not the channel’s history.</p>
+<pre><code>node runtime/tools/new-plugin.mjs SessionCount</code></pre>
+<h2>2. Handle the event and the command</h2>
+<p>Replace the generated plugin. The <code>flux</code> field lets Cinder manage subscriptions. Exporting <code>count</code> lets the test inspect one channel without exposing the whole map.</p>
+<figure class="listing"><figcaption>runtime/plugins/sessionCount/index.ts</figcaption><pre><code><span class="tok-keyword">import</span> { sendBotMessage } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Commands&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> totals = <span class="tok-keyword">new</span> Map&lt;string, number&gt;();
+<span class="tok-keyword">export</span> <span class="tok-keyword">const</span> count = (id: string) =&gt; totals.get(id) ?? 0;
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;SessionCount&quot;</span>,
+    description: <span class="tok-string">&quot;Count non-bot message events per channel&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+
+    flux: {
+        MESSAGE_CREATE({ channelId, message }) {
+            <span class="tok-keyword">if</span> (!channelId || !message?.author || message.author.bot) <span class="tok-keyword">return</span>;
+            totals.set(channelId, count(channelId) + 1);
+        }
+    },
+
+    commands: [{
+        name: <span class="tok-string">&quot;sessioncount&quot;</span>,
+        description: <span class="tok-string">&quot;Show this channel&#x27;s count&quot;</span>,
+        execute(_, { channel }) {
+            sendBotMessage(channel.id, {
+                content: <span class="tok-string">&quot;Message events: &quot;</span> + count(channel.id)
+            });
+        }
+    }],
+
+    stop() {
+        totals.clear();
+    }
+});</code></pre></figure>
+<p>On systems with command support, type <code>/sessioncount</code> in a channel. <code>sendBotMessage</code> displays a local reply. A built-in text command returning <code>{ content }</code> can send a real message, so use the local API for diagnostics.</p>
+<h2>3. Replay an event safely</h2>
+<p>Replace the generated test. <code>C.flux</code> receives the original frame shape. The runtime converts <code>channel_id</code> to the action’s <code>channelId</code>. The fake <code>inject</code> records the local reply, and one turn of the Node event loop lets the command finish.</p>
+<figure class="listing"><figcaption>runtime/test/sessionCount_test.mjs</figcaption><pre><code><span class="tok-keyword">import</span> { BOOT_IMPORTS, bootCinder, bundle, check, done } <span class="tok-keyword">from</span> <span class="tok-string">&quot;./harness.mjs&quot;</span>;
+
+<span class="tok-keyword">let</span> enabled = <span class="tok-keyword">true</span>;
+<span class="tok-keyword">let</span> reply;
+<span class="tok-keyword">const</span> C = bootCinder({
+    pluginEnabled: () =&gt; enabled,
+    inject: frame =&gt; { reply = JSON.parse(frame).d; }
+});
+<span class="tok-keyword">const</span> { count } = <span class="tok-keyword">await</span> bundle(<span class="tok-string">&quot;plugins/sessionCount/index.ts&quot;</span>, {
+    imports: BOOT_IMPORTS
+});
+C.sync();
+
+<span class="tok-keyword">function</span> receive(channel, bot = <span class="tok-keyword">false</span>) {
+    <span class="tok-keyword">const</span> d = { channel_id: channel, author: { id: <span class="tok-string">&quot;7&quot;</span>, bot } };
+    C.flux(<span class="tok-string">&quot;MESSAGE_CREATE&quot;</span>, JSON.stringify({ op: 0, t: <span class="tok-string">&quot;MESSAGE_CREATE&quot;</span>, d }));
+}
+receive(<span class="tok-string">&quot;1&quot;</span>);
+receive(<span class="tok-string">&quot;1&quot;</span>);
+receive(<span class="tok-string">&quot;2&quot;</span>, <span class="tok-keyword">true</span>);
+check(<span class="tok-string">&quot;two messages&quot;</span>, count(<span class="tok-string">&quot;1&quot;</span>), 2);
+check(<span class="tok-string">&quot;ignore bots&quot;</span>, count(<span class="tok-string">&quot;2&quot;</span>), 0);
+receive(<span class="tok-string">&quot;2&quot;</span>);
+check(<span class="tok-string">&quot;separate channels&quot;</span>, count(<span class="tok-string">&quot;2&quot;</span>), 1);
+C.runCommand(<span class="tok-string">&quot;/sessioncount&quot;</span>, <span class="tok-string">&quot;1&quot;</span>);
+<span class="tok-keyword">await</span> <span class="tok-keyword">new</span> Promise(resolve =&gt; setImmediate(resolve));
+check(<span class="tok-string">&quot;local reply&quot;</span>, reply?.content, <span class="tok-string">&quot;Message events: 2&quot;</span>);
+check(<span class="tok-string">&quot;reply does not count itself&quot;</span>, count(<span class="tok-string">&quot;1&quot;</span>), 2);
+enabled = <span class="tok-keyword">false</span>;
+C.sync();
+receive(<span class="tok-string">&quot;1&quot;</span>);
+check(<span class="tok-string">&quot;command removed&quot;</span>, C.hasCommand(<span class="tok-string">&quot;/sessioncount&quot;</span>), <span class="tok-keyword">false</span>);
+check(<span class="tok-string">&quot;disabled and cleared&quot;</span>, count(<span class="tok-string">&quot;1&quot;</span>), 0);
+enabled = <span class="tok-keyword">true</span>;
+C.sync();
+receive(<span class="tok-string">&quot;1&quot;</span>);
+check(<span class="tok-string">&quot;restart counts once&quot;</span>, count(<span class="tok-string">&quot;1&quot;</span>), 1);
+done();</code></pre></figure>
+<pre><code>node runtime/test/sessionCount_test.mjs
+node runtime/tools/build_plugins.mjs --only sessionCount</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>All eight checks should pass. Remove <code>totals.clear()</code> temporarily and run again. The disabled and restart cases should fail. Restore the cleanup and confirm both turn green.</p></div>
+<h2>4. Know what owns the work</h2>
+<p>Cinder registers declarative commands and Flux handlers while a plugin is enabled. You own the data those callbacks create. For manual subscriptions, keep a stable function reference, subscribe in <code>start()</code>, and unsubscribe with the same reference in <code>stop()</code>. Put recurring work there too. Top-level code runs again at reload.</p>
+<p>Linux can run the event logic even on builds without slash-command support. Check the behaviour with the test before diagnosing a missing command in the client. See <a href="dev-platforms.html#coverage">the platform checklist</a>.</p>
+
+    <div class="chapter-links"><a href="dev-first-plugin.html">← Your first plugin</a><a href="dev-menus.html">Menus and Vencord ports →</a></div>
+  </article>
+</div></main>
+<footer><div class="rail">
+  <a class="brand" href="index.html"><img width="24" height="24" src="static/spark.svg" alt="">Cinder</a>
+  <a href="project.html#team">Contributors</a><a href="install.html">Install</a><a href="security.html">Security</a>
+  <p>An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk.</p>
+</div></footer>
+</body></html>

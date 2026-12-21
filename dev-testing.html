@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b102b">
+  <meta name="description" content="Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix.">
+  <title>Test and contribute</title>
+  <link rel="icon" href="static/spark.svg">
+  <link rel="stylesheet" href="static/night.css">
+  <script defer src="static/effects.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip navigation</a>
+<header><nav aria-label="Primary">
+  <a class="brand" href="index.html"><img width="28" height="28" src="static/spark.svg" alt="">Cinder</a>
+  <a href="library.html">Plugins</a>
+  <a href="builds.html">Builds</a>
+  <a href="guide.html">Guide</a>
+  <a aria-current="true" href="developers.html">Developers</a>
+  <a href="security.html">Security</a>
+  <a href="project.html">About</a>
+  <a class="install-link" href="install.html">Install</a>
+</nav></header>
+<main id="content"><div class="rail inner course">
+  <aside aria-label="Chapters"><a href="developers.html">Developer guide</a><a href="dev-first-plugin.html"><span>01</span>Your first plugin</a><a href="dev-events.html"><span>02</span>Events and commands</a><a href="dev-menus.html"><span>03</span>Menus and Vencord ports</a><a href="dev-native.html"><span>04</span>Native C++ helpers</a><a href="dev-platforms.html"><span>05</span>Build for desktop</a><a aria-current="page" href="dev-testing.html"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="developers.html">← Developer guide</a>
+    <div class="chapter-label">Chapter 6 of 6 · Reference</div>
+    <h1>Test and contribute</h1>
+    <p class="lead">Find the first layer where a change breaks. A small input, the expected result and the exact build are usually more useful than a full client log.</p>
+<h2>Run every guide example</h2>
+<p>From the repository root, install the locked tools once and run the guide checker. It builds a temporary copy of the four examples with Cinder’s current modules and harness. It leaves your own plugins alone.</p>
+<pre><code>npm ci --prefix runtime/tools
+python3 website/check_examples.py</code></pre>
+<p>For the real C++ registry test, add <code>--native</code>. On Windows, use <code>py -3</code> instead of <code>python3</code> and an x64 developer prompt for the compiler.</p>
+<pre><code>python3 website/check_examples.py --native</code></pre>
+<div class="checkpoint"><strong>Expected result</strong><p>Four bundles, five passing test runs and, with the compiler enabled, <code>Native registry checks passed</code>. These are the examples printed in this guide. To test your own edits, use the commands below.</p></div>
+<h2>Check one change at a time</h2>
+<p>For Wave, start with the focused test. Then look for interactions across plugins. The lifecycle test checks for listeners, intervals and keybindings that survive a stop. The last command runs the complete JavaScript test suite.</p>
+<pre><code>node runtime/test/wave_test.mjs
+node runtime/test/startstop_test.mjs
+node runtime/test/run_all.mjs</code></pre>
+<p>Use <code>node runtime/test/run_all.mjs -v wave</code> to see a filtered run in detail. A small test should include a normal input, a no-op, a missing or invalid value, and a disable/enable cycle if the plugin owns state.</p>
+<h2 id="reload">Reload a change</h2>
+<p>For a Linux development install, start the launcher from your checkout with the runtime directory set. In a second terminal at the same root, rebuild the existing plugin.</p>
+<pre><code>CINDER_JS_DIR="$PWD/runtime" cinder</code></pre>
+<pre><code>node runtime/tools/build_plugins.mjs --only wave</code></pre>
+<p>Look for <code>js: development mode</code> and then <code>js: reloaded Wave</code> in the runtime log. The build writes <code>runtime/out/gen/.reload</code>. If the new module fails to load, the previous version can keep running.</p>
+<dl class="plugin-api">
+  <div><dt>Existing handler</dt><dd>Rebundle its folder with <code>--only</code>. An enabled plugin stops, reloads and starts again.</dd></div>
+  <div><dt>New plugin or setting</dt><dd>Rebuild and restart. The client registers plugins and their options at startup.</dd></div>
+  <div><dt>Shared JS module</dt><dd>Restart in development mode. For an embedded build, rebuild the runtime first.</dd></div>
+  <div><dt>Native source</dt><dd>Compile, relink and restart with the new library. Confirm the expected object is present in the build output.</dd></div>
+</dl>
+<h2>Diagnose a failure</h2>
+<details><summary>The generator says the folder exists</summary><p>Check whether a previous run already created the plugin and its test. Keep your work. Continue from the editing step or choose a fresh name and update the test import to match.</p></details>
+<details><summary>Node passes but the client fails to load</summary><p>Run the platform’s <a href="dev-platforms.html">QuickJS smoke test</a>. Search the first failing import for Node or browser globals such as <code>Buffer</code>, <code>document</code> or unsupported <code>Intl</code> APIs. Keep test-only dependencies in the harness.</p></details>
+<details><summary>The menu item is missing</summary><p>Confirm the plugin is enabled. Run the menu test and check which menu you opened. A message action won’t appear in a user menu. Check platform support before changing the handler.</p></details>
+<details><summary>The second enable doubles the result</summary><p>Record the listener count before start and after stop. Avoid registering both a declarative <code>flux</code> handler and a manual subscription for the same work. Unsubscribe the original function and clear plugin-owned state.</p></details>
+<details><summary>The native helper is undefined</summary><p>Compare the exact plugin and method names in TypeScript with the C++ registration. Confirm that the object linked, the launcher uses the current library and you restarted. Helper names are cached on first access.</p></details>
+<h2>Send a reviewable change</h2>
+<p>Use <code>plugin(Name): subject</code> for plugin commits and pull requests. The scope matches the name in <code>definePlugin</code>. Check the title locally after creating the plugin in <code>runtime/plugins</code>. A name that exists only in the guide examples will trigger a warning.</p>
+<pre><code>node tools/commit-title.mjs "plugin(Wave): support a custom greeting"</code></pre>
+<p>Describe one before-and-after example and include the smallest test that fails on the previous version. Use this template when reporting results.</p>
+<pre><code>Change and reason:
+Reproduction with invented input:
+Expected result and observed result:
+Tests and results:
+OS, CPU, Discord channel and build:
+Cinder revision and enabled plugins:
+Untested platforms and known limitations:</code></pre>
+<p>Leave account details and private message data out of reports. For a security issue, use the <a href="security.html#report">private reporting channel</a>. For other contributions, check <a href="https://github.com/InimicalPart/cinder/blob/main/CONTRIBUTING.md">the contribution rules</a>.</p>
+
+    <div class="chapter-links"><a href="dev-platforms.html">← Build for desktop</a><a href="developers.html">All chapters →</a></div>
+  </article>
+</div></main>
+<footer><div class="rail">
+  <a class="brand" href="index.html"><img width="24" height="24" src="static/spark.svg" alt="">Cinder</a>
+  <a href="project.html#team">Contributors</a><a href="install.html">Install</a><a href="security.html">Security</a>
+  <p>An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk.</p>
+</div></footer>
+</body></html>

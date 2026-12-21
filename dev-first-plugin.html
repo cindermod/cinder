@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b102b">
+  <meta name="description" content="Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix.">
+  <title>Your first plugin</title>
+  <link rel="icon" href="static/spark.svg">
+  <link rel="stylesheet" href="static/night.css">
+  <script defer src="static/effects.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip navigation</a>
+<header><nav aria-label="Primary">
+  <a class="brand" href="index.html"><img width="28" height="28" src="static/spark.svg" alt="">Cinder</a>
+  <a href="library.html">Plugins</a>
+  <a href="builds.html">Builds</a>
+  <a href="guide.html">Guide</a>
+  <a aria-current="true" href="developers.html">Developers</a>
+  <a href="security.html">Security</a>
+  <a href="project.html">About</a>
+  <a class="install-link" href="install.html">Install</a>
+</nav></header>
+<main id="content"><div class="rail inner course">
+  <aside aria-label="Chapters"><a href="developers.html">Developer guide</a><a aria-current="page" href="dev-first-plugin.html"><span>01</span>Your first plugin</a><a href="dev-events.html"><span>02</span>Events and commands</a><a href="dev-menus.html"><span>03</span>Menus and Vencord ports</a><a href="dev-native.html"><span>04</span>Native C++ helpers</a><a href="dev-platforms.html"><span>05</span>Build for desktop</a><a href="dev-testing.html"><span>06</span>Test and contribute</a></aside>
+  <article class="developers lesson">
+    <a class="toc-link" href="developers.html">← Developer guide</a>
+    <div class="chapter-label">Chapter 1 of 6 · Beginner</div>
+    <h1>Your first plugin</h1>
+    <p class="lead">Turn <code>hi o/</code> into <code>hi 👋</code> before a message leaves the composer. You’ll make a setting, connect it to a hook and test the result with a fake send.</p>
+<div class="checkpoint"><strong>Before you start</strong><p>You need a Cinder checkout and Node.js with npm. The project tests use Node 26. You can finish this chapter offline after installing dependencies. No C++ compiler, Discord account or native runtime is needed.</p></div>
+<h2>1. Set up your checkout</h2>
+<p>If you already have the source, open a terminal at the folder containing <code>runtime</code>. Otherwise, with repository access, clone it first. Submodules include the native dependencies for later chapters.</p>
+<pre><code>git clone --recurse-submodules https://github.com/InimicalPart/cinder.git
+cd cinder</code></pre>
+<p>Keep your terminal at the root for every chapter. Install the project’s pinned JavaScript tools once.</p>
+<pre><code>node --version
+npm ci --prefix runtime/tools</code></pre>
+<h2>2. Generate a working starting point</h2>
+<pre><code>node runtime/tools/new-plugin.mjs Wave
+node runtime/test/wave_test.mjs</code></pre>
+<p>You should see two passing signature checks. The generator made a sample that adds a signature to messages. It refuses to overwrite an existing folder or test. If the files already exist, inspect them before continuing.</p>
+<ul>
+  <li><code>runtime/plugins/wave/index.ts</code> is the built-in plugin. The folder starts with a lowercase letter. Its display name is <strong>Wave</strong>.</li>
+  <li><code>runtime/test/wave_test.mjs</code> runs the plugin through the same Cinder JavaScript that the client loads.</li>
+</ul>
+<h2>3. Replace the plugin</h2>
+<p>Replace the entire contents of the first file with the code below. Keep the example author for local experiments. Use your own name and numeric Discord ID before contributing.</p>
+<figure class="listing"><figcaption>runtime/plugins/wave/index.ts</figcaption><pre><code><span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> settings = definePluginSettings({
+    wave: {
+        type: OptionType.STRING,
+        description: <span class="tok-string">&quot;Replace o/ with&quot;</span>,
+        <span class="tok-keyword">default</span>: <span class="tok-string">&quot;👋&quot;</span>
+    }
+});
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;Wave&quot;</span>,
+    description: <span class="tok-string">&quot;Wave hello with o/&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    settings,
+
+    onBeforeMessageSend(_, msg) {
+        msg.content = msg.content.replaceAll(
+            <span class="tok-string">&quot;o/&quot;</span>, settings.store.wave
+        );
+    }
+});</code></pre></figure>
+<p><code>definePluginSettings</code> defines one text field. Each time the send hook runs, it reads <code>settings.store.wave</code>, so a changed preference takes effect on the next message. The first hook argument is a channel ID. The underscore tells readers we’re ignoring it.</p>
+<p>The hook edits the existing message object. <code>replaceAll</code> matches the literal characters anywhere, including inside another word. That trade-off keeps the first example small.</p>
+<h2>4. Test the behaviour</h2>
+<p>Replace the generated test too. The old assertions would still expect a signature. Here a small in-memory store takes the place of saved preferences, and the fake request stays inside the test process.</p>
+<figure class="listing"><figcaption>runtime/test/wave_test.mjs</figcaption><pre><code><span class="tok-keyword">import</span> { BOOT_IMPORTS, bootCinder, bundle, check, done } <span class="tok-keyword">from</span> <span class="tok-string">&quot;./harness.mjs&quot;</span>;
+
+<span class="tok-keyword">const</span> values = <span class="tok-keyword">new</span> Map();
+<span class="tok-keyword">const</span> C = bootCinder({
+    pluginEnabled: () =&gt; <span class="tok-keyword">true</span>,
+    settingGet: (p, k) =&gt; values.get(p + <span class="tok-string">&quot;.&quot;</span> + k),
+    settingSet: (p, k, v) =&gt; values.set(p + <span class="tok-string">&quot;.&quot;</span> + k, v)
+});
+<span class="tok-keyword">const</span> { <span class="tok-keyword">default</span>: plugin } = <span class="tok-keyword">await</span> bundle(<span class="tok-string">&quot;plugins/wave/index.ts&quot;</span>, {
+    imports: BOOT_IMPORTS
+});
+C.sync();
+
+<span class="tok-keyword">function</span> send(content) {
+    <span class="tok-keyword">const</span> result = C.http(<span class="tok-string">&quot;req:POST /channels/:id/messages&quot;</span>,
+        <span class="tok-string">&quot;/channels/123/messages&quot;</span>, 0, JSON.stringify({ content }));
+    <span class="tok-keyword">return</span> result ? JSON.parse(result).content : content;
+}
+check(<span class="tok-string">&quot;default&quot;</span>, send(<span class="tok-string">&quot;hi o/&quot;</span>), <span class="tok-string">&quot;hi 👋&quot;</span>);
+plugin.settings.store.wave = <span class="tok-string">&quot;hello&quot;</span>;
+check(<span class="tok-string">&quot;custom&quot;</span>, send(<span class="tok-string">&quot;o/ o/&quot;</span>), <span class="tok-string">&quot;hello hello&quot;</span>);
+check(<span class="tok-string">&quot;unchanged&quot;</span>, send(<span class="tok-string">&quot;hi&quot;</span>), <span class="tok-string">&quot;hi&quot;</span>);
+done();</code></pre></figure>
+<pre><code>node runtime/test/wave_test.mjs
+node runtime/tools/build_plugins.mjs --only wave</code></pre>
+<div class="checkpoint"><strong>Checkpoint</strong><p>Expect <code>3/3 passed</code> and a bundle at <code>runtime/out/gen/plugins/wave/index.js</code>. A successful bundle confirms the imports resolve and the syntax parses. It doesn’t type-check TypeScript.</p></div>
+<h2>5. Change one thing</h2>
+<p>Try a different trigger. Change <code>"o/"</code> to <code>"/wave"</code> in the plugin and run the test before changing it. The first two cases should fail. Update those inputs and add this case before <code>done()</code> to catch an accidental double space.</p>
+<pre><code>check("new trigger", send("hi /wave!"), "hi hello!");</code></pre>
+<p>To try the plugin in the desktop app, follow <a href="dev-platforms.html">the platform build steps</a>. To keep learning in Node, continue to the next chapter.</p>
+
+    <div class="chapter-links"><a href="dev-events.html">Events and commands →</a></div>
+  </article>
+</div></main>
+<footer><div class="rail">
+  <a class="brand" href="index.html"><img width="24" height="24" src="static/spark.svg" alt="">Cinder</a>
+  <a href="project.html#team">Contributors</a><a href="install.html">Install</a><a href="security.html">Security</a>
+  <p>An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk.</p>
+</div></footer>
+</body></html>

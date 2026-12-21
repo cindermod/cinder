@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#0b102b">
+  <meta name="description" content="Try plugin examples and check desktop compatibility for Cinder, a community mod for Discord Phoenix.">
+  <title>Cinder developer guide</title>
+  <link rel="icon" href="static/spark.svg">
+  <link rel="stylesheet" href="static/night.css">
+  <script defer src="static/effects.js"></script>
+</head>
+<body>
+<a class="skip" href="#content">Skip navigation</a>
+<header><nav aria-label="Primary">
+  <a class="brand" href="index.html"><img width="28" height="28" src="static/spark.svg" alt="">Cinder</a>
+  <a href="library.html">Plugins</a>
+  <a href="builds.html">Builds</a>
+  <a href="guide.html">Guide</a>
+  <a aria-current="page" href="developers.html">Developers</a>
+  <a href="security.html">Security</a>
+  <a href="project.html">About</a>
+  <a class="install-link" href="install.html">Install</a>
+</nav></header>
+<main id="content"><article class="rail inner story developers">
+  <h1>Developer guide</h1>
+  <p class="lead">Build a Discord Phoenix plugin with TypeScript, add a native helper when you need one, and test both without opening Discord.</p>
+  <div class="course-start">
+    <a href="dev-first-plugin.html">Build your first plugin →</a>
+    <a href="#chapters">Browse chapters</a>
+  </div>
+  <section id="chapters">
+    <h2>Choose a chapter</h2>
+    <ol class="chapters"><li><a href="dev-first-plugin.html"><small>01 · Beginner</small><h3>Your first plugin</h3><p>Add a setting and change outgoing text with Wave.</p></a></li><li><a href="dev-events.html"><small>02 · Intermediate</small><h3>Events and commands</h3><p>Count messages by channel and show the result locally.</p></a></li><li><a href="dev-menus.html"><small>03 · Intermediate</small><h3>Menus and Vencord ports</h3><p>Add a copy action with TSX and learn which APIs carry over.</p></a></li><li><a href="dev-native.html"><small>04 · Advanced</small><h3>Native C++ helpers</h3><p>Pass data across the JavaScript boundary and keep a fallback.</p></a></li><li><a href="dev-platforms.html"><small>05 · Cross-platform</small><h3>Build for desktop</h3><p>Compile and check a runtime on Windows, macOS or Linux.</p></a></li><li><a href="dev-testing.html"><small>06 · Reference</small><h3>Test and contribute</h3><p>Debug reloads, catch regressions and prepare a pull request.</p></a></li></ol>
+  </section>
+  <section id="demo">
+    <h2>Try Wave in your browser</h2>
+    <p>One rule inspired by <a href="library.html#TextReplace">TextReplace</a> turns <code>o/</code> into a greeting. Edit either field to preview the result. Nothing gets sent to Discord.</p>
+    <div class="wave-demo">
+      <label>Draft<input id="wave-draft" value="Morning everyone o/" maxlength="120" readonly></label>
+      <label>Replace <code>o/</code> with<input id="wave-text" value="👋" maxlength="24" readonly></label>
+      <div>Message preview<output for="wave-draft wave-text">Morning everyone 👋</output></div>
+    </div>
+    <a class="textlink" href="dev-first-plugin.html">Follow the Wave tutorial →</a>
+  </section>
+
+  <section>
+    <h2>One plugin, two clients</h2>
+    <p>Both versions use <code>definePluginSettings</code> to save the replacement. When you send a message, <code>onBeforeMessageSend</code> reads that setting and changes the text. For this example, only the file path changes.</p>
+    <div class="editors">
+      <div>
+        <h3>Cinder</h3>
+        <code>runtime/plugins/wave/index.ts</code>
+        <pre tabindex="0" aria-label="Cinder plugin source"><code><span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> settings = definePluginSettings({
+    wave: {
+        type: OptionType.STRING,
+        description: <span class="tok-string">&quot;Replace o/ with&quot;</span>,
+        <span class="tok-keyword">default</span>: <span class="tok-string">&quot;👋&quot;</span>
+    }
+});
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;Wave&quot;</span>,
+    description: <span class="tok-string">&quot;Wave hello with o/&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    settings,
+
+    onBeforeMessageSend(_, msg) {
+        msg.content = msg.content.replaceAll(
+            <span class="tok-string">&quot;o/&quot;</span>, settings.store.wave
+        );
+    }
+});</code></pre>
+      </div>
+      <div>
+        <h3>Vencord</h3>
+        <code>src/plugins/wave/index.ts</code>
+        <pre tabindex="0" aria-label="Vencord plugin source"><code><span class="tok-keyword">import</span> { definePluginSettings } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@api/Settings&quot;</span>;
+<span class="tok-keyword">import</span> definePlugin, { OptionType } <span class="tok-keyword">from</span> <span class="tok-string">&quot;@utils/types&quot;</span>;
+
+<span class="tok-keyword">const</span> settings = definePluginSettings({
+    wave: {
+        type: OptionType.STRING,
+        description: <span class="tok-string">&quot;Replace o/ with&quot;</span>,
+        <span class="tok-keyword">default</span>: <span class="tok-string">&quot;👋&quot;</span>
+    }
+});
+
+<span class="tok-keyword">export</span> <span class="tok-keyword">default</span> definePlugin({
+    name: <span class="tok-string">&quot;Wave&quot;</span>,
+    description: <span class="tok-string">&quot;Wave hello with o/&quot;</span>,
+    authors: [{ name: <span class="tok-string">&quot;You&quot;</span>, id: 0n }],
+    settings,
+
+    onBeforeMessageSend(_, msg) {
+        msg.content = msg.content.replaceAll(
+            <span class="tok-string">&quot;o/&quot;</span>, settings.store.wave
+        );
+    }
+});</code></pre>
+      </div>
+    </div>
+    <p>Replace the sample author with your own details. The <a href="https://github.com/InimicalPart/cinder/blob/main/runtime/plugins/textReplace/index.tsx">full TextReplace plugin</a> handles lists of rules and regular expressions too.</p>
+  </section>
+  <section>
+    <h2>Source and reference</h2>
+    <p>These guides require access to the private Cinder repository.</p>
+    <div class="dev-links">
+      <a href="https://github.com/InimicalPart/cinder/blob/main/docs/writing-plugins.md">Plugin API and tests</a>
+      <a href="https://github.com/InimicalPart/cinder/blob/main/docs/building.md">Build guide</a>
+      <a href="https://github.com/InimicalPart/cinder/blob/main/docs/themes.md">Themes</a>
+      <a href="https://github.com/InimicalPart/cinder/blob/main/CONTRIBUTING.md">Contributing</a>
+    </div>
+  </section>
+</article>
+</main>
+<footer><div class="rail">
+  <a class="brand" href="index.html"><img width="24" height="24" src="static/spark.svg" alt="">Cinder</a>
+  <a href="project.html#team">Contributors</a><a href="install.html">Install</a><a href="security.html">Security</a>
+  <p>An independent community project based on Vencord. Discord prohibits client modifications. Using one can put your account at risk.</p>
+</div></footer>
+</body></html>
