@@ -350,9 +350,9 @@ GROUPS = [
     ("themes", ("theme_", "asset_")),
     ("notices", ("toast_", "shown_notice_", "message_notice_", "smolstr_")),
     ("taskbar", ("tray_",)),
-    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_")),
+    ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
-    ("voice", ("voice_", "rtc_", "volume_", "spotify_")),
+    ("voice", ("voice_", "rtc_", "volume_", "spotify_", "sound_")),
 ]
 OTHER = "helpers"
 
