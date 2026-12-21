@@ -53,3 +53,37 @@ Changes to these privileged host files require a separate installation.
    /maps/index.json over HTTPS.
 4. Revert or fix the source on main. Once the workflow updates site-dist,
    start the service and restart the timer. Verify the public build digest.
+
+## Runtime services for Next.js
+
+Run these host services separately from the static release. No CI checkout or
+web request executes repository code on the origin. Install the reviewed files
+explicitly. Node 24 runs the admin API and Python 3.10+ polls version metadata.
+
+1. Create a system user and group named cinder-feeds with no shell, and create
+   /srv/cinder/feeds owned by that account with mode 0755. Install feeds.py as
+   /usr/local/libexec/cinder-feeds.py. Install cinder-feeds.service and
+   cinder-feeds.timer under /etc/systemd/system.
+2. Install website/admin/server.mjs and settings.mjs in the root-owned directory
+   /usr/local/libexec/cinder-admin. Install cinder-admin.service. Set
+   CINDER_OWNER_ID to the numeric Discord owner ID in /etc/cinder-admin.conf
+   (root, 0600). In Discord, register the exact redirect
+   https://cinder.inimi.dev/api/auth/callback. Only the identify scope is used.
+   The server uses S256 PKCE. No Discord client secret is needed.
+3. Run systemctl daemon-reload, then systemctl enable --now cinder-admin.service
+   cinder-feeds.timer. Start cinder-feeds.service once. Check /api/site and
+   /builds.json on the origin. A logged-out GET to /api/admin should return 401.
+4. Keep the existing map and TLS configuration. Replace the server-level
+   GET/HEAD guard with the following equivalent that accepts settings writes
+   and sign-out only on the indicated endpoints. Include location.conf as
+   described above, check nginx -t and reload.
+
+```nginx
+set $cinder_request "$request_method:$uri";
+if ($cinder_request !~ "^(GET:|HEAD:|POST:/api/(admin|auth/logout)$)") { return 405; }
+```
+
+The owner edits presentation at /admin. Settings are public, so do not enter
+secrets. The API retains 20 prior revisions in /var/lib/cinder-admin/history.json
+across site deployments. Back up this directory. Restarts clear in-memory
+sessions. Check journalctl -u cinder-admin -u cinder-feeds.service for errors.
