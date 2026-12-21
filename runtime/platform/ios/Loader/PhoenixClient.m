@@ -68,26 +68,26 @@ static id value(NSString *text) {
 - (void)startWithFeatures:(BOOL)wanted {
     if (self.session) return;
     NSMutableDictionary *features = [NSMutableDictionary new];
-    if (wanted) for (NSString *id in CinderHost.featureIds) {
-        Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[id stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
+    if (wanted) for (NSString *feature in CinderHost.featureIds) {
+        Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[feature stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
         if (![cls conformsToProtocol:@protocol(CinderFeature)]) continue;
         CinderPhoenixLink *link = [CinderPhoenixLink new];
-        link.feature = id;
+        link.feature = feature;
         link.client = self;
-        // A feature may call ready while it is made, so its session has to be there first: see below.
-        features[id] = link;
+        features[feature] = link;
     }
     NSArray *names = [features.allKeys arrayByAddingObject:kMessages];
     __weak CinderPhoenixClient *weak = self;
     self.session = [CinderHost.shared connect:@"phoenix" features:names receive:^(NSString *feature, NSString *name, NSString *args) {
         [weak receive:feature name:name args:value(args)];
     }];
+    // Made only now: one may call ready right away, and that needs the session.
     NSMutableDictionary *made = [NSMutableDictionary new];
-    for (NSString *id in features) {
-        Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[id stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
+    for (NSString *feature in features) {
+        Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[feature stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
         @try {
-            made[id] = [(id<CinderFeature>)[cls alloc] initWithHost:features[id]];
-        } @catch (NSException *) { [self state:id is:@"missing"]; }
+            made[feature] = [(id<CinderFeature>)[cls alloc] initWithHost:features[feature]];
+        } @catch (NSException *) { [self state:feature is:@"missing"]; }
     }
     @synchronized (self) { self.features = made; }
     [CinderHost.shared prepare];
