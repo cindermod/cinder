@@ -173,6 +173,9 @@ sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/sha
 lrun linux-selfupdate-old linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
 has linux-selfupdate-old "paused until the launcher's updater installs it"
 has linux-selfupdate-old "would write $out/home-linux-paused-su-old/.local/share/cinder/update-request.json"
+# for that release and exactly its build (the updater installs no other one with this request)
+has linux-selfupdate-old '"action": "install", "at": '
+has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
 lacks linux-selfupdate-old "Updating Cinder"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).

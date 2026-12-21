@@ -361,6 +361,102 @@ def test_no_install_while_another_start_holds_the_lock():
         assert h.apply(now=2000) == 0 and not h.runs
 
 
+# ---------------------------------------------------------------- exactly the build asked for
+
+REPLACEMENT = "0.15.0+replacement"   # the same release published again with another build
+
+
+def staged_build(h):
+    return U.read_json(os.path.join(h.paths.stage("0.15.0"), "staged.json")).get("build")
+
+
+def test_a_new_build_of_the_staged_release_is_staged_again_and_installed():
+    h = staged_home()
+    assert staged_build(h) == NEW
+    h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)
+    st = h.state()
+    assert st["latest_build"] == REPLACEMENT and st["state"] == "staged", st
+    assert staged_build(h) == REPLACEMENT   # not the +def stage under the replacement's name
+    assert h.apply(now=2000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
+    assert h.read("app", "VERSION").strip() == REPLACEMENT
+
+
+def test_a_stage_of_another_build_is_never_installed():
+    h = staged_home()
+    # update.json names another build than the stage holds (it changed, the restage did not finish)
+    U.update_state(h.paths, lambda st: st.update(latest_build=REPLACEMENT))
+    assert h.apply(now=2000) == 0 and not h.runs and h.read("app", "VERSION").strip() == OLD
+    # the manifest cannot be read: the +def stage is not "staged" for the replacement either
+    def offline(url, timeout=60):
+        raise OSError("offline")
+    LU.tick(h.root, h.lx(), opener=offline, now=1000 + LU.CHECK_EVERY, tell=lambda *a: None)
+    assert h.state()["state"] == "failed", h.state()
+    assert h.apply(now=2000 + LU.CHECK_EVERY) == 0 and not h.runs
+    # a failed install of it that is tried again: not "staged" for the replacement
+    LU.rolled_back(h.paths, "0.15.0", DISCORD, 1, "its install exited with 1", 3000)
+    assert h.state()["state"] == "available", h.state()
+
+
+def asked_home(**request):
+    """notify mode: 0.15.0+def offered (and said), then asked for (the Updater page's Install)."""
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+    assert h.state()["state"] == "available" and len(h.told) == 1
+    U.write_json(h.paths.request, {"action": "install", **request})
+    h.tick(Web(), now=2000)
+    return h
+
+
+def test_a_yes_is_for_the_release_and_build_it_was_given_for():
+    h = asked_home()
+    st = h.state()
+    assert st["state"] == "staged" and st.get("wanted_for") == {"version": "0.15.0", "build": NEW}, st
+    # the same release under another build: the yes was not for it; nothing goes in unasked
+    h.tick(Web(build=REPLACEMENT), now=2000 + LU.CHECK_EVERY)
+    st = h.state()
+    assert not st.get("wanted") and not st.get("wanted_for") and st["state"] == "available", st
+    assert len(h.told) == 2 and staged_build(h) == NEW   # said again, not downloaded
+    assert h.apply(now=3000 + LU.CHECK_EVERY) == 0 and not h.runs
+    # a newer release: the same
+    h = asked_home()
+    h.tick(Web(version="0.16.0", build="0.16.0+ghi"), now=2000 + LU.CHECK_EVERY)
+    st = h.state()
+    assert not st.get("wanted") and st["state"] == "available" and st["latest"] == "0.16.0", st
+    assert not os.path.isdir(h.paths.stage("0.16.0")) and h.apply(now=3000 + LU.CHECK_EVERY) == 0 and not h.runs
+    # asked again, for the build now offered: that one goes in
+    U.write_json(h.paths.request, {"action": "install"})
+    h.tick(Web(version="0.16.0", build="0.16.0+ghi"), now=3000 + LU.CHECK_EVERY)
+    assert h.state().get("wanted_for") == {"version": "0.16.0", "build": "0.16.0+ghi"}
+    assert h.apply(now=4000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == "0.16.0+ghi"
+
+
+def test_a_request_that_names_a_build_is_for_that_build_only():
+    # install.sh --check-update's request names the release and its build
+    h = asked_home(version="0.15.0", build=REPLACEMENT)
+    st = h.state()
+    assert not st.get("wanted") and st["state"] == "available" and not h.runs, st
+    h = asked_home(version="0.15.0", build=NEW)
+    assert h.state().get("wanted_for") == {"version": "0.15.0", "build": NEW} and h.state()["state"] == "staged"
+    assert h.apply(now=3000) == LU.EXIT_RELAUNCH
+
+
+def test_a_wish_without_its_release_installs_nothing():
+    h = asked_home()
+    U.update_state(h.paths, lambda st: st.pop("wanted_for", None))   # (a yes not tied to a release)
+    assert h.apply(now=3000) == 0 and not h.runs
+
+
+def test_update_now_is_for_the_newest_release():
+    h = Home("notify")
+    h.tick(Web(), now=1000)   # 0.15.0 offered
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+        LU.want(h.root, h.lx(), opener=Web(version="0.16.0", build="0.16.0+ghi").open, tell=lambda *a: None)
+    assert "0.16.0 is ready" in out.getvalue(), out.getvalue()
+    assert h.state().get("wanted_for") == {"version": "0.16.0", "build": "0.16.0+ghi"}
+    assert h.apply(now=time.time()) == LU.EXIT_RELAUNCH
+
+
 def test_an_install_cut_short_is_put_back():
     h = staged_home()
     # killed after app went aside and before the new one was in
