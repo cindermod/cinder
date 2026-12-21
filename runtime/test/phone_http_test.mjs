@@ -11,6 +11,9 @@ const start = async (server, options = {}) => {
     p.crossed = watch(p);
     return p;
 };
+const GATEWAY = "modules/gateway/GatewaySocketDispatcher.tsx";
+const gateway = { [GATEWAY]: () => ({ default: class { receiveDispatch() { } } }) };
+const receive = async (p, type, d) => { const D = p.discord.r(GATEWAY).default; new D().receiveDispatch(d, type); await p.settle(); };
 const message = (id, author, extra) => ({ id: String(id), channel_id: "1", content: `m${id}`, author: { id: String(author), username: `u${author}` }, ...extra });
 
 {   // ---- http.block: SilentTyping ----
@@ -126,6 +129,26 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     status = 403;
     await get().catch(() => { });
     check("taken out", seen.length, 1);
+}
+{   // ---- http.response with what the stores know: NoProfileThemes ----
+    const profile = id => ({ user: { id }, user_profile: { bio: "hi", theme_colors: [1, 2], accent_color: 3 }, premium_type: 2 });
+    const p = await start(api(({ url }) => ({ status: 200, body: profile(url.split("/")[2]) })), { plugins: ["noProfileThemes"], discord: gateway });
+    await receive(p, "READY", { user: { id: "10", username: "me" }, session_id: "x" });
+    const [other, mine] = [await http(p).get({ url: "/users/20/profile" }), await http(p).get("/users/10/profile")];
+    ok("someone else's theme is gone, yours isn't", !other.body.user_profile.theme_colors?.length && mine.body.user_profile.theme_colors.length === 2);
+    check("the rest stays", [other.body.user_profile.bio, other.body.user.id], ["hi", "20"]);
+}
+{   // ---- message.send with what the stores know: NoReplyMention ----
+    const sent = [];
+    const p = await start(api(), {
+        plugins: ["noReplyMention"], settings: { NoReplyMention: { userList: "20", roleList: "", shouldPingListed: true } },
+        discord: { ...gateway, "actions/MessageActionCreators.tsx": () => ({ default: { _sendMessage() { }, sendMessage(...a) { sent.push(a); }, editMessage() { }, getSendMessageOptions() { } } }),
+            "modules/chat_input/native/ChatInput.tsx": [() => ({ chatInputHandleSendText() { } }), ["actions/MessageActionCreators.tsx"]] },
+    });
+    await receive(p, "MESSAGE_CREATE", message(100, 20));
+    await receive(p, "MESSAGE_CREATE", message(101, 30));
+    for (const id of ["100", "101"]) p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "a" }, true, { messageReference: { channel_id: "1", message_id: id }, allowedMentions: { parse: ["users"], replied_user: true } });
+    check("a reply pings only who is on the list", sent.map(a => a[3].allowedMentions.replied_user), [true, false]);
 }
 {   // ---- answers that come later, and too late (the shared runtime gets them next; docs/host-contract.md) ----
     const server = api(() => ({ status: 200, body: { from: "discord" } }));
