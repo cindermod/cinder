@@ -178,12 +178,18 @@ def drop_unwanted(paths, st):
 
 
 def take_request(paths):
-    """update-request.json's (action, scope, newest), the file removed. scope: the release a request
-    names ({"version", "build"}: install.sh --check-update's), else None; newest: `cinder
-    --update-now`'s, for whatever release this round's check finds."""
+    """update-request.json's (action, scope, newest), read once and removed; (None, None, False) if
+    there is none. scope: the release the request names ({"version", "build"}: the one the Updater
+    page or install.sh --check-update showed the user), else None; newest: `cinder --update-now`'s
+    (no screen: for whatever release this round's check finds, and it prints which)."""
     body = U.read_json(paths.request)
+    if not body and not os.path.exists(paths.request):
+        return None, None, False
+    with contextlib.suppress(OSError):
+        os.remove(paths.request)
     body = body if isinstance(body, dict) else {}
-    action = U.take_request(paths)
+    action = body.get("action")
+    action = action if action in ("check", "install", "restart") else None
     scope = {k: body.get(k) for k in ("version", "build")}
     ok = all(isinstance(v, str) and v for v in scope.values())
     return action, (scope if ok else None), body.get("newest") is True
@@ -323,20 +329,24 @@ def _tick(root, lx, paths, opener, now, tell):
     if st.get("state") in U.UNFINISHED:
         return 0
     # The release manifest is not signed yet, so in mode "notify" a yes counts only for the release
-    # it was given for, exactly its build (wanted_for): the one install.sh's request names, else the
-    # one update.json offers (the Updater page shows it), else (none offered, or `cinder
-    # --update-now`) the one this round's check finds. A wish for another release or build goes.
+    # it was given for, exactly its build (wanted_for): the one the request names (the Updater page
+    # and install.sh send the version and build they showed), or for `cinder --update-now` the one
+    # this round's check finds. A request that names none is a yes to nothing (what update.json
+    # says now may not be what was on screen: a check can change it meanwhile). A wish for another
+    # release or build than update.json names goes.
     # TODO: relax this once the manifest's signature is checked (the manifest-signing PR).
     bind = False
     if req in ("install", "restart") and mode != "off":
-        offered = wish_of(st) if st.get("state") in ("available", "staged") else None
-        st["wanted"] = True
-        if scope or (offered and not newest):
-            st["wanted_for"] = scope or offered
+        if scope or newest:
+            st["wanted"] = True
+            if scope:
+                st["wanted_for"] = scope
+            else:
+                st.pop("wanted_for", None)
+                bind = True
+            U.save_state(paths, st)
         else:
-            st.pop("wanted_for", None)
-            bind = True
-        U.save_state(paths, st)
+            _log(f"an {req} request that names no release: nothing is installed for it")
     if not bind:
         drop_unwanted(paths, st)
     try:
