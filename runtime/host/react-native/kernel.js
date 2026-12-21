@@ -1,0 +1,155 @@
+// The part of Cinder that runs in Discord's own JavaScript engine (Hermes), before Discord's bundle.
+// Discord's Android and iOS apps have the same React Native client, so nothing here is for one system.
+//
+// It watches Discord's modules load and hands each to the files in this folder, one per feature:
+//   export default cinder => ({
+//       module(exports, info) {...}   every module, until the feature is ready. info: { path, id, deps, require }
+//       on: { show(text, kind) {...} }  what features/<id>.js sends
+//       late: true                    Discord loads the module only when it is used: never "missing"
+//   })
+// docs/host-contract.md has a complete example.
+//
+// start(bridge, features): bridge is what the native side provides.
+//   connect(idsJSON) -> session      this engine is there, with these features
+//   state(session, feature, state)
+//   from(session, feature, name, argsJSON) -> JSON text or undefined   (waits for the runtime)
+//   post(session, feature, name, argsJSON)                             (doesn't wait)
+//   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
+//   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
+export function start(bridge, features) {
+    const TIMEOUT = 5000;
+    const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+    // Discord's translation tables are proxies that have a function for every name you ask for, and
+    // they load first. An object that also has this one is such a table, not what we look for.
+    const own = (o, k) => !!o && (typeof o === "object" || typeof o === "function") && hasOwn(o, k) && !hasOwn(o, "cinder: no module has this");
+    // Reading a getter could load a module early, so only plain values count.
+    const value = (o, k) => {
+        if (!own(o, k)) return undefined;
+        const d = Object.getOwnPropertyDescriptor(o, k);
+        return d && "value" in d ? d.value : undefined;
+    };
+    const replace = (o, k, v) => {
+        Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
+    };
+    // Telling the native side something must never stop anything of Discord's.
+    const tell = (what, ...args) => { try { return bridge[what](...args); } catch (e) { return undefined; } };
+
+    const session = bridge.connect(JSON.stringify(Object.keys(features)));
+    const running = new Map();     // id -> { feature, state }
+    const waiting = new Map();     // pending id -> { feature, resolve, timer }
+    const searching = new Set();   // the features that still want to see modules
+
+    function setState(id, state) {
+        const f = running.get(id);
+        if (!f || f.state === state) return;
+        f.state = state;
+        if (state === "yes") searching.delete(id);
+        tell("state", session, id, state);
+    }
+
+    for (const id of Object.keys(features)) {
+        const cinder = {
+            own, value, replace,
+            ready: () => setState(id, "yes"),
+            missing: () => setState(id, "missing"),
+            // Asks the runtime and waits. undefined when it fails.
+            call(name, ...args) {
+                try {
+                    const out = bridge.from(session, id, name, JSON.stringify(args));
+                    return out === undefined || out === null ? undefined : JSON.parse(out);
+                } catch (e) { tell("report", "bridge"); return undefined; }
+            },
+            // Tells the runtime something. Use it for everything that needs no answer.
+            post(name, ...args) { tell("post", session, id, name, JSON.stringify(args)); },
+            // After an answer { pending }: a promise for the final answer. undefined when none came in time.
+            // The first answer counts; later ones are dropped, here and in the runtime.
+            later(pending) {
+                return new Promise(resolve => {
+                    const timer = setTimeout(() => {
+                        if (!waiting.delete(pending)) return;
+                        cinder.post("gaveUp", pending);
+                        resolve(undefined);
+                    }, TIMEOUT);
+                    waiting.set(pending, { id, resolve, timer });
+                });
+            },
+            report: word => tell("report", word),
+        };
+        try {
+            running.set(id, { feature: features[id](cinder), state: "starting" });
+            searching.add(id);
+        } catch (e) { tell("failed", `${id}: ${e && e.message}`); }
+    }
+
+    bridge.receive((id, name, args) => {
+        try {
+            const list = JSON.parse(args);
+            if (name === "answer") {
+                const w = waiting.get(list[0]);
+                if (!w || w.id !== id) return;
+                waiting.delete(list[0]);
+                clearTimeout(w.timer);
+                w.resolve(list[1]);
+                return;
+            }
+            const f = running.get(id);
+            const fn = f && f.feature.on && f.feature.on[name];
+            if (fn) fn(...list);
+        } catch (e) { tell("failed", `${id} ${name}: ${e && e.message}`); }
+    });
+
+    // ---- Discord's modules ---------------------------------------------------------------------
+    // Each says its source path while it loads: require(tracker).fileFinishedImporting("modules/...tsx").
+    const loading = [];   // the paths of the modules loading now, innermost last
+    function watchPaths(exports) {
+        const finished = value(exports, "fileFinishedImporting");
+        if (typeof finished !== "function") return;
+        replace(exports, "fileFinishedImporting", function (path) {
+            if (loading.length) loading[loading.length - 1] = path;
+            return finished.apply(this, arguments);
+        });
+        watchPaths = () => { };
+    }
+
+    function inspect(exports, info) {
+        if (!exports || typeof exports !== "object" && typeof exports !== "function") return;
+        watchPaths(exports);
+        for (const id of [...searching]) {
+            const f = running.get(id);
+            if (!f.feature.module) { setState(id, "yes"); continue; }
+            try { f.feature.module(exports, info); } catch (e) { searching.delete(id); setState(id, "missing"); tell("failed", `${id}: ${e && e.message}`); }
+        }
+    }
+
+    // Discord's start gets through far more modules than this. Reaching it says that the engine and
+    // this script got along, whatever was found so far (see HookWatch.h).
+    const RUNNING = 200;
+    // Long after everything a start needs has loaded. What isn't there by then isn't in this Discord.
+    const SETTLED = 60000;
+    let ran = 0;
+    function count() {
+        if (ran >= RUNNING || ++ran < RUNNING) return;
+        tell("report", "running");
+        setTimeout(() => { for (const id of searching) if (!running.get(id).feature.late) setState(id, "missing"); }, SETTLED);
+    }
+
+    function wrap(define) {
+        return function (factory, id, dependencies) {
+            return define.call(this, function (g, require, importDefault, importAll, module, exports, deps) {
+                loading.push(undefined);
+                let path;
+                try { factory.call(this, g, require, importDefault, importAll, module, exports, deps); } finally { path = loading.pop(); }
+                count();
+                if (searching.size) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
+            }, id, dependencies);
+        };
+    }
+
+    // The bundle's module system assigns global.__d once; from then on it is a plain function again.
+    Object.defineProperty(globalThis, "__d", {
+        configurable: true,
+        enumerable: true,
+        get: () => undefined,
+        set(define) { replace(globalThis, "__d", typeof define === "function" ? wrap(define) : define); }
+    });
+}
