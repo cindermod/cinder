@@ -10,11 +10,11 @@ globalThis.CinderMobile = {
         if (requested.some(name => !active.includes(name))) throw Error("Plugin failed to start");
         return active;
     },
-    transform(input) {
+    transform(input, channelId = "") {
         const msg = {content:input};
         for (const p of C.plugins) {
             if (p.started && p.onBeforeMessageSend)
-                C.runAs(p.name, p.onBeforeMessageSend, p, "", msg, {}, {});
+                C.runAs(p.name, p.onBeforeMessageSend, p, channelId, msg, {}, {});
         }
         return msg.content;
     }

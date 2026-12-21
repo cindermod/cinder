@@ -1,19 +1,26 @@
 // Starts Cinder inside the app that loads this framework (see tools/ios_package.py).
 //
 // The host never calls us: dyld runs +load because the packaged app's main binary lists this
-// framework. All UI waits for an active window. Nothing here reads messages, the account or the
-// network, and nothing changes which client Discord chooses to show.
+// framework. All UI waits for an active window. Nothing here reads the account or the network, and
+// nothing changes which client Discord chooses to show. Host.mm adds Cinder to Discord's React Native
+// client; messages the user sends pass through the plugins there and are not kept or logged.
 #import <UIKit/UIKit.h>
 #import <os/log.h>
+#import <mach-o/dyld.h>
 #import <CinderRuntime/CinderRuntime-Swift.h>
+#import "Host.h"
 
 static NSString *const kStarting = @"Cinder.iOS.starting";
+static NSString *const kHooking = @"Cinder.iOS.hooking";
+static NSString *const kHost = @"Cinder.iOS.host";
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
+static NSString *const kHintSettings = @"You find Cinder at the top of Discord's settings. Touching and holding with three fingers opens it too.";
 
 @interface CinderLoader : NSObject <UIGestureRecognizerDelegate>
 @property(nonatomic, strong) CinderClient *client;
 @property(nonatomic, weak) UIWindow *window;
 @property(nonatomic) os_log_t log;
+@property(nonatomic, strong) NSMutableDictionary *host;  // what runs where, main thread only
 @end
 
 @implementation CinderLoader
@@ -25,6 +32,40 @@ static NSString *const kHint = @"Touch and hold with three fingers anywhere to o
     [NSNotificationCenter.defaultCenter addObserver:loader selector:@selector(appActive:)
                                               name:UIApplicationDidBecomeActiveNotification object:nil];
     os_log(loader.log, "loaded");
+
+    loader.host = [NSMutableDictionary new];
+    // Set while the hook goes in, cleared once the app has been on screen for a while. Still set at
+    // launch: the app died on the way, so this launch goes without the hook.
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults boolForKey:kHooking]) {
+        [defaults removeObjectForKey:kHooking];
+        loader.host[@"reactNative"] = @[@"skipped"];
+        os_log_error(loader.log, "the last start did not finish, leaving React Native alone once");
+        return;
+    }
+    CinderMessages *messages = [CinderMessages new];
+    BOOL hooked = CinderHookReactNative(^(NSString *text, NSString *channel) {
+        return [messages transform:text channel:channel];
+    }, ^{ [loader showSettings]; }, ^(NSString *part) {
+        if ([part isEqualToString:@"started"]) [defaults setBool:YES forKey:kHooking];
+        dispatch_async(dispatch_get_main_queue(), ^{ [loader reactNative:part]; });
+    });
+    if (!hooked) os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
+}
+
+- (void)reactNative:(NSString *)part {
+    os_log(self.log, "react native: %{public}@", part);
+    // Discord starts a new engine when it reloads itself; its parts report again.
+    if ([part isEqualToString:@"started"]) self.host[@"reactNative"] = @[part];
+    else self.host[@"reactNative"] = [self.host[@"reactNative"] ?: @[] arrayByAddingObject:part];
+    [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
+    if (self.client) [self describeHost];
+}
+
+- (void)describeHost {
+    NSArray *parts = self.host[@"reactNative"];
+    self.client.actsOnMessages = [parts containsObject:@"messages"];
+    self.client.settingsHint = [parts containsObject:@"setting"] && [parts containsObject:@"section"] ? kHintSettings : kHint;
 }
 
 - (UIWindow *)hostWindow {
@@ -61,6 +102,10 @@ static NSString *const kHint = @"Touch and hold with three fingers anywhere to o
             hold.delegate = self;
             [window addGestureRecognizer:hold];
             self.window = window;
+            [self recordHost:window];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                [NSUserDefaults.standardUserDefaults removeObjectForKey:kHooking];
+            });
             os_log(self.log, "attached to %{public}@, root %{public}@, phoenix framework loaded: %d",
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
@@ -69,16 +114,27 @@ static NSString *const kHint = @"Touch and hold with three fingers anywhere to o
     });
 }
 
+// Discord opens PhoenixFatClient with dlopen, and only when it starts that client.
 - (BOOL)phoenixLoaded {
-    for (NSBundle *bundle in NSBundle.allFrameworks)
-        if ([bundle.bundlePath.lastPathComponent isEqualToString:@"PhoenixFatClient.framework"]) return bundle.isLoaded;
+    for (uint32_t i = 0; i < _dyld_image_count(); i++) {
+        const char *name = _dyld_get_image_name(i);
+        if (name && strstr(name, "/PhoenixFatClient.framework/")) return YES;
+    }
     return NO;
+}
+
+// Which of Discord's two clients is on screen. Class names and flags only.
+- (void)recordHost:(UIWindow *)window {
+    self.host[@"window"] = NSStringFromClass(window.class);
+    self.host[@"root"] = NSStringFromClass(window.rootViewController.class);
+    self.host[@"phoenix"] = @([self phoenixLoaded]);
+    [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
 }
 
 - (CinderClient *)cinder {
     if (!self.client) {
         self.client = [CinderClient new];
-        self.client.settingsHint = kHint;
+        [self describeHost];
     }
     return self.client;
 }
@@ -105,7 +161,10 @@ static NSString *const kHint = @"Touch and hold with three fingers anywhere to o
 }
 
 - (void)openSettings:(UILongPressGestureRecognizer *)hold {
-    if (hold.state != UIGestureRecognizerStateBegan) return;
+    if (hold.state == UIGestureRecognizerStateBegan) [self showSettings];
+}
+
+- (void)showSettings {
     UIViewController *top = [self topController];
     static __weak UIViewController *open;
     if (!top || open.presentingViewController) return;

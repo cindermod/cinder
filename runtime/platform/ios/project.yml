@@ -25,13 +25,20 @@ targets:
   CinderLoader:
     type: framework
     platform: iOS
-    sources: [Loader]
+    sources:
+      - path: Loader
+        excludes: [host.js]
+      - path: vendor/jsi/jsi.cpp
+        compilerFlags: -w
     dependencies:
       - target: CinderRuntime
         embed: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.inimi.CinderLoader
+        HEADER_SEARCH_PATHS: "$(SRCROOT)/vendor $(SRCROOT)/Generated"
+        CLANG_CXX_LANGUAGE_STANDARD: c++20
+        CLANG_ENABLE_OBJC_ARC: YES
         DEFINES_MODULE: NO
         ENABLE_DEBUG_DYLIB: NO
   Cinder:

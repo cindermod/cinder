@@ -12,6 +12,12 @@ public final class CinderClient: NSObject {
     /// How to open the settings again in this host, shown under the welcome.
     @objc public var settingsHint: String?
 
+    /// True once this host runs the plugins on messages the user sends.
+    @objc public var actsOnMessages: Bool {
+        get { runtime.actsOnMessages }
+        set { runtime.actsOnMessages = newValue }
+    }
+
     @objc public override convenience init() {
         self.init(runtime: CinderRuntime())
     }
