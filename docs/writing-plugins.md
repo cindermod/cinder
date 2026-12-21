@@ -65,7 +65,7 @@ From nothing to a plugin running in Discord, with a test:
    restart `cinder`.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux some
-   hooks are not in yet (REST, outgoing rewrites, context menus, ...: the README's Linux section and
+   hooks are not in yet (message decorations, slash commands, ...: the README's Linux section and
    `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
