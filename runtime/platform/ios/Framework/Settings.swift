@@ -25,7 +25,7 @@ public struct CinderSettings: View {
                             .accessibilityIdentifier("messagesNotice")
                     }
                 } footer: {
-                    Text(notice?.detail ?? "Plugins can act on messages you type or edit. They run on this phone.")
+                    Text(notice?.detail ?? "Plugins change new messages before they are sent. Text Replace and Send Timestamps don’t change a message you edit later. All of it happens on this phone.")
                 }
             }
             section("Plugins", found.filter(runtime.isAvailable))
