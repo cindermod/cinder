@@ -17,8 +17,12 @@ import Combine
     @Published public private(set) var welcomeSeen: Bool
     @Published public private(set) var active: [String] = []
     @Published public private(set) var error: String?
-    @Published public internal(set) var actsOnMessages = false
-    @Published public internal(set) var insideDiscord = false
+    @Published public internal(set) var messages = CinderMessagesState.drafts
+    @Published public internal(set) var skipsLeft = 0
+    @Published public internal(set) var rowLeftOut = false
+    @Published public var changesMessages: Bool {
+        didSet { PluginStore.setChangesMessages(changesMessages, defaults) }
+    }
     @Published public var preferences: Preferences {
         didSet {
             if oldValue != preferences {
@@ -34,6 +38,7 @@ import Combine
         self.defaults = defaults
         welcomeSeen = defaults.bool(forKey: Self.welcome)
         preferences = PluginStore.load(defaults)
+        changesMessages = PluginStore.changesMessages(defaults)
         do { context = try PluginContext() } catch PluginContext.Failure.plugins {
             context = nil
             error = "Cinder could not load its bundled plugins."

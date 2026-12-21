@@ -13,6 +13,7 @@ namespace jsi = facebook::jsi;
 namespace {
 CinderTransform g_transform;
 dispatch_block_t g_open;
+BOOL (^g_starts)(void);
 void (^g_status)(NSString *);
 void (^g_count)(NSString *);
 void (*g_original)(id, SEL, id, jsi::Runtime *);
@@ -38,7 +39,7 @@ template <class F> void method(jsi::Runtime &rt, jsi::Object &object, const char
 
 void install(jsi::Runtime &rt) {
     jsi::Object host(rt);
-    method(rt, host, "transform", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+    if (g_transform) method(rt, host, "transform", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         NSString *out = g_transform(string(rt, args, n, 0), string(rt, args, n, 1));
         const char *utf8 = out.UTF8String;
         return utf8 ? jsi::Value(jsi::String::createFromUtf8(rt, utf8)) : jsi::Value::null();
@@ -65,6 +66,7 @@ void install(jsi::Runtime &rt) {
 
 void didInitializeRuntime(id self, SEL cmd, id instance, jsi::Runtime *rt) {
     g_original(self, cmd, instance, rt);
+    if (!g_starts()) return;
     g_status(@"started");
     try {
         install(*rt);
@@ -74,8 +76,8 @@ void didInitializeRuntime(id self, SEL cmd, id instance, jsi::Runtime *rt) {
 }
 }  // namespace
 
-BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSettings, void (^status)(NSString *),
-                           void (^count)(NSString *)) {
+BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSettings, BOOL (^starts)(void),
+                           void (^status)(NSString *), void (^count)(NSString *)) {
     SEL selector = NSSelectorFromString(@"instance:didInitializeRuntime:");
     Method m = class_getInstanceMethod(NSClassFromString(@"RCTHost"), selector);
     // (id instance, jsi::Runtime &): leave a build with another signature alone.
@@ -85,6 +87,7 @@ BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSetti
     if (type[0] != '^') return NO;
     g_transform = [transform copy];
     g_open = [openSettings copy];
+    g_starts = [starts copy];
     g_status = [status copy];
     g_count = [count copy];
     g_original = (decltype(g_original))method_setImplementation(m, (IMP)didInitializeRuntime);

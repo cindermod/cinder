@@ -19,22 +19,11 @@ static const void *phoenixImage(void) {
     return NULL;
 }
 
-static CinderRecovery *recovery(NSString *part) {
-    // The installed app and Cinder, so a new package starts without old crashes.
-    NSString *version = [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleVersion"] ?: @"";
-    NSString *binary = [NSBundle bundleForClass:CinderRecovery.class].executablePath;
-    NSDate *built = [NSFileManager.defaultManager attributesOfItemAtPath:binary error:nil].fileModificationDate;
-    NSURL *folder = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    NSString *file = [NSString stringWithFormat:@"Cinder/phoenix-%@.plist", part];
-    return [[CinderRecovery alloc] initWithFile:[folder URLByAppendingPathComponent:file]
-                                          build:[NSString stringWithFormat:@"%@ %.0f", version, built.timeIntervalSince1970]];
-}
-
 static void after(int64_t seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), block);
 }
 
-static void hookMessages(const void *image, CinderRecovery *notes, CinderTransform transform, void (^status)(NSString *)) {
+static void hookMessages(const void *image, CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status) {
     BOOL (^ours)(const void *) = ^BOOL(const void *caller) {
         Dl_info info;
         return dladdr(caller, &info) && info.dli_fbase == image;
@@ -48,19 +37,19 @@ static void hookMessages(const void *image, CinderRecovery *notes, CinderTransfo
             done = YES;
             if (![notes arm]) return;
             out = transform(text, channel);
-            [notes settle];
+            [notes worked];
         });
         return done ? out : transform(text, channel);
     };
     BOOL hooked = CinderHookRequests(ours, watched, ^{
-        dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages"); }); });
+        dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
-    status(hooked ? @"messages-ready" : @"messages-missing");
+    status(hooked ? @"messages-ready" : @"messages-missing", 0);
 }
 
-static void hookSettings(CinderRecovery *notes, dispatch_block_t open, void (^status)(NSString *)) {
+static void hookSettings(CinderRecovery *notes, dispatch_block_t open, CinderPhoenixStatus status) {
     Class box = NSClassFromString(@"_TtC14LibdiscordHost9ScrollBox");
-    if (![box isSubclassOfClass:UIScrollView.class]) return status(@"settings-missing");
+    if (![box isSubclassOfClass:UIScrollView.class]) return status(@"settings-missing", 0);
     __block BOOL shown = NO;
     CinderReplaceMethod(box, @selector(layoutSubviews), ^id(IMP original) {
         return ^(UIScrollView *scroll) {
@@ -68,8 +57,8 @@ static void hookSettings(CinderRecovery *notes, dispatch_block_t open, void (^st
             @try {
                 if (!CinderPlaceSettingsRow(scroll, open, ^BOOL { return shown || [notes arm]; }) || shown) return;
                 shown = YES;
-                after(kRowSeconds, ^{ [notes settle]; });
-                status(@"settings");
+                after(kRowSeconds, ^{ [notes worked]; });
+                status(@"settings", 0);
             } @catch (NSException *) {}
         };
     });
@@ -83,22 +72,22 @@ static void hookSettings(CinderRecovery *notes, dispatch_block_t open, void (^st
             };
         });
     }
-    status(@"settings-ready");
+    status(@"settings-ready", 0);
 }
 
-void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings, void (^status)(NSString *)) {
+void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings, CinderPhoenixStatus status) {
     static BOOL called;
     const void *image = phoenixImage();
     if (called || !image) return;
     called = YES;
-    CinderRecovery *messages = recovery(@"messages"), *settings = recovery(@"settings");
+    CinderRecovery *messages = [CinderRecovery notesFor:@"phoenix-messages"], *settings = [CinderRecovery notesFor:@"phoenix-settings"];
     // Both notes are written before either hook goes in, and stay until the app has run for a while,
     // the user leaves it or it ends by itself (Discord does that to switch clients).
-    BOOL first = [messages begin], second = [settings begin];
+    BOOL first = transform && [messages begin] && [messages arm], second = [settings begin] && [settings arm];
     if (first) hookMessages(image, messages, transform, status);
-    else status(@"messages-skipped");
+    else status(transform ? @"messages-skipped" : @"messages-off", messages.skipsLeft);
     if (second) hookSettings(settings, openSettings, status);
-    else status(@"settings-skipped");
+    else status(@"settings-skipped", settings.skipsLeft);
     dispatch_block_t settle = ^{
         [messages settle];
         [settings settle];

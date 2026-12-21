@@ -6,6 +6,7 @@ App Store binary is refused: this tool does not decrypt anything. Signing is a s
 """
 import argparse
 import plistlib
+import re
 import shutil
 import struct
 import subprocess
@@ -17,13 +18,19 @@ LOADER = "@rpath/CinderLoader.framework/CinderLoader"
 FRAMEWORKS = ("CinderRuntime.framework", "CinderLoader.framework")
 # What Loader/Phoenix.m needs in Discord's Phoenix client: its scroll view class, the name of a settings
 # row, and the URLSession call its requests go through.
-PHOENIX = "PhoenixFatClient.framework"
+PHOENIX = "Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
 PHOENIX_NEEDS = {
     "the settings entry": (b"_TtC14LibdiscordHost9ScrollBox\0", b"settings.row.account"),
-    "plugins on messages": (b"\0dataTaskWithRequest:completionHandler:\0",),
+    "changing messages": (b"\0dataTaskWithRequest:completionHandler:\0",),
 }
+# (version, build) the loader was checked with. host.js is bytecode for this engine and jsi.h its interface.
+TESTED = {("359.0", "127764")}
+# Parts of the original that can't be signed with another account, or that only its signature needs.
+LEFTOVERS = ("PlugIns", "Extensions", "AppClips", "Watch", "SC_Info", "_CodeSignature", "embedded.mobileprovision")
 MH_MAGIC_64, CPU_ARM64, MH_EXECUTE = 0xFEEDFACF, 0x0100000C, 2
 LC_SEGMENT_64, LC_LOAD_DYLIB, LC_ENCRYPTION_INFO_64 = 0x19, 0xC, 0x2C
+FIXED_SIZE = {LC_SEGMENT_64: 72, LC_LOAD_DYLIB: 24, LC_ENCRYPTION_INFO_64: 20}
+MACHO_MAGICS = {bytes.fromhex(x) for x in ("cffaedfe", "cefaedfe", "feedfacf", "feedface", "cafebabe", "cafebabf")}
 
 
 class PackageError(Exception):
@@ -44,7 +51,9 @@ def commands(data):
         if offset + 8 > end:
             raise PackageError("malformed load commands")
         command, size = struct.unpack_from("<II", data, offset)
-        if size < 8 or size % 8 or offset + size > end:
+        if size < FIXED_SIZE.get(command, 8) or size % 8 or offset + size > end:
+            raise PackageError("malformed load commands")
+        if command == LC_SEGMENT_64 and size < 72 + 80 * struct.unpack_from("<I", data, offset + 64)[0]:
             raise PackageError("malformed load commands")
         out.append((offset, command, size))
         offset += size
@@ -88,9 +97,71 @@ def add_load_command(data, name=LOADER):
     return bytes(out)
 
 
+def check_binaries(app):
+    """Every program and library that stays in the app has to be readable, whatever it is called."""
+    for path in sorted(app.rglob("*")):
+        if not path.is_file():
+            continue
+        with path.open("rb") as stream:
+            if stream.read(4) not in MACHO_MAGICS:
+                continue
+            stream.seek(0)
+            data = stream.read()
+        try:
+            require_decrypted(data)
+        except PackageError as exc:
+            raise PackageError(f"{path.relative_to(app).as_posix()}: {exc}") from None
+
+
 def phoenix_missing(data):
     """The parts of Cinder that this Phoenix binary has no place for."""
     return [part for part, names in PHOENIX_NEEDS.items() if not all(name in data for name in names)]
+
+
+def remove(path):
+    shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
+
+
+def convert(out, frameworks, bundle_id, name):
+    """Turn the unpacked original in `out` into the test app. Returns its folder."""
+    # An IPA has no links. One could make the steps below write outside `out`.
+    if any(path.is_symlink() for path in out.rglob("*")):
+        raise PackageError("the IPA contains symbolic links")
+    apps = [path for path in (out / "Payload").glob("*.app") if path.is_dir()]
+    if len(apps) != 1:
+        raise PackageError("expected one app in the IPA")
+    app = apps[0]
+    try:
+        info = plistlib.loads((app / "Info.plist").read_bytes())
+    except (OSError, ValueError, plistlib.InvalidFileException):
+        info = None
+    if not isinstance(info, dict) or info.get("CFBundleIdentifier") != DISCORD_ID:
+        raise PackageError("use the original Discord IPA")
+    executable = info.get("CFBundleExecutable")
+    if not isinstance(executable, str) or Path(executable).name != executable or not (app / executable).is_file():
+        raise PackageError("the app's main executable is missing")
+    version = (info.get("CFBundleShortVersionString"), info.get("CFBundleVersion"))
+    if version not in TESTED:
+        tested = ", ".join(f"{v} ({b})" for v, b in sorted(TESTED))
+        print(f"WARNING: Discord {version[0]} ({version[1]}) was not tested with Cinder, only {tested}. It may crash "
+              "at the start, or leave messages and settings alone. See the README before you install it.", file=sys.stderr)
+    for leftover in LEFTOVERS:
+        remove(app / leftover)
+    for nested in list(app.rglob("SC_Info")):
+        remove(nested)
+    check_binaries(app)
+    if (app / PHOENIX).is_file():
+        for part in phoenix_missing((app / PHOENIX).read_bytes()):
+            print(f"WARNING: Discord's Phoenix client has changed: {part} won't work there.", file=sys.stderr)
+    binary = app / executable
+    binary.write_bytes(add_load_command(binary.read_bytes()))
+    binary.chmod(0o755)
+    info.update(CFBundleIdentifier=bundle_id, CFBundleName=name, CFBundleDisplayName=name)
+    info.pop("CFBundleURLTypes", None)  # discord:// links stay with the real app
+    (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
+    for framework in FRAMEWORKS:
+        shutil.copytree(frameworks / framework, app / "Frameworks" / framework, symlinks=True)
+    return app.rename(app.with_name(name.replace(" ", "") + ".app"))
 
 
 def package(ipa, frameworks, out, bundle_id, name):
@@ -98,44 +169,20 @@ def package(ipa, frameworks, out, bundle_id, name):
         raise PackageError("use letters, digits and spaces in the app name")
     if out.exists():
         raise PackageError(f"{out} already exists; use a new folder")
-    if bundle_id == DISCORD_ID:
+    if not re.fullmatch(r"[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+", bundle_id):
+        raise PackageError("a bundle id looks like com.example.DiscordTest")
+    if bundle_id.lower() == DISCORD_ID:  # iOS ignores case
         raise PackageError("use your own bundle id, so the App Store Discord stays as it is")
     missing = [f for f in FRAMEWORKS if not (frameworks / f).is_dir()]
     if missing:
         raise PackageError("missing " + ", ".join(missing))
     out.mkdir(parents=True)
-    subprocess.run(["ditto", "-x", "-k", str(ipa), str(out)], check=True)
-    apps = list((out / "Payload").glob("*.app"))
-    if len(apps) != 1:
-        raise PackageError("expected one app in the IPA")
-    app = apps[0]
-    info = plistlib.loads((app / "Info.plist").read_bytes())
-    if info.get("CFBundleIdentifier") != DISCORD_ID:
-        raise PackageError("use the original Discord IPA")
-    executable = info["CFBundleExecutable"]
-    if Path(executable).name != executable:
-        raise PackageError("unexpected executable name")
-    binary = app / executable
-    data = binary.read_bytes()
-    require_decrypted(data)
-    for framework in (app / "Frameworks").glob("*.framework"):
-        inner = framework / framework.stem
-        if inner.is_file():
-            content = inner.read_bytes()
-            require_decrypted(content)
-            for part in phoenix_missing(content) if framework.name == PHOENIX else ():
-                print(f"warning: Phoenix in this Discord has changed, {part} won't work there", file=sys.stderr)
-    binary.write_bytes(add_load_command(data))
-    binary.chmod(0o755)
-    info.update(CFBundleIdentifier=bundle_id, CFBundleName=name, CFBundleDisplayName=name)
-    info.pop("CFBundleURLTypes", None)  # discord:// links stay with the real app
-    (app / "Info.plist").write_bytes(plistlib.dumps(info, fmt=plistlib.FMT_BINARY))
-    for leftover in ("PlugIns", "Watch", "SC_Info", "_CodeSignature", "embedded.mobileprovision"):
-        path = app / leftover
-        shutil.rmtree(path) if path.is_dir() else path.unlink(missing_ok=True)
-    for framework in FRAMEWORKS:
-        shutil.copytree(frameworks / framework, app / "Frameworks" / framework, symlinks=True)
-    return app.rename(app.with_name(name.replace(" ", "") + ".app"))
+    try:
+        subprocess.run(["ditto", "-x", "-k", str(ipa), str(out)], check=True)
+        return convert(out, frameworks, bundle_id, name)
+    except BaseException:
+        shutil.rmtree(out, ignore_errors=True)  # nothing half done to install by mistake
+        raise
 
 
 if __name__ == "__main__":

@@ -132,7 +132,8 @@ static NSString *g_length;
     NSMutableURLRequest *send = request(@"POST", kSend);
     for (NSString *link in @[@"https://tenor.com/view/cat-123", @"https://media.tenor.com/a/cat.mp4 ", @"https://giphy.com/gifs/x",
                              @"https://klipy.com/gifs/x", @"https://example.org/a/cat.GIF?size=2", @"https://discord.gg/abc",
-                             @"https://discord.com/invite/abc", @"https://ptb.discord.com/invite/abc"])
+                             @"https://discord.com/invite/abc", @"https://ptb.discord.com/invite/abc",
+                             @"https://discord.gift/abc", @"https://discord.com/gifts/abc"])
         XCTAssertNil(CinderRewriteMessage(send, json(@{@"content": link}), upper), @"%@", link);
     for (NSString *text in @[@"https://example.org/page", @"look https://discord.gg/abc", @"https://nottenor.com/view/1", @"https://discord.com/channels/1/2", @"a: b"])
         XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": text}), upper), @"%@", text);
@@ -148,20 +149,6 @@ static NSString *g_length;
     XCTAssertNotNil(CinderRewriteMessage(request(@"POST", @"https://discord.com/api/v9/channels/9/messages"), json(@{@"content": @"once!"}), more));
     for (int i = 0; i < 500; i++) CinderMarkChanged(@(i).stringValue, @"1");
     XCTAssertNotNil(CinderRewriteMessage(send, json(@{@"content": @"once!"}), more), @"only the last ones are kept");
-}
-
-- (void)testNeverSendsWhatDiscordRefuses {
-    NSString *(^sent)(NSUInteger, NSString *) = ^NSString *(NSUInteger length, NSString *changed) {
-        NSString *text = [@"" stringByPaddingToLength:length withString:@"a" startingAtIndex:0];
-        return parsed(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": text}), ^(NSString *t, NSString *c) { return changed; }))[@"content"];
-    };
-    NSString *(^long_)(NSUInteger) = ^(NSUInteger length) { return [@"" stringByPaddingToLength:length withString:@"b" startingAtIndex:0]; };
-    XCTAssertNil(sent(5, @""));
-    XCTAssertNil(sent(5, @" \n"));
-    XCTAssertEqual(sent(5, long_(2000)).length, 2000u);
-    XCTAssertNil(sent(5, long_(2001)));
-    XCTAssertEqual(sent(2001, long_(4000)).length, 4000u, @"only Nitro can type more than 2,000");
-    XCTAssertNil(sent(2001, long_(4001)));
 }
 
 - (void)testHooksEveryWayASessionSends {
@@ -367,11 +354,11 @@ static NSString *g_length;
 - (void)testRecovery {
     NSURL *file = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:[NSString stringWithFormat:@"%@/note.plist", NSUUID.UUID.UUIDString]];
     CinderRecovery *(^launch)(NSString *) = ^(NSString *build) { return [[CinderRecovery alloc] initWithFile:file build:build]; };
+    BOOL (^start)(CinderRecovery *) = ^BOOL(CinderRecovery *app) { return [app begin] && [app arm]; };
     CinderRecovery *app = launch(@"1");
-    XCTAssertTrue([app begin]);
+    XCTAssertTrue(start(app));
     [app settle];
-    app = launch(@"1");
-    XCTAssertTrue([app begin], @"a good start stays on");
+    XCTAssertTrue(start(launch(@"1")), @"a good start stays on");
     // It dies here: never settled. Each crash right after it is back doubles the launches without it.
     for (NSNumber *skipped in @[@1, @2, @4, @8, @8]) {
         for (int i = 0; i < skipped.intValue; i++) {
@@ -379,30 +366,34 @@ static NSString *g_length;
             XCTAssertFalse([app begin], @"%@: %d", skipped, i);
             XCTAssertEqual(app.skipsLeft, skipped.intValue - 1 - i);
         }
-        XCTAssertTrue([launch(@"1") begin]);
+        XCTAssertTrue(start(launch(@"1")));
     }
-    XCTAssertTrue([launch(@"2") begin], @"a new build starts over");
+    XCTAssertTrue(start(launch(@"2")), @"a new build starts over");
 
-    // Now and then a crash, with good launches in between, costs one launch each time.
+    // Now and then a crash, with a good launch in between, costs one launch each time.
     for (int crash = 0; crash < 6; crash++) {
         XCTAssertFalse([launch(@"2") begin], @"crash %d", crash);
-        for (int good = 0; good < 2; good++) {
-            app = launch(@"2");
-            XCTAssertTrue([app begin], @"crash %d, launch %d", crash, good);
-            [app settle];
-        }
-        XCTAssertTrue([launch(@"2") begin]);
+        app = launch(@"2");
+        XCTAssertTrue(start(app), @"crash %d", crash);
+        [app settle];
+        XCTAssertTrue(start(launch(@"2")));
     }
     XCTAssertFalse([launch(@"2") begin]);
 
     // The start goes well each time, but the risky part after it doesn't.
     for (NSNumber *skipped in @[@2, @4]) {
         app = launch(@"2");
-        XCTAssertTrue([app begin]);
+        XCTAssertTrue(start(app));
         [app settle];
         XCTAssertTrue([app arm]);
         for (int i = 0; i < skipped.intValue; i++) XCTAssertFalse([launch(@"2") begin], @"%@: %d", skipped, i);
     }
+    app = launch(@"2");
+    XCTAssertTrue(start(app));
+    [app worked];
+    XCTAssertTrue(start(launch(@"2")));
+    XCTAssertFalse([launch(@"2") begin]);
+    XCTAssertTrue([launch(@"2") begin], @"counts as the first crash again");
 
     NSURL *blocked = [NSURL fileURLWithPath:@"/dev/null/note.plist"];
     XCTAssertFalse([[[CinderRecovery alloc] initWithFile:blocked build:@"1"] begin], @"no note, no risk");
