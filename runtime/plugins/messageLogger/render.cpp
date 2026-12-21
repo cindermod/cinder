@@ -189,7 +189,7 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
         !cinder_plugin_enabled("MessageLogger", true)) return;
     bool del = false, old = false;
     for (size_t i = 1; i < n && !del; ++i) {
-        if (t[i] != 0xf3) continue;
+        if (t[i] != static_cast<uint8_t>(session_marker::separator[0])) continue;
         del = session_marker::matches(t, n, i, session_marker::Deleted);
         old |= session_marker::matches(t, n, i, session_marker::Edited);
     }

@@ -123,7 +123,7 @@ int marker_at(const uint8_t* t, size_t n, size_t i, size_t* len, bool* img, bool
     if (*img) {
         *generation = image_policy::decode(t + e, n - e);
         if (!*generation) return -1;
-        e += 16;
+        e += image_policy::encoded_bytes;
     }
     *tip = *img ? -1 : selector_at(t + e, n - e);
     if (*tip >= 0) e += 4;

@@ -21,8 +21,8 @@ const gateway = (type, d) => {
 const users = ["2", "3", "4", "5", "6", "7", "8"].map(id => ({ id, username: "u" + id }));
 gateway("READY", {
     user: { id: "1", username: "me" }, users,
-    guilds: [{ id: "g1", owner_id: "9", roles: [{ id: "g1", permissions: "3072" }], channels: [{ id: "c1", type: 0 }] }],
-    merged_members: [[{ user_id: "1", roles: [] }]],
+    guilds: [{ id: "g1", owner_id: "9", roles: [{ id: "g1", permissions: "3072" }, { id: "r1", color: 0xabcdef, position: 1 }], channels: [{ id: "c1", type: 0 }] }],
+    merged_members: [[{ user_id: "1", roles: [] }, { user_id: "2", roles: ["r1"] }]],
     relationships: [{ id: "7", type: 2 }, { id: "8", type: 1, user_ignored: true }],
 });
 C.setSelected("c1", "g1");
@@ -35,4 +35,7 @@ check("blocked and ignored don't count", Plugin.typingSeveralText(), "");
 typing("5");
 check("four (not counting blocked/ignored)", Plugin.typingSeveralText(), "u2, u3, and 2 others are typing...");
 
+const avatar = "\u2007" + "\u{E0100}\u200c".repeat(17) + "\u2003";
+check("role colour with avatar", Plugin.userColor("typing", { name: avatar + "u2" }), "#abcdef");
+check("incomplete avatar left alone", Plugin.userColor("typing", { name: avatar.slice(0, -1) + "u2" }), undefined);
 done();

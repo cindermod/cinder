@@ -6,19 +6,24 @@
 
 // Decoration hints travel through plain UTF-8. Require a tag minted by this process, so
 // ordinary Unicode in messages, display names and statuses cannot request a decoration.
-// Variation selectors have no advance. Keep the four independent tags local to the client.
+// A run of adjacent variation selectors can turn into missing-glyph boxes in Phoenix.
+// Separate them with ZWNJ (also used for message history). This gives each selector
+// a base, including an optional tooltip selector immediately after the tag.
 namespace session_marker {
 enum Kind { Icon, Image, Deleted, Edited };
+inline constexpr char separator[] = "\xe2\x80\x8c";  // U+200C
+inline constexpr size_t digit_bytes = 4 + sizeof(separator) - 1;
+inline void append_digit(std::string& out, unsigned digit) {
+    out += "\xf3\xa0";
+    out += char(0x84 + digit / 64);
+    out += char(0x80 + digit % 64);
+    out += separator;
+}
 inline std::string make() {
     std::random_device random;
     std::uniform_int_distribution<unsigned> digit(0, 239);
-    std::string tag;
-    for (int i = 0; i < 12; ++i) {
-        unsigned n = digit(random);
-        tag += "\xf3\xa0";
-        tag += char(0x84 + n / 64);
-        tag += char(0x80 + n % 64);
-    }
+    std::string tag = separator;
+    for (int i = 0; i < 12; ++i) append_digit(tag, digit(random));
     return tag;
 }
 inline const std::string& tag(Kind kind) {

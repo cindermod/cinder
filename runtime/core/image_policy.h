@@ -1,4 +1,5 @@
 #pragma once
+#include "core/session_marker.h"
 #include <cstdint>
 #include <string>
 
@@ -15,21 +16,22 @@ inline bool allowed(const std::string& url) {
 // Four variation selectors distinguish a cached line from a replacement in the same slot.
 // IDs start at one and never wrap. Zero also means an invalid or incomplete marker.
 constexpr uint32_t limit = 240u * 240 * 240 * 240;
+inline constexpr size_t encoded_bytes = 4 * session_marker::digit_bytes;
 inline std::string encode(uint32_t id) {
     std::string bytes;
     for (int i = 0; i < 4; ++i) {
         uint32_t digit = id % 240;
         id /= 240;
-        bytes += "\xf3\xa0";
-        bytes += char(0x84 + digit / 64);
-        bytes += char(0x80 + digit % 64);
+        session_marker::append_digit(bytes, digit);
     }
     return bytes;
 }
 inline uint32_t decode(const uint8_t* t, size_t n) {
-    if (n < 16) return 0;
+    if (n < encoded_bytes) return 0;
     uint32_t id = 0;
-    for (int i = 12; i >= 0; i -= 4) {
+    for (size_t j = 4; j > 0; --j) {
+        size_t i = (j - 1) * session_marker::digit_bytes;
+        if (std::memcmp(t + i + 4, session_marker::separator, sizeof(session_marker::separator) - 1)) return 0;
         if (t[i] != 0xf3 || t[i+1] != 0xa0 || t[i+2] < 0x84 || t[i+2] > 0x87 ||
             (t[i+3] & 0xc0) != 0x80) return 0;
         unsigned digit = (t[i+2] - 0x84) * 64 + (t[i+3] - 0x80);
