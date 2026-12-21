@@ -40,6 +40,27 @@ Replace only the fallback location in the Cinder server block with
 `systemctl start cinder-web.service` and `systemctl enable --now cinder-web.timer`.
 Changes to these privileged host files require a separate installation.
 
+## Changing the website check interval
+
+The website timer waits ten minutes after each run finishes. This limits
+idle SSH fetches to about six per hour. The Discord feed timer is separate.
+The Website workflow allows 15 minutes for the public digest to change.
+That covers the timer interval and a service run on either side of it.
+
+Merge the workflow change before updating an existing host. On the origin,
+run these commands as root from this directory after the current website
+deployment finishes. The timer file is installed separately from site-dist.
+
+```sh
+install -m 644 cinder-web.timer /etc/systemd/system/cinder-web.timer
+systemctl daemon-reload
+systemctl restart cinder-web.timer
+systemctl list-timers cinder-web.timer
+```
+
+Check the next run time after the service finishes. To revert the interval,
+install the previous timer file and repeat the reload and restart.
+
 ## Troubleshooting and rollback
 
 1. Check the Website run, `systemctl list-timers cinder-web.timer` and
