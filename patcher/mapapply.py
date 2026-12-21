@@ -23,6 +23,8 @@ import threading
 import time
 import urllib.request
 
+import mapruntime
+
 FORMAT = 1
 SIG_PREFIX = "ed25519:"
 MAP_URL_ENV = "CINDER_MAP_URL"
@@ -188,6 +190,13 @@ def check_map(m, expect, pubkey=None):
         want = (expect or {}).get(k)
         if want is not None and have.get(k) != want:
             raise MapError(f"the map is for {k} {have.get(k)!r}, this Discord is {want!r}")
+    app_build = (expect or {}).get("app_build")
+    if app_build is not None and have.get("app_build") != app_build:
+        raise MapError("the map is for a different app_build")
+    try:
+        mapruntime.validate(m, allow_legacy=True)
+    except ValueError as exc:
+        raise MapError(str(exc)) from exc
 
 
 def symbol_map(m, version):

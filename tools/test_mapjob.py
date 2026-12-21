@@ -2,6 +2,9 @@
 import json
 import os
 import sys
+import pytest
+
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapjob  # noqa: E402
@@ -13,7 +16,8 @@ PUB = mapkey.public_key(SEED)
 
 
 def a_map(build, status, channel="stable"):
-    return {"format": 1, "status": status,
+    from patchmap import runtime_for
+    return {"runtime": runtime_for("win", "x64"), "format": 1, "status": status,
             "discord": {"build": build, "platform": "win", "arch": "x64", "channel": channel},
             "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
             "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {}, "signature": None}

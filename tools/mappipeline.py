@@ -160,6 +160,8 @@ def _signed(path):
 
 def write_map(m, out, info=None, folder=None):
     """out/<name>.json and its .debug.jsonc; refuses to overwrite a signed map. Returns the path."""
+    pm.mapruntime.validate(m)
+    pm.check_size(m)
     os.makedirs(out, exist_ok=True)
     path = os.path.join(out, map_name(m["discord"]))
     if _signed(path):
@@ -187,7 +189,10 @@ def write_index(out):
             continue
         if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
-        maps.append(mappublish.index_entry(fn, m, path))
+        try:
+            maps.append(mappublish.index_entry(fn, m, path))
+        except ValueError as e:
+            print(f"not indexed: {fn}: {e}", file=sys.stderr)
     with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
     return maps
@@ -333,6 +338,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
     m = {**m, "signature": None}
+    pm.check_release(m)
     sig = ed25519.sign(seed, pm.signing_bytes(m))
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
     if not pm.check_signature(signed, pubkey):
@@ -358,6 +364,10 @@ def local_status(out, target):
         return "invalid-map"
     if (not isinstance(m, dict) or m.get("format") != pm.FORMAT or
             m.get("discord") != target or not isinstance(m.get("status"), str)):
+        return "invalid-map"
+    try:
+        pm.mapruntime.validate(m, allow_legacy=True)
+    except ValueError:
         return "invalid-map"
     if m.get("signature") is None:
         return "unsigned"
@@ -497,7 +507,11 @@ def main(argv=None):
                       f"{r.get('map') or r.get('error')}")
         return 0
     if a.cmd == "publish":
-        done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
+        try:
+            done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
+        except mappublish.UploadError as e:
+            print(f"not published: {e}", file=sys.stderr)
+            return 2
         for path, why in refused:
             print(f"not published: {path}: {why}")
         print(f"published {len(done)} map(s) into {a.out}")
@@ -577,7 +591,7 @@ def main(argv=None):
                     print(f"{path}: {what}")
                 return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None)
-        except PermissionError as e:
+        except (OSError, ValueError) as e:
             print(e, file=sys.stderr)
             return 1
         finally:
