@@ -1,0 +1,106 @@
+# Cinder website
+
+The App Router in `app/` exports static Next.js pages. Use Node 24, npm and
+Python 3.11 or later. Run these commands from `website/`.
+
+```sh
+npm ci --ignore-scripts
+npm test
+npm run build
+python3 check_export.py
+```
+
+Use `npm run dev` for local work. `build.py` extracts ratings, authors, listings
+and platform metadata from the repository. Never edit generated/, public/ or
+out/ by hand. Restart the dev server to regenerate these inputs. The separate
+origin services supply /builds.json, /maps/index.json and /api/* in production.
+Without those services the editor stays locked and live data displays its
+unavailable state. Keep real Discord credentials out of local builds.
+
+Names and roles come from the runtime credits. The four local Discord portraits
+came from the project team. The landscape, wordmark and flame are original SVGs.
+All assets are local. About links to the team’s profiles and Developers links
+to the source and docs. External links contact a third party only when followed.
+Install suggests a desktop using local browser information. An explicit platform
+link wins. Method selection works with native radio buttons even without scripts.
+The home page inlines lookout.svg so night.css can animate its layers together.
+Pause scenery freezes the landscape. Reduced motion keeps the scene still.
+
+## Maintaining the developer guide
+
+Edit the chapter list in `handbook.py` and the chapter text in `lessons/`.
+Each `@@file:plugins/wave/index.ts@@` directive embeds a tested example from
+`examples/`. Keep the same relative paths as the runtime. These example plugins
+are separate from the shipped catalog. The guide index also reads Wave from
+that directory.
+
+From the repository root, run the following when an example, runtime API or
+build script changes. The first command prepares the same tools as the plugin
+tests. The native check requires C++20 and the Windows developer prompt on Windows.
+Omit `--native` to run only the Node and bundler checks.
+
+```sh
+npm ci --prefix runtime/tools
+python3 website/check_examples.py --native
+python3 -m unittest discover -s website
+npm --prefix website run build
+```
+
+The example check uses a temporary folder inside runtime/tools and removes it
+afterward. The site test compares each rendered listing with its source. The
+offline build validates local links and repository file targets. Check platform
+support against PROGRESS.md, the native build scripts and docs/writing-plugins.md
+before publishing. Confirm OS-specific changes on the target OS. The Node tests
+use stand-ins for native functions, and the C++ test only exercises the registry.
+
+## Live build coverage
+
+The server reads Discord’s 18 desktop manifest feeds every 15 minutes. It
+keeps the previous version and timestamp on individual failures. The table
+refreshes on page load, every five minutes while visible and on return to a
+stale tab. Exact platform, CPU, channel and version must match a signed
+published entry from /maps/index.json. The history includes mobile research
+builds. A matching map does not imply launch compatibility.
+
+Installer ratings come from install/compat.json whenever main changes. The
+owner can adjust visibility, descriptions and page messages at /admin.
+Open **Patch maps** to search the live index, inspect a file with **View JSON**
+and select **Manage**. The publication label describes visibility on Builds.
+Hiding a listing leaves the JSON accessible at its original URL. Check Builds
+and Pages for site-wide visibility controls if a map is still hidden.
+
+Choose an owner review or leave it on Automatic to show only the source status.
+Reviews follow the file SHA-256, so a replacement starts with no owner review.
+Notes and visibility follow the build, platform, architecture and channel.
+Publish changes together or restore a revision in History. An owner review
+cannot promote an unsigned or experimental file into the public list.
+Display settings cannot change map files, signing or executable releases.
+Only the single Discord ID configured on the origin can open the editor.
+Deploy the admin service before publishing an export that uses new settings.
+
+## Publishing to https://cinder.inimi.dev/
+
+Merge the site changes into main. The Website workflow also watches the plugin
+entry points, progress table, compatibility data, native credits and licenses.
+It runs the site tests, checks the JavaScript and builds from the latest main.
+It compares the result with the separate site-dist branch, publishes only
+changed files and removes obsolete files in the same commit. A manual run on
+main can retry a failed deployment. Do not merge site-dist into main.
+
+The server checks for a new build every two minutes. The workflow checks
+the public content digest at /static/build.txt. The origin verifies the home
+page, install guide, styles, script and map index before accepting a release. For server setup and recovery see [operations](../ops/website/README.md).
+
+## Version history and announcements
+
+The Builds page and the Builds tab in admin group versions by OS, architecture
+and channel. Each successful manifest poll keeps the last reported version
+and up to 100 prior builds per target. Delta metadata can identify older
+versions between polls. The map index adds builds with no recorded observation
+time, including mobile builds. Dates are last observations, not release dates.
+When a feed fails, the poller preserves its history and marks its data stale.
+
+Use Announcements to choose Info, Success, Warning or Critical, add an optional
+title, preview the message and publish. Pausing an announcement keeps the
+message in the editor and removes its text from the public settings response.
+The editor restores the announcement with other settings in History.
