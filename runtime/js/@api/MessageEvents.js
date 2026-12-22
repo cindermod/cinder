@@ -198,10 +198,16 @@ const onSend = base => (body, info) => {
     const reuse = k && ((l, st) => {
         // (only for the message it was asked about: a protecting plugin that ran only on the request
         // changed it since, so it is asked again, on what that left)
-        if (l !== k.l || st !== k.st || !pick(l) || !fits(k.c.rd, body) || !sameBase(k.base, state)) return null;
+        if (l !== k.l || st !== k.st || !pick(l) || !fits(k.c.rd, body) || !sameBase(k.sent, state)) return null;
+        k.c.rd.real = body;   // what it reads from now on is this request's own
+        // Its changes: text and mentions as it left them; tts and flags only where it changed them
+        // (Enter knew neither, the request has both: "@silent", a TTS message).
         const c = {
-            get m() { return clone(k.c.m); },
-            get o() { return { ...clone(state.o), allowedMentions: clone(k.c.o.allowedMentions), flags: k.c.o.flags }; },
+            get m() { const m = clone(k.c.m); if (!!m.tts === k.base.tts) m.tts = state.m.tts; return m; },
+            get o() {
+                const f = k.c.o.flags ?? 0, b = k.base.flags ?? 0;
+                return { ...clone(state.o), allowedMentions: clone(k.c.o.allowedMentions), flags: ((state.o.flags ?? 0) | (f & ~b)) & ~(b & ~f) };
+            },
         };
         return { r: k.r, c, fits: () => fits(k.c.rd, body) };
     });
@@ -290,18 +296,23 @@ function newRun(text, channelId) {
 // Copies for one listener. What only the request knows (the reply target, stickers, attachments)
 // reads as none here, and rd notes that it was read: its answer then counts only for a message that
 // has none (fits), else it is asked again on the request. Setting the reply target or the stickers
-// (rd.set) can't be done here: it and the rest run on the request.
+// (rd.set) can't be done here: it and the rest run on the request. An answer that is still to come
+// when the request takes it (rd.real: that request's body) reads the request's own from then on,
+// so a listener that looks after an await sees what is really sent, and is asked once.
 function fresh(run) {
-    const rd = { reply: false, stickers: false, files: false, set: false };
+    const rd = { reply: false, stickers: false, files: false, set: false, real: null };
     const m = clone(run.m);
     const o = {
-        get messageReference() { rd.reply = true; return undefined; }, set messageReference(v) { rd.set = true; },
-        get stickerIds() { rd.stickers = true; return undefined; }, set stickerIds(v) { rd.set = true; },
+        get messageReference() { if (rd.real) return toCamelRef(rd.real.message_reference); rd.reply = true; return undefined; },
+        set messageReference(v) { rd.set = true; },
+        get stickerIds() { if (rd.real) return clone(rd.real.sticker_ids); rd.stickers = true; return undefined; },
+        set stickerIds(v) { rd.set = true; },
         allowedMentions: clone(run.o.allowedMentions), location: "chat_input", flags: run.o.flags,
     };
     const props = {
         content: m.content, channel: run.channel,
-        get hasStickers() { rd.stickers = true; return false; }, get hasAttachments() { rd.files = true; return false; },
+        get hasStickers() { if (rd.real) return !!rd.real.sticker_ids?.length; rd.stickers = true; return false; },
+        get hasAttachments() { if (rd.real) return !!rd.real.attachments?.length; rd.files = true; return false; },
         openWarningPopout() { },
     };
     return { m, o, rd, base: baseOf(run), args: [run.channelId, m, o, props] };
@@ -310,6 +321,11 @@ const assumed = rd => rd.reply || rd.stickers || rd.files;
 // What a listener at Enter was given (the message before it), to tell on the request whether its
 // answer is for the same message.
 const baseOf = run => ({ content: run.m.content, tts: !!run.m.tts, flags: run.o.flags ?? 0, mentions: clone(run.o.allowedMentions) });
+// The same of a request's body (what enterSend put in: the message the answer is for there).
+const baseOfBody = b => ({
+    content: b.content ?? "", tts: !!b.tts, flags: b.flags ?? 0,
+    mentions: b.allowed_mentions ? { parse: [...b.allowed_mentions.parse ?? []], repliedUser: b.allowed_mentions.replied_user ?? true } : DEFAULT_MENTIONS(),
+});
 const sameBase = (b, state) => b.content === state.m.content && b.tts === !!state.m.tts && b.flags === (state.o.flags ?? 0) &&
     b.mentions.repliedUser === state.o.allowedMentions?.repliedUser && JSON.stringify(b.mentions.parse ?? []) === JSON.stringify(state.o.allowedMentions?.parse ?? []);
 // Whether an answer given at Enter holds for the request's body: nothing set that only the request
@@ -491,14 +507,17 @@ function enterSend(body, info) {
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed
     ranAtEnter.set(info, new Set(e.ran.keys()));
-    if (e.carry) carriedAtEnter.set(info, e.carry);
     for (const l of e.ran.keys()) info.finished?.(C.ownerOf(l));   // (js/cinder.js owed(): done at Enter)
-    const out = { ...body, content: e.content, tts: e.tts };
-    if (e.flags) out.flags = e.flags; else delete out.flags;
+    // Enter knew neither tts nor the flags (it saw them as off): the request's own stay, with what the
+    // listeners there turned on ("@silent", a TTS message held or cancelled and sent again).
+    const out = { ...body, content: e.content, tts: !!e.tts || !!body.tts };
+    const flags = (body.flags ?? 0) | (e.flags ?? 0);
+    if (flags) out.flags = flags; else delete out.flags;
     if (e.mentions) {
         const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
         out.allowed_mentions = { ...before, parse: [...e.mentions.parse ?? []], replied_user: e.mentions.repliedUser };
     }
+    if (e.carry) carriedAtEnter.set(info, { ...e.carry, sent: baseOfBody(out) });
     return out;
 }
 enterSend.cinderFirst = true;
