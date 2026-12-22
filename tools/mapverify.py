@@ -143,9 +143,10 @@ def ai_ok(m):
     ai = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
     if ai is None:
         return True, "made without --ai"
-    if not isinstance(ai, dict) or ai.get("answer") != "approved":
+    answer = ai.get("answer") if isinstance(ai, dict) else None
+    if answer != "approved":
         return False, {"waiting": "it waits for an AI's approval (allmaps.py --ai)", "rejected": "an AI rejected it"}.get(
-            ai.get("answer") if isinstance(ai, dict) else None, "its checks.ai is no approval")
+            answer if isinstance(answer, str) else None, "its checks.ai is no approval")
     if ai.get("content") != content_sha256(m):
         return False, "it was changed after the AI approved it"
     return True, f"approved by {ai.get('by')}"
