@@ -338,6 +338,7 @@ export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
     authors: [Devs.Cinder],
+    requires: ["gateway.rewrite", "hook.deletedLook"],
     enabledByDefault: true,
     settings,
 

@@ -166,7 +166,8 @@ const start = async (plugins, options = {}) => {
     check("there with the first long press", [p.state("menu.message"), d.labels(root)[2]], ["yes", ["Quick Mention"]]);
 }
 {   // ---- every plugin with entries for messages, all on at once ----
-    const all = Object.entries((await import("../host/build.mjs")).plugins).filter(([, v]) => v.verdict !== "no" && v.verdict !== "ask" && [...v.needs ?? []].includes("menu.message")).map(([f]) => f);
+    const { info } = await (await import("../host/build.mjs")).runtime();
+    const all = info.plugins.filter(p => !p.leftOut && p.menus.some(m => m.startsWith("message"))).map(p => p.folder);
     const { d, p, show } = await start(all);
     const files = [{ id: "1", filename: "a.txt", size: 3, url: "https://cdn.discordapp.com/a.txt", content_type: "text/plain" }, { id: "2", filename: "b.png", size: 3, url: "https://cdn.discordapp.com/b.png", content_type: "image/png", width: 5, height: 5 }];
     p.C.storeFeed("READY", { user: { id: "7", username: "me" }, guilds: [], private_channels: [], session_id: "this-device" });

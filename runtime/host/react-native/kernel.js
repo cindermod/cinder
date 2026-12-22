@@ -23,7 +23,7 @@
 //   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
 //   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
 //                                    plugins may change messages at all. Must not need the runtime
-// guards: what protecting plugins protect (build.mjs)
+// guards: what protecting plugins protect, and what each needs (build.mjs)
 export function start(bridge, features, guards = []) {
     const TIMEOUT = 5000;
     const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
@@ -131,7 +131,7 @@ export function start(bridge, features, guards = []) {
             // The routes of this feature on which a plugin protects something that the user has on. It reads the
             // saved settings each time, so it is right before the runtime has started, when the runtime fails, and
             // as soon as the user switches that plugin off.
-            guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(there) && tell("isOn", g.name) === true).map(g => g[id])),
+            guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(n => [].concat(n).some(there)) && tell("isOn", g.name) === true).map(g => g[id])),
             isOn: name => tell("isOn", name) === true,
         };
         try {

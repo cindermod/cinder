@@ -303,6 +303,7 @@ export default definePlugin({
     description: "Announces when users join, leave, or move voice channels via narrator",
     tags: ["Voice", "Accessibility"],
     authors: [Devs.Ven],
+    requires: ["speech"],
 
     settings,
 

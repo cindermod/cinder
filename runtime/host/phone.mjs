@@ -26,9 +26,10 @@ export function start({ boot, plugins, choices = {} }) {
     // What a plugin can't have here: missing, what it doesn't work without; without, what it only loses.
     // A feature that is still being looked for counts as there.
     function status(p, states) {
-        const lacks = ids => ids.filter(id => states[id] !== "yes" && states[id] !== "starting");
-        const missing = lacks(p.needs);
-        return { state: p.verdict === "no" || p.verdict === "ask" ? "never" : missing.length ? "no" : "yes", missing, without: lacks(p.also) };
+        const lacks = id => states[id] !== "yes" && states[id] !== "starting";
+        // A list in needs: one of those is enough (needs.mjs).
+        const missing = p.needs.filter(n => [n].flat().every(lacks)).flat(), without = [...p.needs.flat(), ...p.also].filter(id => lacks(id) && !missing.includes(id));
+        return { state: p.leftOut ? "never" : missing.length ? "no" : "yes", missing, without };
     }
     const states = () => JSON.parse(host.info()).features;
     const saved = N.pluginEnabled;
@@ -66,7 +67,7 @@ export function start({ boot, plugins, choices = {} }) {
             const now = states();
             // A plugin that wanted Discord to decide something, while one before it in the list wants it otherwise.
             const { overruled } = choose(C.plugins, choices, (p, f) => C.runAs(p.name, f, p));
-            // note: what is different here, from plugins.json.
+            // note: what is different here (plugins.json).
             const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`)];
             return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started, notes: notes(p) }])));
         },

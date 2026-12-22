@@ -532,6 +532,7 @@ export default definePlugin({
     name: "ShowHiddenChannels",
     description: "Shows hidden channels. Discord heavily limited this functionality.",
     authors: [Devs.BigDuck, Devs.AverageReactEnjoyer, Devs.D3SOX, Devs.Ven, Devs.Nuckyz, Devs.Nickyux, Devs.Rini],
+    requires: ["gateway.rewrite", "text.channelRow"],
     tags: ["Servers", "Utility"],
     settings,
 

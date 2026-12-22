@@ -17,7 +17,7 @@ const CLOSED = /(^|-)(token|secret|password|passkey|credential|mfa|captcha|webho
 const NAMED = new Set(["invites", "reactions", "streams"]);
 
 // ---- Changing: everything else ----------------------------------------------------------------------------
-// Closed unless it is here, with the plugins of plugins.json that need it. A new one needs a reason: a plugin
+// Closed unless it is here, with the plugins that need it. A new one needs a reason: a plugin
 // must not be able to delete or leave a server, give it away, delete channels, roles or many messages, ban,
 // kick, remove friends, block, or accept an invite.
 //

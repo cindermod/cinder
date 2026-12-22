@@ -89,7 +89,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     };
 
     // Discord's engine: a world of its own, with a small copy of Metro, its module system.
-    const script = discord && new vm.Script(await reactNative(), { filename: "cinder-react-native.js" });
+    const script = discord && new vm.Script(await reactNative(info.plugins), { filename: "cinder-react-native.js" });
     function startDiscord(files) {
         const timers = [];
         const clear = n => { if (timers[n - 1]) timers[n - 1].f = () => { }; };
