@@ -69,6 +69,9 @@ check("joining another channel by keyboard in between", [start, a, b, click(OTHE
 now += 5000;
 check("a click on the current channel in between", [click(OTHER), click(STAGE), click(OTHER)], [true, false, true]);
 
+now += 5000;
+check("a channel Cinder doesn't know yet in between", [click(OTHER), click("99", 0), click(OTHER)], [true, false, true]);
+
 // The clock going back never joins by itself, and turning the plugin off forgets a first click.
 now += 5000;
 click(OTHER);

@@ -1521,8 +1521,7 @@
         // onChannelClick(channel, event). True when one called event.preventDefault().
         channelClick(channelId, clicks) {
             if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
-            const channel = globalThis.__cinder.channelById?.(channelId);
-            if (!channel) return false;
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };   // not known yet: no type
             let prevented = false;
             const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
             for (const p of plugins) {
