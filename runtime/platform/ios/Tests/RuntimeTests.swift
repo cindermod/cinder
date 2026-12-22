@@ -208,6 +208,8 @@ final class RuntimeTests: XCTestCase {
         for bad in ["https://discord.com/users/1", "https://ptb.discord.com/channels/@me/1", "https://discord.gg/x", "file:///etc/passwd", "tel:1", "javascript:alert(1)", "discord://x", ""] {
             XCTAssertNil(LinksFeature.allows(bad), bad)
         }
+        for page in ["https://discord.com/login", "https://discord.gg/x"] { XCTAssertNotNil(LinksFeature.allowsInside(page), page) }
+        for other in ["https://example.com", "discord://x", "javascript:alert(1)", "https:", ""] { XCTAssertNil(LinksFeature.allowsInside(other), other) }
     }
 
     // MARK: the settings

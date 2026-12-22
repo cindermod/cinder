@@ -1,19 +1,18 @@
-// Discord's own toast: modules/toast/native/ToastActionCreators.tsx, open(key, { key, content }).
-// Its toasts have no kinds; a failed one looks like the others. One with the key of the toast on
-// screen is not shown again, so each gets its own.
+// Discord's own toast: showToast({ text, variant }). Discord's own ToastActionCreators end in the same
+// function, but load only when Discord first shows a toast; this one loads with the screen.
+const SHARED = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
+const VARIANTS = ["default", "success", "critical"];   // by Vencord's kind: message, success, failure
+
 export default cinder => {
-    let toasts, last = 0;
+    let showToast;
     return {
         module(exports, { path }) {
-            if (path !== "modules/toast/native/ToastActionCreators.tsx") return;
-            toasts = cinder.value(exports, "default");
-            if (typeof cinder.value(toasts, "open") === "function") cinder.ready();
+            if (path !== SHARED) return;
+            showToast = cinder.value(exports, "showToast");
+            if (typeof showToast === "function") cinder.ready();
         },
         on: {
-            show(text) {
-                const key = `CINDER-${++last}`;
-                toasts.open(key, { key, content: text });
-            },
+            show(text, kind) { showToast({ text, variant: VARIANTS[kind] || VARIANTS[0] }); },
         },
     };
 };

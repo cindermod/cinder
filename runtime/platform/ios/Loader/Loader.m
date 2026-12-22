@@ -5,6 +5,7 @@
 // nothing changes which client Discord chooses to show. Host.mm adds Cinder to Discord's React Native
 // client and Phoenix.m to its Phoenix client; messages the user sends pass through the plugins there
 // and are not kept or logged.
+#import <SafariServices/SafariServices.h>
 #import <UIKit/UIKit.h>
 #import <os/log.h>
 #import <mach-o/dyld.h>
@@ -53,6 +54,9 @@ static CinderLoader *loader;
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
     CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
     CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };
+    CinderHost.shared.openPage = ^(NSURL *url) {
+        [[loader topController] presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
+    };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
     if (on) loader.transform = ^(NSString *text, NSString *channel) { return [CinderPhoenixClient.shared message:text channel:channel]; };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]

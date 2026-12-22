@@ -38,37 +38,37 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `gateway.events` | 60 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
 | `menu.message` | 24 | 0 | M | LongPressMessageActionSheet: long press on a message. |
 | `rest` | 22 | 0 | S | Discord’s HTTP module. |
-| `toast` | 19 | 0 | S | design/mana/components/Toast. |
+| `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
 | `http.response` | 12 | 1 | M | Discord’s HTTP module. |
 | `gateway.inject` | 11 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
 | `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
 | `fetch` | 10 | 0 | S | No hook. The system’s HTTP client. |
-| `clipboard` | 9 | 1 | S | No hook. The system clipboard. |
+| `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
 | `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. |
-| `menu.user` | 7 | 1 | M | The profile sheet and its overflow menu. |
+| `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
-| `navigate` | 7 | 0 | S | Discord’s own router, and the sheet of a user’s profile. |
+| `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |
 | `settings.component` | 5 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
 | `http.request` | 5 | 0 | M | Discord’s HTTP module. |
 | `slot.chatbar` | 4 | 3 | M | ChatInput’s action buttons. |
-| `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet. |
+| `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `commands` | 4 | 1 | M | The command index store and the composer’s send. |
 | `composer.text` | 4 | 1 | S | DraftStore and the composer’s ref (insertText, setText). |
-| `menu.guild` | 4 | 1 | S | GuildActionSheet. |
-| `links` | 4 | 0 | S | No hook. The system opens it. |
+| `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
+| `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/RowGenerator.tsx |
 | `image.inline` | 3 | 2 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
 | `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
 | `slot.message` | 2 | 2 | L | RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own. |
 | `http.block` | 2 | 1 | S | Discord’s HTTP module. |
 | `files.pick` | 2 | 0 | S | No hook. The system’s file and photo picker. |
-| `menu.expression` | 2 | 0 | S | The emoji and sticker sheets. |
+| `menu.expression` | 2 | 0 | S | MessageEmojiActionSheet. The runtime describes no stickers yet. |
 | `text.channelRow` | 2 | 0 | S | modules/guild_sidebar/native/ChannelItem.tsx |
 | `text.memberRow` | 2 | 0 | M | The member list’s row. Its file isn’t known yet. |
 | `menu.element` | 1 | 2 | S | No hook. A sheet of our own, on long press. |
 | `color.user` | 1 | 1 | M | Each place on its own: voice users, mentions, typing. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
-| `menu.role` | 1 | 1 | S | UserProfileRolesCard: a long press we add. |
+| `menu.role` | 1 | 1 | S | UserProfileRolesCard: the long press of a RoleItem, or one we add. |
 | `image.decode` | 1 | 0 | S | No hook. The system’s decoder. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
 | `message.click` | 1 | 0 | M | modules/double_tap_to_react/native: a double tap. |
@@ -79,10 +79,10 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `text.authorName` | 1 | 0 | S | modules/messages/native/renderer/RowGenerator.tsx |
 | `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx |
 | `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
-| `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. |
+| `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
 | `gateway.send` | 0 | 2 | S | Not on phones for now. |
 | `composer.refuse` | 0 | 1 | S | The composer’s send. |
-| `notice` | 0 | 1 | M | NoticeActionCreators, or a sheet of our own. |
+| `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
 | `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx |
 | `theme` | 0 | 1 | L | The theme context provider. |
 
