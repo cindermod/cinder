@@ -7,8 +7,9 @@
 /*
  * Cinder port of Vencord's ReadAllNotificationsButton (Devs.kemo).
  *
- * Phoenix has no slot above the server list for Vencord's "Read All" button, so it is a message
- * menu item, "Read All Notifications", on every message. It only runs when clicked. Like Vencord it
+ * Phoenix has no slot above the server list for Vencord's "Read All" button, so it is an item in the
+ * menu of every server, "Read All Notifications (All Servers)". (On macOS, where Cinder can't add to
+ * that menu yet, it is in the message menu.) It only runs when clicked. Like Vencord it
  * marks every unread channel in every server read: text, announcement, forum, voice and stage
  * channels you can see, and the threads you have joined, each up to its newest message. Vencord
  * hands those to Discord's client (a BULK_ACK action, which then calls the API); Cinder calls the
@@ -18,6 +19,7 @@
  * are marked read in Cinder's stores at once. The result is shown in a notification.
  */
 
+import { hasServerMenus } from "@api/ContextMenu";
 import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -90,6 +92,9 @@ async function onClick() {
     }
 }
 
+const addItem = (children: any[]) =>
+    children.push(<Menu.MenuItem id="vc-ranb" label="Read All Notifications (All Servers)" icon="DoubleCheckmark" action={onClick} />);
+
 export default definePlugin({
     name: "ReadAllNotificationsButton",
     description: "Read all server notifications with a single button click!",
@@ -97,8 +102,7 @@ export default definePlugin({
     authors: [Devs.kemo],
 
     contextMenus: {
-        message(children) {
-            children.push(<Menu.MenuItem id="vc-ranb" label="Read All Notifications" icon="DoubleCheckmark" action={onClick} />);
-        },
+        "guild-context"(children) { addItem(children); },
+        message(children) { if (!hasServerMenus()) addItem(children); },
     },
 });
