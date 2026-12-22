@@ -67,6 +67,15 @@ export const React = {
         return h.value;
     },
     useCallback: (f, deps) => React.useMemo(() => f, deps),
+    useLayoutEffect: (run, deps) => React.useEffect(run, deps),
+    useImperativeHandle(ref, make, deps) { React.useEffect(() => { if (ref) ref.current = make(); }, deps); },
+    // Its value is for everything drawn inside, as long as only one is on screen.
+    createContext(value) {
+        const context = { value };
+        context.Provider = ({ value, children }) => { context.value = value; return children; };
+        return context;
+    },
+    useContext: context => { hook(() => ({})); return context.value; },
 };
 export const jsxRuntime = {
     Fragment,

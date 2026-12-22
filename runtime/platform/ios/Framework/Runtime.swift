@@ -67,13 +67,13 @@ import Combine
         host.changed(plugin, key)
     }
 
-    /// What a page says about the parts this phone doesn't have.
+    /// What a page says about the parts this phone doesn't have, and about what another plugin decides.
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
         if status.state == "never" { return ["Not available on this platform"] }
         return (status.missing + status.without).map { id in
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
-        }
+        } + (status.overruled ?? [])
     }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
 

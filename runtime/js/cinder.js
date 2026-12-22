@@ -67,6 +67,7 @@
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
+        ["text.replyName", "", "The name in the line above a reply, of the message it answers"],
         ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
         ["text.dmRow", "", "Text after a name in the list of private chats"],
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
@@ -82,6 +83,7 @@
         ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
         ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
         ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["choices", "", "What Discord decides differently while a plugin is on: values from a fixed list, not code"],
         ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
         ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
     ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
@@ -187,9 +189,10 @@
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
-        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: "color.user", typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+        choices: "choices",
     };
     function entryFeatures(p) {
         const out = new Set();
@@ -2003,6 +2006,20 @@
                     const r = runAs(p.name, p.messageAuthorName, p, raw, name);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
                 } catch (e) { report(`${p.name} messageAuthorName`, e); }
+            }
+            return "";
+        },
+
+        // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
+        messageReplyName(answeredJson, name, replyJson) {
+            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+            for (const p of plugins) {
+                if (!p.started || typeof p.messageReplyName !== "function") continue;
+                try {
+                    const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} messageReplyName`, e); }
             }
             return "";
         },

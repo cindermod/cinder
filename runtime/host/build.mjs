@@ -94,6 +94,6 @@ export async function runtime(only) {
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });
     modules.start = outputFiles[0].text;
-    return { modules, info: { boot, plugins: list, names: Object.fromEntries([...contract.features, ...contract.closed].map(f => [f.id, f.name])),
+    return { modules, info: { boot, plugins: list, choices: contract.choices, names: Object.fromEntries([...contract.features, ...contract.closed].map(f => [f.id, f.name])),
         features: [...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)] } };
 }
