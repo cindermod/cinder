@@ -255,7 +255,7 @@
     // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
     // plugin can name more in requires: ["speech", "hook.linkTrust"].
     const MENU_FEATURES = {
-        "message": "menu.message", "message-actions": "menu.message",
+        "message": "menu.message", "message-actions": "menu.message", "search-result": "menu.message",
         "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
         "channel-context": "menu.channel", "gdm-context": "menu.channel", "thread-context": "menu.channel",
         "guild-context": "menu.guild", "dev-context": "menu.role", "expression-picker": "menu.expression",
