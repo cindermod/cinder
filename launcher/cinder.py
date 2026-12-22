@@ -257,7 +257,8 @@ def session_id():
 
 
 KEEP = 2
-LEFTOVER_RE = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+)")  # update.py temp folders
+# update.py temp folders: phoenix-<ver>.partial, .old-<time> and .old-<time>-<n> (swap_in, a name taken)
+LEFTOVER_RE = re.compile(r"phoenix-\d+\.\d+\.\d+\.(partial|old-\d+(?:-\d+)?)")
 
 log = logging.getLogger("cinder")
 
