@@ -15,7 +15,7 @@ import ed25519  # noqa: E402
 import linux  # noqa: E402
 import map_pubkey  # noqa: E402
 import mapapply  # noqa: E402
-from test_linux_scan import runs, runs_scanner, setup  # noqa: E402
+from test_linux_scan import runs, runs_scanner, made_up  # noqa: E402
 
 SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
@@ -104,7 +104,7 @@ def test_a_signed_map_starts_cinder_with_no_scanner():
     it from the cache and reports the same source in patch-source.txt and --status."""
     for how in ("missing", "not executable"):
         with world() as t:
-            phoenix, cache = setup(t)
+            phoenix, cache = made_up(t)
             scanner = os.environ["CINDER_SCAN"]
             if how == "missing":
                 os.remove(scanner)
@@ -142,7 +142,7 @@ def test_a_map_never_reads_the_scanner():
     file does): a valid map is still taken, cached and reused, and --status shows it, without ever
     reading the scanner."""
     with world() as t:
-        phoenix, cache = setup(t)
+        phoenix, cache = made_up(t)
         scanner = os.path.realpath(os.environ["CINDER_SCAN"])
         real = linux.sha256_file
 
@@ -174,7 +174,7 @@ def test_a_cached_map_outlives_a_new_scanner():
     """A new cinder-scan changes the patcher hash (a cached scan rescans); a cached map does not
     depend on the scanner, so it stays, with no scan and no new map lookup."""
     with world() as t:
-        phoenix, cache = setup(t)
+        phoenix, cache = made_up(t)
         root = os.path.dirname(cache)
         put_map(root, linux_map(phoenix))
         start(t, phoenix, cache)
@@ -207,7 +207,7 @@ def test_a_refused_map_falls_back_to_the_scan():
     with the reason logged; cinder-scan runs and the source says so (also from the cache)."""
     for case in ("bad signature", "another binary", "another platform", "edits", "signed by another key"):
         with world() as t:
-            phoenix, cache = setup(t)
+            phoenix, cache = made_up(t)
             root = os.path.dirname(cache)
             put_map(root, refused_maps(phoenix)[case])
             root, err = start(t, phoenix, cache)
@@ -230,7 +230,7 @@ def test_a_refused_map_and_a_hung_scan_stop_without_cinder():
     with world() as t:
         timeout = linux.SCAN_TIMEOUT
         try:
-            phoenix, cache = setup(t, hang=20)
+            phoenix, cache = made_up(t, hang=20)
             root = os.path.dirname(cache)
             put_map(root, refused_maps(phoenix)["bad signature"])
             os.makedirs(os.path.join(root, "runtime"))
@@ -259,7 +259,7 @@ def test_a_map_after_an_internal_error_ends_the_retry():
     If a valid map has turned up by then, that start uses it: no scan, stamped, the retry mark gone,
     and the map cached."""
     with world() as t:
-        phoenix, cache = setup(t, mode="internal")
+        phoenix, cache = made_up(t, mode="internal")
         root = os.path.dirname(cache)
         start(t, phoenix, cache)
         rt = os.path.join(root, "runtime")
@@ -278,7 +278,7 @@ def test_a_map_after_an_internal_error_ends_the_retry():
 def test_no_map_and_no_scanner_stops():
     """Nothing applies (no map, no cache, no scanner): require_scanner's message, nothing cached."""
     with world() as t:
-        phoenix, cache = setup(t)
+        phoenix, cache = made_up(t)
         os.remove(os.environ["CINDER_SCAN"])
         try:
             start(t, phoenix, cache)

@@ -54,7 +54,7 @@ BAD = {"map-cut": '{"version": "linux-', "map-list": "[]", "map-symbols": '{"ver
        "errors-cut": '[["c", ', "errors-shape": '[["c"]]'}
 
 
-def setup(t, fail=False, hang=0, mode=None):
+def made_up(t, fail=False, hang=0, mode=None):
     phoenix = os.path.join(t, "discord-phoenix")
     with open(phoenix, "wb") as f:
         f.write(b"\x7fELF" + b"\0" * 60)
@@ -80,7 +80,7 @@ def test_scan_fills_the_cache_and_the_live_list():
     saved = dict(os.environ)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t)
+            phoenix, cache = made_up(t)
             m, errors = linux.symbol_map(phoenix, cache)
             sha = linux.sha256_file(phoenix)
             assert m == {"version": "linux-" + sha[:12], "symbols": {"a": {"rva": 4096, "head": "55"},
@@ -111,7 +111,7 @@ def test_a_failed_scan_stops_without_a_cache():
     saved = dict(os.environ)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t, fail=True)
+            phoenix, cache = made_up(t, fail=True)
             try:
                 linux.symbol_map(phoenix, cache)
                 raise AssertionError("no exit")
@@ -125,7 +125,7 @@ def test_a_failed_scan_stops_without_a_cache():
 
 def scan_exit(t, **kw):
     """symbol_map with a stand-in scanner set up by kw: the message it exits with (no traceback)."""
-    phoenix, cache = setup(t, **kw)
+    phoenix, cache = made_up(t, **kw)
     try:
         linux.symbol_map(phoenix, cache)
     except SystemExit as e:
@@ -164,7 +164,7 @@ def test_a_scanner_that_cannot_start_stops_with_a_message():
     saved = dict(os.environ)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t)
+            phoenix, cache = made_up(t)
             with open(os.environ["CINDER_SCAN"], "wb") as f:
                 f.write(b"\x7fELF" + b"\0" * 60)
             try:
@@ -184,7 +184,7 @@ def test_a_hung_scan_is_stopped():
     saved, timeout = dict(os.environ), getattr(linux, "SCAN_TIMEOUT", 120)
     try:
         with tempfile.TemporaryDirectory() as t:
-            phoenix, cache = setup(t, hang=20)
+            phoenix, cache = made_up(t, hang=20)
             linux.SCAN_TIMEOUT = 1
             t0 = time.time()
             try:
@@ -210,7 +210,7 @@ def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
     try:
         with tempfile.TemporaryDirectory() as t:
             linux.REPO = t
-            phoenix, cache = setup(t, mode="internal")
+            phoenix, cache = made_up(t, mode="internal")
             root = os.path.dirname(cache)
             runtime = os.path.join(t, "libcinder.so")
             with open(runtime, "wb") as f:
@@ -239,7 +239,7 @@ def test_a_missing_scanner_keeps_the_cached_scan():
     try:
         with tempfile.TemporaryDirectory() as t:
             linux.REPO = t
-            phoenix, cache = setup(t)
+            phoenix, cache = made_up(t)
             m, errors = linux.symbol_map(phoenix, cache)
             scanner = os.environ["CINDER_SCAN"]
             os.chmod(scanner, 0o644)
