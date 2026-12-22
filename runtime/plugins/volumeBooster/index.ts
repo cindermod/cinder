@@ -100,7 +100,7 @@ function cap(body: any, req: { path: string; }) {
         if (!warned) { warned = true; logger.warn("settings proto 1 did not parse; sent as it is (logged once)"); }
         return;
     }
-    if (r.at200.length) logger.info(`sent at 200% as Phoenix had them: ${r.at200.join(", ")}`);
+    if (r.at200.length) logger.info(`sent at 200% as Phoenix had them: ${r.at200.length}`);
     if (r.proto === null) return;
     // (A volume over 200 that isn't the one that counts, e.g. a key's earlier entry: capped, not kept.)
     if (!r.capped.length) return { ...body, settings: r.proto };
@@ -116,7 +116,7 @@ function cap(body: any, req: { path: string; }) {
         save();
         watchReady();
     }
-    logger.info(`sent ${r.capped.map(c => `${c.key} ${c.volume}% as ${MAX_SYNCED}%${c.modifiedAt === null ? " (no modified_at: not kept)" : ""}`).join(", ")}${account && records ? ", kept here" : " (not kept: no account or records yet)"}`);
+    logger.info(`sent ${r.capped.map(c => `${c.volume}% as ${MAX_SYNCED}%${c.modifiedAt === null ? " (no modified_at: not kept)" : ""}`).join(", ")}${account && records ? ", kept here" : " (not kept: no account or records yet)"}`);
     return { ...body, settings: r.proto };
 }
 
@@ -134,12 +134,12 @@ function restore<T>(proto: unknown, account: string | undefined, drop: Drop, wha
         if (!warned) { warned = true; logger.warn(`${what}: settings proto 1 did not parse; left as it is (logged once)`); }
         return;
     }
-    const back = r.restored.map(k => `${k} ${rec[k].volume}%`).join(", ") || "none";   // (before anything is dropped)
+    const back = r.restored.map(k => `${rec[k].volume}%`).join(", ") || "none";   // (before anything is dropped)
     let changed = false;
     if (drop !== "none") for (const k of r.stale) { delete rec[k]; changed = true; }
     if (drop === "all") for (const k of Object.keys(rec)) if (!r.seen!.has(k)) { delete rec[k]; changed = true; }
     if (changed) { save(); watchReady(); }
-    logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.join(", ")}` : ""}`);
+    logger.info(`${what}: put back ${back}${r.stale.length && drop !== "none" ? `; changed elsewhere, dropped: ${r.stale.length}` : ""}`);
     return r.proto ? replace(r.proto) : undefined;
 }
 

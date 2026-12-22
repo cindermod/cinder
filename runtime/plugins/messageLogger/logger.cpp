@@ -853,8 +853,8 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
         if (content == was) return {};
         g_stats.outgoing_stripped++;
     }
-    vp_log("MessageLogger: took %zu bytes of Cinder's edit history out of an outgoing %s %s (message %s)",
-           was.size() - content.size(), method.c_str(), patch ? "edit" : "message", patch ? message.c_str() : "new");
+    vp_log("MessageLogger: took %zu bytes of Cinder's edit history out of an outgoing %s %s",
+           was.size() - content.size(), method.c_str(), patch ? "edit" : "message");
     j["content"] = content;
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }

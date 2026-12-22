@@ -65,7 +65,7 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
                         await sleep((error.body?.retry_after ?? 1) * 1000);
                         continue;
                     }
-                    logger.warn(`Could not load user ${id}:`, error?.message ?? error);
+                    logger.warn("Could not load a user:", error);
                     (error?.status === 404 ? missing : failed).push(id);
                 }
                 break;

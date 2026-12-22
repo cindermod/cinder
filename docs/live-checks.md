@@ -229,9 +229,9 @@ Any platform, with Spotify connected to the account (normal use, nothing extra i
 Windows. Changes a synced setting (a user's volume): only on an account Inimi says may be used,
 and set it back after.
 1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
-   call or DM call with them. The log shows `sent u:<id> 250% as 200%, kept here`. If it shows
-   `sent at 200% as Phoenix had them: u:<id>` instead, Phoenix capped it before sending: note it.
-2. Restart Discord. The log shows `READY: put back u:<id> 250%`, and the slider shows 250%.
+   call or DM call with them. The log shows `sent 250% as 200%, kept here`. If it shows
+   `sent at 200% as Phoenix had them: 1` instead, Phoenix capped it before sending: note it.
+2. Restart Discord. The log shows `READY: put back 250%`, and the slider shows 250%.
    If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
 3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
    stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
