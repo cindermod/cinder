@@ -24,13 +24,27 @@ def test_the_size_of_a_theme():
     assert size(code("imul rcx, rax, 0x18")) is None and size([]) is None
 
 
+SETTER = """xor edi, edi
+call 0x900
+mov r15, rax
+add r15, 0x60
+movzx ecx, byte ptr [rax + 0xc54]
+movzx edx, byte ptr [rdi + 0xc50]
+call 0x700"""
+
+
 def test_the_place_of_a_themes_id():
-    a = code("mov eax, dword ptr [rax + 0xc54]\nmovzx edx, byte ptr [rax + 0xc54]\nmovzx edx, byte ptr [rax + 0x20]")
-    assert phxpatch._lx_def_id([a, code("movzx eax, byte ptr [r15 + 0xc54]")], 0xC58) == 0xC54
-    for other, size in ((code("movzx eax, byte ptr [r15 + 0xc55]"), 0xC58),       # they don't agree
-                        (code("movzx eax, bl"), 0xC58), (a, 0xC28)):              # not read; not in the theme
+    def place(*setters, size=0xC58):
+        return phxpatch._lx_def_id([code(x) for x in setters], lambda x: x.op_str == "0x900", size)
+    assert place(SETTER, SETTER.replace("r15", "r12").replace("ecx", "edx")) == 0xC54
+    for other in (SETTER.replace("0xc54", "0xc55"),            # they don't agree
+                  SETTER.replace("0x900", "0x800"),            # not from the built-in themes
+                  SETTER.replace("r15, 0x60", "r15, 0x68"),    # the colours are somewhere else
+                  SETTER.replace("[rax +", "[r8 +")):          # read from something else
         with pytest.raises(phxpatch.PatchError, match="theme_def_id"):
-            phxpatch._lx_def_id([a, other], size)
+            place(SETTER, other)
+    with pytest.raises(phxpatch.PatchError, match="theme_def_id"):
+        place(SETTER, size=0xC28)                              # not in the theme
 
 
 def test_the_scroll_handles_register_may_be_r12(monkeypatch):

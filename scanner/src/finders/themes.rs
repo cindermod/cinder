@@ -14,26 +14,36 @@ pub struct Themes {
     pub theme_builtin: u64,
     pub theme_tokens_json: u64,
     def_size: i64,
+    setters: Vec<u64>,
 }
 
 /// `{"theme_def_id": _lx_theme_def_id(img)}`: where a ThemeDef has its built-in id (dark, light, ..).
 /// It is behind the colour table, so it moves with every colour Discord adds (0xc24, then 0xc54 with
-/// 12 more). Both functions that get a theme read it, once each.
+/// 12 more). Every setter reads it from the theme it starts from when there is none yet, as on Windows.
 pub fn fields(s: &Scan) -> R<Fields> {
     let t = find(s)?;
-    let read = [s.lx_body(t.theme_resolve, None)?, s.lx_body(t.theme_rebuild_derived, None)?];
-    Ok(vec![("theme_def_id".into(), def_id(&read, t.def_size)?)])
+    let mut setters = Vec::new();
+    for &f in &t.setters { setters.push(s.lx_body(f, None)?); }
+    let builtin = |x: &Ins| s.lx_direct(std::slice::from_ref(x)) == [t.theme_builtin];
+    Ok(vec![("theme_def_id".into(), def_id(&setters, builtin, t.def_size)?)])
 }
 
-fn def_id(functions: &[Vec<Ins>], size: i64) -> R<i64> {
+/// `_lx_def_id`: `call theme_builtin; mov r, rax; add r, 0x60; movzx e, byte ptr [rax + ID]` in every
+/// setter: 0x60 is the colour table, ID the last thing in the theme's `size` bytes. All have to agree.
+fn def_id(setters: &[Vec<Ins>], is_builtin: impl Fn(&Ins) -> bool, size: i64) -> R<i64> {
     let mut at = BTreeSet::new();
-    for ins in functions {
-        let here: BTreeSet<i64> = ins.iter().filter(|x| x.mnemonic == "movzx")
-            .filter_map(|x| rmatch(r"^e\w+, byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", &x.op_str).and_then(|m| parse_int(&m[1])))
-            .filter(|&o| size - 0x10 <= o && o < size).collect();
-        at.insert(one(here, "theme_def_id")?);
+    for ins in setters {
+        let mut here = BTreeSet::new();
+        for (k, x) in ins.iter().enumerate() {
+            if x.mnemonic != "call" || !is_builtin(x) { continue; }
+            let after = &ins[k + 1..ins.len().min(k + 6)];
+            if !after.iter().any(|y| y.mnemonic == "add" && rmatch(r"^r\w+, 0x60$", &y.op_str).is_some()) { continue; }
+            here.extend(after.iter().filter(|y| y.mnemonic == "movzx")
+                .filter_map(|y| rmatch(r"^e\w+, byte ptr \[rax \+ (0x[0-9a-f]+)\]$", &y.op_str).and_then(|m| parse_int(&m[1]))));
+        }
+        at.insert(one(here.into_iter().filter(|&o| size - 0x10 <= o && o < size), "theme_def_id: a setter's default theme")?);
     }
-    one(at, "theme_def_id (the functions agree)")
+    one(at, "theme_def_id: the setters")
 }
 
 /// The size of a ThemeDef in theme_builtin: `imul r, r, SIZE` without the +0x60 of the function that
@@ -176,6 +186,7 @@ fn search(s: &Scan) -> R<Themes> {
         theme_builtin,
         theme_tokens_json: theme_tokens_json(s)?,
         def_size,
+        setters,
     })
 }
 
@@ -197,12 +208,14 @@ mod tests {
         assert_eq!(def_size(&code("movzx eax, bl\nimul rcx, rax, 0xc58\nadd rax, rcx")), Some(0xc58));
         assert_eq!(def_size(&code("imul rcx, rax, 0xc58\nadd rax, 0x60")), None);   // the colour table's
         assert_eq!(def_size(&code("imul rcx, rax, 0x18")), None);
-        let (a, b) = (code("mov eax, dword ptr [rax + 0xc54]\nmovzx edx, byte ptr [rax + 0xc54]\nmovzx edx, byte ptr [rax + 0x20]"),
-                      code("movzx eax, byte ptr [r15 + 0xc54]"));
-        assert_eq!(def_id(&[a.clone(), b], 0xc58), Ok(0xc54));
-        assert!(def_id(&[a.clone(), code("movzx eax, byte ptr [r15 + 0xc55]")], 0xc58).is_err());   // they don't agree
-        assert!(def_id(&[a.clone(), code("movzx eax, bl")], 0xc58).is_err());
-        assert!(def_id(&[a], 0xc28).is_err());                                                      // not in the theme
+        let setter = "xor edi, edi\ncall 0x900\nmov r15, rax\nadd r15, 0x60\nmovzx ecx, byte ptr [rax + 0xc54]\nmovzx edx, byte ptr [rdi + 0xc50]\ncall 0x700";
+        let place = |other: &str, size| def_id(&[code(setter), code(other)], |x| x.op_str == "0x900", size);
+        assert_eq!(place(&setter.replace("r15", "r12").replace("ecx", "edx"), 0xc58), Ok(0xc54));
+        assert!(place(&setter.replace("0xc54", "0xc55"), 0xc58).is_err());            // they don't agree
+        assert!(place(&setter.replace("0x900", "0x800"), 0xc58).is_err());            // not from the built-in themes
+        assert!(place(&setter.replace("r15, 0x60", "r15, 0x68"), 0xc58).is_err());    // the colours are somewhere else
+        assert!(place(&setter.replace("[rax +", "[r8 +"), 0xc58).is_err());           // read from something else
+        assert!(place(setter, 0xc28).is_err());                                       // not in the theme
     }
 
     #[test]
