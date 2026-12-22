@@ -172,7 +172,7 @@ class Win(Platform):
 
     def scan(self, stock, work):
         """patcher/update.py's build of a stock phoenix-<build> folder (maps off, a placeholder
-        runtime: maps never carry it)."""
+        runtime for scanning only). The signed record comes from the staged release."""
         import update                                   # needs patcher/requirements-scan.txt
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):

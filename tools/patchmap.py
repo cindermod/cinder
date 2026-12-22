@@ -9,7 +9,7 @@
 A map (format 1, docs/patch-maps.md, issue #173) says exactly what Cinder does to one Discord
 build on one platform and arch: the files' stock and patched hashes, every byte edit (with the
 original bytes, so it doubles as the unpatch record), the symbols with the first bytes of each
-function, the fields, and what is missing. `build` reads the folder's build.json and
+function, the fields, what is missing and a target-specific runtime from CINDER_RUNTIME_DIR. `build` reads the folder's build.json and
 vp-symbols.json, which the patcher writes, with "signature": null. `sign` signs signing_bytes()
 (the map without "signature", as canonical JSON) with Ed25519: the private key is a base64 32-byte
 seed, from --key FILE or the CINDER_MAP_SIGNING_KEY environment variable. `verify-signature` checks
@@ -29,10 +29,12 @@ import json
 import os
 import struct
 import sys
+from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
-from mapapply import FORMAT, SIG_PREFIX, apply_file, canonical_json, check_plain, check_signature, map_name, signing_bytes  # noqa: E402,F401
+from mapapply import FORMAT, MAX_MAP_BYTES, SIG_PREFIX, apply_file, canonical_json, check_plain, check_signature, map_name, signing_bytes  # noqa: E402,F401
 import map_notes  # noqa: E402
+import mapruntime  # noqa: E402
 
 RUNTIME_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime")
 
@@ -124,6 +126,40 @@ def _in_folder(folder, rel):
     return os.path.join(folder, *rel.replace("\\", "/").split("/"))
 
 
+def runtime_path(platform, arch):
+    name = mapruntime.runtime_name(platform, arch)
+    root = os.environ.get("CINDER_RUNTIME_DIR", os.path.join(RUNTIME_DIR, "out", "runtimes"))
+    return Path(root) / platform / arch / name
+
+
+def runtime_for(platform, arch):
+    """Only take library bytes from the operator's release directory."""
+    path = runtime_path(platform, arch)
+    try:
+        with open(path, "rb") as f:
+            data = f.read(mapruntime.MAX_RUNTIME + 1)
+    except FileNotFoundError as e:
+        if (platform, arch) in mapruntime.OPTIONAL:
+            return mapruntime.unavailable(platform, arch)
+        raise ValueError(f"missing Cinder runtime for {platform}/{arch}: {path}") from e
+    return mapruntime.package(platform, arch, data)
+
+
+def check_release(m):
+    """Never let an unsigned input choose the executable that the signer approves."""
+    mapruntime.validate(m)
+    d = m["discord"]
+    if m["runtime"] != runtime_for(d["platform"], d["arch"]):
+        raise ValueError("runtime changed since the map was built; rebuild and retest")
+    check_size(m)
+
+
+def check_size(m):
+    size = len(json.dumps({**m, "signature": SIG_PREFIX + "A" * 88}, indent=1).encode()) + 1
+    if size > MAX_MAP_BYTES:
+        raise ValueError("map with runtime exceeds the download size limit")
+
+
 def build_map(folder, platform, arch, channel, cinder_min, status="experimental", checks=None):
     """A map (with "signature": null) from a patcher output folder (build.json, vp-symbols.json and
     the patched files)."""
@@ -173,6 +209,7 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "status": status,
         "discord": {"build": build, "platform": platform, "arch": arch, "channel": channel},
         "cinder_min": cinder_min,
+        "runtime": runtime_for(platform, arch),
         "files": files,
         "edits": edits,
         "symbols": symbols,
@@ -183,6 +220,7 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "checks": checks or {},
         "signature": None,
     }
+    check_size(m)
     check_plain(m)        # the canonical JSON rule: ASCII keys and strings, ints, lists, objects, null
     return m
 
@@ -218,6 +256,7 @@ def load_signing_key(path=None):
 
 def sign_map(m, seed):
     """The map with "signature": "ed25519:<base64>" over signing_bytes(m)."""
+    check_release(m)
     sig = _nacl().signing.SigningKey(seed).sign(signing_bytes(m)).signature
     return {**m, "signature": SIG_PREFIX + base64.b64encode(sig).decode()}
 
@@ -247,6 +286,10 @@ def verify(m, install, exe=None, sections=None):
     problems, states = [], {}
     if m.get("format") != FORMAT:
         return [f"unknown map format {m.get('format')!r}"], states
+    try:
+        mapruntime.validate(m, allow_legacy=True)
+    except ValueError as exc:
+        problems.append(str(exc))
     for rel, h in m.get("files", {}).items():
         path = os.path.join(install, rel)
         if not os.path.isfile(path):
@@ -513,4 +556,7 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    try:
+        sys.exit(main())
+    except (OSError, ValueError) as e:
+        sys.exit(str(e))

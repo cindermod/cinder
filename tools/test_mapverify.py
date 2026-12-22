@@ -8,6 +8,8 @@ import sys
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mappipeline as mp  # noqa: E402
 import mapverify as mv  # noqa: E402
@@ -23,7 +25,8 @@ def sha(b):
 
 
 def a_map(status="verified-static"):
-    return {"format": 1, "status": status,
+    from patchmap import runtime_for
+    return {"runtime": runtime_for("win", "x64"), "format": 1, "status": status,
             "discord": {"build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable"},
             "cinder_min": "0.39.0",
             "files": {"Discord.exe": {"stock_sha256": sha(b"stock"), "patched_sha256": sha(EXE)},

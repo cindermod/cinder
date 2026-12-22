@@ -12,6 +12,8 @@ import tempfile
 
 import pytest
 
+pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mappipeline as mp  # noqa: E402
 import ed25519  # noqa: E402

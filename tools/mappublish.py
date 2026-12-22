@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
+import mapruntime  # noqa: E402
 
 INDEX = "index.json"
 ATTESTATION = ".live.json"      # a live launch attestation (mapverify.attest), kept next to its map
@@ -43,15 +44,17 @@ def is_map(fn, m):
 
 
 def index_entry(name, m, path):
-    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 and files
+    """One index.json entry: name, discord, optional runtime metadata, status, cinder_min, checks, signed, sha256 and files
     ({file: stock_sha256})."""
-    return {"name": name, "discord": m.get("discord"), "status": m.get("status"),
+    runtime = mapruntime.validate(m, allow_legacy=True)
+    extra = {} if runtime is None else {"runtime": runtime}
+    return {**extra, "name": name, "discord": m.get("discord"), "status": m.get("status"),
             "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
             "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path),
             "files": {rel: (h or {}).get("stock_sha256") for rel, h in (m.get("files") or {}).items()}}
 
 
-def publishable(path, pubkey, min_status="verified-static"):
+def publishable(path, pubkey, min_status="verified-static", *, strict_runtime=False):
     """(map, None) when the map at path may be published, else (None, why)."""
     try:
         with open(path, encoding="utf-8") as f:
@@ -75,6 +78,14 @@ def publishable(path, pubkey, min_status="verified-static"):
     ok, why = mapverify.live_ok(m)              # verified/supported only with a passing live launch
     if not ok:
         return None, f"no live evidence: {why}"
+    try:
+        mapruntime.validate(m, allow_legacy=True)
+        if os.path.getsize(path) > pm.MAX_MAP_BYTES:
+            raise ValueError("map exceeds the download size limit")
+    except ValueError as e:
+        if strict_runtime:
+            raise UploadError(f"{path}: {e}. Rebuild and re-sign before replacing the index.") from e
+        return None, str(e)
     return m, None
 
 
@@ -89,39 +100,46 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     if min_status not in STATUS_RANK:
         raise ValueError(f"unknown status {min_status!r}")
     os.makedirs(tree, exist_ok=True)
-    done, refused = [], []
-    for d in dirs:
+    # Allow older signed maps alongside new records. Preflight the full set
+    # before replacing files so a malformed new record stops the batch.
+    sources, refused, index = {}, [], {}
+    for d in [*dirs, tree]:
+        existing = os.path.abspath(d) == os.path.abspath(tree)
         for fn in sorted(os.listdir(d)):
-            if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):   # nor .debug.jsonc
+            if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):
+                continue
+            if existing and fn in sources:
                 continue
             path = os.path.join(d, fn)
-            m, why = publishable(path, pubkey, min_status)
+            m, why = publishable(path, pubkey, min_status, strict_runtime=True)
             if m is None:
                 refused.append((path, why))
                 continue
-            dst = os.path.join(tree, fn)
-            if os.path.abspath(dst) != os.path.abspath(path):
-                there, _ = publishable(dst, pubkey, min_status)
-                if there is not None and made(m) < made(there):
-                    refused.append((path, OLDER))
-                    continue
-                shutil.copyfile(path, dst + ".part")
-                os.replace(dst + ".part", dst)
-            done.append(fn)
-    entries = []
-    for fn in sorted(os.listdir(tree)):                     # what the tree holds now, old maps too
-        if not fn.endswith(".json") or fn == INDEX or fn.endswith(ATTESTATION):
-            continue
-        path = os.path.join(tree, fn)
-        m, why = publishable(path, pubkey, min_status)
-        if m is None:                                       # never index what wouldn't be published
-            refused.append((path, why))
-            continue
-        entries.append(index_entry(fn, m, path))
+            if not existing:
+                previous = sources.get(fn, os.path.join(tree, fn))
+                there, _ = publishable(previous, pubkey, min_status)
+                if there is not None:
+                    if made(m) < made(there):
+                        refused.append((path, OLDER))
+                        continue
+                    if "runtime" in there and "runtime" not in m:
+                        refused.append((path, "legacy map would replace a runtime record"))
+                        continue
+                sources[fn] = path
+            index[fn] = index_entry(fn, m, path)
+
+    for fn, path in sources.items():
+        dst = os.path.join(tree, fn)
+        shutil.copyfile(path, dst + ".part")
+        if pm.sha256_file(dst + ".part") != index[fn]["sha256"]:
+            os.remove(dst + ".part")
+            raise UploadError(f"{path} changed while publishing")
+        os.replace(dst + ".part", dst)
+    entries = [index[fn] for fn in sorted(index)]
     with open(os.path.join(tree, INDEX + ".part"), "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
     os.replace(os.path.join(tree, INDEX + ".part"), os.path.join(tree, INDEX))
-    return done, refused
+    return list(sources), refused
 
 
 class UploadError(Exception):
@@ -148,6 +166,8 @@ def stage(tree, out, pubkey=None):
         raise UploadError(f"{tree}: no readable {INDEX} ({e}); run publish first")
     if not isinstance(index, dict) or index.get("format") != 1 or not isinstance(index.get("maps"), list):
         raise UploadError(f"{tree}/{INDEX} is not a format 1 index")
+    if not index["maps"]:
+        raise UploadError("refusing to upload an empty map index")
     os.makedirs(out, exist_ok=True)
     names = []
     try:
@@ -166,6 +186,10 @@ def stage(tree, out, pubkey=None):
             m, why = publishable(staged, pubkey, "experimental")
             if m is None:
                 raise UploadError(f"{name}: {why}")
+            if (("runtime" in e) != ("runtime" in m) or
+                    e.get("runtime") != mapruntime.validate(m, allow_legacy=True) or
+                    e.get("discord") != m["discord"]):
+                raise UploadError(f"{name}: index target or runtime does not match signed map")
         with open(os.path.join(out, INDEX), "wb") as f:
             f.write(raw)
     except BaseException:
