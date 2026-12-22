@@ -11,6 +11,7 @@ import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+import cinder_symbols  # noqa: E402
 import ed25519  # noqa: E402
 import mapapply  # noqa: E402
 import map_pubkey  # noqa: E402
@@ -21,6 +22,10 @@ STOCK = bytes(range(256)) * 4 + b"CERT" * 16          # a "certificate" in the l
 DLL = b"media core" * 50
 BUILD = "2.0.101989"
 EXPECT = {"build": BUILD, "platform": "win", "arch": "x64", "channel": "stable"}
+
+
+# Not in this build, says the made-up map: every other symbol the finders know (so it isn't stale).
+MISSING = [n for n in cinder_symbols.declared("w") if n != "gateway_peek"]
 
 
 def sha(b):
@@ -55,7 +60,7 @@ def make_map(**over):
         "edits": edits(),
         "symbols": {"gateway_peek": {"rva": "0x1040", "head": "41574156"}},
         "fields": {"row_message_id": 2040},
-        "missing": ["menu_user_kind_build"],
+        "missing": MISSING,
         "checks": {"scans": "65/65"},
         "signature": None,
     }
@@ -232,7 +237,8 @@ def test_installer_build_step_uses_the_map(tmp_path, monkeypatch, capsys):
     assert info["status"] == "ok" and info["patch_map"]["status"] == "supported"
     assert info["patch_map"]["files"]["Discord.exe"] == "patched"
     assert info["sources"]["Discord.exe"] == sha(STOCK)
-    assert info["warnings"] == [{"patch": "symbol:menu_user_kind_build", "error": "not in the patch map"}]
+    assert info["warnings"] == [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in MISSING]
+    assert info["patch_map"]["not_looked_for"] == [] and info["patch_map"]["made"] == 0
     assert json.loads((dst / "vp-symbols.json").read_text())["symbols"]["gateway_peek"]["rva"] == 0x1040
     assert "using the signed patch map" in capsys.readouterr().out
     launcher = os.path.join(os.path.dirname(os.path.dirname(HERE)), "launcher")
@@ -272,7 +278,7 @@ def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
     import linux
     phoenix = tmp_path / "Discord"
     phoenix.write_bytes(STOCK)
-    m = {"format": 1, "status": "experimental", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
+    m = {"format": 1, "status": "verified-static", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
                                                             "channel": "stable"},
          "cinder_min": "0.36.0", "files": {"Discord": {"stock_sha256": sha(STOCK), "patched_sha256": sha(STOCK)}},
          "edits": [], "symbols": {"gateway_peek": {"rva": "0x1040", "head": "4157"}}, "fields": {"x": 1},
@@ -292,3 +298,44 @@ def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
     path.write_text(json.dumps(sign({**m, "edits": [{"file": "Discord", "patch": "x", "offset": "0x0", "old": "00",
                                                        "new": "01"}]})))
     assert linux.map_symbols(str(phoenix), sha(STOCK), str(tmp_path)) is None        # a Linux map never patches
+
+
+@pytest.mark.parametrize("path", ["../x", "/x", "C:/file", "x\\..\\y", "x//file", "./file", "CON", "a:stream"])
+def test_signed_paths_must_be_relative(path):
+    m, _ = make_map(files={path: {}})
+    with pytest.raises(mapapply.MapError, match="path"):
+        mapapply.check_map(m, EXPECT, PUB)
+
+
+@pytest.mark.parametrize("change", [{"status": "experimental"}, {"status": "unknown"},
+                                    {"cinder_min": "9999.1.1"}, {"cinder_min": "0.1"}])
+def test_signed_policy(change):
+    with pytest.raises(mapapply.MapError):
+        mapapply.check_map(make_map(**change)[0], EXPECT, PUB)
+
+
+def test_revocation(monkeypatch):
+    m, _ = make_map()
+    monkeypatch.setattr(mapapply, "REVOKED_MAPS", {sha(mapapply.signing_bytes(m))})
+    with pytest.raises(mapapply.MapError, match="revoked"):
+        mapapply.check_map(m, EXPECT, PUB)
+
+
+def test_destination_escape_is_refused_before_any_writes(tmp_path):
+    src, dst = tmp_path / "source", tmp_path / "dest"
+    install(src)
+    dst.mkdir()
+    try:
+        (dst / "modules").symlink_to(src, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links unavailable")
+    with pytest.raises(mapapply.MapError, match="outside"):
+        mapapply.apply_map(make_map()[0], src, pubkey=PUB, out_dir=dst)
+    assert not (dst / "Discord.exe").exists()
+
+
+def test_deep_map_falls_back(tmp_path):
+    path = tmp_path / "map.json"
+    path.write_text("[" * 4000 + "]" * 4000)
+    found, _, why = mapapply.find_map(EXPECT, [], env={"CINDER_MAP_URL": str(path)})
+    assert found is None and why  # recursion limit and decoder vary by Python version
