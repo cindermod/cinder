@@ -71,7 +71,7 @@ const PARTS = [
     ["4. Message rows", "text.messageHeader text.authorName text.replyName slot.message image.inline redraw message.click"],
     ["5. Lists and other places", "text.memberRow text.dmRow text.channelRow text.typing color.user slot.serverList slot.account slot.settingsFooter"],
     ["6. System", "files.pick image.decode speech links.hook"],
-    ["7. Changing what Discord receives and shows of you", "activity.hide gateway.rewrite gateway.inject http.response"],
+    ["7. Changing what Discord receives and shows of you", "activity.hide activity.own gateway.rewrite gateway.inject http.response"],
     ["8. One hook per plugin", "choices voice.elapsed native.lists theme"],
 ].map(([name, list]) => ({ name, ids: list.split(" ") }));
 const inParts = PARTS.flatMap(p => p.ids);
