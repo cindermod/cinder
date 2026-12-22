@@ -39,10 +39,8 @@ export const MAKE = {
 };
 // Discord's own requests that plugins see. The user does what they do; a plugin may change or stop them.
 export const SEE = {
-    "POST /channels/:id/typing": ["silentTyping", "showHiddenChannels"],
-    "POST /channels/:id/messages": ["showHiddenChannels"],
-    "POST /channels/:id/threads": ["showHiddenChannels"],
-    "POST /channels/:id/messages/:id/ack": ["showHiddenChannels"],   // and the stores
+    "POST /channels/:id/typing": ["silentTyping"],
+    "POST /channels/:id/messages/:id/ack": [],   // only Cinder's stores, which learn from it what is open
     "POST /channels/:id/attachments": ["anonymiseFileNames"],
     "PATCH /channels/:id/messages/:id": ["messageLogger"],
     "DELETE /channels/:id/messages/:id": ["messageLogger"],

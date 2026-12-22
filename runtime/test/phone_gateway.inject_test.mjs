@@ -1,5 +1,6 @@
 // gateway.inject on a phone: messages that only this device has, and changes to messages on screen. Straight into
 // Discord's list, with nothing sent. With the plugins' normal files.
+import { readFileSync } from "node:fs";
 import { startPhone } from "./phone.mjs";
 import { api, http, PATH } from "./phone_http.mjs";
 import { click, CHANNEL, LISTS, makeChat, ME, message, others, READY, REPLIES, STORE, user, USERS } from "./phone_messages.mjs";
@@ -258,6 +259,20 @@ const reply = more => message({ type: 19, message_reference: { type: 0, channel_
     dispatch(p, { type: "MESSAGE_UPDATE", message: { ...m, referenced_message: null, mentions: [user(50)] } });
     await chat.rest(p);
     check("with less of Discord it does less", [p.failed, chat.list(p).at(-1).author.id, p.reports.filter(r => r.startsWith("inject"))], [[], "1", ["inject-open"]]);
+}
+{   // ---- as it ships for now: off, and the plugins that need it say so ----
+    const loader = readFileSync(new URL("../platform/ios/Loader/Loader.m", import.meta.url), "utf8");
+    const off = ["gateway.inject", "gateway.rewrite"];
+    check("the app leaves both out", [off.every(id => /NSArray \*off = .*;/.exec(loader)[0].includes(`@"${id}"`)), /CinderHookReactNative\(on \? off : \[off arrayByAddingObject/.test(loader)], [true, true]);
+    const chat = makeChat(), p = await start(chat, { plugins: ["previewMessage", "iLoveSpam", "silentTyping"], without: off, system: others("gateway") });
+    check("not there", off.map(p.state), ["no", "no"]);
+    check("off, with the reason; one that only loses something is on", ["PreviewMessage", "iLoveSpam", "SilentTyping"].map(n => { const s = p.status(n); return [s.started, ...s.missing, ...s.without]; }),
+        [[false, "gateway.inject"], [false, "gateway.rewrite"], [true, "gateway.inject"]]);
+    const m = message();
+    bot(p, { content: "x" });
+    chat.socket(p).receiveDispatch(m, "MESSAGE_CREATE");
+    await chat.rest(p);
+    check("events go straight through, and nothing is shown", [chat.order.at(-1)[1] === m, chat.list(p).at(-1).id], [true, m.id]);
 }
 {   // ---- the runtime's half alone, as Discord's Phoenix client uses it ----
     const p = await startPhone({ client: ["gateway.inject"] });
