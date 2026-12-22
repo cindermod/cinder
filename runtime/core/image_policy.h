@@ -5,8 +5,17 @@
 #include <cstring>
 #include <deque>
 #include <string>
+#include <thread>
 
 namespace image_policy {
+#ifdef CINDER_IMAGE_TEST_CLOCK   // test/inline_images_test.cpp: a clock the test moves on
+using Clock = CINDER_IMAGE_TEST_CLOCK;
+inline void wait(Clock::duration time) { Clock::wait(time); }
+#else
+using Clock = std::chrono::steady_clock;
+inline void wait(Clock::duration time) { std::this_thread::sleep_for(time); }
+#endif
+
 inline bool allowed(const std::string& url) {
     if (url.size() > 4096 || (url.rfind("https://cdn.discordapp.com/", 0) != 0 &&
                               url.rfind("https://media.discordapp.net/", 0) != 0)) return false;
@@ -19,7 +28,7 @@ inline bool allowed(const std::string& url) {
 // Called under the image cache lock. Retry on demand so neither repeated
 // paints nor a failed request can start a background retry loop.
 struct FetchState {
-    using Clock = std::chrono::steady_clock;
+    using Clock = image_policy::Clock;
     bool loading = false;
     Clock::time_point retry_at = (Clock::time_point::min)();
 
@@ -40,7 +49,8 @@ struct FetchState {
 };
 
 // How long a picture is kept after its last use (a marker made or a paint), whatever else needs a
-// slot. cinder/ui.js renders the open components once a second: with more pictures than slots, each
+// slot. That is every picture a component still renders, seen or not: MessageAccessories renders those
+// of the open channel's newest 80 messages every second. So a window can get fewer than 240 (#480). cinder/ui.js renders the open components once a second: with more pictures than slots, each
 // render would otherwise take the slots of pictures it still shows, which the next one downloads
 // again, for as long as they are open. This way the ones too many stay blank until others are gone.
 constexpr auto kept = std::chrono::seconds(3);
