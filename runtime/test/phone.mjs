@@ -93,7 +93,9 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     function startDiscord(files) {
         const timers = [];
         const clear = n => { if (timers[n - 1]) timers[n - 1].f = () => { }; };
-        const ctx = vm.createContext({ setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: clear, setInterval: (f, ms) => timers.push({ f, ms, again: true }), clearInterval: clear });
+        // The global object itself. Around an ordinary one, Node 26 writes what was assigned over what the setter of
+        // __d has put there.
+        const ctx = Object.assign(vm.createContext(vm.constants.DONT_CONTEXTIFY), { setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: clear, setInterval: (f, ms) => timers.push({ f, ms, again: true }), clearInterval: clear });
         let session;
         ctx.__cinderHost = {
             without,
