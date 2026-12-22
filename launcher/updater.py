@@ -659,7 +659,8 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         # nothing the user could have asked to install: a stale request must not keep the watcher busy
         for k in ("restart", "wanted", "wanted_for"):
             st.pop(k, None)
-    save_state(paths, st)
+    if not save_state(paths, st):   # on the disk "latest" is another release: a download now would be recorded as that one
+        return st, None, None
     return st, m, fbase
 
 
