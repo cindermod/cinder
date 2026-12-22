@@ -1277,6 +1277,7 @@ function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks
             else { ' Your regular Discord keeps working either way.' })
     }
     Say-Para $t
+    Say-Para "Client mods are against Discord's Terms of Service and can put your account at risk."
 }
 
 # TEXT as lines of at most 92 characters, indented by two spaces.
