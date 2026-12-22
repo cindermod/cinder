@@ -25,7 +25,7 @@ export const TEXTS = { "5IEsGx": "Reply", fsBWmS: "Edit Message", I3ltXO: "Forwa
     CvQ18w: "Pin Message", "Bse+F/": "Unpin Message", tpxJto: "Bookmark", SvXS1Z: "Remove Bookmark", mJ3P0N: "Remind Me", zBoHlf: "Copy Message ID", "+78Pfm": "Report Message", xwMqD7: "Delete Message" };
 const LOADED_ICONS = new Set(["Copy", "Link", "Trash", "Flag", "Reaction"]);   // what the message sheet uses itself
 
-const MINE = /^(core|menu\.|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.|color\.user|slot\.(?!chatbar)|message\.click|choices|hook\.(emojiAutocomplete|linkTrust|relativeTime|imageLink|typingDots|forumDefaults|charCounter|gifPicker|dmOrder|appBadge|callIdle|callTimer|friendBadge|soundVolume|volume)$)/;
+const MINE = /^(core|activity\.|menu\.|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.|color\.user|slot\.(?!chatbar)|message\.click|choices|hook\.(emojiAutocomplete|linkTrust|relativeTime|imageLink|typingDots|forumDefaults|charCounter|gifPicker|dmOrder|appBadge|callIdle|callTimer|friendBadge|soundVolume|volume)$)/;
 export const others = more => ({
     ...Object.fromEntries([...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)].filter(id => !MINE.test(id))
         .map(id => [id, new Proxy({}, { get: () => () => undefined })])),

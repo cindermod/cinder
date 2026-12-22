@@ -151,6 +151,16 @@
    "phones": "no"
   },
   {
+   "id": "activity.hide",
+   "name": "hiding what you are doing",
+   "what": "Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "gateway.inject",
    "name": "updating messages on screen",
    "what": "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message.",
