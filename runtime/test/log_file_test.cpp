@@ -4,6 +4,9 @@
 #include <fstream>
 #include <initializer_list>
 #include <sstream>
+#ifdef _WIN32
+#pragma comment(lib, "advapi32.lib")
+#endif
 namespace fs = std::filesystem;
 
 static int bad = 0, total = 0;
@@ -67,7 +70,31 @@ int main(int argc, char** argv) {
         put(d / "vpcore.log", shows + "ids\n"); put(d / "launcher.log", old);
         for (bool ids : {false, true})
             check("without the lock the log stays", {run(d, ids, CinderLogUse::unknown), text(d / "vpcore.log"), text(d / "launcher.log")}, "no log|" + shows + "ids\n|" + old);
-#ifndef _WIN32
+#ifdef _WIN32
+        // Two other channels, each with a real mutex that is absent, there, or there and closed to this process.
+        const std::wstring name = L"Local\\CinderLogTest-" + std::to_wstring(GetCurrentProcessId()) + L"-";
+        SECURITY_DESCRIPTOR nobody; ACL none;
+        InitializeAcl(&none, sizeof none, ACL_REVISION);
+        InitializeSecurityDescriptor(&nobody, SECURITY_DESCRIPTOR_REVISION);
+        SetSecurityDescriptorDacl(&nobody, TRUE, &none, FALSE);
+        SECURITY_ATTRIBUTES closed{sizeof closed, &nobody, FALSE};
+        HANDLE there = CreateMutexW(nullptr, FALSE, (name + L"found").c_str()), shut = CreateMutexW(&closed, FALSE, (name + L"denied").c_str());
+        auto say = [](CinderLogUse u) { return std::string(u == CinderLogUse::alone ? "alone" : u == CinderLogUse::beside ? "beside" : "unknown"); };
+        const struct { const wchar_t *first, *second; const char* want; } looks[] = {
+            {L"absent", L"absent", "alone"},   {L"absent", L"found", "beside"},   {L"absent", L"denied", "unknown"},
+            {L"found", L"absent", "beside"},   {L"found", L"found", "beside"},    {L"found", L"denied", "unknown"},
+            {L"denied", L"absent", "unknown"}, {L"denied", L"found", "unknown"},  {L"denied", L"denied", "unknown"}};
+        for (const auto& l : looks)
+            for (CinderLogUse start : {CinderLogUse::alone, CinderLogUse::unknown}) {   // unknown: its own mutex couldn't be made
+                SetLastError(ERROR_FILE_NOT_FOUND);
+                const CinderLogUse use = cinder_log_look(cinder_log_look(start, (name + l.first).c_str()), (name + l.second).c_str());
+                check(("the other channels: " + fs::path(l.first).string() + ", " + fs::path(l.second).string()).c_str(), {say(start), say(use)},
+                      say(start) + "|" + (start == CinderLogUse::unknown ? "unknown" : l.want));
+            }
+        check("both mutexes of this test were made", {there && shut ? "yes" : "no"}, "yes");
+        if (there) CloseHandle(there);
+        if (shut) CloseHandle(shut);
+#else
         auto lock = [](const fs::path& p) { const CinderLock l = cinder_take_lock(p); return std::string(l == CinderLock::mine ? "mine" : l == CinderLock::others ? "others" : "failed"); };
         fs::create_directory(d / "odd.lock");
         check("the lock: a folder in its place, taken, taken already", {lock(d / "odd.lock"), lock(d / "core.lock"), lock(d / "core.lock")}, "failed|mine|others");

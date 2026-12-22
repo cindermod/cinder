@@ -449,10 +449,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     if (!g_dir.empty()) {
         CinderLogUse use = core_mutex ? CinderLogUse::alone : CinderLogUse::unknown;   // the channels share one log
-        for (int i = 0; i < 3; i++) {
-            if (i == core) continue;
-            if (HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, kCores[i])) { if (core_mutex) use = CinderLogUse::beside; CloseHandle(h); }
-        }
+        for (int i = 0; i < 3; i++)
+            if (i != core) use = cinder_log_look(use, kCores[i]);
         open_log(g_dir, use);
     }
 #else

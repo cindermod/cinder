@@ -152,7 +152,17 @@ inline bool cinder_log_restart(int fd, const std::string& name, bool show_ids, b
 // the lock or mutex that says so couldn't be had.
 enum class CinderLogUse { alone, beside, unknown };
 
-#ifndef _WIN32
+#ifdef _WIN32
+// use, after a look for the mutex of another channel's Cinder. Only "there is none" means that none runs: when Windows
+// doesn't let this one look (access denied, for example), nobody knows, and what the next look finds can't change that.
+inline CinderLogUse cinder_log_look(CinderLogUse use, const wchar_t* mutex) {
+    const HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, mutex);
+    const DWORD why = GetLastError();
+    if (!h) return why == ERROR_FILE_NOT_FOUND ? use : CinderLogUse::unknown;
+    CloseHandle(h);
+    return use == CinderLogUse::unknown ? use : CinderLogUse::beside;
+}
+#else
 // The lock of this Cinder's folder, which goes with the process: a second Phoenix (a discord:// link opens one) hands its
 // arguments to the running one and exits.
 enum class CinderLock { mine, others, failed };
