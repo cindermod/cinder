@@ -184,6 +184,15 @@ def up_to_date(entry, obj, src):
     return all(file_hash(os.path.join(ROOT, p)) == h for p, h in hashes.items())
 
 
+def remove_if_there(path):
+    """Delete path if it exists, without a check-then-delete window: one caller wins, the others
+    find it gone."""
+    try:
+        os.remove(path)
+    except FileNotFoundError:
+        pass
+
+
 def save_state(path, stamp_now, headers, objects):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
@@ -250,7 +259,7 @@ def main(argv=None):
         for n in names:
             p = os.path.join(dirpath, n)
             if n.lower().endswith((".obj", ".dep.json")) and os.path.normcase(os.path.abspath(p.replace(".dep.json", ".obj"))) not in keep:
-                os.remove(p)
+                remove_if_there(p)
 
     todo = [(s, o) for s, o in units if not up_to_date(objects.get(o), o, s)]
     objects = {o: e for o, e in objects.items() if o in {u[1] for u in units}}
@@ -259,8 +268,7 @@ def main(argv=None):
     for _, o in todo:
         objects.pop(o, None)
         for p in (o, o[:-4] + ".dep.json"):
-            if os.path.exists(p):
-                os.remove(p)
+            remove_if_there(p)
     save_state(state_path, now, headers, objects)
     jobs, why = job_count(a.jobs, len(todo))
     if a.dev:
@@ -286,16 +294,14 @@ def main(argv=None):
             if r.returncode != 0 and not alone and any(c in text for c in OUT_OF_MEMORY):
                 short_of_memory.append(unit)     # compiled again alone after the others
                 for p in (obj, dep):
-                    if os.path.exists(p):
-                        os.remove(p)
+                    remove_if_there(p)
                 objects.pop(obj, None)
                 print(f"{src}: cl ran out of memory next to the other jobs, it is compiled again alone")
                 return
             if r.returncode != 0:
                 failed.append(src)
                 for p in (obj, dep):
-                    if os.path.exists(p):
-                        os.remove(p)
+                    remove_if_there(p)
                 objects.pop(obj, None)
                 print(text)
                 return
