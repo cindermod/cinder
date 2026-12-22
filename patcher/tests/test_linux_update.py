@@ -896,25 +896,27 @@ def test_a_failed_download_leaves_the_staged_release_alone():
 
 
 def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable():
-    h = Home("auto")
-    h.tick(Web(), now=1000)
-    rename = U._rename
+    # the old stage cannot be moved aside, or the new one cannot take its place
+    for stuck in ("0.15.0", ".new-0.15.0"):
+        h = Home("auto")
+        h.tick(Web(), now=1000)
+        rename = U._rename
 
-    def blocked(src, dst, *a, **k):
-        if os.path.basename(src).startswith(".new-"):
-            raise PermissionError("in use")
-        return rename(src, dst, *a, **k)
-    w = Web(build=REPLACEMENT)
-    U._rename = blocked
-    try:
-        LU.stage(h.paths, w.manifest, BASE, w.open)
-    except PermissionError:
-        pass
-    else:
-        raise AssertionError("the rename was not reached")
-    finally:
-        U._rename = rename
-    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW)
+        def blocked(src, dst, *a, **k):
+            if os.path.basename(src) == stuck:
+                raise PermissionError("in use")
+            return rename(src, dst, *a, **k)
+        U._rename = blocked
+        try:
+            h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)
+        finally:
+            U._rename = rename
+        assert h.state()["state"] == "failed" and "in use" in h.state()["error"], (stuck, h.state())
+        assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW), stuck   # as it was
+        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) is None
+        h.tick(Web(build=REPLACEMENT), now=1000 + 2 * LU.CHECK_EVERY)
+        assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, stuck
+        assert h.apply(now=2000 + 2 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
 
 
 def test_the_next_start_cleans_a_download_cut_short():
