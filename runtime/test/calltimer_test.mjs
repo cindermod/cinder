@@ -36,7 +36,7 @@ event("VOICE_STATE_UPDATE", state("4", "101", { guild_id: "10", self_mute: true 
 event("VOICE_STATE_UPDATE", state("2", "101", { guild_id: "10", self_mute: true }));
 clock += 5 * S;
 check("muting changes nothing", [line("4"), line("2")], [["In voice for 01:10", true], undefined]);
-event("GUILD_CREATE", guild("10", [state("2", "101"), state("4", "101")]));
+event("GUILD_CREATE", guild("10", [state("2", "101"), state("3", "101"), state("4", "101")]));
 check("the server sent again: still known", line("4"), ["In voice for 01:10", true]);
 event("VOICE_STATE_UPDATE", state("4", "102", { guild_id: "10" }));
 clock += 3 * S;
