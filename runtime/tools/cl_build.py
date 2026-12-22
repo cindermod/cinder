@@ -16,13 +16,16 @@ includes (cl /sourceDependencies), changed. Another compiler, other flags, anoth
 (CL, _CL_, INCLUDE, CINDER_MSVC_ARM64) or a newer tools\\cl_build.py throws all objects away first.
 Without --dev every file is compiled. Objects of deleted sources are removed in both modes.
 An object is reused only if its own hash and every input's hash are the ones recorded when it was
-compiled: what is compiled loses its entry (on disk) and its old object and dependency file first,
-an input saved while cl ran (it is newer than the compile's start, or the source's hash moved) gets
-no entry, and a missing or broken dependency list gets none either. Each of these compiles the file
-again next time.
+compiled: what is compiled loses its entry (on disk) and its old object and dependency file first;
+an input whose content after cl differs from before it (the source is hashed right before cl, the
+headers at the start of the run), whatever its timestamp says, gets no entry; and a missing or
+broken dependency list gets none either. Each of these compiles the file again next time.
+A header that appears or disappears anywhere in the tree (or an /I folder) can change which file an
+#include finds, which no old dependency list knows: the names of all headers are kept, and when
+they change everything is compiled again.
 Run from runtime\\. Standard library only.
 """
-import argparse, ctypes, glob, hashlib, json, os, subprocess, sys, threading, time
+import argparse, ctypes, glob, hashlib, json, os, subprocess, sys, threading
 from concurrent.futures import ThreadPoolExecutor
 
 sys.stdout.reconfigure(line_buffering=True)
@@ -128,11 +131,43 @@ def own_includes(dep_file):
     return sorted(out)
 
 
-def changed_since(path, start_ns):
-    try:
-        return os.stat(path).st_mtime_ns >= start_ns
-    except OSError:
-        return True
+HEADER_EXTS = (".h", ".hh", ".hpp", ".hxx", ".h++", ".inc", ".inl", ".ipp", ".tcc", ".def")
+
+
+def include_dirs(flags):
+    """The /I folders in flags (also -I, and "/I dir" with a space)."""
+    toks, out = flags.split(), []
+    for i, t in enumerate(toks):
+        if t[:2].lower() in ("/i", "-i") and t[:3].lower() not in ("/im", "-im"):
+            d = t[2:] or (toks[i + 1] if i + 1 < len(toks) else "")
+            if d:
+                out.append(d.strip('"'))
+    return out
+
+
+def header_snapshot(flags, obj_dir):
+    """{path relative to ROOT (or absolute outside it): sha256} of every header in the tree and in
+    the /I folders, objects folder excluded. Its names are the fingerprint of what #include can find."""
+    skip = os.path.normcase(os.path.abspath(obj_dir))
+    roots = [ROOT] + [os.path.abspath(os.path.join(ROOT, d)) for d in include_dirs(flags)]
+    root_n = os.path.normcase(ROOT) + os.sep
+    out = {}
+    for r in roots:
+        for dirpath, dirs, names in os.walk(r):
+            dirs[:] = [d for d in dirs if not d.startswith(".")
+                       and os.path.normcase(os.path.abspath(os.path.join(dirpath, d))) != skip]
+            for n in names:
+                if n.lower().endswith(HEADER_EXTS):
+                    full = os.path.abspath(os.path.join(dirpath, n))
+                    fn = os.path.normcase(full)
+                    key = os.path.relpath(fn, os.path.normcase(ROOT)) if fn.startswith(root_n) else fn
+                    if key not in out:
+                        out[key] = fresh_hash(full)
+    return out
+
+
+def names_fingerprint(snapshot):
+    return hashlib.sha256("\n".join(sorted(snapshot)).encode("utf-8", "surrogatepass")).hexdigest()
 
 
 def up_to_date(entry, obj, src):
@@ -144,10 +179,10 @@ def up_to_date(entry, obj, src):
     return all(file_hash(os.path.join(ROOT, p)) == h for p, h in hashes.items())
 
 
-def save_state(path, stamp_now, objects):
+def save_state(path, stamp_now, headers, objects):
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
-        json.dump({"stamp": stamp_now, "objects": objects}, f, indent=1)
+        json.dump({"stamp": stamp_now, "headers": headers, "objects": objects}, f, indent=1)
     os.replace(tmp, path)
 
 
@@ -186,6 +221,8 @@ def main(argv=None):
     os.makedirs(a.obj, exist_ok=True)
     state_path = os.path.join(a.obj, STATE)
     now = stamp(flags)
+    snapshot = header_snapshot(flags, a.obj)    # before anything compiles
+    headers = names_fingerprint(snapshot)
     state = {}
     if a.dev:
         try:
@@ -196,6 +233,9 @@ def main(argv=None):
         if state.get("stamp") != now:
             if state:
                 print("dev build: the compiler, flags, environment or build script changed: compiling everything")
+            state = {}
+        elif state.get("headers") != headers:
+            print("dev build: a header appeared or disappeared: compiling everything")
             state = {}
     objects = state.get("objects", {}) if a.dev else {}
 
@@ -216,7 +256,7 @@ def main(argv=None):
         for p in (o, o[:-4] + ".dep.json"):
             if os.path.exists(p):
                 os.remove(p)
-    save_state(state_path, now, objects)
+    save_state(state_path, now, headers, objects)
     jobs, why = job_count(a.jobs, len(todo))
     if a.dev:
         names = ", ".join(src for src, _ in todo[:12]) + (", ..." if len(todo) > 12 else "")
@@ -234,7 +274,6 @@ def main(argv=None):
         os.makedirs(os.path.dirname(obj), exist_ok=True)
         dep = obj[:-4] + ".dep.json"
         cmd = f"{CL} {flags} /sourceDependencies {quote(dep)} /Fo{quote(obj)} {quote(src)}"
-        start = time.time_ns()
         before = fresh_hash(os.path.join(ROOT, src))
         r = subprocess.run(cmd, shell=os.name != "nt", capture_output=True, text=True, errors="replace")
         text = (r.stdout + r.stderr).strip()
@@ -253,10 +292,11 @@ def main(argv=None):
         includes = own_includes(dep)
         entry, why_not = None, "no dependency list"
         if includes is not None:
-            paths = [src, *includes]
-            inputs = {p: fresh_hash(os.path.join(ROOT, p)) for p in paths}
-            if inputs[src] != before or any(changed_since(os.path.join(ROOT, p), start) for p in paths):
-                why_not = "an input was saved while it compiled"
+            # Content, not timestamps: what cl may have read is what it was before cl started (the
+            # source right before, headers at the start of the run), and must still be that now.
+            inputs = {p: fresh_hash(os.path.join(ROOT, p)) for p in [src, *includes]}
+            if inputs[src] != before or any(snapshot.get(os.path.normcase(p)) != inputs[p] for p in includes):
+                why_not = "an input changed while it compiled"
             else:
                 entry = {"inputs": inputs, "object": fresh_hash(obj)}
         with lock:
@@ -270,7 +310,7 @@ def main(argv=None):
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(compile_one, todo))
 
-    save_state(state_path, now, objects)
+    save_state(state_path, now, headers, objects)
     if failed:
         print(f"cl_build: {len(failed)} file(s) failed: {', '.join(failed)}")
         return 1

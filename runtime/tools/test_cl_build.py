@@ -125,11 +125,13 @@ def test_header_included_by_a_header(tree):
 def test_deleted_header_fails_instead_of_reusing_the_old_object(tree):
     tree()
     (tree.root / "core" / "inner.h").unlink()
-    code, compiled = tree()
-    assert (code, compiled) == (1, ["a.cpp"])
+    code, compiled = tree()      # a header disappeared: everything is compiled, a.cpp fails
+    assert code == 1 and "a.cpp" in compiled
     assert not (tree.root / "out" / "obj" / "core" / "a.obj").exists()
     (tree.root / "core" / "inner.h").write_text("#define INNER 1\n")
-    assert tree() == (0, ["a.cpp"])
+    code, compiled = tree()
+    assert code == 0 and "a.cpp" in compiled
+    assert tree() == (0, [])
 
 
 def test_deleted_source_drops_its_object(tree):
@@ -268,8 +270,8 @@ def test_source_saved_during_the_first_build_gets_no_entry(tree, monkeypatch):
 def test_compile_without_a_new_dependency_list_keeps_no_old_one(tree, monkeypatch, mode):
     """b.cpp gains a header and compiles, but no (or no usable) dependency file is written: the old
     .dep.json must not stand in for it, so editing the new header still rebuilds b.cpp."""
+    (tree.root / "core" / "new.h").write_text("#define NEW 1\n")   # there from the start: no new name
     tree()
-    (tree.root / "core" / "new.h").write_text("#define NEW 1\n")
     (tree.root / "core" / "b.cpp").write_text('#include "direct.h"\n#include "new.h"\nint b;\n')
     monkeypatch.setenv("FAKE_CL_DEP", mode)
     assert tree() == (0, ["b.cpp"])
@@ -279,3 +281,45 @@ def test_compile_without_a_new_dependency_list_keeps_no_old_one(tree, monkeypatc
     (tree.root / "core" / "new.h").write_text("#define NEW 2\n")
     assert tree() == (0, ["b.cpp"])
     assert tree() == (0, [])
+
+
+def test_header_changed_during_a_compile_with_its_timestamp_kept(tree, monkeypatch):
+    """The header's new content lands while cl runs, but its modification time is set back: the
+    content decides, so the object (made from the old header) gets no entry."""
+    tree()
+    h = tree.root / "core" / "direct.h"
+    (tree.root / "core" / "b.cpp").write_text('#include "direct.h"\nint b2;\n')
+    run = cl_build.subprocess.run
+
+    def fake_run(*args, **kw):
+        r = run(*args, **kw)
+        st = os.stat(h)
+        h.write_text("#define DIRECT 7\n")
+        os.utime(h, ns=(st.st_atime_ns, st.st_mtime_ns))
+        return r
+    monkeypatch.setattr(cl_build.subprocess, "run", fake_run)
+    assert tree() == (0, ["b.cpp"])
+    monkeypatch.setattr(cl_build.subprocess, "run", run)
+    assert tree() == (0, ["b.cpp"])
+    assert tree() == (0, [])
+
+
+def test_new_header_that_shadows_one_found_through_an_include_folder(tree):
+    """b.cpp includes "shadow.h", found in inc\\ through /I. A new core\\shadow.h next to b.cpp is
+    found first from then on: no old dependency list knows it, so everything is compiled again."""
+    flags = "/O2 /Iinc"
+    (tree.root / "inc").mkdir()
+    (tree.root / "inc" / "shadow.h").write_text("#define SHADOW 1\n")
+    (tree.root / "core" / "b.cpp").write_text('#include "shadow.h"\nint b;\n')
+    assert tree(flags=flags) == (0, ["a.cpp", "b.cpp", "c.cpp"])
+    assert tree(flags=flags) == (0, [])
+    (tree.root / "core" / "shadow.h").write_text("#define SHADOW 2\n")
+    assert tree(flags=flags) == (0, ["a.cpp", "b.cpp", "c.cpp"])
+    assert tree(flags=flags) == (0, [])
+    (tree.root / "core" / "shadow.h").unlink()        # and back to inc\shadow.h
+    assert tree(flags=flags) == (0, ["a.cpp", "b.cpp", "c.cpp"])
+    assert tree(flags=flags) == (0, [])
+
+
+def test_include_dirs():
+    assert cl_build.include_dirs('/nologo /I. /Ithird_party\\json -I x /imsvc y') == [".", "third_party\\json", "x"]
