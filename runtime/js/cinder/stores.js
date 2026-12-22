@@ -95,7 +95,10 @@ function putChannel(c, guildId) {
     if (!c?.id) return undefined;
     const old = channels.get(c.id);
     if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    // Who may do what in it, and its name. A new one only when it is open: big servers make threads all the time.
+    const looks = o => `${o.name}\0${JSON.stringify(o.permission_overwrites ?? null)}`, before = old && C.host.full() ? looks(old) : undefined;
     const ch = Object.assign(old ?? {}, c);
+    if (before !== undefined ? before !== looks(ch) : !old && c.id === selectedChannelId) drawAgain();
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
     ch.isDM ??= () => ch.type === 1;
