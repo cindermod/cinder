@@ -194,6 +194,7 @@ def test_a_map_that_is_withdrawn_takes_the_patch_out(w):
     w.run()
     T.write(w.runtime, b"runtime 22")
     w.maps = []
+    assert w.run("--build-only") == 0 and w.kind() == "stock"       # the watcher's round does it already
     w.run()
     assert w.started[-1] == (exe_of(w), "stock") and not w.with_cinder[-1]
 
