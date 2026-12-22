@@ -183,7 +183,8 @@ def main(argv=None):
     objects = {o: e for o, e in objects.items() if o in {u[1] for u in units}}
     jobs, why = job_count(a.jobs, len(todo))
     if a.dev:
-        print(f"dev build: {len(todo)} of {len(units)} files changed, {jobs} jobs ({why})")
+        names = ", ".join(src for src, _ in todo[:12]) + (", ..." if len(todo) > 12 else "")
+        print(f"dev build: {len(todo)} of {len(units)} files changed, {jobs} jobs ({why})" + (f": {names}" if todo else ""))
     else:
         print(f"compiling {len(units)} files, {jobs} jobs ({why})")
 
