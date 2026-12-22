@@ -9,7 +9,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 foreach ($name in 'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop') {
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop', 'Remove-ProtoValue') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -207,6 +207,36 @@ try {
     Check 'no record and no Discord: not done' "$($script:NotBack.Count) not back | kept $(@($script:Record['takeover']).Count)" '1 not back | kept 1'
     Url "`"$script:CinderHome\app\Cinder.exe`""; Restore-Protocol
     Check 'links without Discord: removed' (UrlNow) 'none'
+    # nothing recorded, no Discord: of the command and the icon only the one that points into Cinder goes, and what
+    # somebody else put beside them stays
+    $other = '"C:\x\Other.exe" "%1"'; $mine = "`"$script:CinderHome\app\Cinder.exe`""
+    function Link($Command, $Icon, [string]$Beside) {
+        Remove-Item -LiteralPath $script:ProtoRoot -Recurse -Force -ErrorAction SilentlyContinue
+        New-Item -Path $script:ProtoRoot -Force | Out-Null
+        Set-ItemProperty -LiteralPath $script:ProtoRoot -Name '(default)' -Value 'URL:discord'; Set-ItemProperty -LiteralPath $script:ProtoRoot -Name 'URL Protocol' -Value ''
+        foreach ($k in @($script:ProtoKey, $Command), @($script:ProtoIcon, $Icon)) { if ($k[1]) { New-Item -Path $k[0] -Force | Out-Null; Set-ItemProperty -LiteralPath $k[0] -Name '(default)' -Value $k[1] } }
+        if ($Beside) { New-Item -Path "$($script:ProtoRoot)\$Beside" -Force | Out-Null }
+    }
+    function LinkNow {
+        if (-not (Test-Path -LiteralPath $script:ProtoRoot)) { return 'gone' }
+        $n = Proto-Now; $keys = @(Get-ChildItem -LiteralPath $script:ProtoRoot -Recurse | ForEach-Object { $_.Name.Substring($_.Name.IndexOf('\discord\') + 9) } | Sort-Object) -join ','
+        return "$($n.command) | $($n.icon) | $($n.existed) | $keys"
+    }
+    foreach ($record in @{}, @{ protocol_before = [pscustomobject]@{ command = $null; icon = $null; existed = $false } }) {
+        $script:Record = $record
+        Link $other $mine; Restore-Protocol
+        Check 'only the icon is ours: somebody else''s command stays' (LinkNow) "$other |  | True | shell,shell\open,shell\open\command"
+        Link $mine 'C:\x\their.ico'; Restore-Protocol
+        Check 'only the command is ours: somebody else''s icon stays' (LinkNow) ' | C:\x\their.ico | True | DefaultIcon'
+        Link $mine $mine 'shell\theirs'; Restore-Protocol
+        Check 'both are ours: what is beside them stays' (LinkNow) ' |  | True | shell,shell\theirs'
+        Link $mine $mine; Restore-Protocol
+        Check 'both are ours, and nothing else is there: all of it goes' (LinkNow) 'gone'
+    }
+    $script:Record = @{ protocol_before = [pscustomobject]@{ command = $null; icon = $null; existed = $true } }
+    Link $mine $mine 'shell\open\ddeexec'; Restore-Protocol
+    Check 'one that had no command before Cinder: only ours goes' (LinkNow) ' |  | True | shell,shell\open,shell\open\ddeexec'
+    $script:Record = @{}
     Url "`"$script:CinderHome\ptb\app\Cinder.exe`""; Restore-Protocol
     Check 'links of Cinder PTB stay' (UrlNow) '"Cinder\ptb\app\Cinder.exe"'
 } finally { Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }

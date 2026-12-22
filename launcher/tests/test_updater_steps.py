@@ -188,6 +188,24 @@ def test_a_new_download_that_cannot_be_recorded():
         check_downloads(h, f"{times} times")
 
 
+def test_a_found_release_that_cannot_be_recorded():
+    """0.16.0 is found, but update.json still names 0.15.0: a download now would be recorded as 0.15.0, and
+    the cleanup would delete both. Nothing is downloaded, and 0.15.0 stays ready."""
+    h, real, failed = home(), updater.write_json, []
+    h.request("check")
+
+    def write(path, value):
+        if path == h.paths.state and value.get("latest") == "0.16.0" and not failed:
+            failed.append(value["state"])
+            raise OSError(28, "No space left on device")
+        return real(path, value)
+    with mock.patch.object(updater, "write_json", write):
+        newer(h, 1e9)
+    assert failed == ["available"]
+    assert downloads(h) == ["0.15.0"] and h.state()["latest"] == "0.15.0", (h.state(), downloads(h))
+    check_downloads(h, "found, not recorded")
+
+
 def test_every_step_of_a_newer_download():
     h = home()
     h.request("check")
@@ -199,7 +217,8 @@ def test_every_step_of_a_newer_download():
             for n, step in enumerate(steps, 1):
                 if mode == "half" and not step.startswith("write "):
                     continue
-                if os.name == "nt" and not (mode == "rest" and step.startswith("replace ")):
+                if os.name == "nt" and not (mode == "rest" and step.startswith("replace ")
+                                            or mode == "once" and step == "write update.json.lock"):   # (each record)
                     continue
                 h = home()
                 h.request("check")
