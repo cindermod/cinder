@@ -22,14 +22,15 @@
 // listeners) for up to 4 seconds; if the provider fails or is too slow, Discord's Klipy results
 // stay. The media format and locale come from Phoenix's request (a format asked for is the one
 // handed back; Phoenix asks for mp4 and plays search tiles as video, the preview too). Not on
-// Cinder: the provider selector in the picker (only in the plugin's settings) and the /tenor
-// command.
+// Cinder: the provider selector in the picker (only in the plugin's settings). The /tenor command
+// is in command.tsx.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 
+import { tenorCommand } from "./command";
 import * as GiphyProvider from "./giphy";
 import * as TenorProvider from "./tenor";
 
@@ -58,7 +59,7 @@ let cachedCategories: TrendingCategoriesData | null = null;
 const settings = definePluginSettings({
     provider: {
         type: OptionType.SELECT,
-        description: "The provider to use. You can also change this directly in the GIF picker",
+        description: "The provider to use, in the GIF picker and for /tenor",
         options: [
             { label: "Tenor", value: "tenor", default: true },
             { label: "Giphy", value: "giphy" },
@@ -71,9 +72,12 @@ const settings = definePluginSettings({
 const providers = { tenor: TenorProvider, giphy: GiphyProvider };
 const provider = () => settings.store.provider === "klipy" ? null : providers[settings.store.provider as "tenor" | "giphy"];
 
+let locale = "en-US";   // the last one Phoenix asked with
+
 function params(path: string) {
     const q = path.indexOf("?");
     const p = new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
+    locale = p.get("locale") || locale;
     return {
         get: (k: string) => p.get(k) ?? "",
         mediaFormat: p.get("media_format") ?? "",
@@ -169,6 +173,11 @@ export default definePlugin({
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",
     authors: [Devs.Lunascape, Devs.Ven],
     settings,
+
+    // Klipy is Discord's own and has no search a plugin can ask for a command, so that is Tenor's.
+    commands: [tenorCommand(() => settings.store.provider === "giphy"
+        ? { provider: GiphyProvider, name: "Giphy", locale }
+        : { provider: TenorProvider, name: "Tenor", locale })],
 
     httpResponse: {
         "GET /gifs/search": handle,
