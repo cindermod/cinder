@@ -53,6 +53,7 @@ REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
 import keep  # noqa: E402  (backups: written once, never over another)
+from keep import PART  # noqa: E402
 from buildinfo import sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
@@ -1563,6 +1564,9 @@ def uninstall(root, purge, force):
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
     remove_ours(root, (SECOND_TRY & here) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
+    for part in glob.glob(os.path.join(glob.escape(root), "backup", "*", "*" + PART)):   # keep.py, cut short: never a backup
+        with contextlib.suppress(OSError):
+            os.remove(part)
     remove_empty(os.path.join(root, "backup"))   # what is still in it was the user's and could not be put back
     if left:
         log(f"Cinder is uninstalled, but this could not be removed or put back (in {root}): {', '.join(left)}. "

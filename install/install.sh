@@ -2291,6 +2291,7 @@ remove_installer_files() {
       case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
       if [ -e "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
    done
+   act rm -f "$state_dir/backup/bin/discord.part"   # (keep_once, cut short: never a backup)
    # a second try, after the first one removed the app: only empty folders are left
    if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then rmdir "$state_dir/backup/bin" "$state_dir/backup" "$state_dir" 2>/dev/null; fi
    return 0
