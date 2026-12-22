@@ -147,6 +147,7 @@ def test_every_step_of_an_uninstall():
 
 
 THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
+          "app/patcher/__pycache__/keep.cpython-notes.pyc", "app/patcher/__pycache__/keep.pyc",
           "launcher.log/child.txt", "health.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
           "app.prev/patcher/also mine.txt", "updates/a list.txt", "updates/0.9.0 notes/c.txt")
 
@@ -187,6 +188,27 @@ def test_a_file_beside_the_users_own_is_never_written_over():
         assert open(path).read() == "own" and not os.path.exists(saved)
         assert [open(p).read() for p in taken] == ["mine", "mine"]
         assert sorted(os.listdir(os.path.dirname(path))) == ["discord", "discord.cinder-new", "discord.new"]
+
+
+EMPTY = ("app/empty", "app/patcher/empty", "app.old/unrelated/deep", "app.failed/patcher/empty", "runtime/empty",
+         "updates/empty", "backup/mine", "backup/bin/empty")
+
+
+def test_an_empty_folder_of_the_users_stays():
+    """Also in a folder that has one of Cinder's names and nothing of Cinder's in it."""
+    with t.temp_home() as h:
+        setup(h)
+        with contextlib.redirect_stderr(io.StringIO()):
+            install(h)
+        for name in EMPTY:
+            os.makedirs(os.path.join(h.root, *name.split("/")))
+        for _ in range(2):
+            rc, said = uninstall(h)
+            assert rc == 0, said
+            folders = {os.path.relpath(os.path.join(d, n), h.root).replace(os.sep, "/") for d, dirs, _ in os.walk(h.root) for n in dirs}
+            assert set(EMPTY) <= folders, set(EMPTY) - folders
+            assert not [f for d, _, files in os.walk(h.root) for f in files]
+            assert os.path.join("app", "patcher", "empty") in said, said
 
 
 def test_a_file_of_the_users_in_app_or_runtime_stays():

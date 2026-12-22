@@ -1627,7 +1627,7 @@ def our_files(folder):
         names += [f"patcher/{m}.py" for m in sorted(modules)]
         if os.path.isdir(cache) and not os.path.islink(cache):
             names += [f"patcher/__pycache__/{n}" for n in sorted(os.listdir(cache))
-                      if re.fullmatch(r"(\w+)\.cpython-\w+(\.opt-\d)?\.pyc", n, re.A) and n.split(".")[0] in modules]
+                      if re.fullmatch(r"(\w+)\.cpython-3\d{1,2}t?(\.opt-[12])?\.pyc", n, re.A) and n.split(".")[0] in modules]
         if os.path.islink(os.path.join(folder, "patcher")):
             names = [n for n in names if "/" not in n]
         names = [n for n in names if n not in APP_LAST] + \
@@ -1636,10 +1636,10 @@ def our_files(folder):
 
 
 def not_ours(root):
-    """The files left in Cinder's folders, which Cinder did not put there."""
+    """What is left in Cinder's folders (files, links, empty folders), which Cinder did not put there."""
     return [os.path.relpath(os.path.join(d, n), root) for f in (*APP_FOLDERS, "runtime", "updates") if not os.path.islink(os.path.join(root, f))
             for d, dirs, files in os.walk(os.path.join(root, f))
-            for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(d, x))])]
+            for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(d, x)) or not os.listdir(os.path.join(d, x))])]
 
 
 def remove_folder(root, name, left):
@@ -1656,7 +1656,7 @@ def remove_folder(root, name, left):
             log(f"could not remove {f}: {e}")
             left.append(os.path.relpath(f, root))
             return
-        remove_empty(path)
+        remove_empty(root, name)
         return
     if name == "venv" and not os.path.islink(path):
         try:
@@ -1671,15 +1671,19 @@ def remove_folder(root, name, left):
     remove_ours(root, {name}, left, folders=True)
 
 
-def remove_empty(path):
-    """The folders in path that are empty, and path itself when nothing is left. Never a file, never through a link."""
-    if os.path.islink(path) or not os.path.isdir(path):
-        return
-    for d, _, _ in os.walk(path, topdown=False):
-        try:
-            os.rmdir(d)
-        except OSError:
-            pass   # something is in it: it stays
+# The folders Cinder itself makes in its data folder, inner ones first. Only these are ever removed for being empty.
+FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates",
+           *(d + sub for d in APP_FOLDERS for sub in ("/patcher/__pycache__", "/patcher", "")))
+
+
+def remove_empty(root, name=""):
+    """Those of FOLDERS that are empty, with name only that one and those in it. Never through a link."""
+    for folder in FOLDERS:
+        path = os.path.join(root, *folder.split("/"))
+        top = os.path.join(root, folder.split("/")[0])
+        if (not name or folder.split("/")[0] == name) and not os.path.islink(top) and not os.path.islink(os.path.dirname(path)):
+            with contextlib.suppress(OSError):   # something is in it, or it isn't there
+                os.rmdir(path)
 
 
 def uninstall(root, purge, force):
@@ -1741,8 +1745,7 @@ def uninstall(root, purge, force):
     for part in glob.glob(os.path.join(glob.escape(root), "backup", "*", "*" + PART)):   # keep.py, cut short: never a backup
         with contextlib.suppress(OSError):
             os.remove(part)
-    for name in ("backup", "runtime", "updates", *APP_FOLDERS):   # what is still in them is the user's
-        remove_empty(os.path.join(root, name))
+    remove_empty(root)   # what is still in them is the user's
     # (also a folder with the name of one of Cinder's files: it isn't one)
     theirs = not_ours(root) + sorted(n for n in here if os.path.isdir(os.path.join(root, n)) and
                                      any(fnmatch.fnmatchcase(n, p) for p in (*OURS_FILES, *DATA_NAMES))) if not left else []
