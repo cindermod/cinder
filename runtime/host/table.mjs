@@ -96,11 +96,12 @@ if (process.argv.includes("--plugins")) {
     };
     const { info } = await (await import("./build.mjs")).runtime(folders);
     const list = needs => needs.map(n => [n].flat().join(" or ")).join(", ") || "-", say = text => process.stdout.write(`${text}\n`);
-    const count = { "work, as far as the files say": 0, "wait for something": 0, "left out": 0 }, one = (what, text) => { count[what]++; say(text); };
+    const count = { "have everything they use": 0, "work without a part, which their page names": 0, "wait for something": 0, "left out": 0 }, one = (what, text) => { count[what]++; say(text); };
     for (const p of info.plugins.sort((a, b) => a.name.localeCompare(b.name, "en"))) {
         if (p.leftOut) { one("left out", `${p.name}: left out. ${p.leftOut}`); continue; }
-        const lacks = p.needs.filter(n => ![n].flat().some(there));
-        one(lacks.length ? "wait for something" : "work, as far as the files say", `${p.name}${lacks.length ? `: waits for ${list(lacks)}` : ""}\n    needs: ${list(p.needs)}\n    also uses: ${p.also.map(f => there(f) ? f : `${f} (not there)`).join(", ") || "-"}`);
+        const lacks = p.needs.filter(n => ![n].flat().some(there)), without = [...p.needs.flat(), ...p.also].filter(f => !there(f));
+        one(lacks.length ? "wait for something" : without.length ? "work without a part, which their page names" : "have everything they use",
+            `${p.name}${lacks.length ? `: waits for ${list(lacks)}` : without.length ? `: without ${without.join(", ")}` : ""}\n    needs: ${list(p.needs)}\n    also uses: ${p.also.map(f => there(f) ? f : `${f} (not there)`).join(", ") || "-"}`);
     }
     say(Object.entries(count).map(([what, n]) => `${n} ${what}`).join(", "));
 }
