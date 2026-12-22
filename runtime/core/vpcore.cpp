@@ -6,6 +6,7 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
+#include "core/log_clean.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
@@ -46,12 +47,29 @@
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
 
+static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+
+static void open_log(const std::wstring& dir) {
+    if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
+    const std::wstring path = dir + L"/vpcore.log";
+    if (cinder_log_is_other(_wfopen(path.c_str(), L"rb"), g_log_ids))
+        if (FILE* f = _wfopen(path.c_str(), L"wb")) fclose(f);   // see cinder_log_is_other
+    g_log = _wfsopen(path.c_str(), L"a", _SH_DENYNO);
+    if (!g_log) return;
+    fseek(g_log, 0, SEEK_END);
+    if (ftell(g_log) == 0) { fprintf(g_log, "%s\n", cinder_log_note(g_log_ids)); fflush(g_log); }
+}
+
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(g_log_mu);
+    static char line[16384];   // not on the stack: a crash is logged with what is left of it
+    va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
+    if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
+    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
     fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fwrite(line, 1, len, g_log);
     fputc('\n', g_log); fflush(g_log);
 }
 
@@ -400,7 +418,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         CoTaskMemFree(local);
         CreateDirectoryW(dir.c_str(), nullptr);
         g_dir = dir;
-        g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
+        open_log(dir);
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
@@ -418,7 +436,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
+        vp_log("vpcore: second Discord.exe (pid=%lu, %s), staying inactive", GetCurrentProcessId(),
+               wcsstr(GetCommandLineW(), L"discord:") ? "with a link" : "no link");
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
         // Discord" ends it) must not make the next Discord.exe think Cinder already runs.
         if (core_mutex) CloseHandle(core_mutex);
@@ -427,7 +446,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
     g_dir = plat::data_dir().wstring();
-    if (!g_dir.empty() && !g_log) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    if (!g_dir.empty() && !g_log) open_log(g_dir);
     uint8_t* exe = cinder_exe_lo();
     // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
     // arguments to the running client and exits. The lock goes with the process.
@@ -458,7 +477,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
-    if (!g_map_early) { vp_log("no symbol map at %ls", (module_dir(nullptr) + L"/vp-symbols.json").c_str()); return 0; }
+    if (!g_map_early) { vp_log("no symbol map beside libcinder.so"); return 0; }
     vp_log("cinder: crash reports %s", g_crash_off ? "off (gate patched)" : "NOT turned off");
     // A fault in a hooked function would be reported with Cinder in it: no hooks unless the
     // reporter is off (as on Windows and macOS).
@@ -467,7 +486,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_map_loaded) {
         std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
         std::string json;
-        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        if (!read_map(map, &json)) { vp_log("no symbol map beside vpcore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
     }
 #endif
@@ -689,8 +708,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
-    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty())
-        g_log = _wfsopen((dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) open_log(dir);
     load_map_early();
     cinder_fault_handler_install();
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);

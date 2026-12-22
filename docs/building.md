@@ -125,6 +125,18 @@ CINDER_SANITIZE=address,undefined sh runtime/build.sh
 for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo "FAILED: $t"; done
 ```
 
+## The log
+
+People share `vpcore.log` (`cinder.log` on a Mac), `launcher.log` and `install.log` when they ask for help. A line may have
+kinds, counts, lengths, times, versions, the names of Cinder's own plugins, status numbers and routes, and never a name, a
+link or anything somebody typed or received. `runtime/test/private_core_logs_test.mjs` and `private_logs_test.mjs` read every
+line in the sources; a new text in one has to go on the list there.
+
+Ids, what follows the site in a link, and the user's name in a path are taken out of each line as it is written
+(`runtime/core/log_clean.h`, `clean_log` in `patcher/buildinfo.py`), so a line can have an id. To see ids while debugging, make
+an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first line of the log says which of
+the two it is, and the log is started again when that changes, so the line is true for all of it.
+
 ## Tests
 
 | What | Command |

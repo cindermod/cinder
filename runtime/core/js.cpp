@@ -822,7 +822,7 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string path = arg_str(ctx, argv[0]);
     if (!navigate_path_ok(path)) {
-        vp_log("navigate: refused %.80s (only /channels/... with numeric ids)", path.c_str());
+        vp_log("navigate: refused a path of %zu bytes (only /channels/... with numeric ids)", path.size());
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;
@@ -1144,7 +1144,7 @@ void dev_reload() {
         while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) folder.pop_back();
         if (folder.empty() || folder.find_first_of("/\\") != std::string::npos || folder == "..") continue;
         std::string path = "plugins/" + folder + "/index.js", src;
-        if (!source_of(path, src)) { vp_log("js: reload %s: %s not found", folder.c_str(), path.c_str()); continue; }
+        if (!source_of(path, src)) { vp_log("js: reload %s: its index.js was not found", folder.c_str()); continue; }
         call_cinder("beginReload", {});
         bool ok;
         {
@@ -1278,7 +1278,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
         g_dev_dir = upath(dev);
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
-        vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
+        vp_log("js: development mode, JS from the folder in CINDER_JS_DIR first");
     }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.

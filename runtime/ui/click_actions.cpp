@@ -34,6 +34,7 @@
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
+#include "core/log_clean.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
 
 namespace {
@@ -549,7 +550,7 @@ void click_actions_run_later(const std::string& res) {
     } catch (const std::exception& e) {
         // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
         static std::atomic<bool> told{false};
-        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", cinder_error_text(e).c_str());
     }
 #else
     (void)post_in; (void)at;

@@ -310,7 +310,7 @@ void __fastcall on_switch(Capture* self, uint8_t checked, void*, void* app) {
         size_t i = plugin_of(a);
         if (i < list.size()) {
             themes_set_enabled(list[i].file, checked != 0);
-            vp_log("native page: theme %s -> %d", list[i].file.c_str(), (int)checked);
+            vp_log("native page: theme %zu of %zu -> %d", i + 1, list.size(), (int)checked);
             themes_apply(app);
         }
         native_page_request_redraw();
@@ -760,7 +760,7 @@ void relaunch_now() {
     if (!ok) { vp_log("settings: relaunch failed (CreateProcess %lu)", GetLastError()); return; }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    vp_log("settings: relaunch via the patched Discord.exe (%ls), pid %lu waits for %lu", exe, pi.dwProcessId, GetCurrentProcessId());
+    vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)
@@ -773,7 +773,7 @@ void relaunch_now() {
         vp_log("settings: relaunch failed (%s)", app.empty() ? "not Cinder's copy" : "spawn");
         return;
     }
-    vp_log("settings: relaunch via open -n %s", app.c_str());
+    vp_log("settings: relaunch via open -n");
     cinder_settings_flush();
     _exit(0);
 #else
@@ -782,7 +782,7 @@ void relaunch_now() {
         vp_log("settings: relaunch failed (%s)", relaunch_possible() ? "spawn" : "no CINDER_LAUNCHER");
         return;
     }
-    vp_log("settings: relaunch via the launcher %s", launcher);
+    vp_log("settings: relaunch via the launcher");
     cinder_settings_flush();
     _exit(0);
 #endif
@@ -1801,7 +1801,7 @@ void add_search(DivBuf& root) {
         std::lock_guard<std::mutex> lk(g_debug_mu);
         if (g_debug_search_set) {
             g_debug_search_set = false;
-            vp_log("native page: debug: search \"%s\" %s", g_debug_search.c_str(),
+            vp_log("native page: debug: search of %zu bytes %s", g_debug_search.size(),
                    entity_field_set(g_app, g_search, g_debug_search) ? "set" : "NOT set");
         }
     }

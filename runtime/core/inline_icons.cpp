@@ -445,7 +445,7 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
             float radii[4] = {r, r, r, r};
             void* err = g_paint_image(window, draws[i].b, draws[i].b, radii, arc, 0, 0);
             if (err) {
-                if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw image %s", m->url.c_str());
+                if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw an image (%.0fx%.0f)", m->w, m->h);
                 (*(void (**)(void*))*(void**)err)(err);
             } else if (InterlockedIncrement(&g_img_painted) == 1) {
                 vp_log("inline icons: first image drawn (%.0fx%.0f)", draws[i].b[2], draws[i].b[3]);
@@ -461,10 +461,10 @@ void paint_draws(const Draw* draws, int n, void* window, void* app) {
         void* err = g_paint(window, draws[i].b, path, s->svg.empty() ? nullptr : (const uint8_t*)s->svg.data(),
                             s->svg.size(), kIdentity, draws[i].hsla, app);
         if (err) {
-            if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw %s", s->path.c_str());
+            if (InterlockedIncrement(&g_errors) <= 3) vp_log("inline icons: could not draw an icon (%s)", s->svg.empty() ? "Discord's" : "a plugin's");
             (*(void (**)(void*))*(void**)err)(err);   // anyhow::Error: drop through its vtable
         } else if (InterlockedIncrement(&g_painted) == 1) {
-            vp_log("inline icons: first icon drawn (%s, %.0fpx)", s->path.c_str(), draws[i].b[2]);
+            vp_log("inline icons: first icon drawn (%.0fpx)", draws[i].b[2]);
         }
         int tip = draws[i].tip;   // hover shows it
         if (!err && tip >= 0 && tip < g_tip_count.load(std::memory_order_acquire)) cinder_tooltip_region(draws[i].b, *g_tips[tip], window, app);
@@ -840,8 +840,7 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
             uint8_t* arc = r.status >= 200 && r.status < 300 && !r.body.empty() ? decode_image(r.body, mw, mh, id) : nullptr;
             if (!arc) {
                 fresh->state.store(2);
-                vp_log("inline icons: image failed (HTTP %d%s%s): %s", r.status, r.error.empty() ? "" : ", ",
-                       r.error.c_str(), fresh->url.c_str());
+                vp_log("inline icons: an image failed (HTTP %d%s)", r.status, r.error.empty() ? "" : ", no answer");
                 return;
             }
             fresh->arc.store(arc, std::memory_order_release);

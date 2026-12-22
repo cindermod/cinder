@@ -278,7 +278,7 @@ void time_pre(uint64_t* regs, uint64_t* stack) {
     memcpy((void*)p, &ours, sizeof ours);
     if (old.cap) g_dealloc(old.ptr, old.cap, 1);
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 3) vp_log("header: message %llu: \"%s\"", (unsigned long long)id, full.c_str());
+    if (logged.fetch_add(1) < 3) vp_log("header: message %llu: %zu bytes added to the time", (unsigned long long)id, full.size() - (size_t)old.len);
 }
 
 // ================================================================================ author name
@@ -718,10 +718,10 @@ void text_pre(uint64_t* regs, uint64_t*) {
         void* err = g_paint(window, draws[i].b, path, s->svg.empty() ? nullptr : (const uint8_t*)s->svg.data(),
                             s->svg.size(), kIdentity, draws[i].hsla, app);
         if (err) {
-            if (g_errors.fetch_add(1) < 3) vp_log("inline icons: could not draw %s", s->path.c_str());
+            if (g_errors.fetch_add(1) < 3) vp_log("inline icons: could not draw an icon (%s)", s->svg.empty() ? "Discord's" : "a plugin's");
             (*(void (**)(void*))*(void**)err)(err);   // anyhow::Error: drop through its vtable
         } else if (g_painted.fetch_add(1) == 0) {
-            vp_log("inline icons: first icon drawn (%s, %.0fpx at %.0f,%.0f)", s->path.c_str(), draws[i].b[2],
+            vp_log("inline icons: first icon drawn (%.0fpx at %.0f,%.0f)", draws[i].b[2],
                    draws[i].b[0], draws[i].b[1]);
         }
     }

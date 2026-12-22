@@ -25,6 +25,7 @@
 #include <thread>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
 void http_mac_install();                                             // platform/mac/http_mac.cpp
@@ -170,6 +171,19 @@ void cinder_main() {
     cinder_js_start();
 }
 
+bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+
+void open_log(const std::filesystem::path& dir) {
+    if (FILE* f = fopen((dir / "log-ids.txt").c_str(), "rb")) { g_log_ids = true; fclose(f); }
+    const std::filesystem::path path = dir / "cinder.log";
+    if (cinder_log_is_other(fopen(path.c_str(), "rb"), g_log_ids))
+        if (FILE* f = fopen(path.c_str(), "wb")) fclose(f);   // see cinder_log_is_other
+    g_log = fopen(path.c_str(), "a");
+    if (!g_log) return;
+    fseek(g_log, 0, SEEK_END);
+    if (ftell(g_log) == 0) { fprintf(g_log, "%s\n", cinder_log_note(g_log_ids)); fflush(g_log); }
+}
+
 bool g_start_main = false;   // constant-initialised: set by the constructor, read by init_last.cpp's
 
 // Runs as the first of libcinder's initialisers: dyld runs this file's constructor before the
@@ -184,7 +198,7 @@ __attribute__((constructor)) void cinder_ctor() {
     if (!is_phoenix_main()) return;
     cinder_dir() = plat::data_dir();
     if (cinder_dir().empty()) return;
-    g_log = fopen((cinder_dir() / "cinder.log").c_str(), "a");
+    open_log(cinder_dir());
     load_map_early();
     g_start_main = true;
 }
@@ -205,11 +219,15 @@ void vp_log(const char* fmt, ...) {
     gettimeofday(&tv, nullptr);
     struct tm t{};
     localtime_r(&tv.tv_sec, &t);
-    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.tm_hour, t.tm_min, t.tm_sec, (int)(tv.tv_usec / 1000));
+    static char line[16384];
     va_list ap;
     va_start(ap, fmt);
-    vfprintf(g_log, fmt, ap);
+    int n = vsnprintf(line, sizeof line, fmt, ap);
     va_end(ap);
+    if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
+    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
+    fprintf(g_log, "%02d:%02d:%02d.%03d ", t.tm_hour, t.tm_min, t.tm_sec, (int)(tv.tv_usec / 1000));
+    fwrite(line, 1, len, g_log);
     fputc('\n', g_log);
     fflush(g_log);
 }
