@@ -42,6 +42,14 @@ class InPlaceError(Exception):
     """Not done, and Discord's files are as they were unless the message says otherwise."""
 
 
+class InUse(InPlaceError):
+    """Discord runs, or another run is busy with the folder: nothing was changed, try again later."""
+
+
+class OtherMap(InPlaceError):
+    """Patched with another map: restore() it first."""
+
+
 class NeedsReinstall(InPlaceError):
     """A file can't be put back: it is neither stock nor what the record patched, or the record is
     unusable. Only a stock reinstall helps."""
@@ -218,7 +226,7 @@ def _only_one(folder):
                 import fcntl
                 fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
-            raise InPlaceError("Cinder is already changing this Discord build") from e
+            raise InUse("Cinder is already changing this Discord build") from e
         yield
 
 
@@ -259,7 +267,7 @@ def _need_unlocked(paths):
         except FileNotFoundError:
             pass                # one of Cinder's files that isn't there yet
         except OSError as e:
-            raise InPlaceError(f"{os.path.basename(p)} is in use or can't be written; close Discord first ({e})") from e
+            raise InUse(f"{os.path.basename(p)} is in use or can't be written; close Discord first ({e})") from e
 
 
 # --- the record
@@ -386,7 +394,7 @@ def _patch(folder, m, edits, add):
     if old is None or not _same_files(old, files):
         # patched by another map (another Cinder), or by this one without its record
         if old is not None and check(folder, old)["state"] != "stock":
-            raise InPlaceError("this build is already patched differently: restore it first")
+            raise OtherMap("this build is already patched differently: restore it first")
         if any(state[rel] == PATCHED for rel in files):
             raise NeedsReinstall("Discord is patched, but its unpatch record is missing")
     bad = [rel for rel, s in state.items() if s in (OTHER, MISSING)]
@@ -533,3 +541,56 @@ def _restore(folder, rec):
     if bad:
         raise NeedsReinstall(f"neither stock nor patched by Cinder: {', '.join(bad)} (the other files are stock again)")
     return {rel: "restored" if state[rel] == PATCHED else "already stock" for rel in rec["files"]}
+
+
+def put_stock(folder, stock, members, own=None):
+    """The way out of NeedsReinstall: put Discord's own files in from its official package.
+
+    stock: {rel: sha256} of the files that must be stock (from Discord's installer.db, or a record).
+    members: (rel, binary file) pairs, read once, in any order; only files that aren't stock yet are
+    taken, and only when their sha256 is the stock one. own: {name: [sha256] or None for any} of
+    Cinder's added files when there is no usable record. Nothing is changed unless every such file was in members.
+    Returns the files replaced."""
+    with _only_one(folder):
+        try:
+            rec = load_record(folder)
+        except NeedsReinstall:
+            rec = None
+        own = dict(rec["added"] if rec else own or {})
+        clean(folder)
+        bad = {rel for rel, h in stock.items() if _sha_or_none(_path(folder, rel)) != h}
+        ready = set()
+        # as in a restore: what loads Cinder goes first
+        order = sorted(bad, key=lambda rel: ("/" in rel, not rel.lower().endswith(".exe"), rel))
+        try:
+            with _io("putting stock files back"):
+                _need_unlocked(_path(folder, rel) for rel in bad)
+                for rel, src in members if bad else ():
+                    if rel not in bad or rel in ready:
+                        continue
+                    os.makedirs(os.path.dirname(_path(folder, rel)), exist_ok=True)
+
+                    def write(f, src=src):
+                        h = hashlib.sha256()
+                        while b := src.read(CHUNK):
+                            h.update(b)
+                            f.write(b)
+                        return h.hexdigest()
+                    if _write_new(_path(folder, rel), write) != stock[rel]:
+                        raise InPlaceError(f"{rel}: Discord's package has another file than this build")
+                    ready.add(rel)
+                    if ready == bad:
+                        break
+                if ready != bad:
+                    raise InPlaceError(f"not in Discord's package: {', '.join(sorted(bad - ready))}")
+                _need_unlocked(_path(folder, rel) for rel in bad)
+                for rel in order:
+                    _put(_path(folder, rel))
+                for n, shas in own.items():
+                    if shas is None or _sha_or_none(_path(folder, n)) in shas:
+                        _drop(_path(folder, n))
+                _drop(os.path.join(folder, RECORD_NAME))
+        except BaseException:
+            clean(folder)
+            raise
+    return order

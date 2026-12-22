@@ -110,6 +110,12 @@ If anything below is not true, that is a vulnerability: please report it.
   header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
   paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
   `%5c`.
+- **Patching Discord in place** (`docs/in-place.md`, off unless `launcher.json` has `"in_place":
+  true`): Discord's own files are changed only from a signed patch map, never from a local scan, and
+  only while Discord is closed. The original bytes are kept in a record next to them, and a restore
+  counts only when each file has its stock SHA-256 again. A file that can't be restored is
+  downloaded from Discord's own servers and used only when its SHA-256 is the one Discord's updater
+  recorded for the installed build (`installer.db`), or the one in the record.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 - **Updates ask first:** the release manifest is not signed yet, so its sums are only as

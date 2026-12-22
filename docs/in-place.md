@@ -1,6 +1,6 @@
 # Patching Discord in place
 
-Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode will patch the installed Discord itself instead of a copy, without keeping a backup copy. **So far only the file step exists (`patcher/inplace.py`), and nothing uses it yet:** the installers still patch a copy, and Discord's own files stay untouched.
+Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode will patch the installed Discord itself instead of a copy, without keeping a backup copy. **It is off:** the Windows launcher can do it when `launcher.json` has `"in_place": true`, but no installer sets that yet. Without it the launcher patches a copy, as before, and Discord's own files stay untouched.
 
 ## The unpatch record
 
@@ -35,6 +35,7 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 | `patch(folder, map, expect, add)` | Patches a build folder from a signed map (every check in `mapapply.check_map`) and adds Cinder's own files |
 | `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` can hold Discord's own checksums (`installer.db`), which the record must match |
 | `check(folder)` | Hashes the files and says what the folder is |
+| `put_stock(folder, stock, members)` | Puts in files from Discord's own package where `restore` can't help, each checked against its stock sha256 |
 | `clean(folder)` | Removes unfinished files a stopped run left behind |
 
 `check` answers one of:
@@ -60,7 +61,30 @@ A running `Discord.exe` can't be opened for writing on Windows, so both steps st
 
 Patching needs free space for the new files (about 680 MB) until they replace the old ones. Files are streamed, so memory use stays low.
 
-### Testing with real files
+## The Windows launcher
+
+`launcher/inplace_mode.py` decides, `launcher/cinder.py` calls it. Before every start, and in the sign-in watcher, it makes sure that the installed build is patched, or stock when it can't be. Discord starts either way.
+
+| Answer | When | What happens |
+|---|---|---|
+| ready | Patched with a signed map and this Cinder's runtime | Discord starts with Cinder, from its own folder |
+| no map | No signed map for this build | The build is stock. The watcher looks again every hour |
+| held | Cinder's patch was undone twice for this build | The build stays stock and the user is told. "Cinder (try again)" starts over |
+| busy | Phoenix is running, or a file is in use | Nothing is changed. The watcher or the next start does it |
+| broken | A file is neither stock nor Cinder's | Everything else goes back to stock. Cinder asks before it downloads Discord's files again |
+| failed | Anything else, such as a full disk | Discord starts as it is, and Cinder tries again next time |
+
+- **"Running" means any Phoenix build** of that Discord, not only the one to patch, because of the signature check below. The Electron app doesn't count.
+- **Starting without Cinder** (paused build, repeated crashes, `--stock`) puts the stock files back first.
+- **Unchanged builds aren't hashed again.** `launcher-state.json` keeps the size and time of each file once a build is patched.
+- **Undone twice:** the launcher also remembers that a build was fully patched. If it no longer is, something else changed it. A run of Cinder's own that was cut short doesn't count.
+- **Downloading stock files:** the checksums come from Discord's `installer.db`, or from the record. The package comes from Discord's servers, also for older builds.
+- **`Cinder.exe --unpatch`** puts every build back to stock, for the uninstaller. It exits with 0 when done, 3 when Discord is running and 1 when it failed.
+- **Cinder's own updates** wait until a Discord patched in place is closed.
+
+The access-gate patch is not in the signed maps, so an in-place install never has it.
+
+## Testing with real files
 
 `patcher/tests/test_inplace.py` uses made-up files. One more test copies a real build, patches it with a map signed by Cinder's key, and restores it. Use Discord's public package, never the installed Discord:
 
@@ -73,7 +97,6 @@ CINDER_TEST_INPLACE_BUILD=<folder>/phoenix-2.0.101989 CINDER_TEST_INPLACE_MAP=<m
 
 - **Signed maps only.** A build without a signed map is not patched in place.
 - **Phoenix checks a new build's signature** before it restarts into it. That check stays as it is: Cinder patches a new build after the old Discord has closed and before the new one starts. If it misses that moment, Discord starts stock, and Cinder patches it at the next chance.
-- **Discord's repair wins.** When it puts stock files back, the build counts as unpatched. If that happens twice for the same build, Cinder stops patching it and tells the user.
 - **Skipping an update** may need a copy of the old build for as long as the skip lasts. The popup says that skipping has limits when Discord requires the update.
 - **Alongside mode doesn't change**, and nobody is moved to in-place without being asked. In place, Cinder runs as the normal Discord, with its login and settings, so the question says "You may have to log in once".
 - **macOS keeps the redirect** to Cinder's patched copy ([mac-install.md](mac-install.md)). Discord.app is never changed.
