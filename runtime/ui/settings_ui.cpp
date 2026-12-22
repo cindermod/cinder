@@ -327,6 +327,12 @@ void draw(HDC dc, int W, int H) {
     y += text_h(dc, S.title, L"Plugins", x1 - x0) + px(4);
     std::wstring sub = S.write_failed ? L"Could not write settings.json - the change applies until Phoenix restarts."
                                       : L"Changes are saved to settings.json right away. Open this window from Cinder in User Settings, or Ctrl+Shift+F10.";
+#if defined(_M_ARM64)
+    // The same reason vpcore.log gives, so nobody reports each plugin on its own.
+    sub += L"\n\nWindows ARM64 preview: Cinder's hooks into Discord are not ported to ARM64 yet, so plugins that change "
+           L"Discord's windows, menus or messages do nothing for now. Plugins marked \"native part off\" also have code "
+           L"written for x64 that stays off on ARM64. Each plugin's card says the same, so there is no need to report them one by one.";
+#endif
     text(dc, S.caption, S.write_failed ? kError : kMuted, sub, {x0, y, x1, y + px(200)});
     y += text_h(dc, S.caption, sub, x1 - x0) + px(20);
 
@@ -339,6 +345,11 @@ void draw(HDC dc, int W, int H) {
         std::wstring name = widen(p.name), desc = widen(p.description), meta = L"by ";
         for (size_t a = 0; a < p.authors.size(); a++) meta += (a ? L", " : L"") + widen(p.authors[a]);
         meta += L"  \x00b7  " + std::to_wstring(p.options.size()) + (p.options.size() == 1 ? L" setting" : L" settings");
+#if defined(_M_ARM64)
+        // On every card, so nobody reports each plugin on its own (vpcore.log says the same once).
+        meta += cinder_plugin_has_native(p.name) ? L"\nWindows ARM64: Discord hooks not ported yet, native part off"
+                                                 : L"\nWindows ARM64: Discord hooks not ported yet";
+#endif
         const int nh = text_h(dc, S.name, name, tx1 - tx0), dh = text_h(dc, S.body, desc, tx1 - tx0),
                   mh = text_h(dc, S.caption, meta, tx1 - tx0);
         const int head = ip + nh + px(4) + dh + px(6) + mh + ip;
