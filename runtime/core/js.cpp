@@ -1769,9 +1769,23 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
 // Waits for the JS lock without a bound (unlike the inbound rewrite): passing a presence update
 // through unchanged would send what a plugin hides (IgnoreActivities, CustomIdle). As a waiter it
-// goes before the JS thread's next job (core/js_lock.h).
+// goes before the JS thread's next job (core/js_lock.h). IDENTIFY has the presence Discord connects with, so it
+// waits for the plugins' startup too, as READY does: a plugin that starts a moment later would not have hidden the game.
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
-    if (!g_icpt_any || !g_ctx) return {};
+    if (!g_ctx) return {};
+    if (op == 2 && g_startup.running()) {
+        const uint64_t t0 = plat::now_ms();
+        std::string late;
+        auto take = [](uint32_t wait_ms) { return g_mu.lock_for(wait_ms); };
+        auto missed = [&](const std::vector<std::string>& names) {
+            for (const std::string& n : names) late += (late.empty() ? "" : ", ") + n;
+            if (late.empty()) late = "(the one starting then)";
+        };
+        if (js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) g_mu.unlock();
+        vp_log("js: IDENTIFY waited %llu ms for the plugins to start%s%s", (unsigned long long)(plat::now_ms() - t0),
+               late.empty() ? "" : " and went on without: ", late.c_str());
+    }
+    if (!g_icpt_any) return {};
     std::string type = "send:" + std::to_string(op);
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -1781,7 +1795,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     }
     std::string res;
     {
-        JsScope js(100);
+        // (cut off, the command goes out as it came: what has a presence in it gets more time)
+        JsScope js(op == 2 || op == 3 ? 1000 : 100);
         res = call_cinder("intercept", {type, std::string((const char*)frame, len)});
     }
     return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed

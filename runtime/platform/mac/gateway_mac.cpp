@@ -13,6 +13,7 @@
 // anywhere but into Phoenix's own send path. Logs hold the op, lengths and capability bits only.
 #include "core/gateway.h"
 #include "core/gateway_events.h"
+#include "core/gateway_main.h"
 #include "core/js.h"
 #include "core/symbols.h"
 #include "json.hpp"
@@ -132,7 +133,7 @@ using BufferFrame = void (*)(void* out, void* self, void* stream, uint64_t* fram
 using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_bf_orig[2] = {};
 const void* g_static_vtable = nullptr;
-std::atomic<void*> g_main_ctx{nullptr};   // the main gateway's websocket (gateway_op_starts_main)
+MainGateway g_main;
 // Replacement payloads stay alive for a while after the call: tungstenite hands the frame back
 // inside a WriteBufferFull error (to retry later) instead of copying it. Wiped when dropped.
 std::mutex g_sent_mu;
@@ -170,8 +171,10 @@ void buffer_frame(int which, void* out, void* self, void* stream, uint64_t* fram
     size_t len = (size_t)f[2];
     int op = op_of(head, len < sizeof head ? len : sizeof head);
     if (op < 0) return orig(out, self, stream, frame);
-    if (gateway_op_starts_main(op) && g_main_ctx.exchange(self) != self) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);
-    if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
+    bool began = false;
+    const bool main = g_main.sends(self, op, ptr, len, &began);
+    if (began) vp_log("gateway out: main gateway is %p (op %d, %zu bytes)", self, op, len);
+    if (!main || !g_static_vtable) return orig(out, self, stream, frame);
 
     std::string res = cinder_js_gateway_send(op, ptr, len);
     if (res.empty()) return orig(out, self, stream, frame);
