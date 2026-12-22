@@ -90,6 +90,12 @@ export function createHost(link, features, contract) {
                 const out = link.send(system.has(id) ? 0 : active, id, name, JSON.stringify(args));
                 return system.has(id) && typeof out === "string" ? JSON.parse(out) : out !== false;
             },
+            // The same, but always to the client: for a feature the system has too, where the client does a
+            // part better. False when this client can't.
+            sendClient(name, ...args) {
+                if (sessions.get(active)?.states.get(id) !== "yes") return false;
+                return link.send(active, id, name, JSON.stringify(args)) !== false;
+            },
             // Which client is asking, while one of the from functions runs. 0: the system.
             get asking() { return asking; },
             // Inside a from function, when the runtime answered {"pending": n}: once httpDone(n, text) comes,
