@@ -609,10 +609,22 @@ the draft and the `/dl` upload are published by hand.
    release `v<version>` aimed at the commit, with the notes, uploads every asset and downloads each
    one back to check its size and SHA-256. A mismatch names the file and exits 1: delete the draft on
    GitHub and run it again.
-6. **Publish, by hand**:
+6. **The download page.** Every `/dl` tree has an `index.html`, made by `install/dl_page.py` from the tree's
+   `manifest.json`: the version, each system's command and files with size and SHA-256. Never edit it by hand.
+   Make it again as the last step before the upload, with a copy of the tree that is online now, so that it
+   lists the older versions, and the signature when the manifest has one:
+
+   ```
+   python install/dl_page.py ../rel/dl --older ../rel/online
+   ```
+
+   Leave `--older` out for the first release. This also writes `SHA256SUMS` again and never touches the manifest.
+   A system without files says "Not available yet". Before the first release,
+   `python install/dl_page.py --none ../rel/none` makes the page that says so.
+7. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website has no download button yet.
+     The website has no download button yet; https://cinder.inimi.dev/dl/ shows the page from step 6.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
      GitHub's `releases/latest/download` links is not supported, so a release is not out for
@@ -620,7 +632,7 @@ the draft and the `/dl` upload are published by hand.
    - Keep a copy of the `/dl` tree that is online now, so it can be put back as a whole. Files that are
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
-     (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
+     (the page and the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
      which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.

@@ -13,7 +13,7 @@ adds a prebuilt file from another machine (PATH=NAME renames it, e.g.
 OUT (default: a new temp folder) gets:
 
     OUT/dl/        install/make_manifest.py's release folder: install.sh, install.ps1,
-                   manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
+                   index.html, manifest.json, manifest.txt, SHA256SUMS, <version>/<asset>. This is what
                    https://cinder.inimi.dev/dl serves.
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
     OUT/notes.md   release notes from the commit titles since the previous v* tag
@@ -606,7 +606,7 @@ def print_plan(plan, args, out=sys.stdout):
     p(f"  {r['name']:<38} {r['size']:>10} bytes  sha256 {r['sha256']}  (sums of the files above)")
     p()
     p(f"/dl tree (install.sh / install.ps1 read it): {plan['dl']}")
-    p("  install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
+    p("  index.html, install.sh, install.ps1, manifest.json, manifest.txt, SHA256SUMS, "
       f"{plan['version']}/ ({len(plan['assets']) - 1} files)")
     if plan["manifest_missing"]:
         p(f"  the installers say 'not available yet' on: {', '.join(plan['manifest_missing'])}")
