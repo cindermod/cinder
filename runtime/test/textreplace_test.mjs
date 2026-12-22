@@ -1,12 +1,8 @@
 // Node test: TextReplace through the real cinder.js, with the native side faked: Vencord's rule
-// engine, the migration from Cinder's old text rules, a Vencord settings import (the real
-// core/import_vencord.cpp, built with c++ if there is one) and the rule editor, driven through
-// cinder/ui as the settings page drives it. Run: node runtime/test/textreplace_test.mjs
-// (needs npm install in runtime/tools).
-import fs from "node:fs";
-import path from "node:path";
-import { execFileSync } from "node:child_process";
-import { R, bootCinder, bundle, check as checkBy, done, tempDir } from "./harness.mjs";
+// engine, the migration from Cinder's old text rules, a Vencord settings import and the rule
+// editor, driven through cinder/ui as the settings page drives it.
+// Run: node runtime/test/textreplace_test.mjs (needs npm install in runtime/tools).
+import { bootCinder, bundle, check as checkBy, done } from "./harness.mjs";
 
 // Vencord's own applyRules (src/plugins/textReplace), to compare with.
 function vencordApply(content, stringRules, regexRules) {
@@ -34,9 +30,9 @@ let now = 1000;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-    uiSet: (slot, json) => uiSlots.set(slot, json),
+    uiSet: (slot, json) => uiSlots.set(slot, json), settingsBackup: () => "copy.json",
 }, { allowErrors: /Invalid regex: (\[|\/a\(\/)$/ });   // the bad patterns the test enters
-const [{ default: Plugin, applyRules, migrateRules }, { renderAll }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui"],
+const [{ default: Plugin, applyRules, migrateRules }, { renderAll }, { planImport, applyImport }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui", "cinder/vencordImport"],
     { imports: ["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"] });
 const get = k => { const v = stored.get(`TextReplace.${k}`); return v === undefined ? undefined : JSON.parse(v); };
 const put = (k, v) => stored.set(`TextReplace.${k}`, JSON.stringify(v));
@@ -113,72 +109,16 @@ put("regexRules", vRe);
 const cases = ["brb", "u ok?", "u ok", "nl", "running and jumping", "apple plain plain", " brb ", "xbrbx", "a", ""];
 check("engine: same output as Vencord's", cases.map(s => applyRules(s)), cases.map(s => vencordApply(s, vStr, vRe)));
 
-// ---- 3. a Vencord settings import (core/import_vencord.cpp) --------------------------------------
-const described = JSON.parse(C.describe()).find(p => p.name === "TextReplace");
-check("describe: rule arrays are CUSTOM (7), so import copies them", described.options.filter(o => o.key.endsWith("Rules")).map(o => o.type), [7, 7]);
-const cxx = process.env.CXX || "c++";
-let haveCxx = true;
-try { execFileSync(cxx, ["--version"], { stdio: "ignore" }); } catch { haveCxx = false; }
-if (!haveCxx) process.stdout.write("SKIP import: no C++ compiler (set CXX)\n");
-else {
-    const tmp = tempDir();
-    // core/import_vencord.cpp with the plugin list core/js.cpp makes from describe() (its switch)
-    // and settings in a JSON object; prints the settings it set.
-    const harness = path.join(tmp, "import_harness.cpp");
-    fs.writeFileSync(harness, `
-#include <cstdarg>
-#include <cstdio>
-#include <fstream>
-#include <sstream>
-#include <deque>
-#include "core/plugins.h"
-#include "core/settings.h"
-using json = nlohmann::json;
-static json g_set = json::object();
-static std::vector<PluginDef> g_plugins;
-static std::deque<std::string> g_keep;
-static const char* keep(const std::string& s) { g_keep.push_back(s); return g_keep.back().c_str(); }
-void vp_log(const char*, ...) {}
-bool cinder_setting_set(const char* plugin, const char* key, const json& value) { g_set[plugin][key] = value; return true; }
-const std::vector<PluginDef>& cinder_plugins() { return g_plugins; }
-int cinder_import_vencord(const std::string& text);
-static std::string slurp(const char* p) { std::ifstream f(p); std::stringstream s; s << f.rdbuf(); return s.str(); }
-int main(int, char** argv) {
-    for (const json& p : json::parse(slurp(argv[1]))) {
-        PluginDef d{};
-        d.name = keep(p.value("name", "?"));
-        for (const json& o : p["options"]) {
-            OptionType ot;
-            switch (o.value("type", -1)) {
-                case 0: ot = OptionType::String; break;
-                case 1: case 5: ot = OptionType::Number; break;
-                case 3: ot = OptionType::Boolean; break;
-                case 4: ot = OptionType::Select; break;
-                default: continue;
-            }
-            d.options.push_back({keep(o.value("key", "")), ot, "", json()});
-        }
-        g_plugins.push_back(std::move(d));
-    }
-    int n = cinder_import_vencord(slurp(argv[2]));
-    printf("%d\\n%s\\n", n, g_set.dump().c_str());
-}
-`);
-    const exe = path.join(tmp, "import_harness");
-    execFileSync(cxx, ["-std=c++20", "-O0", "-w", "-I.", "-Ithird_party/json", "-Iplatform/linux/include", harness, "core/import_vencord.cpp", "-o", exe], { cwd: R, stdio: ["ignore", "ignore", "inherit"] });
-    fs.writeFileSync(path.join(tmp, "plugins.json"), JSON.stringify([described]));
-    const backup = { settings: { plugins: { TextReplace: { enabled: true, stringRules: vStr, regexRules: vRe } } } };
-    fs.writeFileSync(path.join(tmp, "backup.json"), JSON.stringify(backup));
-    const [count, set] = execFileSync(exe, [path.join(tmp, "plugins.json"), path.join(tmp, "backup.json")], { encoding: "utf8" }).trim().split("\n");
-    const imported = JSON.parse(set).TextReplace;
-    check("import: plugin imported", count, "1");
-    check("import: rules kept as Vencord's arrays", [imported?.stringRules, imported?.regexRules], [vStr, vRe]);
-    stored.clear();
-    for (const [k, v] of Object.entries(imported)) put(k, v);
-    migrateRules();
-    check("import: migration leaves them alone", [get("stringRules"), get("regexRules")], [vStr, vRe]);
-    check("import: rules apply as in Vencord", cases.map(s => applyRules(s)), cases.map(s => vencordApply(s, vStr, vRe)));
-}
+// ---- 3. a Vencord settings import (js/cinder/vencordImport.js) ------------------------------------
+stored.clear();
+const backup = { settings: { plugins: { TextReplace: { enabled: true, stringRules: vStr, regexRules: vRe } } } };
+const plan = planImport(JSON.stringify(backup));
+check("import: the rules are known", [plan.matched, plan.options.map(o => o.key), plan.unknownOptions], [1, ["stringRules", "regexRules"], []]);
+check("import: done", applyImport(plan, false).ok, true);
+check("import: rules kept as Vencord's arrays", [get("stringRules"), get("regexRules")], [vStr, vRe]);
+migrateRules();
+check("import: migration leaves them alone", [get("stringRules"), get("regexRules")], [vStr, vRe]);
+check("import: rules apply as in Vencord", cases.map(s => applyRules(s)), cases.map(s => vencordApply(s, vStr, vRe)));
 
 // ---- 4. the editor (COMPONENT setting), as the settings page draws it ----------------------------
 stored.clear();

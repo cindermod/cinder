@@ -663,7 +663,7 @@ Notifications, Backup & Restore); its styles follow `native_tree_style_ok()` lik
 and the status line comes from `mac_backup_status()` on the mac. Folders open in Finder (`NSWorkspace openURL:`).
 Export uses `NSSavePanel` and import uses `plat::pick_file` (`NSOpenPanel`), both `runModal` in a
 main-queue block after the click, then the same JSON handling as Windows: Cinder backups replace
-settings.json, Vencord backups go through `cinder_import_vencord`. **Checked live**: "Open user
+settings.json, Vencord backups go to `cinder_js_preview_vencord` (since 2026-12-22). **Checked live**: "Open user
 plugins folder" opened it ("open folder ...: ok"); the test build's `backup export <path>` /
 `backup import <path>` (the same functions without the panels) wrote `{"cinder": 1, "settings":
 ...}` and read it back ("Settings imported." on the page); "Export Settings" opened the save panel

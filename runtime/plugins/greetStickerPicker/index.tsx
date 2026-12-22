@@ -56,7 +56,7 @@ const settings = definePluginSettings({
 }).withPrivateSettings<{
     multiGreetChoices?: string[];
     unholyMultiGreetEnabled?: boolean;
-}>();
+}>(["multiGreetChoices", "unholyMultiGreetEnabled"]);
 
 // Discord's welcome stickers, as in Phoenix's table (id, format type, description).
 export const WELCOME_STICKERS = [
