@@ -54,6 +54,7 @@ export function protects(p) {
     if (!Array.isArray(words) || !words.length) wrong(`must be a list with some of: ${Object.keys(contract.protects).join(", ")}`);
     const routes = Object.keys(p.httpRequest ?? {}), does = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
+        "activity.hide": p.hidesActivity ? ["activities"] : [],
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
     const on = {};
