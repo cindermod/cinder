@@ -67,7 +67,7 @@ export function placeSend(cinder, exports, path) {
     if (typeof original !== "function") return false;
     let busy = false;
     cinder.replace(exports, "chatInputHandleSendText", function (message) {
-        const go = () => { sent = message; return original.call(this, message); };
+        const go = () => { sent = written(message); held.delete(message.params.channel.id); return original.call(this, message); };
         let steps = [];
         try { steps = ["commands", "refuse"].filter(n => asks[n] && asks[n].wants(message)); } catch (e) { cinder.report("send-box"); }
         if (!steps.length) return go();
@@ -113,31 +113,95 @@ export function takeSent(channelId) {
     return message && message.params.channel.id === channelId ? message : undefined;
 }
 
+// Several can come back, in any order. They go into the box in the order they were written, and before what the
+// user has typed since. written(message) notes that order, when the message is sent.
+let count = 0;
+const order = new WeakMap();   // a message or one of its files -> its number
+export const written = message => { order.set(message, ++count); return message; };
+// channel -> what came back and is still at the start of its box: { block: that text as the box has it,
+// parts: [{ at: number, text }], reply: { at, reply } }. Sending the box ends it.
+const held = new Map();
+
+// Cuts what came back off the text of a box. What the user wrote on to the end of it stays with its last part.
+function cut(was, now) {
+    if (was && was.parts.length && now.startsWith(was.block)) {
+        const after = now.slice(was.block.length), end = after.indexOf("\n"), more = end < 0 ? after : after.slice(0, end);
+        const parts = was.parts.map((p, i) => i === was.parts.length - 1 ? { at: p.at, text: p.text + more } : p);
+        return { parts, rest: end < 0 ? "" : after.slice(end + 1) };
+    }
+    return { parts: [], rest: now };   // changed by the user: theirs, as if just typed
+}
+
 // Puts a message that a plugin cancelled back into the box, with its files and its reply, as Discord does
 // itself when it can't send one. Nothing the user has started since is lost.
 export function putBack(cinder, message, files) {
     const { params, text } = message, { channel } = params, channelId = channel.id, { store, type } = drafts(cinder);
+    const at = order.get(message) || ++count, was = held.get(channelId) || { block: "", parts: [] };
+    held.set(channelId, was);
     const attempt = f => { try { f(); } catch (e) { cinder.report("put-back"); } };
     attempt(() => {
         const uploads = cinder.value(cinder.find("stores/UploadAttachmentStore.tsx"), "default");
         if (!files.length) return;
         // As Discord's own resetState: true, but not for the files that were added since: those may be on their way.
         for (const f of files) if (typeof f.resetState === "function") f.resetState();
+        for (const f of files) order.set(f, at);
+        const there = uploads.getUploads(channelId, type) || [], earlier = f => order.get(f) < at;
         cinder.value(cinder.find("actions/UploadAttachmentActionCreators.tsx"), "default")
-            .setUploads({ channelId, uploads: files.concat(uploads.getUploads(channelId, type) || []), draftType: type });
+            .setUploads({ channelId, uploads: [...there.filter(earlier), ...files, ...there.filter(f => !earlier(f))], draftType: type });
     });
     attempt(() => {
         const { pendingReply } = params;
-        if (!pendingReply || cinder.value(cinder.find("modules/replies/PendingReplyStore.tsx"), "default").getPendingReply(channelId)) return;
+        if (!pendingReply) return;
+        // One the user has chosen since stays. Of those that came back, the one written first.
+        const now = cinder.value(cinder.find("modules/replies/PendingReplyStore.tsx"), "default").getPendingReply(channelId);
+        if (now && !(was.reply && was.reply.id === now.message.id && was.reply.at > at)) return;
+        was.reply = { at, id: pendingReply.message.id };
         cinder.value(cinder.find("modules/replies/PendingReplyActionCreators.tsx"), "createPendingReply")(Object.assign({}, pendingReply));
     });
     attempt(() => {
         if (!text) return;
         const open = boxes.find(b => b.channelId === channelId), now = open ? textIn(open) : store.getDraft(channelId, type);
-        const all = now && now !== text ? `${text}\n${now}` : text;
+        const { parts, rest } = cut(was, now), typed = !parts.length && rest === text ? "" : rest;   // still there
+        was.parts = [...parts.filter(p => p.at < at), { at, text }, ...parts.filter(p => p.at > at)];
+        was.block = was.parts.map(p => p.text).join("\n");
+        const all = typed ? `${was.block}\n${typed}` : was.block;
         saveDraft(cinder, channelId, all);
-        if (open) open.ref.current.setText(all);
+        if (!open) return;
+        open.ref.current.setText(all);
+        // The box may write it differently, a mention for example.
+        const got = textIn(open), end = typed ? `\n${typed}` : "";
+        if (got.endsWith(end)) was.block = got.slice(0, got.length - end.length);
     });
+}
+
+// Takes a message out of the box again that putBack has put there, because it is sent after all. False when it isn't there
+// as it was: then the user has changed it, and it is theirs. What else is in the box stays.
+export function takeBack(cinder, message, files) {
+    const { params, text } = message, channelId = params.channel.id, { store, type } = drafts(cinder);
+    const at = order.get(message), was = held.get(channelId), open = boxes.find(b => b.channelId === channelId);
+    if (at === undefined || !was) return false;
+    try {
+        if (text) {
+            const { parts, rest } = cut(was, open ? textIn(open) : store.getDraft(channelId, type)), mine = parts.find(p => p.at === at);
+            if (!mine || mine.text !== text) return false;
+            was.parts = parts.filter(p => p !== mine);
+            was.block = was.parts.map(p => p.text).join("\n");
+            const all = [was.block, rest].filter(Boolean).join("\n");
+            saveDraft(cinder, channelId, all);
+            if (open) { if (all) open.ref.current.setText(all); else open.ref.current.clearText(); }
+        }
+        if (files.length) {
+            const there = cinder.value(cinder.find("stores/UploadAttachmentStore.tsx"), "default").getUploads(channelId, type) || [];
+            cinder.value(cinder.find("actions/UploadAttachmentActionCreators.tsx"), "default")
+                .setUploads({ channelId, uploads: there.filter(f => !files.includes(f)), draftType: type });
+        }
+        if (was.reply && was.reply.at === at) {
+            was.reply = undefined;
+            const gone = cinder.value(cinder.find("modules/replies/PendingReplyActionCreators.tsx"), "deletePendingReply");
+            if (typeof gone === "function") gone(channelId);
+        }
+    } catch (e) { cinder.report("take-back"); return false; }
+    return true;
 }
 
 // Empties the box as Discord does when it sends.

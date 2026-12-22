@@ -6,6 +6,9 @@
 // target says what was pressed, in ids or as the message itself. It comes back with the tap: the runtime
 // keeps only the actions of the menu it built last, and with two menus open that can be another one.
 // Then the menu is built again for this target first, so an entry never acts on something else.
+// again: tells the client that what is in an open menu may have changed (requestRedraw), for five minutes after one was
+// asked for. The client asks again only if it still is open.
+const OPEN = 300000;
 const last = new Map();   // the runtime's name of a menu -> number of the one it built last
 let built = 0;
 
@@ -24,9 +27,11 @@ export const menu = menus => host => {
         }
         return { n: ++built, entries, ...hide.size ? { hide: [...hide] } : {} };
     }
+    let until = 0;
     return {
+        again() { if (Date.now() < until) host.send("again"); },
         from: {
-            entries: target => build(target),
+            entries(target) { until = Date.now() + OPEN; return build(target); },
             act(n, target, plugin, id) {
                 const names = menus(target).map(([name]) => name);
                 if (names.some(name => last.get(name) !== n)) {
