@@ -281,7 +281,7 @@ final class RuntimeTests: XCTestCase {
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
-        XCTAssertEqual(runtime.notes(find("AlwaysTrust")), ["Not available on this platform: a change inside Discord"])
+        XCTAssertEqual(runtime.notes(find("AlwaysTrust")).first, "Not available on this platform: a change inside Discord")   // and what it can do on phones
         XCTAssertEqual(find("SendTimestamps").options.first?.key, "replaceMessageContents")
     }
 
@@ -430,6 +430,22 @@ final class RuntimeTests: XCTestCase {
         _ = host.evaluate("1")
         XCTAssertEqual([host.isOn("NoTrack"), host.isOff("NoTrack")], [true, true])
         XCTAssertFalse(host.running.contains("NoTrack"))
+    }
+
+    /// A plugin that protects something counts as on when nobody can say, and can always be switched off.
+    func testProtectorsWithoutTheRuntime() throws {
+        let store = try defaults(), host = CinderHost(defaults: store, trail: Trail(file: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)))
+        XCTAssertEqual(host.protectors, ["NoTrack"], "the one that is always on")
+        SettingsStore(defaults: store).set("AnonymiseFileNames", "enabled", true)
+        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames"])
+        host.decide("AnonymiseFileNames", again: false)
+        XCTAssertFalse(host.isOn("AnonymiseFileNames"), "switched off, although no crash is the reason")
+        store.set(Data("{broken".utf8), forKey: SettingsStore.key)
+        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames", "SilentTyping"])
+        XCTAssertFalse(host.isOn("TextReplace"), "one that protects nothing stays off")
+        host.decide("SilentTyping", again: false)
+        XCTAssertFalse(host.isOn("SilentTyping"), "there are settings again")
+        XCTAssertEqual(Bundled.info.plugins.first { $0.name == "AnonymiseFileNames" }?.protectsLine, "Protects: file names")
     }
 
     @MainActor func testDrafts() async throws {

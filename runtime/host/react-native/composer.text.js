@@ -6,8 +6,10 @@ export default cinder => {
     // <@1> as Discord's own menus and suggestions write it into the box: "@name". Discord makes the mention of it
     // when it sends. Somebody it doesn't know stays as they are.
     const readable = text => text.replace(/<@!?(\d+)>/g, (raw, id) => {
-        const users = cinder.value(cinder.find("stores/UserStore.tsx"), "default"), user = mention && users && users.getUser(id);
-        try { return user && mention("@", user) || raw; } catch (e) { return raw; }
+        const users = cinder.value(cinder.find("stores/UserStore.tsx"), "default"), user = users && users.getUser(id);
+        // Its function for that loads with its first suggestions. Names with a number are from before 2023.
+        const plain = u => u.username ? `@${u.username}${u.discriminator && u.discriminator !== "0" ? `#${u.discriminator}` : ""}` : undefined;
+        try { return user && (mention ? mention("@", user) : plain(user)) || raw; } catch (e) { return raw; }
     });
     function look() {
         const b = box(), id = b ? b.channelId : null;

@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks, choices, itself, closed } = JSON.parse(read("contract.json"));
+const { features, hooks, choices, itself, closed, protects } = JSON.parse(read("contract.json"));
 const plugins = JSON.parse(read("plugins.json"));
 const problems = [];
 
@@ -49,6 +49,7 @@ for (const [folder, p] of Object.entries(plugins)) {
     const index = files.find(f => /^index\.(tsx?|jsx?)$/.test(f));
     named[folder] = index && /\bname:\s*["']([^"']+)["']/.exec(read(`../plugins/${folder}/${index}`).split("definePlugin(").at(-1))?.[1] || folder;
 }
+for (const [folder, p] of Object.entries(plugins)) for (const w of p.protects ? p.protects.words ?? [] : []) if (!protects[w]) problems.push(`${folder}: contract.json has no word "${w}" in protects`);
 if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
 
 const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], oneOf: [], ...p, also: [...p.oneOf ?? [], ...p.also ?? []] }))
@@ -133,6 +134,12 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Left out of the port | ${by("ask").length} |
 | Make no sense on a phone | ${by("no").length} |
 | **All** | **${all.length}** |
+
+## What plugins protect
+
+While such a plugin is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)).
+
+${table(["Word", "What waits", "Plugins"], Object.entries(protects).map(([word, p]) => [word, p.holds, all.filter(x => x.protects?.words.includes(word)).map(x => x.name).join(", ") || "-"]))}
 
 ## Today
 
