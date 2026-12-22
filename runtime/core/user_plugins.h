@@ -5,11 +5,10 @@
 // that turns up in the folder, or changes there, is asked about first (js/cinder/userplugins.js).
 // No Phoenix and no JS in here: test/user_plugins_test.cpp runs it.
 #include <algorithm>
-#include <array>
 #include <cstdint>
 #include <cstring>
-#include <filesystem>
 #include <functional>
+#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -28,7 +27,7 @@ inline std::string sha256(const std::string& data) {
     uint32_t h[8] = {0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19};
     auto rot = [](uint32_t x, int n) { return (x >> n) | (x << (32 - n)); };
     std::string m = data;
-    m += (char)0x80;
+    m += '\x80';
     while (m.size() % 64 != 56) m += (char)0;
     for (int i = 7; i >= 0; i--) m += (char)(((uint64_t)data.size() * 8) >> (i * 8));
     for (size_t at = 0; at < m.size(); at += 64) {
