@@ -299,6 +299,7 @@ GROUPS = [
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
+        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "w", ""),                       # notificationVolume
         ("sound_send", "w", ""),
         ("voice_sound_play", "w", ""),
@@ -314,6 +315,7 @@ GROUPS = [
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),           # called, not hooked
         ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
     ]),
     ("Detections (patcher only): must stay a constant false", [
