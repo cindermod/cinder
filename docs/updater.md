@@ -439,7 +439,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   `update.json`, `notes` and a link to `notes_url`, "Check now", the mode (Automatic / Notify only /
   Off), "Update and restart" when a release is staged or available, and `last` when it was a
   rollback.
-- **On builds where native settings pages are off** (2.0.101989): the same information comes as
+- **On builds where native settings pages are off**: the same information comes as
   a notice (`@api/Notices`, the bar at the top of the window) when a release is available or
   staged, with "Restart now" and "Changelog" buttons, and a toast after an update went in or was
   rolled back. `launcher.log` and `update.json` hold the details for bug reports.

@@ -23,7 +23,7 @@ and wait for the first installer.
 
 | Build from source | What works today |
 | --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes don’t work yet on Phoenix 2.0.101989, the newest version. |
+| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. |
 | [Linux x86-64](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
@@ -69,7 +69,7 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 - **FavoriteEmojiFirst** puts your favorites at the top when you type `:`.
 
 On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
-in **Cinder Settings → Themes**. On Windows, themes don’t work yet on Phoenix 2.0.101989.
+in **Cinder Settings → Themes**.
 
 The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 82 as done,
 9 built into Cinder and 45 with partial support. These ratings refer to Windows unless a row says otherwise.
