@@ -3,9 +3,10 @@
 //   import { primaryKey } from "cinder/keys";
 //   if (!primaryKey(e)) return;
 // In a plugin's keybinds, { key: "ArrowUp", primary: true } means the same key (js/cinder.js).
-import { IS_MAC } from "@utils/constants";
+// Which key it is comes from js/cinder.js (primaryIsCmd), the same place its keybinds ask.
+const isCmd = () => !!globalThis.__cinder?.primaryIsCmd?.();
 
 // True when the event has the main shortcut key held.
-export const primaryKey = e => !!(IS_MAC ? e?.metaKey : e?.ctrlKey);
-// Its name, for settings and descriptions.
-export const PRIMARY_KEY = IS_MAC ? "Cmd" : "Ctrl";
+export const primaryKey = e => !!(isCmd() ? e?.metaKey : e?.ctrlKey);
+// Its name, for settings and descriptions: "Cmd" or "Ctrl".
+export const PRIMARY_KEY = isCmd() ? "Cmd" : "Ctrl";

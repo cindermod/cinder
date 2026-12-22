@@ -877,12 +877,15 @@
         if (/^[a-z0-9]$/.test(k)) return k.toUpperCase().charCodeAt(0);
         return -1;
     }
+    // The one place that says which key "primary" is: the keybinds below, cinder/keys primaryKey(e)
+    // and its name PRIMARY_KEY all ask this, so what a setting says and what works can't differ.
+    const primaryIsCmd = () => hostPlatform() === "macos";
     function keybindCombos(p) {
         const out = [];
         for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
             const vk = keyVk(b?.key);
             if (vk < 0) { report(`${p.name} keybinds`, new Error(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
-            const mac = hostPlatform() === "macos";
+            const mac = primaryIsCmd();
             const ctrl = b.ctrl || (b.primary && !mac), meta = b.meta || (b.primary && mac);
             out.push([vk, (ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0) | (meta ? 8 : 0)]);
         }
@@ -1551,7 +1554,7 @@
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
-        host, openUrl,
+        host, openUrl, primaryIsCmd,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.

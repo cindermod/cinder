@@ -64,4 +64,23 @@ const click = (C, keys) => C.messageClick(JSON.stringify({ id: "5", channel_id: 
     check("Linux: primary is Ctrl", [live(), m.name], [["38:1", "75:10"], "Ctrl"]);
 }
 
+// ---- what the plugins' settings say is the key that works (the reviewer on #307) ------------------------
+// QuickReply's description and MessageClickActions' requireModifier name the key from the same
+// place its keybinds and primaryKey(e) ask (js/cinder.js primaryIsCmd).
+for (const [platform, name, mods] of [["macos", "Cmd", 8], ["windows", "Ctrl", 1], ["linux", "Ctrl", 1]]) {
+    const wants = new Map();
+    const C = bootCinder({
+        now: () => 1000, pluginEnabled: () => true, log: () => { },
+        keyWant: (vk, m, on) => { if (on) wants.set(`${vk}:${m}`, true); },
+        hostInfo: () => JSON.stringify({ contract: 1, platform, client: "phoenix", arch: "arm64" }),
+    });
+    const [{ default: QR }, { default: MCA }] = await bundle(["plugins/quickReply/index.ts", "plugins/messageClickActions/index.ts"]);
+    C.sync();
+    const said = [QR.description, MCA.settings.def.requireModifier.description];
+    check(`${platform}: QuickReply names ${name}`, QR.description, `Reply to (${name} + up/down) and edit (${name} + shift + up/down) messages via keybinds`);
+    check(`${platform}: MessageClickActions names ${name}`, MCA.settings.def.requireModifier.description, `Only do double click actions when shift/${name} is held`);
+    check(`${platform}: no other key named`, said.some(t => new RegExp(name === "Cmd" ? "ctrl" : "cmd", "i").test(t)), false);
+    check(`${platform}: QuickReply's keys are that key (Up, mods ${mods})`, wants.has(`38:${mods}`), true);
+}
+
 done();
