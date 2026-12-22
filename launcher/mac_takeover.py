@@ -35,7 +35,7 @@ own processes, LaunchAgents in ~/Library/LaunchAgents, the Dock's preferences or
 shows a "Background Items Added" notice for the LaunchAgent (and lists it, switchable, under
 Login Items & Extensions).
 """
-import contextlib, ctypes, ctypes.util, hashlib, json, logging, os, plistlib, re, signal, subprocess, tempfile, time
+import contextlib, ctypes, ctypes.util, json, logging, os, plistlib, re, signal, subprocess, tempfile, time
 import posixpath, sys, urllib.parse
 
 if not getattr(sys, "frozen", False):
@@ -526,10 +526,6 @@ def _read_plist(path):
             return plistlib.load(f)
     except Exception:
         return None
-
-
-def _sha(data):
-    return hashlib.sha256(data).hexdigest()
 
 
 def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backups=BACKUP_DIR):
