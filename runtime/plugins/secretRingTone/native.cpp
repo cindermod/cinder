@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // SecretRingToneEnabler: the incoming call ring is always one of the two secret ones, as Vencord's
 // patch of web's `500 !== random(1, 1000)`, and with onlySnow always Snow Halation.
 //

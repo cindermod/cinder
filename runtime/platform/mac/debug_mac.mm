@@ -523,7 +523,7 @@ void debug_mac_start() {
     const char* on = getenv("CINDER_DEBUG_CMD");
     if (!on || strcmp(on, "1") != 0) return;
     std::string file = (plat::data_dir() / "debug-cmd.txt").string();
-    vp_log("debug: command file %s", file.c_str());
+    vp_log("debug: on (CINDER_DEBUG_CMD). DON'T SHARE THIS LOG: it can have names and texts now");
     Method m = class_getInstanceMethod([CAMetalLayer class], @selector(nextDrawable));
     if (m) g_next_drawable = method_setImplementation(m, (IMP)&next_drawable);
     plat::start_thread(256 << 10, [file] {

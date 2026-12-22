@@ -60,6 +60,7 @@ static ULONGLONG GetTickCount64() { return clock_gettime_nsec_np(CLOCK_UPTIME_RA
 #include <set>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void click_actions_note_menu(uint8_t* ctx);   // ui/click_actions.cpp
 
 namespace {
@@ -191,7 +192,7 @@ bool find_click(const uint8_t* self, Click& out) {
 void run_click(const Click& c) {
     vp_log("menu: click %s on message %llu", c.id.c_str(), (unsigned long long)c.message);
     try { if (c.fn && *c.fn) (*c.fn)(c.message); }
-    catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), e.what()); }
+    catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), cinder_error_kind(e).c_str()); }
     catch (...) { vp_log("menu: %s threw", c.id.c_str()); }
 }
 
@@ -754,15 +755,15 @@ uint8_t* __fastcall collect_hook(uint8_t* vec, uint8_t* iter) {
 
 } // namespace
 
-int phoenix_icon(const std::string& name) {
+int phoenix_icon(const std::string& icon) {
     std::call_once(g_icon_once, load_icon_names);
     for (size_t i = 0; i < g_icon_names.size(); i++)
-        if (g_icon_names[i] == name) return (int)i;
+        if (g_icon_names[i] == icon) return (int)i;
     if (!g_icon_names.empty()) {   // a plugin's mistake, or an icon this build no longer has: say so once
         static std::mutex mu;
         static std::set<std::string> told;
         std::lock_guard<std::mutex> lk(mu);
-        if (told.size() < 50 && told.insert(name).second) vp_log("menu: this build has no icon named %s", name.c_str());
+        if (told.size() < 50 && told.insert(icon).second) vp_log("menu: this build has no icon named %s", icon.c_str());
     }
     return -1;
 }

@@ -16,7 +16,7 @@ except ImportError:                                  # imported as patcher.map_n
 PATCHES = {
     "crash-reports-off": "crash reports off (Discord's mod scan, injected.rs, only runs to tag them)",
     "krisp-host-check": "Krisp's 'exe signed by Discord' check always passes (the patched exe is not signed)",
-    "app-access": "unlocks the new app for test accounts",
+    "app-access": "opens Discord's access gate",
     "entry-loader": "loads Cinder (vpcore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
 }
 
