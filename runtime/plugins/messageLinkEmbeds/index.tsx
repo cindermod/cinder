@@ -89,6 +89,7 @@ let queue: Wanted[] = [];
 let asking: Wanted | undefined;             // the request that is under way
 let pause = PAUSE, next = 0;                // next: when the next request may go out
 let timer: any, running = false;
+const deleted = new Set<string>();          // ids of messages deleted lately: the store may have dropped them before
 const now = (): number => (globalThis as any).__native.now();   // the clock of Cinder's timers: it never jumps
 
 const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
@@ -102,8 +103,18 @@ function remember(key: string, message: any) {
 // A message as it is now: the one that was drawn or queued can be older.
 const current = (m: any) => MessageStore.getMessage(m.channel_id, m.id) ?? m;
 
-// Whether one of its messages still wants it: the settings, the permissions or the message may have changed, and for
-// a deleted message (they stay in the store) nothing is asked.
+// For a deleted message nothing is asked. The store marks only those it still has (the newest 100 of a chat), so
+// they are counted here as well.
+function messagesDeleted(ids: string[]) {
+    for (const id of ids) {
+        deleted.add(id);
+        asking?.sources.delete(id);
+        for (const w of queue) w.sources.delete(id);
+    }
+    while (deleted.size > LIMIT) deleted.delete(deleted.keys().next().value!);
+}
+
+// Whether one of its messages still wants it: the settings, the permissions or the message may have changed.
 const links = (w: Wanted, sources = [...w.sources.values()]) => sources.map(current)
     .some(m => !m.deleted && linksIn(m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
 
@@ -151,7 +162,7 @@ function linkedMessage(channelId: string, messageId: string, source: any) {
     const key = `${channelId}:${messageId}`;
     const message = known(key, channelId, messageId);
     if (message || messageCache.has(key)) return message;
-    if (current(source).deleted) return null;       // (MessageLogger still shows it, with a preview that is there)
+    if (deleted.has(source.id) || current(source).deleted) return null;       // (MessageLogger still shows it, with a preview that is there)
     const w = asking?.key === key ? asking : queue.find(w => w.key === key);
     if (w) w.sources.set(source.id, source);        // also while it is under way: the first one can be deleted meanwhile
     else queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
@@ -355,6 +366,11 @@ export default definePlugin({
     authors: [Devs.TheSun, Devs.Ven, Devs.RyanCaoDev],
     settings,
 
+    flux: {
+        MESSAGE_DELETE({ id }: any) { messagesDeleted([id]); },
+        MESSAGE_DELETE_BULK({ ids }: any) { if (Array.isArray(ids)) messagesDeleted(ids); },
+    },
+
     renderMessageAccessory: props => props.isMessageSnapshot ? null : <Accessory message={props.message} />,
 
     start() {
@@ -365,6 +381,7 @@ export default definePlugin({
         shown.clear();
         running = false;
         queue = [];
+        asking?.sources.clear();   // whether they are deleted while it is off, nobody tells: drawn again, they are back
         clearTimeout(timer);
         timer = undefined;
     },

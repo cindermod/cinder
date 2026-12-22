@@ -374,6 +374,34 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     check("and the link that waited isn't asked for", asked().length, 1);
     gw("MESSAGE_DELETE_BULK", { channel_id: GEN });   // never seen, but must not break the store
 
+    // The store keeps the newest 100 messages of a chat: older ones that are still drawn can be deleted too.
+    const BUSY = "100000000000000013";
+    gw("CHANNEL_CREATE", { id: BUSY, type: 0, name: "busy", guild_id: G });
+    let newest = 440000000000000000n;
+    const evict = () => { for (let i = 0; i < 101; i++) gw("MESSAGE_CREATE", msg(String(newest++), BUSY, "newer")); };
+    let source = 410000000000000000n;
+    for (const [how, gone] of [["one by one", ms => ms.forEach(remove)], ["at once", ms => gw("MESSAGE_DELETE_BULK", { channel_id: BUSY, ids: ms.map(m => m.id) })]]) {
+        await again();
+        C.setSelected(BUSY);
+        const [waits, sends, twice] = [19, 20, 21].map(i => msg(String(source++), BUSY, links[i].content));
+        const lives = msg(String(source++), BUSY, twice.content);
+        for (const m of [twice, lives, waits, sends]) { gw("MESSAGE_CREATE", m); view(m); }
+        await wait(0);
+        evict();
+        check(`the store dropped them, then they are deleted ${how}`, [waits, sends, twice].map(m => MessageStore.getMessage(BUSY, m.id)), [undefined, undefined, undefined]);
+        gone([waits, sends, twice]);
+        await reply();
+        check("the answer isn't kept", [asked(), messageCache.size], [[idOf(sends)], 0]);
+        view(waits); view(sends);              // their rows are drawn once more before they go
+        await wait(1500);
+        check("the one that waited isn't asked for, one that another message links is", asked(), [idOf(sends), idOf(twice)]);
+        await reply();
+        check("and that one has its preview", view(lives)?.text.includes("linked"), true);
+        await wait(1500);
+        check("nothing else is asked for", asked().length, 2);
+        C.setSelected(GEN);
+    }
+
     // The same link in a message that comes while the request is under way.
     await again();
     const first = msg("430000000000000005", GEN, links[18].content), second = msg("430000000000000006", GEN, links[18].content);
