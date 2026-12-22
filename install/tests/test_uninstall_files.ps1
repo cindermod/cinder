@@ -176,7 +176,7 @@ try {
     function Own([string]$Name) { return ((Get-ChildItem -LiteralPath "$top\$Name" -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' ') }
     Remove-OwnedPhoenix "$top\own"
     Check 'and that is said' $script:StayedInPhoenix "$top\own: my films, phoenix-2.0.9.old-1, phoenix-2.0.9.photos, phoenix-2.0.9.txt, phoenix-3.0.0"
-    Check 'a downloaded Phoenix goes, what else is in its folder stays' "$(Own 'own') $(Test-Path -LiteralPath "$top\outside\source.js")" 'my films phoenix-2.0.9.old-1 phoenix-2.0.9.photos phoenix-2.0.9.txt phoenix-3.0.0 True'
+    Check 'a downloaded Phoenix goes, what else is in its folder stays' "$(Own 'own') $(Test-Path -LiteralPath "$top\outside\source.js")" '.cinder-phoenix my films phoenix-2.0.9.old-1 phoenix-2.0.9.photos phoenix-2.0.9.txt phoenix-3.0.0 True'
     Check 'with the files in it' ((('my films\a.mkv', 'phoenix-2.0.9.photos\a.jpg', 'phoenix-2.0.9.old-1\a.jpg') | ForEach-Object { [IO.File]::ReadAllText("$top\own\$_") }) -join ' ') 'x x x'
     foreach ($f in 'phoenix-2.0.9\Discord.exe', 'install-state', '.cinder-phoenix\x') {
         $p = Join-Path "$top\own2" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
@@ -190,9 +190,10 @@ try {
     $deep = 'custom\Phoenix', 'themes\own\Phoenix', 'builds\a\b\Phoenix', 'app\Phoenix'
     foreach ($d in $deep) { foreach ($f in 'phoenix-2.0.9\Discord.exe', 'install-state\phoenix.toml', '.cinder-phoenix', 'mine.txt') {
         $p = Join-Path $script:CinderHome "$d\$f"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, $f) } }
-    # known by the record only, which writes it in another way: capitals and a slash at the end, a short name, through a link
-    $bare = 'updates\only in the record', 'userplugins\a long name here', 'builds\linked'
-    foreach ($d in $bare) { $p = Join-Path $script:CinderHome "$d\phoenix-2.0.9\Discord.exe"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
+    # known by the record only, which writes it in another way: capitals and a slash at the end, a short name, through a link.
+    # And by nothing but the build in it
+    $bare = 'updates\only in the record', 'userplugins\a long name here', 'builds\linked', 'updates\cut off'
+    foreach ($d in $bare) { $p = Join-Path $script:CinderHome "$d\$(if ($d -eq $bare[3]) { 'phoenix-2.0.9' } else { 'files' })\Discord.exe"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
     New-Item -ItemType Junction -Path "$top\way" -Value (Join-Path $script:CinderHome 'builds') | Out-Null
     $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder((Join-Path $script:CinderHome $bare[1])).ShortPath
     $script:Record = @{ phoenix_owned = (Join-Path $script:CinderHome $bare[0]).ToUpper() + '\' }; $script:PhxOwned = $short; $script:Phx = "$top\way\linked"

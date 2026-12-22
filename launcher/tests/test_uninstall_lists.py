@@ -85,6 +85,28 @@ def test_only_a_build_has_the_name_of_a_build():
         assert [n for n in theirs + ["my phoenix-2.0.9", "phoenix-2.0", "phoenix"] if is_build(n)] == [], rule
 
 
+def test_a_discord_without_its_marker_is_known_by_its_build():
+    """The same names in Is-Phoenix and is_phoenix, but not for Cinder's own folder of builds."""
+    named = re.findall(r"-(?:not)?match '(\\Aphoenix-[^']+)'", PS)
+    assert len(named) == 2 and len(set(named)) == 1
+    ps, cpp = PS[PS.index("function Is-Phoenix("):], CPP[CPP.rindex("bool is_phoenix("):]
+    assert "-ne (Join-Path $script:CinderHome 'builds')" in ps[:ps.index("\n}\n")]
+    assert "builds_dir()" in cpp[:cpp.index("\n}\n")] and "is_build_name(" in cpp[:cpp.index("\n}\n")]
+
+
+def test_the_marker_stays_with_what_else_is_there():
+    """The script's uninstall and then the exe's look at the same folder: the second one must still know it."""
+    ps = PS[PS.index("function Remove-OwnedPhoenix("):]
+    assert "$e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }" in ps[:ps.index("\n}\n")]
+    assert "if (stuck.size() == before && entries(path).size() == 1) {" in CPP
+
+
+def test_an_installer_that_cannot_be_moved_stops_first():
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    assert cpp.index("Nothing was changed. Close other") < cpp.index("stop_cinder_watcher()") < cpp.index("undo_script_install(")
+    assert "-Recurse" not in cpp, "the helper deletes one file"
+
+
 def test_the_name_of_a_file_never_deletes_a_folder():
     folders = {n for n in DATA if n in ("userplugins", "themes")}
     assert len(folders) == 2

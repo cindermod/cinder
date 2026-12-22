@@ -847,12 +847,17 @@ std::wstring remove_entry(const std::wstring& home) {
 // install.ps1 -Dir puts Discord's app into any folder, also one deep in Cinder's own. So before a folder of Cinder's goes
 // as a whole: is a copy of Discord's app in it, at any depth? Known by what every copy has in it, so it doesn't matter how a
 // record writes its path. What can't be read counts: nobody knows then. Links are not followed. (As install.ps1's Has-Phoenix.)
+// Without its marker and state (a cut-off download) it is known by a build in it: Cinder's own are only in builds.
+bool is_build_name(const std::wstring& name);
+bool list_folder(const std::wstring& dir, std::vector<WIN32_FIND_DATAW>* in);
 bool is_phoenix(const std::wstring& dir) {
     for (const wchar_t* f : {L"\\.cinder-phoenix", L"\\install-state\\phoenix.toml"}) {
         DWORD a = GetFileAttributesW((dir + f).c_str());
         if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;
     }
-    return false;
+    std::vector<WIN32_FIND_DATAW> in;
+    if (_wcsicmp(dir.c_str(), builds_dir().c_str()) == 0 || !list_folder(dir, &in)) return false;
+    return std::any_of(in.begin(), in.end(), [](const auto& e) { return (e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_build_name(e.cFileName); });
 }
 // what is in a folder; false when it can't be read
 bool list_folder(const std::wstring& dir, std::vector<WIN32_FIND_DATAW>* in) {
@@ -912,11 +917,20 @@ std::wstring do_uninstall(bool purge) {
     // Apps & Features starts the copy in Cinder\app. A running program can be moved but not deleted:
     // out of the way, so that app can go now. The helper at the end removes the moved file.
     bool in_app = _wcsnicmp(self.c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
-    std::wstring last = self;   // what the helper removes
+    std::wstring last = self;   // what the helper removes: only ever this one file
     if (in_app) {
         SetCurrentDirectoryW(env(L"SystemRoot").c_str());
         std::wstring moved = home + L"\\CinderInstaller.removing.exe";
-        if (MoveFileExW(self.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING)) last = moved;
+        if (!MoveFileExW(self.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+            // After a repair in this window, moved can be this very program, and self the new copy, which nothing runs. Else
+            // stop while everything is still there: what is in app could not all go, and the entry starts the next try.
+            HANDLE h = CreateFileW(self.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+            bool runs = h == INVALID_HANDLE_VALUE && GetLastError() != ERROR_FILE_NOT_FOUND;
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            if (runs || !exists(moved))
+                return L"!" + lnk_name() + L" is not uninstalled: this program could not be moved to " + moved + L". Nothing was changed. Close other Cinder installers, or restart Windows, then uninstall again.";
+        }
+        last = moved;
     }
     // First give Discord its shortcuts and links back: the script by its record, then whatever still
     // opens Cinder (a record can be broken or missing, or the script gone). When that fails nothing is
@@ -971,7 +985,7 @@ std::wstring do_uninstall(bool purge) {
     RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
     for (const wchar_t* f : kOurFiles) stuck += delete_files(home, f);
     std::wstring in_apps;   // files in there that are not Cinder's
-    for (const wchar_t* d : kOurApps) stuck += remove_app(home + L"\\" + d, in_app && last == self ? self : L"", &in_apps);
+    for (const wchar_t* d : kOurApps) stuck += remove_app(home + L"\\" + d, L"", &in_apps);
     std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
     if (purge) {
         stayed.clear();
@@ -987,7 +1001,9 @@ std::wstring do_uninstall(bool purge) {
                 for (const auto& [part, sub] : entries(path)) {
                     if (is(path + L"\\" + part, true) && (is_build_name(part) || part == L"install-state")) gone(path + L"\\" + part, true);
                 }
-                if (stuck.size() == before) {   // (the marker last: without it a second try would leave the folder alone)
+                // (the marker last, and only when nothing else is left: a second try, and every other look at the folder,
+                // knows by it that this isn't a folder of Cinder's to delete as a whole)
+                if (stuck.size() == before && entries(path).size() == 1) {
                     gone(path + L"\\.cinder-phoenix", false);
                     RemoveDirectoryW(path.c_str());   // only when empty
                 }
@@ -1006,8 +1022,7 @@ std::wstring do_uninstall(bool purge) {
         return L"!" + lnk_name() + L" is not completely uninstalled. These could not be removed, mostly because a program still uses them. Close it, then uninstall again." + stuck;
     }
     if (in_app) {
-        // This installer's own file goes once this process has exited, and app with it when the file could
-        // not be moved out of there and nothing else is in it. The helper waits on its pid (a fixed delay lost the race whenever
+        // This installer's own file goes once this process has exited, and nothing else. The helper waits on its pid (a fixed delay lost the race whenever
         // the window stayed open); with purge it also removes the then empty Cinder folder (not
         // recursive).
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
@@ -1020,7 +1035,7 @@ std::wstring do_uninstall(bool purge) {
         };
         std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
                               L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(last) +
-                              L" -Force -ErrorAction SilentlyContinue; try { [IO.Directory]::Delete(" + ps_quote(app) + L") } catch {}";
+                              L" -Force -ErrorAction SilentlyContinue";
         if (purge) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
                            helper + L"\"";
