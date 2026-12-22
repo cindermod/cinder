@@ -39,11 +39,49 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## StickerPaste
+Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
+2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
+   sends it; pick another and its X takes it away again.
+3. Plugin on, with text in the box: the same, and the text stays.
+4. Plugin on: type `:` and a sticker's name and pick it in the list, and pick one from the
+   suggestions while typing: both as with the plugin off.
+5. Plugin on, a sticker you can't use: as with the plugin off.
+The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
+
+## SecretRingToneEnabler
+Windows, 2.0.101989. Needs the alt, to call the main account. Outside Discord's Halloween and winter
+ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
+1. Plugin off: the alt calls, the normal ring plays.
+2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
+   same session plays the same one. After a few restarts, both have been heard.
+3. "Only play the Snow Halation Theme" on: Snow Halation, every restart (try three).
+4. Plugin off again: the normal ring.
+The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
+
+## VoiceChatDoubleClick
+**Not fully tested.** Passed in Windows Sandbox build 3 (`4ae81307`). Nobody tried Narrator (step 6) yet.
+
+Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
+1. Plugin off: one click on the voice channel joins. Leave it again.
+2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
+   clicks join. The same for the stage channel.
+3. While in that voice channel: one click opens its view, as with the plugin off.
+4. One click on a text channel opens it, two quick ones do nothing special.
+5. One click on voice channel A, then at once one on B: neither joins.
+6. Keyboard: move the focus to the voice channel (Tab, arrows) and press Enter: it joins at once. With
+   Narrator, its own click (Caps Lock + Enter) joins at once too.
+7. The row's buttons (chat, invite, settings) work with one click.
+The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
+
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
 2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
+   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
+   not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
 3. At 0, each of them is silent, and the ring still shows and can be answered.
 4. In the call at 0: the alt's voice, a soundboard sound and Go Live audio are as loud as before.
 5. Change the slider during a call: the next join or leave uses the new volume.
@@ -127,6 +165,11 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
    opens the old account's DM.
 
 ## NoUnblockToJump
+
+**Not fully tested.** In the Windows Sandbox (`ea8050e1`), Discord started with the plugin, and it could
+be switched on and off. Nobody has jumped to a message of a blocked or ignored author yet, or looked
+whether that author is still blocked or ignored afterwards. That is what the steps below are for.
+
 Windows. Needs a second account you can block and ignore, with a message from it in a channel you
 can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
 the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
@@ -186,9 +229,9 @@ Any platform, with Spotify connected to the account (normal use, nothing extra i
 Windows. Changes a synced setting (a user's volume): only on an account Inimi says may be used,
 and set it back after.
 1. With the plugin on, set a user's volume to 250% (user menu > User Volume) while in a voice
-   call or DM call with them. The log shows `sent u:<id> 250% as 200%, kept here`. If it shows
-   `sent at 200% as Phoenix had them: u:<id>` instead, Phoenix capped it before sending: note it.
-2. Restart Discord. The log shows `READY: put back u:<id> 250%`, and the slider shows 250%.
+   call or DM call with them. The log shows `sent 250% as 200%, kept here`. If it shows
+   `sent at 200% as Phoenix had them: 1` instead, Phoenix capped it before sending: note it.
+2. Restart Discord. The log shows `READY: put back 250%`, and the slider shows 250%.
    If it was put back but the slider shows 200%, Phoenix clamps when it applies it: note it.
 3. On another device (or the web client), set that user's volume to 80%. Back in Phoenix it
    stays 80% (log: `changed elsewhere, dropped`), and after a restart too.
