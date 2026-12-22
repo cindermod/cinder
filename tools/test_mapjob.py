@@ -1,15 +1,22 @@
-"""tools/mapjob.py, the scheduled map job, with a fake fetch, key and upload (no network, no scan)."""
+"""tools/mapjob.py, the scheduled map job, with a fake fetch (no network, no scan)."""
+import ast
 import json
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
 import mapjob  # noqa: E402
-import mapkey  # noqa: E402
 import mapapply  # noqa: E402
 
-SEED = mapkey.seed_from_password("job test password")
-PUB = mapkey.public_key(SEED)
+
+@pytest.fixture(autouse=True)
+def a_user_without_the_key(tmp_path, monkeypatch):
+    monkeypatch.setattr(mapjob.mapkey, "default_path", lambda: str(tmp_path / "no-key-here"))
+    for name in ("CREDENTIALS_DIRECTORY", "CINDER_MAP_SIGNING_KEY"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def a_map(build, status, channel="stable"):
@@ -38,56 +45,62 @@ def fake_fetch(made, calls=None):
     return fetch
 
 
-def test_a_run_builds_signs_and_publishes(tmp_path, monkeypatch):
-    import map_pubkey
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    root, sent, calls = tmp_path / "job", [], []
-    made = [a_map("2.0.1", "verified-static"), a_map("2.0.9", "experimental", "canary")]
-    code, s = mapjob.run(str(root), "0.39.0", platforms=("win",), key_store="", to="maps@example.com:/srv/maps",
-                         fetch=fake_fetch(made, calls), load_key=lambda p: SEED, upload=lambda t, to: sent.append(to))
-    assert code == 1                                         # the experimental canary map needs a finder fix
-    assert calls == [{"platforms": ("win",)}]
-    assert s["signed"] == ["stable-win-x64-2.0.1.json"] and s["published"] == ["stable-win-x64-2.0.1.json"]
-    assert sent == ["maps@example.com:/srv/maps"]
-    assert sorted(os.listdir(root / "tree")) == ["index.json", "stable-win-x64-2.0.1.json"]
-    assert os.listdir(root / "experimental") == ["canary-win-x64-2.0.9.json"]          # never signed
-    assert json.loads((root / "experimental" / "canary-win-x64-2.0.9.json").read_text())["signature"] is None
-    assert json.loads((root / "last-run.json").read_text())["exit"] == 1
-    # the next run: the signed map is kept, the experimental one is tried again
-    made[1] = a_map("2.0.9", "verified-static", "canary")
-    code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=fake_fetch(made), load_key=lambda p: SEED)
-    assert code == 0 and s["targets"]["stable-win-x64-2.0.1.json"] == "has a map already"
-    assert s["signed"] == ["canary-win-x64-2.0.9.json"] and len(s["published"]) == 2
-
-
-def test_without_a_key_maps_wait_unsigned(tmp_path, monkeypatch):
-    import map_pubkey
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    root = tmp_path / "job"
-    code, s = mapjob.run(str(root), "0.39.0", fetch=fake_fetch([a_map("2.0.1", "verified-static")]))
-    assert code == 2 and "no --key-store" in s["problems"][0] and s["published"] == []
-    assert json.loads((root / "maps" / "stable-win-x64-2.0.1.json").read_text())["signature"] is None
-
-    def no_key(p):
-        raise mapkey.KeyStoreError("no stored signing key")
-    code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=fake_fetch([]), load_key=no_key)
-    assert code == 2 and "signing" in s["problems"][0]
-
-
-def test_a_failed_upload_is_exit_2(tmp_path, monkeypatch):
-    import map_pubkey
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-
-    def boom(tree, to):
-        raise OSError("ssh: connect to host example.com: timed out")
-    code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", key_store="", to="x:/y",
-                         fetch=fake_fetch([a_map("2.0.1", "verified-static")]), load_key=lambda p: SEED, upload=boom)
-    assert code == 2 and "timed out" in s["problems"][0]
-
-
 def last_run(root):
     with open(os.path.join(root, "last-run.json")) as f:
         return json.load(f)
+
+
+def test_a_run_leaves_unsigned_maps(tmp_path):
+    root, calls = tmp_path / "job", []
+    made = [a_map("2.0.1", "verified-static"), a_map("2.0.9", "experimental", "canary")]
+    code, s = mapjob.run(str(root), "0.39.0", platforms=("win",), fetch=fake_fetch(made, calls))
+    assert code == 1                                         # the experimental canary map needs a finder fix
+    assert calls == [{"platforms": ("win",)}]
+    assert s["waiting"] == ["stable-win-x64-2.0.1.json"] == last_run(root)["waiting"]
+    assert sorted(os.listdir(root)) == ["experimental", "job.lock", "last-run.json", "maps", "work"]      # nothing published
+    assert os.listdir(root / "experimental") == ["canary-win-x64-2.0.9.json"]
+    assert json.loads((root / "maps" / "stable-win-x64-2.0.1.json").read_text())["signature"] is None
+    assert last_run(root)["exit"] == 1
+    # the next run: the map is kept, the experimental one is tried again. Maps that wait are no problem.
+    made[1] = a_map("2.0.9", "verified-static", "canary")
+    code, s = mapjob.run(str(root), "0.39.0", fetch=fake_fetch(made))
+    assert code == 0 and s["targets"]["stable-win-x64-2.0.1.json"] == "has a map already"
+    assert len(s["waiting"]) == 2 and s["problems"] == []
+
+
+def test_it_does_not_run_as_somebody_with_the_key(tmp_path, monkeypatch):
+    root, key, logged = str(tmp_path / "job"), tmp_path / "key", []
+    fetch = lambda *a, **k: 1 / 0                            # noqa: E731
+    key.write_text("never read")
+    monkeypatch.setattr(mapjob.mapkey, "default_path", lambda: str(key))
+    monkeypatch.setattr(mapjob.mapkey, "load", lambda *a, **k: 1 / 0)
+    assert mapjob.run(root, "0.39.0", fetch=fetch, log=logged.append)[0] == 2
+    assert "has the map signing key" in logged[0] and "never read" not in logged[0] and not os.path.exists(root)
+    key.unlink()
+    monkeypatch.setenv("CINDER_MAP_SIGNING_KEY", "c2VlZA==")
+    assert mapjob.run(root, "0.39.0", fetch=fetch, log=logged.append)[0] == 2 and "c2VlZA" not in logged[1]
+    monkeypatch.delenv("CINDER_MAP_SIGNING_KEY")
+    (tmp_path / mapjob.mapkey.CREDENTIAL).write_text("x")
+    monkeypatch.setenv("CREDENTIALS_DIRECTORY", str(tmp_path))
+    assert mapjob.run(root, "0.39.0", fetch=fetch, log=logged.append)[0] == 2
+
+
+def test_it_cannot_sign_or_publish():
+    """Nothing in the job calls what signs, opens a key or uploads, and the schedules don't ask for it."""
+    with open(os.path.join(HERE, "mapjob.py"), encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+    used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute)} | {n.id for n in ast.walk(tree) if isinstance(n, ast.Name)}
+    assert not used & {"load", "sign", "sign_all", "sign_file", "sign_with_seed", "publish", "upload", "mappublish", "mapsign", "ed25519"}
+    for name in os.listdir(os.path.join(HERE, "schedule")):
+        with open(os.path.join(HERE, "schedule", name), encoding="utf-8") as f:
+            text = f.read()
+        assert not any(x in text for x in ("--key-store", "--to ", "'--to'", "LoadCredential", "mapsign")), name
+
+
+@pytest.mark.parametrize("old", (["--key-store"], ["--key-store", "k"], ["--to", "maps@host:/x"]))
+def test_a_schedule_from_before_says_what_to_do(tmp_path, old, capsys):
+    assert mapjob.main(["--root", str(tmp_path / "job"), "--cinder-min", "0.39.0", *old]) == 2
+    assert "doesn't sign or publish any more" in capsys.readouterr().err and not (tmp_path / "job").exists()
 
 
 def test_a_fetch_that_raises_is_recorded(tmp_path):
@@ -96,66 +109,22 @@ def test_a_fetch_that_raises_is_recorded(tmp_path):
     root = str(tmp_path / "job")
 
     def fetch(*a, **k):
-        raise OSError("discord.com: name resolution failed")
+        raise OSError(f"discord.com: name resolution failed, {root}{os.sep}work")
     logged = []
-    code, s = mapjob.run(root, "0.39.0", key_store="", fetch=fetch, load_key=lambda p: SEED, log=logged.append)
+    code, s = mapjob.run(root, "0.39.0", fetch=fetch, log=logged.append)
     assert code == 4
     last = last_run(root)
     assert last["exit"] == 4 and any("name resolution failed" in p for p in last["problems"])
     mapjob.Lock(os.path.join(root, "job.lock")).release()                   # free again
     assert any("Traceback" in line for line in logged)
+    assert not any(str(tmp_path) in text for text in (json.dumps(last).replace("\\\\", "\\"), *logged))      # no real folders
 
 
-def test_publish_refusals_are_recorded(tmp_path, monkeypatch):
-    import map_pubkey
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    root = tmp_path / "job"
-    (root / "maps").mkdir(parents=True)
-    # a map signed with another key, put in maps/ by hand: publish refuses it, and that isn't
-    # "waiting for a signature"
-    other = mapkey.seed_from_password("someone else")
-    m = a_map("2.0.9", "verified-static", channel="ptb")
-    import ed25519, base64
-    m["signature"] = "ed25519:" + base64.b64encode(ed25519.sign(other, mapapply.signing_bytes(m))).decode()
-    with open(root / "maps" / mapapply.map_name(m["discord"]), "w") as f:
-        json.dump(m, f)
-    code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=fake_fetch([a_map("2.0.1", "verified-static")]),
-                         load_key=lambda p: SEED)
-    assert code == 2
-    assert s["published"] == ["stable-win-x64-2.0.1.json"]
-    assert any("ptb-win-x64-2.0.9.json" in n and "doesn't verify" in n for n in s["not_published"])
-    assert any("ptb-win-x64-2.0.9.json" in p for p in last_run(root)["problems"])
-
-
-def test_the_job_lists_stale_maps_and_keeps_refreshed_ones(tmp_path, monkeypatch):
-    """A stale map in the tree is named in last-run.json; one rebuilt elsewhere and published stays,
-    though maps/ still has the one it replaced: that is no problem (exit 0)."""
+def test_the_job_lists_stale_maps(tmp_path):
     import cinder_symbols
-    import map_pubkey
-    import mappipeline as mp
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
     root, names = tmp_path / "job", cinder_symbols.declared("w")
-    job = lambda: mapjob.run(str(root), "0.39.0", key_store="", load_key=lambda p: SEED,   # noqa: E731
-                             fetch=fake_fetch([{**a_map("2.0.1", "verified-static"), "missing": names[1:]}]))
-    code, s = job()
+    code, s = mapjob.run(str(root), "0.39.0", fetch=fake_fetch([{**a_map("2.0.1", "verified-static"), "missing": names[1:]}]))
     assert code == 0 and s["stale"] == {"stable-win-x64-2.0.1.json": names[:1]} == last_run(root)["stale"]
-    rebuilt = tmp_path / "rebuilt"
-    rebuilt.mkdir()
-    with open(rebuilt / "stable-win-x64-2.0.1.json", "w") as f:
-        json.dump({**a_map("2.0.1", "verified-static"), "missing": names, "made": 2000}, f)
-    mp.sign_all(str(rebuilt), SEED)
-    mapjob.mappublish.publish([str(rebuilt)], str(root / "tree"))
-    code, s = job()
-    assert code == 0 and s["stale"] == {} and s["problems"] == []
-    assert any("older than the map in the tree" in n for n in s["not_published"])
-
-
-def test_waiting_maps_are_listed_but_not_problems(tmp_path):
-    # without a key, the unsigned maps' refusals are expected: listed, exit 2 for the missing key only
-    root = str(tmp_path / "job")
-    code, s = mapjob.run(root, "0.39.0", fetch=fake_fetch([a_map("2.0.1", "verified-static")]))
-    assert code == 2 and len(s["problems"]) == 1 and "no --key-store" in s["problems"][0]
-    assert any("unsigned" in n for n in s["not_published"])
 
 
 def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
@@ -163,30 +132,16 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     (root / "last-run.json").mkdir(parents=True)          # can't be replaced by a file
     (root / "last-run.json.part").write_text("somebody's")
     logged = []
-    code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
-                         log=logged.append)
+    code, s = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: [], log=logged.append)
     assert code == 4 and s["exit"] == 4                     # the reviewer, #202: the summary said exit 0
     assert any("last-run.json not written" in p for p in s["problems"])
     assert sorted(n for n in os.listdir(root) if n.startswith("last-run")) == ["last-run.json", "last-run.json.part"]
     assert (root / "last-run.json.part").read_text() == "somebody's"
     (root / "last-run.json").rmdir()                        # and when it can be written
-    code, _ = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED)
+    code, _ = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: [])
     assert code == 0 and last_run(root)["exit"] == 0 and (root / "last-run.json.part").read_text() == "somebody's"
     mapjob.Lock(str(root / "job.lock")).release()
     assert any("last-run.json not written" in line for line in logged)
-
-
-def test_a_verified_map_without_live_evidence_is_a_problem(tmp_path, monkeypatch):
-    # #201: the job neither signs nor publishes it, and says so (exit 2), rather than skipping it as
-    # if it were an experimental map
-    import map_pubkey
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    root = str(tmp_path / "job")
-    code, s = mapjob.run(root, "0.39.0", key_store="", load_key=lambda p: SEED,
-                         fetch=fake_fetch([a_map("2.0.1", "verified-static"), a_map("2.0.2", "verified", channel="ptb")]))
-    assert code == 2
-    assert s["signed"] == ["stable-win-x64-2.0.1.json"] and s["published"] == ["stable-win-x64-2.0.1.json"]
-    assert any("ptb-win-x64-2.0.2.json" in p and "checks.live" in p for p in s["problems"])
 
 
 def test_one_run_at_a_time(tmp_path):
@@ -196,12 +151,12 @@ def test_one_run_at_a_time(tmp_path):
         os.utime(root / "job.lock", (0, 0))                 # a run that takes long still has it
         code, _ = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: 1 / 0)
         assert code == 3
-    code, _ = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED)
+    code, _ = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: [])
     assert code == 0                                        # what is left of an earlier run is only a file
     # a fetch by hand is unpacking: nothing is made or cleaned beside it, and the job says so
     with mapjob.Lock(str(root / "work" / "work.lock")):
         for kw in ({}, {"fetch": lambda *a, **k: [], "clean_older_than": 0}):
-            code, s = mapjob.run(str(root), "0.39.0", key_store="", load_key=lambda p: SEED, **kw)
+            code, s = mapjob.run(str(root), "0.39.0", **kw)
             assert code == 3 and "work.lock" in s["problems"][0]
 
 
@@ -215,7 +170,7 @@ def test_the_job_deletes_only_old_run_folders_and_only_when_told(tmp_path):
         about = json.load(f)
     with open(marker, "w") as f:
         json.dump(about | {"when": about["when"] - 8 * 86400}, f)
-    kw = dict(key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED)
+    kw = dict(fetch=lambda *a, **k: [])
     code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", **kw)
     assert code == 0 and os.path.exists(old) and "cleaned" not in s
     code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", clean_older_than=mapjob.ownfolder.age("7d"), **kw)

@@ -72,6 +72,14 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
     assert len(ran) == 1
 
 
+def test_an_old_brotli_counts_as_missing(machine, monkeypatch):
+    brotli = pytest.importorskip("brotli")
+    assert ms.has("brotli")
+    monkeypatch.setattr(brotli, "Decompressor", object)
+    assert problems(ms.look("x")) == ["Python package brotli"] and ms.missing_packages() == ["brotli"]
+    assert ms.pip_command(["brotli", "numpy"])[-2:] == ["brotli>=1.2", "numpy"]
+
+
 def test_what_a_scan_needs(machine):
     assert ms.needs(WIN) == ms.NEEDS[("win", "x64")] and ms.needs({"platform": "linux", "arch": "x64"}) == ms.NATIVE_NEEDS
     machine["native"] = None
@@ -141,8 +149,13 @@ def test_scans_side_by_side(tmp_path, monkeypatch):
 
 
 def test_the_doctor_command(tmp_path, machine, monkeypatch, capsys):
-    monkeypatch.setattr(am.dm, "poll", lambda *a: ([], []))
+    answer = [[{"build": "2.0.1"}], []]
+    monkeypatch.setattr(am.dm, "poll", lambda *a: answer)
+    monkeypatch.setattr(am.mapplatforms, "adapter", lambda platform, arch, need_scan=True: None)
     assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 0 and not (tmp_path / "r").exists()
     assert "Everything is here" in capsys.readouterr().out
+    answer[:] = [], [{"error": "bad manifest: a strange build number"}]              # it answers, with something that isn't used
+    assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 1 and "a strange build number" in capsys.readouterr().out
+    answer[:] = [[{"build": "2.0.1"}], []]
     machine["packages"].clear()
     assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 1 and "doctor --install" in capsys.readouterr().out

@@ -34,12 +34,12 @@ import argparse
 import concurrent.futures
 import json
 import os
+import queue
 import re
 import sys
 import threading
 import time
 import traceback
-import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -56,7 +56,7 @@ import mapverify  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import mapapply  # noqa: E402
 from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, new_run, put, runs, size_of, write_own  # noqa: E402
-from ownfolder import age, clean, read_json as _read_json  # noqa: E402
+from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
 
 CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
 SCAN_TIMEOUT = 2 * 3600          # a scan that hangs is stopped (the slowest one takes about 20 minutes)
@@ -150,7 +150,7 @@ class Root(OwnFolder):
         return s if isinstance(s.get("targets"), dict) else {"targets": {}}
 
     def save_state(self, state, run):
-        write_own(self.state_path, json.dumps(state, indent=1, sort_keys=True) + "\n", run, self.replaced)
+        write_own(self.state_path, json.dumps(hide(state, self.path), indent=1, sort_keys=True) + "\n", run, self.replaced)
 
     def move_aside(self, path):
         """path (if it is there) into replaced/, as it is."""
@@ -164,16 +164,6 @@ class Root(OwnFolder):
 
 
 # --- what Discord offers
-
-def official(url):
-    """Whether url is one of Discord's own download addresses, over https."""
-    try:
-        u = urllib.parse.urlsplit(url)
-        host = u.hostname or ""
-    except ValueError:
-        return False
-    return u.scheme == "https" and any(host == d or host.endswith("." + d) for d in ("discordapp.net", "discord.com"))
-
 
 def lookup(channels, platforms, arches, poll=dm.poll):
     """One target per channel, platform and arch: "channel", "platform", "arch", and either "build"
@@ -193,11 +183,7 @@ def lookup(channels, platforms, arches, poll=dm.poll):
                 why = skipped[0].get("error") or f"the feed answers HTTP {skipped[0].get('http')}"
                 t.update(result="feed" if key(t) in ORDER else "not offered", why=why)
                 continue
-            b = builds[0]
-            if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)*", str(b["build"])) or not official(b["url"]):
-                t.update(result="feed", why="the feed's answer has a strange build number or address: not used")
-                continue
-            t.update(build=b["build"], feed=b)
+            t.update(build=builds[0]["build"], feed=builds[0])
     return out
 
 
@@ -402,7 +388,7 @@ def scan(t, root, run, args, stock, run_worker, **fix):
         json.dump(spec, f)
     with open(log_path, "xb") as log:
         code, peak = run_worker([sys.executable, os.path.abspath(__file__), "_worker", spec_path], log, args.timeout)
-    write_own(os.path.join(root.logs, name + ".log"), _read_text(log_path) or "", run)
+    write_own(os.path.join(root.logs, name + ".log"), hide(_read_text(log_path) or "", root.path), run)
     answer = _read_json(os.path.join(job, "answer.json")) or {
         "again": True, "error": f"stopped: it took longer than {args.timeout // 60} minutes" if code is None else
         f"the scan ended with exit code {code} and no answer (often: too little memory)"}
@@ -516,6 +502,10 @@ def put_away(t, answer, root, run):
 
 # --- with --ai
 
+class TakenBack(Exception):
+    """The AI answered something else before the person had said yes or no."""
+
+
 class AiLook:
     """What the script does around one target for the AI: scans, checks and the word that goes into the
     map (mapai.Reviewer talks to the AI). answer: the one of the target that is open."""
@@ -539,7 +529,7 @@ class AiLook:
 
     def target(self, t, old, old_name):
         """Everything from the scan to the AI's last word. Returns the answer to put away."""
-        unpacked, waits = Unpacked(), t.pop("waits", None)
+        unpacked, waits, self.warnings = Unpacked(), t.pop("waits", None), []
         try:
             used = self.patches(t)
             self.edits, self.fix = [e for p in used for e in p["edits"]], ", ".join(f"finder patch {p['id']} for {', '.join(p['fixes'])}" for p in used)
@@ -582,7 +572,7 @@ class AiLook:
                        "can_be_approved": t["result"] == "made", "checksum": mapverify.content_sha256(m) if m else None,
                        "found": {"symbols": t.get("symbols"), "fields": t.get("fields")}, "compared_with": change.get("map"),
                        "lost": change.get("lost", []) + change.get("fields_lost", []), "gained": change.get("gained", []),
-                       "not_found": reasons, "finders_are_in": rust, "fixed_so_far": self.fix or None}})
+                       "field_values": (m or {}).get("fields") or {}, "not_found": reasons, "finders_are_in": rust, "fixed_so_far": self.fix or None}})
 
     def _talk(self, t, old, old_name):
         self._show(t, old_name)
@@ -608,6 +598,8 @@ class AiLook:
             self.log(f"      the AI: {want['do']} {', '.join(want['names'])}" + (f" ({want['reason']})" if want.get("reason") else ""))
             try:
                 getattr(self, f"_{do}")(t, want, old, old_name)
+            except TakenBack:
+                self.log("      taken back: the AI went on without an answer")
             except mapfix.Refused as e:
                 self.log(f"      not taken: {mapai.plain(e)}")
                 self.reviewer.working("")
@@ -620,12 +612,18 @@ class AiLook:
             return True
         self.log(f"\nFinder patch {number}:\n" + "\n".join("  " + re.sub(r"[^\x20-\x7e\t]", "?", line) for line in mapfix.diff(edits).splitlines()) + "\n")
         self.reviewer.working("waiting for a person to read your patch and allow it")
-        if self.args.ai_patches == "never" or self.args.ai_patches == "ask" and not (
-                self.ask and self.ask("This is code from the AI, and it runs on this machine. Run it?")):
+        if self.args.ai_patches == "never" or self.args.ai_patches == "ask" and not self._person(
+                "This is code from the AI, and it runs on this machine. Run it?"):
             return False
         self.reviewer.working("running your patch; the first one can take a while to build")
         self.allowed.add(number)
         return True
+
+    def _person(self, question):
+        got = self.reviewer.ask_person(self.ask, question) if self.ask else False
+        if got is None:
+            raise TakenBack
+        return got
 
     def _scan(self, t, stock, **fix):
         got = scan(t, self.root, self.run, self.args, stock, self.run_worker, **fix)
@@ -647,8 +645,14 @@ class AiLook:
         if not self._allowed(edits):
             raise mapfix.Refused("the person at this machine didn't let this patch run")
         got = self._scan(t, self.answer["stock"], edits=edits)
-        self._check(t, got, want["names"], old)
-        tested = self._earlier(t, edits)
+        self._check(t, got, want["names"], old, want["wrong"])
+        tested, moved = self._earlier(t, edits, want["wrong"])
+        for name, symbols in moved.items():
+            self.state["targets"][name]["finders"] = f"wrong for {', '.join(symbols)}"       # so it is made again
+            self.warnings.append(f"{name} has a wrong address for {', '.join(symbols)}, says the AI "
+                                 f"({'; '.join(want['wrong'][n] for n in symbols)}). Don't use it: the next run makes it again.")
+        if moved:
+            self.root.save_state(self.state, self.run)
         number = mapfix.patch_id(want["edits"])
         record = {"id": number, "edits": want["edits"], "fixes": want["names"], "reason": want["reason"], "by": self.reviewer.name,
                   "when": time.time_ns(), "finders": t["finders"], "tested_on": [self._title(t), *tested]}
@@ -659,11 +663,11 @@ class AiLook:
 
     def _address(self, t, want, old, old_name):
         got = self._scan(t, self.answer["stock"], edits=self.edits, given=want["given"], scan_cache=self.answer.get("scan_cache"))
-        self._check(t, got, want["names"], old)
+        self._check(t, got, want["names"], old, {})
         self._take(t, got, self.edits, f"addresses by hand for {', '.join(want['names'])}, for this one map only ({want['reason']})", old, old_name)
 
-    def _check(self, t, got, names, old):
-        problems = mapfix.accept(got.get("found"), self.answer.get("found"), names)
+    def _check(self, t, got, names, old, wrong):
+        problems = mapfix.accept(got.get("found"), self.answer.get("found"), names, wrong)
         if got.get("error"):
             problems = [got["error"], *(f"{n}: {why}" for n, why in got.get("reasons") or ())]
         elif not self.answer.get("found") and old and not mapfix.same_patches(got["found"], old):
@@ -671,10 +675,11 @@ class AiLook:
         if problems:
             raise mapfix.Refused("not taken: " + "; ".join(problems[:20]))
 
-    def _earlier(self, t, edits):
+    def _earlier(self, t, edits, wrong):
         """Run a patch on the newest builds before this one that have a map and whose package is still
-        here, at most two, one after the other. Refused when anything there is lost or moved."""
-        done = []
+        here, at most two, one after the other. Refused when anything there is lost or moved, except
+        what the AI says was wrong there and a person agrees. Returns ([title], {map name: [moved]})."""
+        done, moved = [], {}
         for name, was in sorted(self.state["targets"].items(), key=lambda kv: kv[1].get("when", 0), reverse=True):
             m = _read_map(self.root.maps, name)
             if not m or name == t["name"] or was.get("finders") != t["finders"] or key(m["discord"]) != key(t) or len(done) == 2 \
@@ -686,15 +691,29 @@ class AiLook:
                 stock, _ = unpack(other, self.root, self.run, _not_here, unpacked)
                 self.reviewer.working(f"testing your patch on {self._title(other)}")
                 got = self._scan(other, stock, edits=edits)
-                problems = [got["error"]] if got.get("error") else mapfix.accept(got.get("found"), m)
+                problems = [got["error"]] if got.get("error") else mapfix.accept(got.get("found"), m, wrong=wrong)
                 if problems:
-                    raise mapfix.Refused(f"on {self._title(other)}, where everything was found before: " + "; ".join(problems[:20]))
+                    raise mapfix.Refused(f"on {self._title(other)}, where everything was found before: " + "; ".join(problems[:20])
+                                         + ". If the place there was wrong before, hand the patch in again and say so in was_wrong")
+                there = [n for n in wrong if got["found"]["symbols"].get(n) != m["symbols"].get(n)]
+                if there:
+                    self._agreed(other, m, got["found"], there, wrong)
+                    moved[name] = there
                 done.append(self._title(other))
             except FileNotFoundError:
                 continue
             finally:
                 unpacked.empty()
-        return done
+        return done, moved
+
+    def _agreed(self, other, was, now, names, wrong):
+        """Refused unless a person agrees that these addresses in an earlier map were wrong."""
+        self.log(f"\nThe AI says that the map of {self._title(other)} is wrong in:")
+        for n in names:
+            self.log(f"  {n}: {(was['symbols'].get(n) or {}).get('rva', 'not there')} before, {now['symbols'][n]['rva']} with its patch. {wrong[n]}")
+        self.reviewer.working("waiting for a person to agree that an earlier map was wrong")
+        if self.args.ai_patches == "ask" and not self._person("Do you agree?"):
+            raise mapfix.Refused(f"the person at this machine didn't agree that {', '.join(names)} was wrong on {self._title(other)}")
 
     def _take(self, t, got, edits, fix, old, old_name):
         spent = t["seconds"]
@@ -702,6 +721,7 @@ class AiLook:
                              "peak_mb": max(got.get("peak_mb") or 0, self.answer.get("peak_mb") or 0) or None}
         self.edits, self.fix = edits, "; ".join(x for x in (self.fix, fix) if x)
         judge(t, self.answer, old, old_name, self.plugin_index)
+        t["notes"] += self.warnings
         self._show(t, old_name)
 
     def _save_waiting(self, t):
@@ -854,8 +874,9 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
                "work": _work(root), "exit": 5 if args.cmd != "check" and gone else 0 if all(RESULTS[t["result"]][1] for t in targets) else 1}
     log("\n" + report_text(report))
     if args.cmd != "check":
-        write_own(os.path.join(root.path, "report.json"), json.dumps(report, indent=1) + "\n", folder)
-        write_own(os.path.join(root.path, "report.md"), report_md(report), folder)
+        shown = hide(report, root.path)               # these get passed on: no folder names of this machine's
+        write_own(os.path.join(root.path, "report.json"), json.dumps(shown, indent=1) + "\n", folder)
+        write_own(os.path.join(root.path, "report.md"), report_md(shown), folder)
         log(f"\nReport: {os.path.join(root.path, 'report.md')}")
     return report["exit"], report
 
@@ -897,11 +918,40 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
             yield waiting[done], done.result()
 
 
-def _ask(text):
-    """A yes from the person at the terminal; no when there is none."""
+_typed = queue.Queue()             # lines from the terminal, while _ask(text, stop) needs them
+
+
+def _read_terminal():
+    # os.read: Python's own stdin would be locked by this thread for good, also when the program ends
+    while True:
+        try:
+            line = os.read(0, 4096)
+        except OSError:
+            line = b""
+        _typed.put(line.decode(errors="replace") if line else None)
+        if not line:
+            return
+
+
+def _ask(text, stop=None):
+    """A yes from the person at the terminal; no when there is none. stop: checked while waiting; None when it
+    says that nobody needs the answer any more."""
     if not sys.stdin or not sys.stdin.isatty():
         print(f"{text} Nobody is here to answer: add --yes.")
         return False
+    if stop:
+        if not any(t.name == "terminal" for t in threading.enumerate()):
+            threading.Thread(target=_read_terminal, daemon=True, name="terminal").start()
+        while not _typed.empty():                     # typed before the question
+            _typed.get_nowait()
+        print(f"{text} [y/N] ", end="", flush=True)
+        while not stop():
+            try:
+                return (_typed.get(timeout=0.3) or "").strip().lower() in ("y", "yes")
+            except queue.Empty:
+                pass
+        print("\nThe AI doesn't need an answer any more.")
+        return None
     try:
         return input(f"{text} [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
@@ -971,7 +1021,9 @@ def doctor(args, log=print, poll=dm.poll):
             pass
 
     def feed():
-        poll(("stable",), ("win",), ("x64",))
+        builds, skipped = poll(("stable",), ("win",), ("x64",))
+        if not builds:
+            raise OSError(skipped[0].get("error") or f"HTTP {skipped[0].get('http')}")
     found = mapsetup.look(root.path, can, state, feed)
     log(mapsetup.text(found))
     room, free = mapsetup.Room(), (hostinfo.memory()[1] or 0)
@@ -1023,7 +1075,7 @@ def main(argv=None):
         if args.cmd == "check":                       # changes nothing, so it may look during a run
             return run(args)[0]
         if args.cmd == "doctor":
-            return doctor(args)
+            return doctor(args, poll=dm.poll)
         root = Root(args.root)
         if args.cmd == "clean" and not root.exists:
             print(f"{root.path}: there is nothing of this tool's here.")

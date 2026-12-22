@@ -1,9 +1,11 @@
 # The scheduled map job (docs/map-schedule.md) as a systemd service, run by cinder-maps.timer.
-# Install (as root, on the map build machine): a dedicated user `runner` owns /srv/map-job;
-# Inimi stores the key as that user once (sudo -u runner python3 tools/mappipeline.py key-setup),
-# then copies these two files to /etc/systemd/system/ and runs `systemctl enable --now cinder-maps.timer`.
+# It makes unsigned maps and nothing else. Its user has no key, no login anywhere and no home folder.
+# Install (as root, on the map build machine):
+#   useradd --system --no-create-home --shell /usr/sbin/nologin runner
+#   install -d -o runner -g runner -m 0750 /srv/map-job     (the checkout: /srv/map-src, owned by root)
+# then copy these two files to /etc/systemd/system/ and run `systemctl enable --now cinder-maps.timer`.
 [Unit]
-Description=Cinder patch maps: build, verify, sign and publish maps for new Discord builds
+Description=Cinder patch maps: make unsigned maps for new Discord builds
 Wants=network-online.target
 After=network-online.target
 
@@ -11,16 +13,30 @@ After=network-online.target
 Type=oneshot
 User=runner
 Group=runner
-WorkingDirectory=/srv/map-job/cinder
-# the key, handed to the job as $CREDENTIALS_DIRECTORY/cinder-map-key (mapkey.load reads it first);
-# the file is the one key-setup wrote, 0600 and owned by runner
-LoadCredential=cinder-map-key:/home/runner/.config/cinder/map-signing/key
-ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --key-store --to maps@example.com:/srv/maps --clean-older-than 7d
-# the job keeps everything in --root; the rest of the system is read-only to it
+UMask=0027
+WorkingDirectory=/srv/map-src
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/map-job --cinder-min 0.39.0 --clean-older-than 7d
+# It reads files from the internet: it can write its own folder, reach the network, and that's it.
 ProtectSystem=strict
 ReadWritePaths=/srv/map-job
-ProtectHome=read-only
+ProtectHome=true
 PrivateTmp=true
+PrivateDevices=true
 NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+RestrictSUIDSGID=true
+RestrictRealtime=true
+LockPersonality=true
+ProtectProc=invisible
+ProtectClock=true
+ProtectHostname=true
+ProtectControlGroups=true
+ProtectKernelLogs=true
+ProtectKernelModules=true
+ProtectKernelTunables=true
+SystemCallArchitectures=native
 TimeoutStartSec=3h
 Nice=10
