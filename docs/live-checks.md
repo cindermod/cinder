@@ -39,6 +39,16 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## SecretRingToneEnabler
+Windows, 2.0.101989. Needs the alt, to call the main account. Outside Discord's Halloween and winter
+ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
+1. Plugin off: the alt calls, the normal ring plays.
+2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
+   same session plays the same one. After a few restarts, both have been heard.
+3. "Only play the Snow Halation Theme" on: Snow Halation, every restart (try three).
+4. Plugin off again: the normal ring.
+The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
+
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the

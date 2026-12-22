@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 78 · 🧩 9 · ⚠️ 44 · 🚧 0 · ⌛ 7 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
+✅ 78 · 🧩 9 · ⚠️ 45 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -172,7 +172,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ReverseImageSearch | ✅ | ⭐ | Adds ImageSearch to image context menus | Ported |
 | ReviewDB | ⚠️ |  | Review other users (Adds a new settings to profiles) | View Reviews in the user and server menus opens the reviews modal. Logged in (asks first, in the modal or settings): write, vote, delete, report, block, new-review and ReviewDB notices. No profile card (native); not checked live (modals are off on 989) |
 | RoleColorEverywhere | ⚠️ | ⭐ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |
-| SecretRingToneEnabler | ⌛ |  | Always play the secret version of the discord ringtone (except during special ringtone events) | Needs control of Phoenix's sound selection |
+| SecretRingToneEnabler | ⚠️ |  | Always play the secret version of the discord ringtone (except during special ringtone events) | The incoming call ring is always one of the two secret ones, or always Snow Halation with that setting (two one-byte changes to Phoenix's pick, undone when the plugin is turned off). The Halloween and winter rings still win. Phoenix keeps its pick until it restarts. Windows only (2.0.101989). Not checked live yet |
 | SendTimestamps | ✅ | ⭐ | Send timestamps easily via chat box button & text shortcuts. Read the extended description! | Text shortcut and picker modal; the date is a text field |
 | ServerInfo | ✅ | ⭐ | Allows you to view info about a server | Vencord's modal with its four tabs |
 | ServerListAPI | 🧩 | ⭐ | Api required for plugins that modify the server list | `@api/ServerList` slots below the Home button |
