@@ -19,20 +19,44 @@ const SPOILER = "SPOILER_";
 const markOf = name => name.startsWith(SPOILER) ? SPOILER : "";
 const unmarked = name => name.slice(markOf(name).length);
 
+// A value of Discord's own object, wherever it keeps it: a value, or a getter and a setter, its own or its class's.
+// read and write reach what is there, so what Discord does inside goes on as before. cover(get, set) puts something in
+// front of it for a while, and restore() takes that away again, with the value as it is then. there: it has one at all.
+function slotOf(file, key) {
+    const own = Object.getOwnPropertyDescriptor(file, key);
+    let from = own;
+    for (let p = Object.getPrototypeOf(file); !from && p; p = Object.getPrototypeOf(p)) from = Object.getOwnPropertyDescriptor(p, key);
+    const theirs = !!from && !!(from.get || from.set);
+    let value = from && !theirs ? from.value : undefined;
+    return {
+        there: !!from,
+        read: () => theirs ? from.get && from.get.call(file) : value,
+        write(next) { if (!theirs) value = next; else if (from.set) from.set.call(file, next); },
+        cover(get, set) { Object.defineProperty(file, key, { configurable: true, enumerable: own ? own.enumerable : !theirs, get, set }); },
+        restore() {
+            if (own) Object.defineProperty(file, key, theirs ? own : Object.assign({}, own, { value }));
+            else if (theirs) delete file[key];
+            else Object.defineProperty(file, key, { configurable: true, enumerable: true, writable: true, value });
+        },
+    };
+}
+
 // What a plugin named a file stays in Discord's own object, so the user sees it. Only the ending follows, when Discord
 // converts a picture or a video, and the mark of a spoiler, when the user sets it or takes it away.
+// The mark goes only when it is certain that the user means that: the name is the file's own or the made-up one, without
+// the mark and with nothing else changed, and Discord isn't uploading it yet. A lost mark would show the picture to all.
 export function rename(file, name) {
-    const device = file.filename;
+    const at = slotOf(file, "filename"), device = at.read();
     let now = markOf(device) + unmarked(name);
-    Object.defineProperty(file, "filename", {
-        configurable: true, enumerable: true, get: () => now,
-        set(next) {
-            if (typeof next !== "string" || next === device) return;
-            const own = unmarked(now);
-            if (base(unmarked(next)) === base(own)) now = next;
-            else now = (markOf(next) || markOf(now)) + (ending(next) ? base(own) + ending(next) : own);
-        },
+    const begun = () => typeof file.status === "string" && file.status !== "NOT_STARTED";
+    at.cover(() => now, next => {
+        if (typeof next !== "string") return;
+        const mine = unmarked(now), bare = unmarked(next), same = bare === mine || bare === unmarked(device);
+        if (same) now = (markOf(next) || (begun() ? markOf(now) : "")) + mine;
+        else now = (markOf(next) || markOf(now)) + (ending(next) ? base(mine) + ending(next) : mine);
+        at.write(now);
     });
+    at.write(now);
 }
 
 // "Send anyway": this one message goes although its files keep their names, so their uploads may go too. That belongs to
@@ -47,28 +71,14 @@ export function rename(file, name) {
 // files is sent anew. A long video may take its time to convert, so the clock is only there for a message that never ends
 // in any way we hear of. What happens in other messages doesn't touch it. Each file counts once, and nothing is saved.
 // A cancelled one is over for good, also if Discord uses the same object once more.
+//
+// When Discord has renamed what message.send needs, files that are sent together are noted in the same way, without
+// anything being allowed yet: so there is one question about them.
 const passes = new Map();   // file -> { read, message, end }
+let count = 0;
 const MOMENT = 5;           // steps of Discord's own code between reading the name and asking: it may await something
 const LONGEST = 2 * 3600000, AFTER = 600000;   // for a message we hear nothing of; for one that Discord calls sent
 const OVER = new Set(["CANCELED", "CANCELLED", "REMOVED_FROM_MSG_DRAFT"]);   // Discord's words for an upload (CloudUpload)
-// Something in front of a value of Discord's object for a while: seen(next) hears of each new one, after it is there.
-// What the object, or its class, does with it goes on as before. Gives a function that takes it away again.
-function watch(file, key, seen) {
-    const own = Object.getOwnPropertyDescriptor(file, key);
-    let from = own, value;
-    for (let p = Object.getPrototypeOf(file); !from && p; p = Object.getPrototypeOf(p)) from = Object.getOwnPropertyDescriptor(p, key);
-    if (!from) return () => { };
-    const theirs = !!(from.get || from.set);
-    value = theirs ? undefined : from.value;
-    Object.defineProperty(file, key, {
-        configurable: true, enumerable: own ? own.enumerable : !theirs, get: () => theirs ? from.get && from.get.call(file) : value,
-        set(next) { if (!theirs) value = next; else if (from.set) from.set.call(file, next); seen(next); },
-    });
-    return () => {
-        if (theirs && !own) delete file[key];
-        else Object.defineProperty(file, key, theirs ? own : Object.assign({}, own || { configurable: true, enumerable: true, writable: true }, { value }));
-    };
-}
 function drop(file) {
     const p = passes.get(file);
     if (!p) return;
@@ -77,30 +87,28 @@ function drop(file) {
     try { p.end(); } catch (e) { /* it only reads its own name */ }
 }
 // The pass of a message with these files, in this chat. Gives the message: endPass(message) ends it.
-export function pass(files, channel) {
-    const message = { channel, files: new Set(), places: new Set(), until: Date.now() + LONGEST };
+export const pass = (files, channel) => together(files, channel, true);
+export function together(files, channel, allowed = false) {
+    const message = { number: ++count, allowed, channel, files: new Set(), places: new Set(), until: Date.now() + LONGEST };
     for (const file of files) {
         drop(file);
         if (places.has(file.uploadedFilename)) continue;   // there already
         const mine = { read: 0, message, end() { } };
-        let name = file.filename;
         try {
-            Object.defineProperty(file, "filename", {
-                configurable: true, enumerable: true,
-                get() {
-                    const turn = ++mine.read;
-                    let left = MOMENT;
-                    const wait = () => { if (left--) Promise.resolve().then(wait); else if (mine.read === turn) mine.read = 0; };
-                    wait();
-                    return name;
-                },
-                set(next) { name = next; },
-            });
-            mine.end = () => { Object.defineProperty(file, "filename", { configurable: true, enumerable: true, writable: true, value: name }); };
+            const at = slotOf(file, "filename"), status = slotOf(file, "status");
+            at.cover(() => {
+                const turn = ++mine.read;
+                let left = MOMENT;
+                const wait = () => { if (left--) Promise.resolve().then(wait); else if (mine.read === turn) mine.read = 0; };
+                wait();
+                return at.read();
+            }, at.write);
+            mine.end = at.restore;
             passes.set(file, mine);
             message.files.add(file);
-            const { end } = mine, unwatch = watch(file, "status", next => { if (OVER.has(next)) drop(file); });
-            mine.end = () => { end(); unwatch(); };
+            if (!status.there) continue;
+            status.cover(status.read, next => { status.write(next); if (OVER.has(next)) drop(file); });
+            mine.end = () => { at.restore(); status.restore(); };
         } catch (e) { /* asked about once more */ }
     }
     return message;
@@ -110,13 +118,23 @@ export function endPass(message) {
     for (const file of message ? [...message.files] : [...passes.keys()]) drop(file);
 }
 // Discord calls it sent, though it may still be uploading.
-export const almostOver = message => { message.until = Math.min(message.until, Date.now() + AFTER); };
+const almostOver = message => { message.until = Math.min(message.until, Date.now() + AFTER); };
+// sent: what Discord's function for a message gave.
+export function follow(message, sent) {
+    if (sent && typeof sent.then === "function") sent.then(() => almostOver(message), () => endPass(message));
+}
 // These are sent anew, which is another message.
 export const sendAnew = files => { for (const f of files) drop(f); };
-// Whether a request for places in this chat is only for files with a pass. That is used up with it. takePass says for
-// which message. Both throw when the request can't be read, which is no pass.
-export const hasPass = (body, channel) => !!takePass(body, channel);
-export function takePass(body, channel) {
+// Every size that the object says it has, whatever it calls it. Discord's own word is currentSize.
+function sizesOf(file) {
+    if (typeof file.currentSize === "number") return [file.currentSize];
+    const { item } = file;
+    return [file, item, file.file, item && item.file].filter(isObject).flatMap(o => Object.keys(o).filter(k => /size/i.test(k) && typeof o[k] === "number").map(k => o[k]));
+}
+// Whether a request for places in this chat is only for files with a pass. That is used up with it. takeFiles gives the
+// message they belong to, also when nothing is allowed for it. Both throw when the request can't be read.
+export const hasPass = (body, channel) => (takeFiles(body, channel) || {}).allowed === true;
+export function takeFiles(body, channel) {
     if (!passes.size) return undefined;
     const files = (typeof body === "string" ? JSON.parse(body) : body).files, found = new Set();
     if (!Array.isArray(files) || !files.length) return undefined;
@@ -125,8 +143,9 @@ export function takePass(body, channel) {
     for (const file of [...passes.keys()]) if (OVER.has(file.status)) drop(file);
     let message;
     for (const f of files) {
-        const size = f.file_size, one = read.find(([file, p]) => !found.has(file) && passes.has(file) && (!message || p.message === message) && file.filename === f.filename
-            && (typeof size !== "number" || typeof file.currentSize !== "number" || file.currentSize === size));
+        // An object that says nothing about its size is only known by its chat. Without that either, it could be any.
+        const fits = file => { if (typeof f.file_size !== "number") return true; const sizes = sizesOf(file); return sizes.length ? sizes.includes(f.file_size) : channel !== undefined; };
+        const one = read.find(([file, p]) => !found.has(file) && passes.has(file) && (!message || p.message === message) && file.filename === f.filename && fits(file));
         if (!one) return undefined;
         found.add(one[0]);
         message = one[1].message;
@@ -186,6 +205,39 @@ function textOf(bytes) {
     try { return decodeURIComponent(escape(text)); } catch (e) { return text; }
 }
 
+// Where each value of a JSON text stands in it: object or list -> Map(key -> [from, to]). undefined when an object has a key
+// twice. data is what JSON.parse made of the text, so it is right.
+function spansOf(text, data) {
+    const spans = new Map();
+    let i = 0, twice = false;
+    const space = () => { while (/\s/.test(text[i])) i++; };
+    const string = () => { const from = i++; while (text[i] !== '"') i += text[i] === "\\" ? 2 : 1; return text.slice(from, ++i); };
+    (function value(v) {
+        space();
+        const open = text[i];
+        if (open === '"') { string(); return; }
+        if (open !== "{" && open !== "[") { while (i < text.length && !/[\s,\]}]/.test(text[i])) i++; return; }
+        const own = new Map();
+        if (isObject(v)) spans.set(v, own);
+        i++;
+        space();
+        if (text[i] === "}" || text[i] === "]") { i++; return; }
+        for (let n = 0; ; n++) {
+            space();
+            let key = String(n);
+            if (open === "{") { key = JSON.parse(string()); space(); i++; }
+            space();
+            if (own.has(key)) twice = true;
+            const from = i;
+            value(v === undefined || v === null ? undefined : v[key]);
+            own.set(key, [from, i]);
+            space();
+            if (text[i++] !== ",") return;
+        }
+    })(data);
+    return twice ? undefined : spans;
+}
+
 // The names that files had before the plugins gave them others, for a look at what goes with them.
 export function hiddenNames(before, after) {
     const out = [], old = isObject(before) && Array.isArray(before.files) ? before.files : [], now = isObject(after) && Array.isArray(after.files) ? after.files : [];
@@ -207,7 +259,7 @@ export function hiddenNames(before, after) {
 //            hidden: the names that they replaced
 // Each object is looked at once, however often it is in there: this runs for every request.
 export function settle(options, { edit = false, asks = false, hidden = [] } = {}) {
-    const END = {}, state = { files: 0, names: new Set(), links: [], places: [] };
+    const END = {}, state = { files: 0, names: new Set(), links: [], places: [], text: undefined };
     const inside = new Set();            // where this is now, to notice a circle
     const done = [new Map(), new Map()]; // object -> what came of it. In the second: lists of what the user writes
     let beside = false, mine = new Set();
@@ -225,8 +277,18 @@ export function settle(options, { edit = false, asks = false, hidden = [] } = {}
             if (!/^[[{"]/.test(text)) return v;
             let data;
             try { data = JSON.parse(text); } catch (e) { return /file_?name|attachments/i.test(text) ? unread(v) : v; }
-            const right = look(data, key);
-            return right === data ? v : JSON.stringify(right);
+            const start = v.length - text.length, spans = spansOf(text, data), before = state.text;
+            // The same key twice: only the last was looked at, and the first one is sent as well.
+            if (!spans) return unread(v);
+            state.text = { spans, edits: [] };
+            try {
+                const right = look(data, key), { edits } = state.text;
+                if (right === data) return v;
+                // Only what is another now is written anew. Large numbers would change if all of it was.
+                let out = text;
+                for (const [from, to, now] of edits.sort((a, b) => b[0] - a[0])) out = out.slice(0, from) + JSON.stringify(now) + out.slice(to);
+                return v.slice(0, start) + out;
+            } finally { state.text = before; }
         }
         if (!isObject(v)) return v;
         const known = done[Array.isArray(v) && WRITTEN.has(key) ? 1 : 0];
@@ -255,7 +317,7 @@ export function settle(options, { edit = false, asks = false, hidden = [] } = {}
             return right === data ? v : right;
         }
         let copy = v;
-        const set = (k, now) => { if (copy === v) copy = Array.isArray(v) ? v.slice() : Object.assign({}, v); copy[k] = now; };
+        const set = (k, now) => { if (typeof v[k] === "string") change(v, k, now); if (copy === v) copy = Array.isArray(v) ? v.slice() : Object.assign({}, v); copy[k] = now; };
         const isFile = !mine.has(v) && (typeof v.uploaded_filename === "string" || typeof v.filename === "string");
         if (isFile) {
             const name = file(v);
@@ -268,6 +330,11 @@ export function settle(options, { edit = false, asks = false, hidden = [] } = {}
         }
         return copy;
     }
+    // Inside a text: where the value of this key stands in it, and what comes there.
+    function change(v, key, now) {
+        const at = state.text && state.text.spans.get(v), span = at && at.get(String(key));
+        if (span) state.text.edits.push([...span, now]);
+    }
     // The name that a file should have.
     function file(v) {
         if (edit && isOld(v)) { state.names.add(v.filename); return v.filename; }
@@ -275,9 +342,11 @@ export function settle(options, { edit = false, asks = false, hidden = [] } = {}
         if (name === undefined || asks) end();
         state.files++;
         state.places.push(v.uploaded_filename);
-        const right = markOf(v.filename || name) + unmarked(name);
+        if (typeof v.filename !== "string") { state.names.add(name); return undefined; }   // Discord goes by the place, so does this
+        // Without the mark it was uploaded with only when it is the same name otherwise: then the user took it away.
+        const right = (markOf(v.filename) || (v.filename === unmarked(name) ? "" : markOf(name))) + unmarked(name);
         state.names.add(right);
-        return typeof v.filename === "string" ? right : undefined;   // without one Discord goes by the place, so does this
+        return right;
     }
     // A form, as React Native sends them: a list of [name, value], and a file in it is { uri, name, type }. A file goes by
     // itself there, with a name that nobody gave it. A text in it is only right as it is.
