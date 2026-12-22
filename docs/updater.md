@@ -18,9 +18,9 @@ What works on main:
   on every start; Linux: the launcher's stamp; macOS: the launcher) and patched or rescanned
   before it is used. Cinder's copies never update themselves ("updater: selected none") and
   Discord's own install is never written to (`docs/discord-updates.md`).
-- A Discord build no Cinder release lists in `compat.json` goes through the update gate
-  (`install.ps1 -CheckUpdate -Gui` / `install.sh --check-update --gui`): pause Cinder until a
-  release supports it, skip the Discord update, or uninstall (`docs/install.md`).
+- For an unlisted Discord build, the installer follows the platform’s compatibility policy.
+  It can try the build or offer [three choices](install.md#after-a-discord-update) when the
+  build is unsupported. You can pause Cinder, skip the Discord update or uninstall Cinder.
 - A build the patcher cannot finish is not started: Windows asks whether to start stock Discord;
   Linux (#86) starts Discord without Cinder and says so with a notification; macOS asks.
 - On a build Cinder has not checked, subsystems whose struct offsets are not verified stay off
@@ -199,16 +199,18 @@ happens next depends on why it failed:
   the release is given up for that Discord build with `last.result` `not-installed` (it never got
   in, so the page does not say it could not patch Discord).
 
-**Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
-`notify` (default until releases are signed: check every 6 hours and tell, install on request.
-When Cinder is paused for the installed Discord build, stock Discord has no Updater page, so the
-watcher asks in a window, once per release that supports the build; Yes is an `install` request
-naming that release (version and build) and Discord build, and counts only for them; No leaves
-Cinder paused. Until the release manifest is signed nothing installs without a yes;
-TODO: relax this once `manifest.json.sig` is verified), `auto` (check, download, install when
-Discord with Cinder is not running), `off` (no checks on its own and nothing installed; a `check`
-request from the page is still answered, `install` and `restart` are ignored; `-Update` still
-works).
+**Windows update settings** (`updates` in `launcher.json`)
+
+- **Notify** (`notify`, default) checks about every six hours. In **Plugins → Updater**,
+  **Check for Updates** looks for a release. **Update now** approves the displayed version
+  and build for download. Once ready, close Discord with Cinder or choose **Restart** to install.
+  While Cinder is paused, regular Discord has no Updater page. A separate window asks
+  **Install Cinder [version] now?** A **Yes** applies only to the displayed release, its build
+  and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
+- **Automatically update** (`auto`) downloads releases in the background and installs them
+  when Discord with Cinder is closed.
+- **Off** (`off`) stops automatic checks and blocks installation through the Updater page.
+  Manual checks and PowerShell’s `-Update` still work.
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
 page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`,
