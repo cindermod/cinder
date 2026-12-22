@@ -60,6 +60,9 @@ std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (ms
 // Channel id -> its parent (a channel's category, a thread's channel), from READY and the channel
 // events: Vencord's ignoreChannels also ignores a channel whose parent is listed.
 std::unordered_map<std::string, std::string> g_parent;
+// The channels of an INITIAL_GUILD that READY hasn't followed yet. Since 2.0.101989 the server open at
+// start comes ahead of READY, which then carries it without its channels: they outlast that READY.
+std::unordered_set<std::string> g_ahead;
 
 // Every text Cinder wrote into a message's content instead of Discord's: the whole content it put
 // there and, for the editsInContent fallback, the history prefix in front of the real text. The
@@ -421,9 +424,9 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-// The user id and the channels' parents in a READY or GUILD_CREATE frame, read without building the
+// The user id and the channels' parents in a READY, GUILD_CREATE or INITIAL_GUILD frame, read without building the
 // JSON tree: READY is megabytes (12.8 MB with 99 servers), and what is needed of it is a few hundred
-// KB. In READY the servers are in d.guilds; in GUILD_CREATE d is the server.
+// KB. In READY the servers are in d.guilds; in the other two d is the server.
 struct ServerScan : json::json_sax_t {
     enum At : uint8_t { Skip, Frame, D, User, Guilds, Guild, Channels, Channel };
     const bool ready;
@@ -487,7 +490,10 @@ void read_servers(const std::string& t, const std::string& frame) {
     if (!ok) { g_stats.parse_errors++; return; }
     if (scan.ready) {
         if (scan.saw_user) g_self_id = std::move(scan.self_id);
-        g_parent.clear();
+        std::erase_if(g_parent, [](const auto& c) { return !g_ahead.contains(c.first); });
+        g_ahead.clear();
+    } else if (t == "INITIAL_GUILD") {
+        for (const auto& c : scan.channels) g_ahead.insert(c.first);
     }
     for (auto& [id, parent] : scan.channels) {
         if (parent.empty()) g_parent.erase(id);
@@ -576,9 +582,12 @@ void msglog_open(const std::filesystem::path& path) {
     g_log_path = path;
 }
 
+// A server with all its channels.
+static bool server_event(const std::string& t) { return t == "GUILD_CREATE" || t == "INITIAL_GUILD"; }
+
 // Channel events: only read, for the parents (never change the frame).
 static bool channel_event(const std::string& t) {
-    return t == "GUILD_CREATE" || t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" ||
+    return server_event(t) || t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "CHANNEL_DELETE" ||
            t == "THREAD_CREATE" || t == "THREAD_UPDATE" || t == "THREAD_DELETE" || t == "THREAD_LIST_SYNC";
 }
 
@@ -625,7 +634,7 @@ static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
     cinder_defer([t, q] {
         // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
         struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
-        if (t == "READY" || t == "GUILD_CREATE") read_servers(t, q->frame);
+        if (t == "READY" || server_event(t)) read_servers(t, q->frame);
         else handle(t, json::parse(q->frame, nullptr, false));
     });
 }
@@ -668,11 +677,10 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     if (!msglog_wants(t)) return {};
     // READY and the channel events are read even while the plugin is off: the user's id decides
     // which messages are their own once it is turned on (their own edits are never rewritten), and
-    // the channels' parents which are ignored.
+    // the channels' parents which are ignored. Also while ignoreChannels is empty: once it is set, there is
+    // no second GUILD_CREATE or INITIAL_GUILD to learn them from. (Copying a server of 1.6 MB costs
+    // ~0.5 ms here, once.)
     if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
-    // GUILD_CREATE can be megabytes (copying 1.6 MB costs ~0.5 ms here): only while ignoreChannels
-    // lists something. Servers in READY and the small channel events are always read.
-    if (t == "GUILD_CREATE" && !ignores_channels()) return {};
     if (t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_DELETE_BULK" || channel_event(t)) {
         queue_frame(t, p, n);
         return {};
