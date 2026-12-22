@@ -167,7 +167,9 @@ const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 // listener from its turn, and one that is still to come when the time runs out counts as failed.
 const guarding = l => !!C.protects(C.ownerOf(l));
 const ordinary = l => !guarding(l);
-const onSend = base => (body, info) => {
+const SEND_KEY = "req:POST /channels/:id/messages";
+// key: the route it runs on, for what is said when it must not go (a forum post: THREAD_KEY, below).
+const onSend = (base, key = SEND_KEY) => (body, info) => {
     const { path, isAnswered, progress, running, guardsLeft, finished, cancelledBy } = info;
     // the listeners that ran at Enter (preSend below), in the start they ran in: never twice
     const ran = ranAtEnter.get(info);
@@ -224,7 +226,7 @@ const onSend = base => (body, info) => {
         return { r: k.r, c, fits: () => fits(k.c.rd, body) };
     });
     return thenDo(run(sendListeners, "MessageSendHandler", fresh, keep, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:POST /channels/:id/messages", pick, guardsLeft, finished, reuse, cancelledBy),
+        done, o => running?.(o), key, pick, guardsLeft, finished, reuse, cancelledBy),
     cancelled => cancelled ? C.CANCEL : sendBody(body, state.m, state.o));
 };
 
@@ -577,11 +579,113 @@ const guardsOf = set => [...new Set([...set].filter(guarding).map(l => C.ownerOf
 // For the body as it came (null: not JSON): none when the interceptor leaves it alone (onSend, onEdit).
 guardSend.cinderGuards = body => body && typeof body === "object" ? guardsOf(sendListeners) : [];
 guardEdit.cinderGuards = body => body && typeof body === "object" && typeof body.content === "string" ? guardsOf(editListeners) : [];
+
+// ---- forum posts and slash commands (#408) ------------------------------------------------------
+// The protecting listeners (definePlugin({ protects })) check these too; ordinary ones aren't asked
+// there, as in Vencord, which runs none of them for either. What must not go is stopped as a message
+// is (js/cinder.js: a host that can stop a request stops it, the desktop core refuses it, with a
+// toast that names the plugin).
+// A forum post: POST /channels/:id/threads with its first message in body.message (the channel is
+// the forum). The listeners get that message as they get one sent in a channel, with the same rules:
+// their changes count, a cancel, a failure or a timeout stops the post. Not given to them: its title
+// (body.name) and tags. A thread without a message of its own (made from a message, or one whose
+// first message is sent after it, as an ordinary message: checked as one) is left alone.
+const THREAD_KEY = "req:POST /channels/:id/threads";
+const threadMessage = body => !!body && typeof body === "object" && !!body.message && typeof body.message === "object" && !Array.isArray(body.message);
+// The handlers work on the message; info.progress (what a timeout sends) gets the whole body. One view
+// per request, the same for every handler of it (enterSend's ranAtEnter is kept by it).
+const views = new WeakMap();
+function viewOf(info, whole) {
+    let v = views.get(info);
+    if (!v) {
+        v = { ...info, progress: m => info.progress?.({ ...v.whole, message: m }) };
+        views.set(info, v);
+    }
+    v.whole = whole;
+    return v;
+}
+const inThread = h => (body, info) => {
+    if (!threadMessage(body)) return;
+    return thenDo(h(body.message, viewOf(info, body)), out => out === undefined || out === C.CANCEL ? out : { ...body, message: out });
+};
+// (Should the core's Enter hook see a forum post's text, what ran there counts as for a message:
+// enterSend, on the post's message, first.)
+const enterThread = inThread(enterSend);
+enterThread.cinderFirst = true;
+const guardThread = inThread(onSend(guarding, THREAD_KEY));
+guardThread.cinderProtects = () => firstGuard(sendListeners);
+guardThread.cinderGuards = body => threadMessage(body) ? guardsOf(sendListeners) : [];
+
+// A slash command: POST /interactions of type 2. Each text option (type 3, in subcommands too) goes
+// through the protecting listeners as a message's text would: messageObj.content is what was typed
+// into it, options.command ({ name, option }: Cinder extra) says where. Checked, never changed: the
+// text is the bot's command's, and a changed one can break it, so a listener that changes it stops
+// the command (its plugin is named), as a cancel, a failure or a timeout does. Not checked: what goes
+// to the bot while a command is typed (its suggestions, type 4), a bot's forms (type 5), and a
+// command Cinder can't read (not plain JSON: logged once).
+const COMMAND_KEY = "req:POST /interactions";
+function commandTexts(body) {
+    const out = [];
+    if (!body || typeof body !== "object" || body.type !== 2 || !body.data || typeof body.data !== "object") return out;
+    const walk = (opts, name, depth) => {
+        if (!Array.isArray(opts) || depth > 3) return;
+        for (const o of opts) {
+            if (!o || typeof o !== "object") continue;
+            if (o.type === 1 || o.type === 2) walk(o.options, `${name} ${o.name ?? ""}`, depth + 1);
+            else if (o.type === 3 && typeof o.value === "string") out.push({ name, option: String(o.name ?? ""), value: o.value });
+        }
+    };
+    walk(body.data.options, String(body.data.name ?? ""), 0);
+    return out;
+}
+let unreadTold = false;
+function guardCommand(body, info) {
+    if (![...sendListeners].some(guarding)) return;
+    if (typeof body !== "object" || !body) {
+        if (!unreadTold) { unreadTold = true; console.warn("[MessageEvents] a slash command Cinder can't read (not plain JSON) went out unchecked"); }
+        return;
+    }
+    const texts = commandTexts(body);
+    if (!texts.length) return;
+    const { isAnswered, running, guardsLeft, finished, cancelledBy } = info;
+    const channelId = String(body.channel_id ?? ""), channel = ChannelStore.getChannel(channelId);
+    const files = Array.isArray(body.data.attachments) && body.data.attachments.length > 0;
+    let at = null, changed = null;
+    const over = () => !!changed || !!isAnswered?.();
+    const last = texts.length - 1;
+    const one = j => {
+        const t = texts[j];
+        const fresh = () => {
+            const m = { content: t.value, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
+            const o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0, location: "slash_command", command: { name: t.name, option: t.option } };
+            const props = { content: m.content, channel, hasStickers: false, hasAttachments: files, openWarningPopout() { } };
+            return { m, o, args: [channelId, m, o, props] };
+        };
+        // (only the text counts: a listener that changed it has the command stopped)
+        const keep = c => { if (!changed && c.m.content !== t.value) changed = at ?? "a plugin"; };
+        // Not done before the last text: at the time limit, one still to come is named (js/cinder.js
+        // unguarded), and no plugin counts as finished until it checked every text (owed).
+        const left = guardsLeft && (f => guardsLeft(() => f() ?? (j < last ? (firstGuard(sendListeners) || null) : null)));
+        return run(sendListeners, "MessageSendHandler", fresh, keep, over, () => { }, o => { at = o; running?.(o); },
+            COMMAND_KEY, guarding, left, j === last ? finished : undefined, undefined, cancelledBy);
+    };
+    const from = j => j > last ? false : thenDo(one(j), stop => stop || changed ? true : from(j + 1));
+    return thenDo(from(0), stop => {
+        if (!stop || isAnswered?.()) return undefined;
+        if (changed && !C.protectFailed(changed, COMMAND_KEY, "would change what was typed into the command (it goes to the bot as typed)")) return undefined;
+        return C.CANCEL;
+    });
+}
+guardCommand.cinderProtects = () => firstGuard(sendListeners);
+guardCommand.cinderGuards = body => commandTexts(body).length ? guardsOf(sendListeners) : [];
 addHttpInterceptor("request", "POST /channels/:id/messages", enterSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
 addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", guardEdit);
 addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit(ordinary));
+addHttpInterceptor("request", "POST /channels/:id/threads", enterThread);
+addHttpInterceptor("request", "POST /channels/:id/threads", guardThread);
+addHttpInterceptor("request", "POST /interactions", guardCommand);
 
 export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); return listener; }
 export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }

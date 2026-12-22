@@ -234,9 +234,9 @@
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
-        // (what a message check doesn't reach, anywhere: #408)
-        if (p.protects && (p.onBeforeMessageSend || p.onBeforeMessageEdit))
-            lines.push("Not checked: forum posts, threads started with a message, and the text of slash commands");
+        // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
+        if (p.protects && p.onBeforeMessageSend)
+            lines.push("Not checked: a forum post's title, a command's suggestions while it is typed, and bots' forms");
         return lines;
     }
     const host = {
@@ -1641,6 +1641,10 @@
     let laterSeq = 0;
     const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
     const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
+    // What a user wrote that a protecting plugin checks besides (MessageEvents, #408): a forum post
+    // (its first message comes with it) and a slash command (its text options).
+    const THREAD_KEY = "req:POST /channels/:id/threads", COMMAND_KEY = "req:POST /interactions";
+    const STOPPABLE = new Set([...MESSAGE_KEYS, THREAD_KEY, COMMAND_KEY]);
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
     const laterTold = new Set();
@@ -1687,9 +1691,9 @@
         const what = protects(o) || "something";
         if (hostFull() && !key.startsWith("res:")) {
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
-            // A toast for a message only (it stays in the box, to send again); a typing or tracking
-            // request that is dropped says nothing on screen.
-            if (MESSAGE_KEYS.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`);
+            // A toast for what the user wrote only (a message stays in the box, to send again); a
+            // typing or tracking request that is dropped says nothing on screen.
+            if (STOPPABLE.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`);
             return true;
         }
         if (refusable(key)) {
@@ -1705,15 +1709,18 @@
     // empty message"), so Phoenix shows it as failed, and nothing of it leaves: no text, no reply,
     // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
     // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
-    // it wasn't saved. Only these two routes: "{}" means something else everywhere else.
-    const refusable = key => !hostFull() && MESSAGE_KEYS.has(key);
+    // it wasn't saved. A forum post and a slash command the same way: without a title, or a type,
+    // Discord turns "{}" down (400), so no post is made and no bot is asked. Only these routes:
+    // "{}" means something else everywhere else.
+    const refusable = key => !hostFull() && STOPPABLE.has(key);
     const REFUSED = "{}";
     // What the host gets for a request that must not go: "CANCEL" where it can stop it, else REFUSED.
     const stopped = () => hostFull() ? "CANCEL" : REFUSED;
     function stopToast(key, text) {
-        const edit = key === "req:PATCH /channels/:id/messages/:id";
+        const what = key === "req:PATCH /channels/:id/messages/:id" ? "Edit not saved"
+            : key === THREAD_KEY ? "Post not made" : key === COMMAND_KEY ? "Command not sent" : "Not sent";
         try {
-            if (realFn("toast")) N.toast(edit ? `Edit not saved: ${text}. Try again.` : `Not sent: ${text}. Try again.`, "failure");
+            if (realFn("toast")) N.toast(`${what}: ${text}. Try again.`, "failure");
         } catch { }
     }
 

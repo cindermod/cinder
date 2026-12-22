@@ -535,8 +535,16 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
   listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
   the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
-  listener that fails or is too slow loses only its own changes. Not checked at all: forum posts,
-  threads started with a message, and the text of slash commands (#408).
+  listener that fails or is too slow loses only its own changes.
+  A protecting plugin's send listener also checks forum posts and slash commands (ordinary ones
+  aren't asked there, as in Vencord). A forum post's first message comes to it as a message would
+  (`channelId` is the forum's); its changes count, and a post it stops isn't made (the note says
+  "Post not made: ..."). A slash command's text options come one at a time, `msg.content` being
+  what was typed into the option and `options.command` (`{ name, option }`) saying which. They are
+  checked, never changed: the text is the bot's, and a changed one can break the command, so a
+  listener that changes it stops the command, as a cancel or a failure does ("Command not sent:
+  ..."). Not checked: a forum post's title and tags, what goes to a bot while a command is typed
+  (its suggestions), and bots' forms.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.
