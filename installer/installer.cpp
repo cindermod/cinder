@@ -549,6 +549,13 @@ bool same_folder(const std::wstring& a, const std::wstring& b) {
     return _wcsicmp(full(a).c_str(), full(b).c_str()) == 0;
 }
 
+// Longer than what is read here: whether it is whole is not known, so it is never taken for a broken one.
+bool too_big(const std::wstring& path) {
+    WIN32_FILE_ATTRIBUTE_DATA a;
+    return GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &a) && !(a.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) &&
+           (a.nFileSizeHigh || a.nFileSizeLow > kReadMax);
+}
+
 // launcher.json's text, always a whole object. *as_is: the file has it so, and the launcher reads it.
 // Broken or missing, it is what install.ps1 wrote there (Register-Cinder), by its own record
 // install.json, or empty for an install made by this exe: the launcher's defaults.
@@ -612,9 +619,11 @@ bool keep_once(const std::wstring& src, const std::wstring& to) {
 // Replaces launcher.json by s: the file is always a whole one, and a broken one is kept beside it. One that
 // settings() could not read to its end is never written (*big): the next start would take it for broken.
 bool save_settings(int ch, const std::string& s, bool* big = nullptr) {
-    if (big) *big = s.size() > kReadMax;
-    if (s.size() > kReadMax) return false;
     std::wstring path = launcher_json(ch), tmp = path + L".new";
+    // (the one that is there too: it can be a whole one, with settings that s doesn't have)
+    bool long_one = s.size() > kReadMax || too_big(path);
+    if (big) *big = long_one;
+    if (long_one) return false;
     make_dirs(cinder_home(ch));
     bool as_is, ok;
     read_text(path, &ok);
@@ -634,11 +643,23 @@ bool is_file(const std::wstring& p) {
     return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
 }
 
+// Discord's exe in a phoenix-<a.b.c> folder, as the launcher finds it (patcher/buildinfo.py app_exe): the one that
+// discord-packaging.json names, else any channel's. Empty when none is there: not a finished build.
+std::wstring app_exe(const std::wstring& dir) {
+    bool all;
+    std::string s = read_text(dir + L"\\discord-packaging.json", nullptr, &all);
+    std::wstring name = all ? json_string(s, "runtime_executable") : L"";
+    if (name.size() > 4 && name.find_first_of(L"\\/:") == std::wstring::npos && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0 && is_file(dir + L"\\" + name)) return name;
+    for (const wchar_t* n : kDiscordExe)
+        if (is_file(dir + L"\\" + n)) return n;
+    return {};
+}
+
 // Phoenix in a folder, as "a.b.c": the build Discord's updater finished last (install-state\phoenix.toml
 // "next"), else the newest, as the launcher picks it (patcher/buildinfo.py pick_version). Only finished
-// builds count: exactly phoenix-<a.b.c>, any digits (not .partial or .old), with Discord.exe, DiscordPTB.exe, ... in it.
+// builds count: exactly phoenix-<a.b.c>, any digits (not .partial or .old), with Discord's exe in it (app_exe).
 // pin: launcher.json's, the build to keep while it is there (launcher/cinder.py pick_build).
-std::wstring newest_phoenix(std::wstring dir, int ch, const std::wstring& pin) {
+std::wstring newest_phoenix(std::wstring dir, const std::wstring& pin) {
     if (dir.empty()) return {};
     dir += L"\\";
     std::string toml = "\n" + read_text(dir + L"install-state\\phoenix.toml");
@@ -665,7 +686,7 @@ std::wstring newest_phoenix(std::wstring dir, int ch, const std::wstring& pin) {
         std::wstring name = fd.cFileName;
         std::wsmatch m;
         if (!std::regex_match(name, m, re)) continue;
-        if (!is_file(dir + name + L"\\" + kDiscordExe[ch])) continue;
+        if (app_exe(dir + name).empty()) continue;
         if (name == pin) { best = name.substr(8); break; }
         if (name.substr(8) == next) { best = next; recorded = true; continue; }
         auto v = std::make_tuple(std::stoull(m[1]), std::stoull(m[2]), std::stoull(m[3]), name);
@@ -684,7 +705,7 @@ Phoenix find_phoenix(int ch) {
     std::wstring named = json_string(cfg, "source"), pin = json_string(cfg, "pin"), own = cinder_home(ch) + L"\\phoenix";
     auto marked = [](const std::wstring& dir) { return exists(dir + L"\\.cinder-phoenix"); };
     for (const std::wstring& dir : {named, discord_dir(ch), own}) {
-        std::wstring v = newest_phoenix(dir, ch, pin);
+        std::wstring v = newest_phoenix(dir, pin);
         if (v.empty()) continue;
         if (same_folder(dir, discord_dir(ch))) return {v, dir, L"installed by Discord"};
         if (marked(dir)) return {v, dir, L"Cinder's own copy"};

@@ -107,6 +107,22 @@ def test_a_zero_in_front_is_a_build_too(tmp_path):
         assert buildinfo.pick_version(src) == "phoenix-" + picked
 
 
+def test_the_exe_that_the_packaging_file_names_makes_a_build(tmp_path):
+    """The installer shows the same one (installer/tests/phoenix_test.cpp has the same cases)."""
+    cases = {'{"runtime_executable": "Next.exe"}': "2.0.9", '{"runtime_executable": "NEXT.EXE"}': "2.0.9", '{"runtime_executable": "gone.exe"}': "2.0.7",
+             '{"runtime_executable": "..\\\\phoenix-2.0.7\\\\Discord.exe"}': "2.0.7", '{"runtime_executable": "Next.dll"}': "2.0.7",
+             '{"runtime_executable": 1}': "2.0.7", '{"runtime_executable": "Next.exe"': "2.0.7", "": "2.0.7"}
+    if os.name != "nt":
+        del cases['{"runtime_executable": "NEXT.EXE"}']   # (names of files differ there)
+    src = str(tmp_path)
+    make_install(src, "2.0.7")
+    for name in ("Next.exe", "Next.dll"):
+        write(os.path.join(src, "phoenix-2.0.9", name), "x")
+    for text, picked in cases.items():
+        write(os.path.join(src, "phoenix-2.0.9", "discord-packaging.json"), text)
+        assert buildinfo.pick_version(src) == "phoenix-" + picked, text
+
+
 # ---------------------------------------------------------------- check_build
 
 def _setup(tmp_path):

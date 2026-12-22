@@ -121,6 +121,21 @@ int wmain() {
     DeleteFileW((own + L"\\phoenix-2.0.8\\Discord.exe").c_str());
     refresh();
     check("an incomplete copy is not used", S.phoenix, L"");
+    // Discord's exe under another name: the one its discord-packaging.json has (as buildinfo.app_exe, the same cases)
+    for (const auto& [manifest, want] : {std::pair{"{\"runtime_executable\": \"Next.exe\"}", L"2.0.9"}, {"{\"runtime_executable\": \"NEXT.EXE\"}", L"2.0.9"},
+             {"{\"runtime_executable\": \"gone.exe\"}", L"2.0.7"}, {"{\"runtime_executable\": \"..\\\\phoenix-2.0.7\\\\Discord.exe\"}", L"2.0.7"}, {"{\"runtime_executable\": \"Next.dll\"}", L"2.0.7"},
+             {"{\"runtime_executable\": 1}", L"2.0.7"}, {"{\"runtime_executable\": \"Next.exe\"", L"2.0.7"}, {"", L"2.0.7"}}) {
+        pc("2.0.7", nullptr, nullptr);
+        put(L"Discord\\phoenix-2.0.9\\Next.exe");
+        put(L"Discord\\phoenix-2.0.9\\Next.dll");
+        put(L"Discord\\phoenix-2.0.9\\discord-packaging.json", manifest);
+        refresh();
+        check((std::string("discord-packaging.json: ") + manifest).c_str(), S.phoenix, std::wstring(want) + L" (installed by Discord)");
+    }
+    pc("2.0.7", nullptr, nullptr);
+    put(L"Discord\\phoenix-2.0.9\\DiscordPTB.exe");
+    refresh();
+    check("another channel's exe counts, as in the launcher", S.phoenix, L"2.0.9 (installed by Discord)");
     pc(nullptr, "2.0.8", nullptr, 1);
     check("PTB has its own", S.phoenix_dir, g_top + L"\\Cinder\\ptb\\phoenix");
     std::string broken = "{\"source\": \"C:\\\\cut of";
@@ -160,14 +175,14 @@ int wmain() {
           std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|22");
     check("and the settings of the second", config(), L"{\"updates\": \"auto\"}");
 
-    // the same size and the same first MiB, only the end differs: two files, both saved whole
+    // the same size and the same first MiB, only the end differs: two files, both saved whole (keep_once: a launcher.json
+    // of that size is never replaced, below)
     std::string big = "{\"" + std::string((1 << 20) + 5000, 'a');
     pc("2.0.9", nullptr, nullptr);
     first = second = true;
     for (char end : {'1', '2', '1'}) {
         put(L"Cinder\\launcher.json", big + end);
-        refresh();
-        first = remember_phoenix() && first;
+        first = keep_once(launcher_json(0), launcher_json(0) + L".broken") && first;
     }
     std::wstring b0 = launcher_json(0) + L".broken";
     put(L"one", big + '1');
@@ -177,7 +192,8 @@ int wmain() {
     check("a file that is not there is the same as nothing", same_content(g_top + L"\\gone", g_top + L"\\gone") ? L"same" : L"not known", L"not known");
 
     // exactly as much as is read, and more: only a file that was read to its end counts as whole. The first one has
-    // no room for "source": written anyway, it would be one that cannot be read any more
+    // no room for "source": written anyway, it would be one that cannot be read any more. Of a longer one nobody here knows
+    // whether it is broken: it stays, its settings too, and the window says what is wrong
     for (int i = 0; i < 4; i++) {
         const wchar_t* what[] = {L"exactly the limit", L"one space more", L"one broken byte more", L"a broken end far behind"};
         std::string text = "{}" + std::string(kReadMax - 2, ' ') + std::vector<std::string>{"", " ", "x", std::string(9000, ' ') + "{"}[i];
@@ -192,8 +208,17 @@ int wmain() {
         bool untouched = same_content(launcher_json(0), g_top + L"\\same") && !exists(launcher_json(0) + L".new");
         check(("read to its end: " + std::string(what[i], what[i] + wcslen(what[i]))).c_str(),
               std::wstring(as_is ? L"whole" : L"not whole") + (ok ? L", saved" : L", not saved") + (big ? L", too big" : L"") + (kept ? L", the original kept" : L"") + (untouched ? L", untouched" : L""),
-              i == 0 ? L"whole, not saved, too big, untouched" : L"not whole, saved, the original kept");
+              i == 0 ? L"whole, not saved, too big, untouched" : L"not whole, not saved, too big, untouched");
     }
+    // the same for one with settings in it, also when Discord is where it says
+    std::string long_cfg = "{\"updates\": \"auto\", \"app_access\": true" + std::string(kReadMax, ' ') + "}";
+    pc("2.0.9", nullptr, &long_cfg);
+    put(L"same", long_cfg);
+    bool too_long = false, went_on = remember_phoenix(&too_long);
+    std::wstring said = do_install(false);   // (stops before it unpacks anything)
+    check("settings of over 1 MiB: stopped, said, and still there", std::wstring(went_on ? L"went on" : L"stopped") + (too_long ? L", too big" : L"") +
+          (said.find(L"!Nothing was changed") == 0 && said.find(L"too big") != std::wstring::npos ? L", said" : L"") + (same_content(launcher_json(0), g_top + L"\\same") ? L", untouched" : L"") +
+          (exists(launcher_json(0) + L".broken") || exists(g_top + L"\\Cinder\\app.new") ? L", more files" : L""), L"stopped, too big, said, untouched");
 
     // every step of a recovery fails: launcher.json cannot be read; its backup cannot be read, or not written;
     // the new file cannot be written, or not put in place. Never "saved", and what was there is still there.
