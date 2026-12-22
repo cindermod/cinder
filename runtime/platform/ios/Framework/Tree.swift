@@ -108,10 +108,13 @@ struct TreeView: View {
     }
 }
 
+/// Pictures.swift says where pictures may come from.
 private struct Picture: View {
     let address: String, width: Double, height: Double, radius: Double
+    @State private var image: UIImage?
     var body: some View {
-        AsyncImage(url: address.hasPrefix("https:") ? URL(string: address) : nil) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
+        Group { if let image { Image(uiImage: image).resizable().scaledToFit() } else { Color.clear } }
+            .task(id: address) { image = await Pictures.load(address) }
             .frame(width: min(width, 320), height: height * min(1, 320 / max(width, 1)))
             .clipShape(RoundedRectangle(cornerRadius: radius))
             .accessibilityHidden(true)
