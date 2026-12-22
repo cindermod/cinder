@@ -27,7 +27,7 @@ export const message = (id, more = {}) => ({
 export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
     let screen;
     const chat = {
-        list: [], sent: [], log: [], blocked: false, generated: 0, theme: "dark",
+        list: [], sent: [], log: [], blocked: false, route: "channel-1", covered: false, generated: 0, theme: "dark",
         row: id => chat.list.find(r => r.message?.id === id)?.message,
     };
     // The native side: { rows } as JSON text. A row it is told to change must be there.
@@ -95,7 +95,7 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
             return () => { };
         } }),
         // React Navigation: says when another screen comes on top. What a chat below one is sent gets lost.
-        "modules/main_tabs_v2/RootNavigationRef.native.tsx": () => ({ getRootNavigationRef: () => ({ addListener: (what, fn) => { if (what === "state") chat.moved = fn; } }) }),
+        "modules/main_tabs_v2/RootNavigationRef.native.tsx": () => ({ getRootNavigationRef: () => ({ getCurrentRoute: () => ({ key: chat.route }), addListener: (what, fn) => { if (what === "state") chat.moved = fn; } }) }),
         [`${N}MessagesHandlers.tsx`]: () => ({ MessagesHandlers: class MessagesHandlers {
             constructor(getParams) {
                 this.getParams = getParams;
@@ -120,7 +120,7 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
                 const send = rows => { if (rows.length && !chat.covered) native(JSON.stringify(rows)); };
                 self.handlers = new (r(`${N}MessagesHandlers.tsx`).MessagesHandlers)(() => ({ getMessage: id => self.messages.find(m => m.id === id) }));
                 self.render = () => {   // React draws the chat, then the rows
-                    r(`${N}hooks/useRelativeTimestampUpdates.tsx`).default({ isActive: false, chatManager: manager, onRefresh: rows => { if (chat.blocked) return false; send(rows); return true; } });
+                    r(`${N}hooks/useRelativeTimestampUpdates.tsx`).default({ isActive: !chat.covered, chatManager: manager, onRefresh: rows => { if (chat.blocked) return false; send(rows); return true; } });
                     const items = [];
                     self.messages.forEach((m, i) => {
                         const before = self.messages[i - 1], isFirst = !before || before.author.id !== m.author.id;
