@@ -102,7 +102,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 - **`sign`** signs the map with Ed25519, after the same check as the pipeline's `sign` (below); `--unchecked` leaves it out.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
-  - The real key is stored only on the map build machine, protected for the job's user (`key-setup`, [map-schedule.md](map-schedule.md)). It is never written anywhere in the repo.
+  - The real key is the maintainer's, who signs by hand. It is stored only if the automatic signer gets one, and then protected for that signer's user (`key-setup`, [map-schedule.md](map-schedule.md#a-stored-key)). The job that makes maps never has it, and it is never written anywhere in the repo.
   - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
 - **`debug`** writes the commented debug copy of a map (below); `build -o <name>.json` writes it too.
 - **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
@@ -271,7 +271,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   - `result` is `pass` only when every file matches and every check passed. `attest` exits 1 otherwise, and writes the attestation anyway, as a record of the failure.
 - **`promote`** checks the attestation against the map and writes it with `"status": "verified"` and `checks.live` (`result`, `by`, `cinder`, `when`, the checks as one string, and the attestation's sha256). Only a `verified-static` map can be promoted.
   - The status is part of the signed bytes, so promotion comes before signing. A signed map is never rewritten: with one, `--out` must be another folder, and the promoted map there is unsigned until it is signed again. The folder's `index.json` is rewritten.
-- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it. Signing (`sign MAP` by hand, `sign --all`, the stored key and the scheduled job) and `publish` refuse a `verified` or `supported` map without one, so a status that was only typed in never gets signed or served; the job reports such a map as a problem (exit 2).
+- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it. `sign MAP`, `sign --all` (both also with a stored key) and `publish` refuse a `verified` or `supported` map without one, so a status that was only typed in never gets signed or served; `sign` then exits 1. The automatic signer (`tools/mapsign.py`) signs only `verified-static` maps, and the scheduled job signs nothing.
 - An attestation (`<name>.live.json`) can sit next to its map: `index.json`, `sign --all`, the job and `publish` skip it (and any other JSON that isn't a map), and it is never uploaded.
 - Tests: `tools/test_mapverify.py`, with made-up attestations (no live run).
 

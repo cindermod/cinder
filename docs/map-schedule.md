@@ -6,7 +6,7 @@ Making maps and signing them are two programs, run by two users:
 
 | | Maker: `tools/mapjob.py` | Signer: the maintainer, or `tools/mapsign.py` |
 | --- | --- | --- |
-| Reads | Discord's packages, from the internet | only small JSON files the maker left |
+| Reads | Discord's feed (`updates.discord.com`) and packages (`*.dl2.discordapp.net`) | only small JSON files the maker left. The automatic one also asks the feed which build is the newest |
 | Has | nothing: no key, no login | the signing key |
 | Leaves | unsigned maps in a folder | signed maps in a folder of its own |
 | Runs | on a schedule, if a maintainer sets one up | by hand. The automatic one is **switched off** |
@@ -35,7 +35,7 @@ Each run:
 - `3`: another run holds the lock, or a `mappipeline.py fetch` by hand is using `work/`.
 - `4`: the run itself stopped with an error (for example the disk filled up), or `last-run.json` couldn't be written.
 
-**Needs:** Python 3.11+, `brotli` 1.2 or newer (`tools/requirements-maps.txt`), and `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux). The job never asks for anything.
+**Needs:** Python 3.11+, `brotli` 1.2 or newer (`pip install "brotli>=1.2"`), and `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux). The job never asks for anything.
 
 ## Disk space
 
