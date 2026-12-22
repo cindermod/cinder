@@ -25,12 +25,12 @@
   "android": "same"
  },
  "alwaysExpandRoles": {
-  "verdict": "hook",
-  "hook": "profileRoles",
-  "android": "same",
+  "verdict": "no",
+  "why": "A profile on a phone always shows all roles.",
+  "android": "can't",
   "cpp": {
    "does": "Turns the “expanded” flag of the profile’s role list around.",
-   "shared": "No. It is a flag inside Discord’s view."
+   "shared": "Not needed on phones."
   }
  },
  "alwaysTrust": {
@@ -151,15 +151,15 @@
  "callTimer": {
   "verdict": "hook",
   "needs": [
-   "voice.elapsed",
-   "gateway.events"
+   "choices"
   ],
   "hook": "callTimer",
   "android": "same",
   "cpp": {
    "does": "Adds the time to the voice panel’s status text.",
-   "shared": "Yes. The time already comes from JavaScript; a call text.voiceStatus makes it one file."
-  }
+   "shared": "Yes, as a value: the choice `calls.timer`."
+  },
+  "phone": "Behind the title of the voice panel and of the small bar. The time comes from Discord’s connection, so it starts anew after a move to another channel."
  },
  "characterCounter": {
   "verdict": "hook",
@@ -265,12 +265,15 @@
  "disableCallIdle": {
   "verdict": "hook",
   "hook": "callIdle",
-  "phone": "First check that phones end idle calls at all. The hook may only change that check, not the experiment it reads.",
+  "phone": "Same as on desktop. Only the timer is stopped; the experiment that Discord reads isn’t touched.",
   "android": "same",
   "cpp": {
    "does": "Makes the check for an idle call never say yes.",
-   "shared": "No. One comparison inside Discord."
-  }
+   "shared": "Yes, as a value: the choice `calls.idle`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "dontRoundMyTimestamps": {
   "verdict": "hook",
@@ -601,8 +604,12 @@
   "android": "same",
   "cpp": {
    "does": "Answers 0 for the number of friend requests and takes message requests out of the total.",
-   "shared": "No. Two numbers inside Discord."
-  }
+   "shared": "Yes, as a value: the choice `requests.friendCount`."
+  },
+  "needs": [
+   "choices"
+  ],
+  "phone": "Message requests: the number on their button. Friend requests: the line “3 incoming, 1 outgoing”; phones have no badge for them."
  },
  "noProfileThemes": {
   "verdict": "as-is",
@@ -636,22 +643,28 @@
  "noSystemBadge": {
   "verdict": "hook",
   "hook": "appBadge",
-  "phone": "The number on the app icon. Discord’s servers also set it with a push, which Cinder can’t see.",
+  "phone": "The number on the app icon. One that comes with a push is set by the system, which Cinder can’t stop.",
   "android": "different",
   "cpp": {
    "does": "Stops the taskbar and tray badge.",
-   "shared": "No. Each system has its own badge."
-  }
+   "shared": "Yes, as a value: the choice `app.badge`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "notificationVolume": {
   "verdict": "hook",
   "hook": "soundVolume",
-  "phone": "Only sounds inside the app. The system plays those of notifications.",
+  "phone": "Only sounds inside the app while it is open. The system plays those of notifications.",
   "android": "same",
   "cpp": {
    "does": "Multiplies the volume of each sound Discord plays.",
-   "shared": "No. Each system plays sounds in its own way."
-  }
+   "shared": "Yes, as a value: the choice `sounds.volume`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "noTrack": {
   "verdict": "as-is",
@@ -754,7 +767,6 @@
    "menu.user",
    "menu.channel",
    "modal",
-   "gateway.inject",
    "gateway.events"
   ],
   "also": [
@@ -765,7 +777,8 @@
   "cpp": {
    "does": "Changes the sort key of pinned chats and makes the list sort again.",
    "shared": "Partly. A call dms.order(ids) leaves a few lines per client."
-  }
+  },
+  "phone": "A category’s title is a row of its own. A tap folds the category, a long press opens its menu. Discord’s favorites stay above."
  },
  "platformIndicators": {
   "verdict": "as-is",
@@ -1246,12 +1259,15 @@
  "volumeBooster": {
   "verdict": "hook",
   "hook": "volume",
-  "phone": "The audio engine may cut anything above its own limit. Check that first.",
+  "phone": "The account never gets more than 200%. Check on a phone whether the sound engine plays more than that.",
   "android": "same",
   "cpp": {
    "does": "Raises the end of the volume slider.",
-   "shared": "No. Inside Discord’s slider."
-  }
+   "shared": "Yes, as a value: the choice `calls.maxVolume`."
+  },
+  "needs": [
+   "choices"
+  ]
  },
  "whoReacted": {
   "verdict": "as-is",

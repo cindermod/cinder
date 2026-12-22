@@ -111,13 +111,13 @@ choices: { "links.trusted": () => settings.store.domain }   // depends on an opt
 | `typing.dots` | `"still"` | Whether the dots of the typing indicator move. |
 | `forums.layout` | `"list"` `"gallery"` | How a forum looks until the user picks something there. |
 | `forums.order` | `"activity"` `"created"` | How a forum is sorted until the user picks something there. |
-| `app.badge` | `"none"` | The number on the app icon, as far as the app sets it itself. |
-| `calls.idle` | `"stay"` | Whether a call that nobody else is in ends by itself. |
-| `calls.timer` | `"stopwatch"` `"human"` | The time since joining, in the voice panel: 1:02:03 or 1h 2m 3s. |
-| `calls.maxVolume` | 1 to 5 in steps of 0.5 | Where the volume slider of a user ends, as a multiple of Discord’s own end. |
-| `requests.friendCount` | `"hidden"` | Whether friend requests are counted in a badge. |
-| `requests.messageCount` | `"hidden"` | Whether message requests are counted in a badge. |
-| `sounds.volume` | 0 to 100 in steps of 1 | Discord’s own sounds in the app, in percent. |
+| `app.badge` | `"none"` | The number on the app icon, as far as the app sets it itself. One that comes with a push is the system’s. |
+| `calls.idle` | `"stay"` | Whether a private call that nobody else is in ends by itself after three minutes. |
+| `calls.timer` | `"stopwatch"` `"human"` | How long this device has been in its call, behind the title of the voice panel: 01:02:03 or 1h 2m 3s. |
+| `calls.maxVolume` | 1 to 5 in steps of 0.5 | Where the volume sliders of a user and a stream end, as a multiple of Discord’s own end. The account never gets more than Discord’s own. |
+| `requests.friendCount` | `"hidden"` | Whether the row that leads to the friend requests says how many there are. The row stays. |
+| `requests.messageCount` | `"hidden"` | Whether the button of the message requests says how many there are. The button stays. |
+| `sounds.volume` | 0 to 100 in steps of 1 | Discord’s own sounds while the app is open, in percent of its volume. 0 is silent. Not the soundboard, warnings or notifications. |
 
 <!-- /choices -->
 
