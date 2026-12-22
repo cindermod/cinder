@@ -130,7 +130,7 @@ def check(name, m, statuses=("verified-static",), ai=False):
         if key in ("live", "ai"):
             need(isinstance(v, dict), "checks has a strange form")
         for t in v.values() if key in ("live", "ai") else [v]:
-            text(t, r"[ -~]{0,1000}", "checks")
+            text(t, r"[ -~]{0,4000}", "checks")
     need(m["checks"]["static"].startswith("static gate passed: "), "the static check didn't pass")
 
     declared = set(cinder_symbols.declared(mapapply.FINDERS[d["platform"]]))
