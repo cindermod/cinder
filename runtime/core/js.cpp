@@ -62,6 +62,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <vector>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 using json = nlohmann::json;
 
@@ -147,17 +148,21 @@ bool source_of(const std::string& path, std::string& out) {
 void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 
 // ---- errors -------------------------------------------------------------------------------------
+bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
 void log_exception(const char* where) {
     JSValue e = JS_GetException(g_ctx);
-    const char* msg = JS_ToCString(g_ctx, e);
-    std::string stack;
-    if (JS_IsObject(e)) {
-        JSValue st = JS_GetPropertyStr(g_ctx, e, "stack");
-        if (const char* s = JS_ToCString(g_ctx, st)) { stack = s; JS_FreeCString(g_ctx, s); }
-        JS_FreeValue(g_ctx, st);
-    }
-    vp_log("js: %s: %s %s", where, msg ? msg : "?", stack.c_str());
-    if (msg) JS_FreeCString(g_ctx, msg);
+    auto text = [&](const char* key) {
+        std::string out;
+        JSValue v = JS_IsObject(e) ? JS_GetPropertyStr(g_ctx, e, key) : JS_UNDEFINED;
+        if (JS_IsString(v))
+            if (const char* s = JS_ToCString(g_ctx, v)) { out = s; JS_FreeCString(g_ctx, s); }
+        if (JS_IsException(v)) JS_FreeValue(g_ctx, JS_GetException(g_ctx));   // a getter that throws
+        JS_FreeValue(g_ctx, v);
+        return out;
+    };
+    // Never what the error says: it can be a message or a name that a plugin put in it.
+    const std::string what = cinder_js_error(text("name"), text("stack"), is_our_file);
+    vp_log("js: %s: %s", strncmp(where, "user:", 5) == 0 ? "a user plugin" : where, what.c_str());
     JS_FreeValue(g_ctx, e);
 }
 
@@ -438,6 +443,11 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (argc < 3) return JS_UNDEFINED;
     std::string plugin = arg_str(ctx, argv[0]), name = arg_str(ctx, argv[1]);
     const NativeHelper* h = cinder_native_helper(plugin, name);
+#if defined(_M_ARM64)
+    // Windows ARM64: plugins' native.cpp is written for x64 and not checked on ARM64 yet, so none
+    // of it runs there, portable or not (vp_main lists them once).
+    if (h) return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on Windows ARM64 yet", plugin.c_str(), name.c_str());
+#endif
     if (h && !h->portable && !cinder_native_helpers_ready())
         return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
     if (!h) return JS_ThrowReferenceError(ctx, "%s has no native helper %s", plugin.c_str(), name.c_str());
@@ -597,7 +607,7 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
 // only for now: the patcher finds asset_embedded_get only in the Windows build).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
 #else
     return JS_FALSE;
@@ -613,7 +623,7 @@ JSValue n_loading_quotes(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 // loadingQuotesPlatform(): whether this platform's Cinder can show them at all (Windows only for
 // now: the patcher finds loading_tip_text only in the Windows build).
 JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
 #else
     return JS_FALSE;
@@ -919,7 +929,7 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string path = arg_str(ctx, argv[0]);
     if (!navigate_path_ok(path)) {
-        vp_log("navigate: refused %.80s (only /channels/... with numeric ids)", path.c_str());
+        vp_log("navigate: refused a path of %zu bytes (only /channels/... with numeric ids)", path.size());
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;
@@ -1247,7 +1257,7 @@ void dev_reload() {
         while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) folder.pop_back();
         if (folder.empty() || folder.find_first_of("/\\") != std::string::npos || folder == "..") continue;
         std::string path = "plugins/" + folder + "/index.js", src;
-        if (!source_of(path, src)) { vp_log("js: reload %s: %s not found", folder.c_str(), path.c_str()); continue; }
+        if (!source_of(path, src)) { vp_log("js: reload %s: its index.js was not found", folder.c_str()); continue; }
         call_cinder("beginReload", {});
         bool ok;
         {
@@ -1381,7 +1391,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
         g_dev_dir = upath(dev);
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
-        vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
+        vp_log("js: development mode, JS from the folder in CINDER_JS_DIR first");
     }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.
@@ -1808,7 +1818,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked}, &threw);
     g_http_fallback = outer;
     if (threw && !fallback.empty()) {
-        vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", key.c_str());
+        const std::string route = cinder_log_route(key.substr(key.find(':') + 1));
+        vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", route.c_str());
         // (a refused message says why, from the JS thread, once this call is through)
         if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;

@@ -8,6 +8,7 @@ sandbox-out*/
 # build artifacts
 runtime/out/
 runtime/test/*.exe
+runtime/test/out/
 runtime/test/*.obj
 runtime/test/*.dll
 *.obj

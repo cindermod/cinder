@@ -27,6 +27,7 @@
 #include "core/symbols.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
+#include "core/log_clean.h"
 
 void rest_capture(const uint8_t* future);   // core/rest.cpp
 
@@ -248,7 +249,7 @@ std::string read_query(const uint8_t* self, const std::string& route, uint8_t** 
                     std::lock_guard<std::mutex> lk(g_query_mu);
                     if (g_query_off.size() < 256) g_query_off[route] = o;
                 }
-                vp_log("http: %s query at future+%#zx", route.c_str(), o);
+                vp_log("http: %s query at future+%#zx", cinder_log_route(route).c_str(), o);
                 found = true;
                 break;
             }
@@ -324,7 +325,7 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     std::string url = cinder_js_http(key, r->url, 0, std::string());
     if (url.empty() || url == r->url) return;
     static std::atomic<int> logged{0};   // Phoenix's HTTP tasks run on several threads
-    auto refuse = [&](const char* why) { if (logged++ < 10) vp_log("http: %s: URL not replaced (%s)", r->route.c_str(), why); };
+    auto refuse = [&](const char* why) { if (logged++ < 10) vp_log("http: %s: URL not replaced (%s)", cinder_log_route(r->route).c_str(), why); };
     if (!url_ok(url)) return refuse("not an API path");
     size_t q = url.find('?');
     std::string path = url.substr(0, q), query = q == std::string::npos ? std::string() : url.substr(q);
@@ -353,7 +354,7 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
         if (buf) HeapFree(GetProcessHeap(), 0, buf);
         return refuse("write failed");
     }
-    if (logged++ < 10) vp_log("http: %s: URL replaced (%s%s)", r->route.c_str(), new_path ? "path" : "", new_query ? (new_path ? ", query" : "query") : "");
+    if (logged++ < 10) vp_log("http: %s: URL replaced (%s%s)", cinder_log_route(r->route).c_str(), new_path ? "path" : "", new_query ? (new_path ? ", query" : "query") : "");
     // A raised limit: the response is cut back to the old one (hook_poll).
     long from = query_limit(old_query), to = query_limit(query);
     std::string after;
@@ -393,7 +394,7 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route, &opts) : r.path;
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
             static std::atomic<int> logged{0};
-            if (r.blocked && logged++ < 3) vp_log("http: blocked %s", r.route.c_str());
+            if (r.blocked && logged++ < 3) vp_log("http: blocked %s", cinder_log_route(r.route).c_str());
             Req* kept = nullptr;
             {
                 std::lock_guard<std::mutex> lk(g_mu);
@@ -440,12 +441,12 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                 if (req->limit_from && json_array_cut(res.empty() ? text : res, (size_t)req->limit_from, req->limit_tail, &cut)) {
                     static std::atomic<int> clogged{0};
                     if (clogged++ < 5)
-                        vp_log("http: %s page cut back to limit=%ld%s", req->route.c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
+                        vp_log("http: %s page cut back to limit=%ld%s", cinder_log_route(req->route).c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
                     res = std::move(cut);
                 }
                 if (!res.empty() && !set_bytes(body, res)) {
                     static std::atomic<int> failed{0};
-                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", key.c_str());
+                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", cinder_log_route(req->route).c_str());
                 }
             }
         }
@@ -489,7 +490,7 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
     // the log, never silent. Failing the request instead needs the layout of encode's error.)
     if (!res.empty() && !set_bytes(body, res)) {
         static std::atomic<int> failed{0};
-        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", req->route.c_str());
+        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", cinder_log_route(req->route).c_str());
     }
     return r;
 }
