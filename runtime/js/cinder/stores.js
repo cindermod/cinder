@@ -22,6 +22,7 @@ const lastMessageIds = new Map(); // channelId -> newest message id seen
 const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
+const emojis = new Map();        // custom emoji id -> { emoji, guild }: the servers' lists together have tens of thousands
 let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
@@ -162,7 +163,7 @@ const STEP = 256;
 function* putGuildSteps(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
-    const oldRoles = guilds.get(g.id)?.roles;
+    const oldRoles = guilds.get(g.id)?.roles, oldEmojis = guilds.get(g.id)?.emojis;
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
@@ -173,6 +174,7 @@ function* putGuildSteps(g) {
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
+    if (g.emojis) fileEmojis(guild, oldEmojis);
     let k = 0;
     for (const c of g.channels ?? []) { putChannel(c, g.id); if (++k % STEP === 0) yield; }
     for (const t of g.threads ?? []) { putChannel(t, g.id); if (++k % STEP === 0) yield; }
@@ -182,6 +184,15 @@ function* putGuildSteps(g) {
         voiceStates.delete(g.id);
         for (const v of g.voice_states) putVoiceState(v, g.id);
     }
+}
+
+// A server's emoji (guild.emojis) in place of the ones it had.
+function fileEmojis(guild, before) {
+    dropEmojis(guild, before);
+    for (const emoji of guild.emojis ?? []) emojis.set(emoji.id, { emoji, guild });
+}
+function dropEmojis(guild, list) {
+    for (const e of list ?? []) if (emojis.get(e.id)?.guild === guild) emojis.delete(e.id);
 }
 
 // A presence changed: tell PresenceStore's listeners and have decorators drawn again (Vencord
@@ -382,9 +393,8 @@ export const EmojiStore = {
     }),
     // A server emoji with its guildId, from the servers' emoji lists (Vencord's CustomEmoji shape).
     getCustomEmojiById: id => {
-        for (const g of guilds.values()) for (const e of g.emojis ?? [])
-            if (e.id === id) return { ...e, guildId: g.id, require_colons: e.require_colons ?? true };
-        return undefined;
+        const { emoji: e, guild } = emojis.get(id) ?? {};
+        return e && { ...e, guildId: guild.id, require_colons: e.require_colons ?? true };
     },
     getGuildEmoji: guildId => guilds.get(guildId)?.emojis ?? [],
 };
@@ -567,9 +577,24 @@ const handlers = {
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
-    GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
+    GUILD_EMOJIS_UPDATE(d) {
+        const g = guilds.get(d.guild_id), before = g?.emojis;
+        if (!g) return;
+        g.emojis = d.emojis ?? [];
+        fileEmojis(g, before);
+    },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
-    GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
+    GUILD_DELETE(d) {
+        if (d.unavailable) return;
+        const g = guilds.get(d.id);
+        if (g) {
+            guilds.delete(d.id);
+            dropEmojis(g, g.emojis);
+            namesVersion++;
+        }
+        voiceStates.delete(d.id);
+        onlineCounts.delete(d.id);
+    },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
     GUILD_MEMBER_ADD(d) {
@@ -1155,10 +1180,7 @@ C.navMenuProps = (navId, a, b) => {
 };
 
 // A custom emoji of a server the user is in (the guild objects keep their emoji lists).
-C.emojiById = id => {
-    for (const g of guilds.values()) for (const e of g.emojis ?? []) if (e.id === id) return e;
-    return undefined;
-};
+C.emojiById = id => emojis.get(id)?.emoji;
 
 // Lookup used by the native message menu when MessageLogger has not cached the message.
 C.findMessage = id => {
@@ -1324,7 +1346,7 @@ function switchAccount(id) {
     switchedFrom = accountId;
     accountId = id;
     accountGen++;
-    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+    for (const m of [guilds, emojis, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
     readStatesPartial = true;
     mySessionId = null;
