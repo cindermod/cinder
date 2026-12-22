@@ -33,7 +33,7 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 | Function | What it does |
 |---|---|
 | `patch(folder, map, expect, add)` | Patches a build folder from a signed map (every check in `mapapply.check_map`) and adds Cinder's own files |
-| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db` or from the signed map. Without one for every file in the record, nothing is done |
+| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db` or from the signed map. Without one for every file in the record, nothing is done. It says "done" only after every file it has a checksum for matches, also files the record doesn't name |
 | `unload(folder)` | When `restore` can't run, for example on a full disk: takes only Cinder's own files out, so Discord starts without Cinder |
 | `set_aside(folder, names)` | Renames another program's file that is in the way of Cinder's, when the user wants that |
 | `check(folder)` | Hashes the files and says what the folder is |
@@ -48,6 +48,8 @@ The record alone never proves that Discord is stock, because anything running as
 - `patched`
 - `mixed`: a run was cut short, or Discord repaired some of the files. Run `patch` or `restore` again.
 - `broken`: a file is neither stock nor patched. `restore` leaves that file alone, puts all the others back so that Discord no longer loads Cinder, and then says that stock Discord must be reinstalled (`NeedsReinstall`). `patch` refuses. The same goes for a file that the record can't turn back into the stock one.
+
+Each `NeedsReinstall` message is written for the user: what is wrong, whether Discord still starts (as far as Cinder can tell), and that reinstalling Discord brings its own files back.
 
 A record that is damaged, or written by a newer Cinder, also means `NeedsReinstall`, unless every file is stock already. Then `patch` moves the old record aside (`cinder-unpatch.json.damaged-…`) and writes a new one. Without a readable record Cinder can't know whether a file under one of its names is its own. If one is there that differs from the file it wants to add, `patch` stops and names it (`NotOurs`).
 

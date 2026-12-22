@@ -118,7 +118,7 @@ def test_patch_then_restore_gives_the_same_files(app):
     assert without_record(tree(app)) == PATCHED_TREE
     assert inplace.check(app) == {"state": "patched", "files": {r: "patched" for r in STOCK}}
     assert patch(app) == {r: "already patched" for r in STOCK}
-    assert inplace.restore(app, HASHES) == {r: "restored" for r in STOCK}
+    assert inplace.restore(app, HASHES) == {**{r: "restored" for r in STOCK}, "app.ico": "already stock"}
     assert tree(app) == STOCK_TREE
     assert inplace.check(app)["state"] == "no record"
 
@@ -300,7 +300,7 @@ def test_unknown_files_are_left_alone(app):
 def test_patched_without_its_record(app):
     patch(app)
     os.remove(os.path.join(app, inplace.RECORD_NAME))
-    with pytest.raises(inplace.NeedsReinstall, match="record is missing"):
+    with pytest.raises(inplace.NeedsReinstall, match="is missing"):
         patch(app)
 
 
@@ -870,6 +870,62 @@ def test_a_readable_record_that_gives_wrong_bytes(app, rel, how):
     assert not any(n in t for n in ADD)
 
 
+@pytest.mark.parametrize("left_out", [EXE, DLL, CLIPS])
+def test_success_only_after_comparing_every_file(app, left_out):
+    """A record that no longer names a patched file: the others go back, but that isn't success, and
+    the record stays."""
+    patch(app)
+    change_record(app, lambda r: r["files"].pop(left_out))
+    for _ in range(2):
+        with pytest.raises(inplace.NeedsReinstall, match=left_out):
+            inplace.restore(app, HASHES)
+        t = tree(app)
+        assert t[left_out] == patched(left_out) and inplace.RECORD_NAME in t
+        assert all(t[r] == STOCK[r] for r in STOCK if r != left_out) and not any(n in t for n in ADD)
+    write(os.path.join(app, "app.ico"), b"changed")         # a file no record or map names counts too
+    write(os.path.join(app, *left_out.split("/")), STOCK[left_out])
+    with pytest.raises(inplace.NeedsReinstall, match="app.ico"):
+        inplace.restore(app, HASHES)
+
+
+def test_restore_without_a_record(app):
+    """Nothing to undo when Discord is stock by its own checksums; else it says so."""
+    assert inplace.restore(app, HASHES) == {rel: "already stock" for rel in HASHES}
+    patch(app)
+    os.remove(os.path.join(app, inplace.RECORD_NAME))
+    before = tree(app)
+    with pytest.raises(inplace.NeedsReinstall, match="is missing"):
+        inplace.restore(app, HASHES)
+    with pytest.raises(inplace.NeedsReinstall, match="checksum"):
+        inplace.restore(app, {})
+    assert tree(app) == before
+
+
+@pytest.mark.parametrize("record", ["missing", "unreadable"])
+@pytest.mark.parametrize("exe", ["there", "gone", "changed"])
+def test_the_message_says_what_is_wrong_and_what_to_do(app, record, exe):
+    patch(app)
+    path = os.path.join(app, inplace.RECORD_NAME)
+    os.remove(path) if record == "missing" else write(path, b"garbage")
+    if exe == "gone":
+        os.remove(os.path.join(app, EXE))
+    elif exe == "changed":
+        write(os.path.join(app, EXE), b"something else")
+    ways = {"patch": lambda: patch(app), "restore": lambda: inplace.restore(app, HASHES), "unload": lambda: inplace.unload(app)}
+    for name, use in ways.items():
+        with pytest.raises(inplace.InPlaceError) as e:
+            use()
+        text = str(e.value)
+        if name != "unload":
+            assert isinstance(e.value, inplace.NeedsReinstall)
+        # patch() has the map's checksums of the patched Discord.exe; the others can't know that much
+        unsure = "can't tell whether Discord still starts"
+        assert {"there": "Discord still starts. " if name == "patch" else unsure, "gone": "Discord can't start", "changed": unsure}[exe] in text, (name, text)
+        assert "reinstall Discord" in text, (name, text)
+        assert ("missing" if record == "missing" else "can't be read") in text or (name == "patch" and exe != "there"), (name, text)
+        assert "Error" not in text and "{" not in text and "None" not in text, (name, text)      # for people
+
+
 def test_a_bad_record_is_not_built_on(app):
     """Finishing a half patched folder checks what the record says about the files done before."""
     patch(app)
@@ -920,14 +976,15 @@ def test_unload_takes_cinder_out_without_any_disk_space(app, monkeypatch):
         mp.setattr(inplace.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 10, 0))
         with pytest.raises(inplace.InPlaceError, match="disk space"):
             inplace.restore(app, HASHES)
-        assert inplace.unload(app) is True
+        inplace.unload(app)
         t = tree(app)
         assert not any(n in t for n in ADD) and t[EXE] == patched(EXE) and inplace.check(app)["state"] == "mixed"
     inplace.restore(app, HASHES)
     assert tree(app) == STOCK_TREE
     patch(app)
     write(os.path.join(app, "vpcore.dll"), b"someone else's")
-    assert inplace.unload(app) is False                     # it stays, and the caller knows
+    with pytest.raises(inplace.NotOurs, match="vpcore.dll"):    # it stays, and the caller knows
+        inplace.unload(app)
 
 
 def test_real_build(tmp_path, monkeypatch):
