@@ -18,15 +18,17 @@ OUT (default: a new temp folder) gets:
     OUT/assets/    the GitHub release assets (the same bytes as dl/<version>/) and SHA256SUMS
     OUT/notes.md   release notes from the commit titles since the previous v* tag
 
---dry-run (the default) prints the plan and touches no network. --dl-out DIR copies OUT/dl to DIR
+--dry-run (the default) prints the plan and touches no network, except with --maps ADDRESS, which reads
+the patch maps from there. --dl-out DIR copies OUT/dl to DIR
 (new or empty), ready for rsync; it does not rsync. --draft creates a DRAFT release on GitHub
 (token from GITHUB_TOKEN, never printed), uploads the assets and downloads each one back to check
 its size and SHA-256. Publishing the draft is done by hand on GitHub. Tag: v<version>, version
 from tools/version.py.
 
 A draft also needs published patch maps that aren't behind this commit's finders (tools/mapbehind.py):
---new-maps DIR has the maps made again from this commit, to compare with. A dry run looks at them only
-with --maps.
+--new-maps DIR has the maps made again from this commit, to compare with. A draft always reads the maps
+from the address that every Cinder uses. A dry run looks at maps only with --maps WHERE, which can be
+another address or a folder. It says what would stop a draft, and still ends with exit code 0.
 
 Standard library only.
 """
@@ -796,8 +798,9 @@ def local_problems(plan, args):
 
 
 def map_report(plan, args):
-    """[(level, map, why)]: how the published patch maps are behind this commit's finders."""
-    where = args.maps or mapbehind.mapapply.DEFAULT_MAP_BASE
+    """[(level, map, why)]: how the published patch maps are behind this commit's finders. For a draft always
+    the ones users get: another place can be up to date while theirs is behind."""
+    where = mapbehind.mapapply.DEFAULT_MAP_BASE if args.draft else args.maps
     return mapbehind.check(where, args.new_maps or [], [r["name"] for r in plan["assets"]], plan["version"])
 
 
@@ -816,7 +819,8 @@ def print_maps(rows, args, out=None):
     for row in rows:
         print(f"  {'STOPS A DRAFT' if map_problems([row], args) else 'only a note  '}  {row[1]}: {row[2]}", file=out)
     if stop:
-        print("  docs/patch-maps.md, \"Before a release\", says what to do.", file=out)
+        print("  docs/patch-maps.md, \"Before a release\", says what to do."
+              + ("" if args.draft else " This is a dry run, so it ends with exit code 0 all the same."), file=out)
 
 
 def github_repo_of(url):
@@ -952,12 +956,12 @@ def main(argv=None):
     ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
                     help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()
-    mode.add_argument("--dry-run", action="store_true", help="print the plan, no network (the default)")
+    mode.add_argument("--dry-run", action="store_true", help="print the plan, no network except with --maps ADDRESS (the default)")
     mode.add_argument("--draft", action="store_true", help="create a DRAFT GitHub release and upload the assets")
     ap.add_argument("--dl-out", metavar="DIR", help="also lay out the /dl tree in DIR (new or empty), ready to rsync")
     ap.add_argument("--allow-missing", action="store_true", help="--draft even when some assets are missing")
-    ap.add_argument("--maps", metavar="WHERE", help="the published patch maps: an address, or for a dry run also a folder "
-                                                    f"(default for a draft: {mapbehind.mapapply.DEFAULT_MAP_BASE})")
+    ap.add_argument("--maps", metavar="WHERE", help="for a dry run: look at the patch maps in this folder or at this address "
+                                                    f"(read from there). A draft always looks at {mapbehind.mapapply.DEFAULT_MAP_BASE}")
     ap.add_argument("--new-maps", action="append", metavar="DIR", help="maps made again from this commit (repeatable)")
     ap.add_argument("--allow-ptb-behind", action="store_true", help="--draft even when a PTB patch map is behind")
     ap.add_argument("--repo", default=GITHUB_REPO, help=f"default: {GITHUB_REPO}")
@@ -970,8 +974,9 @@ def main(argv=None):
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
 
-    if args.draft and args.maps and not args.maps.startswith("https://"):
-        ap.error("--maps: a draft looks at the maps users get, so it takes an https address")
+    if args.draft and args.maps is not None:
+        ap.error("--maps is for a dry run: a draft always looks at the maps users get, "
+                 f"{mapbehind.mapapply.DEFAULT_MAP_BASE}")
 
     gh = branch = None
     if args.draft:

@@ -214,7 +214,7 @@ def test_the_note_about_the_finders(tmp_path):
 
 def test_what_stops_a_draft(monkeypatch):
     rows = [(mb.MUST, "stable.json", "x"), (mb.PTB, "ptb.json", "y"), (mb.NOTE, "canary.json", "z")]
-    args = types.SimpleNamespace(maps=None, new_maps=["new"], allow_ptb_behind=False)
+    args = types.SimpleNamespace(maps=None, new_maps=["new"], allow_ptb_behind=False, draft=True)
     assert release.map_problems(rows, args) == ["patch map stable.json: x", "patch map ptb.json: y (or --allow-ptb-behind)"]
     out = io.StringIO()
     release.print_maps(rows, args, out)
@@ -225,12 +225,20 @@ def test_what_stops_a_draft(monkeypatch):
     monkeypatch.setattr(mb, "check", lambda *a: asked.append(a) or [])
     plan = {"assets": [{"name": n} for n in WIN], "version": "0.60.0"}
     assert release.map_report(plan, args) == [] and asked == [(mapapply.DEFAULT_MAP_BASE, ["new"], WIN, "0.60.0")]
+    args.maps = "https://staging.example/maps"                               # not even if it got through
+    release.map_report(plan, args)
+    args.draft = False
+    release.map_report(plan, args)
+    assert [a[0] for a in asked] == [mapapply.DEFAULT_MAP_BASE] * 2 + ["https://staging.example/maps"]
 
 
-def test_a_draft_only_looks_at_what_users_get(tmp_path, capsys):
-    with pytest.raises(SystemExit):
-        release.main(["--dist", str(tmp_path), "--draft", "--maps", str(tmp_path)])
-    assert "https address" in capsys.readouterr().err
+@pytest.mark.parametrize("where", ["https://staging.example/maps", "http://127.0.0.1/maps", "a folder", ""])
+def test_a_draft_only_looks_at_what_users_get(tmp_path, capsys, monkeypatch, where):
+    monkeypatch.setattr(mb, "check", lambda *a: pytest.fail("it was read"))
+    with pytest.raises(SystemExit) as e:
+        release.main(["--dist", str(tmp_path), "--draft", "--maps", str(tmp_path) if where == "a folder" else where])
+    err = capsys.readouterr().err
+    assert e.value.code == 2 and "--maps is for a dry run" in err and mapapply.DEFAULT_MAP_BASE in err
 
 
 def run_main(monkeypatch, tmp_path, rows, *more):
@@ -256,5 +264,7 @@ def test_the_draft_itself(monkeypatch, tmp_path, capsys):
     capsys.readouterr()
     assert run_main(monkeypatch, tmp_path, must) == (0, False)               # a dry run stays off the network
     assert "not looked at" in capsys.readouterr().out
-    assert run_main(monkeypatch, tmp_path, must, "--maps", str(tmp_path)) == (0, False)
-    assert "STOPS A DRAFT" in capsys.readouterr().out
+    for where in (str(tmp_path), "https://staging.example/maps"):
+        assert run_main(monkeypatch, tmp_path, must, "--maps", where) == (0, False)
+        out = capsys.readouterr().out
+        assert "STOPS A DRAFT" in out and "exit code 0 all the same" in out
