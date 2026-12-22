@@ -29,6 +29,8 @@ const settings = definePluginSettings({
     },
 });
 
+const hides = (type: number) => type === 0 && !settings.store.showCurrentGame || type === 2 && !settings.store.showSpotify;
+
 export default definePlugin({
     name: "GameActivityToggle",
     description: "Toggle your game activity (and Spotify activity) from Cinder Settings",
@@ -39,10 +41,10 @@ export default definePlugin({
     gatewaySend: {
         PRESENCE_UPDATE(d) {
             if (!Array.isArray(d?.activities)) return;
-            const kept = d.activities.filter(a =>
-                !(a?.type === 0 && !settings.store.showCurrentGame) &&
-                !(a?.type === 2 && !settings.store.showSpotify));
+            const kept = d.activities.filter(a => !hides(a?.type));
             if (kept.length !== d.activities.length) return { ...d, activities: kept };
         },
     },
+    // Phones ask this for each activity instead (runtime/host/features/activity.hide.js).
+    hidesActivity: ({ type }: { type: number; }) => hides(type),
 });

@@ -6,9 +6,9 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 
 | | Plugins |
 | --- | --- |
-| Work from their normal file once the host functions exist | 73 |
+| Work from their normal file once the host functions exist | 75 |
 | Also need a hook of their own in the phone client | 19 |
-| Need something phones don’t have for now | 7 |
+| Need something phones don’t have for now | 5 |
 | Left out of the port | 5 |
 | Make no sense on a phone | 15 |
 | **All** | **119** |
@@ -19,9 +19,9 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 
 | | Plugins |
 | --- | --- |
-| Works from the same file as on desktop | 58 |
+| Works from the same file as on desktop | 60 |
 | Works, with a part of its own for phones | 17 |
-| Waits for something | 24 |
+| Waits for something | 22 |
 | Left out on purpose | 5 |
 | Makes no sense on a phone, or can’t be there | 15 |
 
@@ -33,10 +33,8 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | CustomRPC | `gateway.send` |
 | Dearrow | `gateway.rewrite` `gateway.inject` |
 | FriendInvites | `gateway.inject` |
-| GameActivityToggle | `gateway.send` |
 | GifProviderSwitcher | `gateway.rewrite` |
 | HideMedia | `gateway.rewrite` `gateway.inject` |
-| IgnoreActivities | `gateway.send` |
 | iLoveSpam | `gateway.rewrite` |
 | MessageClickActions | `gateway.inject` |
 | MessageLogger | `gateway.rewrite` `hook.deletedLook` its own C++ (entries, guardOutgoing, toggleHighlight, clearHistory, historyIds, remember, ownDelete) |
@@ -65,8 +63,8 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | 4. Message rows | `text.messageHeader` `text.authorName` `text.replyName` `slot.message` `image.inline` `redraw` `message.click` | 6 | 45 | MessageLatency, MessageLinkEmbeds, ReplyTimestamp, ShowHiddenThings, ShowMeYourName, Translate |
 | 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 51 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
 | 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 54 | AddAttachments, OpenInApp, VcNarrator |
-| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 19 | 73 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, HideMedia, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns, ValidReply, ValidUser |
-| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 92 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
+| 7. Changing what Discord receives and shows of you | `activity.hide` `gateway.rewrite` `gateway.inject` `http.response` | 21 | 75 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GameActivityToggle, GifProviderSwitcher, HideMedia, IgnoreActivities, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns, ValidReply, ValidUser |
+| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 94 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
 
 ## Host functions by number of plugins
 
@@ -99,6 +97,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | `composer.text` | 3 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
 | `redraw` | 3 | 0 | S | Nothing. The runtime’s half does it alone. |
 | `slot.message` | 2 | 2 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
+| `activity.hide` | 2 | 0 | S | stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows. |
 | `files.pick` | 2 | 0 | S | Nothing. The system’s file and photo picker; the messages are in features/files.pick.js. |
 | `http.block` | 2 | 0 | S | Discord’s HTTP module. |
 | `menu.expression` | 2 | 0 | S | MessageEmojiActionSheet. The runtime describes no stickers yet. |
@@ -146,9 +145,11 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | ExpressionManager | `menu.message` `menu.expression` `rest` `fetch` `modal` `toast` `clipboard` `gateway.events` | - | Same as on desktop. | same |
 | ForceOwnerCrown | `text.memberRow` `gateway.events` | - | Same as on desktop. | same |
 | FriendInvites | `commands` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| GameActivityToggle | `activity.hide` | - | Only what this phone shows. Phones report little: Spotify, activities in Discord, and games that tell Discord themselves. | same |
 | GifProviderSwitcher | `http.request` `http.response` `fetch` `gateway.rewrite` `gateway.events` | - | Its answers come later (docs/host-contract.md). | same |
 | GreetStickerPicker | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
 | HideMedia | `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | `slot.message` | The hover button becomes the menu entry it already has. | same |
+| IgnoreActivities | `activity.hide` | - | Only what this phone shows. What a computer shows on the same account is hidden there. | same |
 | iLoveSpam | `gateway.rewrite` `http.response` | - | Same as on desktop. | same |
 | ImplicitRelationships | `settings.component` `rest` `toast` `navigate` `gateway.events` | - | Same as on desktop. | same |
 | JumpToTop | `slot.chatbar` `rest` `navigate` `gateway.events` | - | Same as on desktop. | same |
@@ -237,8 +238,6 @@ Changing what this device tells Discord about itself (`gateway.send`) isn’t av
 | --- | --- | --- |
 | BetterSessions | `signin` | Not available: it reads the list of the account’s logins. |
 | CustomRPC | `gateway.send` | Same as on desktop. |
-| GameActivityToggle | `gateway.send` | Little to hide: phones report hardly any activity. |
-| IgnoreActivities | `gateway.send` | Same as on desktop. |
 | ReviewDB | `signin` | Not available for now: it signs in to ReviewDB with the Discord account. |
 | SpotifyControls | `signin` | Not available for now: it needs a sign-in token for Spotify. |
 | SpotifyShareCommands | `signin` | Not available for now: it needs a sign-in token for Spotify. |

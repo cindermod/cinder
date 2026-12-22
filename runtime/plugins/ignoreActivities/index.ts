@@ -123,4 +123,6 @@ export default definePlugin({
             if (kept.length !== d.activities.length) return { ...d, activities: kept };
         },
     },
+    // Phones ask this for each activity instead (runtime/host/features/activity.hide.js).
+    hidesActivity: (a: { type: number; application_id?: string; name?: string; }) => !isActivityNotIgnored(a),
 });

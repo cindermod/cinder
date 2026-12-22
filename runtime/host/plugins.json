@@ -381,10 +381,11 @@
  "gameActivityToggle": {
   "verdict": "as-is",
   "needs": [
-   "gateway.send"
+   "activity.hide"
   ],
-  "phone": "Little to hide: phones report hardly any activity.",
-  "android": "same"
+  "phone": "Only what this phone shows. Phones report little: Spotify, activities in Discord, and games that tell Discord themselves.",
+  "android": "same",
+  "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own."
  },
  "gifPaste": {
   "verdict": "hook",
@@ -439,9 +440,11 @@
  "ignoreActivities": {
   "verdict": "as-is",
   "needs": [
-   "gateway.send"
+   "activity.hide"
   ],
-  "android": "same"
+  "android": "same",
+  "phone": "Only what this phone shows. What a computer shows on the same account is hidden there.",
+  "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own."
  },
  "iLoveSpam": {
   "verdict": "as-is",
