@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree'
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree', 'Is-Marked', 'Is-Recorded', 'Mark-Recorded', 'Is-OursIn', 'Remove-Named'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -29,7 +29,7 @@ function Check([string]$Name, $Got, $Want) {
 $id = 'cinder-uninstall-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
-$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\x', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
+$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\vpcore.dll', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
     '.log-0123456789abcdef0123456789abcdef')
@@ -140,14 +140,14 @@ try {
             if ($said -ne 'stopped') { $bad += "$step $said" }
             $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script:CinderHome\install.ps1`" -Uninstall"
             # (the script stayed, and its entry could not come back either: no entry, and the message names the script)
-            if ($rest -and $n -eq 7) { if ("$(Entry) $(Kept)" -ne 'none install.ps1') { $bad += "$step $(Entry) $(Kept)" } }
+            if ($rest -and $script:Names1[$n - 1] -like '*install.ps1') { if ("$(Entry) $(Kept)" -ne 'none install.ps1') { $bad += "$step $(Entry) $(Kept)" } }
             elseif ((Entry) -cne $entry) { $bad += "$step entry $(Entry)" }
             else { $command = (Get-ItemProperty -LiteralPath $script:UninstallKey).UninstallString }
             $code = Start-New $command
             if ("$code $(Entry) $(Kept)" -ne '0 none ') { $bad += "$step afterwards $code $(Entry) $(Kept)" }
         }
-        # (app, builds, launcher.json, takeover, install.json, the entry and install.ps1)
-        Check "each of the 7 steps fails$(if ($rest) { ', with all later ones' })" "$($n - 1) $($bad -join '; ')" '7 '
+        # (at least app, builds, launcher.json, takeover, install.json, the entry and install.ps1)
+        Check "each of the $($n - 1) steps fails$(if ($rest) { ', with all later ones' })" "$($n -gt 7) $($bad -join '; ')" 'True '
     }
     # the same with a script that is really in use
     Put-Script; $entry = Entry; $h = [IO.File]::Open("$script:CinderHome\install.ps1", 'Open', 'Read', 'Read'); $said = 'done'
@@ -191,13 +191,18 @@ try {
     New-Item -ItemType Junction -Path "$top\way" -Value (Join-Path $script:CinderHome 'builds') | Out-Null
     $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder((Join-Path $script:CinderHome $bare[1])).ShortPath
     $script:Record = @{ phoenix_owned = (Join-Path $script:CinderHome $bare[0]).ToUpper() + '\' }; $script:PhxOwned = $short; $script:Phx = "$top\way\linked"
-    foreach ($f in 'builds\a\x.dll', 'builds\phoenix-2.0.7\Discord.exe', 'themes\own\a.css', 'updates\0.15.0\staged.json', 'app\Cinder.exe') {
+    foreach ($f in 'builds\phoenix-2.0.6.partial\x.dll', 'builds\phoenix-2.0.7\Discord.exe', 'themes\own\a.css', 'updates\0.15.0\staged.json', 'app\Cinder.exe') {
         $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
-    $before = @(Get-ChildItem -LiteralPath (@($deep) + $bare | ForEach-Object { Join-Path $script:CinderHome $_ }) -Recurse -Force -File | ForEach-Object { $_.FullName } | Sort-Object)
-    foreach ($try in 1, 2) { $null = Remove-Cinder }
-    $after = @(foreach ($d in 'app', 'builds', 'updates', 'themes', 'userplugins', 'custom') { Get-ChildItem -LiteralPath (Join-Path $script:CinderHome $d) -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } })
+    # and what nobody has written down anywhere: it has none of the names that Cinder gives
+    $other = 'updates\my notes', 'builds\photos', 'app.prev\mine', 'app.new\mine', 'app.old\mine', 'app.failed\mine', 'app\mine'
+    foreach ($d in $other) { $p = Join-Path $script:CinderHome "$d\a.txt"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
+    $before = @(Get-ChildItem -LiteralPath (@($deep) + $bare + $other | ForEach-Object { Join-Path $script:CinderHome $_ }) -Recurse -Force -File | ForEach-Object { $_.FullName } | Sort-Object)
+    # the third time as a new process after an uninstall that was cut short once the record was gone
+    foreach ($try in 1, 2, 3) { $null = Remove-Cinder; if ($try -eq 2) { $script:Record = @{}; $script:PhxOwned = $script:Phx = $null } }
+    Check 'each one that only the record knew is marked' (($bare | Where-Object { Test-Path -LiteralPath (Join-Path $script:CinderHome "$_\.cinder-keep") }) -join ' ') ($bare[0..2] -join ' ')
+    $after = @(foreach ($d in 'app', 'app.prev', 'app.new', 'app.old', 'app.failed', 'builds', 'updates', 'themes', 'userplugins', 'custom') { Get-ChildItem -LiteralPath (Join-Path $script:CinderHome $d) -Recurse -Force -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne '.cinder-keep' } | ForEach-Object { $_.FullName } })
     Check 'a kept Discord deep in Cinder''s folder stays whole, and only that' (($after | Sort-Object) -join "`n") ($before -join "`n")
-    Check 'and that was all of them' $before.Count (4 * $deep.Count + $bare.Count)
+    Check 'and that was all of them' $before.Count (4 * $deep.Count + $bare.Count + $other.Count)
     [IO.Directory]::Delete("$top\way"); Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
     # names of files that are folders, and the other way round: somebody else's, also with purge

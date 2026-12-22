@@ -5,7 +5,7 @@ downloaded Discord. Runs the real do_uninstall, with the registry, the known fol
 It really deletes, so it runs on CI, or with CINDER_TEST_VM=1 in a VM or the Windows Sandbox, and not on a PC with
 files that matter.
 """
-import os, shutil, subprocess, sys, tempfile, time, uuid
+import contextlib, json, os, shutil, subprocess, sys, tempfile, time, uuid
 from pathlib import Path
 
 import pytest
@@ -62,8 +62,9 @@ $DryRun = $false; $Purge = $false; $script:Side = 'stable'; $script:LnkName = 'C
 $script:CinderHome = $PSScriptRoot; $script:RecordPath = "$PSScriptRoot\install.json"; $script:ProgramsDir = $script:DesktopDir = "$PSScriptRoot\..\none"
 $script:RunKey = $script:RunOnceKey = "HKCU:\$env:T_REG\none"; $script:UninstallKey = "HKCU:\$env:T_REG\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder"
 $script:PhxOwned = $env:T_OWNED; $script:Phx = ''; $script:Record = @{ phoenix_owned = $env:T_OWNED }
+if (-not (Test-Path -LiteralPath $env:T_OWNED)) { throw 'no such download' }
 Remove-Cinder
-if (-not $KeepPhoenix) { Remove-OwnedPhoenix $env:T_OWNED }
+if (-not $KeepPhoenix -and (Test-Path -LiteralPath "$env:T_OWNED\.cinder-phoenix" -PathType Leaf)) { Remove-OwnedPhoenix $env:T_OWNED }
 Remove-UninstallEntry
 exit 0
 """
@@ -284,6 +285,71 @@ def test_the_scripts_uninstall_and_then_this_one(pc, where, stuck):
     assert files(pc.home) == want
 
 
+@pytest.mark.parametrize("purge", [False, True])
+@pytest.mark.parametrize("script", [True, False])
+@pytest.mark.parametrize("where", ["updates/only in the record", "updates/1.2.3", "builds/linked", "app/x", "app.new/x", "userplugins/a long name", "phoenix"])
+def test_a_download_that_only_the_record_knows_stays(pc, where, script, purge):
+    """No marker, no state, no build. The script takes the record away, then this one goes on, and once more in a new
+    process: the user's files are there every time."""
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    owned = os.path.join(pc.home, *where.split("/"))
+    pc.put("install.json", json.dumps({"mode": "Alongside", "phoenix_owned": owned.upper() + "\\"}))
+    if script:
+        pc.put("install.ps1", SCRIPT)
+    theirs = [f"{where}/{n}" for n in ("files/Discord.exe", "mine.txt")]
+    for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe", "updates/0.15.0/staged.json"]:
+        pc.put(n)
+    env = {"T_SCRIPT": str(ROOT / "install" / "install.ps1"), "T_OWNED": owned, **({"T_PURGE": "1"} if purge else {})}
+    want = sorted([*theirs, where + "/.cinder-keep"])
+    for again in range(3):
+        said = pc.start(f'"{pc.exe}" --uninstall', **env)
+        assert not os.path.exists(os.path.join(pc.top, "local", "script-failed.txt")), Path(pc.top, "local", "script-failed.txt").read_text(errors="replace")
+        assert said.startswith("+"), said
+        assert files(pc.home) == want, again
+        assert not os.path.exists(os.path.join(pc.home, "install.json"))
+
+
+@pytest.mark.parametrize("record", ["", "{", "[]", '{"phoenix_owned": null}', '{"phoenix_owned": "nowhere"}', '{"phoenix_owned": "C:\\\\cut of'])
+def test_what_has_no_name_of_cinders_stays_whatever_the_record_says(pc, record):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    pc.put("install.json", record)
+    theirs = ["updates/my notes/a.txt", "updates/a.txt", "builds/photos/a.jpg", "builds/phoenix-2.0.7.bak/a.jpg",
+              *(f"{d}/{n}" for d in ("app", "app.prev", "app.new", "app.old", "app.failed") for n in ("mine/a.txt", "a.txt"))]
+    for n in [*theirs, "builds/phoenix-2.0.7/Discord.exe", "updates/.new-0.15.0/files/x", "app.prev/_internal/a.dll", "app.old/licenses/a.txt", "app.new/Cinder.exe"]:
+        pc.put(n)
+    for _ in range(2):
+        said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+        assert said.startswith("+") and "my notes" in said and "photos" in said, said
+        assert files(pc.home) == sorted(theirs)
+
+
+def test_a_record_that_cannot_be_read_stops_first(pc):
+    starts = f'"{pc.app_exe}" --uninstall'
+    pc.install(starts)
+    before = files(pc.home)
+    with locked(os.path.join(pc.home, "install.json")):
+        said = pc.start(starts, T_PURGE="1")
+    assert said.startswith("!") and "Nothing was changed" in said, said
+    assert files(pc.home) == before
+    pc.finish()
+
+
+@contextlib.contextmanager
+def locked(path):
+    """PATH open in another program that lets nobody else read it."""
+    import ctypes
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateFileW.restype = ctypes.c_void_p
+    k.CreateFileW.argtypes = [ctypes.c_wchar_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_uint32, ctypes.c_uint32, ctypes.c_void_p]
+    k.CloseHandle.argtypes = [ctypes.c_void_p]
+    h = k.CreateFileW(path, 0x80000000, 0, None, 3, 0, None)
+    assert h not in (None, ctypes.c_void_p(-1).value), ctypes.get_last_error()
+    try:
+        yield
+    finally:
+        k.CloseHandle(h)
+
+
 def wait_until_gone(*paths):
     for _ in range(100):   # (the running file goes once its process has ended)
         if not any(map(os.path.exists, paths)):
@@ -324,10 +390,10 @@ def test_a_discord_deep_in_cinders_folder_stays(pc):
     pc.install(f'"{pc.exe}" --uninstall')
     copies = ["custom/Phoenix", "themes/own/Phoenix", "builds/a/b/Phoenix", "updates/Phoenix", "app/Phoenix"]
     theirs = [f"{c}/{f}" for c in copies for f in ("phoenix-2.0.9/Discord.exe", "mine.txt", "install-state/phoenix.toml")]
-    theirs += [c + "/.cinder-phoenix" for c in copies[:3]] + ["updates/cut off/phoenix-2.0.9.partial/Discord.exe"]
-    for n in [*theirs, "builds/a/x.dll", "builds/phoenix-2.0.7/Discord.exe", "themes/own/a.css", "updates/0.15.0/staged.json"]:
+    theirs += [c + "/.cinder-phoenix" for c in copies[:3]] + ["updates/cut off/phoenix-2.0.9.partial/Discord.exe", "builds/a/x.dll"]
+    for n in [*theirs, "builds/phoenix-2.0.6.partial/x.dll", "builds/phoenix-2.0.7/Discord.exe", "themes/own/a.css", "updates/0.15.0/staged.json"]:
         pc.put(n)
-    os.chmod(os.path.join(pc.home, "builds", "a", "x.dll"), 0o444)
+    os.chmod(os.path.join(pc.home, "builds", "phoenix-2.0.6.partial", "x.dll"), 0o444)
     said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
     assert said.startswith("+") and "Discord's app stays in:" in said, said
     assert files(pc.home) == sorted(theirs)
