@@ -22,7 +22,8 @@
 #                       macOS always uses ~/Applications, where Cinder.app looks)
 #   --yes               no questions, take the defaults
 #   --verbose           show every command
-#   --dry-run           show what would happen, change nothing (downloads go to a temp folder)
+#   --dry-run           show what would happen, change nothing (it still downloads Cinder and, if needed,
+#                       Discord's app, to check them: into a temp folder, and says so first)
 #   --window            Linux: the install in windows (zenity) instead of a terminal: the question,
 #                       a progress window and the result. The cinder-setup package's menu entry runs it
 #
@@ -1557,6 +1558,11 @@ do_install() {
       say "  $g_dot Mode: $mode"
    fi
    [ "$action" = install ] && plain_plan
+   if [ -n "$dry_run" ]; then
+      dl_n=${a_size:-0}
+      script_asset && dl_n=$((dl_n + ${a_size:-0}))
+      dry_downloads "$dl_n"
+   fi
    if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
    if [ -n "$win" ] && [ "$action" = install ]; then
       win_dialog --question "Install Cinder $release?
@@ -1720,6 +1726,20 @@ plain_plan() {
    [ -n "$want_phoenix" ] && plan_line "ask you to log in to Discord once, in the new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
+}
+# dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
+# this run needs it), said before it starts.
+dry_downloads() {
+   [ -n "$dry_run" ] || return 0
+   dd_what=${1:+"Cinder ($(human "$1"))"}
+   if [ -n "$want_phoenix" ]; then
+      dd_size="size unknown"
+      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) dd_size=$(human "$pick_size") ;; esac
+      dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"
+   fi
+   say ""
+   say "  Dry run: this downloads $dd_what into a temporary folder,"
+   say "  checks it and deletes it again. Nothing else on this system changes."
 }
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
@@ -2280,8 +2300,10 @@ install_offered() {
    step "Unpack and install Phoenix"
    # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
    # can decode the package), so it stops before downloading, not while unpacking.
-   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
+   want_phoenix=1
+   if [ "$os" = linux ]; then linux_preflight; fi
    phoenix_room
+   dry_downloads
    draw_plan "Updating Phoenix"
    get_phoenix 1 2
    end_plan
