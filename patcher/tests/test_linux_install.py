@@ -352,7 +352,7 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         launcher = os.path.join(h.home, ".local", "bin", "cinder")
         assert os.path.isfile(launcher)                       # what a second try starts from is still there
         with contextlib.redirect_stderr(io.StringIO()):
-            assert linux.uninstall(h.root, purge=True, force=True) == 0
+            assert linux.uninstall(h.root, purge=True, force=True) == 1   # Cinder is gone, the user's file is not back
         assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"] and not os.path.exists(launcher)
 
 
@@ -652,7 +652,7 @@ def test_uninstall_hands_off_to_the_one_line_installer():
         # install.sh's own call (CINDER_INSTALLER set) does the work here, so it never comes back
         os.environ["CINDER_INSTALLER"] = "1"
         assert run_main("--uninstall", "--force") == 0
-        assert not os.path.exists(conf)
+        assert os.path.isfile(conf) and os.path.isfile(one_line)   # install.sh removes them itself, after its last step
 
 
 def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():

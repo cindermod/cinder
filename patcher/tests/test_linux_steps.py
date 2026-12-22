@@ -31,7 +31,11 @@ def install(h):
     linux.save_conf(h.root, conf)
     linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
     cmd = os.path.join(h.home, ".local", "bin", "discord")
-    saved = linux.keep.keep(cmd, os.path.join(h.root, "backup", "bin"), "discord")
+    saved = os.path.join(h.root, "backup", "bin", "discord")
+    with open(cmd) as f:
+        ours = "cinder-install" in f.read()
+    if not ours:
+        linux.keep.keep(cmd, os.path.dirname(saved), "discord")
     t.write(os.path.join(h.root, "installer-undo"), f"restore\t{saved}\t{cmd}\nremove\t{cmd}\tcinder-install\n")
     linux.put_file(cmd, "#!/bin/sh\n# cinder-install\n", 0o755)
 
@@ -55,14 +59,15 @@ def same(path, text, mode):
         return f.read() == text and (os.name == "nt" or stat.S_IMODE(os.stat(path).st_mode) == mode)
 
 
-def check(h, where, done=False):
+def check(h, where, done=False, clean=False):
+    """done: the user's own files are in their place and no file of Cinder's is left. clean: no empty folder either."""
     for path, (text, mode) in own_files().items():
         name = os.path.basename(path)
         at = [os.path.join(h.home, path)] + ([] if done else
                                             [os.path.join(h.root, "backup", d, name) for d in ("bin", "applications")])
         assert any(same(p, text, mode) for p in at), (where, path, [p for p in at if os.path.lexists(p)])
     if done:
-        left = [os.path.join(d, n) for d, dirs, files in os.walk(h.root) for n in files + dirs]
+        left = [os.path.join(d, n) for d, dirs, files in os.walk(h.root) for n in files + (dirs if clean else [])]
         assert left == [], (where, left)
         for folder in (".local/bin", ".local/share/applications"):
             extra = [n for n in os.listdir(os.path.join(h.home, folder)) if f"{folder}/{n}" not in own_files()]
@@ -75,6 +80,7 @@ def every_step(before, scenario, after):
         steps = faults.count(h.home, lambda: scenario(h))
         after(h, "no failure", 0)
     assert len(steps) > 10, steps
+    wrong = []   # all of them, not only the first
     for mode in faults.MODES:
         for n, step in enumerate(steps, 1):
             if mode == "half" and not step.startswith("write "):
@@ -88,7 +94,11 @@ def every_step(before, scenario, after):
                     except OSError:
                         rc = 1   # reported
                 assert f.hit, (mode, n, step)
-                after(h, f"{mode}, step {n}: {step}", rc)
+                try:
+                    after(h, f"{mode}, step {n}: {step}", rc)
+                except (AssertionError, OSError) as e:
+                    wrong.append(f"{mode}, step {n}: {step}: {type(e).__name__} {str(e)[:400]}")
+    assert not wrong, f"{len(wrong)} of {len(steps)} steps in {len(faults.MODES)} ways:\n" + "\n".join(wrong)
     return steps
 
 
@@ -99,7 +109,7 @@ def test_every_step_of_an_install():
         check(h, where + ", installed again")
         rc, said = uninstall(h)
         assert rc == 0, (where, said)
-        check(h, where + ", uninstalled", done=True)
+        check(h, where + ", uninstalled", done=True, clean=True)
 
     def scenario(h):
         with contextlib.redirect_stderr(io.StringIO()):
@@ -121,7 +131,7 @@ def test_every_step_of_an_uninstall():
         for _ in range(2):         # the next tries; the installer's own copies are the installer's to remove
             rc, said = uninstall(h)
         assert rc == 0, (where, said)
-        check(h, where + ", afterwards", done=True)
+        check(h, where + ", afterwards", done=True, clean=True)
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
 
 

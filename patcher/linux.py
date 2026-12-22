@@ -46,7 +46,7 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, contextlib, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
+import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1179,7 +1179,22 @@ def give_back(saved, path, what):
         os.remove(saved)   # (it was saved, but nothing took its place)
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    shutil.move(saved, path)
+    try:
+        os.rename(saved, path)
+    except OSError as e:
+        if e.errno != errno.EXDEV:
+            raise
+        new = path + ".new"   # (another disk: whole there before the backup goes)
+        try:
+            shutil.copy2(saved, new, follow_symlinks=False)
+            if not same_file(saved, new):
+                raise OSError(f"{new} does not read back as it was written")
+            os.rename(new, path)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.remove(new)
+            raise
+        os.remove(saved)
     log(f"restored {path}")
 
 
@@ -1373,9 +1388,7 @@ def undo_installer_extras(root):
     path = os.path.join(root, "installer-undo")
     lines = undo_lines(root, path)
     if not lines:
-        if os.path.lexists(path):
-            os.remove(path)
-        return []
+        return remove_undo_list(path)
     failed, not_removed = [], set()
     for line in reversed(lines):
         parts = line.split("\t")
@@ -1406,9 +1419,20 @@ def undo_installer_extras(root):
                 not_removed.add(parts[1])
     if failed:
         put_file(path, "".join(line + "\n" for line in failed))
-    elif os.path.lexists(path):
-        os.remove(path)
+    else:
+        failed = remove_undo_list(path)
     return failed
+
+
+def remove_undo_list(path):
+    """[] when it is gone, else what is left to do."""
+    try:
+        if os.path.lexists(path):
+            os.remove(path)
+    except OSError as e:
+        log(f"everything in {path} is undone, but the list could not be removed: {e}")
+        return [path]
+    return []
 
 
 def undo_line_ok(root, parts):
@@ -1451,6 +1475,7 @@ def undo_lines(root, path):
 # the folder can be shared (CINDER_DATA_DIR), and what Cinder does not know is somebody's.
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", STATE}
+REMOVING = ".cinder-removing"   # remove_folder; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
               "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
@@ -1492,12 +1517,30 @@ def remove_ours(root, names, left):
 
 
 def our_folders(root):
-    """app, runtime and venv, each only when it holds what Cinder puts there."""
+    """app, runtime and venv, each only when it holds what Cinder puts there, and what is left of one that
+    an earlier uninstall could not delete completely."""
     def has(d, *names):
         return any(os.path.isfile(os.path.join(root, d, *n.split("/"))) for n in names)
     return ({"app"} if has("app", "patcher/linux.py", "libcinder.so") else set()) | \
         ({"runtime"} if has("runtime", "libcinder.so", "vp-symbols.json", "patch-source.txt", "check-failed") else set()) | \
-        ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set())
+        ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set()) | \
+        {n + REMOVING for n in ("app", "runtime", "venv") if os.path.isdir(os.path.join(root, n + REMOVING))}
+
+
+def remove_folder(root, name, left):
+    """One of our_folders. It gets a name only Cinder uses first: when it cannot be deleted completely, the next
+    try still knows it, whatever is missing in it by then. left gets what stayed."""
+    if not name.endswith(REMOVING) and not os.path.islink(os.path.join(root, name)):
+        try:
+            if os.path.lexists(os.path.join(root, name + REMOVING)):
+                shutil.rmtree(os.path.join(root, name + REMOVING))
+            os.rename(os.path.join(root, name), os.path.join(root, name + REMOVING))
+        except OSError as e:
+            log(f"could not remove {os.path.join(root, name)}: {e}")
+            left.append(name)
+            return
+        name += REMOVING
+    remove_ours(root, {name}, left)
 
 
 def remove_empty(path):
@@ -1540,13 +1583,15 @@ def uninstall(root, purge, force):
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
     ours = our_folders(root)
-    remove_ours(root, ((ours - {"app"}) | (OURS_FILES & here)) - keep - SECOND_TRY, left)
+    for name in sorted(ours - {"app"}):
+        remove_folder(root, name, left)
+    remove_ours(root, (OURS_FILES & here) - keep - SECOND_TRY, left)
     if purge:
         remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
-    if not left:
-        remove_ours(root, ours & {"app"}, left)
-    # (without this program in app nobody can try again: then the rest goes too, and it says what stayed)
-    if left and (left != ["app"] or os.path.isfile(os.path.join(root, "app", "patcher", "linux.py"))):
+    if not left and "app" in ours:
+        remove_folder(root, "app", left)
+    # (once app is out of its place the `cinder` command cannot try again: then the rest goes too, and it says what stayed)
+    if left and not ("app" in ours and not os.path.lexists(os.path.join(root, "app"))):
         log(f"not completely uninstalled: {', '.join(left)} in {root} could not be removed. Look at why, then uninstall again.")
         return 1
     # Last what a second try starts from. The installer's own files are the installer's to remove, after its last step.

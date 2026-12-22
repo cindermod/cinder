@@ -1997,7 +1997,7 @@ undo_extras() {
       [ "$(wc -l <"$work/undo.all")" -eq $(($(wc -l <"$work/undo.lines") + 1)) ] || {
       echo "could not read $undo or write to $work, so nothing was put back: is the disk full?"; return 1; }
    if [ ! -s "$work/undo.lines" ]; then
-      [ -e "$undo" ] && act rm -f "$undo"
+      drop_undo
       return 0
    fi
    left=$work/undo.left
@@ -2041,9 +2041,17 @@ undo_extras() {
       printf '%s\n' "$undo" >"$work/undo.failed"
       if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo" || rm -f "$undo.new"; fi   # (else the whole list stays)
    else
-      [ -e "$undo" ] && act rm -f "$undo"
+      drop_undo
    fi
    return 0
+}
+
+# The list goes once everything in it is undone. Still there: that is not "done" either.
+drop_undo() {
+   if there "$undo" && ! act rm -f "$undo"; then
+      undo_why "everything in $undo is undone, but the list could not be removed: check that its folder is writable"
+      printf '%s\n' "$undo" >"$work/undo.failed"
+   fi
 }
 
 # installer-undo's whole lines (a last one without its line end was cut off). It can be missing too, so
@@ -2240,6 +2248,11 @@ linux_uninstall() {
    elif [ -x "$bindir/cinder" ]; then
       act env CINDER_INSTALLER=1 "$bindir/cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
    fi
+   # what an earlier try could not delete completely (linux.py remove_folder: a name only Cinder uses)
+   for lu in app runtime venv; do
+      lu=$state_dir/$lu.cinder-removing
+      if [ -d "$lu" ] && [ ! -L "$lu" ]; then act rm -rf "$lu" || { fail_step; return 1; }; fi
+   done
 }
 
 # Something of Discord's is still Cinder's: by its record, or, as that can be broken (cut off) or
