@@ -3,13 +3,29 @@
 What happens to Discord when something is wrong, what you see, and what helps. For the installed launchers on Windows and
 Linux. macOS has its own part in [mac-install.md](mac-install.md).
 
-Checked against the code on 22 December 2026, with #341, #342, #345 and #346. "Opens" means that the launcher starts
-the program: whether Discord then connects or signs in is another matter. "Without Cinder" is your normal Discord, just as it was installed.
+**This page describes Cinder with #341 (settings), #342 (log and lock), #345 (second start on Windows) and #346 (second
+start on Linux).** Checked against their code on 22 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
 
-**The short way out, always:** start Discord without Cinder.
+"Opens" means that the launcher starts the program: whether Discord then connects or signs in is another matter.
+"Without Cinder" is your normal Discord, just as it was installed.
 
-- **Windows:** `Cinder.exe --stock`, or Discord's own shortcut.
-- **Linux:** Discord's own program.
+## The way out: Discord without Cinder, this once
+
+Quit Discord completely first, also in the tray. Else the command only brings the open one to the front.
+
+- **Windows:** press Windows+R and enter this. For PTB and Canary the folder is `Cinder\ptb\app` or `Cinder\canary\app`:
+
+  ```
+  "%LOCALAPPDATA%\Cinder\app\Cinder.exe" --stock
+  ```
+
+- **Linux:** `cinder --status` shows a line `Discord` with the path of Discord's own program. Start that file.
+
+**Discord's usual shortcut is not a way out in Replace mode,** and Replace is what the Windows installer sets up unless you choose otherwise: there it
+starts Cinder, and so do `discord://` links and, on Linux, the command `discord`. Only if you installed Cinder **alongside** does it open Discord without Cinder.
+
+To stay without Cinder, run the installer again and choose Alongside, or uninstall Cinder. Both put the shortcut back.
+Your settings stay ([install.md](install.md#modes)).
 
 ## Windows
 
@@ -44,9 +60,11 @@ Without a program for notifications (`notify-send`) you see nothing of all that.
 
 This is the same on both systems.
 
-- **`settings.json` can't be read at the start:** Cinder uses its defaults and says so on its page in Discord's settings. The original is kept as `settings.json.damaged-...`, and nothing is overwritten before that worked.
-- **To get your settings back:** on Cinder's page, **Import Settings**, and choose `settings.json.last-good.json`. That is a copy from the last start that could read them.
-- **The note stays** until you have imported something or deleted the damaged copy.
+- **`settings.json` is broken** (cut off, or not JSON anymore): Cinder starts with its defaults and says so on its page in Discord's settings. The original is kept as `settings.json.damaged-...`, and nothing is overwritten before that worked.
+  - **To get your settings back:** the note names `settings.json.last-good.json` if there is a good copy from an earlier start. On Cinder's page choose **Import Settings** and that file.
+  - **If the note names no such file,** there is none, for example because this version never had a good start before. Then only the damaged copy is left: a text editor may show what can still be saved, or use a backup of your own.
+  - **The note stays** until you have imported a backup or deleted the damaged copy.
+- **`settings.json` is there but can't be opened** (no permission, or another program holds it): nothing is wrong with the file, so no copy is made and nothing is written. Cinder uses its defaults for now, and its page says that saving is paused. Repair the permissions or close the other program: your settings are back within a few seconds, or at the next start.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
 - **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
 - **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
