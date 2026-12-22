@@ -58,9 +58,12 @@ if [ "$(uname -s)" = Linux ]; then
    done
    case="foreign lines in the record"; home_with foreign
    printf 'x cinder-install e\n' >"$h/doc"; printf 'mine\n' >"$h/x"
+   printf 'X-Cinder=true\n' >"$h/other.desktop"; printf 'mine\n' >"$d/backup/notes"
    printf 'remove\t%s\te\nrestore\t%s\t%s\nrestore\t%s\t%s\nnonsense\n' "$h/doc" "$h/x" "$h/moved" "$d/backup/../../../x" "$h/y" >"$d/installer-undo"
+   # the installer's marks and folder, but not what it writes with them
+   printf 'remove\t%s\tcinder-install\nremove\t%s\tX-Cinder=true\nrestore\t%s\t%s\n' "$h/doc" "$h/other.desktop" "$d/backup/notes" "$h/discord" >>"$d/installer-undo"
    cp "$d/installer-undo" "$tmp/lines"
-   uninstall "$script"; [ -f "$h/doc" ] && [ -f "$h/x" ] && [ ! -e "$h/moved" ] && [ ! -e "$h/y" ] && cmp -s "$tmp/lines" "$d/installer-undo" && [ -f "$d/install.sh" ]
+   uninstall "$script"; [ -f "$h/doc" ] && [ -f "$h/x" ] && [ -f "$h/other.desktop" ] && [ -f "$d/backup/notes" ] && [ ! -e "$h/discord" ] && [ ! -e "$h/moved" ] && [ ! -e "$h/y" ] && cmp -s "$tmp/lines" "$d/installer-undo" && [ -f "$d/install.sh" ]
    ok $? "$case: nothing is touched, the lines stay as they were"; says "is not one the installer writes"
    [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: the user's own discord is back all the same"
 
@@ -177,6 +180,47 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
          [ ! -e "$d/install.sh" ] && [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: the rest is done"
       done
    done
+
+   # backup, or bin in it, is a link to somebody else's folder: what is in there stays, whatever its name. It can also be
+   # the user's own from before Cinder, so the record stays, and a second try finishes with the folder itself there.
+   for sub in backup backup/bin; do
+      for record in listed lost; do
+         case="$sub is a link, record $record"; home_with "link-$(basename $sub)-$record"
+         away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"
+         printf 'mine\n' >"$bak.part"; mkdir "$d/$sub/empty"
+         [ "$record" = listed ] || rm "$d/installer-undo"
+         (cd "$away" && find . | sort) >"$tmp/before"
+         uninstall "$script"; kept; says "is a link, and Cinder only uses a folder of its own there"
+         (cd "$away" && find . | sort) | cmp -s - "$tmp/before" && [ -L "$d/$sub" ] && [ "$(sed -n 2p "$bak")" = "# the user's own" ]; ok $? "$case: nothing in it is touched"
+         rm "$d/$sub"; cp -R "$away" "$d/$sub"; rm -rf "$d/app"
+         uninstall "$d/install.sh"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak.part" ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: the second try finishes"
+         (cd "$away" && find . | sort) | cmp -s - "$tmp/before"; ok $? "$case: and that folder is as it was"
+      done
+      # nothing there to give back: Cinder's names in it are still not Cinder's
+      case="$sub is a link, nothing saved"; home_with "link-none-$(basename $sub)"; rm "$bak" "$d/installer-undo"; printf '#!/bin/sh\n# mine\n' >"$cmd"
+      away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"; printf 'mine\n' >"$bak.part"; rm -rf "$d/app"
+      uninstall "$script"; [ $? = 0 ] && [ "$(cat "$bak.part")" = mine ] && [ "$(sed -n 2p "$cmd")" = "# mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: done, and nothing in it is touched"
+      if [ "$sub" = backup ]; then
+         case="$sub is a link, empty folders in it"; home_with link-empty; rm "$bak" "$d/installer-undo" "$cmd"; mv "$d/backup" "$h/elsewhere"; ln -s "$h/elsewhere" "$d/backup"; rm -rf "$d/app"
+         uninstall "$script"; [ $? = 0 ] && [ -d "$h/elsewhere/bin" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay"
+      fi
+      # the other way round: an install that would save the user's own there changes nothing
+      case="$sub is a link, repair"; home_with "link-repair-$(basename $sub)"; rm "$bak" "$d/installer-undo"; printf '#!/bin/sh\n# mine\n' >"$cmd"
+      away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"; printf 'mine\n' >"$bak.part"
+      repair; [ $? != 0 ] && [ "$(sed -n 2p "$cmd")" = "# mine" ] && [ ! -e "$bak" ] && [ "$(cat "$bak.part")" = mine ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: nothing is changed"
+      says "so your own $cmd was not saved there"
+   done
+   case="a folder in place of the backup"; home_with isdir; rm "$bak"; mkdir "$bak"; echo mine >"$bak/child"
+   uninstall "$script"; kept; [ "$(cat "$bak/child")" = mine ] && [ ! -e "$cmd" ]; ok $? "$case: it is not moved"; says "is not a file, so it is not what Cinder saved"
+   # Discord's app and the brotli module's venv: only what this script made, never through a link
+   case="names that are only like Cinder's"; home_with alike; mkdir -p "$h/opt/real" "$d/.brotli-venv"
+   echo mine >"$d/.brotli-venv/notes"; : >"$h/opt/real/.cinder-phoenix"; echo mine >"$h/opt/real/x"; ln -s real "$h/opt/link"; ln -s real "$h/opt/target.old"
+   sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder dir_arg=$2/opt/target phx_owned= prev_owned= owned_default=$dir_arg
+      remove_owned_phoenix "$2/opt/link"; phoenix_leftovers; remove_brotli_venv' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
+   [ -L "$h/opt/link" ] && [ -L "$h/opt/target.old" ] && [ ! -e "$h/opt/target" ] && [ -f "$h/opt/real/x" ] && [ -f "$d/.brotli-venv/notes" ]; ok $? "$case: they stay"
+   : >"$d/.brotli-venv/pyvenv.cfg"
+   sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder; remove_brotli_venv; remove_owned_phoenix "$2/opt/real"' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
+   [ ! -e "$d/.brotli-venv" ] && [ ! -e "$h/opt/real" ]; ok $? "$case: Cinder's own go"
 
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
