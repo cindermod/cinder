@@ -39,9 +39,11 @@ using AppFn = void (*)(void* app);
 using Builtin = uint8_t* (*)(uint32_t id);                  // -> &ThemeDef (lazy static)
 Resolve g_resolve_orig = nullptr;
 
-constexpr int kBases = 4;              // dark, light, midnight, darker (ThemeDef+0xc24)
+constexpr int kBases = 4;              // dark, light, midnight, darker (ThemeDef: built-in id)
 constexpr size_t kTableOff = 0x60;     // ThemeDef: colour table
-constexpr size_t kIdOff = 0xc24;       // ThemeDef: built-in id
+// ThemeDef: built-in id, one byte behind the table. It moves when Discord adds colours (0xc54 from
+// 2.0.102086 on, with 764 of them), so the map says where it is: field theme_def_id.
+size_t g_id_off = 0xc24;
 const char* const kBaseNames[kBases] = {"dark", "light", "midnight", "darker"};
 
 bool g_ready = false;
@@ -535,7 +537,7 @@ int base_of_theme(uint8_t* theme) {
         uint8_t* p = *(uint8_t**)(theme + 8);
         uint8_t* def = tag == 0 ? p : tag == 1 ? p + 0x10 : nullptr;
         if (!def) return 0;
-        uint8_t id = def[kIdOff];
+        uint8_t id = def[g_id_off];
         return id < kBases ? id : 0;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return 0;
@@ -604,6 +606,15 @@ bool themes_init(uint8_t* /*exe*/) {
         if (!g_fn[i]) { vp_log("themes: %s not found on this build, themes off", kFns[i]); return false; }
     }
     if (!read_tokens((const char*)g_fn[T_TOKENS])) { vp_log("themes: token names not readable, themes off"); return false; }
+    // A map without the field is from a finder that did not know it yet: 0xc24 was right on every
+    // build with 752 colours. With more of them it lies inside the table, and a colour would be
+    // taken for the id.
+    int64_t id_off = cinder_field_opt("theme_def_id", 0xc24);
+    if (id_off < (int64_t)(kTableOff + 4 * g_tokens.size()) || id_off > 0x4000) {
+        vp_log("themes: %zu colours do not fit before the theme's id at %#llx, themes off", g_tokens.size(), (unsigned long long)id_off);
+        return false;
+    }
+    g_id_off = (size_t)id_off;
     load_all();
     MH_STATUS st = MH_CreateHook(g_fn[T_RESOLVE], (void*)&hook_resolve, (void**)&g_resolve_orig);
     if (st == MH_OK) st = MH_EnableHook(g_fn[T_RESOLVE]);
