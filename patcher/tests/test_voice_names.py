@@ -56,19 +56,20 @@ class Image:
         return [I(beg + k, *line.partition(" ")[::2]) for k, line in enumerate(self.funcs[beg][1]) if beg + k < end]
 
 
-def names(funcs, colours=COLOURS):
+def names(funcs, colours=COLOURS, args=9):
     img = Image(funcs, colours)
     sites = {}
     for f, (size, _) in funcs.items():
         for x in img.disasm(f, f + size):
             if x.mnemonic == "call":
                 sites.setdefault(int(x.op_str, 16), []).append(x.address)
-    saved = P._call_sites
+    saved = P._call_sites, P._stack_args
     P._call_sites = lambda img, f: sites.get(f, [])
+    P._stack_args = lambda img, f: args if f == ROW else 4
     try:
         return P._voice_names(img)
     finally:
-        P._call_sites = saved
+        P._call_sites, P._stack_args = saved
 
 
 def refused(why, funcs, **kw):
@@ -115,6 +116,12 @@ def test_the_shape_role_colors_cpp_relies_on():
 
 def test_a_theme_without_the_colour():
     refused("no channels-default", build(), colours=["a", "b"])
+
+
+def test_the_rows_arguments_fit_the_hook():
+    assert names(build(), args=12)["row"] == ROW
+    refused("takes 13 arguments, not up to 12", build(), args=13)
+    refused("takes an unknown number of arguments", build(), args=None)
 
 
 def test_one_row():

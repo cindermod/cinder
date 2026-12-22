@@ -3475,6 +3475,10 @@ def _voice_names(img):
         raise PatchError(f"role_text_color: {text_color:#x} does not take (Div, Div, colour)")
     if not _reads_user_of_arg5(img, row):
         raise PatchError(f"voice_user_row: {row:#x} does not read a user's id where role_colors.cpp does")
+    # role_colors.cpp passes on 12 arguments. A row with more would read the rest from Cinder's stack.
+    args = _stack_args(img, row)
+    if args is None or args > 12:
+        raise PatchError(f"voice_user_row: {row:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
     cache.update(row=row, leaf=leaf, text_color=text_color)
     return cache
 
