@@ -27,7 +27,7 @@ import { definePluginSettings } from "@api/Settings";
 import { fetchMessage } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
 
 const messageLinkRegex = /(?<!<)https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\/(?:\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})/g;
 const tenorRegex = /^https:\/\/(?:www\.)?tenor\.com\//;
@@ -74,11 +74,18 @@ const settings = definePluginSettings({
     },
 });
 
-// "channelId:messageId" -> the linked message once known; null while fetching or when it could not
-// be fetched (not retried until the cache is cleared, as in Vencord).
+// "channelId:messageId" -> the linked message, or null when Discord doesn't give it out (not asked for again
+// until the cache is cleared, as in Vencord).
 export const messageCache = new Map<string, any>();
-const queue: [string, string][] = [];
-let fetching = false;
+
+// Cinder prepares the previews of the newest 80 messages of the open chat at once, not only of those on
+// screen. So the messages are asked for one at a time with a pause in between, the newest first, and only
+// while the chat with the links is open. When Discord says to slow down, or doesn't answer, the pause grows.
+const PAUSE = 1500, LONGEST = 5 * 60_000;   // ms
+interface Wanted { key: string, channelId: string, messageId: string, from: string; }
+let queue: Wanted[] = [];
+let asking: Wanted | undefined, pause = PAUSE;
+let timer: any;   // set while it waits, also when nothing is wanted right after a request
 
 const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
 
@@ -88,24 +95,33 @@ function remember(key: string, message: any) {
     while (messageCache.size > LIMIT) messageCache.delete(messageCache.keys().next().value!);
 }
 
-async function drain() {
-    if (fetching) return;
-    fetching = true;
-    try {
-        while (queue.length) {
-            const [channelId, messageId] = queue.shift()!;
-            const key = `${channelId}:${messageId}`;
-            let msg = null;
-            try { msg = await fetchMessage(channelId, messageId); } catch { }
-            remember(key, msg);
-            if (msg) redraw();
-        }
-    } finally {
-        fetching = false;
-    }
+function wait(ms: number) {
+    timer = setTimeout(() => { timer = undefined; ask(); }, ms);
 }
 
-function linkedMessage(channelId: string, messageId: string) {
+async function ask() {
+    // The user left that chat: its links are wanted again when it is next open.
+    queue = queue.filter(w => w.from === SelectedChannelStore.getChannelId());
+    const w = asking = queue.shift();
+    if (!w) return;
+    let message: any = null, failed: any;
+    try { message = await fetchMessage(w.channelId, w.messageId); } catch (e) { failed = e; }
+    if (asking !== w) return;   // switched off meanwhile
+    asking = undefined;
+    // A rate limit, an error of Discord's own or no answer at all (0) say nothing about the message.
+    // Everything else, like 404, is an answer.
+    if (failed?.status === 0 || failed?.status === 429 || failed?.status >= 500) {
+        queue.push(w);
+        pause = Math.min(pause * 2, LONGEST);
+        return wait(Math.max(pause, (failed.body?.retry_after ?? 0) * 1000));
+    }
+    remember(w.key, message);
+    if (message) redraw();
+    pause = PAUSE;
+    wait(pause);
+}
+
+function linkedMessage(channelId: string, messageId: string, from: string) {
     const key = `${channelId}:${messageId}`;
     if (messageCache.has(key)) return messageCache.get(key);
     const stored = MessageStore.getMessage(channelId, messageId);
@@ -113,9 +129,8 @@ function linkedMessage(channelId: string, messageId: string) {
         remember(key, stored);
         return stored;
     }
-    messageCache.set(key, null);
-    queue.unshift([channelId, messageId]);   // newest first, as Vencord's queue
-    drain();
+    if (asking?.key !== key && !queue.some(w => w.key === key)) queue.unshift({ key, channelId, messageId, from });
+    if (!asking && timer === undefined) wait(0);
     return null;
 }
 
@@ -274,7 +289,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
 function Accessory({ message }: { message: any; }) {
     const cards = [] as any[];
     for (const { channelId, messageId, channel } of linksIn(message)) {
-        const linked = linkedMessage(channelId, messageId);
+        const linked = linkedMessage(channelId, messageId, message.channel_id);
         if (linked) cards.push(useAutomod(linked)
             ? <AutomodMessage message={linked} channel={channel} />
             : <LinkedMessage message={linked} channel={channel} />);
@@ -291,6 +306,9 @@ export default definePlugin({
     renderMessageAccessory: props => props.isMessageSnapshot ? null : <Accessory message={props.message} />,
 
     stop() {
-        queue.length = 0;
+        queue = [];
+        clearTimeout(timer);
+        timer = asking = undefined;
+        pause = PAUSE;
     },
 });

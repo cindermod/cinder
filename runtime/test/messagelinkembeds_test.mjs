@@ -15,7 +15,7 @@ const C = bootCinder({
     rest: (id, method, url) => {
         requests.push(`${method} ${url}`);
         const [status, body] = answer(url);
-        setImmediate(() => globalThis.__cinderRestDone(id, status, body, ""));
+        setImmediate(() => globalThis.__cinderRestDone(id, status, body, status < 300 ? "" : `HTTP ${status}`));
         return true;
     },
 });
@@ -23,7 +23,9 @@ const { default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod,
 const { describe } = await bundle("js/cinder/ui.js");
 C.sync();
 
-const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; };
+// Time goes on: a second at a time, or ms at once.
+const wait = async ms => { now += ms; C.tick(); for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+const settle = async () => { for (let i = 0; i < 3; i++) await wait(1000); };
 
 // Ids long enough for Discord's link pattern (17-20 digits).
 const G = "100000000000000001", GEN = "100000000000000010", SECRET = "100000000000000011", DM = "100000000000000012";
@@ -37,6 +39,7 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     merged_members: [[{ user_id: ME, roles: [] }]],
     private_channels: [{ id: DM, type: 1, recipient_ids: [ALICE] }],
 } }));
+C.setSelected(GEN);
 const msg = (id, channel_id, content, extra = {}) => ({ id, channel_id, guild_id: channel_id === DM ? undefined : G, author: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" },
     content, timestamp: "2026-12-01T10:00:00.000Z", attachments: [], embeds: [], ...extra });
 const gw = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
@@ -114,7 +117,7 @@ requests.length = 0;
 answer = () => [200, "[]"];
 const gone = msg("400000000000000005", GEN, link(GEN, "400000000000000099"));
 view(gone); await settle(); view(gone); await settle();
-check("missing message: asked once, no card", [requests.length, view(gone)], [1, null]);
+check("missing message: asked once, no card", [requests.filter(r => r.includes("around=")).length, view(gone)], [1, null]);
 
 // Channels you can't see, unknown channels, the list, the 5-link cap.
 requests.length = 0;
@@ -148,4 +151,82 @@ check("clearing the cache asks for a missing message again", requests.length, 1)
 check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     fileLines({ attachments: [{ filename: "a", size: 2048 }, { filename: "b", size: 5 * 1048576 }, { filename: "c", size: 2 * 1073741824 }] }).map(l => l.match(/[\d.]+ [KMG]?B/)?.[0]),
     ["2.0 KB", "5.0 MB", "2.0 GB"]);
+// ---- a chat full of links ----
+{
+    const ids = Array.from({ length: 50 }, (_, i) => `4100000000000000${10 + i}`);
+    const links = ids.map((id, i) => msg(`4200000000000000${10 + i}`, GEN, link(GEN, id)));
+    const asked = () => requests.filter(r => r.includes("around=")).map(r => /around=(\d+)/.exec(r)[1]), fresh = async () => { requests.length = 0; messageCache.clear(); for (let i = 0; i < 400; i++) await wait(1000); requests.length = 0; };
+    const draw = () => links.map(view).filter(Boolean).length;   // as Cinder does: all of them, once a second
+    const pass = async s => { for (let i = 0; i < s; i++) { draw(); await wait(1000); } };
+    let status = 200, extra = {};
+    answer = url => status === 200 ? [200, JSON.stringify([msg(/around=(\d+)/.exec(url)[1], GEN, "linked")])] : [status, JSON.stringify(extra)];
+
+    await fresh();
+    draw(); draw();
+    await wait(0);
+    check("drawn: one request, for the newest", asked(), [ids[49]]);
+    await pass(10);
+    check("ten seconds later: one at a time, the newest first", [asked().length <= 6, asked().length >= 5, asked()], [true, true, ids.slice(-asked().length).reverse()]);
+    await pass(120);
+    check("in the end each once, and all have their preview", [asked().length, new Set(asked()).size, draw()], [50, 50, 50]);
+    await pass(60);
+    check("and never again", asked().length, 50);
+
+    await fresh();
+    await pass(4);
+    const before = asked().length;
+    C.setSelected(DM);
+    for (let i = 0; i < 60; i++) await wait(1000);
+    check("the user leaves the chat: no more requests", [before > 0, asked().length], [true, before]);
+    C.setSelected(GEN);
+    await pass(120);
+    check("and comes back: the others follow, none twice", [asked().length, new Set(asked()).size], [50, 50]);
+
+    await fresh();
+    status = 429; extra = { retry_after: 100, message: "rate limited" };
+    await pass(99);
+    check("a rate limit: it waits as long as Discord says", asked().length, 1);
+    await pass(3);
+    check("then one more", asked().length, 2);
+    status = 500; extra = {};
+    await fresh();
+    await pass(60);
+    const minute = asked().length;
+    await pass(3600);
+    check("errors of Discord's: fewer and fewer, at most one in five minutes", [minute <= 5, asked().length - minute <= 14, asked().length > minute], [true, true, true]);
+    status = 200;
+    await pass(301 + 120);
+    check("it works again: all get their preview", draw(), 50);
+
+    // As without internet: Cinder answers with status 0 and an error.
+    await fresh();
+    const { rest } = globalThis.__native;
+    globalThis.__native.rest = (id, method, url) => { requests.push(`${method} ${url}`); setImmediate(() => globalThis.__cinderRestDone(id, 0, "", "network")); return true; };
+    await pass(30);
+    check("no internet: a few tries", asked().length <= 5, true);
+    globalThis.__native.rest = rest;
+    await pass(60 + 120);
+    check("back online: nothing was given up", draw(), 50);
+
+    // Discord takes ten seconds to answer.
+    await fresh();
+    let open = 0, most = 0;
+    globalThis.__native.rest = (id, method, url) => {
+        requests.push(`${method} ${url}`);
+        most = Math.max(most, ++open);
+        C.timers.setTimeout(() => { open--; const [code, body] = answer(url); globalThis.__cinderRestDone(id, code, body, ""); }, 10_000);
+        return true;
+    };
+    await pass(65);
+    check("slow answers: never two at once, and none twice", [most, asked().length, new Set(asked()).size], [1, 6, 6]);
+    globalThis.__native.rest = rest;
+    await pass(15);
+
+    await fresh();
+    draw();
+    await wait(0);
+    Plugin.stop();
+    for (let i = 0; i < 60; i++) await wait(1000);
+    check("switched off: nothing more is asked for", asked().length, 1);
+}
 done();
