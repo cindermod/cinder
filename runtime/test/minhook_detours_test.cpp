@@ -116,6 +116,7 @@ int main() {
             calls++;
         }
     });
+    while (calls == 0) std::this_thread::yield();   // the caller runs before the toggling starts
     for (int i = 0; i < 20000; i++) {
         MH_DisableHook((void*)add1);
         MH_EnableHook((void*)add1);
@@ -153,6 +154,35 @@ int main() {
             CHECK(MH_EnableHook(targets + 5 * 32) == MH_OK);
             CHECK(((G)(targets + 5 * 32))() == -1);
         }
+    }
+
+    // hooks made while threads start and end all the time: every hook must still be made (a thread
+    // that ended before Detours could stop it fails the commit, which is tried again)
+    {
+        constexpr int kNew = 200;
+        uint8_t* targets = make_targets(kNew, 9000);
+        CHECK(targets != nullptr);
+        std::atomic<bool> stop3{false};
+        std::atomic<int> started{0};
+        std::thread spawner([&] {
+            while (!stop3) {
+                HANDLE h = CreateThread(nullptr, 0, [](LPVOID) -> DWORD { return 0; }, nullptr, 0, nullptr);
+                if (h) { CloseHandle(h); started++; }
+                if (started % 64 == 0) Sleep(0);   // many short threads, but leave the hooks some time
+            }
+        });
+        while (started == 0) std::this_thread::yield();
+        int made = 0, failed = 0;
+        MH_STATUS last = MH_OK;
+        for (int i = 0; targets && i < kNew; i++) {
+            MH_STATUS st = MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr);
+            if (st == MH_OK) made++; else { failed++; last = st; }
+        }
+        stop3 = true;
+        spawner.join();
+        if (failed) std::printf("thread churn: %d of %d hooks failed (last %s), %d threads started\n", failed, kNew,
+                                MH_StatusToString(last), started.load());
+        CHECK(made == kNew);
     }
 
     // remove: the target is restored; a second create on it works again

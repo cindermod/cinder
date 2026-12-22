@@ -147,20 +147,43 @@ MH_STATUS from_detours(LONG err) {
 // would then hang us, and with us the process. So the heap's lock is taken first and held for the
 // whole transaction: no stopped thread can hold it, and ours may take it again (it is recursive).
 // Phoenix's own allocator may use other heaps; Detours only uses this one.
+//
+// A thread that ends between other_threads() and DetourUpdateThread would make Detours' own
+// SuspendThread fail, which it keeps as the transaction's error: the commit would then give up and
+// the hook fail at random (threads start and end all the time while Phoenix starts). So each thread
+// is suspended here first and only the ones that could be stopped go to Detours (as MinHook leaves
+// out a thread it can't stop): a stopped thread can't end, so Detours' second SuspendThread on it
+// can't fail. They are resumed after Detours resumed its count. If a commit fails anyway, it has
+// undone everything and is tried again with a new list of threads, up to kTries times. An attach or
+// detach that Detours refuses (e.g. a function too small to patch) is not tried again.
 MH_STATUS transact(Hook& h, bool attach) {
-    std::vector<HANDLE> threads = other_threads();
-    HANDLE heap = GetProcessHeap();
-    bool locked = HeapLock(heap) != FALSE;
-    LONG err = DetourTransactionBegin();
-    if (err == NO_ERROR) {
-        err = attach ? DetourAttach(&h.real, h.gate) : DetourDetach(&h.real, h.gate);
-        if (err == NO_ERROR)
-            for (HANDLE t : threads) DetourUpdateThread(t);
-        if (err == NO_ERROR) err = DetourTransactionCommit();
-        else DetourTransactionAbort();
+    constexpr int kTries = 3;
+    LONG err = NO_ERROR;
+    for (int attempt = 0; attempt < kTries; attempt++) {
+        std::vector<HANDLE> threads = other_threads();
+        std::vector<HANDLE> held;
+        held.reserve(threads.size());
+        HANDLE heap = GetProcessHeap();
+        bool locked = HeapLock(heap) != FALSE;
+        for (HANDLE t : threads)
+            if (SuspendThread(t) != (DWORD)-1) held.push_back(t);   // reserved: no allocation here
+        bool committed = false;
+        err = DetourTransactionBegin();
+        if (err == NO_ERROR) {
+            err = attach ? DetourAttach(&h.real, h.gate) : DetourDetach(&h.real, h.gate);
+            if (err == NO_ERROR) {
+                for (HANDLE t : held) DetourUpdateThread(t);
+                err = DetourTransactionCommit();
+                committed = true;
+            } else {
+                DetourTransactionAbort();
+            }
+        }
+        for (HANDLE t : held) ResumeThread(t);
+        if (locked) HeapUnlock(heap);
+        for (HANDLE t : threads) CloseHandle(t);
+        if (err == NO_ERROR || !committed) break;   // done, or refused before any thread was stopped
     }
-    if (locked) HeapUnlock(heap);
-    for (HANDLE t : threads) CloseHandle(t);
     return from_detours(err);
 }
 
