@@ -10,7 +10,8 @@ const AGAIN = 500, TRIES = 60;   // ms and times: right after a start Discord ha
 export default cinder => {
     const open = new Map();   // key -> { tree, redraw }
     let useStyles;
-    const over = key => { if (open.delete(key)) cinder.post("closed", key); };
+    // One window is over, and only that one: another may have opened with its key since.
+    const over = (key, modal) => { if (modal && open.get(key) === modal && open.delete(key)) cinder.post("closed", key); };
     const on = { tapped: id => cinder.post("tapped", id), held: id => cinder.post("held", id), typed: (id, text) => cinder.post("typed", id, text) };
 
     function Modal({ id }) {
@@ -20,8 +21,7 @@ export default cinder => {
         const modal = open.get(id);
         React.useEffect(() => {
             if (modal) modal.redraw = () => redraw({});
-            // However it closed. The next one with the same key may be there already.
-            return () => { if (open.get(id) === modal) over(id); };
+            return () => over(id, modal);   // however it closed
         }, []);
         return h(part("ActionSheet"), null, modal && modal.tree ? h(Boundary, null, h(Tree, { cinder, node: modal.tree, on, panel })) : null);
     }
@@ -36,7 +36,7 @@ export default cinder => {
             if (!useStyles) useStyles = part("createStyles")({ panel: { backgroundColor: part("tokens").colors.BACKGROUND_SURFACE_HIGH } });
             sheet(name(key), Modal, { id: key });
             modal.shown = true;
-        } catch (e) { cinder.report("modal"); over(key); }   // often in a timer, where nobody else catches it
+        } catch (e) { cinder.report("modal"); over(key, modal); }   // often in a timer, where nobody else catches it
     }
 
     return {
@@ -59,10 +59,10 @@ export default cinder => {
             close(key) {
                 const modal = open.get(key);
                 if (!modal) return;
-                if (!modal.shown) return over(key);
+                if (!modal.shown) return over(key, modal);
                 ui(cinder).close(name(key));
                 // The sheet says so itself when it goes. This is for one that never came.
-                setTimeout(() => over(key), 1000);
+                setTimeout(() => over(key, modal), 1000);
             },
         },
     };

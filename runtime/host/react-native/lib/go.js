@@ -2,6 +2,9 @@
 import { ui } from "./ui.js";
 
 export function go(cinder, path) {
+    try { return to(cinder, path); } catch (e) { cinder.report("navigate"); return false; }
+}
+function to(cinder, path) {
     const { part, openProfile } = ui(cinder);
     const [, kind, id] = path.split("/");
     if (kind === "users") {

@@ -27,7 +27,9 @@ export default cinder => {
             if (path === SELECTED) watch();
         },
         on: {
-            go(path) { go(cinder, path); },
+            go(path) {
+                if (!go(cinder, path)) cinder.post("failed", path);
+            },
             watch() { wanted = true; watch(); },
         },
     };
