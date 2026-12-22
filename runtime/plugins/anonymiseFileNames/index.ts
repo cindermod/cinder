@@ -81,7 +81,14 @@ const settings = definePluginSettings({
 const SPOILER = "SPOILER_";
 const spoilerOf = (n: string) => n.startsWith(SPOILER) ? SPOILER : "";
 const unmarked = (n: string) => n.startsWith(SPOILER) ? n.slice(SPOILER.length) : n;
-type Slot = { channel: string; id: string; original: string; name: string; upload?: string; sent?: boolean; };
+// An answer that names none of the uploads still waiting for one (an upload name with no ending),
+// while several of that id wait, could be any of theirs: it is kept with each (maybe). A message
+// with that upload name looks among those of its own file (the same id and original name, the
+// spoiler mark aside) and takes a made-up name there if there is one (the protected one wins: a
+// plain name never goes to a message whose upload was made-up); with none, its name stays as it is.
+// A file's name is only ever replaced by a made-up name of its own: a slot of another file is
+// never taken, however the answers were matched.
+type Slot = { channel: string; id: string; original: string; name: string; upload?: string; sent?: boolean; maybe?: string[]; };
 const slots: Slot[] = [];
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 const lastPart = (u: unknown) => typeof u === "string" ? u.slice(u.lastIndexOf("/") + 1) : "";
@@ -129,14 +136,30 @@ function sentNameAsSlot(channel: string, a: any, nonce: unknown) {
 }
 function slotName(channel: string, a: any) {
     const up = a.uploaded_filename;
-    const here = (s: Slot) => s.channel === channel;
+    const here = (s: Slot) => s.channel === channel && unmarked(s.original) === unmarked(a.filename);   // this file's
     let slot = typeof up === "string" && up
         ? newest(s => here(s) && s.upload === up) ?? newest(s => here(s) && !s.upload && s.name === lastPart(up))
         : undefined;
-    if (!slot && a.id !== undefined) slot = newest(s => here(s) && s.id === String(a.id) && unmarked(s.original) === unmarked(a.filename));
+    if (!slot && typeof up === "string" && up) {
+        const e = either(here, a, up);
+        if (e === null) return a.filename;   // only plain ones of its own it could be
+        slot = e;
+    }
+    if (!slot && a.id !== undefined) slot = newest(s => here(s) && s.id === String(a.id));
     if (!slot) return nameFor(a.filename);   // no upload slot of ours
     slot.sent = true;
     return slot.name;
+}
+
+// The slot of this file (here) for an upload name one answer could have meant for several (see
+// Slot): a made-up one (one not sent yet before one sent, then the newest); null when it could be
+// only plain ones; undefined when it is none of this file's.
+function either(here: (s: Slot) => boolean, a: any, up: string) {
+    const all = slots.filter(s => here(s) && (a.id === undefined || s.id === String(a.id)) && !s.upload && s.maybe?.includes(up));
+    if (!all.length) return undefined;
+    const madeUp = all.filter(s => s.name !== s.original);
+    if (!madeUp.length) return null;
+    return madeUp.filter(s => !s.sent).pop() ?? madeUp.pop();
 }
 
 function anonymise(fileName: string) {
@@ -194,7 +217,8 @@ export default definePlugin({
     },
     httpResponse: {
         // Discord's answer to a slot request: each file's upload_filename, by the id it was asked
-        // with (for the newest slot of that id still without one, the one whose name it carries first).
+        // with: for the newest slot of that id still without one whose name it ends with, else the
+        // only slot of that id still without one; with several, it is kept with each (see Slot).
         "POST /channels/:id/attachments"(body, { path }) {
             if (!Array.isArray(body?.attachments)) return;
             const channel = channelOf(path);
@@ -203,8 +227,11 @@ export default definePlugin({
                 if (typeof up !== "string" || !up) return;
                 const id = String(a.id ?? i);
                 const open = (s: Slot) => s.channel === channel && s.id === id && !s.upload;
-                const slot = newest(s => open(s) && s.name === lastPart(up)) ?? newest(open);
-                if (slot) slot.upload = up;
+                const slot = newest(s => open(s) && s.name === lastPart(up));
+                if (slot) { slot.upload = up; return; }
+                const waiting = slots.filter(open);
+                if (waiting.length === 1) waiting[0].upload = up;
+                else for (const s of waiting) (s.maybe ??= []).push(up);
             });
         },
     },
