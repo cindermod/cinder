@@ -2377,6 +2377,10 @@
             return "";
         },
 
+        // Whether a started plugin has a userColor at all: the native side asks this once a second and
+        // skips userColor for every text it paints while the answer is no.
+        hasUserColor() { return plugins.some(p => p.started && typeof p.userColor === "function") ? "true" : "false"; },
+
         // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,
         // which replaces this when a plugin uses it).
         runCommand() { return false; },

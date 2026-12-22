@@ -567,6 +567,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Paint-time hooks: text_paint, the shaped/wrapped line paints, rich_text_glyph_runs and
     // Window::paint_svg are gpui functions, identical on 2.0.101321 and 2.0.101652 but for
     // register allocation (same struct offsets; the patcher checks the 0x38/0x5c strides).
+#ifndef __linux__   // Linux has none of them as functions of their own: paint_line, below
     {
         // Paint-time recolor (Vencord look). Message bodies go through WrappedLine::paint; the
         // other two cover plain text blocks and single shaped lines.
@@ -584,7 +585,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
         else vp_log("render: message body paint hook missing, MessageLogger stays text-only");
         (void)any;
     }
+#endif
     { extern bool inline_icons_init(uint8_t*); inline_icons_init(exe); }
+#ifdef __linux__
+    // The recolour runs where every line is painted (core/inline_icons.cpp's paint_line hook).
+    { extern bool inline_line_colours(); if (inline_line_colours()) msglog_set_styled(true);
+      else vp_log("render: message body paint hook missing, MessageLogger stays text-only"); }
+#endif
     // Styled display names paint their glyphs in a canvas while their effect runs (a hovered DM
     // row), past text_paint: their icons are drawn from the canvas's glyphs (ui/display_name.cpp).
     // Painter and glyph loop found per build by the patcher; without them the feature stays off.

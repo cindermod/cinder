@@ -22,6 +22,10 @@ std::string inline_image_marker(const std::string& url, float w, float h, float 
 bool inline_image_ready(const std::string& url, float w, float h, float radius);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
+#ifdef __linux__
+// Whether the paint_line hook recolours text (render_line_runs), message bodies included.
+bool inline_line_colours();
+#endif
 // Discord's styled display names (ui/display_name.cpp) are painted glyph by glyph, not through
 // text_paint: draws the markers of `t` (n bytes) from where those glyphs are. g: the painted glyphs in
 // order, each with the byte it starts at and its origin (x, baseline y), in window pixels. Returns

@@ -1,0 +1,122 @@
+// plugins/messageLogger/render.cpp on Linux: the colours a painted line is drawn with
+// (render_line_runs, asked by core/inline_icons.cpp's paint_line hook).
+// Run from runtime/: sh test/render_lines_test.sh
+#include "plugins/messageLogger/render.cpp"
+
+#include <chrono>
+#include <cstdarg>
+#include <string>
+
+// ---- what render.cpp calls
+static bool g_logger_on = true, g_names = false, g_shiki = false;
+static int g_name_calls = 0;
+bool cinder_plugin_enabled(const char*, bool) { return g_logger_on; }
+bool role_colors_names() { return g_names; }
+int32_t role_colors_name(const char* kind, const char* name, size_t n) {
+    g_name_calls++;
+    std::string k = std::string(kind) + ":" + std::string(name, n);
+    return k == "mention:Ada" || k == "typing:Ada" || k == "roleHeader:Admins" ? 0x00ff00 : -1;
+}
+bool shiki_active() { return g_shiki; }
+bool shiki_code_color(const float* c, float* out) {
+    if (c[0] != 0.25f) return false;
+    memcpy(out, c, 16);
+    out[0] = 0.75f;
+    return true;
+}
+void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
+void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
+void vp_log(const char*, ...) {}
+void Sleep(DWORD) {}
+HANDLE CreateThread(void*, size_t, DWORD (*)(void*), void*, DWORD, DWORD*) { return nullptr; }
+
+static int g_checks = 0, g_failed = 0;
+static void check(bool ok, const char* what) {
+    g_checks++;
+    if (!ok) { g_failed++; printf("FAIL %s\n", what); }
+}
+
+struct Runs {
+    std::vector<uint8_t> b;
+    size_t n = 0;
+    Runs& add(uint32_t len, float h, float s, float l, float a = 1) {
+        uint8_t r[kRunSize] = {};
+        float c[4] = {h, s, l, a};
+        memcpy(r + kRunColor, c, sizeof c);
+        memcpy(r + 0x04, c, sizeof c);   // the underline's copy of the colour
+        memcpy(r + kRunLen, &len, 4);
+        b.insert(b.end(), r, r + kRunSize);
+        n++;
+        return *this;
+    }
+};
+static const uint8_t* draw(const std::string& t, const Runs& r) {
+    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n);
+}
+static const float* color(const uint8_t* runs, size_t i, size_t at = kRunColor) { return (const float*)(runs + i * kRunSize + at); }
+static bool red(const float* c) { return c[0] == kRedH && c[1] == kRedS && c[2] == kRedL && c[3] == 1.0f; }
+
+int main() {
+    using namespace session_marker;
+    const Runs plain = Runs().add(5, 0.1f, 0.1f, 0.9f).add(5, 0.6f, 0.9f, 0.7f, 0.5f);
+
+    {   // a deleted message's words
+        std::string t = "hello" + tag(Deleted);
+        Runs own = plain;
+        const uint8_t* r = draw(t, own);
+        check(r && red(color(r, 0)) && red(color(r, 1)), "a deleted word is red in every run");
+        check(r && red(color(r, 0, 0x04)), "so is its underline");
+        check(own.b == plain.b, "Phoenix's own runs stay as they were");
+        g_logger_on = false;
+        check(!draw(t, plain), "not with MessageLogger off");
+        g_logger_on = true;
+    }
+    {   // an old version in the text: dimmed once, however often it is painted
+        std::string t = "hello" + tag(Edited);
+        const uint8_t* r = draw(t, plain);
+        float once = r ? color(r, 0)[2] : 0;
+        r = draw(t, plain);
+        check(r && once > 0.71f && once < 0.73f && color(r, 0)[2] == once, "an old version is dimmed to 80%, once");
+        check((r = draw(t + " x" + tag(Deleted), plain)) && red(color(r, 0)), "deleted wins over edited");
+    }
+    check(!draw("hello world", plain), "plain text keeps its colours");
+    check(!draw("hello\xe2\x80\x8c\xf3\xa0\x84\x80", plain), "a tag this process did not make means nothing");
+    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0), "no text, no runs");
+
+    {   // names: only asked for while a plugin colours names
+        const Runs mention = Runs().add(4, 0.632f, 1.0f, 0.831f);
+        const Runs typing = Runs().add(3, 0, 0, 0.94f).add(13, 0, 0, 0.68f);
+        const Runs header = Runs().add(6, 0.6f, 0.05f, 0.6f);
+        g_name_calls = 0;
+        check(!draw("@Ada", mention) && !draw("Ada is typing...", typing) && !draw("Admins", header) && g_name_calls == 0,
+              "no plugin colours names: nothing is asked");
+        g_names = true;
+        const uint8_t* r = draw("@Ada", mention);
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "a mention takes the name's colour");
+        r = draw("Ada is typing...", typing);
+        check(r && color(r, 0)[1] == 1.0f && color(r, 1)[2] == 0.68f, "a typing name does, the rest does not");
+        r = draw("Admins", header);
+        check(r && color(r, 0)[1] == 1.0f, "a role header does");
+        check(!draw("@Bob", mention) && !draw("Members", header), "a name without a colour changes nothing");
+        g_names = false;
+    }
+    {   // code blocks
+        const Runs code = Runs().add(3, 0.25f, 0.5f, 0.5f).add(3, 0.5f, 0.5f, 0.5f);
+        check(!draw("let x", code), "no theme, no change");
+        g_shiki = true;
+        const uint8_t* r = draw("let x", code);
+        check(r && color(r, 0)[0] == 0.75f && color(r, 1)[0] == 0.5f, "a code token takes the theme's colour");
+        g_shiki = false;
+    }
+    {   // every painted line passes here: what an ordinary one costs
+        std::string t(120, 'a');
+        auto t0 = std::chrono::steady_clock::now();
+        size_t hits = 0;
+        for (int i = 0; i < 100000; i++) hits += draw(t, plain) != nullptr;
+        double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / 100000;
+        printf("render_lines_test: an ordinary line takes %.0f ns\n", ns);
+        check(!hits, "an ordinary line is left alone");
+    }
+    printf("render_lines_test: %d checks, %d failed\n", g_checks, g_failed);
+    return g_failed != 0;
+}

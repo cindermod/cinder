@@ -1601,6 +1601,15 @@ bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rg
     return true;
 }
 
+// Whether any started plugin has a userColor (ui/role_colors.cpp). Never waits for JS.
+bool cinder_js_has_user_color(bool* any) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(10);
+    *any = call_cinder("hasUserColor", {}) == "true";
+    return true;
+}
+
 // The author name of a message header, from Phoenix's UI thread (ui/message_header.cpp). Like
 // cinder_js_message_decoration: never waits for JS; false when it is busy.
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out) {

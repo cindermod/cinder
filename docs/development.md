@@ -171,7 +171,8 @@ Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer i
 The doctor checks notification, clipboard, dialog, URL and network support.
 
 Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
-and incoming and outgoing event rewrites. Instant delivery, message decorations,
+and incoming and outgoing event rewrites. Text takes plugin colours: deleted messages in red,
+role colours on mentions, role headers and typing names, code themes. Instant delivery, message decorations,
 context menus, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
 For incremental builds, sanitizers and native tests, see [building and testing](building.md).
 

@@ -24,6 +24,7 @@
 #include "core/log.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
+bool cinder_js_has_user_color(bool* any);                                              // core/js.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -123,6 +124,22 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     if (g_cache.size() > 2000) g_cache.clear();
     g_cache[key] = {rgb, now};
     return rgb;
+}
+
+// Whether a started plugin colours names at all. Painted texts ask this first, so that with no such
+// plugin (the default) no text costs a call into JS. Asked again every second.
+bool role_colors_names() {
+    static std::atomic<ULONGLONG> next{0};
+    static std::atomic<bool> any{false};
+    ULONGLONG now = GetTickCount64();
+    if (now >= next.load(std::memory_order_relaxed)) {
+        bool r = false;
+        if (cinder_js_has_user_color(&r)) {   // false: JS is busy, ask at the next text
+            any.store(r, std::memory_order_relaxed);
+            next.store(now + 1000, std::memory_order_relaxed);
+        }
+    }
+    return any.load(std::memory_order_relaxed);
 }
 
 bool role_colors_install() {
