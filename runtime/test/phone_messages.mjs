@@ -114,9 +114,9 @@ export const READY = () => ({
 // Every other feature is there and does nothing, so that a plugin that needs one starts. What is given is itself.
 export const others = (...real) => Object.fromEntries(contract.features.map(f => f.id).filter(id => !real.some(r => id === r || id.startsWith(`${r}.`)) && id !== "core" && id !== "wait")
     .map(id => [id, new Proxy({}, { get: () => () => undefined })]));
-// A click in the message menu of a plugin. false: it has no such entry.
+// A click in the message menu of a plugin, which gets the whole message, as from the client. false: it has no such entry.
 export function click(p, plugin, id, m) {
-    const menu = JSON.parse(p.C.messageMenu(plugin, JSON.stringify({ id: m.id, channel_id: m.channel_id })) ?? "null");
+    const menu = JSON.parse(p.C.messageMenu(plugin, JSON.stringify(m)) ?? "null");
     if (!menu?.add.some(e => e.id === id)) return false;
     p.C.menuAction(plugin, id);
     return true;
