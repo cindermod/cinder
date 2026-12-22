@@ -176,7 +176,7 @@ All default-enabled plugins except CrashHandler are web/browser-only builds; non
 | QuickMention (`quickMention`) | Mention button on messages | C | 3 | COMPOSER, MENU | Message MENU "Mention" exists, but inserting into the chat input needs COMPOSER. |
 | StreamerModeOnStream (`streamerModeOnStream`) | Enable streamer mode when you go live | C | 3 | ACTION, GW_OUT | Detect own stream via outgoing op 18 (GW_OUT); toggling streamer mode needs ACTION/PHX_SETTINGS. |
 | UnsuppressEmbeds (`unsuppressEmbeds`) | Unsuppress embeds on messages | C | 3 | REST_CALL, MENU | Message MENU + PATCH message flags. |
-| VoiceChatDoubleClick (`vcDoubleClick`) | Join voice channels by double click | C | 3 | INPUT | Click handling on channel list. |
+| VoiceChatDoubleClick (`vcDoubleClick`) | Join voice channels by double click | C | 3 | INPUT | Click handling on channel list. **Partial (ui/channel_click.cpp, 2.0.101989):** a click on a channel row runs `0x3c14e66` (window, app, row, event); plugins' `onChannelClick` can prevent it. The invite part is not done. |
 | AddAttachments (`addAttachments`) | Add new attachments while editing a message | C | 2 | REST_CALL, MENU, NATIVE | Needs plugin-originated authenticated upload + PATCH message; NATIVE file-open dialog; trigger via message MENU instead of composer button. |
 | BetterRoleContext (`betterRoleContext`) | Role right-click: copy colour, edit role, view icon | C | 2 | MENU_EXT, NATIVE | Needs a role context menu (only message/user/channel/guild planned). |
 | BiggerStreamPreview (`biggerStreamPreview`) | View stream preview image enlarged | C | 2 | MENU_EXT, MENU, REST_CALL, NATIVE | Needs stream context menu (or user MENU) plus preview URL (GET /streams/:key/preview); open in browser instead of modal. |
@@ -193,8 +193,8 @@ All default-enabled plugins except CrashHandler are web/browser-only builds; non
 | ValidUser (`validUser`) | Fix @unknown-user mentions | C | 2 | REST_CALL, FLUX_IN | Fetch unknown users and inject. May be unnecessary on Phoenix. |
 | NoF1 (`noF1`) | Disable F1 help keybind | C | 1 | INPUT | Needs keybind interception. |
 | PermissionFreeWill (`permissionFreeWill`) | Remove client-side permission lockout guards | C | 1 | LOGIC_HOOK | Guards are in Phoenix's guild settings UI logic. |
-| SecretRingToneEnabler (`secretRingTone`) | Always play the secret ringtone | C | 1 | AUDIO | Sound selection in Phoenix. |
-| StickerPaste (`stickerPaste`) | Sticker picker inserts instead of sending | C | 1 | COMPOSER | Needs chat input insertion. |
+| SecretRingToneEnabler (`secretRingTone`) | Always play the secret ringtone | C | 1 | AUDIO | Sound selection in Phoenix. **Partial (native.cpp, 2.0.101989):** the ring's pick `0x9b7cd40` rolls 1 in 1000 for a secret ring; while the plugin is on, the `jae` at `0x9b7d045` goes to the next instruction (rel8 4c -> 00) and, for onlySnow, the `and rax, rcx` at `0x9b7d051` is a `mov` (21 -> 89; an `or` would leave random bits in the name's length). The pick is kept per sound pack (`0x9910448`). |
+| StickerPaste (`stickerPaste`) | Sticker picker inserts instead of sending | C | 1 | COMPOSER | Needs chat input insertion. **Partial (ui/composer_sticker.cpp, 2.0.101989):** Phoenix has the check Vencord patches, `0x79b2ccc` (core, channel, source, text, len); for source 0 (the picker) plugins' `stickerToDraft` can turn "send" into "the message box". |
 
 ## Tier D: impossible / meaningless (87)
 
