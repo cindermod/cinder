@@ -845,8 +845,8 @@ def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
     import test_linux_install as T
     for keep in (False, True):
         with T.temp_home() as th:
-            for d in ("app.prev", "updates"):
-                os.makedirs(os.path.join(th.root, d, "x"))
+            write(os.path.join(th.root, "app.prev", "libcinder.so"), b"\x7fELF old")
+            write(os.path.join(th.root, "updates", "0.15.0", "staged.json"), "{}")
             for f in ("update.json", "update-request.json", "linux.json.prev"):
                 write(os.path.join(th.root, f), "{}")
             if keep:
@@ -856,8 +856,21 @@ def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
             there = [n for n in ("app.prev", "updates", "update.json", "update-request.json", "linux.json.prev")
                      if os.path.exists(os.path.join(th.root, n))]
             assert there == ([] if not keep else ["app.prev", "updates", "update.json", "update-request.json", "linux.json.prev"]), (keep, there)
+            assert not os.path.exists(os.path.join(th.root, "app.kept"))
             # the installed app can import linux_update's shared half
             assert os.path.isfile(os.path.join(th.root, "app", "patcher", "updater.py"))
+
+
+def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
+    sys.path.insert(0, os.path.join(PATCHER, "tests"))
+    import test_linux_install as T
+    with T.temp_home() as th:
+        theirs = [write(os.path.join(th.root, d, "x", "notes.txt"), "mine") for d in ("app.prev", "updates")]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            T.fake_install(th, checkout=False)
+        assert all(os.path.isfile(p) for p in theirs) and os.path.isfile(os.path.join(th.root, "app", "VERSION"))
+        assert os.path.join(th.root, "app.prev") in err.getvalue(), err.getvalue()
 
 
 def test_uninstall_removes_the_self_update_files():
