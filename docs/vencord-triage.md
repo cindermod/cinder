@@ -194,7 +194,7 @@ All default-enabled plugins except CrashHandler are web/browser-only builds; non
 | NoF1 (`noF1`) | Disable F1 help keybind | C | 1 | INPUT | Needs keybind interception. |
 | PermissionFreeWill (`permissionFreeWill`) | Remove client-side permission lockout guards | C | 1 | LOGIC_HOOK | Guards are in Phoenix's guild settings UI logic. |
 | SecretRingToneEnabler (`secretRingTone`) | Always play the secret ringtone | C | 1 | AUDIO | Sound selection in Phoenix. |
-| StickerPaste (`stickerPaste`) | Sticker picker inserts instead of sending | C | 1 | COMPOSER | Needs chat input insertion. |
+| StickerPaste (`stickerPaste`) | Sticker picker inserts instead of sending | C | 1 | COMPOSER | Needs chat input insertion. **Partial (ui/composer_sticker.cpp, 2.0.101989):** Phoenix has the check Vencord patches, `0x79b2ccc` (core, channel, source, text, len); for source 0 (the picker) plugins' `stickerToDraft` can turn "send" into "the message box". |
 
 ## Tier D: impossible / meaningless (87)
 

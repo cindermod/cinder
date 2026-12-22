@@ -37,6 +37,17 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## StickerPaste
+Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
+2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
+   sends it; pick another and its X takes it away again.
+3. Plugin on, with text in the box: the same, and the text stays.
+4. Plugin on: type `:` and a sticker's name and pick it in the list, and pick one from the
+   suggestions while typing: both as with the plugin off.
+5. Plugin on, a sticker you can't use: as with the plugin off.
+The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
+
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the

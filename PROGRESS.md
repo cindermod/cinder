@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 78 · 🧩 9 · ⚠️ 43 · 🚧 0 · ⌛ 8 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
+✅ 78 · 🧩 9 · ⚠️ 44 · 🚧 0 · ⌛ 8 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 3
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -192,7 +192,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | SpotifyCrack | ⚠️ | ⭐ | Free listen along, no auto-pausing in voice chat, and allows activity to continue playing when idling | No auto-pause. Listen-along premium spoof left out on purpose (paid gating). Keep-activity-on-idle: whether Phoenix drops it is not known yet; the setting logs it for a live check |
 | SpotifyShareCommands | ✅ | ⭐ | Share your current Spotify track, album or artist via slash command (/track, /album, /artist) | /track, /album, /artist |
 | StartupTimings | 🚫 | ⭐ | Adds Startup Timings to the Settings menu | Electron/React timings |
-| StickerPaste | ➖ |  | Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending | Not started; needs a sticker picker hook, then insertTextIntoChatInputBox |
+| StickerPaste | ⚠️ |  | Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending | A sticker from the picker goes in the message box, as Phoenix does when there is text there. Autocomplete and suggestions keep Phoenix's choice. Windows only (2.0.101989). Not checked live yet |
 | StreamerModeOnStream | ⌛ |  | Automatically enables streamer mode when you start streaming in Discord | Needs a way to toggle Phoenix's streamer mode |
 | Summaries | 🚫 | ⭐ | Shows Discord's AI conversation summaries in channels that have them | Removed from Vencord; Discord killed the feature |
 | SuperReactionTweaks | ⌛ | ⭐ | Customize the limit of Super Reactions playing at once, and super react by default | Play limit: nothing to limit (Phoenix played no burst animations for incoming super reactions in the sandbox); super react by default needs Nitro to test, picker toggle not located |

@@ -201,6 +201,7 @@ DESCRIPTIONS = {
     # Composer
     "submit_classify": "the code that sends your message",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "composer_sticker_draft": "the picked sticker's check",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
     "msg_image_link_hide": "the hiding of lone image links",
