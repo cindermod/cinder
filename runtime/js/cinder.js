@@ -351,6 +351,16 @@
         ask.left--;
         return ask;
     }
+    // Whose a message is: the account of the command or tap it belongs to, else the one that is there now. Gives a function to
+    // call right before something is sent: it throws, and tells the user, when another account is there by then.
+    const sender = () => {
+        const mine = ask ? ask.account : account(), name = ask?.name ?? "A message";
+        return () => {
+            if (mine === account()) return;
+            N.toast?.(`${name} wasn't sent, because you switched the account`, 2);
+            throw Object.assign(new Error("not sent, the account was switched"), { name: "AccountSwitched" });
+        };
+    };
     // A command is over: from now on its time counts.
     const askOver = () => { if (ask) { ask.running = false; ask.until = N.now() + ANSWER_TIME; } };
     Promise.prototype.then = function then(onFulfilled, onRejected) {
@@ -2439,7 +2449,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        tapped, asked, askOver, takeAnswer,
+        tapped, asked, askOver, takeAnswer, sender,
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         readsMessages: name => readers.has(name), readers: () => plugins.filter(p => readers.has(p.name)).map(p => ({ name: p.name, on: p.started || isEnabled(p) })), contentsWanted, bareMessage, askedFor,
         // Whether a plugin that is on wants to see what is sent ("send") or edited ("edit"). MessageEvents adds its listeners.
