@@ -18,6 +18,7 @@ const print = text => { console.log(text); fs.appendFileSync(path.join(out, "run
 
 let desk;
 const end = (code, why) => { desk?.kill(); print(why); process.exit(code); };
+process.on("uncaughtException", e => end(1, `stopped: ${e.stack}`));   // so a failed setup is in run.txt too
 const discord = new PretendDiscord({ log: print, onAlarm: why => end(3, `stopped: ${why}`) });
 watchSeal(why => end(3, `stopped: ${why}`));
 const port = await discord.listen();
