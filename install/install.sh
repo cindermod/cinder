@@ -1292,8 +1292,11 @@ needs_brotli_venv() {
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
 # brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
-brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none
+# (brotli_python), and never gets the name of the one in the data folder, which is a real install's.
+brotli_venv() {
+   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
+}
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).

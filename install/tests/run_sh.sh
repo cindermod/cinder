@@ -27,14 +27,26 @@ with_env() {
    ) || fail=$((fail + 1))
 }
 
-run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
+# data_of HOME: every folder and file in Cinder's data folder there, the files with their checksum.
+data_of() {
+   for do_d in "$out/$1/.local/share/cinder" "$out/$1/Library/Application Support/Cinder"; do
+      [ -d "$do_d" ] && (cd "$do_d" && { find . ! -type f; find . -type f -exec cksum {} +; } | LC_ALL=C sort)
+   done
+   return 0
+}
+
+run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: a dry run, which leaves the data folder as it was
    name=$1 os=$2 arch=$3 home=$4 want=$5
    shift 5
+   data_of "$home" >"$out/$name.data-before"
    CINDER_TEST_OS=$os CINDER_TEST_ARCH=$arch CINDER_TEST_HOME="$out/$home" \
       sh "$script" --dry-run "$@" >"$out/$name.sh.txt" 2>&1
    rc=$?
    if [ "$rc" = "$want" ]; then printf 'ok    %-26s exit %s\n' "$name" "$rc"
    else printf 'FAIL  %-26s exit %s (want %s), see %s\n' "$name" "$rc" "$want" "$out/$name.sh.txt"; fail=$((fail + 1)); fi
+   data_of "$home" >"$out/$name.data-after"
+   if cmp -s "$out/$name.data-before" "$out/$name.data-after"; then rm -f "$out/$name.data-before" "$out/$name.data-after"
+   else printf 'FAIL  %-26s changed the data folder: diff %s\n' "$name" "$out/$name.data-before $out/$name.data-after"; fail=$((fail + 1)); fi
 }
 
 run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
