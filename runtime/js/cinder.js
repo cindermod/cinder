@@ -1148,6 +1148,10 @@
         ["end-poll-early", "view-interaction-info", "remove-emoji-reactions", "remove-reactions", "delete", "report"],
         ["copy-id"],
     ];
+    // A plugin hides one of Discord's rows by taking it out of its group. These stay whatever it does:
+    // reporting, copying an id, and all that is about safety or blocked users. The words cover rows that
+    // Discord may add later.
+    const mayHideRow = id => !/(^|-)(report|copy-id|block|blocked|unblock|ignore|ignored|unignore|safety)(-|$)/.test(id);
     const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
     let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
@@ -1386,7 +1390,7 @@
             }
             collect(children, stock, added);   // a slider's control() is the plugin's too
         });
-        const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id));
+        const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const id = cutId(String(it.id));
@@ -2104,7 +2108,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, iconSvg,
+        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
