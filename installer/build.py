@@ -99,6 +99,23 @@ def patcher_data():
     return out
 
 
+# Packages PyInstaller would freeze although Cinder never uses them: only optional imports
+# inside numpy (yaml in numpy.__config__.show, charset_normalizer in numpy.f2py) and the standard
+# library and numpy.testing (pywin32: logging.handlers' NTEventLogHandler, which falls back without
+# it, and numpy.testing's memory helper) lead there.
+# requests is not frozen today; it is listed so a future optional import cannot pull it in. tkinter
+# stays: the launcher's dialogs use it.
+EXCLUDED = ("yaml", "requests", "urllib3", "charset_normalizer", "pywintypes", "pythoncom", "win32api",
+            "win32con", "win32evtlog", "win32evtlogutil", "win32pdh", "winerror")
+
+
+def excluded():
+    out = []
+    for name in EXCLUDED:
+        out += ["--exclude-module", name]
+    return out
+
+
 def freeze(icon):
     need_requirements()
     need_brotli()
@@ -110,7 +127,7 @@ def freeze(icon):
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
                     "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
                     "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519",
-                    *patcher_data(),
+                    *patcher_data(), *excluded(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
 
