@@ -1,46 +1,72 @@
-# When Cinder cannot start
+# When Cinder can't start
 
-22 December 2026 · [Reviewed main at 1c9fdfbd](https://github.com/cindermod/cinder/commit/1c9fdfbd95ce705747add8cc1833f262df147f62) · Installed Windows and Linux launchers
+What happens to Discord when something is wrong, what you see, and what helps. For the installed launchers on Windows and
+Linux. macOS has its own part in [mac-install.md](mac-install.md).
 
-At the revision above, the Windows launcher can fail before it shows a recovery prompt if it cannot create its log. The Linux launcher normally opens stock Discord after preparation fails, but a stalled update check can keep it from reaching that fallback. Both clients can silently overwrite damaged settings.
+Checked against the code on 22 December 2026, with #341, #342, #345 and #346. "Opens" means that the launcher starts
+the program: whether Discord then connects or signs in is another matter. "Without Cinder" is your normal Discord, just as it was installed.
 
-**Scope.** Stock means the original Discord executable. “Opens” describes the launcher's attempt to start a process. It assumes that executable still exists and works. It says nothing about network connectivity, sign-in or loading a channel. I reviewed the source and ran isolated fixtures on macOS. No live Windows or Linux session, real settings, downloads or app processes were used. Open PRs are excluded from the observed behavior.
+**The short way out, always:** start Discord without Cinder.
+
+- **Windows:** `Cinder.exe --stock`, or Discord's own shortcut.
+- **Linux:** Discord's own program.
 
 ## Windows
 
-| Failure and source | Does Discord open? | What the user sees and can do | What the log tells them |
-|---|---|---|---|
-| [No usable map and preparation fails](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L717-L762) | Only if the user accepts stock on the first failure. A saved choice can start stock automatically on an exact repeat. | “Cinder could not patch Discord” with the reason and a Yes/No stock offer. Declining exits. After an input-specific failure use Start Menu → Cinder (try again) or `--retry`. Other failures retry next launch. [#312](https://github.com/cindermod/cinder/issues/312) covers the missing last-good choice. | `launcher.log` records the failure reason and whether it will retry. [The progress window](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L503-L549) cannot escape a stalled job. [#336](https://github.com/cindermod/cinder/issues/336) |
-| [Disk full](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L1298-L1339) | A later write failure can offer stock. If log setup itself fails, neither normal start nor `--stock` reaches that choice. | No Cinder recovery prompt for the early failure. Open the original client directly, free space or restore folder access and retry. [#332](https://github.com/cindermod/cinder/issues/332) | [The log opens before the try block](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L414-L423). It can be absent or stale. Later errors can name the failing operation only if logging works. |
-| [Offline](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L709-L739) | A valid local build starts. A rebuild that cannot complete uses the first row. | No dedicated offline dialog for a cached build. Reconnect and retry if needed. | Build health is logged. [Map refresh](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L844-L872) runs after launch and can log a later failure. |
-| [Repeated early crashes](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L769-L842) | After two qualifying crashes, accepting the prompt starts stock. A saved choice can start it automatically for the same build. | “Start Discord without Cinder?” Choosing No retries with Cinder. Use `--retry` to clear the saved decision. Ordinary exits and external kills do not count as two crashes. | The launcher tracks a 90-second startup interval, exit status and crash count. Check `vpcore.log` for runtime details. |
-| [Missing vpcore.dll](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L290-L304) | A missing copy in the build triggers a rebuild and recheck. Failure offers stock. A missing source DLL alone may leave a working cached build usable. | Progress can show “vpcore.dll missing from build”. Check quarantine history, repair from the trusted installer and retry. The program cannot identify antivirus as the cause. | The log names the missing file or build error. It does not establish who removed it. |
-| [Damaged launcher.json](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L132-L155) or [settings.json](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/runtime/core/settings.cpp#L54-L82) | Usually starts with defaults. A damaged launcher.json can also lose the custom path, pinned version and pause. The launcher can then try Cinder on a newer Discord build that you had paused. | No parse warning. A missing default source produces “No Discord Phoenix install found”. Use `--stock` with a known-good `--source` to open Discord, then restore a good launcher.json and check the version and pause before starting Cinder. For plugin settings see [#333](https://github.com/cindermod/cinder/issues/333) below. | Discovery failure is logged. Malformed configuration is silently discarded in memory. |
-| [Two simultaneous starts](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L426-L450) | The second normally waits for the first, then proceeds. After 900 seconds the generic exception handler can offer stock. | No queue indicator. Resolve the first launcher's progress or outstanding prompt. An unfinished build or unanswered failure question keeps the lock. [#336](https://github.com/cindermod/cinder/issues/336) | A timeout names the other launcher. The lock is [released before crash monitoring](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/launcher/cinder.py#L1316-L1324). |
-
-Windows launcher logs are in `%LOCALAPPDATA%\Cinder\launcher.log` for stable and the corresponding `ptb` or `canary` subfolder for those channels. Runtime preferences and `vpcore.log` share the [main Cinder folder](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/runtime/core/vpcore.cpp#L396-L453).
+| What is wrong | Does Discord open? | What you see, and what helps |
+|---|---|---|
+| **Cinder can't get ready for this Discord,** for example after a Discord update | Yes, if you say so | "Cinder could not prepare Discord ... to run with plugins", the reason, and whether to start without Cinder. After a Yes to a reason that would be the same again, it opens without Cinder until Discord or Cinder updates. To try sooner: Start menu, **Cinder (try again)** |
+| **Getting ready takes long or hangs** | Yes, if you click | The progress window has **Open Discord without Cinder now**. Cinder goes on getting ready for the next start |
+| **You start Cinder twice** | Yes | The second start says "Cinder is already getting Discord ready" and has the same button. It ends by itself when Discord opens. The link you clicked isn't lost |
+| **Discord closes twice in a row** within 90 seconds after a start with Cinder | Yes, if you say so | "Start Discord without Cinder?" Yes: until either one updates, or **Cinder (try again)**. No: another try now. Ending Discord yourself doesn't count |
+| **The log can't be written** | Yes, with Cinder | Nothing. It goes on without a log, and an error message then doesn't name one |
+| **The disk is full** | Yes, or if you say so | If Cinder was ready for this Discord, nothing. Else the first row, with the reason. Free some space |
+| **`launcher.lock` can't be opened** (no permission, or another program holds it) | Yes, if you say so | "Cinder can't start right now. It couldn't open this file for writing", the file, and whether to open Discord without Cinder this time. Repair the folder's permissions, or close the other program |
+| **`vpcore.dll` is gone,** often taken away by a virus scanner | Usually | It is put back from the installed copy. If that one is gone too: the first row. Look into the virus scanner's history, then use Repair in the installer |
+| **No network** | Yes | Nothing, if Cinder is ready for this Discord. If it has to get ready first and needs the network for that: the first row |
+| **`launcher.json` is damaged** | Usually | No message. Cinder goes on as if the file was empty. **A pause, a pinned version and your own folder are forgotten,** so it can try a Discord version that you had paused. Put a good copy back |
 
 ## Linux
 
-| Failure and source | Does Discord open? | What the user sees and can do | What the log tells them |
-|---|---|---|---|
-| [No usable map and preparation fails](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L796-L804) | The installed wrapper tries stock on a failed preparation. | With notifications available, “Cinder could not start” and “Starting Discord without it. Details: cinder --status”. Otherwise the desktop launch can be silent. Retry on the next launch. | `launcher.log` captures the failed step. [Status](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L1218-L1264) points to files but does not print the last failure. |
-| [Disk full](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L719-L731) | A valid cached copy may open. A failed preparation or log redirection normally falls back to stock. | Generic failure notice if available. Free space, then reopen. There is no dedicated low-space message. | A write exception can name the cause if logging works. Failure to open the log can prevent the command from running. |
-| [Offline or stalled connection](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L782-L810) | An unchanged build starts locally. A changed stamp can wait for the installer. After a normal check failure the launcher re-enters once and uses the pause, preparation or fallback path. | A transfer that never finishes leaves the user waiting. Open the original executable directly. [#334](https://github.com/cindermod/cinder/issues/334) | [Manifest retrieval](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/install/install.sh#L968-L975) can report the download failure. [The fetch](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/install/install.sh#L888-L891) has no total time limit. There may be no final error until it returns. |
-| [Early crash loop](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L811-L816) | Each launch can start the same broken client again. The wrapper does not detect the exit. | No crash prompt on this revision. Start the original client directly. [#205](https://github.com/cindermod/cinder/pull/205) proposes crash tracking and a retry command. | Inspect `vpcore.log` and `health.json` if written. There is no launcher crash count. |
-| [Missing libcinder.so](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L796-L804) | Loss of the runtime copy triggers preparation. If the installed source is missing too, the wrapper tries stock. | Generic notification. Repair using the saved installer or reinstall. | [The preparer](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L1399-L1404) names the missing path. `--doctor` checks optional tools and cannot establish runtime integrity. |
-| [Damaged linux.json](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L102-L107) or [settings.json](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/runtime/core/settings.cpp#L54-L82) | A cached launch can still use the embedded paths. Rediscovery may fail or choose another folder after a change. | [Status](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L1218-L1224) may say “Cinder is not installed” even if it runs. Preserve the data folder before repairing. For runtime preferences see [#333](https://github.com/cindermod/cinder/issues/333). | No parse warning. A later discovery or file error may appear in `launcher.log`. |
-| [Two simultaneous starts](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L782-L816) | Both can enter preparation, then both can attempt stock. | Duplicate notices or client starts are possible. Wait for one start to finish before retrying. [#335](https://github.com/cindermod/cinder/issues/335) | [Temporary filenames](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L719-L731) and the [completion stamp](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L756-L765) are shared. Errors may interleave. No explicit “already preparing” diagnostic. |
+| What is wrong | Does Discord open? | What you see, and what helps |
+|---|---|---|
+| **Cinder can't get ready for this Discord** | Yes, without Cinder | The notice "Cinder could not start". The next start tries again. After the second time in a row it opens without Cinder until Discord or Cinder updates. To try sooner: `cinder --retry` |
+| **The check for a new version gets no answer** | Yes | After 2 seconds "Getting Discord ready. It opens in a moment.", after 10 seconds at most it goes on without the check. `cinder --status` says so |
+| **You start Cinder twice** while it gets ready | Yes, both | The second waits for the first, 30 seconds at most, and then opens Discord with its own link. If that isn't enough: "Cinder is still getting ready", and Discord opens without it this time |
+| **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates, or until `cinder --retry`. Ending Discord yourself doesn't count |
+| **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
+| **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: the first row. Install Cinder again |
+| **`linux.json` is damaged** | Usually | `cinder --status` may say that Cinder isn't installed, although it runs. Keep the folder and install again |
 
-[The Linux data folder](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/patcher/linux.py#L63-L68) is `$CINDER_DATA_DIR`, otherwise `$XDG_DATA_HOME/cinder` or `~/.local/share/cinder`. Look for `launcher.log`, `install.log`, `vpcore.log` and `health.json` there.
+Without a program for notifications (`notify-send`) you see nothing of all that. `cinder --status` and the log have it.
 
-## Preserve damaged settings before attempting recovery
+## Damaged settings
 
-Close the clients and preserve the original `settings.json` outside the Cinder folder before changing preferences or dismissing Welcome. A running client may keep its old in-memory values, but a fresh start can fall back to defaults. [Acknowledging Welcome](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/runtime/js/cinder/welcome.js#L14-L47) can trigger a write. [Export](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/runtime/ui/native_page.cpp#L415-L438) can report success for a backup with an empty settings object that the [importer](https://github.com/cindermod/cinder/blob/1c9fdfbd95ce705747add8cc1833f262df147f62/runtime/core/import_vencord.cpp#L29-L35) rejects. Keep the original file until a known-good backup has restored successfully. See [#333](https://github.com/cindermod/cinder/issues/333).
+This is the same on both systems.
 
-## What the fixtures established
+- **`settings.json` can't be read at the start:** Cinder uses its defaults and says so on its page in Discord's settings. The original is kept as `settings.json.damaged-...`, and nothing is overwritten before that worked.
+- **To get your settings back:** on Cinder's page, **Import Settings**, and choose `settings.json.last-good.json`. That is a copy from the last start that could read them.
+- **The note stays** until you have imported something or deleted the damaged copy.
+- **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
+- **There is no room for the copy:** saving is paused, and the page says so. Changes count until you close Discord.
+- **`settings.json` is a link** to a file somewhere else: it is read, but Cinder never writes to it. Changes aren't saved then, and the page says so.
 
-- Simulated ENOSPC in the Windows rotating log handler reached neither dialog nor launch for normal startup or `--stock`. The control raised the same error inside launch and reached both a prompt and a simulated stock start.
-- Two copies of the generated Linux shell with a stale stamp reached two inert preparation stubs, two notices and two stock handoffs. Three simulated early exits on the cached path all relaunched with Cinder. A delayed release check blocked both preparation and fallback until it returned.
-- In an isolated two-version fixture, a valid launcher.json selected the pinned 2.0.7 and respected its pause. With truncated JSON the same launcher chose 2.0.8 and reported no pause. Only configuration parsing and build selection ran.
-- The remaining outcomes come from source inspection. No actual disk was filled, no antivirus configuration was changed and no real Discord client was started.
+## Where to look
+
+| | Windows | Linux |
+|---|---|---|
+| Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it | `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder` |
+| Why a start went wrong | `launcher.log` | `launcher.log` |
+| What Cinder did inside Discord | `vpcore.log` | `vpcore.log`, `health.json` |
+| A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
+
+The log gives the reason in plain words, for example "failed before with this Discord", "crashed at start (exit ..., 2 of 2)"
+or "starting Discord ... without Cinder". It can't know who took a file away. If a log is missing or old, it couldn't be written: look at the disk and the folder's permissions first.
+
+## How this was checked
+
+From the code, and by the tests of each part: `launcher/tests/test_launcher.py` and `test_second_start.py`, `patcher/tests/test_linux_crash.py`,
+`test_linux_check_deadline.py` and `test_linux_start_lock.py`, `runtime/test/settings_test.cpp`. They use made-up programs and folders.
+Nobody has filled a real disk or let a real virus scanner take a file for this page.
+
+The reasons behind it are in [updater.md](updater.md).
