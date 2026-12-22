@@ -1,0 +1,143 @@
+"""phxpatch._voice_names (RoleColorEverywhere, runtime/ui/role_colors.cpp): what colours a voice user's
+name, found by the theme colour it uses.
+
+On code made up here in the shape of 2.0.101989's: that it is found, and what is refused. The real
+builds are checked by test_build_scans.py. Run with `python -m pytest patcher/tests` or
+`python patcher/tests/test_voice_names.py`.
+"""
+import os, struct, sys
+from collections import namedtuple
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import phxpatch as P  # noqa: E402
+
+I = namedtuple("I", "address mnemonic op_str")
+ROW, LEAF, TEXT_COLOR, BG, OTHER = range(0x10000, 0x60000, 0x10000)
+COLOURS = ["background-base-low", "channels-default", "text-default"]      # channels-default: +4
+LOAD = "mov r8d, dword ptr [rax + 4]"
+
+
+def leaf(to=TEXT_COLOR, load=LOAD):
+    return ["push rdi", "mov rdi, r8", "mov rsi, rcx", "mov rax, qword ptr [r8]", "cmp byte ptr [rax], 0", "je 0x30030",
+            "mov r8d, dword ptr [rax]", f"call {to:#x}", "jmp 0x30060", load, f"call {to:#x}", f"call {OTHER:#x}", "ret"]
+
+
+def build():
+    """{function: (size, code)}"""
+    builder = ["mov edi, r8d", "mov rsi, rcx", "mov r8d, 0x88", f"call {OTHER:#x}", "ret"]
+    return {
+        ROW: (0x3000, ["push rbp", "sub rsp, 0x100", "lea rbp, [rsp + 0x80]", "mov rax, qword ptr [rbp + 0xb0]",
+                       "mov rbx, qword ptr [rax + 0x48]", f"call {LEAF:#x}", "ret"]),
+        LEAF: (0x9a, leaf()), TEXT_COLOR: (0x7e, builder), BG: (0x62, builder), OTHER: (0x20, ["ret"]),
+    }
+
+
+class Image:
+    text_rva = 0
+
+    def __init__(self, funcs, colours):
+        self.funcs, self._theme_colours = funcs, colours
+        # the bytes the search looks for: `mov r8d, dword ptr [rax + disp32]` where a function has one
+        text = bytearray(0x60000)
+        for f, (_, code) in funcs.items():
+            for k, line in enumerate(code):
+                if line.startswith("mov r8d, dword ptr [rax + "):
+                    text[f + 0x40 + 8 * k:f + 0x47 + 8 * k] = b"\x44\x8b\x80" + struct.pack("<I", int(line.split("+ ")[1][:-1], 0))
+        self._text_bytes = bytes(text)
+
+    def func_of(self, rva):
+        for f, (size, _) in self.funcs.items():
+            if f <= rva < f + size:
+                return f, f + size
+        raise P.PatchError(f"no function covers {rva:#x}")
+
+    def disasm(self, beg, end):
+        return [I(beg + k, *line.partition(" ")[::2]) for k, line in enumerate(self.funcs[beg][1]) if beg + k < end]
+
+
+def names(funcs, colours=COLOURS, args=9):
+    img = Image(funcs, colours)
+    sites = {}
+    for f, (size, _) in funcs.items():
+        for x in img.disasm(f, f + size):
+            if x.mnemonic == "call":
+                sites.setdefault(int(x.op_str, 16), []).append(x.address)
+    saved = P._call_sites, P._stack_args
+    P._call_sites = lambda img, f: sites.get(f, [])
+    P._stack_args = lambda img, f: args if f == ROW else 4
+    try:
+        return P._voice_names(img)
+    finally:
+        P._call_sites, P._stack_args = saved
+
+
+def refused(why, funcs, **kw):
+    try:
+        got = names(funcs, **kw)
+    except P.PatchError as e:
+        assert why in str(e), e
+        return
+    raise AssertionError(f"not refused: {got}")
+
+
+def changed(f, old, new):
+    funcs = build()
+    code = "\n".join(funcs[f][1])
+    assert old in code, old
+    funcs[f] = funcs[f][0], code.replace(old, new).split("\n")
+    return funcs
+
+
+def test_found():
+    assert names(build()) == {"row": ROW, "leaf": LEAF, "text_color": TEXT_COLOR}
+
+
+def test_the_colour_decides():
+    # the same function with a background colour is not it, and neither is one that draws both in turn
+    refused("expected 1, found 0", changed(LEAF, "[rax + 4]", "[rax + 0]"))
+    # more colours in front of it move the entry, and the search with it
+    more = ["a", "b"] + COLOURS
+    assert names(changed(LEAF, "[rax + 4]", "[rax + 0xc]"), colours=more)["leaf"] == LEAF
+
+
+def test_the_shape_role_colors_cpp_relies_on():
+    refused("expected 1, found 0", changed(LEAF, "cmp byte ptr [rax], 0", "test rax, rax"))
+    refused("expected 1, found 0", changed(LEAF, "mov rax, qword ptr [r8]", "mov rax, qword ptr [rdx]"))
+    funcs = build()
+    code = leaf()
+    code[7] = f"call {BG:#x}"            # speaking and not speaking through two builders
+    funcs[LEAF] = 0x9a, code
+    refused("expected 1, found 0", funcs)
+    refused("does not take (Div, Div, colour)", changed(TEXT_COLOR, "mov edi, r8d", "mov edi, edx"))
+    refused("does not read a user's id", changed(ROW, "[rax + 0x48]", "[rax + 0x50]"))
+    refused("does not read a user's id", changed(ROW, "[rbp + 0xb0]", "[rbp + 0xa8]"))
+
+
+def test_a_theme_without_the_colour():
+    refused("no channels-default", build(), colours=["a", "b"])
+
+
+def test_the_rows_arguments_fit_the_hook():
+    assert names(build(), args=12)["row"] == ROW
+    refused("takes 13 arguments, not up to 12", build(), args=13)
+    refused("takes an unknown number of arguments", build(), args=None)
+
+
+def test_one_row():
+    refused("voice_user_row: the caller of voice_name_leaf: expected 1, found 2", changed(OTHER, "ret", f"call {LEAF:#x}"))
+
+
+def test_the_pattern_is_not_asked():
+    assert P.SCAN_ONLY <= set(P.NATIVE_FALLBACKS) and P.SCAN_ONLY <= set(P.PATTERNS)
+    find = dict((n, fn) for n, fn, _ in P._native_symbols())["role_text_color"]
+    img = Image(build(), COLOURS)
+    img._voice_names = {"text_color": TEXT_COLOR}
+    assert find(img) == TEXT_COLOR
+
+
+if __name__ == "__main__":
+    for k, v in list(globals().items()):
+        if k.startswith("test_"):
+            v()
+    print("ok")
