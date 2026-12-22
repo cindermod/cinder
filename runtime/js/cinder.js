@@ -62,6 +62,7 @@
         ["composer.refuse", "", "Keep a typed message from being sent"],
         ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
+        ["message.look", "", "Draw a message differently on this device: without its pictures, blurred, with another title for a link"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.account", "", "Elements above the account panel"],

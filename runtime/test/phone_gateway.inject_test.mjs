@@ -137,116 +137,8 @@ const errors = p => p.log.filter(l => l.startsWith("error"));
     ok("only then", D(PATH).post !== post && D("modules/messages/canEditMessage.tsx").default !== edit && D(USERS).default.getUser === getUser);
 }
 const reply = more => message({ type: 19, message_reference: { type: 0, channel_id: CHANNEL, message_id: "400000000000009999" }, ...more });
-{   // ---- ValidReply: the message a reply answers ----
-    const found = { ...message({ content: "the first one", author: user(33) }), id: "400000000000009999" };
-    let body = [found];
-    const chat = makeChat(), server = api(() => ({ status: 200, body }));
-    const p = await start(chat, { plugins: ["validReply"], server });
-    const m = reply();
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    check("Discord doesn't have it", chat.readRef(p, chat.message(p, m.id)).state, 1);
-    const load = async x => { const r = click(p, "ValidReply", "vc-validreply", x); for (let i = 0; i < 8; i++) await chat.rest(p); return r; };
-    const shown = chat.message(p, m.id), drawn = chat.changes;
-    ok("its entry", await load(m));
-    check("Discord is told, once for each list", chat.changes, drawn + 2);
-    let ref = chat.readRef(p, chat.message(p, m.id));
-    check("now it does", [ref.state, ref.message.content, ref.message.author.username], [0, "the first one", "user33"]);
-    ok("the reply is drawn again, and is the same otherwise", chat.message(p, m.id) !== shown && JSON.stringify(chat.message(p, m.id)) === JSON.stringify(shown));
-    check("a toast says it", p.toasts, ["Reply to user33: the first one"]);
-    check("only looked up, nothing changed at Discord", [server.urls(), chat.actions], [[`GET /channels/${CHANNEL}/messages?limit=1&around=400000000000009999`], ["MESSAGE_CREATE"]]);
-    // Deleted.
-    const gone = reply({ message_reference: { type: 0, channel_id: CHANNEL, message_id: "400000000000008888" } });
-    await chat.receive(p, "MESSAGE_CREATE", gone);
-    await load(gone);
-    check("one that was deleted", chat.readRef(p, chat.message(p, gone.id)).state, 2);
-    // What Discord knows itself stays.
-    const known = reply({ message_reference: { type: 0, channel_id: CHANNEL, message_id: "400000000000007777" }, referenced_message: { ...message({ content: "real" }), id: "400000000000007777" } });
-    await chat.receive(p, "MESSAGE_CREATE", known);
-    dispatch(p, { type: "MESSAGE_UPDATE", message: { ...known, referenced_message: { ...known.referenced_message, content: "made up" } } });
-    dispatch(p, { type: "MESSAGE_UPDATE", message: { ...m, referenced_message: { ...found, content: "wrong", id: "400000000000001111" } } });
-    await chat.rest(p);
-    check("not over what Discord has, and no other message", [chat.readRef(p, chat.message(p, known.id)).message.content, chat.readRef(p, chat.message(p, m.id)).message.content], ["real", "the first one"]);
-    // Discord gets it after all: its own counts.
-    await chat.receive(p, "MESSAGE_CREATE", reply({ referenced_message: { ...found, content: "edited" } }));
-    check("Discord's own comes first", chat.readRef(p, chat.message(p, m.id)).message.content, "edited");
-    check("nothing went wrong", [errors(p), p.failed], [[], []]);
-}
-{   // ---- ValidUser: names for people Discord doesn't know ----
-    const chat = makeChat(), server = api(({ url }) => ({ status: 200, body: { ...user(+url.slice(-2)), username: "zoe", global_name: "Zoe", token: "SECRET" } }));
-    const p = await start(chat, { plugins: ["validUser"], server });
-    globalThis.setTimeout = f => { setImmediate(f); return 0; };
-    const m = message({ content: `<@${user(44).id}> and <@${user(20).id}>`, mentions: [user(20)] }), U = p.discord.r(USERS).default;
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    check("unknown", U.getUser(user(44).id), undefined);
-    ok("its entry", click(p, "ValidUser", "vc-validuser", m));
-    for (let i = 0; i < 12; i++) { p.tick(500); await chat.rest(p); }
-    check("known", [U.getUser(user(44).id)?.globalName, U.getUser(user(20).id)?.username, U.getUser("5")], ["Zoe", "user20", undefined]);
-    check("mentioned in the message", chat.message(p, m.id).mentions, [user(20).id, user(44).id]);
-    check("nobody's name changes", (dispatch(p, { type: "MESSAGE_UPDATE", message: { ...m, mentions: [user(20, { username: "other" }), user(10, { username: "other" }), { id: "x" }] } }), await chat.rest(p), [U.getUser(user(20).id).username, U.getUser(ME).username, chat.message(p, m.id).mentions.length]), ["user20", "me", 2]);
-    const two = message({ content: `<@${user(44).id}>` });
-    await chat.receive(p, "MESSAGE_CREATE", two);
-    dispatch(p, { type: "MESSAGE_UPDATE", message: { ...two, mentions: [user(44), user(45)] } });
-    await chat.rest(p);
-    check("in a second message too", [chat.message(p, two.id).mentions, U.getUser(user(45).id)?.username], [[user(44).id, user(45).id], "user45"]);
-    p.direct("update", { id: two.id, channel_id: CHANNEL, changes: { mentions: [user(45)] } });
-    await chat.rest(p);
-    check("only once", chat.message(p, two.id).mentions.length, 2);
-    await chat.receive(p, "MESSAGE_CREATE", message({ author: user(44, { username: "zoe2" }) }));
-    check("Discord's own comes first", U.getUser(user(44).id).username, "zoe2");
-    check("the action that signs you in as somebody isn't used", chat.actions.filter(a => !a.startsWith("MESSAGE_")), []);
-}
-{   // ---- changes to a message on screen ----
-    const chat = makeChat();
-    const p = await start(chat, { without: ["gateway.rewrite"] });
-    const file = { id: "500000000000000001", filename: "a.png", url: "https://cdn/a.png", flags: 4, content_scan_version: 3 }, card = { type: "link", url: "https://x", title: "T", content_scan_version: 2, thumbnail: { url: "https://t/1", proxy_url: "https://p/1", width: 5, height: 5 } };
-    const m = message({ pinned: true, attachments: [file], embeds: [card], sticker_items: [{ id: "600000000000000001", name: "s", format_type: 1, extra: 1 }], components: [{ type: 1, id: 1 }],
-        message_snapshots: [{ message: { content: "f", attachments: [{ ...file, id: "500000000000000002" }], embeds: [] } }] });
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    const raw = () => p.shim("cinder/stores").MessageStore.getRawMessage(CHANNEL, m.id), now = () => chat.message(p, m.id);
-    const update = async f => { dispatch(p, { type: "MESSAGE_UPDATE", message: { ...raw(), ...f } }); await chat.rest(p); };
-    const first = JSON.stringify(now());
-    let sent = 0;
-    const link = globalThis.__link, send = link.send;
-    link.send = (s, id, ...a) => { if (id === "gateway.inject") sent++; return send(s, id, ...a); };
-    await update({});
-    check("nothing different: nothing happens", [sent, JSON.stringify(now()) === first], [0, true]);
-    await update({ content: "other", author: user(21), flags: 2, type: 5, pinned: false, edited_timestamp: "2026-12-05T00:00:00Z", reactions: [{}], poll: {}, webhook_id: "1" });
-    check("nothing else can change", [sent, JSON.stringify(now()) === first], [0, true]);
-    await update({ attachments: [{ ...file, flags: 12, url: "https://evil" }], embeds: [{ ...card, title: "U", url: "https://evil", description: "evil" }], message_snapshots: [{ message: { content: "evil", attachments: [{ ...file, id: "500000000000000002", flags: 12 }] } }] });
-    check("a file is only marked, a preview gets another title", [now().attachments, now().embeds[0].rawTitle, now().embeds[0].url, now().embeds[0].rawDescription, now().embeds[0].contentScanVersion], [[{ ...file, flags: 12 }], "U", "https://x", undefined, 2]);
-    check("a forwarded one the same", [now().messageSnapshots[0].message.content, now().messageSnapshots[0].message.attachments[0].flags, now().messageSnapshots[0].constructor.name], ["f", 12, "Snapshot"]);
-    const empty = { attachments: [], embeds: [], sticker_items: [], components: [], message_snapshots: [{ message: { content: "f", attachments: [], embeds: [] } }] };
-    await update(empty);
-    check("hidden", [now().attachments, now().embeds, now().stickerItems, now().components, now().messageSnapshots[0].message.attachments], [[], [], [], [], []]);
-    p.direct("update", { id: m.id, channel_id: CHANNEL, changes: empty });
-    await update({ attachments: m.attachments, embeds: m.embeds, sticker_items: m.sticker_items, components: [{ type: 2, custom_id: "evil" }], message_snapshots: m.message_snapshots });
-    check("shown again exactly as Discord had it", JSON.stringify({ ...now(), embeds: 0 }), JSON.stringify({ ...JSON.parse(first), embeds: 0 }));
-    check("the preview too", [now().embeds[0].rawTitle, now().embeds[0].contentScanVersion, now().embeds[0].thumbnail], ["T", 2, { url: "https://t/1", proxyURL: "https://p/1", width: 5, height: 5, srcIsAnimated: false }]);
-    ok("still a message of Discord's", now().hasFlag(0) === false && now().constructor.name === "Message");
-    check("its other stores hear nothing", chat.actions, ["MESSAGE_CREATE"]);
-
-    // Hidden before Discord had it, by a part that isn't here: Cinder's copy has to do.
-    const bare = message({ attachments: [], embeds: [], components: [], message_snapshots: [{ message: { content: "f" } }] });
-    await chat.receive(p, "MESSAGE_CREATE", bare);
-    dispatch(p, { type: "MESSAGE_UPDATE", message: { ...bare, attachments: [{ ...file, secret: 1 }], embeds: [card], components: [{ type: 2, custom_id: "x" }], sticker_items: [{ id: "6", name: "s", format_type: 1 }], message_snapshots: [{ message: { content: "evil" } }] } });
-    await chat.rest(p);
-    const b = chat.message(p, bare.id);
-    check("only fields plugins may see, and no button", [b.attachments[0].filename, b.attachments[0].secret, b.embeds[0].rawTitle, b.components, b.stickerItems.length, b.pinned, b.messageSnapshots[0].message.content], ["a.png", undefined, "T", [], 1, false, "f"]);
-    const forward = content => ({ type: "MESSAGE_UPDATE", message: { ...bare, message_snapshots: [{ message: { content, attachments: [file] } }] } }), inside = () => { const s = chat.message(p, bare.id).messageSnapshots[0].message; return [s.content, s.attachments.length]; };
-    dispatch(p, forward("evil"));
-    await chat.rest(p);
-    check("a forwarded one never gets another text", inside(), ["f", 0]);
-    dispatch(p, forward("f"));
-    await chat.rest(p);
-    check("but its files", inside(), ["f", 1]);
-    const drawn = chat.changes;
-    dispatch(p, { type: "MESSAGE_UPDATE", message: { ...bare, id: "400000000000000001", attachments: [file] } });
-    dispatch(p, { type: "MESSAGE_UPDATE", message: { ...bare, channel_id: "3", attachments: [file] } });
-    await chat.rest(p);
-    check("one that isn't on screen", [p.failed, chat.changes], [[], drawn]);
-}
 {   // ---- a Discord without it ----
-    for (const changed of [{ [LISTS]: () => ({ default: class { } }) }, { [STORE]: () => ({ default: {} }) }, { "modules/messages/MessageRecordUtils.tsx": () => ({}) }]) {
+    for (const changed of [{ [LISTS]: () => ({ default: class { } }) }, { [STORE]: () => ({ default: {} }) }]) {
         const p = await startPhone({ discord: makeChat({ changed }).files });
         check("missing", [p.state("gateway.inject"), p.failed], ["missing", []]);
     }
@@ -280,9 +172,10 @@ const reply = more => message({ type: 19, message_reference: { type: 0, channel_
     const m = bot(p, { content: "x", components: [1] });
     await p.settle();
     check("show", p.sent.filter(s => s[0] === "gateway.inject"), [["gateway.inject", "show", { id: m.id, channel_id: CHANNEL, content: "x", author: m.author }]]);
+    const before = p.sent.length;
     dispatch(p, { type: "MESSAGE_UPDATE", message: { id: "5", channel_id: "6", content: "y", embeds: [] } });
     await p.settle();
-    check("update", p.sent.at(-1), ["gateway.inject", "update", { id: "5", channel_id: "6", changes: { embeds: [] } }]);
+    check("a message that is there isn't changed here (message.look)", p.sent.length, before);
     p.client.state("gateway.inject", "missing");
     check("no message", [globalThis.__native.inject('{"t":"MESSAGE_CREATE"}'), globalThis.__native.inject('{"t":"MESSAGE_UPDATE","d":{"id":"1"}}')], [false, false]);
     check("nobody there", globalThis.__native.inject(JSON.stringify({ t: "MESSAGE_CREATE", d: { id: "1", channel_id: "2" } })), false);

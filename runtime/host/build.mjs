@@ -38,12 +38,15 @@ async function bundleFolder(folder, first, last, options) {
 const guards = Object.values(plugins).filter(p => p.protects).map(p => ({ needs: p.needs ?? [], ...p.protects }));
 const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
 function protects(p) {
-    if (typeof p.protects !== "string" || !p.protects) return undefined;
+    // One that hides pictures: they are held back until it has said which (features/message.look.js).
+    const holds = ["nsfw", "all"].includes(p.holdsPictures);
+    if ((typeof p.protects !== "string" || !p.protects) && !holds) return undefined;
     const routes = Object.keys(p.httpRequest ?? {}), found = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
+        "message.look": holds ? [`${p.name}:${p.holdsPictures}`] : [],
     };
-    return { name: p.name, what: p.protects, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
+    return { name: p.name, what: p.protects || "pictures", ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
 }
 
 export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,
@@ -66,7 +69,7 @@ function version() {
 export async function runtime(only) {
     const modules = {};
     modules.host = await bundleFolder("features", `import { createHost } from "./kernel.mjs";`,
-        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions }) => ({ id, functions })), hooks: contract.hooks })});`,
+        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions, phone }) => ({ id, functions, phone })), hooks: contract.hooks })});`,
         { target: "safari16" });
     modules.cinder = readFileSync(join(root, "js/cinder.js"), "utf8");
     await Promise.all(readdirSync(join(root, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js")

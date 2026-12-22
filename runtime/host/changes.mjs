@@ -5,7 +5,6 @@
 //                  parts from the plugin, so nothing that Discord sent is lost and nothing else gets in.
 import list from "./changes.json" with { type: "json" };
 
-const SPOILER = 1 << 3;    // of an attachment
 const SILENT = 1 << 12;    // of a message: no sound, no notification
 const SPAMMER = 1 << 20;   // of a user
 export const LOCAL = 1 << 6;   // of a message: only you can see it
@@ -33,53 +32,6 @@ export function allowed(kind, type, changes) {
     return out;
 }
 
-// ---- Files, link previews, stickers and buttons ------------------------------------------------------------
-// The names in what the gateway sends, and in what Discord's React Native client makes of it.
-export const SENT = { attachments: "attachments", embeds: "embeds", sticker_items: "sticker_items", components: "components", message_snapshots: "message_snapshots", title: "title", proxy: "proxy_url" };
-export const SHOWN = { ...SENT, sticker_items: "stickerItems", message_snapshots: "messageSnapshots", title: "rawTitle", proxy: "proxyURL" };
-export const MEDIA = ["attachments", "embeds", "sticker_items", "components"];
-
-const link = v => typeof v === "string" && /^https:\/\//.test(v);
-function preview(own, now, names) {
-    const out = { ...own };
-    if (typeof now.title === "string" && names.title in own) out[names.title] = now.title;
-    if (isObject(own.thumbnail) && isObject(now.thumbnail) && link(now.thumbnail.url) && now.thumbnail.url !== own.thumbnail.url)
-        out.thumbnail = { ...own.thumbnail, url: now.thumbnail.url, [names.proxy]: link(now.thumbnail.proxy_url) ? now.thumbnail.proxy_url : now.thumbnail.url };
-    return out;
-}
-// The new value of one of MEDIA, or undefined when it can't be made from Discord's own.
-//   now    what the plugins want, as the gateway writes it
-//   own    Discord's own list for it
-export function media(field, now, own, names) {
-    if (!isList(now)) return undefined;
-    if (!now.length) return [];
-    if (!isList(own) || !own.length) return undefined;
-    // Buttons are Discord's or they aren't there: one that a plugin made up would send something when pressed.
-    if (field === "components") return own;
-    if (field === "embeds") return own.length === now.length && now.every(isObject) ? own.map((o, i) => preview(o, now[i], names)) : undefined;
-    const out = [];
-    for (const n of now) {
-        const o = own.find(x => isObject(n) && x.id === n.id);
-        if (o) out.push(field === "attachments" && has(o.flags, SPOILER) !== has(n.flags, SPOILER) ? { ...o, flags: take(o.flags, n.flags, SPOILER) } : o);
-    }
-    return out.length ? out : undefined;
-}
-// A message in a forwarded one keeps everything else, with its class.
-const copyWith = (o, fields) => Object.assign(Object.create(Object.getPrototypeOf(o)), o, fields);
-export function snapshots(now, own, names) {
-    if (!isList(own) || !own.length || !isList(now) || now.length !== own.length) return undefined;
-    return own.map((s, i) => {
-        const wish = now[i] && now[i].message;
-        if (!isObject(s) || !isObject(s.message) || !isObject(wish)) return s;
-        const fields = {};
-        for (const f of MEDIA) {
-            const value = media(f, wish[f], s.message[names[f]], names);
-            if (value && names[f] in s.message) fields[names[f]] = value;
-        }
-        return copyWith(s, { message: copyWith(s.message, fields) });
-    });
-}
-
 // ---- gateway.rewrite: a message on its way to Discord --------------------------------------------------------
 // Only this mark can go, never come: it hides messages of people Discord takes for spammers.
 function unmarked(own, now) {
@@ -97,7 +49,6 @@ export function rewritten(type, d, changes) {
         else if (!(f in d)) continue;
         else if (f === "author") value = unmarked(d.author, now.author);
         else if (f === "referenced_message") value = isObject(d[f]) && isObject(now[f]) ? { ...d[f], author: unmarked(d[f].author, now[f].author) } : undefined;
-        else value = f === "message_snapshots" ? snapshots(now[f], d[f], SENT) : media(f, now[f], d[f], SENT);
         if (value !== undefined) out[f] = value;
     }
     return out;

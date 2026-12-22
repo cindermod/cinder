@@ -8,11 +8,12 @@
  * Phoenix draws embeds natively, so the lookup happens when a message with a YouTube embed arrives
  * (gateway or history), and Phoenix is handed the message again (a MESSAGE_UPDATE) with DeArrow's
  * title and thumbnail. Discord's later updates of a dearrowed message are changed the same way
- * before Phoenix sees them. The button is a message menu item ("Dearrow" / "Restore Original"),
+ * before Phoenix sees them. On phones only the drawing changes (@api/MessageLooks). The button is a message menu item ("Dearrow" / "Restore Original"),
  * shown when DeArrow has something for one of the message's embeds; "Hide button" hides it.
  */
 
 import { addGatewayInterceptor } from "@api/Gateway";
+import { messageLooks } from "@api/MessageLooks";
 import { updateMessage } from "@api/MessageUpdater";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -115,13 +116,22 @@ function withBranding(embeds: any[]) {
 }
 const copy = (x: any) => JSON.parse(JSON.stringify(x));
 
+// On phones the message stays as Discord sent it, and is only drawn with the other titles and thumbnails.
+const looks = messageLooks("Dearrow");
+function show(messageId: string, { channelId, enabled, embeds }: { channelId: string; enabled: boolean; embeds: any[]; }) {
+    if (!looks.here()) return updateMessage(channelId, messageId, { embeds: enabled ? withBranding(embeds) : embeds });
+    looks.set(messageId, enabled ? { embeds: embeds.map((e, index) => ({ e, index, b: known(videoId(e) ?? "") })).filter(x => x.b)
+        .map(({ e, index, b }) => ({ index, url: e.url, title: b!.title, thumbnail: b!.thumb })) } : null);
+}
+
 // Discord's copy of a message we know: kept as the original, and dearrowed in place if it is.
 // True if it changed.
 function rewrite(msg: any) {
     const state = dearrowed.get(msg?.id);
     if (!state || !Array.isArray(msg.embeds) || !videoIds(msg).length) return false;
     state.embeds = copy(msg.embeds);
-    if (!state.enabled) return false;
+    if (looks.here()) show(msg.id, state);
+    if (!state.enabled || looks.here()) return false;
     msg.embeds = withBranding(msg.embeds);
     return true;
 }
@@ -137,7 +147,7 @@ function see(msg: any, channelId = msg?.channel_id) {
         const enabled = !!settings.store.dearrowByDefault;
         remember(dearrowed, msg.id, { channelId, enabled, embeds });
         hook();
-        if (enabled) updateMessage(channelId, msg.id, { embeds: withBranding(embeds) });
+        if (enabled) show(msg.id, { channelId, enabled, embeds });
     });
 }
 
@@ -145,7 +155,7 @@ function toggle(messageId: string) {
     const state = dearrowed.get(messageId);
     if (!state) return;
     state.enabled = !state.enabled;
-    updateMessage(state.channelId, messageId, { embeds: state.enabled ? withBranding(state.embeds) : state.embeds });
+    show(messageId, state);
 }
 
 // Discord's updates of a known message are only looked at once there is one: every handler on
@@ -153,7 +163,7 @@ function toggle(messageId: string) {
 let started = false;
 let unhook: (() => void) | null = null;
 function hook() {
-    const want = started && dearrowed.size > 0;
+    const want = started && dearrowed.size > 0 && !looks.here();
     if (want === !!unhook) return;
     if (want) unhook = addGatewayInterceptor("MESSAGE_UPDATE", d => rewrite(d) ? d : undefined);
     else { unhook!(); unhook = null; }
@@ -168,7 +178,8 @@ export default definePlugin({
 
     flux: {
         MESSAGE_CREATE({ message }: any) { see(message); },
-        MESSAGE_UPDATE({ message }: any) { see(message); },
+        // On phones nothing looks at an update before Discord does, so a new copy of a known message comes here.
+        MESSAGE_UPDATE({ message }: any) { if (looks.here()) rewrite(message); see(message); },
     },
 
     httpResponse: {
@@ -205,7 +216,7 @@ export default definePlugin({
     // Vencord's patch goes with the plugin, so embeds show as sent: here Phoenix gets them back.
     stop() {
         started = false;
-        for (const [id, { channelId, enabled, embeds }] of dearrowed) if (enabled) updateMessage(channelId, id, { embeds });
+        if (!looks.here()) for (const [id, { channelId, enabled, embeds }] of dearrowed) if (enabled) updateMessage(channelId, id, { embeds });
         dearrowed.clear();
         hook();
     },

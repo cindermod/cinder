@@ -17,6 +17,7 @@
  * Discord does (Vencord dispatches a MESSAGE_DELETE for it instead).
  */
 
+import { messageLooks } from "@api/MessageLooks";
 import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
@@ -24,6 +25,9 @@ import { ChannelStore, FluxDispatcher, Menu, MessageStore, RestAPI, UserStore } 
 
 const MessageType_REPLY = 19;
 const fetching = new Map<string, string>();
+// On phones the reply stays as Discord sent it and is only drawn with the message it answers: the ids of those.
+const looks = messageLooks("ValidReply");
+const drawn = new Set<string>();
 // Replied-to messages already loaded (null: deleted), so clicking again needs no request.
 const resolved = new Map<string, any>();
 function remember(id: string, message: any) {
@@ -42,11 +46,15 @@ function unloadedReply(channelId: string, messageId: string) {
     const ref = raw?.message_reference;
     if (!raw || raw.type !== MessageType_REPLY || !ref?.message_id || (ref.type ?? 0) !== 0) return undefined;
     // null means Discord knows it was deleted; only a missing field means it was not loaded.
-    if (raw.referenced_message !== undefined) return undefined;
+    if (raw.referenced_message !== undefined || drawn.has(messageId)) return undefined;
     return raw;
 }
 
 function updateReply(raw: any, referenced: any) {
+    if (looks.here()) {
+        drawn.add(raw.id);
+        return void looks.set(raw.id, { reply: referenced });
+    }
     const guildId = raw.guild_id ?? ChannelStore.getChannel(raw.channel_id)?.guild_id;
     FluxDispatcher.dispatch({
         type: "MESSAGE_UPDATE",
@@ -102,6 +110,7 @@ export default definePlugin({
 
     stop() {
         resolved.clear();
+        drawn.clear();
     },
 
     contextMenus: {

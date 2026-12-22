@@ -531,6 +531,19 @@
    "android": "same"
   },
   {
+   "id": "message.look",
+   "name": "changing how messages look",
+   "what": "Draw a message differently on this device: without its pictures, blurred, with another title for a link. The message itself stays as Discord has it.",
+   "functions": [],
+   "phone": [
+    "messageLook"
+   ],
+   "calls": [],
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx (rows, as slot.message). Discord makes the row from another record.",
+   "size": "M",
+   "android": "same"
+  },
+  {
    "id": "slot.serverList",
    "name": "additions to the server list",
    "what": "Elements in the server list.",

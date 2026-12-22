@@ -152,12 +152,18 @@
   "verdict": "as-is",
   "needs": [
    "http.response",
-   "gateway.rewrite",
-   "gateway.inject",
+   "message.look",
    "gateway.events"
   ],
-  "phone": "Shown on tap, like a spoiler, instead of on hover.",
-  "android": "same"
+  "phone": "Pictures are spoilers: a tap shows one. While Cinder starts or doesn’t answer, every picture in an NSFW channel is one.",
+  "android": "same",
+  "protects": {
+   "name": "BlurNSFW",
+   "what": "pictures",
+   "message.look": [
+    "BlurNSFW:nsfw"
+   ]
+  }
  },
  "callTimer": {
   "verdict": "hook",
@@ -267,8 +273,7 @@
    "fetch",
    "menu.message",
    "http.response",
-   "gateway.rewrite",
-   "gateway.inject",
+   "message.look",
    "gateway.events"
   ],
   "android": "same"
@@ -425,16 +430,21 @@
   "verdict": "as-is",
   "needs": [
    "menu.message",
-   "http.response",
-   "gateway.rewrite",
-   "gateway.inject",
+   "message.look",
    "gateway.events"
   ],
   "also": [
    "slot.message"
   ],
-  "phone": "The hover button becomes the menu entry it already has.",
-  "android": "same"
+  "phone": "The hover button becomes the menu entry it already has. While Cinder starts or doesn’t answer, every picture is a spoiler, and what can’t be one is behind a link.",
+  "android": "same",
+  "protects": {
+   "name": "HideMedia",
+   "what": "pictures",
+   "message.look": [
+    "HideMedia:all"
+   ]
+  }
  },
  "ignoreActivities": {
   "verdict": "as-is",
@@ -1195,7 +1205,7 @@
   "needs": [
    "menu.message",
    "rest",
-   "gateway.inject",
+   "message.look",
    "toast",
    "gateway.events"
   ],
@@ -1209,7 +1219,7 @@
   "needs": [
    "menu.message",
    "rest",
-   "gateway.inject",
+   "message.look",
    "toast",
    "gateway.events"
   ],

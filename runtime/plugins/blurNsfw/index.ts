@@ -11,10 +11,12 @@
  * pins and search results. Differences: a click reveals an image instead of hovering over it, embeds
  * (link previews) are not blurred, Phoenix's own blur is used (Blur Amount 0 turns it off, any other
  * value blurs the same), and "Show spoiler content: always" in Discord's settings shows them.
- * A thread counts as NSFW when its channel is.
+ * A thread counts as NSFW when its channel is. On phones the messages stay as Discord sent them, and are only drawn
+ * with a spoiler (@api/MessageLooks). Pins and search results are marked as here.
  */
 
 import { addGatewayInterceptor } from "@api/Gateway";
+import { messageLooks } from "@api/MessageLooks";
 import { updateMessage } from "@api/MessageUpdater";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -22,6 +24,8 @@ import definePlugin, { OptionType } from "@utils/types";
 import { ChannelStore, GuildStore, MessageStore } from "cinder/stores";
 
 const IS_SPOILER = 1 << 3;   // MessageAttachmentFlags
+
+const looks = messageLooks("BlurNSFW");
 
 const settings = definePluginSettings({
     blurAmount: {
@@ -96,7 +100,7 @@ const nsfwChannels = new Set<string>();
 let started = false;
 let unhook: (() => void)[] = [];
 function hook() {
-    const want = started && [...nsfwChannels].some(id => shouldBlur(id));
+    const want = started && !looks.here() && [...nsfwChannels].some(id => shouldBlur(id));
     if (want === unhook.length > 0) return;
     if (!want) { unhook.forEach(f => f()); unhook = []; return; }
     const fn = (d: any) => mark(d) ? d : undefined;
@@ -128,6 +132,11 @@ function seedFromStores() {
 // Loaded messages as they should be now: marked in blurred channels, as sent elsewhere (or
 // everywhere once stopped). Vencord's CSS applies at once; here Phoenix gets a MESSAGE_UPDATE.
 function resync() {
+    if (looks.here()) {
+        const { blurAmount, ignoredChannels } = settings.store;
+        if (started) looks.channels(blurAmount > 0 ? { nsfw: true, blur: true, except: ignoredChannels.match(/\d+/g) ?? [] } : null);
+        return;
+    }
     if (started) seedFromStores();
     hook();
     for (const [id, channelId] of [...marked]) {
@@ -166,6 +175,7 @@ export default definePlugin({
     tags: ["Privacy", "Appearance"],
     authors: [Devs.Ven],
     settings,
+    holdsPictures: "nsfw",   // on phones: blurred until it has said which
 
     shouldBlur(channel?: { id: string; }) {
         return shouldBlur(channel?.id);
@@ -186,7 +196,7 @@ export default definePlugin({
     },
 
     httpResponse: {
-        "GET /channels/:id/messages"(body: any) { return markAll(body) ? body : undefined; },
+        "GET /channels/:id/messages"(body: any) { return !looks.here() && markAll(body) ? body : undefined; },
         "GET /channels/:id/messages/pins"(body: any) {
             let any = false;
             for (const item of body?.items ?? []) any = mark(item?.message) || any;

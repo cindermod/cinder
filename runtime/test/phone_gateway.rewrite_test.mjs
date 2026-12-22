@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { startPhone } from "./phone.mjs";
 import { click, CHANNEL, GATEWAY, makeChat, ME, message, others, READY, user } from "./phone_messages.mjs";
 import { plugins } from "../host/build.mjs";
-import { MEDIA, media, rewritten, SENT, SHOWN, snapshots } from "../host/changes.mjs";
+import { rewritten } from "../host/changes.mjs";
 import { check, done, ok } from "./harness.mjs";
 
 const start = async (chat, options = {}) => {
@@ -199,73 +199,6 @@ const video = more => ({ type: "video", url: "https://youtu.be/x", title: "SHOCK
     delete bare.flags;
     check("one without marks gets this one", await flags(bare), SILENT);
 }
-{   // ---- BlurNSFW: a spoiler, and everything else of the file as Discord sent it ----
-    const chat = makeChat();
-    const p = await start(chat, { plugins: ["blurNsfw"] });
-    const m = message({ attachments: [image(), image({ id: "500000000000000002", flags: 4 })], message_snapshots: [{ message: { content: "f", attachments: [image({ id: "500000000000000003" })], secret: 1 } }] });
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    const [, got] = chat.order.at(-1);
-    check("marked", got.attachments.map(a => [a.flags, a.content_scan_version]), [[SPOILER, 3], [SPOILER | 4, 3]]);
-    check("in a forwarded message too", [got.message_snapshots[0].message.attachments[0].flags, got.message_snapshots[0].message.secret], [SPOILER, 1]);
-    // Off again: gateway.inject puts it back.
-    p.setPlugin("BlurNSFW", false);
-    await chat.rest(p);
-    const back = chat.message(p, m.id);
-    check("switched off", back.attachments.map(a => a.flags || 0), [0, 4]);
-    check("and in the forwarded one", back.messageSnapshots[0].message.attachments[0].flags || 0, 0);
-}
-{   // ---- HideMedia: hidden while a message is changed, and shown again as it was ----
-    const chat = makeChat();
-    const p = await start(chat, { plugins: ["hideMedia"] });
-    const m = message({ attachments: [image()], embeds: [video()], sticker_items: [{ id: "600000000000000001", name: "s", format_type: 1, extra: 1 }], components: [{ type: 1, components: [{ type: 2, custom_id: "buy", label: "Buy" }] }] });
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    check("nothing is asked before something is hidden", p.asked, []);
-    const own = chat.message(p, m.id), seen = r => [r.attachments.length, r.embeds.length, r.stickerItems.length, r.components.length];
-    ok("its entry", click(p, "HideMedia", "vc-hide-media", m));
-    await chat.rest(p);
-    check("hidden", seen(chat.message(p, m.id)), [0, 0, 0, 0]);
-    ok("Discord's own message wasn't changed in place", seen(own).join() === "1,1,1,1");
-    // Discord sends it again, with a new preview: it stays hidden.
-    const edit = { ...m, embeds: [video({ title: "NEW", url: "https://youtu.be/y" })], edited_timestamp: "2026-12-01T11:00:00.000Z" };
-    await chat.receive(p, "MESSAGE_UPDATE", edit);
-    check("still hidden after a change", [p.asked, seen(chat.message(p, m.id))], [["MESSAGE_UPDATE"], [0, 0, 0, 0]]);
-    ok("shown again", click(p, "HideMedia", "vc-hide-media", m));
-    await chat.rest(p);
-    const back = chat.message(p, m.id);
-    check("with everything Discord sent", [back.attachments[0].content_scan_version, back.embeds[0].contentScanVersion, back.embeds[0].rawTitle, back.embeds[0].url, back.stickerItems[0].extra, back.components[0].components[0].custom_id], [3, 2, "NEW", "https://youtu.be/y", 1, "buy"]);
-}
-{   // ---- hidden before Discord ever had it ----
-    const chat = makeChat();
-    const p = await start(chat);
-    const list = { attachments: [image()], embeds: [video()], sticker_items: [{ id: "6", name: "s", extra: 1 }], components: [{ type: 1, id: 7 }] };
-    const m = message({ ...list, message_snapshots: [{ message: { content: "f", ...list } }] }), none = { attachments: [], embeds: [], sticker_items: [], components: [] };
-    const off = intercept(p, "MESSAGE_CREATE", d => ({ ...d, ...none, message_snapshots: [{ message: { ...d.message_snapshots[0].message, ...none } }] }));
-    await p.settle();
-    const plugin = JSON.parse(JSON.stringify(m));
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    const all = r => [r.attachments, r.embeds, r.stickerItems, r.components].map(l => l.length).join();
-    check("Discord gets none of it", [all(chat.message(p, m.id)), all(chat.message(p, m.id).messageSnapshots[0].message)], ["0,0,0,0", "0,0,0,0"]);
-    p.shim("@webpack/common").FluxDispatcher.dispatch({ type: "MESSAGE_UPDATE", message: { ...plugin, components: [{ type: 2, custom_id: "evil" }] } });
-    await chat.rest(p);
-    for (const [where, r] of [["", chat.message(p, m.id)], [" in a forwarded one", chat.message(p, m.id).messageSnapshots[0].message]])
-        check(`shown as Discord sent it${where}`, [r.attachments[0]?.content_scan_version, r.embeds[0]?.contentScanVersion, r.stickerItems[0]?.extra, r.components[0]?.id], [3, 2, 1, 7]);
-    off();
-}
-{   // ---- Dearrow: a later copy from Discord gets the other title at once ----
-    const chat = makeChat();
-    const p = await start(chat, { plugins: ["dearrow"] });
-    globalThis.fetch = async () => ({ ok: true, json: async () => ({ titles: [{ votes: 1, title: "A calm title" }], thumbnails: [{ votes: 1, timestamp: 5 }] }) });
-    const m = message({ embeds: [video()] });
-    await chat.receive(p, "MESSAGE_CREATE", m);
-    for (let i = 0; i < 5; i++) await chat.rest(p);
-    const preview = () => { const e = chat.message(p, m.id).embeds[0]; return [e.rawTitle, e.thumbnail.url.includes("dearrow-thumb.ajay.app"), e.thumbnail.proxyURL === e.thumbnail.url, e.thumbnail.width, e.contentScanVersion]; };
-    check("shown with DeArrow's title and picture, the rest as Discord has it", preview(), ["A calm title", true, true, 100, 2]);
-    await chat.receive(p, "MESSAGE_UPDATE", { ...m, embeds: [video({ title: "SHOCKING 2" })] });
-    check("Discord sends it again", preview(), ["A calm title", true, true, 100, 2]);
-    ok("back", click(p, "Dearrow", "vc-dearrow-toggle", m));
-    await chat.rest(p);
-    check("the newest original", [chat.message(p, m.id).embeds[0].rawTitle, chat.message(p, m.id).embeds[0].thumbnail.url], ["SHOCKING 2", "https://i.ytimg.com/x.jpg"]);
-}
 {   // ---- the socket starts over ----
     const chat = makeChat();
     const p = await start(chat, { plugins: ["iLoveSpam"] });
@@ -309,19 +242,9 @@ const video = more => ({ type: "video", url: "https://youtu.be/x", title: "SHOCK
     check("missing", [gone.state("gateway.rewrite"), gone.state("gateway.events")], ["missing", "missing"]);
 }
 {   // ---- the rules by themselves ----
-    const own = [image({ flags: 4 })];
-    check("a file that Discord didn't send isn't there", media("attachments", [image({ id: "9", url: "https://evil" })], own, SENT), undefined);
-    check("the address of a file stays", media("attachments", [image({ url: "https://evil", flags: 8 })], own, SENT), [image({ flags: 12 })]);
-    check("unmarked again", media("attachments", [image()], [image({ flags: 12 })], SENT), [image({ flags: 4 })]);
-    check("no button is made up", [media("components", [{ type: 2, custom_id: "x" }], [], SENT), media("components", [{ custom_id: "x" }], [{ custom_id: "own" }], SENT)], [undefined, [{ custom_id: "own" }]]);
-    check("a preview's picture only over https", media("embeds", [{ title: "t", thumbnail: { url: "http://x" } }], [video()], SENT)[0].thumbnail.url, "https://i.ytimg.com/x.jpg");
-    check("another number of previews isn't used", media("embeds", [{}, {}], [video()], SENT), undefined);
-    check("what isn't a list", [MEDIA.map(f => media(f, { length: 0 }, own, SENT)), media("embeds", [null], [video()], SENT), snapshots([], [{ message: {} }], SENT), snapshots("x", [], SENT)], [[undefined, undefined, undefined, undefined], undefined, undefined, undefined]);
-    check("a forwarded text stays", snapshots([{ message: { content: "other", embeds: [] } }], [{ message: { content: "own", embeds: [1] } }], SENT), [{ message: { content: "own", embeds: [] } }]);
     check("high marks survive", rewritten("MESSAGE_CREATE", { author: { public_flags: 2 ** 40 + SPAMMER } }, { author: { public_flags: 0 } }).author.public_flags, 2 ** 40);
     check("no field is added", rewritten("MESSAGE_CREATE", { id: "1" }, { attachments: [], embeds: [], author: { public_flags: 0 }, flags: 64 }), { id: "1" });
     check("a list by name only", [rewritten("MESSAGE_UPDATE", { flags: 0 }, { flags: SILENT }), rewritten("MESSAGE_CREATE", {}, null), rewritten("MESSAGE_CREATE", {}, "x")], [{ flags: 0 }, {}, {}]);
-    ok("Discord's names", SHOWN.sticker_items === "stickerItems");
 }
 {   // ---- the runtime's half alone, as Discord's Phoenix client uses it ----
     const p = await startPhone({ client: ["gateway.rewrite"], plugins: ["iLoveSpam"], system: others("gateway") });

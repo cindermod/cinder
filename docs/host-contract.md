@@ -506,6 +506,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `composer.stickerToDraft` | Put a sticker picked in the sticker picker into the message box instead of sending it. | - | `stickerToDraft` | - |
 | `slot.chatbar` | Buttons next to the message box. | - | - | - |
 | `slot.message` | Elements under a message, or above its text. | `messageTopSlot` | - | @api/MessageAccessories |
+| `message.look` | Draw a message differently on this device: without its pictures, blurred, with another title for a link. The message itself stays as Discord has it. | - | - | - |
 | `slot.serverList` | Elements in the server list. | - | - | - |
 | `slot.account` | Elements above the account panel. | - | - | - |
 | `slot.settingsFooter` | Text under Discord’s settings list. | - | - | - |

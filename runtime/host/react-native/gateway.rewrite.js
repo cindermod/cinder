@@ -1,10 +1,9 @@
 // Events that plugins may change before Discord handles them: changes.json says which, and changes.mjs how far.
 // Every other event only waits if one of these is in front of it. See lib/gateway.js.
 import list from "../gateway.json";
-import { listed, mayDrop, MEDIA, rewritten } from "../changes.mjs";
+import { listed, mayDrop, rewritten } from "../changes.mjs";
 import { makeFilter } from "../gateway.mjs";
 import { find, steps } from "./lib/gateway.js";
-import { keep } from "./lib/kept.js";
 import { marks } from "./lib/marks.js";
 
 // How long an event waits for the plugins. Then Discord gets the original, and it is counted as "gateway-late".
@@ -44,11 +43,7 @@ export default cinder => {
         }
         if (!out.changes) return undefined;
         changedSo(++changes);
-        const changed = rewritten(type, data, out.changes);
-        const before = {};
-        for (const f of [...MEDIA, "message_snapshots"]) if (changed[f] !== data[f]) before[f] = data[f];
-        if (Object.keys(before).length) keep(data.id, "sent", before);
-        return changed;
+        return rewritten(type, data, out.changes);
     }
     steps.change = (data, type) => {
         if (type === "READY") me = data && data.user && data.user.id;

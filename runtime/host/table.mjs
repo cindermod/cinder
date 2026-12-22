@@ -68,7 +68,7 @@ const PARTS = [
     ["1. Reading events, requests to Discord", "gateway.events rest http.request http.block http.url"],
     ["2. Menus, windows, messages to the user", "toast notice notify navigate modal menu.message menu.user menu.channel menu.guild menu.role menu.expression menu.element"],
     ["3. Message box and commands", "commands composer.text composer.refuse slot.chatbar"],
-    ["4. Message rows", "text.messageHeader text.authorName text.replyName slot.message image.inline redraw message.click"],
+    ["4. Message rows", "text.messageHeader text.authorName text.replyName slot.message message.look image.inline redraw message.click"],
     ["5. Lists and other places", "text.memberRow text.dmRow text.channelRow text.typing color.user slot.serverList slot.account slot.settingsFooter"],
     ["6. System", "files.pick image.decode speech links.hook"],
     ["7. Changing what Discord receives", "gateway.rewrite gateway.inject http.response"],

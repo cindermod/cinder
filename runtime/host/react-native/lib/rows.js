@@ -14,6 +14,13 @@
 //        change()   shown: the fields in FIELDS, as Discord made them and the parts before this one changed them.
 //                   Returns the ones that are to be different. backgroundHighlight belongs to the row, not to the
 //                   message, and is never in shown: { backgroundColor, gutterColor }.
+//   list.record({ change(record), during(record, make) })
+//        change()   the record Discord is to make the row from: another object, or the same one for no change. The
+//                   data that comes out is Discord's own, so nothing has to know what a row consists of. Called for
+//                   every row, so it has to be quick
+//        during()   calls make() and gives back its answer: for what must be different only while Discord makes the row
+//   list.remake(ids)           make the rows of these messages (none given: of all) again where change() now gives
+//                              another record, and send those
 //   list.contentOf(record)     the text of a message as Discord makes nodes of it, for a row
 //   list.again(ids)            draw the rows of these messages again
 //   list.ask()                 a part has begun to want something: change() runs for every row there is
@@ -34,7 +41,10 @@ function create(cinder) {
     const parts = [];
     const drawn = new WeakMap();       // the data of a message -> { id, record, message, theme, before }
     const messages = new WeakMap();    // Discord's record -> the message as plugins get it. A changed one is a new record.
-    const lists = new Map();           // a chat's ChatManager -> { send, active, screen, due: ids, sent: ids }
+    const lists = new Map();           // a chat's ChatManager -> { send, active, screen, due: ids, sent: ids, look: ids or true }
+    const makers = [];                 // see list.record
+    const items = new WeakMap();       // the data of a message -> { item, options, record: what it was made from }
+    const latest = new Map();          // message id -> { from: Discord's record, to: the one its row was made from last }
     let rowHook, againHook, theme, timer, generate, last;   // last: what Discord made a row of
     const ready = () => !!(rowHook && againHook);
     const wanted = () => parts.some(p => p.wanted());
@@ -48,6 +58,25 @@ function create(cinder) {
             messages.set(record, message);
         }
         return messages.get(record);
+    }
+
+    const recordOfRow = record => makers.reduce((r, m) => { try { return m.change(r) || r; } catch (e) { cinder.report("row"); return r; } }, record);
+    const make = (item, options, look, self) => makers.reduce((next, m) => () => m.during(item.message, next), () => generate.call(self, item, options, look))();
+    // The row of a message again, where it is made from another record now. false: nothing has changed.
+    // Everything of the message is Discord's new data, in the object that Discord keeps.
+    function remade(whole, record) {
+        const data = whole.message, last = items.get(data);
+        if (!last || !record || record.id !== data.id) return false;
+        const now = recordOfRow(record);
+        if (now === last.record) return false;
+        const { message } = make(Object.assign({}, last.item, { message: now }), last.options, theme) || {};
+        if (!message || message.id !== data.id) return false;
+        for (const f of Object.keys(data)) if (!(f in message)) delete data[f];
+        Object.assign(data, message);
+        items.set(data, Object.assign(last, { record: now }));
+        latest.set(data.id, { from: record, to: now });
+        drawn.delete(data);
+        return true;
     }
 
     // Sets the fields of a message to Discord's own with what the plugins add. Any number of times: it
@@ -73,12 +102,30 @@ function create(cinder) {
         return true;
     }
 
+    // Discord sends only rows whose message changed. When it makes one again whose look has changed, it doesn't send
+    // that, and the row on screen would stay as it was.
+    const MOST = 1000;
+    function noted(from, to) {
+        const before = latest.get(from.id);
+        latest.delete(from.id);
+        latest.set(from.id, { from, to });
+        if (latest.size > MOST) latest.delete(latest.keys().next().value);
+        if (!before || before.from !== from || before.to === to) return;
+        for (const list of lists.values()) list.due.add(from.id);
+        soon();
+    }
+
     function hookRow(exports) {
         generate = cinder.value(exports, "generateMessageRowData");
         if (typeof generate !== "function") return false;
         cinder.replace(exports, "generateMessageRowData", function (item, options, look) {
-            const row = generate.apply(this, arguments);
+            const record = makers.length && item && item.message ? recordOfRow(item.message) : undefined;
+            const row = record ? make(record === item.message ? item : Object.assign({}, item, { message: record }), options, look, this) : generate.apply(this, arguments);
             theme = look;
+            if (record && row && row.message) {
+                items.set(row.message, { item, options, record });
+                noted(item.message, record);
+            }
             last = { item, options };
             if (!wanted() || !ready()) return row;
             try { draw(row, item.message, look); } catch (e) { cinder.report("row"); }
@@ -100,7 +147,7 @@ function create(cinder) {
             return;
         }
         for (const other of [...lists.keys()]) if (!shown(other).length) lists.delete(other);
-        lists.set(chatManager, { send: onRefresh, active: isActive, screen: isActive ? screen() : undefined, due: new Set(), sent: new Set() });
+        lists.set(chatManager, { send: onRefresh, active: isActive, screen: isActive ? screen() : undefined, due: new Set(), sent: new Set(), look: new Set() });
     }
     const soon = () => { if (timer === undefined) timer = setTimeout(update, SOON); };
 
@@ -155,12 +202,16 @@ function create(cinder) {
         const changeType = Changeset && Changeset.UPDATE;
         let waiting = false;
         for (const [manager, list] of [...lists]) try {
-            if (!list.due.size) continue;
+            const looked = list.look;
+            if (!list.due.size && looked !== true && !looked.size) continue;
             const all = shown(manager), out = [];
             if (!all.length) { lists.delete(manager); continue; }
             all.forEach((row, index) => {
                 const data = row && row.message;
-                if (!data || !list.due.has(data.id) || !draw(row, recordOf(manager, data.id), theme)) return;
+                if (!data) return;
+                const record = recordOf(manager, data.id), again = (looked === true || looked.has(data.id)) && remade(row, record);
+                if (again) list.due.add(data.id);   // also when Discord holds this update back
+                if (!list.due.has(data.id) || !draw(row, record, theme)) return;
                 out.push(Object.assign({}, row, { index, changeType }));
             });
             // False: Discord holds back changes at the moment, for example while the list moves.
@@ -169,8 +220,9 @@ function create(cinder) {
                 if (!list.again) for (const id of list.due) list.sent.add(id);
                 list.again = false;
                 list.due.clear();
+                list.look = new Set();
             }
-        } catch (e) { list.due.clear(); cinder.report("chat"); }
+        } catch (e) { list.due.clear(); list.look = new Set(); cinder.report("chat"); }
         if (waiting) timer = setTimeout(update, BLOCKED);
     }
 
@@ -181,6 +233,11 @@ function create(cinder) {
             return Array.isArray(content) ? content : typeof content === "string" && content ? [{ type: "text", content }] : undefined;
         },
         add(part) { parts.push(part); },
+        record(maker) { makers.push(maker); },
+        remake(ids) {
+            for (const list of lists.values()) if (!ids) list.look = true; else if (list.look !== true) for (const id of ids) list.look.add(id);
+            soon();
+        },
         look(exports, { path }) {
             if (path === ROW && rowHook === undefined) rowHook = hookRow(exports);
             else if (path === AGAIN && againHook === undefined) againHook = hookAgain(exports);

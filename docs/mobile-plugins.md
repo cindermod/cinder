@@ -19,23 +19,20 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 
 | | Plugins |
 | --- | --- |
-| Works from the same file as on desktop | 58 |
+| Works from the same file as on desktop | 63 |
 | Works, with a part of its own for phones | 18 |
-| Waits for something | 23 |
+| Waits for something | 18 |
 | Left out on purpose | 5 |
 | Makes no sense on a phone, or can’t be there | 15 |
 
 | Waits | For |
 | --- | --- |
 | BetterSessions | `signin` |
-| BlurNSFW | `gateway.rewrite` `gateway.inject` |
 | CustomCommands | `gateway.inject` |
 | CustomRPC | `gateway.send` |
-| Dearrow | `gateway.rewrite` `gateway.inject` |
 | FriendInvites | `gateway.inject` |
 | GameActivityToggle | `gateway.send` |
 | GifProviderSwitcher | `gateway.rewrite` |
-| HideMedia | `gateway.rewrite` `gateway.inject` |
 | IgnoreActivities | `gateway.send` |
 | iLoveSpam | `gateway.rewrite` |
 | MessageClickActions | `gateway.inject` |
@@ -48,8 +45,6 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | ReviewDB | `signin` |
 | SpotifyControls | `signin` |
 | SpotifyShareCommands | `signin` `gateway.inject` |
-| ValidReply | `gateway.inject` |
-| ValidUser | `gateway.inject` |
 
 ## Order of the work
 
@@ -61,10 +56,10 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | 1. Reading events, requests to Discord | `gateway.events` `rest` `http.request` `http.block` `http.url` | 5 | 9 | AnonymiseFileNames, BetterSearch, NoReplyMention, NoTrack, SilentTyping |
 | 2. Menus, windows, messages to the user | `toast` `notice` `notify` `navigate` `modal` `menu.message` `menu.user` `menu.channel` `menu.guild` `menu.role` `menu.expression` `menu.element` | 26 | 35 | AccountPanelServerProfile, BetterRoleContext, BiggerStreamPreview, CopyEmojiMarkdown, CopyFileContents, CopyUserURLs, ExpressionManager, GreetStickerPicker, ImplicitRelationships, KeepCurrentChannel, MemberCount, MutualGroupDMs, PauseInvitesForever, PermissionsViewer, ReadAllNotificationsButton, RelationshipNotifier, ReplaceGoogleSearch, ReverseImageSearch, ServerInfo, ShowTimeoutDuration, UnsuppressEmbeds, UserVoiceShow, ViewIcons, ViewRaw, VoiceDownload, WhoReacted |
 | 3. Message box and commands | `commands` `composer.text` `composer.refuse` `slot.chatbar` | 4 | 39 | BetterFormatting, JumpToTop, QuickMention, SilentMessageToggle |
-| 4. Message rows | `text.messageHeader` `text.authorName` `text.replyName` `slot.message` `image.inline` `redraw` `message.click` | 6 | 45 | MessageLatency, MessageLinkEmbeds, ReplyTimestamp, ShowHiddenThings, ShowMeYourName, Translate |
-| 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 51 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
-| 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 54 | AddAttachments, OpenInApp, VcNarrator |
-| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 19 | 73 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, HideMedia, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns, ValidReply, ValidUser |
+| 4. Message rows | `text.messageHeader` `text.authorName` `text.replyName` `slot.message` `message.look` `image.inline` `redraw` `message.click` | 9 | 48 | HideMedia, MessageLatency, MessageLinkEmbeds, ReplyTimestamp, ShowHiddenThings, ShowMeYourName, Translate, ValidReply, ValidUser |
+| 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 54 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
+| 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 57 | AddAttachments, OpenInApp, VcNarrator |
+| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 16 | 73 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns |
 | 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 92 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
 
 ## Host functions by number of plugins
@@ -78,19 +73,20 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | `rest` | 22 | 0 | S | Discord’s HTTP module. |
 | `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
 | `choices` | 16 | 0 | S | No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them. |
-| `http.response` | 11 | 0 | M | Discord’s HTTP module. |
-| `gateway.inject` | 10 | 1 | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. |
+| `http.response` | 10 | 0 | M | Discord’s HTTP module. |
 | `modal` | 9 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
 | `fetch` | 9 | 0 | S | No hook. The system’s HTTP client. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
-| `gateway.rewrite` | 7 | 0 | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. |
 | `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |
 | `menu.user` | 6 | 2 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
+| `gateway.inject` | 5 | 1 | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. |
 | `settings.component` | 5 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
+| `message.look` | 5 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx (rows, as slot.message). Discord makes the row from another record. |
 | `slot.chatbar` | 4 | 3 | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. |
 | `commands` | 4 | 1 | M | ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils. |
 | `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
+| `gateway.rewrite` | 4 | 0 | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. |
 | `http.request` | 4 | 0 | M | Discord’s HTTP module. |
 | `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does. |
@@ -135,19 +131,19 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | BetterRoleContext | `menu.role` `clipboard` `modal` `gateway.events` | - | Long press on a role in a profile. | same |
 | BetterSearch | `http.url` | - | Same as on desktop. | same |
 | BiggerStreamPreview | `menu.user` `modal` `rest` `gateway.events` | - | Same as on desktop. | same |
-| BlurNSFW | `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Shown on tap, like a spoiler, instead of on hover. | same |
+| BlurNSFW | `http.response` `message.look` `gateway.events` | - | Pictures are spoilers: a tap shows one. While Cinder starts or doesn’t answer, every picture in an NSFW channel is one. | same |
 | ClearURLs | `message.send` `fetch` | - | Same as on desktop. | same |
 | CopyEmojiMarkdown | `menu.expression` `clipboard` `toast` | - | Long press on an emoji. | same |
 | CopyFileContents | `menu.message` `fetch` `clipboard` `toast` | `notify` | Same as on desktop. | same |
 | CopyUserURLs | `menu.user` `clipboard` | - | Same as on desktop. | same |
 | CustomCommands | `commands` `rest` `gateway.inject` `settings.component` `modal` `gateway.events` | - | Same as on desktop. | same |
-| Dearrow | `fetch` `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
+| Dearrow | `fetch` `menu.message` `http.response` `message.look` `gateway.events` | - | Same as on desktop. | same |
 | ExpressionManager | `menu.message` `menu.expression` `rest` `fetch` `modal` `toast` `clipboard` `gateway.events` | - | Same as on desktop. | same |
 | ForceOwnerCrown | `text.memberRow` `gateway.events` | - | Same as on desktop. | same |
 | FriendInvites | `commands` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
 | GifProviderSwitcher | `http.request` `http.response` `fetch` `gateway.rewrite` `gateway.events` | - | Its answers come later (docs/host-contract.md). | same |
 | GreetStickerPicker | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
-| HideMedia | `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | `slot.message` | The hover button becomes the menu entry it already has. | same |
+| HideMedia | `menu.message` `message.look` `gateway.events` | `slot.message` | The hover button becomes the menu entry it already has. While Cinder starts or doesn’t answer, every picture is a spoiler, and what can’t be one is behind a link. | same |
 | iLoveSpam | `gateway.rewrite` `http.response` | - | Same as on desktop. | same |
 | ImplicitRelationships | `settings.component` `rest` `toast` `navigate` `gateway.events` | - | Same as on desktop. | same |
 | JumpToTop | `slot.chatbar` `rest` `navigate` `gateway.events` | - | Same as on desktop. | same |
@@ -194,8 +190,8 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | UnsuppressEmbeds | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
 | UserMessagesPronouns | `text.messageHeader` `http.response` `redraw` `gateway.events` | - | Same as on desktop. | same |
 | UserVoiceShow | `menu.message` `gateway.events` | - | Same as on desktop. | same |
-| ValidReply | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
-| ValidUser | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| ValidReply | `menu.message` `rest` `message.look` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| ValidUser | `menu.message` `rest` `message.look` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
 | VcNarrator | `speech` `settings.component` `gateway.events` | `gateway.send` | Same as on desktop. | different |
 | ViewIcons | `menu.user` `menu.guild` `menu.channel` `modal` `gateway.events` | - | Same as on desktop. | same |
 | ViewRaw | `menu.message` `modal` `clipboard` `toast` `gateway.events` | `menu.user` `menu.channel` `menu.guild` `menu.role` | Same as on desktop. | same |

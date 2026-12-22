@@ -152,7 +152,8 @@ export function createHost(link, features, contract) {
         } finally { asking = before; }
     }
     const native = {};
-    for (const f of contract.features) for (const name of f.functions) {
+    // phone: functions that only hosts of phones have. The desktop core does the same in another way.
+    for (const f of contract.features) for (const name of [...f.functions, ...f.phone ?? []]) {
         const nobody = () => { unavailable(f.id); return name in NOTHING ? NOTHING[name] : false; };
         if (SHARED.has(name)) {
             const fns = [...modules.values()].map(m => m.native?.[name]).filter(Boolean);

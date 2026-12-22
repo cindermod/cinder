@@ -17,6 +17,7 @@
  * gateway's USER_UPDATE event is only for your own account, so Cinder does not send that.
  */
 
+import { messageLooks } from "@api/MessageLooks";
 import { showNotification } from "@api/Notifications";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
@@ -25,6 +26,9 @@ import definePlugin from "@utils/types";
 import { ChannelStore, FluxDispatcher, Menu, MessageStore, UserStore, UserUtils } from "@webpack/common";
 
 const logger = new Logger("ValidUser");
+// On phones the message stays as Discord sent it and is only drawn with the names: message id -> the users.
+const looks = messageLooks("ValidUser");
+const drawn = new Map<string, any[]>();
 const MENTION = /<@!?(\d+)>/g;
 
 function mentionedIds(msg: any) {
@@ -40,7 +44,7 @@ function mentionedIds(msg: any) {
 
 // Mentioned users that are neither in the message's mentions nor known to Cinder.
 function unknownMentions(msg: any) {
-    const known = new Set((Array.isArray(msg.mentions) ? msg.mentions : []).map((u: any) => typeof u === "string" ? u : u?.id));
+    const known = new Set([...(Array.isArray(msg.mentions) ? msg.mentions : []), ...(drawn.get(msg.id) ?? [])].map((u: any) => typeof u === "string" ? u : u?.id));
     return mentionedIds(msg).filter(id => !known.has(id) && !UserStore.getUser(id));
 }
 
@@ -83,7 +87,11 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
                 public_flags: u.public_flags ?? u.publicFlags ?? 0,
             }));
             const guildId = raw.guild_id ?? ChannelStore.getChannel(channelId)?.guild_id;
-            if (added.length) FluxDispatcher.dispatch({
+            if (added.length && looks.here()) {
+                const users = [...(drawn.get(messageId) ?? []), ...added];
+                drawn.set(messageId, users);
+                looks.set(messageId, { users });
+            } else if (added.length) FluxDispatcher.dispatch({
                 type: "MESSAGE_UPDATE",
                 message: { ...raw, ...(guildId ? { guild_id: guildId } : {}), mentions: [...(raw.mentions ?? []), ...added] },
             });
@@ -104,6 +112,8 @@ export default definePlugin({
     tags: ["Chat", "Utility"],
     authors: [Devs.Ven, Devs.Dolfies],
     searchTerms: ["MentionCacheFix"],
+
+    stop() { drawn.clear(); },
 
     contextMenus: {
         message(children, { message }) {
