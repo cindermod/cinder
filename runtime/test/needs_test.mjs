@@ -91,6 +91,13 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("nothing but C++: not here", (await needs(plugin(""), cpp))[0], ["cpp"]);
     check("a choice takes its place, and its start() is for the C++", (await needs(plugin(`start() { VencordNative.pluginHelpers.X.go(); }, flux: { MESSAGE_CREATE() { } }, choices: { "gifs.tap": "insert" }`), cpp))[0], ["hook.gifPicker"]);
     check("its start() is for the C++, so it isn't what starts it here", (await needs(plugin(`start() { VencordNative.pluginHelpers.X.go(); }, flux: { MESSAGE_CREATE() { } }`), cpp))[0], ["gateway.events"]);
+    {   // js/cinder.js alone would say that start() can start it. On a phone the build's answer is the only one.
+        const p = await startPhone({ plugins: [write(plugin(`start() { this.on = 1; }, choices: { "gifs.tap": "insert" }`, "", "One"), cpp)], client: ["choices"] });
+        p.shim(`plugin:${p.info.plugins[0].folder}`);
+        const made = p.C.plugins.find(x => x.name === "One");
+        check("one answer for the settings and for what runs", [p.status("One").state, p.C.host.usable(made), p.C.isEnabled(made)], ["no", false, false]);
+        check("a plugin the build doesn't know: cinder.js decides", p.C.host.usable({ name: "Unknown", start() { this.on = 1; } }), true);
+    }
     const own = call => plugin(`contextMenus: { message() { ${call} } }`, `const Native = VencordNative.pluginHelpers.X as any;`);
     check("it calls its C++", (await needs(own("Native.go();"), cpp))[0], ["cpp", "menu.message"]);
     check("it asks first whether that is there", [(await needs(own("Native?.go();"), cpp))[0], (await needs(own("Native.go?.();"), cpp))[0]], [["menu.message"], ["menu.message"]]);
