@@ -133,7 +133,7 @@
    "calls": [
     "intercept"
    ],
-   "reactNative": "The same place as gateway.events, before the hand-over.",
+   "reactNative": "The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json.",
    "size": "S",
    "android": "same"
   },
@@ -158,7 +158,7 @@
     "inject"
    ],
    "calls": [],
-   "reactNative": "The Flux dispatcher, with the action the event would have caused.",
+   "reactNative": "lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read.",
    "size": "M",
    "android": "same"
   },
@@ -233,6 +233,19 @@
     "http"
    ],
    "reactNative": "In place: MessageActionCreators.sendMessage and editMessage.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "message.cancel",
+   "name": "stopping a message before it goes out",
+   "what": "Stop a message the user sent before it goes out, the message box kept as it was. A host has this only if it can really keep a message from going out. Phones can. The desktop core can where its hook at Enter is in, which composerAtEnter says.",
+   "functions": [
+    "composerAtEnter"
+   ],
+   "coming": "the desktop core doesn’t have composerAtEnter yet",
+   "calls": [],
+   "reactNative": "The same place as message.send.",
    "size": "S",
    "android": "same"
   },
@@ -599,6 +612,18 @@
    "android": "same"
   },
   {
+   "id": "text.replyName",
+   "name": "names above replies",
+   "what": "The name in the line above a reply, of the message it answers.",
+   "functions": [],
+   "calls": [
+    "messageReplyName"
+   ],
+   "reactNative": "The same as text.messageHeader.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "text.memberRow",
    "name": "text in the member list",
    "what": "Text after a name in the member list, and the owner’s crown.",
@@ -809,6 +834,16 @@
    "android": "same"
   },
   {
+   "id": "choices",
+   "name": "choices of plugins",
+   "what": "What Discord decides differently while a plugin is on: values from a fixed list, not code.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "native.lists",
    "name": "lists inside Discord",
    "what": "Lists that C++ plugins ask the runtime for while Discord draws.",
@@ -839,26 +874,177 @@
   }
  ],
  "hooks": {
-  "profileRoles": "UserProfileRolesCard: start with all roles shown",
   "linkTrust": "MaskedLinkStore: every domain counts as trusted",
   "gifPicker": "The GIF picker: the page it opens on, and what a tap on a GIF does",
-  "callTimer": "The status line of the voice panel",
+  "callTimer": "VoicePanelTitleButton and DockChannelTitle: the time behind the title",
   "charCounter": "ChatInputCharCounter: always shown",
-  "relativeTime": "The rounding of relative times",
-  "emojiAutocomplete": "The emoji list while typing “:”: its order and filter",
-  "imageLink": "createMessageContent: keep the link of a picture",
-  "replyPreview": "RowGenerator: the line above a reply",
-  "codeColors": "The colours of code blocks (a native view)",
-  "typingDots": "The dots of TypingIndicator",
-  "dmOrder": "The order of the private chats",
-  "appBadge": "The number on the app icon",
-  "volume": "The range of the volume slider in a user’s sheet",
+  "relativeTime": "moment’s own setting for rounding",
+  "emojiAutocomplete": "AutocompleteUtils, queryEmojiResults: the emoji list while typing “:”",
+  "imageLink": "MarkupParsers: keep the link of a picture",
+  "typingDots": "Ellipsis: the dots of the typing indicator",
+  "dmOrder": "useMessagesData: the order of the private chats, on this device only",
+  "appBadge": "PushNotification: the number on the app icon",
+  "volume": "UserProfileVoiceSettings: where the volume sliders end. AudioSettingsPending: what the account gets",
   "pasteLink": "What pasting a link over selected text does",
   "deletedLook": "How a deleted message looks in its row (colour)",
-  "friendBadge": "The badge of the Friends row, and the total of requests",
-  "callIdle": "The check that ends an idle call after 3 minutes, if phones have it",
-  "soundVolume": "The volume of Discord’s own sounds",
-  "forumDefaults": "The default layout and order of a forum"
+  "friendBadge": "MessageRequestsButton and FriendsScreen: how many requests there are",
+  "callIdle": "CallIdleManager: the timer that ends a call nobody else is in",
+  "soundVolume": "SoundUtils: the volume of Discord’s own sounds",
+  "forumDefaults": "ForumChannelStore: how a forum opens. Not the channel’s own defaults: Discord’s settings page sends those back"
+ },
+ "choices": {
+  "links.trusted": {
+   "name": "links that leave Discord",
+   "hook": "linkTrust",
+   "values": [
+    true
+   ],
+   "what": "Every domain counts as trusted. Warnings about files and blocked sites stay."
+  },
+  "gifs.startPage": {
+   "name": "the first page of the GIF picker",
+   "hook": "gifPicker",
+   "values": [
+    "favorites"
+   ],
+   "what": "The page the GIF picker of a chat opens on."
+  },
+  "gifs.tap": {
+   "name": "a tap on a GIF",
+   "hook": "gifPicker",
+   "values": [
+    "insert"
+   ],
+   "what": "What picking a GIF in a chat does: put its link into the message box."
+  },
+  "composer.counter": {
+   "name": "the character counter",
+   "hook": "charCounter",
+   "values": [
+    "always"
+   ],
+   "what": "When the message box shows how long the text is."
+  },
+  "emojis.first": {
+   "name": "which emoji come first",
+   "hook": "emojiAutocomplete",
+   "values": [
+    "favorites"
+   ],
+   "what": "The emoji list while typing “:”. The user’s own favorites, as Discord knows them, before the others."
+  },
+  "emojis.shown": {
+   "name": "which emoji are listed",
+   "hook": "emojiAutocomplete",
+   "values": [
+    "unicode",
+    "currentServer"
+   ],
+   "what": "The emoji list while typing “:”: no emoji of servers, or only those of the server whose channel is typed in."
+  },
+  "time.rounding": {
+   "name": "how relative times are rounded",
+   "hook": "relativeTime",
+   "values": [
+    "down"
+   ],
+   "what": "7.6 years ago is “7 years ago”."
+  },
+  "messages.imageLink": {
+   "name": "the link of a picture",
+   "hook": "imageLink",
+   "values": [
+    "show"
+   ],
+   "what": "Whether a message that is only the link of a picture shows the link too."
+  },
+  "typing.dots": {
+   "name": "the typing dots",
+   "hook": "typingDots",
+   "values": [
+    "still"
+   ],
+   "what": "Whether the dots of the typing indicator move."
+  },
+  "forums.layout": {
+   "name": "the layout of forums",
+   "hook": "forumDefaults",
+   "values": [
+    "list",
+    "gallery"
+   ],
+   "what": "How a forum looks until the user picks something there."
+  },
+  "forums.order": {
+   "name": "the order of forums",
+   "hook": "forumDefaults",
+   "values": [
+    "activity",
+    "created"
+   ],
+   "what": "How a forum is sorted until the user picks something there."
+  },
+  "app.badge": {
+   "name": "the number on the app icon",
+   "hook": "appBadge",
+   "values": [
+    "none"
+   ],
+   "what": "The number on the app icon, as far as the app sets it itself. One that comes with a push is the system’s."
+  },
+  "calls.idle": {
+   "name": "idle calls",
+   "hook": "callIdle",
+   "values": [
+    "stay"
+   ],
+   "what": "Whether a private call that nobody else is in ends by itself after three minutes."
+  },
+  "calls.timer": {
+   "name": "the time in a call",
+   "hook": "callTimer",
+   "values": [
+    "stopwatch",
+    "human"
+   ],
+   "what": "How long this device has been in its call, behind the title of the voice panel: 01:02:03 or 1h 2m 3s."
+  },
+  "calls.maxVolume": {
+   "name": "how loud others can be made",
+   "hook": "volume",
+   "range": {
+    "min": 1,
+    "max": 5,
+    "step": 0.5
+   },
+   "what": "Where the volume sliders of a user and a stream end, as a multiple of Discord’s own end. The account never gets more than Discord’s own."
+  },
+  "requests.friendCount": {
+   "name": "the number of friend requests",
+   "hook": "friendBadge",
+   "values": [
+    "hidden"
+   ],
+   "what": "Whether the row that leads to the friend requests says how many there are. The row stays."
+  },
+  "requests.messageCount": {
+   "name": "the number of message requests",
+   "hook": "friendBadge",
+   "values": [
+    "hidden"
+   ],
+   "what": "Whether the button of the message requests says how many there are. The button stays."
+  },
+  "sounds.volume": {
+   "name": "the volume of Discord’s sounds",
+   "hook": "soundVolume",
+   "range": {
+    "min": 0,
+    "max": 100,
+    "step": 1
+   },
+   "what": "Discord’s own sounds while the app is open, in percent of its volume. 0 is silent. Not the soundboard, warnings or notifications."
+  }
  },
  "itself": {
   "hostInfo": "What the host is and what it can do.",

@@ -9,7 +9,7 @@ import { note } from "./note.js";
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
 const METHODS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE" };
 export const plain = {};   // "GET" -> Discord's own function, which plugins don't see
-const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set, guarded: Set }
+const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set, told }
 let hooked = false, report = () => { }, any;
 
 // Finds HTTPUtils. false: this isn't it. undefined: it is, but not as we know it.
@@ -23,9 +23,35 @@ export function find(cinder, exports, path) {
     return true;
 }
 
+function hook(cinder, exports) {
+    if (hooked) return;
+    hooked = true;
+    for (const n of Object.keys(METHODS)) {
+        const f = wrap(METHODS[n]);
+        cinder.replace(exports.HTTP, n, f);
+        cinder.replace(exports, n, f);
+    }
+}
+// Requests that Cinder answers itself, whatever plugins are on: fn(method, options) gives { status, body } or
+// undefined. For what exists on this device only (gateway.inject). false: Discord's requests weren't found.
+let itself;
+export function answerSome(cinder, fn) {
+    const exports = cinder.find(PATH);
+    if (!exports || !find(cinder, exports, PATH)) return false;
+    hook(cinder, exports);
+    itself = fn;
+    return true;
+}
+function answered({ status, body }, callback) {
+    const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };
+    if (callback) callback(Object.assign({ hasErr: false }, answer));
+    if (answer.ok) return Promise.resolve(answer);
+    return Promise.reject(Object.assign(new Error("Stopped by a plugin"), answer));
+}
+
 // One of the four features.
 export const part = name => cinder => {
-    const me = parts[name] = { cinder, wanted: new Set(), watched: new Set(), guarded: new Set() };
+    const me = parts[name] = { cinder, wanted: new Set(), watched: new Set(), told: false };
     report = cinder.report;
     any = cinder;
     return {
@@ -33,21 +59,15 @@ export const part = name => cinder => {
             const found = find(cinder, exports, path);
             if (found === false) return;
             if (!found) return cinder.missing();
-            if (!hooked) {
-                hooked = true;
-                for (const n of Object.keys(METHODS)) {
-                    const hook = wrap(METHODS[n]);
-                    cinder.replace(exports.HTTP, n, hook);
-                    cinder.replace(exports, n, hook);
-                }
-            }
+            hook(cinder, exports);
             cinder.ready();
         },
         on: {
-            wanted(routes, watched, guarded) {
+            // A third list says where a plugin protects something. Here the saved settings do: see guards.
+            wanted(routes, watched) {
+                me.told = true;
                 me.wanted = new Set(routes);
                 me.watched = new Set(watched || []);
-                me.guarded = new Set(guarded || []);
             },
         },
     };
@@ -56,10 +76,12 @@ export const part = name => cinder => {
 // How long a request is held for the plugins, before it is sent and again after its answer. A plugin that says it
 // needs longer (pending) has 5 seconds. Discord itself never stands still for this.
 const LIMIT = 1000;
-const wants = (name, route) => !!parts[name] && parts[name].wanted.has(route);
+const STARTING = 5000;   // the same while the runtime hasn't said anything yet: it may still be starting
+// Until then only what a plugin protects waits.
+const wants = (name, route) => !!parts[name] && (parts[name].told ? parts[name].wanted.has(route) : guards(name, route));
 const watches = (name, route) => !!parts[name] && parts[name].watched.has(route);
-// A plugin that is on protects something here, so nothing is sent without its answer.
-const guards = (name, route) => !!parts[name] && parts[name].guarded.has(route);
+// A plugin that is on protects something here, so nothing is sent without its answer. By the saved settings.
+const guards = (name, route) => !!parts[name] && parts[name].cinder.guarded().includes(route);
 // JSON data, and not a form, a file or text.
 const isData = v => {
     if (!v || typeof v !== "object") return false;
@@ -68,13 +90,14 @@ const isData = v => {
 };
 // One round of questions about a request. Once the time is up, no more is asked and every answer is undefined.
 function round() {
+    const limit = Object.keys(parts).every(name => parts[name].told) ? LIMIT : STARTING;
     let late = false, ring;
     const up = new Promise(r => { ring = r; });
-    setTimeout(() => { late = true; ring(); }, LIMIT);
+    setTimeout(() => { late = true; ring(); }, limit);
     async function ask(name, ...args) {
         if (late) return undefined;
         const { cinder } = parts[name];
-        let out = await Promise.race([cinder.ask(LIMIT, name, ...args), up]);
+        let out = await Promise.race([cinder.ask(limit, name, ...args), up]);
         if (out && out.pending !== undefined) out = await cinder.later(out.pending);
         if (out === undefined) { late = true; report("http-late"); }
         return out || undefined;
@@ -111,7 +134,9 @@ const param = (path, name) => { const m = new RegExp(`[?&]${name}=([^&]*)`).exec
 function wrap(method) {
     const original = plain[method];
     return function (options, callback, ...rest) {
-        let held;
+        let held, mine;
+        if (itself) try { mine = itself(method, typeof options === "string" ? { url: options } : options); } catch (e) { report("http"); }
+        if (mine) return answered(mine, callback);
         try { held = hold(method, options); } catch (e) { report("http"); }
         if (held && held.waits) return through(held, original, options, callback, rest);
         const result = original.call(this, options, callback, ...rest);
@@ -148,7 +173,7 @@ async function decide({ method, given, route, asked }) {
     if (wants("block", route)) {
         const stop = await ask("block", route, asked);
         if (stop && typeof stop.status === "number") return { stop };
-        if (now.late && guards("block", route)) return held();
+        if (!stop && guards("block", route)) return held();
     }
     let send = given, path = asked, cut;
     if (method === "GET" && wants("url", route)) {
@@ -181,11 +206,7 @@ async function through(held, original, options, callback, rest) {
         // Nobody has to know about a request that Discord makes by itself, such as the one for typing.
         if (todo.note && todo.stop.status >= 400) note(any);
         report("blocked");
-        const { status, body } = todo.stop;
-        const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };
-        if (callback) callback(Object.assign({ hasErr: false }, answer));
-        if (answer.ok) return answer;
-        throw Object.assign(new Error("Stopped by a plugin"), answer);
+        return answered(todo.stop, callback);
     }
     const { send, path, cut } = todo;
     const wanted = wants("response", route);

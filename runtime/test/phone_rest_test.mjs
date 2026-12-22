@@ -87,9 +87,9 @@ const settled = async (p, promise) => { for (let i = 0; i < 4; i++) { await p.se
     // Every rule names plugins that are in our table, run on phones and really do it.
     const { readFileSync, readdirSync } = await import("node:fs");
     const at = f => new URL(f, import.meta.url), table = JSON.parse(readFileSync(at("../host/plugins.json"), "utf8"));
-    const wrong = [];
+    const wrong = [], stores = readFileSync(at("../js/cinder/stores.js"), "utf8");
     for (const [route, who] of [...Object.entries(MAKE).map(([r, m]) => [r, m.for]), ...Object.entries(SEE)]) {
-        if (!who.length) wrong.push(route);
+        if (!who.length && !(route in SEE && stores.includes(`"${route}"`))) wrong.push(route);   // or only for the stores
         for (const folder of who) if (!table[folder] || ["no", "ask"].includes(table[folder].verdict) || !readdirSync(at("../plugins")).includes(folder)) wrong.push(`${route} ${folder}`);
     }
     for (const [route, who] of Object.entries(SEE)) for (const folder of who) {

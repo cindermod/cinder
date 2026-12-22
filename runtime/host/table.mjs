@@ -7,14 +7,16 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks, itself, closed } = JSON.parse(read("contract.json"));
+const { features, hooks, choices, itself, closed } = JSON.parse(read("contract.json"));
 const plugins = JSON.parse(read("plugins.json"));
 const problems = [];
 
 const natives = [...read("../core/js.cpp").matchAll(/\{"([a-zA-Z]+)", (?:cinder_)?n_/g)].map(m => m[1]);
 const listed = features.flatMap(f => f.functions);
 for (const n of natives) if (!itself[n] && listed.filter(x => x === n).length !== 1) problems.push(`__native.${n} must be in exactly one feature`);
-for (const n of listed) if (!natives.includes(n)) problems.push(`contract.json names __native.${n}, which js.cpp doesn't have`);
+const coming = features.filter(f => f.coming).flatMap(f => f.functions);   // and once js.cpp has them, "coming" must go
+for (const n of coming) if (natives.includes(n)) problems.push(`contract.json: js.cpp has __native.${n}, so it isn't "coming" any more`);
+for (const n of listed) if (!natives.includes(n) && !coming.includes(n)) problems.push(`contract.json names __native.${n}, which js.cpp doesn't have`);
 
 const gateway = JSON.parse(read("gateway.json"));
 const { NEVER, makeFilter } = await import("./gateway.mjs");
@@ -22,7 +24,18 @@ for (const [name, fields] of [...Object.entries(gateway.shapes), ...Object.entri
     if (NEVER.test(f.split(":")[0])) problems.push(`gateway.json: ${name} must not pass on ${f}`);
 try { makeFilter(gateway); } catch (e) { problems.push(e.message); }
 
+// What plugins may change: only fields they may see, and each for a plugin that says it needs that.
+for (const [kind, events] of Object.entries(JSON.parse(read("changes.json")))) for (const [type, fields] of Object.entries(events)) for (const [field, names] of Object.entries(fields)) {
+    const seen = [gateway.events[type] ?? []].flat().flatMap(n => gateway.shapes[n] ?? [n]).map(n => n.split(":")[0]);
+    if (field !== "drop" && !seen.includes(field)) problems.push(`changes.json: gateway.json doesn't name ${field} of ${type}`);
+    for (const n of names) if (![...plugins[n]?.needs ?? [], ...plugins[n]?.also ?? []].includes(`gateway.${kind}`)) problems.push(`changes.json: ${n} doesn't need gateway.${kind} (${type} ${field})`);
+}
+
 const ids = new Set([...features, ...closed].map(f => f.id));
+for (const [name, c] of Object.entries(choices)) {
+    const { min, max, step } = c.range ?? {}, good = c.range ? !c.values && min < max && step > 0 && Number.isInteger((max - min) / step) : c.values?.length;
+    if (!hooks[c.hook] || !good || !c.name || !c.what) problems.push(`contract.json: the choice ${name} needs a hook, values or a range, a name and what it is`);
+}
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
 const unknown = folders.filter(f => !plugins[f]);
 if (unknown.length) console.warn(`not looked at for phones yet (plugins.json): ${unknown.join(", ")}`);
@@ -55,11 +68,11 @@ const PARTS = [
     ["1. Reading events, requests to Discord", "gateway.events rest http.request http.block http.url"],
     ["2. Menus, windows, messages to the user", "toast notice notify navigate modal menu.message menu.user menu.channel menu.guild menu.role menu.expression menu.element"],
     ["3. Message box and commands", "commands composer.text composer.refuse slot.chatbar"],
-    ["4. Message rows", "text.messageHeader text.authorName slot.message image.inline redraw message.click"],
+    ["4. Message rows", "text.messageHeader text.authorName text.replyName slot.message image.inline redraw message.click"],
     ["5. Lists and other places", "text.memberRow text.dmRow text.channelRow text.typing color.user slot.serverList slot.account slot.settingsFooter"],
     ["6. System", "files.pick image.decode speech links.hook"],
     ["7. Changing what Discord receives", "gateway.rewrite gateway.inject http.response"],
-    ["8. One hook per plugin", "voice.elapsed native.lists theme"],
+    ["8. One hook per plugin", "choices voice.elapsed native.lists theme"],
 ].map(([name, list]) => ({ name, ids: list.split(" ") }));
 const inParts = PARTS.flatMap(p => p.ids);
 const used = new Set(wanted.flatMap(p => [...p.needs, ...p.also]));
@@ -78,6 +91,28 @@ const usedBy = features.map(f => ({
     ...f, needs: wanted.filter(p => p.needs.includes(f.id)), also: wanted.filter(p => p.also.includes(f.id)),
 })).filter(f => f.needs.length + f.also.length).sort((a, b) => b.needs.length - a.needs.length || b.also.length - a.also.length || a.id.localeCompare(b.id));
 
+// What there is today in Discord's React Native client on iOS, from the files: both halves of a feature, or the
+// system's. Loader.m leaves out what isn't ready.
+const names = folder => readdirSync(at(folder)).map(f => f.replace(/\.\w+$/, ""));
+const halves = new Set(names("features")), client = new Set(names("react-native")), ios = readdirSync(at("../platform/ios/Framework")).filter(f => f.endsWith(".swift")).map(f => read(`../platform/ios/Framework/${f}`)).join("");
+const swift = new Set([...names("../platform/ios/System"), ...[...ios.matchAll(/@objc\(CinderSystem_(\w+)\)\nfinal class/g)].map(m => m[1].replace(/_/g, "."))]);
+const off = [.../NSArray \*off = @\[(.*?)\];/.exec(read("../platform/ios/Loader/Loader.m"))?.[1].matchAll(/@"([^"]+)"/g) ?? []].map(m => m[1]);
+function there(id) {
+    if (id === "core" || swift.has(id)) return true;
+    if (off.includes(id)) return false;
+    const [, as, alone] = halves.has(id) && /as: "([^"]+)"|(alone): true/.exec(read(`features/${id}.js`)) || [];
+    return as ? there(as) : !!alone || client.has(id) && (halves.has(id) || id.startsWith("hook."));
+}
+// A plugin that calls its own C++ doesn't work without it, whatever else is there. Native?.x() asks first.
+function ownNative(folder) {
+    const text = readdirSync(at(`../plugins/${folder}`), { recursive: true }).filter(f => /\.[jt]sx?$/.test(f)).map(f => read(`../plugins/${folder}/${f}`)).join("\n");
+    const name = /(\w+) = VencordNative\.pluginHelpers/.exec(text)?.[1];
+    return name ? [...new Set([...text.matchAll(new RegExp(`\\b${name}\\.(\\w+)\\(`, "g"))].map(m => m[1]))] : [];
+}
+const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(folders.includes(p.folder) && ownNative(p.folder).length ? [`its own C++ (${ownNative(p.folder).join(", ")})`] : [])];
+const waiting = all.filter(p => ["as-is", "hook", "later"].includes(p.verdict)).map(p => ({ ...p, lacks: lacks(p) })).filter(p => p.lacks.length);
+const works = v => by(v).filter(p => !waiting.some(w => w.folder === p.folder)).length;
+
 const page = `# Plugins on phones
 
 Made by \`node runtime/host/table.mjs\` from \`runtime/host/contract.json\` and \`runtime/host/plugins.json\`. Change those, not this page. What the names mean is in [host-contract.md](host-contract.md).
@@ -92,6 +127,20 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Left out of the port | ${by("ask").length} |
 | Make no sense on a phone | ${by("no").length} |
 | **All** | **${all.length}** |
+
+## Today
+
+What Discord’s React Native client on iOS has now, counted from the files in this repository. "Works" means that every part a plugin needs is there. It doesn’t mean that somebody has tried it on a phone.
+
+| | Plugins |
+| --- | --- |
+| Works from the same file as on desktop | ${works("as-is")} |
+| Works, with a part of its own for phones | ${works("hook")} |
+| Waits for something | ${waiting.length} |
+| Left out on purpose | ${by("ask").length} |
+| Makes no sense on a phone, or can’t be there | ${by("no").length} |
+
+${table(["Waits", "For"], waiting.map(p => [p.name, p.lacks.join(" ")]))}
 
 ## Order of the work
 
@@ -150,7 +199,9 @@ const callers = f => Object.keys(text).filter(k => f.functions.some(n => new Reg
 const list = table(["Feature", "What it does", "`__native`", "`__cinder`", "Called from"],
     features.map(f => [`\`${f.id}\``, f.what, code(f.functions) || "-", code(f.calls) || "-", callers(f).join(", ") || "-"]));
 const contract = read("../../docs/host-contract.md")
-    .replace(/(<!-- features -->\n)[^]*?(<!-- \/features -->)/, (_, a, b) => `${a}\n${list}\n\n${b}`);
+    .replace(/(<!-- features -->\n)[^]*?(<!-- \/features -->)/, (_, a, b) => `${a}\n${list}\n\n${b}`)
+    .replace(/(<!-- choices -->\n)[^]*?(<!-- \/choices -->)/, (_, a, b) => `${a}\n${table(["Choice", "Values", "What it decides"],
+        Object.entries(choices).map(([name, c]) => [`\`${name}\``, c.range ? `${c.range.min} to ${c.range.max} in steps of ${c.range.step}` : c.values.map(v => `\`${JSON.stringify(v)}\``).join(" "), c.what]))}\n\n${b}`);
 
 for (const [name, want] of [["mobile-plugins.md", page], ["host-contract.md", contract]]) {
     const out = at(`../../docs/${name}`);
