@@ -70,6 +70,7 @@
         ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
+        ["text.replyName", "", "The name in the line above a reply, of the message it answers"],
         ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
         ["text.dmRow", "", "Text after a name in the list of private chats"],
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
@@ -86,6 +87,7 @@
         ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
         ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
         ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["choices", "", "What Discord decides differently while a plugin is on: values from a fixed list, not code"],
         ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
         ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
     ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
@@ -198,13 +200,14 @@
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
-        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
         // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
+        choices: "choices",
     };
     function entryFeatures(p) {
         const out = new Set();
@@ -1114,6 +1117,13 @@
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
     // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
+    const BIG_FRAME = 1 << 19;   // characters
+    // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
+    function sendable(d) {
+        const text = JSON.stringify(d);
+        if (text === undefined) throw new TypeError("the payload can't be sent");
+        return text;
+    }
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -1353,14 +1363,29 @@
         if (marker) return marker;
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
-        return !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+        return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+    }
+    let spoken = "";   // the label that iconOf last gave instead of an icon
+
+    // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
+    function joinText(nodes) {
+        let out = "", wasLabel = false;
+        for (const n of nodes) {
+            spoken = "";
+            const t = textOf(n), isLabel = t !== "" && t === spoken;
+            if (!t) continue;
+            if (out && (isLabel || wasLabel) && !/\s$/.test(out) && !/^\s/.test(t)) out += isLabel && wasLabel ? ", " : " ";
+            out += t;
+            wasLabel = isLabel;
+        }
+        return out;
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).
     function textOf(node) {
         if (node == null || node === false || node === true) return "";
         if (typeof node === "string" || typeof node === "number") return String(node);
-        if (Array.isArray(node)) return node.map(textOf).join("");
+        if (Array.isArray(node)) return joinText(node);
         if (typeof node === "object") {
             const p = node.props ?? {};
             if (node.type === "svg" || node.type === "phoenix-icon") return iconOf(node);
@@ -2180,21 +2205,43 @@
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
-            let token;   // only here: no object a handler gets ever holds it
+            // Taken out before any handler runs, and only here: what handlers get, also after a failure, is
+            // always made from own, never again from frameText.
+            let token, own = null;
             if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
+                own = JSON.stringify(frame.d);
             }
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
+            // What a handler that fails had changed so far goes: the next one gets the payload as it was before.
+            // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
+            // changes of the ones before go too, and Discord's own frame is what is left.
+            let changed = false, good = null, by;   // by: whose answer it is now
+            const keeps = frameText.length <= BIG_FRAME;
+            const undo = (who, e) => {
+                report(`${who} gateway ${type}`, e);
+                changed = good !== null;
+                frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
+            };
+            for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, e); continue; }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
-                if (r !== undefined) { frame.d = r; changed = true; }
+                if (r === undefined) continue;
+                if (/^(function|symbol|bigint)$/.test(typeof r)) { undo(who, new TypeError("no payload")); continue; }
+                if (keeps && i < fns.length - 1) try { good = sendable(r); } catch (e) { undo(who, e); continue; }
+                frame.d = r;
+                changed = true;
+                by = who;
             }
             if (!changed) return "";   // native sends the frame it had, byte for byte
-            if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
-            return JSON.stringify(frame);
+            // The last one's answer, or what one after it changed in place, may be nothing that can be sent.
+            const whole = () => {
+                const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
+                return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
+            };
+            try { return whole(); } catch (e) { undo(by, e); }
+            return changed ? whole() : "";
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
@@ -2378,6 +2425,20 @@
                     const r = runAs(p.name, p.messageAuthorName, p, raw, name);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
                 } catch (e) { report(`${p.name} messageAuthorName`, e); }
+            }
+            return "";
+        },
+
+        // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
+        messageReplyName(answeredJson, name, replyJson) {
+            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+            for (const p of plugins) {
+                if (!p.started || typeof p.messageReplyName !== "function") continue;
+                try {
+                    const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} messageReplyName`, e); }
             }
             return "";
         },
