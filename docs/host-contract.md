@@ -200,6 +200,21 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 **Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
 - On phones this comes last.
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
+- `runtime/host/changes.json` says which events and fields plugins can change (`gateway.rewrite`) or make up (`gateway.inject`), and which plugin needs each. `runtime/host/changes.mjs` says how far each field can go: a file can be marked as a spoiler, a link preview gets another title and picture, files, previews, stickers and buttons can be hidden and shown again. The host starts from Discord's own object and takes only that from the plugin. Anything else a plugin changes stays as Discord has it, so also permissions, relationships, channels and voice.
+
+**Events on their way to Discord** (`gateway.rewrite` on phones)
+- Only while a plugin that is on asks for the event. Every other event goes straight through.
+- Discord gets all events in the order they came. One that waits for a plugin holds up those after it, for half a second at most. Then Discord gets the original (`gateway-late`). After three in a row, plugins aren't asked for a minute (`gateway-paused`).
+- If a plugin or Cinder fails, Discord gets the original, in its place.
+- Only a new message of somebody else can be left out. READY, RESUMED and everything else always arrive as they are. What Discord tells the gateway about the events it got doesn't change: it has counted them before.
+- What the host hands to `gateway.events` is what Discord got, so Cinder's stores and Discord agree.
+
+**Showing something only here** (`gateway.inject` on phones)
+- Nothing is sent. It goes into Discord's list of messages on this device and nowhere else, so it is gone when Discord loads the messages again, and Discord doesn't save it on the phone.
+- A made-up message has only text. It comes from you or from a bot called Cinder, never from somebody else, and never takes the place of a real one.
+- It carries Discord's own mark for "only you can see this" (flag 64). It can't be answered, forwarded, edited or reported, and a request that would change something with it is stopped before it is sent. Deleting it takes it off this screen.
+- A change can only be made to a message that is on screen.
+- `ValidUser` and `ValidReply` add a name or a message that Discord doesn't have. As soon as Discord has its own, that one counts.
 
 Discord’s apps keep servers in a cache, so in `READY` most servers come with only what has changed (`data_mode: "partial"`), without channels, roles or a name. The runtime then asks the client for each, one at a time: `complete(id)`, answered with `server(id, frame)`. The frame has the fields of a `GUILD_CREATE` from `gateway.json`, taken from Discord’s own stores after it has worked through `READY`, and reading them must not make a request. If roles, channels or the user’s own membership are missing, the answer is `null` and the runtime asks again. Until a server is complete, the stores don’t know its channels and no permission counts as given.
 
