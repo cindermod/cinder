@@ -15,7 +15,7 @@ without a Discord installation.
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
 | [scanner](../scanner/) | The Rust scanner used on Linux. |
-| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. |
+| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. They map `C:\cinder`: change it to your checkout. |
 | [tools](../tools/) | Build inspection tools, version management and commit title checks. |
 | [docs](./) | Design notes, compatibility information, testing and development guides. |
 
@@ -86,8 +86,9 @@ Run `python launcher\cinder.py --help` for the full list.
 | `--doctor` | Show what is installed and exit. Add `--share` for a report without paths or plugin names. |
 | `-- <args>` | Pass the remaining arguments to Discord. |
 
-The temporary `--app-access` option is for test accounts only. It is off by default,
-the shortcut never sets it and a normal launch rebuilds without it.
+`--app-access` applies the patch for Discord's access gate and fails where it isn’t ported. A source
+build leaves the gate alone without it. `install.ps1` turns the patch on in `launcher.json`
+(`"app_access": true`) unless you pass `-Gate Leave`. See [Discord’s access gate](install.md#discords-access-gate).
 
 ### Development loop
 
