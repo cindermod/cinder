@@ -22,6 +22,32 @@ export function find(cinder, exports, path) {
     return true;
 }
 
+function hook(cinder, exports) {
+    if (hooked) return;
+    hooked = true;
+    for (const n of Object.keys(METHODS)) {
+        const f = wrap(METHODS[n]);
+        cinder.replace(exports.HTTP, n, f);
+        cinder.replace(exports, n, f);
+    }
+}
+// Requests that Cinder answers itself, whatever plugins are on: fn(method, options) gives { status, body } or
+// undefined. For what exists on this device only (gateway.inject). false: Discord's requests weren't found.
+let itself;
+export function answerSome(cinder, fn) {
+    const exports = cinder.find(PATH);
+    if (!exports || !find(cinder, exports, PATH)) return false;
+    hook(cinder, exports);
+    itself = fn;
+    return true;
+}
+function answered({ status, body }, callback) {
+    const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };
+    if (callback) callback(Object.assign({ hasErr: false }, answer));
+    if (answer.ok) return Promise.resolve(answer);
+    return Promise.reject(Object.assign(new Error("Stopped by a plugin"), answer));
+}
+
 // One of the four features.
 export const part = name => cinder => {
     const me = parts[name] = { cinder, wanted: new Set(), watched: new Set() };
@@ -31,14 +57,7 @@ export const part = name => cinder => {
             const found = find(cinder, exports, path);
             if (found === false) return;
             if (!found) return cinder.missing();
-            if (!hooked) {
-                hooked = true;
-                for (const n of Object.keys(METHODS)) {
-                    const hook = wrap(METHODS[n]);
-                    cinder.replace(exports.HTTP, n, hook);
-                    cinder.replace(exports, n, hook);
-                }
-            }
+            hook(cinder, exports);
             cinder.ready();
         },
         on: {
@@ -104,7 +123,9 @@ const param = (path, name) => { const m = new RegExp(`[?&]${name}=([^&]*)`).exec
 function wrap(method) {
     const original = plain[method];
     return function (options, callback, ...rest) {
-        let held;
+        let held, mine;
+        if (itself) try { mine = itself(method, typeof options === "string" ? { url: options } : options); } catch (e) { report("http"); }
+        if (mine) return answered(mine, callback);
         try { held = hold(method, options); } catch (e) { report("http"); }
         if (held && held.waits) return through(held, original, options, callback, rest);
         const result = original.call(this, options, callback, ...rest);
@@ -166,11 +187,7 @@ async function through(held, original, options, callback, rest) {
     try { todo = await decide(held); } catch (e) { report("http"); todo = { send: held.given, path: asked }; }
     if (todo.stop) {
         report("blocked");
-        const { status, body } = todo.stop;
-        const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };
-        if (callback) callback(Object.assign({ hasErr: false }, answer));
-        if (answer.ok) return answer;
-        throw Object.assign(new Error("Stopped by a plugin"), answer);
+        return answered(todo.stop, callback);
     }
     const { send, path, cut } = todo;
     const wanted = wants("response", route);
