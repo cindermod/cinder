@@ -111,6 +111,8 @@ quiet("ShowHiddenChannels: how many, not which", /by server \(text\/all\) 1\/1/)
 // If it is harmless, like the name of a plugin, it goes on the list.
 const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]ontent|[tT]ext|[nN]ame|[fF]ind|Id)|label|topic|query|path|id|key|title|body|details|tags?)\b(?!\s*\()/;
 const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)"];
+// The route a plugin asked for, with ":id" in the place of ids.
+const ROUTES = ["js/cinder.js key", "js/cinder.js job.key"];
 const values = call => {
     const inside = [...call.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map(m => m[1]);
     // What is left without its fixed texts: the other arguments. An error alone is fine there: see errorWords in cinder.js.
@@ -125,7 +127,7 @@ for (const dir of ["plugins", "js"]) for (const file of fs.readdirSync(path.join
         let end = m.index + m[0].length, depth = 1;
         const from = end;
         for (; depth && end < source.length; end++) depth += (source[end] === "(") - (source[end] === ")");
-        for (const v of values(source.slice(from, end - 1))) if (PRIVATE.test(v) && !HARMLESS.includes(v) && !/^[\w.]+\.length( - [\w.]+\.length)?$/.test(v)) found.push(`${dir}/${file}:${source.slice(0, from).split("\n").length} ${v}`);
+        for (const v of values(source.slice(from, end - 1))) if (PRIVATE.test(v) && !HARMLESS.includes(v) && !ROUTES.includes(`${dir}/${file} ${v}`) && !/^[\w.]+\.length( - [\w.]+\.length)?$/.test(v)) found.push(`${dir}/${file}:${source.slice(0, from).split("\n").length} ${v}`);
     }
 }
 check("no log line has a name, an id, a link or a text in it", found, []);
