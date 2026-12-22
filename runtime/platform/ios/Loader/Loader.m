@@ -237,6 +237,7 @@ static NSString *word(NSString *text) {
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
         }
+        CinderHost.shared.isPhoenix = [self phoenixLoaded];
         CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
                           ^{ [self count:@"draft"]; });
         [self cinder];
@@ -245,18 +246,31 @@ static NSString *word(NSString *text) {
 }
 
 // A plugin that says it protects something must not say so while nothing of Cinder runs. Nothing can be held back then, so
-// the user hears it, once in each such start. Phoenix has its own (Phoenix.m).
+// the user hears it, once in each such start. In Phoenix nothing is held back in any start: about that the user hears
+// once for each plugin.
 - (void)sayAbsent {
-    if (!self.absent || [self phoenixLoaded]) return;
+    if ([self phoenixLoaded]) {
+        NSArray<NSString *> *names = CinderHost.shared.untold;
+        if (names.count && [self warn:[NSString stringWithFormat:@"%@ %@ on, but %@ protect anything in this version of Discord yet. What %@ there to hide still goes out.",
+                [names componentsJoinedByString:@", "], names.count == 1 ? @"is" : @"are", names.count == 1 ? @"doesn’t" : @"don’t", names.count == 1 ? @"it is" : @"they are"]])
+            [CinderHost.shared told:names];
+        return;
+    }
+    if (!self.absent) return;
     self.absent = NO;
     NSArray<NSString *> *on = CinderHost.shared.protectors;
     if (!on.count) return;
-    NSString *text = [NSString stringWithFormat:@"%@ %@ on, but Cinder isn’t running in this start of Discord%@. Nothing is protected until it runs again.",
-                      [on componentsJoinedByString:@", "], on.count == 1 ? @"is" : @"are", self.skipsLeft || self.messages == CinderMessagesStateSkipped ? @", because Discord closed unexpectedly" : @""];
+    [self warn:[NSString stringWithFormat:@"%@ %@ on, but Cinder isn’t running in this start of Discord%@. Nothing is protected until it runs again.",
+                      [on componentsJoinedByString:@", "], on.count == 1 ? @"is" : @"are", self.skipsLeft || self.messages == CinderMessagesStateSkipped ? @", because Discord closed unexpectedly" : @""]];
+}
+
+- (BOOL)warn:(NSString *)text {
+    UIViewController *top = [self topController];
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Not protected" message:text preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"Cinder’s settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showSettings]; }]];
     [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
-    [[self topController] presentViewController:alert animated:YES completion:nil];
+    [top presentViewController:alert animated:YES completion:nil];
+    return top != nil;
 }
 
 // Discord opens PhoenixFatClient with dlopen, and only when it starts that client.

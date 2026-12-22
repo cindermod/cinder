@@ -69,7 +69,7 @@ const plain = sent => () => ({ default: {
 }
 {   // ---- the rest of a message, by Discord's names ----
     const sent = [];
-    const p = await startPhone({ discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
+    const p = await startPhone({ reads: "sending", discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput } });
     let body;
     p.C.http = (key, path, status, text) => { body = JSON.parse(text); return JSON.stringify({ ...body, flags: 4096, allowed_mentions: { parse: [], replied_user: false } }); };
     const options = { messageReference: { channel_id: "1", message_id: "2" }, stickerIds: ["3"], location: "chat_input" };

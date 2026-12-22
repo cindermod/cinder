@@ -519,6 +519,47 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     await e.typing();
     check("or as they were the last time", e.leaks(), ["typing", "typing"]);
 }
+{   // ---- uploaded, and then the plugin goes off: nobody looks at the message any more, and the names still agree ----
+    for (const [what, file, change] of [["as it was", {}], ["converted by Discord", { converted: "Anna passport.webp" }], ["named anew by Discord afterwards", {}, f => { f.filename = "Anna passport.webp"; }]]) {
+        const b = await begin({ upload: { early: true } }), f = b.up.file(MINE, file);
+        await b.end(b.up.choose("1", f));
+        const [under] = b.server.sent.at(-1).body.files.map(x => x.filename);
+        for (const name of NAMES) b.p.setPlugin(name, false);
+        await spin(b.p);
+        change?.(f);
+        const crossed = [], from = b.p.host.from;
+        b.p.host.from = (s, id, name, args) => { if (id === "message.send") crossed.push(args); return from(s, id, name, args); };
+        await b.file(f);
+        await b.file(f, "look", { location: "explicit_retry" });
+        check(`${what}: under the name of its upload, also when it is sent again`, [b.names(), LEAK.test(under), b.leaks(), b.d.alerts], [[under, under], false, [], []]);
+        check(`${what}: and Cinder's runtime sees nothing of it`, crossed, []);
+    }
+    // Not only a message, and also when message.send is left out: the last look at the request does it.
+    const others = {
+        "a forum post": f => ["/channels/1/threads", { name: "post", message: { content: "x", attachments: f } }],
+        "a command": f => ["/interactions", { type: 2, data: { attachments: f } }],
+        "JSON text": f => ["/channels/1/messages", JSON.stringify({ content: "x", attachments: f })],
+        "a message with another file that is new": f => ["/channels/1/messages", { attachments: [...f, { id: "1", filename: "b.png", uploaded_filename: "0c5e/b.png" }] }],
+    };
+    for (const without of [[], ["message.send"], ["http.request", "message.send"]]) {
+        const b = await begin({ upload: { early: true } }), f = b.up.file(MINE);
+        await b.end(b.up.choose("1", f));
+        const [under] = b.server.sent.at(-1).body.files.map(x => x.filename);
+        b.p.setPlugin("AnonymiseFileNames", false);
+        await spin(b.p);
+        if (without.length) for (const id of without) b.p.host.state(b.p.discord.session, id, "missing");
+        for (const [what, make] of Object.entries(others)) {
+            b.server.sent.length = 0;
+            const status = await b.post(...make([{ id: "0", filename: MINE, uploaded_filename: f.uploadedFilename }])), text = JSON.stringify(b.server.sent.at(-1)?.body);
+            check(`${what}${without.length ? `, without ${without.join(" and ")}` : ""}: goes at once, under the name of the upload`, [status, text.includes(under), LEAK.test(text), text.includes("b.png"), b.d.alerts.length], [200, true, false, what.includes("new"), 0]);
+        }
+    }
+    // What was uploaded as it is stays as it is, and a new name from the user counts.
+    const b = await begin({ plugins: ["silentTyping"], upload: { early: true } }), f = b.up.file(MINE);
+    await b.end(b.up.choose("1", f));
+    await b.post("/channels/1/messages", { attachments: [{ id: "0", filename: "another.png", uploaded_filename: f.uploadedFilename }] });
+    check("a file that no plugin has named: as Discord sends it", b.names(), ["another.png"]);
+}
 {   // ---- a request for places: only its list has names, and those are the plugins' ----
     const file = more => ({ id: "0", filename: MINE, file_size: 1, ...more }), go = async (body, name) => { const b = await begin(); return [await b.post("/channels/1/attachments", body), b.leaks(), b.d.alerts.length]; };
     for (const [what, body] of Object.entries({ "a list beside it": { files: [file()], attachments: [{ id: "0", filename: MINE }] }, "an object beside it": { files: [file()], note: { filename: "b.png" } }, "the name in another field": { files: [file({ title: MINE })] },

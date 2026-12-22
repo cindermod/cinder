@@ -63,6 +63,7 @@ export default definePlugin({
     name: "AddAttachments",
     description: "Allows you to add new attachments while editing messages",
     authors: [Devs.Lumap],
+    readsMessages: true,
 
     contextMenus: {
         message(children, { message }) {

@@ -72,6 +72,8 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 
 A plugin that keeps something private says so in its file with one or more of these words: `protects: ["file names"]`. While it is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)). `--plugins` says which plugin protects what.
 
+That is so in Discord’s React Native client. In its Phoenix client on iOS none of this waits yet, and all of it goes out. The page of each such plugin says so there.
+
 <!-- protects -->
 
 | Word | What waits |
@@ -137,7 +139,7 @@ Changing what this device tells Discord about itself (`gateway.send`) isn’t av
 | FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.first`. |
 | GifPaste | Passes “insert” instead of “send” when a GIF is picked. | Yes, as a value: the choice `gifs.tap`. |
 | ImageLink | Answers no to “hide the text that is only this picture’s link”. | Yes, as a value: the choice `messages.imageLink`. |
-| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | No. On phones the same work is JavaScript on Discord’s side, so that message texts stay there. |
+| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines. |
 | NoMaskedUrlPaste | Answers “not a link” when pasting over a selection. | No. Inside Discord’s editor. |
 | NoPendingCount | Answers 0 for the number of friend requests and takes message requests out of the total. | Yes, as a value: the choice `requests.friendCount`. |
 | NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now. |

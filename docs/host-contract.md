@@ -268,10 +268,11 @@ What a client has to do:
 - Several held messages go back into the box in the order they were written, before what was typed since. A held message must have a way out: once that plugin, or Cinder, is off in the saved settings, it goes out, also when the runtime is what fails.
 - On, and not working, is any of these: off after a crash (`isOff(name)`, see [crash-notes.md](crash-notes.md)), a part it needs is left out or isn’t in this version of Discord, it doesn’t run, it failed, or there was no answer. Then:
   - What Discord reports by itself (typing, tracking) is stopped without a word. Discord hears that it arrived, so nothing piles up.
-  - Something the user sends waits, and is back in the box meanwhile. One question, the same in both of Discord’s clients: “Try again” (after a crash it runs the plugin again, `decide(name, true)`), “Send anyway”, “Not now”, and after a crash also “Switch it off” (`decide(name, false)`).
+  - Something the user sends waits, and is back in the box meanwhile. One question, in the same words in each client that asks: “Try again” (after a crash it runs the plugin again, `decide(name, true)`), “Send anyway”, “Not now”, and after a crash also “Switch it off” (`decide(name, false)`).
   - “Send anyway” sends exactly what is in the box, once, without any plugin, and lets its files go with it. That belongs to these files themselves, not to their names, and to that message in its chat: it ends when the message has gone, fails, is cancelled (for good, also if Discord uses the same object again) or is sent anew, and other messages don’t touch it. Nothing is put into a name or a request for it: the file only notes that its name is read while Discord makes its request. So another file of the same name still waits, and one that Discord converts first isn’t asked about twice. A file the user took out meanwhile doesn’t go: then nothing is sent, and the rest stays in the box. The next message is asked about again, and a question is only ever about one message. If Discord has renamed what `message.send` needs, the client only notes which files are sent together, so that there is still one question for them. If `message.send` is left out after a crash, nothing touches Discord’s functions for messages, and there is a question for each file. It is never saved.
   - Cinder’s page shows such a plugin as on, says that it holds something back, and can always switch it off. “Change my messages” switched off is a way out for files, not for typing and tracking.
 - When Discord’s functions for requests can’t be found, or nothing of Cinder runs in a start, nothing can be held. Then the user is told in a dialog, once in each such start.
+- **That is how it is in Discord’s React Native client. In Phoenix on iOS nothing is held back yet:** a message goes out as it is when there is no answer, and uploads, typing and tracking don’t come by Cinder. So every plugin that protects something says on its page there that it protects nothing, and shows no “Protects” line. The user is also told in a dialog when switching one on, and once at the start about one that is on already.
 
 **Links**
 - Links to Discord itself (`https://discord.com/users/<id>`, `/channels/...`, invites) are opened inside the client that is running. On a phone the system could otherwise open another Discord app.
@@ -317,6 +318,22 @@ A plugin hides one of Discord's rows in the menu of a message by taking it out o
 - `hidesMenuItems` is an array of ids. It counts as it is when the plugin is defined, and anything else in it is ignored (`hidesRows`): the settings and the menu use the same list.
 - A menu that is open is asked again after `requestRedraw()`, so a plugin can show at once what it has, and the rest when it is there (`WhoReacted`: “loading”, then the names). Phoenix on a computer shows it from the next time the menu opens.
 - When it isn't certain which row is meant, nothing is hidden. In React Native a row is recognised by its label in Discord's own translation, which is also how Discord knows which one was tapped. A label that two rows have in this language hides neither.
+
+## Message contents
+
+On a phone, what is in messages reaches Cinder only while a plugin that is on reads messages. On a fresh install none does.
+
+- **Who reads:** a plugin with `readsMessages: true`, and one that protects something in what is sent (`protects`, with a listener for sending). It is taken when the plugin is defined.
+- **What stays with Discord otherwise:** everything but the head of a message: `HEAD` in `runtime/host/message.mjs`. Its id, channel, server, type, flags, times, author, and the id of the message it answers. A message without contents has `bare: true`. In the runtime its contents are empty, and a plugin that reads them all the same is named once in the log.
+- **How a client knows:** it asks when it starts, `from(session, ":host", "contents", "[]")`, which gives `true` or `false`, and it gets `:host` `contents(on)` at each change. As long as it doesn't know, it is false.
+- **Every way in:** the gateway, the rows of the chat, the menu, a tap, sending and editing, the message box, Discord's answers with messages in them, and what a plugin asks Discord for itself. In React Native, `messageOf` and `cinder.contents()` decide it for all of them. A new feature that passes on a message uses those.
+- **Sending:** the client asks only when a plugin listens (`listening(["send", "edit"])`). While none that is on reads messages, and as long as the runtime hasn't said whether one does, it gives the body without text and file names, and takes only the other fields back, such as the flags. A file keeps the name of its upload in every request, whichever plugins are on by then (`react-native/lib/filenames.js`).
+- **When the last one goes off,** the runtime forgets the messages it kept. When the first goes on, it loads those of the open chat once.
+- The build (`build.mjs`) refuses a plugin that reads contents without saying so, or that changes whole messages without having them.
+- On desktop nothing is held back. The settings of the Settings plugin list the same plugins there.
+- The settings count a plugin that the user has on, also when it hasn't started: it will read messages as soon as it does.
+
+`runtime/test/phone_contents_test.mjs` uses all of these ways with every plugin that doesn't say it reads messages.
 
 ## Still to do in the shared runtime
 

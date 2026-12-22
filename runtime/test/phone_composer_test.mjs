@@ -8,7 +8,7 @@ const round = async p => { for (let i = 0; i < 4; i++) await p.settle(); };
 const start = async (options = {}) => {
     const box = makeBox(), d = makeDiscord(), system = others(options.system);
     for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait"]) delete system[id];
-    const p = await startPhone({ ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
+    const p = await startPhone({ reads: true, ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
     p.C.setSelected("1");
     p.crossed = [];
     p.host.from = (from => (s, id, name, args) => { p.crossed.push(`${id} ${name} ${args}`); return from(s, id, name, args); })(p.host.from);
@@ -197,7 +197,7 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
 }
 {   // ---- several that come back: in the order they were written, whichever is decided first ----
     const begin = async () => {
-        const { box, p } = await start(), chat = box.open(p, "1"), waiting = new Map();
+        const { box, p } = await start({ reads: "sending" }), chat = box.open(p, "1"), waiting = new Map();
         let last = 1000;
         // The runtime decides in the order they were sent. The client doesn't count on it: some it holds by itself.
         p.host.from = (from => (s, id, name, args) => {

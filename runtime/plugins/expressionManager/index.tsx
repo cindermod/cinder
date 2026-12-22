@@ -391,6 +391,7 @@ export default definePlugin({
     description: "Allows you to clone and delete emojis",
     tags: ["Emotes", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz, Devs.Kyuuhachi],
+    readsMessages: true,
     settings,
 
     contextMenus: {

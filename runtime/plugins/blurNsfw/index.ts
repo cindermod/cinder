@@ -174,6 +174,7 @@ export default definePlugin({
     description: "Blur attachments in NSFW channels until hovered",
     tags: ["Privacy", "Appearance"],
     authors: [Devs.Ven],
+    readsMessages: true,
     settings,
     requires: ["message.look"],
     protects: ["NSFW pictures"],   // on phones: blurred until this has said in which channels
