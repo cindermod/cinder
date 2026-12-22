@@ -143,6 +143,11 @@ def main(out=None):
             compat[osarch]["builds"][PAUSED_BUILD] = {"status": "ok", "cinder": "0.8.0", "gate": False}
         for ch in ("stable", "ptb", "canary"):
             lurl, lsha, _ = pins[LATEST]
+            was = os.path.join(fix, lurl[len("https://"):])
+            lurl = lurl.replace("stable", ch)     # each channel has packages of its own (here all with the same content)
+            if ch != "stable":
+                with open(was, "rb") as f:
+                    write(os.path.join(fix, lurl[len("https://"):]), f.read())
             v = [int(x) for x in LATEST.split(".")]
             api = {"modules": {}, "full": {"host_version": v, "package_sha256": lsha, "url": lurl}, "deltas": []}
             q = f"channel={ch}&platform={plat}&arch={cdn}"

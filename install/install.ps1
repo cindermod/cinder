@@ -1064,8 +1064,11 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
-    if ($Channel -and $script:WrongAnswers -contains $Channel -and -not ($Channel -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
-        Fail "Discord's answer for its $Channel channel names a package of another channel. Nothing was changed. Try again later."
+    # The PTB or canary app Cinder downloaded is gone: only that channel again, never another one unasked.
+    $own = Own-Channel
+    $gone = -not $script:Phx -and -not $Channel -and $own -ne 'stable'
+    if (($Channel -or $gone) -and $script:WrongAnswers -contains $own -and -not ($own -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
+        Fail "Discord's answer for its $own channel names a package of another channel. Nothing was changed. Try again later."
     }
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
@@ -1073,18 +1076,16 @@ function Choose-Phoenix {
     # The default: with -Channel, that channel's latest build; else the pinned build (the one this
     # release was tested with) if Cinder supports it, else the newest build Cinder supports.
     $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
-    # The PTB or canary app Cinder downloaded is gone: only that channel again, never another one unasked.
-    $own = Own-Channel
-    $gone = -not $script:Phx -and -not $Channel -and $own -ne 'stable'
     $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
         elseif ($gone) { $offers | Where-Object { $_.Channel -eq $own -and $_.Supported } | Select-Object -First 1 }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
     # Discord's latest stable build is the pinned one: listed once, as that
     if (-not $ok -and $Channel -eq 'stable') { $ok = $pinOk }
-    # A repair never goes back to an older build of the same channel by itself: the app that is there stays.
+    # Never back to an older build of the same channel by itself: a repair keeps the app that is there, and so does an
+    # install over Cinder's own app.
     $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
-    if ($Repair -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+    if (($Repair -or $script:PhxOwned) -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
         $ok = $null
         if (-not (Supported $script:PhxVersion)) {
             Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
