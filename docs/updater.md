@@ -51,13 +51,9 @@ What works on main:
 
 What is still missing (see "Work plan"):
 
-1. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
-   offers a newer release only when a new Discord build arrives (before Discord starts),
-   without modes or rollback (`copy_app` removes `app.old` at once). Branch
-   `feat/linux-self-update` (#206).
-2. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 1.
-   Branch `feat/linux-updater-page` (#207).
-3. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
+1. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows).
+   Branch `feat/linux-updater-page` (#207). The self-update itself is in: see [Linux](#linux).
+2. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
 
 ## The release manifest and channels
 
@@ -99,7 +95,9 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 
 ## Checks
 
-1. HTTPS only, redirects only to HTTPS (`file:` and local folders only with
+1. HTTPS only, redirects only to HTTPS. Every request goes through `patcher/net.py`: on Windows the system
+   itself checks the server's certificate (truststore), because Python's own check fails on a new PC, where
+   the root certificate isn't in the Windows store yet. The check is never switched off. (`file:` and local folders only with
    `CINDER_ALLOW_LOCAL=1`, which the launcher reads as the installers do; the installers also
    allow them in a dry run).
 2. The manifest must be schema 1, name `cinder`, and newer than what is installed.

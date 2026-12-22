@@ -14,8 +14,10 @@
 #                       install moves to another Phoenix)
 #   --check-update      is the Discord build installed (or about to be) supported by a Cinder release?
 #                       If not, ask: pause Cinder, skip the Discord update, or uninstall
-#   --mode replace|alongside   opening "Discord" opens Cinder (replace, default), or Cinder is a
-#                       separate app next to stock Discord (alongside)
+#   --mode replace|alongside   opening "Discord" opens Cinder (replace), or Cinder is a separate app
+#                       next to stock Discord (alongside). Without it Linux keeps the last install's
+#                       mode, else takes alongside when a regular Discord app is installed and replace
+#                       when not. macOS asks (replace is the default)
 #   --phoenix PATH      use this Phoenix install
 #   --channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel
 #   --dir DIR           where a downloaded Phoenix goes (Linux; default ~/.local/opt/cinder-phoenix;
@@ -121,6 +123,8 @@ ui_setup() {
    # Recording the screen in tests (install/tests/record.py): draw as on a terminal.
    [ -n "${CINDER_TEST_TTY:-}" ] && [ -n "$dry_run" ] && tty_out=1 unicode=1
    if [ -z "$yes" ] && (exec 3<>/dev/tty) 2>/dev/null; then tty_in=1; fi
+   # Tests (install/tests/run_sh.sh): take the defaults, also when a developer runs them in a terminal.
+   [ -n "${CINDER_TEST_NO_TTY:-}" ] && [ -n "$dry_run" ] && tty_in=
    [ -n "$tty_out" ] && [ -z "${NO_COLOR:-}" ] && color=1
    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8* | *utf8* | *UTF8* | *utf-8*) unicode=1 ;; esac
    [ "$(uname -s 2>/dev/null)" = Darwin ] && unicode=1
@@ -179,22 +183,90 @@ kill_tree() {
    return 0
 }
 
+# The log on stdin without what nobody should share when they ask for help: what follows the site in an address, the
+# user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py, for lines of this script. LC_ALL=C: a
+# byte that isn't UTF-8 must not stop it.
+clean_log() {
+   LC_ALL=C sed -E -e 's!([A-Za-z0-9+.-][A-Za-z0-9]:(\\*/){2})([^[:space:]/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(:[0-9]+)?)[^[:space:]"<>`]*!\1\4!g' \
+      -e 's!([A-Za-z0-9+.-][A-Za-z0-9]%(25)*3[Aa](%(25)*2[Ff]){2})[^[:space:]"<>`]*!\1!g' \
+      -e 's!((:|[/\\][A-Za-z])[/\\]+[Uu][Ss][Ee][Rr][Ss][/\\]+|\\[/\\]*[Uu][Ss][Ee][Rr][Ss][/\\]+|/[/\\]*[Uu][Ss][Ee][Rr][Ss]\\[/\\]*)[^\\/:"<>|]+!\1~!g' \
+      -e 's!(/+Users/+|/+home/+)[^\\/:"<>|[:space:]]+!\1~!g' -e 's!(^|[^0-9.]|[^0-9][.])([1-9][0-9]{15,})!\1:id!g'
+}
+
+# People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
+# A shell can't look at a file and write to the same one, so it never writes to a log at all: it makes a new file beside
+# it and gives that the log's name. Renaming replaces the name and never follows it, so nothing behind it is touched even
+# if somebody swaps it in between. plain_log keeps what isn't a plain file with one name just where it is.
+# (open_log in patcher/buildinfo.py. This runs before there is a Python.)
+plain_log() {
+   if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
+   [ -w "$1" ] && [ -n "$(find "$1" -prune -type f -links 1 2>/dev/null)" ]   # (renaming could replace a read-only one)
+}
+# put_log FILE: stdin becomes this log.
+put_log() {
+   put_tmp=$(mktemp "$(dirname "$1")/.log.XXXXXX" 2>/dev/null) || return 1
+   if cat >"$put_tmp" 2>/dev/null && plain_log "$1" && mv -f "$put_tmp" "$1" 2>/dev/null; then return 0; fi
+   rm -f "$put_tmp"
+   return 1
+}
+
+# The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
+# again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py). Only in a folder of the user's own; it may be a link to one.
+# Never in the folders inside it (ptb, canary): this script writes no log there, and a link could lead anywhere.
+log_note="Cinder's log (2). "
+# log_start FILE: "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign".
+# As log_start in patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
+log_start() {
+   [ -s "$1" ] || { echo empty; return 0; }
+   head -c 4096 "$1" 2>/dev/null | tr -d '\000\r' | LC_ALL=C awk -v name="${1##*/}" -v note="$log_note" '
+      BEGIN { d = "[0-9]"; dd = d d; day = dd dd "-" dd "-" dd; time = dd ":" dd ":" dd
+              launcher = "^" day " " time "," dd d " "
+              shape = name ~ /^(vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
+      NR == 1 { sub(/^\357\273\277/, "") }
+      /^[ \t]*$/ { next }
+      !seen { seen = 1
+         if (index($0, "Cinder\047s log") == 1) { said = index($0, note) == 1 ? "now" : "older"; exit }
+         if ($0 ~ shape) { said = "older"; exit }
+         if (name !~ /^launcher[.]/) { said = "foreign"; exit } }
+      $0 ~ launcher || /^(cinder: |Cinder: |Cinder |Discord .* Cinder)/ { said = "older"; exit }
+      END { print said ? said : seen ? "foreign" : "older" }'
+}
+restart_old_logs() {
+   [ -O "$1" ] || return 0
+   for old_log in vpcore cinder launcher redirect install; do
+      for old_log in "$1/$old_log.log" "$1/$old_log.log.1"; do
+         [ -s "$old_log" ] && plain_log "$old_log" || continue
+         [ "$(log_start "$old_log")" != older ] || first_line | put_log "$old_log"
+      done
+   done 2>/dev/null
+   return 0
+}
+first_line() { printf '%sNo names, texts, links or ids\n' "$log_note"; }
+
 # Every run's log goes on the end of install.log in the state folder, under a header line
 # (install.log.1 holds the older runs once it passes 1 MB). A finished uninstall took install.log
 # away with the rest and adds nothing. A dry run keeps only its own log, in the temp folder.
 keep_run_log() {
    [ -n "${log:-}" ] && [ -s "$log" ] || return 0
    if [ -n "${dry_run:-}" ]; then
-      cp "$log" "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" 2>/dev/null
+      { first_line; clean_log <"$log"; } | put_log "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}"
       return 0
    fi
    [ -n "${state_dir:-}" ] || return 0
    [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
    mkdir -p "$state_dir" 2>/dev/null || return 0
+   restart_old_logs "$state_dir"
    kept=$state_dir/install.log
-   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
+   if ! [ -O "$state_dir" ] || ! plain_log "$kept" || [ "$(log_start "$kept")" = foreign ]; then
+      printf '  This run is not logged: %s is not a log of Cinder. Move away what is there.\n' "$kept" >&2
+      return 0
+   fi
+   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ] && plain_log "$kept.1" && [ "$(log_start "$kept.1")" != foreign ]; then mv -f "$kept" "$kept.1"; fi
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
-   { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } >>"$kept" 2>/dev/null
+   {
+      if [ -s "$kept" ]; then cat "$kept"; else first_line; fi
+      { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log
+   } 2>/dev/null | put_log "$kept"
    return 0
 }
 
@@ -245,6 +317,18 @@ banner() {
    printf '   %s  / ) (%s   %splugins for Discord'"'"'s new desktop app%s\n' "$c_ember" "$c_reset" "$c_dim" "$c_reset"
    printf '   %s  \\(_)/%s   %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
    printf '\n'
+}
+
+# cinder_cmd: what starts Cinder in this user's terminal (Linux): `cinder`, or its full path when the folder
+# is not on PATH (often so until the next login) or another program of that name comes first.
+cinder_cmd() {
+   [ "$os" = linux ] || { printf cinder; return 0; }
+   case ":$PATH:" in
+      *":$bindir:"*)
+         cc_is=$(command -v cinder 2>/dev/null)
+         case $cc_is in '' | "$bindir/cinder") printf cinder; return 0 ;; esac ;;
+   esac
+   printf '%s/cinder' "$(tilde "$bindir")"
 }
 
 # A path for a command line a person can paste: ~/"rest" (the ~ outside the quotes expands).
@@ -638,7 +722,7 @@ scan_end() {
       )
    elif [ -n "$scan_req" ]; then
       se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset $c_dim(found $scan_found of $scan_total functions)$c_reset"
-      se_rest="      ${c_dim}details: cinder --status$c_reset"
+      se_rest="      ${c_dim}details: $(cinder_cmd) --status$c_reset"
    else
       se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord $c_dim(found $scan_found of $scan_total functions)$c_reset" se_rest=
    fi
@@ -1061,22 +1145,45 @@ discord_url_ok() {
    case ${1#https://"$h"} in /distro/phoenix/*) return 0 ;; *) return 1 ;; esac
 }
 
+# url_channel URL: the channel a Discord package belongs to, from its address.
+url_channel() {
+   case $1 in
+      */distro/phoenix/ptb/*) printf ptb ;;
+      */distro/phoenix/canary/*) printf canary ;;
+      *) printf stable ;;
+   esac
+}
+
+# own_channel: the channel an update may take Discord builds from: the one asked for with --channel, else
+# the one the downloaded app is from. "pinned" is a tested build of stable.
+own_channel() {
+   case ${channel:-${phx_channel:-${prev_channel:-}}} in
+      ptb) printf ptb ;;
+      canary) printf canary ;;
+      *) printf stable ;;
+   esac
+}
+
 # A JSON string or number field from a flat object (Discord's manifest is small and regular).
 json_field() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",}]*\).*/\1/p" | head -n 1; }
 
-# phoenix_offers: lines "label|version|url|sha256|size|tested" in $work/offers, the tested pin first.
+# phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first. For
+# --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
+# answered for with a package of another one, which is never taken.
 phoenix_offers() {
-   offers=$work/offers
+   offers=$work/offers po_wrong=
    : >"$offers"
+   po_channels=${channel:-stable ptb canary}
+   [ "$action" = update ] && po_channels=$(own_channel)
    case $os in linux) plat=linux ;; macos) plat=osx ;; esac
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
       while IFS='	' read -r _ _ v size sha url _; do
          discord_url_ok "$url" || continue
          supported "$v" && ok=1 || ok=0
-         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" >>"$offers"
+         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
       done
-   for ch in ${channel:-stable ptb canary}; do
+   for ch in $po_channels; do
       j=$work/latest-$ch.json
       fetch "$DISCORD_API?channel=$ch&platform=$plat&arch=$cdn_arch" "$j" 2>>"$log" || continue
       full=$(tr -d '\n' <"$j" | sed -n 's/.*"full": *{\([^}]*\)}.*/\1/p')
@@ -1084,9 +1191,10 @@ phoenix_offers() {
       sha=$(printf '%s' "$full" | json_field package_sha256)
       v=$(printf '%s' "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
       discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
+      case ${url#https://*/} in distro/phoenix/"$ch"/*) ;; *) vlog "skipping $ch: $url is not a package of this channel"; po_wrong="$po_wrong $ch"; continue ;; esac
       grep -q "|$v|$url|" "$offers" && continue
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
-      printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" >>"$offers"
+      printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done
 }
 
@@ -1497,9 +1605,12 @@ do_install() {
    fi
 
    # (an install made some other way is taken over: no install.conf or saved install.sh yet)
-   if [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
-      [ "$installed_version" = "$release_build" ] &&
-      { [ -z "$phx_owned" ] || ! pinned_newer; }; then
+   same_cinder=
+   [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
+      [ "$installed_version" = "$release_build" ] && same_cinder=1
+   # (with --channel the user asks for a Discord build too: looked for first)
+   # (with no Discord app there, there is something to do: choose_phoenix)
+   if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
       section "Up to date"
       say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
       return 0
@@ -1507,8 +1618,13 @@ do_install() {
 
    # ---- questions first, then the work runs without stopping
    want_phoenix=
-   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && pinned_newer; }; then
+   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && maybe_newer; }; then
       choose_phoenix
+   fi
+   if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
+      section "Up to date"
+      say "  Cinder $release_build is installed, and no newer Discord build for it was found."
+      return 0
    fi
    if [ -z "$mode" ]; then
       if [ -n "$prev_mode" ] && { [ "$action" != install ] || [ -n "$yes" ] || [ "$os" = linux ]; }; then mode=$prev_mode
@@ -1615,9 +1731,30 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
 
 main_role() { [ "$os" = linux ] && echo bundle || echo installer; }
 
+# (the tested build of the user's own channel only: a PTB or Canary app doesn't move to stable's)
 pinned_newer() {
    p=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $3 }' "$man")
+   pn_url=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $6 }' "$man")
+   [ "$(url_channel "$pn_url")" = "$(own_channel)" ] || return 1
    [ -n "$p" ] && [ -n "$phx_version" ] && [ "$p" != "$phx_version" ] && version_ge "$p" "$phx_version"
+}
+
+# maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
+# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
+maybe_newer() {
+   pinned_newer && return 0
+   [ "$action" = update ] && [ "$(own_channel)" != stable ]
+}
+
+# newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
+# newer than VERSION, else $keep.
+newest_offer() {
+   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" '
+      function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
+         for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
+         return 1 }
+      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+      END { print (line ? line : keep) }' "$offers"
 }
 
 choose_phoenix() {
@@ -1627,28 +1764,64 @@ choose_phoenix() {
       die "no Phoenix install found. Install Discord's new desktop app first (or pass --phoenix PATH)."
    fi
    [ -z "$phx" ] && vlog "No Phoenix install found. Cinder can download it from Discord's own servers."
-   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; a newer tested build is available."
+   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; looking for a newer build."
    phoenix_offers
-   [ -s "$offers" ] || { [ -n "$phx" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
+   # cp_switch: another channel than the app's was asked for (or there is no app of Cinder's yet)
+   cp_own=$(own_channel) cp_gone='' cp_switch=''
+   if [ -n "$channel" ] && { [ -z "$phx_owned" ] || [ "$(channel=''; own_channel)" != "$cp_own" ]; }; then cp_switch=1; fi
+   case $cp_own in ptb) cp_name=PTB ;; canary) cp_name=Canary ;; *) cp_name=stable ;; esac
+   # (for stable the release's own tested build is still right)
+   case " $po_wrong " in *" $cp_own "*) grep -q "|$cp_own\$" "$offers" ||
+      die "Discord's answer for its $cp_name channel names a package of another channel. Nothing was changed. Try again later" ;; esac
+   [ -s "$offers" ] || { [ -n "$phx" ] && [ -z "$cp_switch" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
    set --
    while IFS='|' read -r label _; do set -- "$@" "Download $label"; done <"$offers"
    if [ -n "$phx" ]; then set -- "$@" "Keep Phoenix $phx_version"; else set -- "$@" "Cancel (install Phoenix yourself, then run this again)"; fi
    keep=$#
-   if [ "$action" = update ]; then
-      # --update: the newest build this release supports, and never older than what is installed.
-      pick=$(awk -F'|' -v cur="${phx_version:-0}" -v keep="$keep" '
-         function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
-            for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
-            return 1 }
-         $6 == 1 && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
-         END { print (line ? line : keep) }' "$offers")
+   # The PTB or Canary app Cinder downloaded is gone: only that channel again, never another one unasked.
+   [ -z "$phx" ] && [ -z "$channel" ] && [ "$cp_own" != stable ] && { [ -z "$verbose" ] || [ -z "$tty_in" ]; } && cp_gone=1
+   # --channel ptb or canary with nobody to ask (--yes, no terminal): that channel's build, or none
+   cp_named=''
+   [ -n "$channel" ] && [ "$cp_own" != stable ] && [ -z "$tty_in" ] && cp_named=1
+   if [ "$action" = update ] || [ -n "$cp_gone$cp_named" ]; then
+      # The newest build of the user's own channel that this release supports, and never older than what
+      # is installed from that channel.
+      cp_cur=${phx_version:-0}
+      [ -z "$cp_switch" ] || cp_cur=0
+      pick=$(newest_offer "$cp_cur")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
-      menu pick 1 "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
+      cp_line=1   # with --channel ptb or canary, that channel's build
+      if [ -n "$channel" ] && [ "$cp_own" != stable ]; then
+         cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
+      fi
+      # Never an older build than the installed one by itself: a repair keeps the app that is there, and so does an
+      # install over Cinder's own app of that channel. Only a choice in the menu goes back.
+      if [ -n "$phx_version" ] && [ "$cp_line" != "$keep" ] &&
+         { { [ -n "$phx_owned" ] && [ -z "$cp_switch" ]; } || { [ -z "$phx_owned" ] && [ "$action" = repair ] && [ "$cp_own" = stable ]; }; }; then
+         cp_new=$(sed -n "${cp_line}p" "$offers" | cut -d'|' -f2)
+         if version_ge "$phx_version" "$cp_new"; then
+            cp_line=$keep cp_switch=
+            if ! supported "$phx_version"; then
+               cp_line=$(newest_offer "$phx_version")
+               [ "$cp_line" != "$keep" ] ||
+                  say "  Cinder $release does not support Discord $phx_version yet. It stays, because the newest build Cinder supports is older. To go back to one, run this installer in a terminal with --channel $cp_own, without --yes, and choose it."
+            fi
+         fi
+      fi
+      menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=1   # the build this release was tested with (phoenix_offers lists it first)
       vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
+      if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
+      else cp_why="Discord named no $cp_name build for $osarch"; fi
+      cp_ways="Nothing was changed. To install $cp_name anyway, run this installer in a terminal with --channel $cp_own, without --yes or --update, and choose its build. To use the stable app instead, run it with --channel stable."
+      [ -z "$cp_gone" ] || die "The Discord $cp_name app that Cinder downloaded is gone, and $cp_why. $cp_ways"
+      if [ -n "$cp_switch" ] && { [ -z "$tty_in" ] || [ "$action" = update ]; }; then   # (nobody chose to keep it)
+         [ "$cp_own" != stable ] || die "$cp_why. Nothing was changed."
+         die "$cp_why. $cp_ways"
+      fi
       [ -n "$phx" ] && return 0
       die "no Phoenix to install Cinder for"
    fi
@@ -1657,8 +1830,8 @@ choose_phoenix() {
    pick_url=$(printf '%s' "$line" | cut -d'|' -f3)
    pick_sha=$(printf '%s' "$line" | cut -d'|' -f4)
    pick_size=$(printf '%s' "$line" | cut -d'|' -f5)
-   pick_channel=
-   case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
+   pick_channel=$(printf '%s' "$line" | cut -d'|' -f7)
+   case $line in Latest\ *) ;; *) [ "$pick_channel" = stable ] && pick_channel= ;; esac   # (saved as "pinned")
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
    # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
@@ -2057,8 +2230,8 @@ summary_install() {
    [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
-         start="cinder (or Discord in your app menu)"
-         [ "$mode" = alongside ] && start="cinder (or Cinder in your app menu)"
+         start="$(cinder_cmd) (or Discord in your app menu)"
+         [ "$mode" = alongside ] && start="$(cinder_cmd) (or Cinder in your app menu)"
          where="$(tilde "$state_dir") (launcher: $(tilde "$bindir/cinder"))"
       else
          start="Discord (or Cinder in ~/Applications)"
@@ -2075,7 +2248,7 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Run cinder --update to update Cinder or cinder --uninstall to remove it."
+   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
@@ -2095,7 +2268,7 @@ $win_result
 $open_line${login_line:+
 $login_line}
 
-To remove Cinder later, run cinder --uninstall in a terminal.${CINDER_SETUP_VERSION:+
+To remove Cinder later, run $(cinder_cmd) --uninstall in a terminal.${CINDER_SETUP_VERSION:+
 (Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" --cancel-label=Close || return 0
    [ -n "$dry_run" ] && { vlog "would open $bindir/cinder"; return 0; }
    # (fd 9: cinder-setup's lock, which Discord must not keep)
@@ -2222,9 +2395,8 @@ do_check_update() {
    offered=
    if [ -n "$phx_owned" ]; then
       # Cinder's own Phoenix only changes when this script installs a build: ask Discord what is new.
-      ch=${phx_channel:-${prev_channel:-stable}}
-      [ "$ch" = pinned ] && ch=stable
-      channel=$ch
+      channel=
+      channel=$(own_channel)
       phoenix_offers
       offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
    fi
@@ -2269,8 +2441,8 @@ do_check_update() {
                         write_file "$state_dir/update-request.json" 644 "$rq"
                         say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
                      else
-                        say "Not updated; Cinder stays paused for Discord $target. To update: cinder --update-now"
-                        [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run cinder --update-now to install it."
+                        say "Not updated; Cinder stays paused for Discord $target. To update: $(cinder_cmd) --update-now"
+                        [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run $(cinder_cmd) --update-now to install it."
                      fi ;;
                esac
             fi
@@ -2366,7 +2538,7 @@ install_offered() {
 # later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
 # manifest-signing PR).
 check_run_update() {
-   if [ "$os" = linux ]; then cru_how="cinder --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
+   if [ "$os" = linux ]; then cru_how="$(cinder_cmd) --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
    # the version comes from the unsigned manifest and goes into a window: version characters only
    case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
    ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
@@ -2383,7 +2555,6 @@ check_run_update() {
    fi
    say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
    action=update yes=1
-   [ -n "$offered" ] && [ "$offered" != "$current" ] && channel=${phx_channel:-stable}
    do_install
 }
 

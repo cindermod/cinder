@@ -45,6 +45,7 @@
 #include "core/plugins.h"
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 namespace {
 
@@ -118,7 +119,7 @@ void worker() {
         try {
             job.run(voice);   // voice may be null: the job answers without it
         } catch (const std::exception& e) {
-            vp_log("VcNarrator: %s", e.what());
+            vp_log("VcNarrator: %s", cinder_error_kind(e).c_str());
         }
     }
 }

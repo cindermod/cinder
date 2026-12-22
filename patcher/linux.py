@@ -349,7 +349,7 @@ def cannot_run(path):
             "mounted noexec")
 
 
-def require_scanner():
+def require_scanner(conf=None):
     """The scanner to run: there and executable."""
     path = scanner_binary()
     if not path and os.path.isfile(os.path.join(REPO, "install-linux.sh")):   # a checkout
@@ -357,7 +357,7 @@ def require_scanner():
                  "`cargo build --release --manifest-path scanner/Cargo.toml` (./install-linux.sh does)")
     if not path:   # an installed app or a release bundle
         sys.exit(f"cinder: {SCANNER} (the scanner) is missing from {REPO}: reinstall Cinder "
-                 "(cinder --update, or the one-line installer)")
+                 f"({cinder_command(conf)} --update, or the one-line installer)")
     if not os.access(path, os.X_OK):
         sys.exit(cannot_run(path))
     return path
@@ -665,7 +665,7 @@ def symbol_map(phoenix, cache_path, rescan=False):
         os.replace(cache_path + ".new", cache_path)
         return m, errors
 
-    scanner = require_scanner()
+    scanner = require_scanner(load_conf(os.path.dirname(os.path.abspath(cache_path))))
     import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
     notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
@@ -755,7 +755,7 @@ def prepare(phoenix, runtime, root, rescan=False):
         # No stamp is written, so the launcher checks again at the next start (a fixed runtime is
         # picked up without a reinstall).
         sys.exit(f"cinder: this system cannot load Cinder's runtime ({why}); Discord starts without "
-                 "Cinder. A Cinder release built for this system fixes it (cinder --update).")
+                 f"Cinder. A Cinder release built for this system fixes it ({cinder_command(load_conf(root))} --update).")
     rt = os.path.join(root, "runtime")
     os.makedirs(rt, exist_ok=True)
     m, errors = symbol_map(phoenix, os.path.join(root, "symbols-cache.json"), rescan)
@@ -905,8 +905,9 @@ def exited(root, key, rc, secs, tell=None):
         return 0
     why = f"Discord closed {n} times right after starting with Cinder"
     write_stock(root, key, why)
-    log(f"{why}: it starts without Cinder until Discord or Cinder updates (cinder --retry to try again)")
-    (tell or notify)("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates; now: cinder --retry")
+    retry = cinder_command(load_conf(root)) + " --retry"
+    log(f"{why}: it starts without Cinder until Discord or Cinder updates ({retry} to try again)")
+    (tell or notify)("Discord started without Cinder", f"{why}. It tries again when Discord or Cinder updates; now: {retry}")
     return EXIT_STOCK
 
 
@@ -961,10 +962,17 @@ LAUNCHER = """#!/bin/sh
 data={data}
 py={python}
 cli={cli}
+clean={clean}
 bin={phoenix}
 so={runtime}
+cinder={command}   # how the user starts this script, for the texts below
 rt="$data/runtime"
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
+# What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share: people
+# send that log when they ask for help. buildinfo.py opens it, because >> would write through a link.
+[ -d "$rt" ] || mkdir -p "$rt" 2>/dev/null
+note() {{ mktemp "$rt/say.XXXXXX" 2>/dev/null || echo /dev/null; }}
+say() {{ [ "$1" = /dev/null ] || {{ "$py" "$clean" "$data" <"$1" 2>/dev/null; rm -f "$1"; }}; }}
 # Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
 for arg in "$@"; do
    case "$arg" in
@@ -982,7 +990,7 @@ esac
 # so links keep coming here (and get Cinder again once Cinder can run).
 stock() {{
    [ -x "$bin" ] || exit 1
-   [ -n {desktop_id} ] && (CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >>"$data/launcher.log" 2>&1 &)
+   [ -n {desktop_id} ] && ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
    exec "$bin" "$@"
 }}
 # Cinder's own updates (linux_update.py): a release downloaded and asked for goes in now, before
@@ -999,18 +1007,23 @@ if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-
       grep -Eq '"state": *"(applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
       apply_cli="$data/app.prev/patcher/linux.py"
    fi
-   CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >>"$data/launcher.log" 2>&1
-   [ $? = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
+   said=$(note)
+   CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >"$said" 2>&1
+   rc=$?
+   say "$said"
+   [ $rc = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
 fi
 if [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins} 2>/dev/null)" ]; }}; then
-   (CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >>"$data/launcher.log" 2>&1 &)
+   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --update-check </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
 fi
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so start straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
-   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1
+   said=$(note)
+   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$said" 2>&1
+   say "$said"
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
    exec "$bin" "$@"   # Cinder was uninstalled from the question
 fi
@@ -1023,24 +1036,27 @@ fi
 # the scan failed in itself, too often for this Phoenix and runtime. Said at most once in 18 hours.
 if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    if [ -z "$(find "$rt/told" -mmin -1080 2>/dev/null)" ]; then
-      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: cinder --retry" 2>/dev/null
+      notify-send -a Cinder "Discord started without Cinder" "$(sed -n 2p "$rt/stock"). It tries again when Discord or Cinder updates; now: $cinder --retry" 2>/dev/null
       : >"$rt/told"
    fi
    stock "$@"
 fi
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
-   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >>"$data/launcher.log" 2>&1
-   case $? in
+   said=$(note)
+   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$said" 2>&1
+   rc=$?
+   say "$said"
+   case $rc in
       0) ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
-      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
+      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: $cinder --status" 2>/dev/null
          stock "$@" ;;
    esac
 fi
 # The symbols come from a signed map older than this Cinder: look for a refreshed one now and then, in the
 # background, for the next start (refresh_map).
 if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
-   ( CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >>"$data/launcher.log" 2>&1 & )
+   ( {{ said=$(note); CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$said" 2>&1; say "$said"; }} >/dev/null 2>&1 & )
 fi
 # A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after
 # the scan above, which rewrites it).
@@ -1066,8 +1082,11 @@ trap - TERM HUP INT
 # something other than 0 (0: a second Discord handed its link to the first), or to clear a count.
 secs=$(($(date +%s) - t0))
 if {{ [ "$rc" != 0 ] && [ "$secs" -lt {crash_secs} ]; }} || [ -f "$data/launcher-state.json" ]; then
-   CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" "$rc" "$secs" </dev/null >>"$data/launcher.log" 2>&1
-   [ $? = {exit_stock} ] && stock "$@"   # the crash limit: Discord without Cinder now
+   said=$(note)
+   CINDER_DATA_DIR="$data" "$py" "$cli" --exited "$want" "$rc" "$secs" </dev/null >"$said" 2>&1
+   told=$?
+   say "$said"
+   [ $told = {exit_stock} ] && stock "$@"   # the crash limit: Discord without Cinder now
 fi
 exit $rc
 """
@@ -1101,6 +1120,18 @@ X-Discord-Phoenix-Url-Handler=true
 
 def launcher_path(conf=None):
     return (conf or {}).get("launcher") or os.path.expanduser("~/.local/bin/cinder")
+
+
+def cinder_command(conf=None):
+    """What starts Cinder in the user's terminal: `cinder`, or its full path when its folder is not on PATH or
+    another program of that name comes first (install.sh's cinder_cmd)."""
+    launcher = launcher_path(conf)
+    if shutil.which("cinder") == launcher:
+        return "cinder"
+    home = os.path.expanduser("~") + "/"
+    if launcher.startswith(home):
+        return "~/" + shlex.quote(launcher[len(home):])
+    return shlex.quote(launcher)
 
 
 def git_version(src):
@@ -1168,8 +1199,8 @@ def write_launcher(conf, root):
     # be cut or run).
     q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
-                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
-                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
+                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
+                           runtime=q(conf["runtime"]), command=q(cinder_command(conf)), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
                            relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60)
     with open(launcher + ".new", "w") as f:
@@ -1498,14 +1529,15 @@ def update(root):
 
 # ------------------------------------------------------------------ status and doctor
 
-SHARE_HINT = "Run cinder --doctor --share to preview a report without paths or plugin names. Nothing is sent."
+def share_hint(conf):
+    return f"Run {cinder_command(conf)} --doctor --share to preview a report without paths or plugin names. Nothing is sent."
 
 
 def status(root):
     conf = load_conf(root)
     if not conf:
         print("Cinder is not installed (run install-linux.sh from a checkout).")
-        print(SHARE_HINT)
+        print(share_hint(conf))
         return 1
     print(f"Cinder {conf.get('version', '?')}{'  [dev: loads the checkout build]' if conf.get('dev') else ''}")
     print(f"  launcher   {launcher_path(conf)}")
@@ -1548,11 +1580,11 @@ def status(root):
     why = runtime_load_problem(so) if os.path.isfile(so) else None
     if why:
         print(f"  runtime    CANNOT LOAD on this system, so Discord starts without Cinder: {why[:160]}")
-        print("             a Cinder release built for this system fixes it: cinder --update")
+        print(f"             a Cinder release built for this system fixes it: {cinder_command(conf)} --update")
     st, marker = load_state(root), read_stock(root)
     if marker and ok and os.path.isfile(so) and marker[0] == stamp(ph, so):
         print(f"  stock      Discord starts WITHOUT Cinder: {marker[1]}")
-        print("             until Discord or Cinder updates; `cinder --retry` tries again now")
+        print(f"             until Discord or Cinder updates; `{cinder_command(conf)} --retry` tries again now")
     for e in st["crashes"].values():
         print(f"  crashes    {e['count']} of {CRASH_LIMIT} right after the start (cleared by a start that lasts {CRASH_SECS} s)")
     for e in st["failed"].values():
@@ -1567,7 +1599,7 @@ def status(root):
             mode = "notify"
             with contextlib.suppress(OSError, ValueError, AttributeError):
                 mode = json.load(open(os.path.join(root, "launcher.json"))).get("updates") or "notify"
-            line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available (cinder --update-now)",
+            line = {"idle": "up to date", "available": f"Cinder {u.get('latest')} is available ({cinder_command(conf)} --update-now)",
                     "staged": f"Cinder {u.get('latest')} is downloaded: it goes in at the next start",
                     "failed": "the last check failed"}.get(u.get("state"), u.get("state"))
             when = f", checked {u.get('checked')}" if u.get("checked") else ""
@@ -1578,7 +1610,7 @@ def status(root):
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
-    print(SHARE_HINT)
+    print(share_hint(conf))
     return 0
 
 
@@ -1608,13 +1640,15 @@ def print_health(root):
         print("  health     no report yet (written when Discord starts with Cinder)")
     lines = []
     try:
-        with open(os.path.join(root, "vpcore.log"), errors="replace") as f:
-            for line in f:
-                if "vpcore loaded:" in line:
-                    lines = []
-                elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
-                      and not line[13:].startswith(("symbol ", "field ", "hook "))):
-                    lines.append(line[13:].rstrip())
+        for line in buildinfo.read_log(root, "vpcore.log").splitlines():
+            if "vpcore loaded:" in line:
+                lines = []
+            elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)
+                  and not line[13:].startswith(("symbol ", "field ", "hook "))):
+                lines.append(line[13:].rstrip())
+    except buildinfo.NotALog as e:
+        print(f"  log        vpcore.log isn't written: {e}")
+        return
     except OSError:
         return
     if lines:
@@ -1702,7 +1736,7 @@ def doctor(root):
               "\nInstall the missing programs with your distribution's package manager.")
     else:
         print("\nEverything Cinder can use is there.")
-    print(SHARE_HINT)
+    print(share_hint(conf))
     return 0
 
 
@@ -1809,7 +1843,7 @@ def main():
         print(e.code, file=sys.stderr)
         if scan_failed(root, stamp(phoenix, runtime), e.why) >= FAIL_LIMIT:
             log("the same as at the last start: remembered, Discord starts without Cinder until Discord or Cinder "
-                "changes (cinder --retry scans again)")
+                f"changes ({cinder_command(load_conf(root))} --retry scans again)")
         else:
             log("the next start scans again")
         return EXIT_SCAN_FAILED
