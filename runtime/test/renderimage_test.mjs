@@ -8,12 +8,14 @@ import fs from "node:fs";
 import path from "node:path";
 import { R, bootCinder, bundle, check, done } from "./harness.mjs";
 
-const marks = [];
+const marks = [], sets = [];
+let full = false;   // every slot is busy: the native side answers ""
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true,
-    imageMarker: (src, w, h, r) => { marks.push([src, w, h, r]); return `[img:${src}]`; },
+    imageMarker: (src, w, h, r) => { marks.push([src, w, h, r]); return full ? "" : `[img:${src}]`; },
+    uiSet: (name, json) => { sets.push([name, json]); },
 });
-const [{ describe }] = await bundle(["cinder/ui"]);
+const [{ describe, addSlotRenderer, renderAll }] = await bundle(["cinder/ui"]);
 const h = C.h;
 const d = describe(h("div", null,
     h("img", { src: "https://cdn.discordapp.com/avatars/1/a.png?size=32", width: 20, height: 20, style: { borderRadius: "50%" } }),
@@ -23,7 +25,27 @@ check("<img>: a box of its size holding the native marker, round corners from 50
     [marks.at(-1), text(d).includes("[img:https://cdn.discordapp.com/avatars/1/a.png?size=32]")],
     [["https://cdn.discordapp.com/avatars/1/a.png?size=32", 20, 20, 10], true]);
 
+// A row drawn while every slot was busy has no marker, so no repaint can fill it. ui.js renders each
+// slot again every second: once there is a slot the tree is new and goes to the native side, once.
+full = true;
+addSlotRenderer("setting:Test:pictures", () => h("img", { src: "https://cdn.discordapp.com/embed/avatars/0.png" }));
+renderAll(); renderAll(); renderAll();
+check("no slot free: the row is sent without a picture, once",
+    sets.filter(s => s[0] === "setting:Test:pictures").map(s => s[1].includes("[img:")), [false]);
+full = false;
+renderAll(); renderAll(); renderAll();
+check("a slot free again: the next render sends the picture, once",
+    sets.filter(s => s[0] === "setting:Test:pictures").map(s => s[1].includes("[img:")), [false, true]);
+
+const ui = fs.readFileSync(path.join(R, "ui/ui_inject.cpp"), "utf8"), modal = fs.readFileSync(path.join(R, "ui/modal.cpp"), "utf8");
+check("a component's new tree refreshes the open modal it is drawn in, others don't",
+    /if \(name\.rfind\("setting:", 0\) == 0 \|\| name\.rfind\("modal:", 0\) == 0\) modal_refresh_soon\(\);/.test(ui), true);
+check("the refresh does nothing with no modal open",
+    /void refresh_open_modal\(HWND hwnd\) \{\s*if \(!g_modal_open\.load\(std::memory_order_relaxed\)\) \{ g_refresh_gate\.drop\(\); return; \}/.test(modal), true);
+
 const src = fs.readFileSync(path.join(R, "core/inline_icons.cpp"), "utf8");
+check("every picture download goes through the limit: one place starts them, after Downloads::start",
+    [(src.match(/cinder_fetch/g) ?? []).length, /if \(!g_downloads\.start\(\)\) \{[\s\S]*?cinder_fetch_no_redirect\(/.test(src)], [1, true]);
 check("inline_icons: the shift from the symbol map, only 0 or 8",
     [/g_ri_shift = cinder_field_opt\("render_image_shift", -1\);/.test(src),
      /g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8\) \{[\s\S]{0,200}pi = nullptr;/.test(src)], [true, true]);

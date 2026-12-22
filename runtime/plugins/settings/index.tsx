@@ -34,6 +34,7 @@ export default definePlugin({
     name: "Settings",
     description: "Adds Settings UI and debug info",
     authors: [Devs.Ven, Devs.Megu],
+    requires: ["slot.settingsFooter"],
     required: true,
 
     start() {
