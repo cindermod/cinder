@@ -124,6 +124,7 @@ bool write_code(uint8_t* at, const void* bytes, size_t n) {
     if (task_threads(mach_task_self(), &threads, &count) != KERN_SUCCESS) return false;
     thread_t self = mach_thread_self();
     std::vector<thread_t> held;
+    held.reserve(count);   // now: a stopped thread may hold malloc's lock, so nothing may allocate below
     bool ok = true;
     for (int attempt = 0; attempt < 50; attempt++) {
         held.clear();
