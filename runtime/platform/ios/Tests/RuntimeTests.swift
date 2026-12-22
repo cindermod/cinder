@@ -287,8 +287,8 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(find("TextReplace").reads, true)
         XCTAssertNil(find("NoTrack").reads)
         XCTAssertEqual(chosen(runtime.active), ["MessageLogger"], "only what is on by default")
-        XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
-        XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
+        XCTAssertFalse(runtime.isAvailable(find("SpotifyControls")))
+        XCTAssertEqual(runtime.notes(find("SpotifyControls")).first, "Not available on this platform: sign-in data")
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
         XCTAssertEqual(runtime.notes(find("AlwaysTrust")).first, "Not available on this platform: a change inside Discord")   // and what it can do on phones
         XCTAssertEqual(find("SendTimestamps").options.first?.key, "replaceMessageContents")
@@ -450,11 +450,47 @@ final class RuntimeTests: XCTestCase {
         host.decide("AnonymiseFileNames", again: false)
         XCTAssertFalse(host.isOn("AnonymiseFileNames"), "switched off, although no crash is the reason")
         store.set(Data("{broken".utf8), forKey: SettingsStore.key)
-        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames", "SilentTyping"])
+        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames", "SilentTyping", "IgnoreActivities", "GameActivityToggle"])
         XCTAssertFalse(host.isOn("TextReplace"), "one that protects nothing stays off")
         host.decide("SilentTyping", again: false)
         XCTAssertFalse(host.isOn("SilentTyping"), "there are settings again")
         XCTAssertEqual(Bundled.info.plugins.first { $0.name == "AnonymiseFileNames" }?.protectsLine, "Protects: file names")
+    }
+
+    /// In Discord's Phoenix client nothing is held back, so nothing may say that it is.
+    @MainActor func testNothingIsProtectedInPhoenix() async throws {
+        let store = try defaults(), runtime = CinderRuntime(defaults: store), host = runtime.host
+        func find(_ name: String) throws -> Bundled.Plugin { try XCTUnwrap(Bundled.info.plugins.first { $0.name == name }) }
+        let nothing = "Doesn’t protect anything in this version of Discord yet."
+        let names = try find("AnonymiseFileNames"), typing = try find("SilentTyping"), always = try find("NoTrack"), other = try find("TextReplace")
+        let session = host.connect("phoenix", features: ["message.send"]) { _, _, _ in }
+        host.state(session, "message.send", "yes")
+        runtime.refresh()
+        try await until("status") { runtime.status["AnonymiseFileNames"]?.state == "no" }
+        XCTAssertFalse(runtime.isAvailable(names))
+        XCTAssertNil(runtime.protectionLine(names), "off")
+        XCTAssertFalse(runtime.isTheUsers(names))
+        runtime.setOn("AnonymiseFileNames", true)
+        XCTAssertEqual(runtime.protectionLine(names)?.hasSuffix("isn’t sent without asking you."), true, "React Native asks")
+        XCTAssertEqual(host.untold, [], "it is held there")
+
+        host.isPhoenix = true
+        for plugin in Bundled.info.plugins where plugin.protects != nil {
+            XCTAssertEqual(runtime.protectionLine(plugin), nothing, plugin.name)
+            XCTAssertTrue(runtime.isTheUsers(plugin), plugin.name)
+        }
+        XCTAssertNil(runtime.protectionLine(other))
+        XCTAssertFalse(host.protectsNothing(other))
+        // The one that is always on isn't the user's choice. Each other one is told about once.
+        XCTAssertTrue(host.isOn(always.name))
+        XCTAssertEqual(host.untold, ["AnonymiseFileNames"])
+        host.told(host.untold)
+        XCTAssertEqual(host.untold, [])
+        runtime.setOn(typing.name, true)
+        XCTAssertEqual(host.untold, ["SilentTyping"])
+        XCTAssertEqual(CinderHost(defaults: store).untold, [], "not before the client is known")
+        host.told(["SilentTyping"])
+        XCTAssertEqual(host.untold, [])
     }
 
     @MainActor func testDrafts() async throws {
