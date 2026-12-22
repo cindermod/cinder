@@ -23,7 +23,7 @@ import { useAwaiter } from "@utils/react";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { Select, TextInput, useState } from "@webpack/common";
 
-import CustomRPCPlugin, { ActivityConfig, activitySharingEnabled, getProfiles, onPhone, previewActivity, RpcProfile, selectedProfile, selectProfile, setRpc, settings, TimestampMode } from ".";
+import CustomRPCPlugin, { ActivityConfig, activitySharingEnabled, getProfiles, onPhone, previewActivity, RpcProfile, save, selectedProfile, selectProfile, setRpc, settings, TimestampMode } from ".";
 
 type SettingsKey = keyof ActivityConfig;
 
@@ -73,9 +73,11 @@ const updateRPC = debounce(() => {
 
 function editProfile(changes: Partial<RpcProfile>) {
     const selected = selectedProfile()!;
-    settings.store.profiles = getProfiles().map(profile =>
-        profile.id === selected.id ? { ...profile, ...changes } : profile
-    );
+    save({
+        profiles: getProfiles().map(profile =>
+            profile.id === selected.id ? { ...profile, ...changes } : profile
+        )
+    });
     updateRPC();
 }
 
@@ -231,7 +233,7 @@ export function RPCSettings() {
     function addProfile() {
         const id = newId();
         const newProfile = { id, label: "New profile" };
-        settings.store.profiles = [...getProfiles(), newProfile];
+        save({ profiles: [...getProfiles(), newProfile] });
         selectProfile(id);
     }
 
@@ -243,7 +245,7 @@ export function RPCSettings() {
                 subtitle={`Delete "${target.label}"?`}
                 confirmText="Delete"
                 onConfirm={() => {
-                    settings.store.profiles = getProfiles().filter(p => p.id !== target.id);
+                    save({ profiles: getProfiles().filter(p => p.id !== target.id) });
                     selectProfile(selectedProfile()?.id);
                 }}
             />

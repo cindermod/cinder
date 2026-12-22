@@ -188,8 +188,8 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status.
 - In doubt nothing more is shown, for a user who hides something. After 5 seconds without a good answer, what has none goes out as Discord has it, with a line in Cinder's log. What a plugin has hidden stays hidden.
 - If such a plugin is off after a crash, activities stay out until the user decides about it, whatever other plugins say.
-- `activity.own` shows one activity of the user's own, and only CustomRPC can use it. The host reads what is saved in that plugin's settings and compares: a text or number that isn't in there means that nothing is shown. When it began is the only thing that may come from the clock.
-- It is taken away at once when the plugin is off, when the user signs out, and after a crash that turned the plugin off, because it is only kept in memory. Another account that signs in doesn't get it.
+- `activity.own` shows one activity of the user's own, and only CustomRPC can use it. The host makes it itself, field by field, from the profile that is saved and selected in that plugin's settings. The plugin isn't asked. When it began is the only thing that may come from the clock, if the user chose that.
+- It belongs to one account: each has its own profiles on phones, and Discord's side looks again whose it is right before it shows it. It is taken away at once, with everything that was still waiting, when the plugin is off and when the user signs out. It is only kept in memory, so nothing is left after a crash.
 - A change waits until the user has stopped typing for 3 seconds, and 15 seconds after the last one.
 
 **Requests on phones** (`http.*`, `rest`)
