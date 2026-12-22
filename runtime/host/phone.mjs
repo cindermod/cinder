@@ -2,6 +2,7 @@
 // (kernel.mjs says what is in it, and here also source(name): a module's text) and calls
 //   const phone = start(info)       info: build.mjs
 //   phone.sync()                    after a setting changed: starts and stops plugins
+//   phone.stop()                    stops them all, before a reset starts the runtime again
 //   phone.status()                  for the settings: { TextReplace: { state, missing, without, started, notes } }
 // Tests do the same (test/phone.mjs), so what runs on a phone is what is tested.
 import { choose } from "./features/lib/choose.js";
@@ -31,7 +32,7 @@ export function start({ boot, plugins, choices = {} }) {
         return { state: p.verdict === "no" || p.verdict === "ask" ? "never" : missing.length ? "no" : "yes", missing, without: lacks(p.also) };
     }
     const states = () => JSON.parse(host.info()).features;
-    const saved = N.pluginEnabled;
+    let saved = N.pluginEnabled;
     let allowed = new Set();
     // Required ones are asked for by cinder.js itself, without this.
     N.pluginEnabled = (name, byDefault) => allowed.has(name) && !!saved(name, byDefault);
@@ -60,7 +61,7 @@ export function start({ boot, plugins, choices = {} }) {
             for (const p of plugins) {
                 if (loaded.has(`plugin:${p.folder}`) || !N.pluginEnabled(p.name, p.enabledByDefault)) continue;
                 if (trail) note(p.name);
-                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`); } finally { if (trail) note(null); }
+                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`, p.name); } finally { if (trail) note(null); }
             }
             // One that is always on runs without asking. Only a crash can switch it off.
             for (const p of plugins) if (p.required) for (const q of C.plugins) if (q.name === p.name) q.required = !!saved(p.name, true);
@@ -74,6 +75,8 @@ export function start({ boot, plugins, choices = {} }) {
 
     return globalThis.__phone = {
         load, sync, host, C,
+        // Before the native side throws this engine away (a reset): no plugin runs any more.
+        stop() { saved = () => false; sync(); },
         status() {
             const now = states();
             // A plugin that wanted Discord to decide something, while one before it in the list wants it otherwise.

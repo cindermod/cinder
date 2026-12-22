@@ -169,7 +169,16 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 
 **Privacy**
 - Messages, ids and names aren't written to a log.
-- `fetch` never uses Discord's session or cookies.
+- What plugins print, and the texts of errors, can hold anything: a service may repeat what it was sent. On phones the system's log gets a fixed word (`error`, `warning`, `note`, `exception`) and the name of the plugin or the feature, never the text. `log(level, text, who)` has that name as its third value, and the host takes only names it knows. The text is in Cinder's own log: in memory, 300 lines at most, open to the user in Cinder's settings, never on disk and never sent.
+- An error a plugin makes says what kind it was and its status, not the message or the service's answer.
+- `fetch` never uses Discord's session or cookies. On phones it takes only https addresses without a login in them, 16 MB at most. A redirect is checked again, and another host doesn't get the request's own headers, because a key can be in them.
+- Pictures in an element tree that Cinder draws itself (its settings) follow the same rules, with 8 MB at most, and come only from Discord's picture servers: `cdn.discordapp.com`, `media.discordapp.net`, `images-ext-1.discordapp.net` and `images-ext-2.discordapp.net`. Any other server would learn who looks at a picture, and when. A picture from elsewhere stays empty. A plugin that needs another server gets it added to `Pictures.hosts` (`runtime/platform/ios/Framework/Pictures.swift`) and here.
+
+**What is stored on phones**
+- The settings, in the app's preferences. Plugins' data (`@api/DataStore`), in a file of the app. [Crash notes](crash-notes.md), without any text.
+- A setting with `secret: true` (a key, a password) is only in the keychain, on this device alone, and readable only while it is unlocked. Its page shows it as a password. Cinder's log replaces it with dots, and `pluginSettings` leaves it out. One that is still in the plain settings moves, and is deleted there once the keychain has it. If the keychain can't be used, the secret is in memory until the app closes, and its page says so. Desktop treats it as any other text for now.
+- Switching a plugin off deletes nothing. Its page says so where the plugin saves lists or data of its own (`keeps`, found out by `runtime/host/build.mjs`).
+- "Reset Cinder" deletes all of it: the settings of this and of earlier versions, the keychain entries, the plugins' data, the crash notes and the log. It asks first and says what is lost. The plugins are stopped and the runtime starts anew, so nothing that one still had in memory can be saved again.
 - On phones, Cinder never handles the token. `rest` hands a request to the client's own function, which adds the sign-in itself. A host that can't do that doesn't have `rest`.
 
 **Gateway events on phones**
