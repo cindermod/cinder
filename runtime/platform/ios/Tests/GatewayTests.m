@@ -79,7 +79,11 @@ static NSDictionary *ready(NSString *session) {
     XCTAssertTrue(done(), @"%@ %@", _states, _events);
 }
 
-- (NSArray *)types { @synchronized (self) { return [_events valueForKey:@"firstObject"]; } }
+- (NSArray *)types {
+    NSMutableArray *types = [NSMutableArray new];
+    @synchronized (self) { for (NSArray *event in _events) [types addObject:event[0]]; }
+    return types;
+}
 - (NSString *)state { @synchronized (self) { return _states.lastObject; } }
 
 static NSURL *gateway(NSString *query) { return [NSURL URLWithString:[@"wss://gateway.discord.gg/?" stringByAppendingString:query]]; }
