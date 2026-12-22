@@ -9,7 +9,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 foreach ($name in 'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop') {
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Copy-Whole', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -102,6 +102,16 @@ try {
     # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
     Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'
+
+    # a file of the user's that has the name the temporary copy had: untouched, also when the restore fails
+    $mine = "$lnk.cinder-new"
+    Taken @('Discord.exe') $true; [IO.File]::WriteAllText($mine, 'mine'); $null = Restore-EntryPoints
+    Check 'restored, the neighbour untouched' "$(State) | $([IO.File]::ReadAllText($mine)) | $(@(Get-ChildItem -LiteralPath $top -Filter '*.cinder-new').Count)" 'C:\Windows\notepad.exe before | kept 0 | 0 not back | mine | 1'
+    Taken @('Discord.exe') $true; [IO.File]::WriteAllText($mine, 'mine')
+    function Move-Item { throw 'made up: in use' }
+    try { $null = Restore-EntryPoints } finally { Remove-Item -LiteralPath function:Move-Item }
+    Check 'the move fails: the neighbour, the shortcut and the backup stay' "$(State) | $([IO.File]::ReadAllText($mine)) | $(@(Get-ChildItem -LiteralPath $top -Filter '*.cinder-new').Count) | $(Test-Path -LiteralPath $backup)" 'Cinder\app\Cinder.exe | kept 1 | 1 not back | mine | 1 | True'
+    Remove-Item -LiteralPath $mine
 
     # a backup is written once, read back, and never written over
     New-Item -ItemType Directory -Force -Path "$top\keep" | Out-Null; $names = { param($n) "a-$($n + 1).lnk" }

@@ -1535,6 +1535,18 @@ function Taken-Shortcuts {
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
 }
+# Src over To, whole or not at all: written beside it first, under a name nobody has yet. When that fails, only
+# the file this call made is removed.
+function Copy-Whole([string]$Src, [string]$To) {
+    $b = [IO.File]::ReadAllBytes($Src)
+    $new = "$To.$([Guid]::NewGuid().ToString('N')).cinder-new"
+    $f = New-Object IO.FileStream $new, ([IO.FileMode]::CreateNew)   # (fails when something has the name)
+    try {
+        try { $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
+        Move-Item -LiteralPath $new $To -Force
+    } catch { $why = $_; try { [IO.File]::Delete($new) } catch { }; throw $why }
+}
+
 function Restore-EntryPoints {
     Restore-Protocol
     $script:NotBack = @()
@@ -1559,10 +1571,7 @@ function Restore-EntryPoints {
                 if ($saved) {
                     Check-ShortcutBackup $t.backup
                     # whole or not at all; and the backup goes only once the original is back
-                    Act "restore $($t.path) from $($t.backup)" {
-                        $new = "$($t.path).cinder-new"
-                        try { Copy-Item -LiteralPath $t.backup $new -Force; Move-Item -LiteralPath $new $t.path -Force } catch { $why = $_; Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue; throw $why }
-                    }
+                    Act "restore $($t.path) from $($t.backup)" { Copy-Whole $t.backup $t.path }
                     try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
                     continue
                 }
@@ -1842,7 +1851,8 @@ function Remove-Cinder {
     }
     foreach ($d in @('app') + $CinderDirs) {
         $p = Join-Path $script:CinderHome $d
-        if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
+        # (a file of that name is not Cinder's folder)
+        if (Test-Path -LiteralPath $p -PathType Container) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
     }
     foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
         if (-not ($CinderFiles | Where-Object { $e.Name -like $_ })) { continue }
@@ -1854,6 +1864,8 @@ function Remove-Cinder {
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
         foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
             if (-not ($CinderData | Where-Object { $e.Name -like $_ })) { continue }
+            # (a folder called settings.json, or a file called themes, is somebody else's)
+            if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |

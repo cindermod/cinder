@@ -2,6 +2,7 @@
 import os
 import struct
 import sys
+import time
 
 import pytest
 
@@ -429,24 +430,31 @@ def _exercise(data):
     img._build_funcs()
 
 
+def _quick(run, case):
+    """No made-up file may keep the parser busy. Counted in this thread's own processor time, so other
+    programs on the machine don't count."""
+    t = time.thread_time()
+    run()
+    took = time.thread_time() - t
+    assert took < 0.5, f"case {case} took {took:.2f} s"
+
+
 @pytest.mark.parametrize("fixture", ["rela", "aps2", "relr", "mini"])
 def test_mutation_fuzz(fixture):
     import random
-    import time
     rng = random.Random({"rela": 1, "aps2": 2, "relr": 3, "mini": 4}[fixture])
     base = _mini_lib() if fixture == "mini" else make_lib(fixture)
-    worst = 0.0
     for case in range(500):
         data = _mutate(rng, base)
-        t = time.perf_counter()
-        try:
-            _exercise(data)
-        except E.ElfError:
-            pass
-        except Exception as e:                                     # noqa: BLE001  (the point of the test)
-            pytest.fail(f"case {case}: {type(e).__name__}: {e}")
-        worst = max(worst, time.perf_counter() - t)
-        assert worst < 0.5, f"case {case} took {worst:.2f} s"
+
+        def run():
+            try:
+                _exercise(data)
+            except E.ElfError:
+                pass
+            except Exception as e:                                 # noqa: BLE001  (the point of the test)
+                pytest.fail(f"case {case}: {type(e).__name__}: {e}")
+        _quick(run, case)
 
 
 @pytest.mark.parametrize("target", ["eh_frame", "aps2", "relr", "xz"])
@@ -454,7 +462,6 @@ def test_parser_fuzz(target):
     """The standalone parsers on mutated inputs."""
     import lzma
     import random
-    import time
     rng = random.Random({"eh_frame": 11, "aps2": 12, "relr": 13, "xz": 14}[target])
     base, call = {
         "eh_frame": (eh_frame(0x5000, [(0x1000, 0x10), (0x1010, 0x20), (0x1030, 0x8)]),
@@ -471,14 +478,15 @@ def test_parser_fuzz(target):
                 data[rng.randrange(len(data))] = rng.randrange(256)
             elif data:
                 data = data[:rng.randrange(len(data))]
-        t = time.perf_counter()
-        try:
-            call(data)
-        except E.ElfError:
-            pass
-        except Exception as e:                                     # noqa: BLE001
-            pytest.fail(f"case {case}: {type(e).__name__}: {e}")
-        assert time.perf_counter() - t < 0.5, f"case {case} too slow"
+
+        def run():
+            try:
+                call(data)
+            except E.ElfError:
+                pass
+            except Exception as e:                                 # noqa: BLE001
+                pytest.fail(f"case {case}: {type(e).__name__}: {e}")
+        _quick(run, case)
 
 
 def test_addresses_stay_int64(tmp_path):
