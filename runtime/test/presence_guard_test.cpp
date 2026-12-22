@@ -31,7 +31,8 @@ int main() {
     check("asked again: the same, nothing is remembered", bare(3, update(game)), update(""));
     check("the status goes out", bare(3, update(game, "invisible")), update("", "invisible"));
     check("nothing to leave out: as it came", bare(3, update("")) + bare(2, login("", "")) + bare(3, R"({"op":3,"d":17})") + bare(2, R"({"op":2,"d":{"token":"t"}})") + bare(3, R"({"op":3,"d":{"activities":null}})"), "");
-    check("half an emoji, cut by a plugin: not readable, which isn't the same as no activities", bare(3, update(R"({"name":"C","type":4,"state":"\\ud83d"},)" + game)), "?");
+    check("half an emoji, cut by a plugin: not readable, which isn't the same as no activities",
+          bare(3, update(std::string("{\"name\":\"C\",\"type\":4,\"state\":\"") + "\\" "ud83d\"}," + game)), "?");
     check("activities that aren't a list: left out", bare(3, R"({"op":3,"d":{"activities":{"a":1}}})"), R"({"op":3,"d":{"activities":[]}})");
     check("a login still asks for everything", identify_full(login(game, R"("guild_versions":{"1":2},"private_channels_version":"5","read_state_version":7,"highest_last_message_id":"9","api_code_version":1)")),
           login(game, R"("guild_versions":{},"read_state_version":0,"highest_last_message_id":"0","api_code_version":1)"));

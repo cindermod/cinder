@@ -1042,6 +1042,7 @@ const char* keep(const std::string& s) { g_strings.push_back(s); return g_string
 
 struct JsPlugin { std::string name; bool def = false, required = false, protects = false; std::vector<std::string> menus, flux, gateway; };
 std::vector<JsPlugin> g_js_plugins;
+std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
 
 std::atomic<bool> g_flux_any{false};
 std::mutex g_flux_mu;
@@ -1787,7 +1788,6 @@ constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
 // The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
 // that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
 constexpr const char* kPresenceGuards[] = {"GameActivityToggle", "IgnoreActivities"};
-static std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
 static std::atomic<bool> g_login_seen{false};       // IDENTIFY came by here since the last READY
 
 // A presence without its activities (core/presence_guard.h): from what the plugins made of it, or, when that can't be read,

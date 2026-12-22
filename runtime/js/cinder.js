@@ -2298,11 +2298,11 @@
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
             let changed = false, good = null, by;   // by: whose answer it is now
-            const keeps = frameText.length <= BIG_FRAME;
+            const keeps = frameText.length <= BIG_FRAME, guarded = PRESENCE_SENDS.has(type) && fns.some(f => protects(f[3]));
             const undo = (who, o, e) => {
                 report(`${who} gateway ${type}`, e);
                 // (what a plugin that protects a presence did is gone: its own failure, or the big frame's fresh start)
-                if (PRESENCE_SENDS.has(type) && (protects(o) || !keeps)) held = true;
+                if (guarded && (protects(o) || !keeps)) held = true;
                 changed = good !== null;
                 frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
             };
