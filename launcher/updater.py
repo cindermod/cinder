@@ -551,39 +551,51 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     return st, m, fbase
 
 
+def _stage_entry(name):
+    """Release folders, private workspaces and pre-upgrade scratch folders only."""
+    if VERSION_RE.fullmatch(name):
+        return True
+    if name.startswith((".new-", ".old-")):
+        return bool(VERSION_RE.fullmatch(name[5:]))
+    return name.endswith((".new", ".old")) and bool(VERSION_RE.fullmatch(name[:-4]))
+
+
+def _prune_stages(paths, keep):
+    if not os.path.isdir(paths.updates):
+        return
+    keep = {os.path.normcase(v) for v in keep if isinstance(v, str)}
+    for name in os.listdir(paths.updates):
+        if _stage_entry(name) and os.path.normcase(name) not in keep:
+            shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
+
+
 @contextlib.contextmanager
 def new_stage(paths, version):
-    """The folder to download and unpack a release into: updates/<version>.new, which becomes
-    updates/<version> only when the block ends without an error. A download that fails (a wrong
-    size or checksum, a bad archive, no network) leaves nothing behind, and a complete stage already
-    there, of this version or another, is not touched. Once the new one is in, older stages go.
-    Windows and Linux (patcher/linux_update.py) both stage with it."""
+    """Publish only a complete download. The lock also excludes startup cleanup until
+    the staged state is visible. Prefixes cannot collide with legal versions such as 1.0.0+a.new.
+    """
     dest = paths.stage(version)
-    work, old = dest + ".new", dest + ".old"
-    shutil.rmtree(work, ignore_errors=True)
-    os.makedirs(work)
-    try:
-        yield work
-    except BaseException:
+    work = os.path.join(paths.updates, ".new-" + version)
+    old = os.path.join(paths.updates, ".old-" + version)
+    with file_lock(os.path.join(paths.home, "update-stage.lock")):
+        update_state(paths, lambda st: st.update(state="downloading"))
         shutil.rmtree(work, ignore_errors=True)
-        raise
-    # Swap: an earlier stage of this version (another build) out of the way first, put back if the
-    # new one can't take its place.
-    shutil.rmtree(old, ignore_errors=True)
-    had = os.path.isdir(dest)
-    if had:
-        _rename(dest, old)
-    try:
-        _rename(work, dest)
-    except BaseException:
-        shutil.rmtree(work, ignore_errors=True)
-        if had:
-            _rename(old, dest)
-        raise
-    shutil.rmtree(old, ignore_errors=True)
-    for name in os.listdir(paths.updates):
-        if name != version:
-            shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
+        os.makedirs(work)
+        moved = False
+        try:
+            yield work
+            if os.path.isdir(dest):
+                shutil.rmtree(old, ignore_errors=True)
+                _rename(dest, old)
+                moved = True
+            _rename(work, dest)
+        except BaseException:
+            shutil.rmtree(work, ignore_errors=True)
+            if moved:
+                _rename(old, dest)
+            raise
+        update_state(paths, lambda st: st.update(state="staged", error=None))
+        _prune_stages(paths, (version,))
 
 
 def stage(paths, m, fbase, opener=open_url):
@@ -591,14 +603,8 @@ def stage(paths, m, fbase, opener=open_url):
     version staged. Older stages are removed once it is in; a failed download leaves nothing."""
     version = m["version"]
     files = assets(m)
-    st = load_state(paths)
-    st["state"] = "downloading"
-    save_state(paths, st)
     with new_stage(paths, version) as dest:
         _stage_windows(m, files, fbase, opener, dest)
-    st = load_state(paths)
-    st.update(state="staged", error=None)
-    save_state(paths, st)
     _log("Cinder %s is staged in %s", version, paths.stage(version))
     return version
 
@@ -1208,17 +1214,16 @@ def rolled_back(paths, st, version, a):
 
 
 def clean_stages(paths):
-    """At start (the Windows watcher, Linux's --update-check): stages no state points at (left by
-    an old release or a crash) go, and so do the remains of a download cut short (updates/<v>.new,
-    .old). The stage update.json says is staged, applying or waiting for its rollback stays."""
-    st = load_state(paths)
-    keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
-    a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
-    if not os.path.isdir(paths.updates):
+    """Prune abandoned stages at startup. Never wait for or disturb a live download."""
+    try:
+        with file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
+            st = load_state(paths)
+            keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
+            a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
+            _prune_stages(paths, (keep, a.get("version")))
+    except TimeoutError:
         return
-    for name in os.listdir(paths.updates):
-        if name not in (keep, a.get("version")):
-            shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
+
 
 def confirmed(paths):
     """The new release started Discord and it lasted: app.prev is no longer needed. Only for the

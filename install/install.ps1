@@ -1663,7 +1663,7 @@ function Remove-Cinder {
     foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).failed")) {
         if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
     }
-    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
+    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }

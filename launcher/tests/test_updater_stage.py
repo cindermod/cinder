@@ -103,3 +103,76 @@ def test_the_next_start_after_a_failed_download_leaves_nothing():
     os.makedirs(os.path.join(h.paths.updates, "0.15.0.new", "files"))   # as an older Cinder could leave
     updater.clean_stages(h.paths)
     assert listing(h) == []
+
+
+def test_release_suffixes_are_not_workspace_names():
+    for suffix in (".new", ".old"):
+        h = Home()
+        base = "0.15.0+abc"
+        prior = Web(version=base + suffix)
+        updater.stage(h.paths, prior.manifest, TAG, prior.open)
+        w = Web(version=base)
+        w.files["install.ps1"] = b"broken"
+        try:
+            updater.stage(h.paths, w.manifest, TAG, w.open)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("accepted a bad download")
+        assert updater.staged(h.paths, base + suffix)
+
+
+def test_failed_swap_preserves_previous_build_and_cleans_workspace():
+    from unittest.mock import patch
+    for failing_call in (1, 2):
+        h = Home()
+        w = staged_015(h)
+        w.manifest["build"] = "0.15.0+replacement"
+        rename = updater._rename
+        calls = []
+
+        def move(src, dst):
+            calls.append((src, dst))
+            if len(calls) == failing_call:
+                raise PermissionError("locked")
+            rename(src, dst)
+
+        with patch.object(updater, "_rename", move):
+            try:
+                updater.stage(h.paths, w.manifest, TAG, w.open)
+            except PermissionError:
+                pass
+            else:
+                raise AssertionError("swap should fail")
+        assert listing(h) == ["0.15.0"]
+        assert updater.staged(h.paths, "0.15.0", "0.15.0+def")
+
+
+def test_cleanup_respects_active_download_and_unrelated_folders():
+    h = Home()
+    marker = os.path.join(h.paths.updates, "other", "files")
+    os.makedirs(marker)
+    with updater.new_stage(h.paths, "0.15.0") as work:
+        updater.clean_stages(h.paths)
+        assert os.path.isdir(work)
+    assert os.path.isdir(marker)
+    updater.clean_stages(h.paths)
+    assert os.path.isdir(marker)
+
+
+def test_failed_final_rename_cannot_erase_a_release_ending_in_old():
+    from unittest.mock import patch
+    h = Home()
+    base = "0.15.0+abc"
+    prior = Web(version=base + ".old")
+    updater.stage(h.paths, prior.manifest, TAG, prior.open)
+    w = Web(version=base)
+    with patch.object(updater, "_rename", side_effect=PermissionError("locked")):
+        try:
+            updater.stage(h.paths, w.manifest, TAG, w.open)
+        except PermissionError:
+            pass
+        else:
+            raise AssertionError("swap should fail")
+    assert listing(h) == [base + ".old"]
+    assert updater.staged(h.paths, base + ".old")
