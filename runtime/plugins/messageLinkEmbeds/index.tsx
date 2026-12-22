@@ -190,16 +190,26 @@ function where(channel: any): [string, string | undefined] {
 // The words of a message as one line of text (mentions, emoji, timestamps as Discord shows them).
 export const plainText = (content: string, guildId?: string) => Parser.inlineText(content, { guildId });
 
-function images(message: any) {
-    const out: { url: string, width: number, height: number; }[] = [];
+// Discord covers a picture that is marked as a spoiler (a flag, or its name's start), and one from a link in
+// ||hidden text||. So does the preview, until it is clicked. (Hidden text itself is "[spoiler]" already.)
+const IS_SPOILER = 8;
+const hiddenLink = (message: any, url?: string) => !!url
+    && (String(message.content ?? "").match(/\|\|[\s\S]+?\|\|/g) ?? []).some(hidden => hidden.includes(url));
+const shown = new Set<string>();            // the covered pictures that were clicked
+
+export function images(message: any) {
+    const out: { url: string, width: number, height: number, spoiler: boolean; }[] = [];
     for (const a of message.attachments ?? [])
-        if (a.content_type?.startsWith("image/")) out.push({ url: a.proxy_url ?? a.url, width: a.width, height: a.height });
+        if (a.content_type?.startsWith("image/")) out.push({
+            url: a.proxy_url ?? a.url, width: a.width, height: a.height,
+            spoiler: ((a.flags ?? 0) & IS_SPOILER) !== 0 || String(a.filename ?? "").startsWith("SPOILER_"),
+        });
     for (const e of message.embeds ?? []) {
         if (e.type === "image" && (e.image ?? e.thumbnail)) {
             const i = e.image ?? e.thumbnail;
-            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height });
+            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height, spoiler: hiddenLink(message, e.url) || hiddenLink(message, i.url) });
         } else if (e.url && e.type === "gifv" && !tenorRegex.test(e.url) && e.thumbnail) {
-            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height });
+            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height, spoiler: hiddenLink(message, e.url) });
         }
     }
     return out;
@@ -213,6 +223,23 @@ function fit(width: number, height: number) {
     }
     const h = Math.min(height, 300);
     return { width: Math.round(width / (height / h)), height: h };
+}
+
+function Picture({ url, width, height, spoiler }: { url: string, width: number, height: number, spoiler: boolean; }) {
+    const size = fit(width, height);
+    if (!spoiler || shown.has(url)) return <img src={url} {...size} style={{ borderRadius: 4 }} />;
+    // The address isn't even loaded before the click.
+    return (
+        <div
+            onClick={() => { if (shown.size > LIMIT) shown.clear(); shown.add(url); redraw(); }}
+            style={{
+                ...size, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4,
+                background: "var(--background-modifier-accent)", color: "var(--text-muted)", fontSize: 13, cursor: "pointer",
+            }}
+        >
+            Spoiler, click to show
+        </div>
+    );
 }
 
 function noContent(attachments: number, embeds: number) {
@@ -269,7 +296,7 @@ function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
                 {time && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{time}</span>}
             </div>
             {text && <div style={{ fontSize: 13 }}>{text}</div>}
-            {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            {pics.map(p => <Picture {...p} />)}
             </div>
         </div>
     );
@@ -300,7 +327,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
                 {time && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{time}</span>}
             </div>
             {text && <div>{text}</div>}
-            {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            {pics.map(p => <Picture {...p} />)}
             {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
         </div>
     );
@@ -330,6 +357,7 @@ export default definePlugin({
     },
 
     stop() {
+        shown.clear();
         running = false;
         queue = [];
         clearTimeout(timer);
