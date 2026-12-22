@@ -22,7 +22,8 @@
 #                       macOS always uses ~/Applications, where Cinder.app looks)
 #   --yes               no questions, take the defaults
 #   --verbose           show every command
-#   --dry-run           show what would happen, change nothing (downloads go to a temp folder)
+#   --dry-run           show what would happen, change nothing (it still downloads Cinder and, if needed,
+#                       Discord's app, to check them: into a temp folder, and says so first)
 #   --window            Linux: the install in windows (zenity) instead of a terminal: the question,
 #                       a progress window and the result. The cinder-setup package's menu entry runs it
 #
@@ -96,17 +97,17 @@ main() {
 
 usage() {
    cat <<'EOF'
-Cinder installer (Linux and macOS)
+Cinder installer (Linux and macOS) for Discord plugins
 
   sh install.sh [--mode replace|alongside] [--phoenix PATH] [--channel stable|ptb|canary] [--dir DIR]
   sh install.sh --update | --repair | --check-update
   sh install.sh --uninstall [--purge] [--keep-phoenix]
 
-  --mode replace     opening Discord opens Cinder (menu entry, discord:// links, `discord` command;
-                     on macOS the Dock tile, links and login item). The default.
-  --mode alongside   Cinder is its own app; stock Discord stays as it is
+  --mode replace     launch Discord with Cinder from the menu, discord:// links or the `discord` command.
+                     On macOS this applies to the Dock, links and login item.
+  --mode alongside   open Cinder separately and keep your usual Discord shortcuts
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
-  --window           Linux: install in windows (zenity), no terminal needed
+  --window           use the Linux graphical installer (zenity) without a terminal
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
   CINDER_ALLOW_LOCAL=1  testing only: CINDER_BASE_URL may be a local release folder
 EOF
@@ -237,7 +238,7 @@ cols() {
 }
 
 banner() {
-   [ -n "$tty_out" ] || { say "Cinder installer"; return; }
+   [ -n "$tty_out" ] || { say "Cinder installer for Discord plugins"; return; }
    printf '\n'
    printf '   %s    )%s\n' "$c_flame" "$c_reset"
    printf '   %s   ) \\%s    %sCinder%s\n' "$c_flame" "$c_reset" "$c_bold$c_ember" "$c_reset"
@@ -1291,15 +1292,15 @@ needs_brotli_venv() {
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
 # brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
-brotli_venv() {
-   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
-}
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
+brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
 brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
+   # (whatever an earlier look at python3 said: a dry run neither makes, uses nor deletes a venv)
+   [ -z "$dry_run" ] || { echo "a dry run sets up no Python venv for brotli" >&2; return 1; }
    bp_venv=$(brotli_venv)
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
@@ -1371,9 +1372,13 @@ install_phoenix() {
          un=$(phoenix_stage "$target")
          mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
       fi
-      unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
-      linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
-      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      if [ -n "$dry_run" ] && needs_brotli_venv; then
+         echo "Discord's package stays packed: a dry run fetches no brotli module"
+      else
+         unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
+         linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
+         printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      fi
       if [ -n "$dry_run" ]; then
          act mkdir -p "$(dirname "$target")"
          act rm -rf "$target.old"
@@ -1555,9 +1560,14 @@ do_install() {
       say "  $g_dot Mode: $mode"
    fi
    [ "$action" = install ] && plain_plan
+   if [ -n "$dry_run" ]; then
+      dl_n=${a_size:-0}
+      script_asset && dl_n=$((dl_n + ${a_size:-0}))
+      dry_downloads "$dl_n"
+   fi
    if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
    if [ -n "$win" ] && [ "$action" = install ]; then
-      win_dialog --question "Install Cinder $release?
+      win_dialog --question "Install Cinder $release to use plugins in Discord?
 
 Cinder will:$win_plan
 
@@ -1630,7 +1640,7 @@ choose_phoenix() {
          $6 == 1 && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
          END { print (line ? line : keep) }' "$offers")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
-      menu pick 1 "Which Phoenix build?" "$@"
+      menu pick 1 "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=1   # the build this release was tested with (phoenix_offers lists it first)
       vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
@@ -1673,9 +1683,9 @@ gate_note() {
    [ "$action" = install ] || return 0
    section "Good to know"
    win_gate=
-   gate_line "Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only."
-   gate_line "If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder can't"
-   gate_line "change that, and your regular Discord keeps working either way."
+   gate_line "Cinder runs on Discord's new desktop app (Phoenix). Only some accounts have access."
+   gate_line "If your account lacks access, Discord shows \"No Access\" after you log in."
+   gate_line "Cinder can't grant access. Your regular Discord keeps working either way."
    return 0
 }
 # A line of the gate note: on the terminal, and in --window's question as one paragraph.
@@ -1715,9 +1725,23 @@ plain_plan() {
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
-   [ -n "$want_phoenix" ] && plan_line "ask you to log in to Discord once, in the new app"
+   [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
+}
+# dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
+# this run needs it), said before it starts.
+dry_downloads() {
+   [ -n "$dry_run" ] || return 0
+   dd_what=${1:+"Cinder ($(human "$1"))"}
+   if [ -n "$want_phoenix" ]; then
+      dd_size="size unknown"
+      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) dd_size=$(human "$pick_size") ;; esac
+      dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"
+   fi
+   say ""
+   say "  Dry run: this downloads $dd_what into a temporary folder,"
+   say "  checks it and deletes it again. Nothing else on this system changes."
 }
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
@@ -1775,6 +1799,9 @@ pkg_hint() {
 # offers to install what is missing through the distribution's package manager (sudo asks for the
 # password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
+   if [ -n "$dry_run" ] && needs_brotli_venv; then
+      say "  would fetch the brotli module from PyPI into a temporary folder, to unpack Discord's package"
+   fi
    pf_missing
    [ -z "$miss" ] && return 0
    preflight_cmds
@@ -1783,10 +1810,10 @@ linux_preflight() {
    # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
    # where nobody sees it.
    if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
-      section "One thing first"
-      say "  Cinder needs$miss, not installed yet. This installs it:"
+      section "Required Linux packages"
+      say "  Cinder needs$miss. The installer can run this command for you."
       say "    sudo $pf_cmd"
-      if confirm "Install it now? (your password may be asked)"; then
+      if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
          if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
             pf_missing
             [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
@@ -2023,7 +2050,7 @@ summary_install() {
       else open_line="Open Cinder from your app menu."; fi
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
-   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app; after that it opens with Cinder." || login_line=
+   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
          start="cinder (or Discord in your app menu)"
@@ -2044,7 +2071,7 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Later: cinder --update to update, cinder --uninstall to remove it."
+   if [ "$os" = linux ]; then later="Run cinder --update to update Cinder or cinder --uninstall to remove it."
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
@@ -2317,8 +2344,10 @@ install_offered() {
    step "Unpack and install Phoenix"
    # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
    # can decode the package), so it stops before downloading, not while unpacking.
-   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
+   want_phoenix=1
+   if [ "$os" = linux ]; then linux_preflight; fi
    phoenix_room
+   dry_downloads
    draw_plan "Updating Phoenix"
    get_phoenix 1 2
    end_plan
@@ -2481,7 +2510,7 @@ win_open() {
    win_ok || return 0
    if ! mkfifo "$work/win.fifo" 2>/dev/null; then
       vlog "no progress window: mkfifo failed in $work"
-      win_dialog --info "Installing Cinder. This takes a few minutes; a window says when it is done." --timeout=5 || :
+      win_dialog --info "Installing Cinder may take a few minutes. A window will appear when setup finishes." --timeout=5 || :
       return 0
    fi
    win_bg "$work/win.fifo" --progress --title=Cinder --width=520 --text="Installing Cinder" --percentage=0 \
