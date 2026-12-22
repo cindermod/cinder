@@ -122,9 +122,10 @@ const names = l => l.map(a => a.name);
     check("only the status and the custom status go out, then what isn't hidden", x.wire, [["Custom Status"], ["Custom Status", "Spotify"]]);
     check("your profile shows the same", [started[0], names(x.store.getActivities())], [["Custom Status"], ["Custom Status", "Spotify"]]);
     check("the status itself is untouched", [x.sent.status, x.sent.since, x.sent.afk], ["online", 0, false]);
+    const heard = x.changes;
     p.discord.fire(5000);
     await p.next();
-    check("ready in time: nothing comes of the 5 seconds", [x.wire.length, bad(p)], [2, [[], [], []]]);
+    check("ready in time: nothing comes of the 5 seconds", [x.wire.length, x.changes, bad(p)], [2, heard, [[], [], []]]);
 
     ({ p, x } = await early(["gameActivityToggle"], {}));
     check("one that is on but hides nothing: the same, then everything", x.wire, [["Custom Status"], ["Custom Status", "Chess", "Spotify"]]);
@@ -142,6 +143,12 @@ const names = l => l.map(a => a.name);
     p.discord.fire(5000);
     check("then Discord's own, the very same, and it is counted", [x.sent.activities === news, p.reports.includes("activity-late")], [true, true]);
 
+    let say;
+    ({ p, x } = await early(["ignoreActivities"], {}, { bridge: { ...dead.bridge, receive: f => { say = f; } } }));
+    say("activity.hide", "wanted", "[false]");
+    await p.next();
+    check("a plugin that is on but hasn't started yet: still nothing goes out", names(x.sent.activities), ["Custom Status"]);
+
     // Slow, and then there after all.
     const waiting = [];
     ({ p, x } = await early(["ignoreActivities"], { IgnoreActivities: { ignorePlaying: true } }, { bridge: { receive: f => { waiting.f = f; } } }));
@@ -158,6 +165,7 @@ const names = l => l.map(a => a.name);
     p.discord.fire(5000);
     await p.next();
     check("switched off by a crash: the user never did, so nothing goes out", [p.status("IgnoreActivities").started, x.wire], [false, [["Custom Status"]]]);
+    check("and nobody says that Cinder was too slow", [p.reports.includes("activity-late"), p.log.some(l => /5 seconds/.test(l))], [false, false]);
     p.setPlugin("IgnoreActivities", false);
     p.discord.fire(5000);
     check("until the user switches it off", x.wire.at(-1), ["Custom Status", "Chess", "Spotify"]);
