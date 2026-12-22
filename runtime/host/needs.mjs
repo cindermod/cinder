@@ -1,10 +1,11 @@
 // What a plugin needs from a host, found from the plugin file itself (docs/host-contract.md, "What a plugin needs").
 // Its author writes none of this down.
-//   needsOf(plugin, code, host, cpp) -> { needs, also }
+//   needsOf(plugin, code, host, cpp, instead) -> { needs, also }
 //     plugin   the definePlugin object
 //     code     its file, bundled by esbuild as a CommonJS module, so without what it doesn't use
 //     host     { fields(plugin), menus, startsItself(plugin) } of js/cinder.js, and features and choices of contract.json
 //     cpp      whether C++ files lie next to it. They run on desktop only
+//     instead  the features that do here what those do: helpers in features/
 //   needs   what it doesn't work without. A list inside it: one of those is enough
 //   also    what else it uses. It works without, and its settings say what is missing
 
@@ -56,7 +57,7 @@ function imported(module, name) {
     return [];
 }
 
-export function needsOf(plugin, code, { fields, menus, startsItself, features, choices }, cpp) {
+export function needsOf(plugin, code, { fields, menus, startsItself, features, choices }, cpp, instead = []) {
     const uses = new Set();
     // esbuild: var import_common = require("@webpack/common"); ... (0, import_common.showToast)("...")
     for (const [, variable, module] of code.matchAll(/\bvar (\w+) = (?:__toESM\()?require\("([^"]+)"\)/g)) {
@@ -74,7 +75,7 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
 
     // What can start it, besides its own start(). A choice works where the place in Discord is that reads it, and
     // the requests for messages are message.send's.
-    const ways = fields(plugin), hooks = [...new Set(Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`))];
+    const ways = fields(plugin), hooks = [...new Set([...instead, ...Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`)])];
     ways.delete("choices");
     for (const h of hooks) ways.add(h);
     const routes = Object.keys(plugin.httpRequest ?? {});
@@ -85,10 +86,10 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     const one = list => { if (list.length && !list.some(f => needs.includes(f))) needs.push(list.length > 1 ? list : list[0]); };
     // One that protects something needs all of what it does that with.
     if (plugin.protects) needs.push(...["message.send", "http.request", "http.block"].filter(f => ways.has(f) && !needs.includes(f)));
-    // C++ runs on desktop only, and a plugin that calls its own can't do without it. A choice takes its place; without one it depends on what else the plugin has. Its
-    // start() is for the C++, so here that starts nothing.
+    // C++ runs on desktop only, and a plugin that calls its own can't do without it, unless a feature does that here.
+    // A choice takes its place too. Its start() is for the C++, so here that starts nothing.
     const own = /\b(\w+) = VencordNative\.pluginHelpers/.exec(code)?.[1];   // Native?.x() and Native.x?.() ask first
-    if (cpp && !ways.size && !needs.length || own && new RegExp(`\\b${own}\\.\\w+\\(`).test(code)) needs.push("cpp");
+    if (cpp && !ways.size && !needs.length || own && !instead.length && new RegExp(`\\b${own}\\.\\w+\\(`).test(code)) needs.push("cpp");
     if (cpp) one(hooks);
     if (cpp || !startsItself(plugin)) one([...ways]);
     const known = new Set(needs.flat());

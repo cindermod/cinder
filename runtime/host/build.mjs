@@ -118,7 +118,7 @@ export async function runtime(only) {
         for (const c of Object.keys(p.choices ?? {})) if (!contract.choices[c]) wrong(`there is no choice "${c}" (docs/host-contract.md, "Choices")`);
         for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
         const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
-        const needs = needsOf(p, modules[`plugin:${folder}`], { fields, menus, startsItself, ...contract }, cpp);
+        const needs = needsOf(p, modules[`plugin:${folder}`], { fields, menus, startsItself, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
         // What is left out isn't shipped.
         const leftOut = isLeftOut(folder);
         if (leftOut) delete modules[`plugin:${folder}`];
