@@ -17,28 +17,60 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { requestRedraw } from "@utils/misc";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserStore } from "@webpack/common";
 
 // Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
 // shows (server nickname, else display name, else username) among the open server's members.
-const MENTION_TTL = 5000;
-let mentionGuild: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
+// Painting only looks a name up: it has a few ms, and a big server has tens of thousands of members.
+// The list is made outside of it, a slice at a time, and the one before stays until it is complete.
+const SLICE_MS = 2, PAUSE_MS = 10, FRESH_MS = 5000;
+let mentionGuild: string | undefined, mentionNames = new Map<string, string>();
+let listing: string | undefined, nextList = 0, timer: ReturnType<typeof setTimeout> | undefined;
+
+function listMentions(guildId: string) {
+    const ids = GuildMemberStore.getMemberIds(guildId), names = new Map<string, string>();
+    let at = 0, spent = 0;
+    listing = guildId;
+    const slice = () => {
+        const start = Date.now();
+        while (at < ids.length && Date.now() - start < SLICE_MS)
+            for (const end = Math.min(at + 50, ids.length); at < end; at++) {
+                const member = GuildMemberStore.getMember(guildId, ids[at]);
+                const color = member?.colorString || member?.colorStrings?.primaryColor;
+                if (!color) continue;
+                const user = UserStore.getUser(ids[at]);
+                const shown = member.nick || user?.globalName || user?.username;
+                if (shown && !names.has(shown)) names.set(shown, color);
+            }
+        spent += Date.now() - start;
+        if (at < ids.length) {
+            timer = setTimeout(slice, PAUSE_MS);
+            return;
+        }
+        const first = mentionGuild !== guildId;
+        mentionGuild = guildId; mentionNames = names;
+        listing = timer = undefined;
+        nextList = Date.now() + Math.max(FRESH_MS, spent * 50);   // 2% of the time at most
+        // Names painted before this was ready are remembered without a colour for 3 s (role_colors.cpp).
+        if (first && names.size) timer = setTimeout(() => { timer = undefined; requestRedraw(); }, 3100);
+    };
+    timer = setTimeout(slice, 0);
+}
+function forgetMentions() {
+    clearTimeout(timer);
+    listing = timer = mentionGuild = undefined;
+    mentionNames = new Map(); nextList = 0;
+}
 function mentionColor(name: string) {
     const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) return undefined;
-    if (guildId !== mentionGuild || Date.now() - mentionAt > MENTION_TTL) {
-        mentionGuild = guildId; mentionAt = Date.now(); mentionNames = new Map();
-        for (const userId of GuildMemberStore.getMemberIds(guildId)) {
-            const member = GuildMemberStore.getMember(guildId, userId);
-            const color = member?.colorString || member?.colorStrings?.primaryColor;
-            if (!color) continue;
-            const user = UserStore.getUser(userId);
-            const shown = member.nick || user?.globalName || user?.username;
-            if (shown && !mentionNames.has(shown)) mentionNames.set(shown, color);
-        }
+    if (listing !== guildId && (guildId !== mentionGuild || Date.now() >= nextList)) {
+        clearTimeout(timer);
+        listMentions(guildId);
     }
-    return mentionNames.get(name);
+    return guildId === mentionGuild ? mentionNames.get(name) : undefined;
 }
 
 // Member list group headers ("Name — N"): a hoisted role of the open server with that name.
@@ -97,6 +129,7 @@ export default definePlugin({
     authors: [Devs.KingFish, Devs.lewisakura, Devs.AutumnVN, Devs.Kyuuhachi, Devs.jamesbt365],
     description: "Adds the top role color anywhere possible",
     settings,
+    stop: forgetMentions,
 
     getMember(userId: string, channelOrGuildId: string) {
         const guildId = ChannelStore.getChannel(channelOrGuildId)?.guild_id ?? GuildStore.getGuild(channelOrGuildId)?.id;
