@@ -21,6 +21,7 @@
 #include <functional>
 #include <mutex>
 #include <string>
+#include "core/guarded.h"
 #include "core/rest.h"
 #include "core/http_url.h"
 #include "core/symbols.h"
@@ -30,6 +31,7 @@ const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
 bool cinder_rest_hooks_on();
 void cinder_rest_future_drop_raw(uint8_t* future);   // rest_future_drop is hooked by http.cpp
+void* cinder_bytes_drop_checked(const uint64_t* b);   // core/http.cpp: null unless it is Phoenix's code
 
 namespace {
 struct Handle { uint64_t tag; void* arc; };   // tokio runtime::Handle (tag 0/1 = flavour, 2 = none)
@@ -219,13 +221,19 @@ std::string json_str(const char* s) {
     return o + "\"";
 }
 
+void drop_body(BytesDrop drop, const uint64_t* b) {
+    SEH_TRY { drop((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
+}
+
+constexpr size_t kMaxAnswer = size_t(256) << 20;
+// The response's body, a Bytes {vtable, ptr, len, data}, copied and then freed with Phoenix's own drop.
+// One that does not read as a Bytes is left alone: a small leak instead of a call to somewhere.
 bool take_body(int64_t* out, std::string* body) {
-    SEH_TRY {
-        uint64_t* b = (uint64_t*)((uint8_t*)out + 0x68);
-        body->assign((const char*)b[1], (size_t)b[2]);
-        ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
-        return true;
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    const uint64_t* b = (const uint64_t*)((const uint8_t*)out + 0x68);   // in run()'s own buffer
+    BytesDrop drop = (BytesDrop)cinder_bytes_drop_checked(b);
+    if (!drop || !guarded_string((const void*)b[1], (size_t)b[2], kMaxAnswer, body)) return false;
+    drop_body(drop, b);
+    return true;
 }
 
 void finish(Job& j, int status, std::string body, std::string error) {
@@ -320,6 +328,19 @@ void* read_client(const uint8_t* future) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
 }
 
+// One more strong reference to the client, when `inner` looks like an ArcInner {strong, weak, ..} in
+// use. future+0x18 is not checked per build: on one where it is something else, adding to it would
+// change memory that isn't ours.
+bool take_client_ref(void* inner) {
+    SEH_TRY {
+        const uint64_t* n = (const uint64_t*)inner;
+        constexpr uint64_t kMost = 1ull << 32;
+        if (((uintptr_t)inner & 7) || n[0] == 0 || n[0] > kMost || n[1] == 0 || n[1] > kMost) return false;
+        _InterlockedIncrement64((volatile LONG64*)inner);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 void safe_try_current(Handle* h) {
     SEH_TRY { g_try_current(h); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { h->tag = 2; }
 }
@@ -337,7 +358,11 @@ void rest_capture(const uint8_t* future) {
         if (h.tag > 1) { vp_log("rest: no tokio runtime on Phoenix's REST thread (tag %llu)", (unsigned long long)h.tag); return; }
         g_handle = h;   // try_current returned a clone: that reference is ours to keep
     }
-    _InterlockedIncrement64((volatile LONG64*)inner);   // ArcInner strong count; never released
+    if (!take_client_ref(inner)) {   // never released
+        static bool told = false;   // under g_capture_mu
+        if (!told) { told = true; vp_log("rest: Phoenix's REST client is not where it is expected on this build, RestAPI waits for one that is"); }
+        return;
+    }
     g_client_slot = inner;
     void* was = g_client.exchange(inner);
     vp_log("rest: %s Phoenix's REST client", was ? "switched to another" : "captured");
