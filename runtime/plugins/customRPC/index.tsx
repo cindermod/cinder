@@ -446,6 +446,7 @@ export default definePlugin({
     tags: ["Activity", "Customisation"],
     authors: [Devs.captain, Devs.AutumnVN, Devs.nin0dev, Devs.c0nnorgg],
     dependencies: ["UserSettingsAPI"],
+    requires: ["activity.own"],   // on phones; the desktop has a way of its own, and always has this
     requiresRestart: false,
     settings,
 

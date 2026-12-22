@@ -11,18 +11,28 @@ import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
+import { needsOf } from "./needs.mjs";
 import { start } from "./phone.mjs";
 
 const { build, transform } = createRequire(new URL("../tools/package.json", import.meta.url))("esbuild");
 const root = fileURLToPath(new URL("../", import.meta.url));
 const here = join(root, "host");
 export const contract = JSON.parse(readFileSync(join(here, "contract.json"), "utf8"));
-export const plugins = JSON.parse(readFileSync(join(here, "plugins.json"), "utf8"));
-const ids = folder => readdirSync(join(here, folder)).filter(f => f.endsWith(".js") && f !== "kernel.js").map(f => basename(f, ".js")).sort();
+// Only what somebody has to decide, one line with the reason each. A plugin that isn't in it needs nothing: all the
+// rest is in its own file.
+//   leftOut     makes no sense on a phone        offLimits   Cinder doesn't do that on phones
+//   notes       what is different on a phone, for its settings page
+export const decided = JSON.parse(readFileSync(join(here, "plugins.json"), "utf8"));
+const INDEX = ["index.tsx", "index.ts", "index.jsx", "index.js"];
+export const folders = readdirSync(join(root, "plugins")).filter(f => INDEX.some(i => existsSync(join(root, "plugins", f, i))));
+for (const [list, entries] of Object.entries(decided)) for (const f of Object.keys(entries))
+    if (!folders.includes(f)) throw new Error(`plugins.json: ${list} has ${f}, but there is no such plugin`);
+const isLeftOut = folder => decided.leftOut[folder] ?? decided.offLimits[folder];
+const files = folder => readdirSync(join(here, folder)).filter(f => f.endsWith(".js") && f !== "kernel.js").map(f => basename(f, ".js")).sort();
 
 // One entry that imports a kernel and every file of its folder, by name.
 async function bundleFolder(folder, first, last, options) {
-    const names = ids(folder);
+    const names = files(folder);
     const known = new Set([...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)]);
     for (const n of names) if (!known.has(n)) throw new Error(`${folder}/${n}.js: contract.json has no feature ${n}`);
     const contents = [first, ...names.map((n, i) => `import f${i} from "./${folder}/${n}.js";`),
@@ -33,17 +43,11 @@ async function bundleFolder(folder, first, last, options) {
 }
 
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
-// none can: { name, what, needs, "message.send": [routes], "http.request": [...], "http.block": [...],
-// "activity.hide": ["activities"] }. It is in plugins.json, and runtime() compares it with the plugin.
-// files: what it protects in messages is only their files, so one without never waits for it.
-const guards = Object.values(plugins).filter(p => p.protects).map(({ needs = [], protects: { name, what, words, ...on } }) =>
-    ({ name, what, needs, on, files: words.includes("file names") && !words.includes("message text") }));
-// The runtime says of a route that what protects there runs, not which plugin does.
-for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
-    if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/wanted.js)`);
-const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
-// The plugin says what it protects in words of contract.json, and exactly that waits when it can't do its work. A word
-// that isn't there, or a plugin that does nothing for a word, never ships.
+// The routes of a message and of an edit.
+const MESSAGES = contract.protects["message text"].on["message.send"];
+// What a plugin protects, in words of contract.json (definePlugin({ protects })), and what of it the plugin does where:
+// { words, on: { feature: routes } }. Exactly that waits when it can't do its work, also before any plugin runs, or
+// when none can, so a client has to know it. A word that isn't there, or a plugin that does nothing for a word, never ships.
 export function protects(p) {
     if (p.protects === undefined) return undefined;
     const words = p.protects, wrong = text => { throw new Error(`${p.name}: protects ${text}`); };
@@ -65,13 +69,27 @@ export function protects(p) {
         if (!any) wrong(`"${word}", but it does nothing for that`);
     }
     if ((p.onBeforeMessageSend || p.onBeforeMessageEdit) && !words.includes("message text")) wrong("something and changes texts: say \"message text\" too");
-    return { name: p.name, what: words.join(", "), words, ...on };
+    return { words, on };
 }
+// Whether what a plugin protects in messages is only their files, so one without never waits for it.
+const onlyFiles = words => words.includes("file names") && !words.includes("message text");
 
-export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
+// What Discord's side has to know of them. plugins: runtime()'s info.plugins.
+function guardsOf(plugins) {
+    const guards = plugins.filter(p => p.protects && !p.leftOut).map(({ name, needs, protects: words, holds }) =>
+        ({ name, what: words.join(", "), needs: needs.filter(n => !Array.isArray(n)), on: holds, files: onlyFiles(words) }));
+    // The runtime says of a route that what protects there runs, not which plugin does.
+    for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
+        if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/http.js)`);
+    return guards;
+}
+export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards)}, [gate]);`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
+
+const SELECT = 4;   // OptionType in js/cinder.js
+const ids = new Set([...contract.features, ...contract.closed].map(f => f.id).concat(Object.keys(contract.hooks).map(h => `hook.${h}`)));
 
 const wrap = code => `(function (require, exports, module) {${code}\n})`;
 async function commonjs(source, file) {
@@ -84,24 +102,25 @@ function version() {
     return "0.0.0";
 }
 
-// only: plugin folders, for tests. Everything else is the same.
+// only: plugin folders, for tests (also ones that lie somewhere else, relative to plugins/). Everything else is the same.
 export async function runtime(only) {
-    const modules = {};
+    // First: it can take half a minute, and esbuild ends when nothing answers it for that long.
+    const modules = {}, number = only ? "0.0.0" : version();
     modules.host = await bundleFolder("features", `import { createHost } from "./kernel.mjs";`,
         `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions }) => ({ id, functions })), hooks: contract.hooks })});`,
         { target: "safari16" });
     modules.cinder = readFileSync(join(root, "js/cinder.js"), "utf8");
     await Promise.all(readdirSync(join(root, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js")
         .map(async f => { modules[f.slice(0, -3)] = await commonjs(readFileSync(join(root, "js", f), "utf8"), f); }));
-    modules["cinder/version"] = await commonjs(`export const version = ${JSON.stringify(only ? "0.0.0" : version())}; export const gitHash = "";`, "cinder/version.js");
+    modules["cinder/version"] = await commonjs(`export const version = ${JSON.stringify(number)}; export const gitHash = "";`, "cinder/version.js");
 
-    const has = readdirSync(join(root, "plugins"));
-    // One that plugins.json doesn't know isn't in the app until someone has looked at it.
-    const folders = only ?? Object.keys(plugins).filter(f => has.includes(f));
-    await Promise.all(folders.map(async folder => {
-        const entry = ["index.tsx", "index.ts", "index.jsx", "index.js"].map(f => join(root, "plugins", folder, f)).find(existsSync);
+    const wanted = only ?? folders, code = {};   // code: what needs.mjs reads
+    await Promise.all(wanted.map(async folder => {
+        const entry = INDEX.map(f => join(root, "plugins", folder, f)).find(existsSync);
         if (!entry) throw new Error(`no plugin ${folder}`);
         const { outputFiles } = await build({ ...pluginBuildOptions(root, entry, join(root, "out/unused.js")), format: "cjs", target: "safari16", write: false });
+        const plain = await transform(outputFiles[0].text, { supported: { "template-literal": false }, charset: "utf8", legalComments: "none" });
+        code[folder] = plain.code;
         modules[`plugin:${folder}`] = wrap(outputFiles[0].text);
     }));
     // The modules core/js.cpp imports at startup, before any plugin.
@@ -114,20 +133,28 @@ export async function runtime(only) {
     globalThis.__link = { info: {}, system: [], send: nothing, log: (level, text) => { if (level === "error") throw new Error(text); }, source: n => modules[n],
         native: { now: Date.now, log: nothing, wake: nothing, settingsGen: () => 0, pluginEnabled: () => false, settingSet: () => true } };
     const phone = start({ boot, plugins: [] });
-    const names = folders.map(folder => {
+    const made = wanted.map(folder => {
         const before = phone.C.plugins.length;
         phone.load(`plugin:${folder}`);
         if (phone.C.plugins.length !== before + 1) throw new Error(`${folder} doesn't define one plugin`);
-        return phone.C.plugins.at(-1).name;
+        return phone.C.plugins.at(-1);
     });
     const described = new Map(JSON.parse(phone.C.describe()).map(d => [d.name, d]));
-    const list = folders.map((folder, i) => {
-        const { verdict, needs = [], oneOf, also = [], hook, note } = plugins[folder];
-        const guarded = JSON.stringify(protects(phone.C.plugins.find(p => p.name === names[i])));
-        if (guarded !== JSON.stringify(plugins[folder].protects)) throw new Error(`plugins.json: ${folder} needs "protects": ${guarded}`);
-        // What can never run here isn't shipped.
-        if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
-        return { folder, ...described.get(names[i]), protects: plugins[folder].protects?.words, verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, oneOf, also, note };
+    const { fields, menus, startsItself } = phone.C.host;
+    const list = wanted.map((folder, i) => {
+        const p = made[i], about = described.get(p.name), wrong = text => { throw new Error(`plugins/${folder}: ${text}`); };
+        for (const [key, o] of Object.entries(p.settings?.def ?? {})) if (o.type === SELECT && !o.options?.length) wrong(`the setting "${key}" is a select without options: [{ label, value }]`);
+        for (const c of Object.keys(p.choices ?? {})) if (!contract.choices[c]) wrong(`there is no choice "${c}" (docs/host-contract.md, "Choices")`);
+        for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
+        const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
+        const guard = protects(p);
+        // A file gets its name in its upload, whatever message.send does.
+        const guarding = Object.keys(guard?.on ?? {}).filter(f => f !== "message.send" || !onlyFiles(guard.words));
+        const needs = needsOf(p, code[folder], { fields, menus, startsItself, guarding, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
+        // What is left out isn't shipped.
+        const leftOut = isLeftOut(folder);
+        if (leftOut) delete modules[`plugin:${folder}`];
+        return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder] };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });
