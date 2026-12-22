@@ -27,7 +27,7 @@ from tools/version.py.
 Standard library only.
 """
 import argparse, datetime, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
-import tempfile, urllib.error, urllib.parse, urllib.request, zipfile
+import tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -286,6 +286,31 @@ def update_notes(messages, limit=make_manifest.NOTES_MAX):
 
 # ---- the local part: out folder, assets, sums, notes, /dl tree -------------------------------
 
+def check_linux_bundle(path, name):
+    """Check prebuilt assets against install.sh's linux_unpack without extracting to disk."""
+    required = ("libcinder.so", "patcher/linux.py", "cinder-scan")
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            members = {}
+            for entry in archive:
+                key = entry.name
+                while key.startswith("./"):
+                    key = key[2:]
+                if key in required:
+                    if key in members:
+                        raise SystemExit(f"{name}: duplicate {key}")
+                    members[key] = entry
+            for key in required:
+                entry = members.get(key)
+                if not entry or not entry.isfile() or not entry.size:
+                    raise SystemExit(f"{name}: missing or invalid {key}")
+            with archive.extractfile(members["cinder-scan"]) as scanner:
+                if scanner.read(4) != b"\x7fELF":
+                    raise SystemExit(f"{name}: cinder-scan is missing its ELF header")
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+        raise SystemExit(f"{name}: cannot read Linux archive ({e})") from e
+
+
 def build(args):
     names = asset_names()
     if args.version:
@@ -308,6 +333,9 @@ def build(args):
     found = gather(args.dist, args.asset, names)
     if not found:
         raise SystemExit("no assets: give --dist DIST (from make_manifest.py --collect) and/or --asset PATH")
+    for name, path in found.items():
+        if name.startswith("cinder-linux-"):
+            check_linux_bundle(path, name)
     out = os.path.abspath(args.out or tempfile.mkdtemp(prefix=f"cinder-release-{version}-"))
     if os.path.isdir(out) and os.listdir(out):
         raise SystemExit(f"{out} is not empty; give an empty or new folder")
