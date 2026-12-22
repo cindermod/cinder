@@ -583,7 +583,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
   reported when the plugin starts. Windows only for now.
   `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
-  those can't run (message clicks off, e.g. 2.0.101989 for now) Cinder leaves them to Phoenix and
+  those can't run (message clicks off) Cinder leaves them to Phoenix and
   logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A
   keypress that also calls `MessageActions.jumpToMessage` starts its reply or edit about 400 ms
   later, once the jump has moved the view, and so do the presses that come before then (a held
