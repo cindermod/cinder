@@ -386,14 +386,16 @@
 
     // Vencord's isSettingHidden / isSettingDisabled for settings with a hidden() or disabled()
     // function: the keys they hide or disable now go to the settings page (N.optionState). Static
-    // `hidden` options are left out in describe().
+    // `hidden` options are left out in describe(). An option with unavailable: "why", for something of
+    // Vencord's that Cinder doesn't have, is always disabled.
     function refreshHidden(s) {
         if (!s?.pluginName || !N.optionState) return;
         const keysWhere = prop => Object.entries(s.def).filter(([key, d]) => {
+            if (prop === "disabled" && d?.unavailable) return true;
             if (typeof d?.[prop] !== "function") return false;
             try { return !!runAs(settingsOwner(s.pluginName), d[prop], s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
         }).map(([key]) => key);
-        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function")) return;
+        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function" || d?.unavailable)) return;
         N.optionState(s.pluginName, JSON.stringify({ hidden: keysWhere("hidden"), disabled: keysWhere("disabled") }));
     }
 
@@ -1350,6 +1352,9 @@
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
                             ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
+                        // Its page says why it is disabled, and doesn't say that it is on.
+                        ...(d.unavailable ? { description: `${String(d.description ?? "").trim().replace(/([^.!?)])$/, "$1.")} ${d.unavailable}`.trim(),
+                            ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
                     })),
             })));
         },

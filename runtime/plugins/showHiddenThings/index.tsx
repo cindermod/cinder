@@ -21,17 +21,18 @@ import { GuildMemberStore, PermissionStore } from "@webpack/common";
 
 const MODERATE_MEMBERS = 1n << 40n;
 
-const opt = (description: string) => ({
+const opt = (description: string, unavailable?: string) => ({
     type: OptionType.BOOLEAN,
     description,
+    unavailable,
     default: true,
     restartNeeded: true
 } satisfies PluginSettingDef);
 
 const settings = definePluginSettings({
     showTimeouts: opt("Show member timeout icons in chat."),
-    showInvitesPaused: opt("Show the invites paused tooltip in the server list. (not on Cinder yet)"),
-    showModView: opt("Show the member mod view context menu item in all servers. (not on Cinder yet)")
+    showInvitesPaused: opt("Show the invites paused tooltip in the server list.", "Not on Cinder yet: the server list has no tooltip for it."),
+    showModView: opt("Show the member mod view context menu item in all servers.", "Not on Cinder yet: Discord has no such view here to open.")
 });
 
 // A clock (Material "schedule", Apache-2.0), in Discord's danger red.

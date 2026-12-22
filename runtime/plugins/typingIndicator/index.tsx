@@ -7,9 +7,9 @@
 /*
  * Cinder port of Vencord's TypingIndicator (Devs.Nuckyz, Devs.fawn, Devs.Sqaaakoi).
  * Phoenix draws the channel list itself, so the indicator goes after the channel's name through
- * Cinder's channelListName hook: Discord's three typing dots as an inline icon (not animated).
- * Phoenix's rows take text and SVG icons only, so there are no avatars and no tooltip; the
- * "Avatars" mode shows the dots too. Same rules as Vencord: yourself is never shown; muted
+ * Cinder's channelListName hook: up to three avatars and Discord's three typing dots, drawn inside the text
+ * (the dots don't move, and there is no tooltip). Where a system can't draw pictures in text there are
+ * only the dots. Same rules as Vencord: yourself is never shown; muted
  * channels, the open channel, blocked and ignored users are optional.
  */
 
@@ -67,6 +67,20 @@ function TypingDots() {
     );
 }
 
+// Cinder keeps a place for every picture it has drawn in text, 240 for all plugins, so only this many
+// people get an avatar until Discord restarts. The others get the dots.
+const MAX_AVATARS = 60;
+const seen = new Set<string>();
+
+// 32 px as TypingTweaks has it, so the two share a picture. Fitted into the line.
+function avatar(id: string, guildId: string) {
+    if (!seen.has(id) && seen.size >= MAX_AVATARS) return "";
+    const url = UserStore.getUser(id)?.getAvatarURL?.(guildId, 32);
+    const marker = url ? (globalThis as any).__native.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";
+    if (marker) seen.add(id);
+    return marker;
+}
+
 function onTypingChange() { requestRedraw(); }
 
 export default definePlugin({
@@ -93,6 +107,8 @@ export default definePlugin({
         );
         if (!ids.length) return;
 
-        return [name, " ", <TypingDots />];
+        const mode = settings.store.indicatorMode;
+        const avatars = mode & IndicatorMode.Avatars ? ids.slice(0, 3).map(id => avatar(id, guildId)).join("") : "";
+        return [name, " ", avatars, (mode & IndicatorMode.Dots || !avatars) && <TypingDots />];
     },
 });

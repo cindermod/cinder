@@ -16,7 +16,8 @@
  *   subscription and Twitch emojis) and Vencord's links;
  * - on the way in, fake emoji and sticker links are shown as the real emoji or sticker, with
  *   Vencord's rules (one link, or any with transformCompoundSentence) on the message as it arrives.
- * Stream quality: Phoenix picks the quality from the same Nitro flag; whether Discord's media
+ * Stream quality: Phoenix picks the quality from the same Nitro flag, so Vencord's own switch for it
+ * (enableStreamQualityBypass) isn't here; whether Discord's media
  * servers accept it is up to them. Not yet: animated (APNG) stickers, which Vencord sends as a GIF
  * upload, are left as stickers; the "can't embed links here" warning (sending can't wait for it).
  */
@@ -72,12 +73,6 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         default: false
     },
-    enableStreamQualityBypass: {
-        description: "Allow streaming in nitro quality",
-        type: OptionType.BOOLEAN,
-        default: true,
-        restartNeeded: true
-    },
     useHyperLinks: {
         description: "Whether to use hyperlinks when sending fake emojis and stickers",
         type: OptionType.BOOLEAN,
@@ -89,7 +84,8 @@ const settings = definePluginSettings({
         default: "{{NAME}}"
     },
     disableEmbedPermissionCheck: {
-        description: "Whether to disable the embed permission check when sending fake emojis and stickers (Cinder does not check embed permission yet)",
+        description: "Whether to disable the embed permission check when sending fake emojis and stickers",
+        unavailable: "Not on Cinder yet: it never warns, so links are always sent.",
         type: OptionType.BOOLEAN,
         default: false
     }
