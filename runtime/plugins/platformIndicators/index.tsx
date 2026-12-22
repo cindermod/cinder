@@ -121,7 +121,8 @@ const settings = definePluginSettings({
     ),
     colorMobileIndicator: {
         type: OptionType.BOOLEAN,
-        description: "Whether to make the mobile indicator match the color of the user status. (not on Phoenix yet)",
+        description: "Whether to make the mobile indicator match the color of the user status.",
+        unavailable: "Not on Cinder yet: Discord draws the phone on the avatar itself.",
         default: true,
         restartNeeded: true
     }
