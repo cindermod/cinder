@@ -797,6 +797,13 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
 // before hostInfo. Nothing about the account or the user is in it.
+// __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
+// in): js/cinder.js's feature "message.cancel".
+std::atomic<bool> g_composer_at_enter{false};
+JSValue n_composer_at_enter(JSContext*, JSValueConst, int, JSValueConst*) {
+    return g_composer_at_enter.load() ? JS_TRUE : JS_FALSE;
+}
+
 JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 #if defined(__linux__)
     const char* platform = "linux";
@@ -914,7 +921,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
-        {"hostInfo", n_host_info, 0},
+        {"hostInfo", n_host_info, 0}, {"composerAtEnter", n_composer_at_enter, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
@@ -1458,6 +1465,26 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
     JsScope js(100);
     return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
 }
+
+// Enter in the message box (ui/composer.cpp, UI thread): the pre-send listeners that can run on the
+// typed text (@api/MessageEvents preSend). True: don't send, keep the box as it is.
+// A run cut off (a listener over the time budget) leaves the box as it is when a plugin that
+// protects something has a pre-send listener (preSendStuck shows the note); else it is sent, and
+// the listeners run on the request as on a core without this hook.
+bool cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return false;
+    bool threw = false;
+    {
+        JsScope js(250);   // (waitIO extends it while a protecting listener's promise settles, up to 5 s)
+        if (call_cinder("preSend", {text, std::to_string(channel_id)}, &threw) == "CANCEL") return true;
+    }
+    if (!threw) return false;
+    JsScope js(50);
+    return call_cinder("preSendStuck", {}) == "true";
+}
+
+// ui/composer.cpp: its submit hook is in (feature "message.cancel").
+void cinder_set_composer_at_enter(bool on) { g_composer_at_enter.store(on); }
 
 // Whether the message box text names a Cinder command (ui/composer.cpp, before Phoenix's command
 // picker takes the Enter). From the UI thread; waits for JS as runCommand does.
