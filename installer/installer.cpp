@@ -912,19 +912,22 @@ constexpr const wchar_t* kOurFiles[] = {
 // else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
 // a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
 constexpr const wchar_t* kOurData[] = {
-    L"settings.json", L"settings.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
+    L"settings.json", L"settings.json.tmp", L"settings.json.damaged-<ms>-0", L"settings.json.damaged-<ms>-<nn>",
+    L"settings.json.last-good.json", L"settings.json.last-good.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
     L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
     L"import-vencord.json", L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
     L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
 // Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
 // What changes in a name is exactly as Cinder writes it, so that no name somebody gave a file matches: <mkstemp> 8
-// characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time, <n> a number up to 999. The same rules as
+// characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time, <ms> one in milliseconds, <n> a number up to 999,
+// <nn> one up to 99 (neither is ever 0). The same rules as
 // install.ps1's Is-CinderName. (No file on Windows has a "<" in its name.)
 bool matches(const wchar_t* pattern, const wchar_t* name) {
     struct Part { const wchar_t *token, *chars; size_t min, max; };
     static constexpr Part kParts[] = {{L"<mkstemp>", L"0123456789abcdefghijklmnopqrstuvwxyz_", 8, 8}, {L"<guid>", L"0123456789abcdef", 32, 32},
-                                      {L"<seconds>", L"0123456789", 10, 10}, {L"<n>", L"0123456789", 1, 3}};
+                                      {L"<seconds>", L"0123456789", 10, 10}, {L"<ms>", L"0123456789", 13, 13},
+                                      {L"<n>", L"0123456789", 1, 3}, {L"<nn>", L"0123456789", 1, 2}};
     for (; *pattern && *pattern != L'<'; pattern++, name++)
         if (towlower(*pattern) != towlower(*name)) return false;
     if (!*pattern) return !*name;

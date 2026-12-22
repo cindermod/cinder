@@ -27,7 +27,8 @@ def cpp_list(name):
 
 # what changes in a name: (as the lists have it, as a regular expression, an example)
 PARTS = (("<mkstemp>", "[0-9a-z_]{8}", "ab_d3fgh"), ("<guid>", "[0-9a-f]{32}", "0123456789abcdef" * 2),
-         ("<seconds>", "[0-9]{10}", "1700000000"), ("<n>", "[1-9][0-9]{0,2}", "12"))
+         ("<seconds>", "[0-9]{10}", "1700000000"), ("<ms>", "[0-9]{13}", "1700000000123"), ("<n>", "[1-9][0-9]{0,2}", "12"),
+         ("<nn>", "[1-9][0-9]?", "12"))
 
 
 def is_name(name, names):
@@ -180,6 +181,22 @@ def test_a_log_that_was_not_put_in_its_place_is_removed():
     names = re.findall(r"Join-Path \(Split-Path \$Path\) \('([^']+)' \+ \[Guid\]::NewGuid\(\)\.ToString\('N'\)\)", PS)
     assert names == [".log-"]
     assert gone(names[0] + "0123456789abcdef" * 2) and not gone(".log-notes.txt") and not gone(".log-" + "a" * 33)
+
+
+def test_every_copy_of_the_settings_goes_with_the_data():
+    """What runtime/core/settings.cpp keeps of a settings.json it can't read, and of the last good one. Without "purge"
+    it all stays: it is the way back to somebody's settings."""
+    src = (ROOT / "runtime/core/settings.cpp").read_text(encoding="utf-8")
+    assert '"%013lld"' in src and "system_clock" in src and "for (unsigned i = 0; i < 100; ++i)" in src   # the names below
+    assert 'path += ".last-good.json"' in src
+    copies = [f"settings.json.damaged-1700000000123-{n}" for n in range(100)]
+    copies += ["settings.json.last-good.json", "settings.json.last-good.json.tmp"]
+    assert [n for n in copies if not gone(n, purge=True)] == []
+    assert [n for n in copies if gone(n)] == []
+    theirs = ["settings.json.damaged-" + end for end in ("mine", "1700000000123", "1700000000123-", "1700000000123-00", "1700000000123-07",
+              "1700000000123-100", "1700000000123-1.txt", "1700000000-0", "24976187-0", "17000000001234-0", "1700000000123-1-1")]
+    theirs += ["settings.json.last-good.json.bak", "settings.json.last-good", "settings.json.last-good.json.tmp.1", "my settings.json.last-good.json"]
+    assert [n for n in theirs if gone(n, purge=True)] == []
 
 
 def test_what_belongs_to_the_user_is_never_matched():
