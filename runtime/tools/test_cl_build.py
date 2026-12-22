@@ -20,6 +20,11 @@ src = args[-1]
 inc = [a[2:] for a in args if a.startswith("/I")]
 with open(os.environ["FAKE_CL_LOG"], "a") as f:
     f.write(src + "\n")
+oom = os.environ.get("FAKE_CL_OOM", "")   # a file that marks "the next cl runs out of memory"
+if oom and os.path.exists(oom):
+    os.remove(oom)
+    print(f"{src}: fatal error C1060: compiler is out of heap space")
+    sys.exit(2)
 seen, h = [], hashlib.sha256()
 def visit(path):
     with open(path) as f:
@@ -323,3 +328,26 @@ def test_new_header_that_shadows_one_found_through_an_include_folder(tree):
 
 def test_include_dirs():
     assert cl_build.include_dirs('/nologo /I. /Ithird_party\\json -I x /imsvc y') == [".", "third_party\\json", "x"]
+
+
+def test_out_of_memory_is_compiled_again_alone(tree, monkeypatch):
+    marker = tree.root.parent / "oom"
+    marker.write_text("")
+    monkeypatch.setenv("FAKE_CL_OOM", str(marker))
+    code, compiled = tree(dev=False)
+    assert code == 0 and len(compiled) == 4 and set(compiled) == {"a.cpp", "b.cpp", "c.cpp"}
+    assert objects(tree.root) == ["a.obj", "b.obj", "c.obj"]
+    assert tree() == (0, [])
+
+
+def test_out_of_memory_twice_fails(tree, monkeypatch):
+    marker = tree.root.parent / "oom"
+    monkeypatch.setenv("FAKE_CL_OOM", str(marker))
+    run = cl_build.subprocess.run
+
+    def always_oom(*args, **kw):
+        marker.write_text("")
+        return run(*args, **kw)
+    monkeypatch.setattr(cl_build.subprocess, "run", always_oom)
+    code, _ = tree(dev=False, jobs=1)
+    assert code == 1

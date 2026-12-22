@@ -7,8 +7,9 @@ only what changed since the last build.
 GLOB is relative to runtime\\ (e.g. core\\*.cpp, plugins\\*\\*.cpp). Each source becomes
 OBJ\\<its folder>\\<name>.obj, and the response file lists every object, quoted, for link @RSP.
 
-Jobs: --jobs, else CINDER_JOBS, else the logical cores, capped by free memory (about 300 MB per cl
-plus a reserve), at least 1. cl gets no /Zi from build.cmd, so it writes no PDB and the parallel
+Jobs: --jobs, else CINDER_JOBS, else the logical cores, capped by free memory (about 600 MB per cl
+plus a reserve), at least 1. A file whose cl runs out of memory anyway (C1060 and the like) is
+compiled again alone once the others are done. cl gets no /Zi from build.cmd, so it writes no PDB and the parallel
 processes share no file. If /Zi is ever added, /FS is added with it.
 
 --dev keeps the objects and compiles a file again only when it, or a header of this tree it
@@ -37,8 +38,12 @@ sys.path.insert(0, HERE)
 from qjs_stamp import compiler_id  # noqa: E402
 
 STATE = "cl_build.json"
-MB_PER_JOB = 300
+MB_PER_JOB = 600   # cl on a file with json.hpp and <format> needs about that
 RESERVE_MB = 768
+
+
+# cl's messages when it runs out of memory: compiled again alone, not failed.
+OUT_OF_MEMORY = ("C1060", "C1076", "C3859", "C1002")
 
 
 def free_mb():
@@ -264,10 +269,10 @@ def main(argv=None):
     else:
         print(f"compiling {len(units)} files, {jobs} jobs ({why})")
 
-    failed = []
+    failed, short_of_memory = [], []
     lock = threading.Lock()
 
-    def compile_one(unit):
+    def compile_one(unit, alone=False):
         src, obj = unit
         if failed:
             return
@@ -278,6 +283,14 @@ def main(argv=None):
         r = subprocess.run(cmd, shell=os.name != "nt", capture_output=True, text=True, errors="replace")
         text = (r.stdout + r.stderr).strip()
         with lock:
+            if r.returncode != 0 and not alone and any(c in text for c in OUT_OF_MEMORY):
+                short_of_memory.append(unit)     # compiled again alone after the others
+                for p in (obj, dep):
+                    if os.path.exists(p):
+                        os.remove(p)
+                objects.pop(obj, None)
+                print(f"{src}: cl ran out of memory next to the other jobs, it is compiled again alone")
+                return
             if r.returncode != 0:
                 failed.append(src)
                 for p in (obj, dep):
@@ -309,6 +322,8 @@ def main(argv=None):
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(compile_one, todo))
+    for unit in short_of_memory:
+        compile_one(unit, alone=True)
 
     save_state(state_path, now, headers, objects)
     if failed:
