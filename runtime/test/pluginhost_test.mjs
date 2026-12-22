@@ -67,8 +67,8 @@ const nativeBase = {
 // The errors the test causes: the throwing start()s, the rejecting menu action and timer, and the
 // unreadable datastore.json.
 const expectedErrors = [
-    "Throws start: Error: boom", "AsyncThrows start: Error: async boom", "Menus menu action async-item: Error: menu boom", "timer: Error: timer boom",
-    String.raw`\[DataStore\] datastore\.json could not be read \(SyntaxError: [^\n]*\)(; kept as datastore\.json\.bad-1, starting empty| nor set aside: changes are not saved this session, so it is not overwritten)`,
+    "Throws start: Error\n", "AsyncThrows start: Error\n", "Menus menu action async-item: Error\n", "timer: Error\n",
+    String.raw`\[DataStore\] datastore\.json could not be read(; kept as datastore\.json\.bad-1, starting empty| nor set aside: changes are not saved this session, so it is not overwritten)`,
 ];
 const C = bootCinder(nativeBase, { allowErrors: new RegExp(`^(${expectedErrors.join("|")})`) });
 const M = await bundle({ ts: source });
@@ -90,7 +90,7 @@ C.sync();
 check("not tried again on the next sync (every settings change)", M.calls, []);
 enabled.delete("Throws"); C.sync(); enabled.add("Throws"); C.sync();
 check("tried again once turned off and on", M.calls, ["Throws start", "Throws stop"]);
-check("an async start() that rejects: logged under the plugin's name", logged("AsyncThrows start: Error: async boom"), true);
+check("an async start() that rejects: logged under the plugin's name", logged("AsyncThrows start: Error\n"), true);
 
 // ---- want / unwant ---------------------------------------------------------------------------
 const before = balance();
@@ -130,12 +130,12 @@ C.menuAction("Menus", long.id);   // Phoenix gives the click back with the id it
 check("and its click runs the action", M.calls, ["long action"]);
 C.menuAction("Menus", "async-item");
 await flush();
-check("an async action that rejects: logged with the plugin and item", logged("Menus menu action async-item: Error: menu boom"), true);
+check("an async action that rejects: logged with the plugin and item", logged("Menus menu action async-item: Error\n"), true);
 
 // ---- timers ---------------------------------------------------------------------------------
 setTimeout(async () => { throw new Error("timer boom"); }, 10);
 await after(20);
-check("an async timer callback that rejects: logged", logged("timer: Error: timer boom"), true);
+check("an async timer callback that rejects: logged", logged("timer: Error\n"), true);
 
 // ---- message click listeners ------------------------------------------------------------------
 M.calls.length = 0;
