@@ -214,9 +214,9 @@ fn cost(group: Option<&str>, jobs: &[Job]) -> u32 {
         Some("modal") => 130,
         Some("themes") => 100,
         Some(_) => 20,
-        // a UI site, or fields of their own: viewport and listener_fields take ~200 ms
+        // a UI site, or fields of their own: viewport and listener_fields (places 3 and 8 in FIELDS) take ~200 ms
         None => match jobs {
-            [Job::Fields(3)] | [Job::Fields(7)] => 200,
+            [Job::Fields(3)] | [Job::Fields(8)] => 200,
             _ => 50,
         },
     }
