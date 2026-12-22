@@ -387,16 +387,22 @@ void start_watcher(const std::wstring& exe, const std::wstring& dir) {
 // and changes one, so everything else in the file stays as it is. A file that is not whole (cut off)
 // is one the launcher reads as empty: it is never edited, but replaced by a complete one (settings()).
 // ok: whether nothing went wrong with reading it (a missing file, or one that is in use, is not an empty one).
-std::string read_text(const std::wstring& path, bool* ok = nullptr) {
+// all: whether that is the whole file. At most kReadMax of it is read.
+constexpr size_t kReadMax = 1u << 20;
+std::string read_text(const std::wstring& path, bool* ok = nullptr, bool* all = nullptr) {
     std::string s;
     if (ok) *ok = false;
+    if (all) *all = false;
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return s;
     char buf[4096];
     DWORD n = 0;
     BOOL read = TRUE;
-    while (s.size() < (1u << 20) && (read = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n > 0) s.append(buf, n);
+    // (one byte more than kReadMax: only then it is known whether the file ends there)
+    while (s.size() <= kReadMax && (read = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n > 0) s.append(buf, n);
     if (ok) *ok = read != FALSE;
+    if (all) *all = read != FALSE && s.size() <= kReadMax;
+    if (s.size() > kReadMax) s.resize(kReadMax);
     CloseHandle(f);
     return s;
 }
@@ -539,13 +545,14 @@ bool same_folder(const std::wstring& a, const std::wstring& b) {
 // install.json, or empty for an install made by this exe: the launcher's defaults.
 std::string settings(int ch, bool* as_is = nullptr) {
     auto text = [](std::string s) { return s.compare(0, 3, "\xEF\xBB\xBF") == 0 ? s.substr(3) : s; };
-    std::string raw = read_text(launcher_json(ch)), s = text(raw);
-    bool whole = json_whole(s);
+    bool all;
+    std::string raw = read_text(launcher_json(ch), nullptr, &all), s = text(raw);
+    bool whole = all && json_whole(s);   // (the start of a file says nothing about its end)
     if (as_is) *as_is = whole && s.size() == raw.size();   // (with a BOM the launcher cannot read it)
     if (whole) return s;
-    std::string rec = text(read_text(cinder_home(ch) + L"\\install.json"));
+    std::string rec = text(read_text(cinder_home(ch) + L"\\install.json", nullptr, &all));
     s = "{}";
-    if (!json_whole(rec)) return s;
+    if (!all || !json_whole(rec)) return s;
     std::wstring phoenix = json_string(rec, "phoenix"), script = cinder_home(ch) + L"\\install.ps1";
     std::wstring exe = L"\"" + cinder_home(ch) + L"\\app\\Cinder.exe\"";
     if (ch == 0 && json_string(rec, "mode") == L"Replace") {
