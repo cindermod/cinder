@@ -61,7 +61,24 @@ const view0 = (i, now) => { const v = U.describe(i, now); return [v.status, v.ac
 check("no natives", view(null), ["The updater is not available in this Cinder build.", null, false]);
 check("not Windows", view(mk({}, { supported: false }))[1], null);
 check("dev build: nothing to update", view(mk({}, { installed: false }))[1], null);
-check("up to date", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder is up to date.", "check", false]);
+check("up to date", view(mk({ state: "idle", current: "0.4.0", checked_at: 1797645600 })), ["Cinder is up to date.", "check", false]);
+check("never checked: doesn't claim it", view(mk({ state: "idle", current: "0.4.0" })), ["Cinder has not checked for updates yet.", "check", false]);
+for (const result of ["rolled-back", "not-installed"])
+    check(result + ": not up to date", view(mk({ state: "idle", latest: "0.5.0", checked_at: 1797645600, error: "x", last: { version: "0.5.0", result, why: "x" } })), ["Cinder 0.5.0 could not be installed.", "check", false]);
+check("a later release that is in: up to date", view(mk({ state: "idle", latest: "0.6.0", checked_at: 1797645600, last: { version: "0.6.0", result: "ok" } })), ["Cinder is up to date.", "check", false]);
+// A text that names a button only when that is the button the page has.
+{
+    const buttons = { check: "Check for Updates", install: "Update now", restart: "Restart" };
+    const states = [{ state: "idle" }, { state: "checking", checked_at: 1 }, { state: "downloading", checked_at: 1 }, { state: "available", latest: "0.5.0" },
+        { state: "staged", latest: "0.5.0" }, { state: "failed" }, { state: "applying", applying: { at: "2020-01-01T00:00:00Z" } }];
+    const wrong = [];
+    for (const s of states) for (const mode of ["auto", "notify", "off"]) for (const since of [0, 1]) {
+        const v = U.describe(mk(s, { mode, requested: !!since, requestedSince: since }));
+        for (const [action, label] of Object.entries(buttons))
+            if (new RegExp("(Select|with) " + label).test(v.detail ?? "") && v.action !== action) wrong.push([s.state, mode, since, v.detail, v.action]);
+    }
+    check("no text names a button that isn't there", wrong, []);
+}
 check("no release location: cannot check yet", view(mk({ state: "idle", error: "no release location is configured for this build" })), ["Cinder cannot check for updates yet.", "check", false]);
 check("checking", view(mk({ state: "checking" })), ["Checking for updates...", null, true]);
 check("a request waiting counts as checking", view(mk({ state: "idle" }, { requested: true })), ["Checking for updates...", null, true]);

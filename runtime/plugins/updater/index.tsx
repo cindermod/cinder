@@ -82,6 +82,8 @@ export const REQUEST_STALE_MS = 2 * 60 * 1000;
 export const BUSY_WATCHER_MS = 40 * 60 * 1000;
 // An install (patch at most 30 min, then the rollback) running this long has stopped.
 export const APPLYING_STALE_MS = 45 * 60 * 1000;
+// The buttons, also as the texts name them: a text never names one that isn't there.
+const LABELS = { check: "Check for Updates", install: "Update now", restart: "Restart" };
 const OFF = "Updates are off in launcher.json (\"updates\": \"off\")."
 
 // What the page and the notices show for a state. Pure: tested in test/updater_test.mjs.
@@ -107,12 +109,13 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     const waited = waiting && info.requestedSince ? now - info.requestedSince : 0;
     const ignored = waited > (info.watcher ? BUSY_WATCHER_MS : REQUEST_STALE_MS);
     const busyWatcher = !ignored && info.watcher === true && waited > REQUEST_STALE_MS;
-    const notTaken = { status: "The launcher did not take the request.", detail: "Check for Updates starts it again; if this stays, sign out and in again or run the Cinder installer.", action: check, busy: false };
+    const notTaken = (action: Action) => ({ status: "The launcher did not take the request.",
+        detail: `${action ? `Select ${LABELS[action]} to try again. ` : ""}If this stays, sign out and in again or run the Cinder installer.`, action, busy: false });
     const applyingAt = Date.parse(st.applying?.at ?? "");
     switch (st.state) {
         case "checking":
         case "downloading":
-            if (stale) return { ...base, status: "The last update check did not finish.", detail: "If updates are enabled, select Check for Updates to try again.", action: check, busy: false };
+            if (stale) return { ...base, status: "The last update check did not finish.", detail: off ? OFF : "Select Check for Updates to try again.", action: check, busy: false };
             return st.state === "checking"
                 ? { ...base, status: "Checking for updates...", action: null, busy: true }
                 : { ...base, status: `Downloading ${name}...`, action: null, busy: true };
@@ -132,15 +135,20 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             // it needs the installer...): say why, no button that cannot work.
             return error
                 ? { ...base, status: `${name} is available.`, detail: error, action: check, busy: false }
-                : ignored ? { ...base, ...notTaken, action: "install" as Action }
+                : ignored ? { ...base, ...notTaken("install") }
                 : { ...base, status: `${name} is available.`, detail: info.mode === "auto" ? "It is downloading in the background." : undefined, action: "install", busy: info.mode === "auto" || info.requested };
         case "failed":
             return { ...base, status: "The last update check failed.", detail: error, action: check, busy: false };
         default:
-            if (ignored) return { ...base, ...notTaken };
+            if (ignored) return { ...base, ...notTaken(check) };
             if (busyWatcher) return { ...base, status: "Waiting for the launcher...", detail: "Close any open Cinder launcher dialogs. If the launcher is preparing a new version of Discord, it will check for updates when it finishes.", action: null, busy: true };
             if (waiting) return { ...base, status: "Checking for updates...", action: null, busy: true };
-            return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
+            // Up to date only after a look that found nothing newer: not before the first one, and not when
+            // the newest release was taken back (its line below says why).
+            if (error && !last?.why) return { ...base, status: "Cinder cannot check for updates yet.", detail: error, action: check, busy: false };
+            if (latest && last?.version === latest && (last.result === "rolled-back" || last.result === "not-installed"))
+                return { ...base, status: `${name} could not be installed.`, detail: "You still have the previous version. Cinder offers the next release, or this one again after a Discord update.", action: check, busy: false };
+            return { ...base, status: checkedAt ? "Cinder is up to date." : "Cinder has not checked for updates yet.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
 }
 
@@ -246,7 +254,7 @@ export function UpdaterPage() {
         else showToast("Cinder will try to restart Discord to install the update.", Toasts.Type.MESSAGE);
         N.requestRedraw?.();
     };
-    const label = view.action === "restart" ? "Restart" : view.action === "install" ? "Update now" : "Check for Updates";
+    const label = LABELS[view.action ?? "check"];
     const canSwitch = !!info?.installed && info.mode !== "off";
     return (
         <section>

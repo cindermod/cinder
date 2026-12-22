@@ -21,7 +21,7 @@
 // Uninstall runs `Cinder --takeover off` (puts all of that back), then removes
 // ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
 // (~/Library/Application Support/Cinder/builds). Settings, plugin data and themes stay unless
-// "Also delete my settings" is ticked. Discord's app bundles are never touched.
+// "also delete all data" is ticked. Discord's app bundles are never touched.
 //
 // The same binary is Cinder.app/Contents/Helpers/Cinder Link.app (bundle id dev.inimi.cinder.link),
 // the discord:// handler: it passes the URL to Cinder.app and quits.
@@ -588,7 +588,7 @@ final class InstallerView: FlippedView {
         rects[.dock] = NSRect(x: m, y: y, width: 250, height: 26)
         check(.dock, dock, "Add to the Dock")
         rects[.purge] = NSRect(x: m + 260, y: y, width: w - m - (m + 260), height: 26)
-        check(.purge, purge, "Uninstall: also delete my settings")
+        check(.purge, purge, "Uninstall: also delete all data")
         y += 42
 
         if busy {
@@ -715,8 +715,8 @@ final class InstallerView: FlippedView {
                 : "!Discord is not installed for this Mac user. Install it from discord.com, open it once, then run this again.")
             return
         }
-        if !install && !confirm(purge ? "Uninstall Cinder and delete its settings and plugin data?"
-                                      : "Uninstall Cinder? Your settings are kept.", ok: "Uninstall") { return }
+        if !install && !confirm(purge ? "Uninstall Cinder and delete all its data?\n\nThis deletes the folder \(cinderHome): settings, plugins, themes, plugin data and logs. Move files of your own out of it first."
+                                      : "Uninstall Cinder? Your settings, plugins, themes and plugin data stay in \(cinderHome).", ok: "Uninstall") { return }
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
             if !quitCinderDiscord() { setStatus("!Discord with Cinder could not be closed."); return }

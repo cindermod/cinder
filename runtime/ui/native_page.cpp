@@ -238,7 +238,8 @@ const void* const kClickVtable[6] = VTABLE(on_click);
 const void* const kSelectVtable[6] = VTABLE(on_select);
 // Vencord's "Notification Style" (Settings.notifications.useNative), saved as Cinder.notifications.
 const char* const kNotifStyles[3] = {"not-focused", "always", "never"};
-const char* const kNotifLabels[3] = {"Only use Desktop notifications when Discord is not focused",
+// (as js/@api/Notifications.js decides: one that does something when clicked needs a Desktop notification)
+const char* const kNotifLabels[3] = {"Desktop notifications when Discord is not focused, and for those you can click",
                                      "Always use Desktop notifications", "Always use Cinder notifications (Discord's toasts)"};
 int notif_style() {
     nlohmann::json n = cinder_setting("Cinder", "notifications");
@@ -2129,7 +2130,7 @@ void notif_modal(DivBuf& root) {
         if (list.empty()) {
             space(b, 24);
             add_label(b, "No notifications yet.", 16, 600, g_look.text);
-            add_label(b, "Notifications from plugins show up here, and stay until you clear them.", 14, 0, g_look.muted);
+            add_label(b, "Notifications from plugins show up here, the newest 50. A plugin can leave its own out.", 14, 0, g_look.muted);
             return;
         }
         uint32_t bg = themes_token(g_app, "background-base-lower", 0x2b2d31ff);

@@ -1234,8 +1234,10 @@ function Do-Install {
     Section 'Done'
     # What this run took over (not what it planned): the box says how Cinder opens now.
     $tookLnk = @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' }).Count -gt 0
+    # ... and only the places it changed: with one shortcut on the desktop, the taskbar still opens Discord itself
+    $where = @(Shortcut-Places @($script:Takeover | Where-Object { $_.kind -eq 'shortcut' } | ForEach-Object { $_.path }))
     if ($script:Detailed) {
-        $start = if ($tookLnk) { 'Discord (Start Menu, taskbar, discord:// links) or "Cinder"' }
+        $start = if ($tookLnk) { "Discord ($($where -join ', '), discord:// links) or `"Cinder`"" }
             elseif ($mode -eq 'Replace') { '"Cinder" in the Start Menu, or discord:// links' }
             else { "`"$($script:LnkName)`" in the Start Menu" }
         Box @(
@@ -1250,13 +1252,21 @@ function Do-Install {
     }
     $lines = @("Cinder $($script:Release) is ready$dr")
 
-    $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { "Open `"$($script:LnkName)`" from the Start Menu." })
+    $lines += $(if ($tookLnk) { "Open Discord from $($where -join ' or '), as always." } else { "Open `"$($script:LnkName)`" from the Start Menu." })
     if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
     $lines += "(Windows 10: Settings > Apps > Apps & features > $($script:LnkName))"
 
     Box $lines
+}
+
+# Where these shortcuts are, in words.
+function Shortcut-Places([string[]]$Paths) {
+    $bar = @($Paths | Where-Object { $_ -match '\\User Pinned\\' }); $menu = @($Paths | Where-Object { $_ -match '\\Start Menu\\' -and $_ -notin $bar })
+    if ($menu) { 'the Start Menu' }
+    if ($bar) { 'the taskbar' }
+    if ($Paths.Count -gt $bar.Count + $menu.Count) { 'the desktop' }
 }
 
 # Discord's access gate, said before anything is installed: Discord opens its new desktop app
@@ -1647,7 +1657,7 @@ function Do-Uninstall {
     $script:Steps.Clear()
     $sClose = Step 'Close Discord if it is running with Cinder'
     $sEntry = Step "Restore Discord shortcuts and links"
-    $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
+    $sRm = Step "Remove $($script:LnkName)$(if ($Purge) { if ($script:Side -eq 'stable') { ' and its data' } else { ' and its own folder' } })"
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
@@ -1663,7 +1673,17 @@ function Do-Uninstall {
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
-        $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
+        $(Data-Note))
+}
+
+# What happened to the user's data. Cinder PTB and Canary share stable's, one folder up.
+function Data-Note {
+    $did = if ($DryRun) { 'would be' } else { 'were' }
+    if ($script:Side -ne 'stable') {
+        return "$(if ($Purge) { "The files of $($script:LnkName) $did deleted. " })Shared settings, plugins and themes stay in $(Short (Split-Path $script:CinderHome))"
+    }
+    if ($Purge) { return "Settings, plugins, themes and logs $did deleted." }
+    return "Settings, plugins and themes stay in $(Short $script:CinderHome)"
 }
 
 # As CinderInstaller.exe's do_uninstall, plus what this script adds.
@@ -1842,7 +1862,7 @@ function Gui-Choice([string]$Text) {
         $f.Text = 'Cinder'; $f.Width = 520; $f.Height = 210; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip the update to keep your current version for now.`nUninstall Cinder and update Discord."
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip: Cinder stays on. Discord can still update itself.`nUninstall Cinder and update Discord."
         $l.SetBounds(14, 12, 480, 100); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
         foreach ($t in 'Pause Cinder', 'Skip update', 'Uninstall Cinder') {

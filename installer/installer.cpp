@@ -9,7 +9,7 @@
 //   4. creates the Start Menu (and optionally desktop) shortcut "Cinder",
 //   5. runs "Cinder.exe --build-only" once, so the first start does not have to patch.
 // Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app and Cinder\builds.
-// Settings, plugin data and themes stay unless "Also delete my settings" is ticked.
+// Settings, plugin data and themes stay unless "also delete all data" is ticked.
 // The official Discord install is never touched.
 //
 // Channels (as install.ps1 -Channel): Cinder for Discord PTB or Canary is a Cinder of its own beside
@@ -591,7 +591,8 @@ std::wstring do_uninstall(bool purge) {
     } else if (purge) {
         RemoveDirectoryW(cinder_home().c_str());
     }
-    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed.";
+    return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed." +
+           (running_from_app ? L" Close this window to delete the last files." : L"");
 }
 
 struct Job { bool install; bool flag; };
@@ -628,10 +629,13 @@ void start(bool install) {
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
     }
-    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete its settings, plugins, plugin data and themes? This also deletes the data shared with Cinder PTB and Canary."
-                                                 : L"Uninstall Cinder? Your settings, plugins, plugin data and themes will stay on this PC.")
-                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its remaining local files" : L"") +
-                                            L"? Shared settings and plugins will stay on this PC.";
+    // (stable's folder also holds what PTB and Canary share with it; their own folders in it stay)
+    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete all its data?\n\nThis empties " + cinder_home() +
+                                                       L": settings, plugins, themes, plugin data and logs. Move files of your own out of it first."
+                                                       L"\n\nCinder PTB and Canary use the same settings, plugins and themes. Only their own folders, ptb and canary, stay."
+                                                 : L"Uninstall Cinder? Your settings, plugins, themes and plugin data stay in " + cinder_home() + L".")
+                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its folder " + cinder_home() : L"") +
+                                            L"? Settings, plugins and themes are shared with Cinder and stay in " + cinder_root() + L".";
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
     if (!close_cinder_discord()) return;
@@ -786,7 +790,7 @@ void paint(HWND w) {
         S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
         draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
-        draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
+        draw_check(g, dc, kPurge, S.purge, S.channel == 0 ? L"Uninstall: also delete all data" : L"Uninstall: also delete its folder");
         y += px(42);
 
         COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;

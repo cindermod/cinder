@@ -47,6 +47,7 @@ run linux-aarch64         linux aarch64 home-linux-empty      1 --yes
 run macos-no-phoenix      macos arm64   home-macos-empty      0 --yes
 run macos-alongside       macos arm64   home-macos-empty      0 --yes --mode alongside
 run macos-check-update    macos arm64   home-macos-installed  0 --check-update --gui
+run linux-uninstall-purge linux x86_64  home-linux-installed  0 --uninstall --yes --purge
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
@@ -74,6 +75,9 @@ before() {   # NAME FIRST SECOND: the transcript of run NAME has FIRST, and befo
 # downloaded stays: removing it unasked could take a running Discord. Asked, Remove is the default.
 has linux-uninstall "Phoenix at ~/.local/opt/cinder-phoenix was installed by Cinder: Keep it (default)"
 lacks linux-uninstall "Remove Phoenix installed by Cinder"
+has linux-uninstall "Settings and plugins stay in ~/.local/share/cinder"
+has linux-uninstall-purge "A real run would also delete settings, plugins, themes and logs."
+lacks linux-uninstall-purge "were deleted"
 has linux-no-phoenix "Cinder works with this version of Discord"
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"

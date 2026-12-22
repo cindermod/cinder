@@ -33,7 +33,7 @@ Stock Discord keeps working as before. Running stock and Cinder at the same time
 Discord back everything "Open Cinder when Discord opens" took over (Dock tile, discord:// links,
 login item, the background watcher), then removes Cinder.app, its Dock entry and the patched
 copies. Settings, plugins and themes (`~/Library/Application Support/Cinder`) stay unless
-"Uninstall: also delete my settings" is ticked. Discord's own app files are never changed.
+"Uninstall: also delete all data" is ticked. Discord's own app files are never changed.
 
 ## How it works
 
