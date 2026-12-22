@@ -27,6 +27,7 @@ The `cinder` launcher:
   cinder [ARGS...]     start Discord with Cinder (ARGS, e.g. a discord:// link, go to Discord)
   cinder --status      what is installed, for which Discord build, what was found
   cinder --doctor      check the helper programs Cinder uses and say how to install missing ones
+  cinder --doctor --share (or --status --share)  print a support summary without paths or raw logs
   cinder --rescan      scan Discord again (normally automatic after a Discord update)
   cinder --update      rebuild and reinstall from the checkout it was installed from
   cinder --uninstall   remove the launcher and menu entries (settings stay; --purge removes them)
@@ -777,6 +778,13 @@ bin={phoenix}
 so={runtime}
 rt="$data/runtime"
 export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
+# Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
+for arg in "$@"; do
+   case "$arg" in
+      --) break ;;
+      --share|--share=*) exec "$py" "$cli" "$@" ;;
+   esac
+done
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
 esac
@@ -1182,14 +1190,21 @@ def uninstall(root, purge, force):
     return 0
 
 
-def install_conf(root):
+def install_conf(root, *, bounded=False):
     """install.sh's install.conf (key=value lines; the last of a key counts, as its conf_get reads it)."""
     conf = {}
     try:
-        for line in open(os.path.join(root, "install.conf"), errors="replace"):
-            k, sep, v = line.rstrip("\n").partition("=")
-            if sep:
-                conf[k] = v
+        path = os.path.join(root, "install.conf")
+        if bounded:
+            import stat
+            info = os.lstat(path)
+            if not stat.S_ISREG(info.st_mode) or info.st_size > 65536:
+                return {}
+        with open(path, errors="replace") as f:
+            for line in f:
+                k, sep, v = line.rstrip("\n").partition("=")
+                if sep:
+                    conf[k] = v
     except OSError:
         pass
     return conf
@@ -1216,10 +1231,14 @@ def update(root):
 
 # ------------------------------------------------------------------ status and doctor
 
+SHARE_HINT = "Run cinder --doctor --share to preview a report without paths or plugin names. Nothing is sent."
+
+
 def status(root):
     conf = load_conf(root)
     if not conf:
         print("Cinder is not installed (run install-linux.sh from a checkout).")
+        print(SHARE_HINT)
         return 1
     print(f"Cinder {conf.get('version', '?')}{'  [dev: loads the checkout build]' if conf.get('dev') else ''}")
     print(f"  launcher   {launcher_path(conf)}")
@@ -1266,6 +1285,7 @@ def status(root):
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
+    print(SHARE_HINT)
     return 0
 
 
@@ -1310,20 +1330,48 @@ def print_health(root):
             print(f"             {line[:140]}")
 
 
+def doctor_helpers():
+    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
+    return [
+        ("Notifications", "notify", "notifications from plugins", ["notify-send"]),
+        ("Clipboard", "wayland-clip" if wayland else "x11-clip", "copying to the clipboard",
+         ["wl-copy"] if wayland else ["xclip", "xsel"]),
+        ("Dialogs", "dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
+        ("Open links", "open", "opening links and folders", ["xdg-open"]),
+    ]
+
+
+def share_report(root):
+    """Read-only checks. Avoid status and doctor, which print paths and logs and run helpers."""
+    from support_report import read_record, render
+
+    def found(path):
+        return isinstance(path, str) and os.path.isfile(path)
+
+    conf = read_record(root, "linux.json")
+    checks = {
+        "Launcher": found(launcher_path(conf)),
+        "Discord found": found(conf.get("phoenix")),
+        "Runtime found": found(conf.get("runtime")),
+        "Scanner": scanner_runnable(),
+    }
+    for label, _, _, programs in doctor_helpers():
+        checks[label] = any(shutil.which(p) for p in programs)
+    # A checkout can leave a stale install.conf. Never open a configured executable to
+    # infer its version for a share report.
+    record = {} if conf.get("source") else install_conf(root, bounded=True)
+    version = conf.get("version") or record.get("version")
+    if isinstance(version, str) and version.endswith(" (dev)"):
+        version = version[:-6]
+    return render(root, "Linux", checks=checks, version=version, build=record.get("discord_build"))
+
+
 def doctor(root):
     """Each optional helper, what it is for, and how to get it."""
     import ctypes.util
-    wayland = bool(os.environ.get("WAYLAND_DISPLAY"))
-    checks = [
-        ("notify", "notifications from plugins", ["notify-send"]),
-        ("wayland-clip" if wayland else "x11-clip", "copying to the clipboard",
-         ["wl-copy"] if wayland else ["xclip", "xsel"]),
-        ("dialog", "file pickers (backup import/export, uploads)", ["zenity", "kdialog"]),
-        ("open", "opening links and folders", ["xdg-open"]),
-    ]
     missing = []
     print("Cinder doctor")
-    for feature, what, progs in checks:
+    for _, feature, what, progs in doctor_helpers():
         have = next((p for p in progs if shutil.which(p)), None)
         print(f"  {'ok  ' if have else 'MISS'}  {what}: {have or ' or '.join(progs)}")
         if not have:
@@ -1361,12 +1409,29 @@ def doctor(root):
               "\nInstall the missing programs with your distribution's package manager.")
     else:
         print("\nEverything Cinder can use is there.")
+    print(SHARE_HINT)
     return 0
 
 
 # ------------------------------------------------------------------ main
 
 def main():
+    # argparse errors include argv. Dispatch exact share requests before parsing or acting on
+    # any other option, even for malformed invocations containing private paths.
+    args = sys.argv[1:]
+    options = args[:args.index("--")] if "--" in args else args
+    if any(arg == "--share" or arg.startswith("--share=") for arg in options):
+        if len(options) != 2 or set(options) not in ({"--doctor", "--share"}, {"--status", "--share"}):
+            print("Use cinder --doctor --share or cinder --status --share.", file=sys.stderr)
+            return 2
+        try:
+            print(share_report(data_dir()))
+        except Exception:
+            # Even an I/O error or malformed local data can carry private values.
+            print("Cinder could not prepare the support summary.", file=sys.stderr)
+            return 1
+        return 0
+
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--phoenix", help="the Phoenix folder or an executable in it (default: see above)")
     ap.add_argument("--runtime", help="libcinder.so to install or load (default: the installed one, else "
