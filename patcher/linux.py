@@ -275,6 +275,11 @@ def older_cinders(root):
     if "\n# Cinder installer for Linux" in content(os.path.join(root, "install.sh"), 400) or \
             "vpcore loaded: pid=" in content(os.path.join(root, "vpcore.log")):
         return True
+    # (The self-update's state, after a check. A Cinder from before the self-update doesn't know that file, so its
+    # uninstall leaves it there when a newer one had been installed.)
+    state = parsed(os.path.join(root, "update.json"))
+    if type(state.get("schema")) is int and isinstance(state.get("state"), str) and {"mode", "current", "checked_at"} <= set(state):
+        return True
     # (Cinder's own settings, from the welcome window and the loading quotes. The first settings.json is only
     # {"plugins": {}}, which could be anybody's.)
     plugins = parsed(os.path.join(root, "settings.json")).get("plugins")
@@ -294,6 +299,8 @@ def proof(root):
                 has(f"{d}/libcinder.so") and (has(f"{d}/VERSION") or os.path.isdir(os.path.join(root, d, "patcher"))):
             return True
     if has("runtime/check-failed", "runtime/patch-source.txt", "runtime/vp-symbols.json") or os.path.isdir(os.path.join(root, "venv" + REMOVING)):
+        return True
+    if any(map(os.path.isfile, glob.glob(os.path.join(glob.escape(root), "updates", "*", "bundle", "patcher", "linux.py")))):   # (a downloaded release)
         return True
     if "discord_build" in install_conf(root, bounded=True) or cinders_record(root) or older_cinders(root):
         return True

@@ -354,12 +354,14 @@ On Linux an install, `--uninstall` and `--purge` touch a data folder with files 
 it is Cinder's. Without a proof they stop before the first change. That holds for the default folder too, because
 another program can be called cinder. These are proofs:
 - `.cinder-folder`. An install writes it, and an uninstall that keeps the settings leaves it there.
-- `installer-undo`, `install.conf` with `discord_build=`, or an `app` or `runtime` with Cinder's own files.
+- `installer-undo`, `install.conf` with `discord_build=`, or an `app`, `runtime` or `updates` with Cinder's own files.
 - `linux.json` with the fields an install writes, and about this folder. The name alone counts for nothing.
 - a `cinder` command in `~/.local/bin` that is for this folder.
-- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log`, or a `settings.json`
-  with Cinder's own settings (written when the welcome window is closed). A new `settings.json` is only `{"plugins": {}}`, which
-  could be another program's.
+- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log`, the self-update's
+  `update.json` with the fields a check writes, or a `settings.json` with Cinder's own settings (written when the welcome
+  window is closed). A new `settings.json` is only `{"plugins": {}}`, which could be another program's.
+
+Some of these are only in the content of a file, and `install.sh` needs python3 to read it. Without python3 it says so.
 
 The message gives the `touch` command that adds `.cinder-folder`, for a folder that is Cinder's all the same. The other
 way out is `CINDER_DATA_DIR` with a new or empty folder. `cinder --update` starts the `install.sh` in the data folder

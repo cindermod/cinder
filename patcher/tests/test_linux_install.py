@@ -311,6 +311,37 @@ def test_the_installer_names_everything_that_is_missing_at_once():
         said = r.stdout + r.stderr
         assert r.returncode == 1 and "Cinder needs: python3 python3-venv tar. Install it with: sudo apt install python3 python3-venv tar" in said, said
         assert os.listdir(h.root) in ([], ["install.log"]), os.listdir(h.root)
+        # Files that only python3 could tell from another program's: it says so, not that they are somebody else's.
+        settings = write(os.path.join(h.root, "settings.json"), json.dumps({"plugins": {"Cinder": {"welcomeSeen": True}}}))
+        for marked in (False, True):
+            if marked:
+                write(os.path.join(h.root, linux.MARKER), "")
+            r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+            said = r.stdout + r.stderr
+            assert r.returncode == 1 and "holds other files" not in said and "cannot be read" not in said and os.path.isfile(settings), said
+            assert ("Cinder needs: python3 python3-venv tar" if marked else "needs python3 to see whether") in said, (marked, said)
+            assert "sudo apt install python3" in said, (marked, said)
+
+
+def test_the_shell_knows_a_folder_with_only_the_installers_files():
+    """It lists the folder itself, without a tool that could be missing. Hidden files and broken links count."""
+    if not sys.platform.startswith("linux"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    with temp_home() as h:
+        with open(script, encoding="utf-8") as f:
+            lib = write(os.path.join(h.home, "lib.sh"), "".join(f.read().splitlines(True)[:-1]))
+        for i, (names, want) in enumerate((((), True), (("install.log", ".brotli-venv"), True), (("paused", ".x"), False), (("..x",), False), (("*",), False),
+                                          (("install.log\nx",), False), (("link@",), False), (("install.conf", "a b"), False))):
+            d = os.path.join(h.home, f"a folder {i}")
+            os.mkdir(d)
+            for n in names:
+                if n.endswith("@"):
+                    os.symlink("nowhere", os.path.join(d, n[:-1]))
+                else:
+                    write(os.path.join(d, n), "")
+            r = subprocess.run([shutil.which("sh"), "-c", '. "$1"; PATH=/nothing; only_the_installers "$2"', "sh", lib, d], capture_output=True, text=True, timeout=60)
+            assert (r.returncode == 0) == want and not r.stderr, (names, r)
 
 
 def test_undo_keeps_what_it_could_not_undo():
@@ -894,7 +925,8 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
     if not sys.platform.startswith("linux"):
         return
     settings = json.dumps({"plugins": {"Cinder": {"welcomeSeen": True}}})
-    for name, text in (("linux.json", None), ("install.sh", INSTALLER), ("settings.json", settings),
+    checked = json.dumps({"schema": 1, "state": "idle", "mode": "notify", "current": "0.15.0", "checked": "2026-01-01T00:00:00Z", "checked_at": 1767225600.0})
+    for name, text in (("linux.json", None), ("install.sh", INSTALLER), ("settings.json", settings), ("update.json", checked),
                        ("vpcore.log", "12:00:00.000 js: ready\n12:00:00.001 vpcore loaded: pid=4711 exe_base=0x1\n")):
         for mode in (0o700, 0o755):
             with temp_home() as h:
@@ -913,6 +945,11 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
         for name, text in (("install.sh", INSTALLER), ("settings.json", settings), ("vpcore.log", "vpcore loaded: pid=1\n")):
             write(os.path.join(h.home, "Downloads", name), text)
         assert not linux.is_cinders(os.path.join(h.home, "Downloads"))
+    for text in ("{}", '{"schema": 1, "state": "idle"}', '{"schema": "1", "state": "idle", "mode": "auto", "current": "1", "checked_at": 1}',
+                 '{"schema": 1, "state": 2, "mode": "auto", "current": "1", "checked_at": 1}', "[]"):
+        with temp_home() as h:                                      # another program's update.json
+            write(os.path.join(h.root, "update.json"), text)
+            assert not linux.is_cinders(h.root) and "holds other files" in installer(h, "--yes")[1], text
 
 
 SETTINGS_WRITER = """// settings.json as core/settings.cpp writes it: at the first start, and after the welcome window

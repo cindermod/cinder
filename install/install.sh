@@ -855,13 +855,14 @@ check_state_dir() {
       state_dir=
       die "Others can open Cinder's data folder (CINDER_DATA_DIR), or it is not yours: $sd_was. Nothing was changed. If only Cinder uses it, allow only yourself in it (mode 700). Otherwise choose another folder."
    fi
-   if ! ls -A "$state_dir/" >/dev/null 2>&1; then
+   if ! readable "$state_dir"; then
       state_dir=
       die "$sd_was cannot be read. Nothing was changed. Allow yourself to read it, or choose another folder (CINDER_DATA_DIR)."
    fi
    # (as linux.py's refuse_foreign, the default folder too: another program can be called cinder)
    if ! only_the_installers "$state_dir" && ! cinders_folder "$state_dir"; then
       state_dir=
+      need python3 || die "$sd_was holds files, and Cinder needs python3 to see whether they are its own. Nothing was changed. Install it with: $(pkg_hint python), then try again."
       die "$sd_was holds other files, and nothing in it shows that it is Cinder's. Nothing was changed. Set CINDER_DATA_DIR to a new or empty folder to use that one. If it is Cinder's, such as settings that an older Cinder left there, run this and try again (it only makes an empty file that says so): touch -- $(sh_quote "$sd_was/.cinder-folder")"
    fi
 }
@@ -869,11 +870,15 @@ check_state_dir() {
 # only_the_installers DIR: nothing is in it but what this script may have put there before linux.py ran
 # (linux.py's INSTALLER_FILES).
 only_the_installers() {
-   oi_all=$(ls -A "$1/" 2>/dev/null) || return 1   # (it cannot be read)
-   printf '%s\n' "$oi_all" | while IFS= read -r oi; do
-      case $oi in '' | install.log | install.log.1 | install.conf | progress.txt | progress-detail.txt | paused | .brotli-venv) ;; *) exit 1 ;; esac
+   readable "$1" || return 1
+   for oi in "$1"/* "$1"/.[!.]* "$1"/..?*; do
+      [ -e "$oi" ] || [ -L "$oi" ] || continue   # (a pattern that matched nothing)
+      case ${oi##*/} in install.log | install.log.1 | install.conf | progress.txt | progress-detail.txt | paused | .brotli-venv) ;; *) return 1 ;; esac
    done
 }
+
+# readable DIR: can its files be listed and opened? Asks the shell itself: a tool that is missing is no answer.
+readable() { [ -r "$1" ] && [ -x "$1" ]; }
 
 # cinders_folder DIR: may Cinder use and delete its files there? With a proof, or when there is nothing to lose in it.
 # The same as linux.py's is_cinders.
@@ -895,6 +900,7 @@ cinders_proof() {
       if [ -f "$1/$cf/libcinder.so" ] && { [ -f "$1/$cf/VERSION" ] || [ -d "$1/$cf/patcher" ]; }; then return 0; fi
    done
    for cf in check-failed patch-source.txt vp-symbols.json; do [ ! -f "$1/runtime/$cf" ] || return 0; done
+   for cf in "$1"/updates/*/bundle/patcher/linux.py; do [ ! -f "$cf" ] || return 0; done   # (a downloaded release)
    [ ! -d "$1/venv.cinder-removing" ] || return 0
    if [ ! -L "$1/install.conf" ] && grep -q '^discord_build=' "$1/install.conf" 2>/dev/null; then return 0; fi
    cf=$(launcher_value "${bindir:-$home/.local/bin}/cinder" data)
@@ -937,6 +943,9 @@ def record():
     return c["cli"].endswith(ours) and same(c["cli"][:-len(ours)])
 def older():
     if "\n# Cinder installer for Linux" in content("install.sh", 400) or "vpcore loaded: pid=" in content("vpcore.log"):
+        return True
+    u = parsed("update.json")
+    if type(u.get("schema")) is int and isinstance(u.get("state"), str) and {"mode", "current", "checked_at"} <= set(u):
         return True
     p = parsed("settings.json").get("plugins")
     own = p.get("Cinder") if isinstance(p, dict) else None

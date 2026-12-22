@@ -248,9 +248,12 @@ def test_what_proves_a_folder():
         return "linux.json=" + json.dumps({n: v for n, v in {**good, **k}.items() if v is not None}, indent=2)
     ours = ([], ["backup/bin/"], [linux.MARKER], [rec(), "themes/a"], [rec(**dev)], [rec(**dev, folder="ROOT")],
             ["app/libcinder.so", "app/VERSION"], ["app/libcinder.so", "app/patcher/"], ["app.prev/patcher/keep.py", "x"], ["app.new/" + linux.MODULE_LIST],
-            ["runtime/vp-symbols.json", "x"], ["installer-undo", "x"], ["install.conf=discord_build=1", "x"], ["linux.json.ab12cd3_.tmp", "x"])
+            ["runtime/vp-symbols.json", "x"], ["installer-undo", "x"], ["install.conf=discord_build=1", "x"], ["linux.json.ab12cd3_.tmp", "x"],
+            ["updates/1.2.3/bundle/patcher/linux.py", "x"])
     theirs = (["settings.json"], ["themes/a"], ["app/VERSION"], ["app/patcher/x.py"], ["install.sh", "install.conf=version=1"],
-              ["updates/1.2.3/x"], ["runtime/x"], ["linux.json/x"], ["paused"], ["link@x"], [linux.MARKER + "@x"],
+              ["updates/1.2.3/x"], ["updates/1.2.3/staged.json={}"], ["updates/1.2.3/bundle/libcinder.so"], ["updates/bundle/patcher/linux.py"],
+              ['update.json={"schema": 1, "state": "idle", "mode": "auto", "current": "1.0.0", "checked_at": 1}'],   # (not the default folder)
+              ["runtime/x"], ["linux.json/x"], ["paused"], ["link@x"], [linux.MARKER + "@x"],
               ["app/libcinder.so", "x"], ["runtime/libcinder.so"], ["linux.json.my copy.tmp"],
               ["linux.json"], ["linux.json={}"], ["linux.json=[1]"], ['linux.json={"wm": "sway"}'], ["linux.json=" + "[" * 100000],
               *([rec(**{k: v})] for k in good for v in (None, "", 1, ["x"])),
