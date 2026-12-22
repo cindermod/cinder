@@ -174,9 +174,7 @@ def write_map(m, out, info=None, folder=None):
     path = os.path.join(out, map_name(m["discord"]))
     if _signed(path):
         raise FileExistsError(f"{path} is signed already: not overwritten")
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(m, indent=1) + "\n")
-    os.replace(path + ".part", path)
+    ownfolder.write_whole(path, json.dumps(m, indent=1) + "\n")
     pm.write_debug(m, path, info, folder)
     return path
 
@@ -209,9 +207,7 @@ def write_index(out):
     """Write out/index.json (index_of), whole or not at all. Returns its entries."""
     maps, text = index_of(out)
     path = os.path.join(out, INDEX)
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(text)
-    os.replace(path + ".part", path)
+    ownfolder.write_whole(path, text)
     return maps
 
 
@@ -381,9 +377,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
     if not pm.check_signature(signed, pubkey):
         raise RuntimeError("the new signature doesn't verify: nothing was written")
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(signed, indent=1) + "\n")
-    os.replace(path + ".part", path)
+    ownfolder.write_whole(path, json.dumps(signed, indent=1) + "\n")
     write_index(os.path.dirname(os.path.abspath(path)))
     return signed
 
