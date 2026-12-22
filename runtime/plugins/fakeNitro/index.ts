@@ -101,6 +101,12 @@ type Sticker = { id: string; name: string; format_type: number; guild_id?: strin
 
 // Your real Nitro tier (READY says what Discord thinks; Phoenix is told 2).
 let realPremiumType = 0;
+// Cinder's stores get an event as this plugin changed it. They get the real tier back, so that start()
+// can read it there when the plugin is switched on long after READY.
+function keepRealTier() {
+    const me: any = UserStore.getCurrentUser();
+    if (me) me.premium_type = realPremiumType;
+}
 // Server stickers by id (Vencord's StickersStore), from READY, GUILD_CREATE and GUILD_STICKERS_UPDATE.
 const stickers = new Map<string, Sticker>();
 
@@ -325,6 +331,11 @@ export default definePlugin({
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 
+    start() {
+        const me: any = UserStore.getCurrentUser();
+        if (me) realPremiumType = me.premium_type ?? 0;
+    },
+
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
@@ -345,6 +356,8 @@ export default definePlugin({
     // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
     // is parsed for its stickers.
     flux: {
+        READY: keepRealTier,
+        USER_UPDATE: keepRealTier,
         INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
         GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
         GUILD_STICKERS_UPDATE(e: any) {
