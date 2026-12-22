@@ -89,7 +89,7 @@ def test_sign():
         with pytest.raises(PermissionError):
             mp.sign_file(path, "wrong", pub)
         assert open(path, "rb").read() == before         # nothing written
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, password, pub, unchecked=True)
         assert mp.pm.check_signature(json.load(open(path)), pub) and signed["signature"]
         assert json.load(open(os.path.join(out, "index.json")))["maps"][0]["signed"] is True
 
@@ -283,7 +283,7 @@ def test_status_local_map(tmp_path, monkeypatch):
     password = "test only"
     pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", pub)
-    signed = mp.sign_file(path, password, pub)
+    signed = mp.sign_file(path, password, pub, unchecked=True)
     assert mp.local_status(root, target) == "signed"
     write(path, json.dumps({**signed, "status": "changed"}).encode())
     assert mp.local_status(root, target) == "invalid-signature"

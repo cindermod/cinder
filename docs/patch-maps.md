@@ -83,7 +83,7 @@ Pure stdlib.
 ```
 python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable --cinder-min 0.36.0 [--status experimental|verified-static|supported] [--checks '{"scans": "65/65"}'] [-o map.json]
 python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe]
-python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
+python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
 python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.debug.jsonc]
 ```
@@ -100,7 +100,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
   - It exits 0 when everything matches.
   - **Linux maps:** `verify` reads symbol heads from the raw file, but the scanners record them as loaded, with `.rela.dyn`'s relocations applied. A head in relocated data (on 2.0.101989, `gateway_utf8_got` in the GOT) reads as zeros in the file, so `verify` reports a mismatch there and exits 1 on a good map. Check Linux maps with the pipeline's static gate (`tools/mappipeline.py`), which uses the Linux adapter's `verify`, until this CLI uses the same verifier.
 
-- **`sign`** signs the map with Ed25519.
+- **`sign`** signs the map with Ed25519, after the same check as the pipeline's `sign` (below); `--unchecked` leaves it out.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
   - The real key: the seed is SHA-256 of the UTF-8 password of Inimi's Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", and the key file or `CINDER_MAP_SIGNING_KEY` is that seed in base64. The CI secret is set straight from the vault item. The password is never written anywhere else, in the repo or out of it; the seed is stored only on the map build machine, protected for the job's user (`key-setup`, [map-schedule.md](map-schedule.md)).
   - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
@@ -162,6 +162,13 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 - **`sign`** by hand is Inimi's step.
   - It asks for the password of the Bitwarden item "Cinder patch map signing key (Ed25519 seed source)", without echo. The seed is its SHA-256 and stays in memory.
   - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
+  - Every way to sign first checks the map with `tools/mapshape.py` and refuses it, with the reason, when it doesn't look like one Cinder's tools make. A refused map doesn't stop the others in the folder. The rules:
+    - Each part has its form, and every symbol and field is one this Cinder knows. For fields that means a name `runtime/` uses.
+    - A map for Linux, Mac or a phone changes no file.
+    - A map for Windows x64 changes exactly what `patcher/phxpatch.py` does: two places for the crash reports in both programs, one place for the Krisp check, and the loader for `vpcore.dll` with everything in the file header that belongs to it. All of it is worked out again from the addresses, and each address must belong to its place in the file.
+    - When `phxpatch.py` changes what it edits, `mapshape.py` has to change with it.
+  - There are no rules for Windows arm64 yet. To sign such a map, or another one the check refuses, look at every edit in it and then run `sign MAP --unchecked`. That works for one map by hand, not for `--all` or a stored key.
+  - The check can't see whether an address is the right one. Whoever picks the addresses decides which of Discord's functions Cinder calls. That can crash Discord, and somebody who chooses them on purpose may do worse. So sign only maps you or somebody you trust made.
   - It uses the pure-Python Ed25519 in `patcher/ed25519.py`, so it needs no PyNaCl.
 - **Platforms** are adapters in `tools/mapplatforms.py`, one per OS. Each adapter has:
   - `arches` and `check(arch)`, which raises `NotScannable` with the reason for an arch it can't scan;
