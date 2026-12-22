@@ -158,7 +158,7 @@ line then says not to share it.
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
 | C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
-| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_version.py` |
+| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots

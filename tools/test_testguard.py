@@ -83,6 +83,195 @@ def test_a_link_does_not_lead_out(tmp_path, refusal):
     os.remove(link)          # the link itself is the test's own
 
 
+# --- paths relative to an open folder (dir_fd), as shutil.rmtree uses them on Linux and macOS
+
+handles = pytest.mark.skipif(os.open not in os.supports_dir_fd, reason="no dir_fd on this system")
+
+
+def tree(top):
+    out = {}
+    for d, dirs, files in os.walk(top):
+        for n in dirs + files:
+            p = os.path.join(d, n)
+            st = os.lstat(p)
+            out[os.path.relpath(p, top)] = (st.st_mode, st.st_mtime, open(p).read() if n in files else None)
+    return out
+
+
+@pytest.fixture
+def two(tmp_path, monkeypatch, refusal):
+    """own and outside, with the same names in them. Both are in this test's folder, so nothing else is hurt
+    if the guard fails; but for the length of the test it takes own for the only place that may be changed."""
+    folders = []
+    for name in ("own", "outside"):
+        top = tmp_path / name
+        (top / "d" / "e").mkdir(parents=True)
+        (top / "empty").mkdir()
+        for f in ("f", "d/f", "d/e/f"):
+            (top / f).write_text(name)
+        folders.append(top)
+    monkeypatch.setattr(testguard, "_root", os.path.normcase(os.path.realpath(folders[0])))
+    fds = [os.open(top, os.O_RDONLY) for top in folders]
+    yield (*folders, *fds)
+    for fd in fds:
+        os.close(fd)
+
+
+def write(path, flags, fd):
+    f = os.open(path, os.O_WRONLY | flags, dir_fd=fd)
+    os.write(f, b"new")
+    os.close(f)
+
+
+# (at: the folder's handle. mine: the handle of a folder that may be changed.)
+BY_HANDLE = {
+    "unlink": lambda at, mine: os.unlink("f", dir_fd=at),
+    "remove": lambda at, mine: os.remove("d/f", dir_fd=at),
+    "rmdir": lambda at, mine: os.rmdir("empty", dir_fd=at),
+    "mkdir": lambda at, mine: os.mkdir("new", dir_fd=at),
+    "rename from": lambda at, mine: os.rename("f", "renamed", src_dir_fd=at, dst_dir_fd=mine),
+    "rename to": lambda at, mine: os.rename("f", "renamed", src_dir_fd=mine, dst_dir_fd=at),
+    "replace from": lambda at, mine: os.replace("f", "d/f", src_dir_fd=at, dst_dir_fd=mine),
+    "replace to": lambda at, mine: os.replace("f", "d/f", src_dir_fd=mine, dst_dir_fd=at),
+    "link": lambda at, mine: os.link("f", "linked", src_dir_fd=mine, dst_dir_fd=at),
+    "symlink": lambda at, mine: os.symlink("f", "linked", dir_fd=at),
+    "chmod": lambda at, mine: os.chmod("f", 0o600, dir_fd=at),
+    "chown": lambda at, mine: os.chown("f", os.getuid(), os.getgid(), dir_fd=at),
+    "utime": lambda at, mine: os.utime("f", (1, 1), dir_fd=at),
+    "open to write": lambda at, mine: write("f", os.O_TRUNC, at),
+    "open a new one": lambda at, mine: write("new", os.O_CREAT, at),
+    "up and down again": lambda at, mine: os.unlink("d/../f", dir_fd=at),
+}
+
+
+@handles
+@pytest.mark.parametrize("change", BY_HANDLE.values(), ids=BY_HANDLE)
+def test_a_handle_counts_and_not_the_current_folder(two, refusal, monkeypatch, change):
+    own, outside, own_fd, outside_fd = two
+    monkeypatch.chdir(own)               # the same names are harmless here
+    before = tree(own), tree(outside)
+    with pytest.raises(PermissionError):
+        change(outside_fd, own_fd)
+    assert len(refusal()) == 1 and (tree(own), tree(outside)) == before
+    monkeypatch.chdir(outside)           # and here they are not
+    change(own_fd, own_fd)
+    assert len(refusal()) == 1 and tree(outside) == before[1]
+
+
+@handles
+def test_a_harmless_rmtree_passes_from_anywhere(two, refusal, monkeypatch):
+    own, outside, own_fd, _ = two
+    before = tree(outside)
+    monkeypatch.chdir(outside)
+    shutil.rmtree(own / "d")
+    assert not (own / "d").exists()
+    if sys.version_info >= (3, 11):
+        shutil.rmtree("empty", dir_fd=own_fd)
+        assert not (own / "empty").exists()
+    assert not refusal() and tree(outside) == before
+
+
+@handles
+def test_an_rmtree_outside_is_refused_although_the_name_is_harmless_here(two, refusal, monkeypatch):
+    own, outside, _, outside_fd = two
+    before = tree(own), tree(outside)
+    monkeypatch.chdir(own)
+    with pytest.raises(PermissionError):
+        shutil.rmtree(outside / "d")
+    if sys.version_info >= (3, 11):
+        with pytest.raises(PermissionError):
+            shutil.rmtree("d", dir_fd=outside_fd)
+    # what rmtree does inside: were its first step let through, each of these would still be refused
+    for entry in list(os.scandir(outside_fd)):
+        with pytest.raises(PermissionError):
+            (os.rmdir if entry.is_dir(follow_symlinks=False) else os.unlink)(entry.name, dir_fd=outside_fd)
+    assert (tree(own), tree(outside)) == before
+
+
+@handles
+def test_the_current_folder_may_change_in_between(two, refusal, monkeypatch):
+    own, outside, own_fd, outside_fd = two
+    before = tree(outside)
+    monkeypatch.chdir(own)               # (puts the folder back after the test)
+    os.fchdir(outside_fd)
+    with pytest.raises(PermissionError):
+        os.unlink("f")
+    with pytest.raises(PermissionError):
+        os.open("new", os.O_CREAT | os.O_WRONLY)
+    os.chdir(own)
+    os.unlink("f")
+    os.fchdir(own_fd)
+    write("new", os.O_CREAT, None)
+    os.rename(own / "d", own / "moved")
+    inner = os.open("moved", os.O_RDONLY, dir_fd=own_fd)
+    os.rename("moved", "moved again")    # the handle goes along
+    os.fchdir(outside_fd)
+    os.unlink("f", dir_fd=inner)
+    os.close(inner)
+    assert not (own / "f").exists() and (own / "new").exists() and not (own / "moved again" / "f").exists()
+    assert len(refusal()) == 2 and tree(outside) == before
+
+
+@handles
+def test_a_handle_that_leads_nowhere_is_refused(two, refusal, monkeypatch):
+    own, _, own_fd, _ = two
+    monkeypatch.chdir(own)
+    gone = os.open("empty", os.O_RDONLY, dir_fd=own_fd)
+    os.rmdir("empty")
+    for change in (lambda: os.unlink("f", dir_fd=gone), lambda: write("f", 0, gone), lambda: os.rename("f", "g", dst_dir_fd=gone)):
+        with pytest.raises(PermissionError):
+            change()
+    os.close(gone)
+
+    def unknown(fd):
+        raise OSError("no /proc here")
+    with monkeypatch.context() as m:
+        m.setattr(testguard, "_behind", unknown)
+        with pytest.raises(PermissionError):
+            os.unlink("f", dir_fd=own_fd)
+        os.unlink(own / "d" / "f", dir_fd=own_fd)        # a whole path doesn't need the handle
+    assert len(refusal()) == 4 and (own / "f").read_text() == "own"
+
+
+@handles
+def test_an_open_that_hides_its_folder_is_refused(two, refusal, monkeypatch):
+    """os.open's audit event has no dir_fd. One that went round testguard's own os.open can't be judged."""
+    import posix
+    own, outside, _, outside_fd = two
+    monkeypatch.chdir(own)
+    before = tree(outside)
+    with pytest.raises(PermissionError):
+        posix.open("f", os.O_WRONLY | os.O_TRUNC, dir_fd=outside_fd)
+    assert len(refusal()) == 1 and tree(outside) == before
+
+
+@handles
+def test_a_handle_opened_to_read_changes_nothing_outside(two, refusal):
+    own, outside, _, _ = two
+    for top, wrong in ((own, 0), (outside, 1)):
+        fd = os.open(top / "f", os.O_RDONLY)
+        if wrong:
+            with pytest.raises(PermissionError):
+                os.fchmod(fd, 0o600)
+        else:
+            os.fchmod(fd, 0o600)
+        os.close(fd)
+        assert len(refusal()) == wrong
+    with tempfile.TemporaryFile(dir=own / "d") as f:
+        os.fchmod(f.fileno(), 0o600)
+    assert len(refusal()) == 1
+
+
+@handles
+def test_up_from_a_link_is_where_the_link_leads(two, refusal):
+    own, outside, own_fd, _ = two
+    os.symlink(outside / "d", own / "link")
+    for change in (lambda: open(own / "link" / ".." / "f", "w"), lambda: os.unlink("link/../f", dir_fd=own_fd)):
+        with pytest.raises(PermissionError):
+            change()
+    assert len(refusal()) == 2 and (outside / "f").read_text() == "outside"
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' registry")
 def test_the_registry_and_shortcuts_outside_are_refused(refusal):
     import winreg

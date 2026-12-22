@@ -11,6 +11,9 @@ conftest.py calls it for pytest, `import keep_in_folder` does for a test file ru
 A refusal raises PermissionError. The code under test may well catch that, so it is noted as well, and
 conftest.py fails the test (without pytest: the run) for it.
 
+A path can also be relative to an open folder (dir_fd, as shutil.rmtree uses it on Linux and macOS). Then that
+folder counts and never the current one, and when it can't be found out, the change is refused.
+
 Not covered: what other programs do that a test starts. They get the same folders in their environment.
 """
 import atexit
@@ -20,6 +23,7 @@ import site
 import stat
 import sys
 import tempfile
+import threading
 
 PREFIX = "cinder-tests-"
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -29,11 +33,11 @@ _cleaning = False
 _made_here = False
 
 _WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
-# audit event: which of its arguments are paths that get changed
+# audit event: which of its arguments are paths that get changed, each with the argument that holds its dir_fd
 _CHANGES = {
-    "os.remove": (0,), "os.rmdir": (0,), "os.mkdir": (0,), "os.rename": (0, 1), "os.link": (1,), "os.symlink": (1,),
-    "os.truncate": (0,), "os.chmod": (0,), "os.chown": (0,), "os.utime": (0,), "shutil.rmtree": (0,),
-    "_winapi.CopyFile2": (1,), "_winapi.CreateJunction": (1,),
+    "os.remove": ((0, 1),), "os.rmdir": ((0, 1),), "os.mkdir": ((0, 2),), "os.rename": ((0, 2), (1, 3)), "os.link": ((1, 3),),
+    "os.symlink": ((1, 2),), "os.truncate": ((0, None),), "os.chmod": ((0, 2),), "os.chown": ((0, 3),), "os.utime": ((0, 3),),
+    "shutil.rmtree": ((0, 1),), "_winapi.CopyFile2": ((1, None),), "_winapi.CreateJunction": ((1, None),),
 }
 _NEVER = {"winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "winreg.DeleteValue", "winreg.LoadKey", "os.startfile"}
 _DEVICES = {os.path.normcase(p) for p in (os.devnull, "NUL", "/dev/null", "/dev/tty", "CONOUT$", "CONIN$")}
@@ -48,19 +52,83 @@ def _plain(path):
     return path
 
 
-def _inside(path):
+def _behind(fd):
+    """The path of the open file or folder fd. OSError when it can't be found out, also when it was deleted."""
+    if sys.platform == "darwin":
+        import fcntl
+        path = os.fsdecode(fcntl.fcntl(fd, getattr(fcntl, "F_GETPATH", 50), bytes(1024)).split(b"\0")[0])
+    else:
+        path = os.readlink(f"/proc/self/fd/{fd}")
+    if not os.path.isabs(path) or not os.path.samestat(os.stat(path), os.fstat(fd)):
+        raise FileNotFoundError(2, "no path leads to this handle", path)
+    return path
+
+
+def _full(path, dir_fd=None):
+    """path from the root on, as the system will take it: from the folder dir_fd, else from the current one."""
+    path = _plain(path)
+    if not os.path.isabs(path):
+        path = os.path.join(os.getcwd() if dir_fd in (None, -1) else _behind(dir_fd), path)
+    return os.path.abspath(path) if os.name == "nt" else path      # (elsewhere link/.. is not the link's own folder)
+
+
+def _inside(full):
     """Is the entry itself, not what it may link to, below the run's folder (or a cache of Python's)?"""
-    full = os.path.abspath(_plain(path))
-    parent = os.path.normcase(os.path.realpath(os.path.dirname(full)))
-    entry = os.path.join(parent, os.path.normcase(os.path.basename(full)))
+    parent, name = os.path.split(full.rstrip("/") if os.name != "nt" else full)
+    if name in ("", ".", ".."):
+        entry = os.path.normcase(os.path.realpath(full))
+    else:
+        entry = os.path.join(os.path.normcase(os.path.realpath(parent)), os.path.normcase(name))
     if entry.startswith(_root + os.sep) or _cleaning and entry == _root:
         return True
     return entry.startswith(_repo + os.sep) and any(p in ("__pycache__", ".pytest_cache") for p in entry[len(_repo):].split(os.sep))
 
 
-def _follows_out(path):
+def _follows_out(full):
     """Opening a link to write changes the file it points to."""
-    return os.path.islink(path) and not _inside(os.path.realpath(path))
+    return os.path.islink(full) and not _inside(os.path.realpath(full))
+
+
+def _check(event, path, dir_fd=None, opens=False):
+    try:
+        full = _full(path, dir_fd)
+    except (OSError, ValueError) as e:
+        _refuse(event, f"{os.fsdecode(path)} (the folder it is in can't be found out: {e})")
+    if event == "os.mkdir" and os.path.isdir(full):
+        return          # makes nothing: makedirs(exist_ok=True) on a folder that is there
+    if not _inside(full) or opens and _follows_out(full):
+        _refuse(event, full)
+
+
+def _check_handle(event, fd):
+    """os.chmod and the like on an open file: it can have been opened only to read."""
+    if os.name == "nt":
+        return
+    try:
+        if os.fstat(fd).st_nlink == 0:
+            return      # a temporary file without a name
+        full = _behind(fd)
+    except OSError as e:
+        _refuse(event, f"handle {fd} (what it is can't be found out: {e})")
+    if not _inside(full):
+        _refuse(event, full)
+
+
+_opening = threading.local()       # .how: what _open knows about the os.open that runs in this thread
+_real_open = os.open
+
+
+def _open(path, flags, mode=0o777, *, dir_fd=None):
+    """os.open. Its audit event doesn't tell the dir_fd, so a path relative to one is checked here."""
+    how = "current folder"
+    if dir_fd is not None and flags & _WRITES and not os.path.isabs(_plain(path)):
+        _check("open", path, dir_fd, opens=True)
+        how = "checked"
+    _opening.how = how
+    try:
+        return _real_open(path, flags, mode, dir_fd=dir_fd)
+    finally:
+        _opening.how = None
 
 
 def _refuse(event, what):
@@ -77,27 +145,31 @@ def _hook(event, args):
             return
         if os.path.normcase(_plain(path)) in _DEVICES:
             return
-        if not _inside(path) or _follows_out(path):
-            _refuse(event, path)
+        if mode is None and _open in os.supports_dir_fd:       # os.open, which can have a dir_fd
+            how = getattr(_opening, "how", None)
+            if how == "checked":
+                return
+            if how is None and not os.path.isabs(_plain(path)):
+                _refuse(event, f"{os.fsdecode(path)} (not opened through os.open, so its folder can't be found out)")
+        _check(event, path, opens=True)
     elif event in _CHANGES:
-        for i in _CHANGES[event]:
-            path = args[i]
-            if isinstance(path, int):
-                continue
-            if event == "os.mkdir" and os.path.isdir(path):
-                continue        # makes nothing: makedirs(exist_ok=True) on a folder that is there
-            if not _inside(path):
-                _refuse(event, path)
+        for i, at in _CHANGES[event]:
+            if isinstance(args[i], int):
+                _check_handle(event, args[i])
+            else:
+                _check(event, args[i], args[at] if at is not None and at < len(args) else None)
     elif event in _NEVER:
         _refuse(event, args[1] if len(args) > 1 else args)
     elif event == "subprocess.Popen":
         # The launcher writes shortcuts through PowerShell, out of this hook's sight, and names them here.
         lnk = (args[3] or os.environ).get("CINDER_LNK")
-        if lnk and not _inside(lnk):
+        if lnk and not _inside(_full(lnk)):
             _refuse("shortcut", lnk)
 
 
-def _writable_then_again(func, path, _):
+def _writable_then_again(func, path, error):
+    if func not in (os.unlink, os.remove, os.rmdir):
+        raise error[1]
     os.chmod(path, stat.S_IWRITE | stat.S_IREAD)       # git makes its objects read-only
     func(path)
 
@@ -149,6 +221,9 @@ def start():
         atexit.register(_clean_up)
     _root, _repo = os.path.normcase(os.path.realpath(ROOT)), os.path.normcase(os.path.realpath(REPO))
     _environment(ROOT)
+    if os.open in os.supports_dir_fd:
+        os.open = _open
+        os.supports_dir_fd.add(_open)
     sys.addaudithook(_hook)
     return ROOT
 
