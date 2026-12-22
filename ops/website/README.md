@@ -75,6 +75,42 @@ install the previous timer file and repeat the reload and restart.
 4. Revert or fix the source on main. Once the workflow updates site-dist,
    start the service and restart the timer. Verify the public build digest.
 
+## Release downloads (/dl)
+
+The installers and Cinder's updater read `https://cinder.inimi.dev/dl`. It is separate from the website:
+a website deployment replaces its own folder and must never touch the downloads. Until this is set up,
+`/dl/manifest.txt` answers 404, and every Cinder says that it could not check for updates.
+
+Once, as root from this directory, with DEPLOY_USER as the account that uploads:
+
+```sh
+install -d -o DEPLOY_USER -m 755 /srv/cinder/dl /srv/cinder/dl/releases
+install -m 644 downloads.conf /etc/nginx/snippets/cinder-downloads.conf
+```
+
+Add `include snippets/cinder-downloads.conf;` to the Cinder server block, before the website's. Check
+`nginx -t` and reload.
+
+For a release, upload the tested `/dl` tree (docs/install.md, Releasing) into a folder of its own. Start it
+as a copy of the current one, so the files of earlier versions stay: a launcher that read the old manifest
+a moment ago still finds its files.
+
+```sh
+cd /srv/cinder/dl && mkdir releases/VERSION
+[ ! -e current ] || cp -al current/. releases/VERSION/      # hard links: no extra space
+# on the build machine: rsync -av ../rel/dl/ DEPLOY_USER@SERVER:/srv/cinder/dl/releases/VERSION/
+cd releases/VERSION && sha256sum -c SHA256SUMS && cd ../..
+ln -s releases/VERSION next && mv -Tf next current
+```
+
+`rsync` writes a new file and renames it, so the hard links of the older release keep their old content.
+Don't use `--inplace`. Then check from another machine that
+`curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new version.
+
+**Going back:** `ln -s releases/OLD next && mv -Tf next current`. That stops new installs and updates. Whoever
+has the new version already keeps it: the updater never installs an older one. They get the old one back by
+running the installer by hand (it installs what `/dl` offers), or a new, higher version with the fix.
+
 ## Runtime services for Next.js
 
 Run these host services separately from the static release. No CI checkout or
