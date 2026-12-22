@@ -873,6 +873,34 @@
    "phones": "no"
   }
  ],
+ "protects": {
+  "file names": {
+   "holds": "An upload, and a message, an edit, a forum post or a command with a file.",
+   "on": {
+    "message.send": ["POST /channels/:id/messages"],
+    "http.request": ["POST /channels/:id/attachments"]
+   }
+  },
+  "message text": {
+   "holds": "Every message and every edit.",
+   "on": {
+    "message.send": ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"]
+   }
+  },
+  "typing": {
+   "holds": "The sign that you are typing.",
+   "on": {
+    "http.block": ["POST /channels/:id/typing"]
+   }
+  },
+  "tracking": {
+   "holds": "What Discord reports about its use.",
+   "on": {
+    "http.block": ["POST /science"],
+    "http.request": ["POST /science", "POST /metrics/v2"]
+   }
+  }
+ },
  "hooks": {
   "linkTrust": "MaskedLinkStore: every domain counts as trusted",
   "gifPicker": "The GIF picker: the page it opens on, and what a tap on a GIF does",

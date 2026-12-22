@@ -1,9 +1,10 @@
 // A message the user sends or edits goes through the plugins before Discord gets it.
 //
 // The client calls message({ kind, channelId, messageId?, body }) and gets one of:
-//   {}                  leave it as it is
+//   {}                  leave it as it is. saw: [names] of the protecting plugins that have seen it (lib/http.js)
 //   { body }            send this instead
-//   { cancel: true }    a plugin doesn't want it sent. That is final: the client must not send it.
+//   { cancel: true }    a plugin doesn't want it sent. That is final: the client must not send it. With failed: name,
+//                       that plugin protects something in it and failed; a client that said asks: true asks the user.
 //   { pending: id }     a plugin is still working. The client gets answer(id, one of the above) once.
 // Only a failure of Cinder's own (an exception, a timeout, no answer) means: send the original. But not
 // while the client was told guarded(true): then a plugin that is on protects something in messages, and
@@ -15,10 +16,10 @@
 // Nothing of a message comes here while nobody wants to see it: the client also hears listening([kinds]), "send"
 // and "edit", and only asks about those. While no plugin that is on reads messages (host.contents), it gives the body
 // without what the user wrote and without the names of files ({ bare: true }), and takes only the other fields back.
-// renamed([[channel, name, uploaded as]]) comes when a plugin goes off: files of messages that are still to be sent.
+// The names that the files were uploaded under go out all the same (react-native/lib/filenames.js).
 import { guardBodies, problem } from "./lib/checks.js";
-import { read } from "./lib/http.js";
-import { forget, message as names, waiting } from "./lib/names.js";
+import { failed, read, seen } from "./lib/http.js";
+import { forget, message as names } from "./lib/names.js";
 
 const ROUTES = {
     send: { route: "POST /channels/:id/messages", path: m => `/channels/${m.channelId}/messages` },
@@ -41,16 +42,16 @@ export default host => {
 
     // The answer for a message m. What Discord wouldn't take is left out already, plugin by plugin (lib/checks.js).
     function check(m, out, session) {
-        if (out.cancel) { host.report("cancelled"); return out; }
+        if (out.cancel) { host.report("cancelled"); return { ...out, ...failed() }; }
         if (m.body.bare) {
             if (out.body) { delete out.body.content; delete out.body.attachments; }
             if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
             host.report("changed");
             return out;
         }
-        if (m.body.attachments) out = { body: { ...out.body ?? m.body, attachments: names(m.channelId, m.body.attachments, (out.body ?? m.body).attachments) } };
+        if (m.body.attachments) out = { body: { ...out.body ?? m.body, attachments: names(m.channelId, m.body.attachments, (out.body ?? m.body).attachments, seen({}).saw) } };
         // The runtime gives a new body also when nothing in it changed.
-        if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
+        if (!out.body || same(out.body, m.body)) { host.report("same"); return seen({}); }
         // Only by a fault of ours. Then nobody knows any more what a plugin protected.
         const why = problem(`req:${ROUTES[m.kind].route}`, JSON.stringify(m.body), JSON.stringify(out.body));
         if (why) { host.report(why); return isGuarded() ? { cancel: true } : {}; }
@@ -60,20 +61,18 @@ export default host => {
             if (made.size > 500) made.delete(made.keys().next().value);
         }
         host.report("changed");
-        return out;
+        return seen(out);
     }
 
     // Whether a plugin that is on protects something in messages (definePlugin({ protects })).
     const isGuarded = () => { const C = globalThis.__cinder; return (C?.plugins ?? []).some(p => p.started && C.protects?.(p.name) &&
         (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route]))); };
     let told, heard, watching;
-    // Once nobody looks at messages any more, the client itself keeps the names of what is uploaded already.
-    function renamed() { const list = waiting(); if (list.length && host.state() === "yes") host.send("renamed", list); }
     function tell() {
         const cinder = globalThis.__cinder;
         if (cinder && watching !== cinder) {
             watching = cinder;
-            cinder.pluginHooks.add({ start: tell, stop() { forget(); renamed(); tell(); } });
+            cinder.pluginHooks.add({ start: tell, stop() { forget(); tell(); } });
             cinder.sendingChanged = tell;
         }
         if (host.state() !== "yes") return;
@@ -93,12 +92,20 @@ export default host => {
                 // Only the names stay those of the uploads.
                 if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return check(m, {}, session); }
                 const by = m.body.bare ? undefined : made.get(print(m.channelId, m.body.content));
-                if (by !== undefined && by !== session) return {};
-                const kind = ROUTES[m.kind];
+                // Only the text was made for the other client. Its files are asked about: they may be new, and when
+                // Discord has restarted its engine, the same text can be typed again.
+                const again = by !== undefined && by !== session;
+                if (again && !m.body.attachments) return {};
+                const kind = ROUTES[m.kind], asked = again ? { ...m.body, content: "" } : m.body;
+                const own = out => !again || out.cancel ? out : { body: { ...m.body, attachments: out.body?.attachments ?? m.body.attachments } };
                 guardBodies(host);
-                const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));
-                if (out.pending === undefined) return check(m, out, session);
-                host.later(out.pending, text => check(m, read(text), session));
+                // asks: this client asks the user when a protecting plugin fails.
+                const C = globalThis.__cinder;
+                C.quiet?.(m.asks);
+                let out;
+                try { out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(asked))); } finally { C.quiet?.(false); }
+                if (out.pending === undefined) return check(m, own(out), session);
+                host.later(out.pending, text => check(m, own(read(text)), session));
                 return out;
             },
         },
