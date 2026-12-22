@@ -685,12 +685,18 @@ def _prune_stages(paths, keep):
 def new_stage(paths, version, *, receipt=False):
     """Publish only a complete download. The lock also excludes startup cleanup until
     the staged state is visible. Prefixes cannot collide with legal versions such as 1.0.0+a.new.
+    Its receipt is recorded before it takes its place, and the other downloads go only once "staged" is
+    recorded too. OSError when one of them could not be.
     """
+    def record(**new):   # (update_state only warns, and returns what the function does)
+        if not update_state(paths, lambda st: st.update(new) or True):
+            raise OSError("could not record the download in update.json")
     dest = paths.stage(version)
     work = os.path.join(paths.updates, ".new-" + version)
     old = os.path.join(paths.updates, ".old-" + version)
     with file_lock(os.path.join(paths.home, "update-stage.lock")):
-        update_state(paths, lambda st: st.update(state="downloading"))
+        record(state="downloading")
+        before = load_state(paths).get("stage_sha256")
         shutil.rmtree(work, ignore_errors=True)
         try:
             os.makedirs(work)
@@ -699,7 +705,8 @@ def new_stage(paths, version, *, receipt=False):
         moved = False
         try:
             yield work
-            extra = {"stage_sha256": _digest(os.path.join(work, "staged.json"))} if receipt else {}
+            if receipt:
+                record(stage_sha256=_digest(os.path.join(work, "staged.json")))
             if os.path.isdir(dest):
                 shutil.rmtree(old, ignore_errors=True)
                 _rename(dest, old)
@@ -709,8 +716,10 @@ def new_stage(paths, version, *, receipt=False):
             shutil.rmtree(work, ignore_errors=True)
             if moved:
                 _rename(old, dest)
+            if receipt:   # the one that is still there
+                update_state(paths, lambda st: st.update(stage_sha256=before))
             raise
-        update_state(paths, lambda st: st.update(state="staged", error=None, **extra))
+        record(state="staged", error=None)   # (not saved: it is complete and has its receipt, tick() finds it)
         _prune_stages(paths, (version,))
 
 
@@ -814,7 +823,10 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
                 st = load_state(paths)  # a live download may just have finished
                 if st["state"] != "downloading":
                     return None
-                st.update(state="failed", error="The download was interrupted. Check for updates to try again.")
+                if _verified_stage(paths, st, discord_build):   # only its last record is missing
+                    st.update(state="staged", error=None)
+                else:
+                    st.update(state="failed", error="The download was interrupted. Check for updates to try again.")
                 save_state(paths, st)
         except (TimeoutError, OSError):
             return None
@@ -1446,7 +1458,11 @@ def clean_stages(paths, *, validate=staged_latest):
             if st.get("state") == "checking" and validate(paths, st):
                 keep = st.get("latest")
             a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
-            _prune_stages(paths, (keep, a.get("version")))
+            # Nothing is settled after a download that failed: complete ones stay until a new one is recorded.
+            whole = [n for n in (os.listdir(paths.updates) if os.path.isdir(paths.updates) else [])
+                     if VERSION_RE.fullmatch(n) and os.path.isfile(os.path.join(paths.updates, n, "staged.json"))] \
+                if st.get("state") in ("downloading", "failed") else []
+            _prune_stages(paths, (keep, a.get("version"), *whole))
     except TimeoutError:
         return
 
