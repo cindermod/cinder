@@ -14,6 +14,11 @@ The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one 
 `MachOX64Image` with its `base` set to 0. It has 22 of the Linux map's 87 symbols: the finders know
 the Linux build's code, and the Mac build is compiled differently.
 
+One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
+picked the constructor's twin that takes the label as a SharedString, because it is called most often
+on that build; the runtime calls the one that takes text (its head is the same as in
+linux-3eca16cabb13.json, where the right one was picked).
+
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
 counts): the map has to equal the reference at each, and the errors (`--errors`) have to be the same

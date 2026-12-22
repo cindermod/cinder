@@ -232,6 +232,9 @@ The lookup order matters, because "edit the global" alone misses the first two:
   - +0x48 (Vec): high_contrast;
   - **+0x60: the 752-entry table** (0xbc0 bytes), then one more u32;
   - +0xc24: built-in id byte (0 dark, 1 light, 2 midnight, 3 darker).
+  - These are 2.0.101321's numbers. From 2.0.102086 on there are 764 colours, so a ThemeDef is 0xc58
+    bytes with the id at +0xc54. The patcher reads the id's place from the build (field
+    `theme_def_id`, `_win_themes` in phxpatch.py).
 - **Built-ins.** `BUILTIN: [ThemeDef; 4]` is a lazy static at **RVA 0x1c725e58** in `.data`
   (RW).
   - Accessor: `builtin_theme(id) = 0xc0555f3` returns `0x1c725e58 + id*0xc28`. It runs the lazy

@@ -67,6 +67,7 @@ export interface View {
     action: Action;          // the main button
     busy: boolean;           // checking or downloading: poll often
     latest?: string;
+    build?: string;          // the exact build of latest (update.json latest_build)
     notes?: string;
     notesUrl?: string;
     last?: { version: string; result: string; at?: string; why?: string; };
@@ -90,12 +91,13 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
     if (!info.installed) return { status: "This Cinder is not an installed copy (a development build).", detail: "Nothing to update here.", action: null, busy: false };
     const st = info.state ?? {};
     const latest = typeof st.latest === "string" && st.latest ? st.latest : undefined;
+    const build = latest && (typeof st.latest_build === "string" && st.latest_build ? st.latest_build : latest);
     const name = latest ? `Cinder ${latest}` : "A Cinder update";
     const notes = typeof st.notes === "string" && st.notes.trim() ? st.notes : undefined;
     const notesUrl = typeof st.notes_url === "string" && st.notes_url.startsWith("https://") ? st.notes_url : undefined;
     const last = st.last && typeof st.last === "object" && typeof st.last.version === "string" ? st.last : undefined;
     const error = typeof st.error === "string" && st.error ? st.error : undefined;
-    const base = { latest, notes, notesUrl, last };
+    const base = { latest, build, notes, notesUrl, last };
     const off = info.mode === "off";
     const check: Action = off ? null : "check";
     const checkedAt = typeof st.checked_at === "number" ? st.checked_at * 1000 : 0;
@@ -148,12 +150,19 @@ const isOff = () => readInfo()?.mode === "off";
 // The page and the notices ask the launcher to act. "failed": the request could not be written;
 // "off": install and restart are refused with updates off (an older notice or page), said here.
 export type Sent = "sent" | "off" | "failed";
-export function request(action: Exclude<Action, null>): Sent {
+// The release a button or notice shows, sent with Update now and Restart: the release manifest is
+// not signed yet, so the launcher installs only that release and build (a check may have found
+// another one by the time it reads the request; then nothing goes in and the new one is shown).
+export interface Offer { version: string; build: string; }
+export const offerOf = (view: View): Offer | undefined =>
+    view.latest && view.build ? { version: view.latest, build: view.build } : undefined;
+export function request(action: Exclude<Action, null>, offer?: Offer): Sent {
     if (action !== "check" && isOff()) {
         showToast(OFF_REFUSED, Toasts.Type.MESSAGE);
         return "off";
     }
-    if (!N.updateRequest?.(action)) return "failed";
+    const sent = action !== "check" && offer ? N.updateRequest?.(action, offer.version, offer.build) : N.updateRequest?.(action);
+    if (!sent) return "failed";
     if (action === "restart") quitSoon();
     if (action === "install") tellSoon();
     return "sent";
@@ -229,7 +238,7 @@ export function UpdaterPage() {
     const view = describe(info);
     poll(view.busy ? 2000 : 15000);
     const act = (a: Exclude<Action, null>) => {
-        const sent = request(a);
+        const sent = request(a, offerOf(view));   // (the release this page shows)
         if (sent === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
         else if (sent === "off") { /* request() said why */ }
         else if (a === "check") showToast("Checking for updates...", Toasts.Type.MESSAGE);
@@ -309,7 +318,7 @@ const readSeen = (): Seen => { try { return JSON.parse(settings.store.seen || "{
 const writeSeen = (s: Seen) => { settings.store.seen = JSON.stringify(s); };
 
 // What to tell now, given the state and what was told before. Pure: tested.
-export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: string; ok: boolean; }; notice?: { key: string; text: string; button: string; action: Action; }; seen: Seen; } {
+export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: string; ok: boolean; }; notice?: { key: string; text: string; button: string; action: Action; offer?: Offer; }; seen: Seen; } {
     const out: ReturnType<typeof tell> = { seen: { ...seen } };
     if (!info?.supported || !info.installed) return out;
     const st = info.state ?? {};
@@ -328,30 +337,32 @@ export function tell(info: UpdateInfo | null, seen: Seen): { toast?: { text: str
         }
     }
     const view = describe(info);
+    // (keyed by the build: a release published again under another build is told again, since a
+    // yes for the old build does not install it)
     if (view.action === "restart" && view.latest) {
-        const key = `staged|${view.latest}`;
+        const key = `staged|${view.build}`;
         if (seen.notice !== key) {
             out.seen.notice = key;
             out.notice = { key, text: info.mode === "auto" || st.wanted
                 ? `Cinder ${view.latest} is ready. It installs when you close Discord.`
-                : `Cinder ${view.latest} is ready. Click Restart now to install it.`, button: "Restart now", action: "restart" };
+                : `Cinder ${view.latest} is ready. Click Restart now to install it.`, button: "Restart now", action: "restart", offer: offerOf(view) };
         }
     } else if (view.action === "install" && info.mode === "notify" && view.latest) {
-        const key = `available|${view.latest}`;
+        const key = `available|${view.build}`;
         if (seen.notice !== key) {
             out.seen.notice = key;
-            out.notice = { key, text: `Cinder ${view.latest} is available.`, button: "Update now", action: "install" };
+            out.notice = { key, text: `Cinder ${view.latest} is available.`, button: "Update now", action: "install", offer: offerOf(view) };
         }
     }
     return out;
 }
 
-export function notificationClick(action: Action, pagesReady: boolean) {
+export function notificationClick(action: Action, pagesReady: boolean, offer?: Offer) {
     if (action === "restart" && pagesReady) {
         showToast("Open Cinder's settings, Plugins > Updater, to restart and install the update.", Toasts.Type.MESSAGE);
         return;
     }
-    const sent = request("install");
+    const sent = request("install", offer);   // (the release the notice showed)
     if (sent === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
     if (sent !== "sent") return;
     showToast(action === "restart" ? "The Cinder update installs when you close Discord."
@@ -372,18 +383,18 @@ export function tellNow(given?: UpdateInfo | null) {
     // Every notice tell() gives, also with the settings pages on: in notify mode a user who never
     // opens Plugins > Updater would otherwise never hear of an update.
     if (t.notice) {
-        const { action } = t.notice;
+        const { action, offer } = t.notice;
         showNotice({
             message: t.notice.text,
             buttonText: t.notice.button,
             callback: ({ dismiss }: any) => {
-                if (request(action!) === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+                if (request(action!, offer) === "failed") showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
                 dismiss?.();
             },
             // Without Phoenix's notice bar the notice is a Windows notification, clicked anywhere:
             // that click never closes Discord. It asks for the install (a download; it goes in when
             // Discord closes), or with the settings pages, says where to act.
-            onNotificationClick: () => notificationClick(action, !!info?.pagesReady),
+            onNotificationClick: () => notificationClick(action, !!info?.pagesReady, offer),
         });
     }
 }
