@@ -10,7 +10,7 @@ The rule everything below follows: **when Cinder cannot run, Discord still start
 Cinder, and the user is told why and when Cinder will try again.** A failure is never silent and
 never a dead shortcut.
 
-## Where things stand (20 December 2026)
+## Where things stand (22 December 2026)
 
 What works on main:
 
@@ -51,17 +51,13 @@ What works on main:
 
 What is still missing (see "Work plan"):
 
-1. **Linux: no crash-loop fallback.** The launcher `exec`s Phoenix, so a runtime that makes a new
-   build crash at start crashes every start. A failed scan starts Discord without Cinder but is
-   run again at the next start (no memo), and stock Discord started that way keeps `discord://`.
-   Branch `feat/linux-crash-fallback`.
-2. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
-   installs a newer release only when a new Discord build arrives (before Discord starts),
+1. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
+   offers a newer release only when a new Discord build arrives (before Discord starts),
    without modes or rollback (`copy_app` removes `app.old` at once). Branch
-   `feat/linux-self-update`.
-3. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 2.
-   Branch `feat/linux-updater-page`.
-4. **macOS**: none of 1-3 yet (paused).
+   `feat/linux-self-update` (#206).
+2. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 1.
+   Branch `feat/linux-updater-page` (#207).
+3. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
 
 ## The release manifest and channels
 
@@ -345,18 +341,34 @@ stock while it has to.
 
 ## Linux
 
-From Ray (Linux owner): Linux never patches Phoenix (LD_PRELOAD plus a per-build scan), so a
+Linux never patches Phoenix (LD_PRELOAD plus a per-build scan), so a
 Discord update cannot break the install, only change what the scan finds. The launcher sees a new
 build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts plain Discord on a
 failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
-To follow this design on Linux: the same `update.json`, modes, channels and manifest fields; the
-check and stage in the launcher's slow path or a systemd user timer (`cinder --update --check`);
+Crash detection and the failed-scan memo (work plan 2) are in the launcher script
+(`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
+(signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
+background child ignores SIGINT), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
+was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
+SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
+and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
+runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
+and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
+the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
+remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
+the script reads without Python: Discord starts without Cinder, with one notification a day
+(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
+as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
+(paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
+2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
+
+Still to follow this design on Linux: the same `update.json`, modes, channels and manifest fields;
+the check and stage in the launcher's slow path or a systemd user timer (`cinder --update --check`);
 apply by `install.sh --update` while Discord with Cinder is not running (the runtime is a file
 loaded at start, so the swap is a rename of `libcinder.so` and the patcher folder, with the old
-ones kept as `.prev`); crash detection in the launcher script (run Phoenix in the background,
-`wait` with a 90 second window, a signal exit counts as a crash) instead of the final `exec`.
+ones kept as `.prev`).
 
 ## macOS
 
@@ -397,8 +409,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
    work, notice and toast elsewhere).
 
 Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). Linux and macOS
-follow 2, 6 and 7 with the same files and states: Linux in `feat/linux-crash-fallback`,
-`feat/linux-self-update` and `feat/linux-updater-page` (on top of the self-update); macOS paused.
+follow 2, 6 and 7 with the same files and states: on Linux 2 is done (#205), 6 is #206 and 7 is
+#207 (on top of the self-update); macOS paused.
 
 ## Testing
 
