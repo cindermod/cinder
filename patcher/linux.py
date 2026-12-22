@@ -42,7 +42,6 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import tempfile
 import argparse, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -125,6 +124,7 @@ def private_root(root):
 
 
 def save_conf(root, conf):
+    import tempfile
     os.makedirs(root, mode=0o700, exist_ok=True)
     f = tempfile.NamedTemporaryFile("w", dir=root, delete=False)
     try:
@@ -1410,15 +1410,16 @@ def main():
     if a.install:
         return install(a, root)
     if a.uninstall:
+        private_root(root)
         return uninstall(root, a.purge, a.force)
     if a.status:
         return status(root)
     if a.doctor:
         return doctor(root)
+    private_root(root)
     if a.update:
         return update(root)
 
-    private_root(root)
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
     runtime = a.runtime or conf.get("runtime") or default_runtime()

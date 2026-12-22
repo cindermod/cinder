@@ -450,6 +450,27 @@ def test_private_directory_and_settings():
         assert os.stat(custom).st_mode & 0o777 == 0o755
 
 
+def test_shared_override_rejected_before_installer_handoff():
+    if os.name != "posix":
+        return
+    from unittest.mock import patch
+    with temp_home() as h:
+        custom = os.path.join(h.home, "shared")
+        os.mkdir(custom)
+        os.chmod(custom, 0o755)
+        os.environ["CINDER_DATA_DIR"] = custom
+        with patch.object(linux, "load_conf", side_effect=AssertionError("read settings before checking permissions")):
+            for option in ("--update", "--uninstall", "--purge"):
+                try:
+                    run_main(option)
+                except PermissionError:
+                    pass
+                else:
+                    raise AssertionError(f"{option} accepted a shared override")
+        assert os.stat(custom).st_mode & 0o777 == 0o755
+        assert not os.listdir(custom)
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
