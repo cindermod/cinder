@@ -23,7 +23,8 @@ function welcome({ onClose }) {
             h("span", {}, "Cinder plugins add optional features to Discord."),
             h("div", { style: { padding: 12, borderRadius: 8, background: "var(--background-secondary)" } },
                 h("span", { style: { fontWeight: 600 } }, path)),
-            h("span", {}, "Use the switches to turn plugins on or off.")),
+            h("span", {}, "Use the switches to turn plugins on or off."),
+            h("span", {}, "Client mods are against Discord's Terms of Service and can put your account at risk.")),
         h(ModalFooter, {},
             h("button", { onClick: () => { onClose(); guide(); } }, "Read the guide"),
             h("button", { onClick: onClose, style: { background: "#ffb76b", color: "#16182c" } }, "Got it")));

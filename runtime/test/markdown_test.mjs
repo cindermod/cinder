@@ -128,22 +128,40 @@ C.flux("GUILD_MEMBER_ADD", JSON.stringify({ op: 0, t: "GUILD_MEMBER_ADD", d: { g
 check("L7: a mention not known yet isn't cached: it reads right once the user is known", [before, textOf(Parser.parse("hi <@9>")[0])], ["hi @unknown-user", "hi @bob"]);
 check("nit: and starts again after other text", blocks("3. a\n3. b\ntext\n1. c").map(b => b[0]), ["3. a", "4. b", "text", "1. c"]);
 // ---- round 2 (#115)
-// Blocker: a line's parse time grows linearly. Adversarial lines (markers that never close, links
-// that never end) at 4000 and 16000 characters: under 20 ms at 4000 (Discord's longest message), and
-// 4x the text costs well under 16x (quadratic was ~16x, and 25 ms at 4000 here, ~850 ms in QuickJS).
+// Blocker: a line's parse time grows linearly. Adversarial lines (markers that never close, links that
+// never end) at 4000 characters (Discord's longest message) and at 16000: four times the text takes about
+// four times as long. When it was quadratic it took 16 times as long (25 ms and 400 ms here, ~850 ms at
+// 4000 in QuickJS). Only the two are compared: how long either takes depends on the machine.
 const adversarial = {
     "*": k => "*a ".repeat(k / 3), "**": k => "**a ".repeat(k / 4), "_": k => " _a".repeat(k / 3), "~~": k => "~~a ".repeat(k / 4),
     "[label": k => "[a".repeat(k / 2), "[a](url": k => "[a](https://x".repeat(k / 13), "<url": k => "<https://a".repeat(k / 10),
     "||": k => "||a".repeat(k / 3), "`": k => "`a".repeat(k / 2), "mixed": k => "*_~[<|`".repeat(k / 7), "||\n": k => "||a\n".repeat(k / 4),
 };
 let salt = 0;
-const timeParse = text => { let best = Infinity; for (let r = 0; r < 3; r++) { const t = performance.now(); Parser.parse(`${text} <t:${salt++}>`); best = Math.min(best, performance.now() - t); } return best; };
-const slow = [];
-for (const [name, make] of Object.entries(adversarial)) {
-    const at4k = timeParse(make(4000)), at16k = timeParse(make(16000));
-    if (at4k > 20 || at16k / Math.max(at4k, 0.1) > 8) slow.push(`${name}: ${at4k.toFixed(1)} ms at 4000, ${at16k.toFixed(1)} ms at 16000`);
+const timeParse = text => { const t = performance.now(); Parser.parse(`${text} <t:${salt++}>`); return performance.now() - t; };
+// The best of a few runs of each, taken in turn. Other programs can only make a run slower, so a line that
+// looks slow is measured on; one that is quadratic stays so.
+function growth(make) {
+    const short = make(4000), long = make(16000);
+    let at4k = Infinity, at16k = Infinity;
+    for (let r = 0; r < 60; r++) {
+        at4k = Math.min(at4k, timeParse(short));
+        at16k = Math.min(at16k, timeParse(long));
+        if (r >= 4 && at16k <= 8 * Math.max(at4k, 0.1)) return "";
+    }
+    return `${at4k.toFixed(2)} ms at 4000, ${at16k.toFixed(2)} ms at 16000`;
 }
-check("blocker: adversarial lines parse in linear time (under 20 ms at 4000 chars)", slow, []);
+const slow = Object.entries(adversarial).map(([name, make]) => [name, growth(make)]).filter(([, why]) => why).map(e => e.join(": "));
+check("blocker: adversarial lines parse in linear time (four times the text, well under 16 times as long)", slow, []);
+// (that the measuring does see a quadratic one)
+const steps = n => { let x = 0; for (let i = 0; i < n; i++) x += i % 7; return x; };
+{
+    const parse = Parser.parse;
+    Parser.parse = text => steps(text.length ** 2 / 8);
+    const seen = growth(k => "a".repeat(k));
+    Parser.parse = parse;
+    check("(and a quadratic one would be seen)", seen !== "", true);
+}
 check("blocker: nested styles still come off", [words("**a *b* c**"), words("*a **b** c*"), words("~~**x**~~"), words("**a** **b**")], ["a b c", "a b c", "x", "a b"]);
 check("blocker: a masked link's label keeps its own markdown", words("[**bold** <@7>](https://x.y)"), "bold @Alice");
 

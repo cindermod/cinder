@@ -130,7 +130,7 @@ def live_ok(m):
     passing checks.live; any other status makes no such claim."""
     if m.get("status") not in ("verified", "supported"):
         return True, "no live claim"
-    live = (m.get("checks") or {}).get("live")
+    live = m["checks"].get("live") if isinstance(m.get("checks"), dict) else None
     if not isinstance(live, dict) or live.get("result") != "pass" or not live.get("attestation_sha256"):
         return False, f"status {m.get('status')!r} without a passing checks.live"
     return True, f"live launch passed ({live.get('when')}, {live.get('by')})"

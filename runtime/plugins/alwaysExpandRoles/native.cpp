@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // AlwaysExpandRoles: profile role lists start expanded, with a working "Collapse Roles" button, as
 // Vencord's (it defaults the expanded state to true).
 //

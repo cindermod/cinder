@@ -36,8 +36,8 @@ Usage:
 Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
 CINDER_REST_GET_ONLY=1); nothing is set by default.
 """
-import argparse, contextlib, hashlib, io, json, logging, logging.handlers, os, plistlib, re, shutil
-import subprocess, sys, threading, time, traceback
+import argparse, contextlib, hashlib, json, logging, os, plistlib, re, shutil
+import subprocess, sys, time, traceback
 
 FROZEN = bool(getattr(sys, "frozen", False))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -376,11 +376,9 @@ def app_of(binary):
 def setup_logging(path=LOG_PATH):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
-    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(h)
     if sys.stderr is not None and sys.stderr.isatty():
         log.addHandler(logging.StreamHandler(sys.stderr))
+    buildinfo.log_to(log, *os.path.split(path))
 
 
 @contextlib.contextmanager
@@ -606,11 +604,6 @@ def running_copy_list(out):
                 and parts[2].endswith("/" + BINARY):
             found.append((int(parts[0]), parts[2]))
     return found
-
-
-def running_copies(out):
-    """pids of patched Discord processes (any build under `out`) owned by this user."""
-    return [pid for pid, _ in running_copy_list(out)]
 
 
 def start_patched(build_dir, discord_args, urls=()):
