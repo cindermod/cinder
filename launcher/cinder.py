@@ -1178,6 +1178,19 @@ def stock_now(src, a):
         return False
 
 
+def open_without(a, src, exe):
+    """open_discord for pick_app's answer. A classic app that can't be started is not the answer any more,
+    or it would be picked again at every start: the new app then, now and until the user is asked again."""
+    try:
+        return open_discord(a, exe)
+    except OSError as e:
+        if not is_classic(a, exe):
+            raise
+        log.error("the classic app could not be opened, trying the new one: %s", e)
+        update_state(lambda st: st.pop("without", None))
+        return open_discord(a, app_exe_path(src))
+
+
 def start_stock(src, a, why, tell=False, retry=False, exe=None):
     """Discord without Cinder, started by Cinder: noted, so the watcher takes discord:// back from
     stock Discord too (it registers itself as the handler when it starts). tell: say so once per
@@ -1189,7 +1202,7 @@ def start_stock(src, a, why, tell=False, retry=False, exe=None):
         log.info("Discord not started: neither app was wanted")
         return None
     log.info("starting Discord %s without Cinder: %s", os.path.basename(os.path.dirname(exe)), why)
-    p = open_discord(a, exe)
+    p = open_without(a, src, exe)
     if p is False:
         return None
     if retry:
@@ -1782,7 +1795,8 @@ def installing_now(a):
     name = buildinfo.pick_version(a.source)
     log.info("a Cinder update is being installed: starting Discord %s without Cinder this time", name)
     if name:
-        open_discord(a, pick_app(a, os.path.join(a.source, name), ask=False))
+        src = os.path.join(a.source, name)
+        open_without(a, src, pick_app(a, src, ask=False))
     # This process runs from app\, which the applier swaps: no question, and the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
                 "Start Discord again in a minute to have Cinder back.", MB_OK | MB_ICONINFORMATION, timeout=5)
@@ -2040,12 +2054,13 @@ def main(argv=None):
                            f"Start Discord without Cinder?{hint}\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONERROR) == IDYES:
                 with contextlib.suppress(Exception):
                     name = buildinfo.pick_version(a.source)
-                    exe = name and app_exe_path(os.path.join(a.source, name))
+                    src = name and os.path.join(a.source, name)
+                    exe = name and app_exe_path(src)
                     if name:
                         with contextlib.suppress(Exception):     # (what went wrong may be in here too)
-                            exe = pick_app(a, os.path.join(a.source, name))
+                            exe = pick_app(a, src)
                     if exe:
-                        open_discord(a, exe)
+                        open_without(a, src, exe)
         return 1
 
 

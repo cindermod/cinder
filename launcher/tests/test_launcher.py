@@ -667,6 +667,23 @@ def test_without_a_classic_app_the_browser_is_named(tmp_path):
     assert len(e.boxes) == 2 and all("No Access" in b and "https://discord.com/app" in b for b in e.boxes)
 
 
+def test_a_classic_app_that_cannot_be_started_never_means_no_discord(tmp_path):
+    e = Env(tmp_path)
+    classic, stock, started = _classic(e), os.path.join(e.src_dir, "Discord.exe"), []
+
+    def start(exe, args=()):
+        started.append(exe)
+        if exe == classic:
+            raise PermissionError(13, "Access is denied")
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "DISCORD_SOURCE", e.source), \
+            mock.patch.object(cinder, "start_detached", start), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: cinder.IDYES):
+        write(e.state, json.dumps({"without": {"app": "classic"}}))
+        cinder.start_stock(e.src_dir, e.args(), "test")
+        assert started == [classic, stock] and "without" not in e.state_now()     # asked again the next time
+        assert "classic" not in e.state_now()["stock_started"]
+
+
 def test_no_to_the_previous_build_can_be_the_classic_app(tmp_path):
     e = _updated(tmp_path)
     classic, answers = _classic(e), iter((IDNO, cinder.IDYES))       # not the previous build; the classic app
