@@ -237,6 +237,19 @@
    "android": "same"
   },
   {
+   "id": "message.cancel",
+   "name": "stopping a message before it goes out",
+   "what": "Stop a message the user sent before it goes out, the message box kept as it was. A host has this only if it can really keep a message from going out. Phones can. The desktop core can where its hook at Enter is in, which composerAtEnter says.",
+   "functions": [
+    "composerAtEnter"
+   ],
+   "coming": "the desktop core doesn’t have composerAtEnter yet",
+   "calls": [],
+   "reactNative": "The same place as message.send.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "clipboard",
    "name": "copying text",
    "what": "Copy text.",

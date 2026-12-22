@@ -41,6 +41,7 @@
         ["http.block", "", "Don’t send an API request"],
         ["http.url", "", "Change the address and query of an API GET request"],
         ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["message.cancel", "composerAtEnter", "Stop a message the user sent before it goes out, the message box kept as it was"],
         ["clipboard", "copy", "Copy text"],
         ["links", "openUrl", "Open a web link"],
         ["navigate", "navigate", "Go to a channel, a message or a profile"],
