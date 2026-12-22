@@ -1156,6 +1156,15 @@ enum { BV_PRIMARY = 0, BV_SECONDARY = 1, BV_GHOST = 8, BS_SMALL = 1 };
 struct BtnStyle { int variant = -1, scale = -1, icon = -1; const char* fallback = nullptr; };
 bool button_styles() { return g_btn_variant > 0 && g_btn_scale > 0 && g_btn_icon > 0; }
 #ifdef _WIN32
+// A fresh Button, made for looking at only. This is the first call of Button::new and runs on Cinder's
+// start thread, long before a page is drawn, where nothing else would catch a fault. False on one.
+bool fresh_button(uint8_t* b) {
+    SStr l = sstr("");
+    SEH_TRY {
+        fn<BtnNew>(F_BTN_NEW)(b, "cinder-probe", 12, &l);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
 // The offsets Button::new writes on 2.0.101321 and 2.0.101652 (`mov word [rax+0x312], 0xffff` no
 // icon, `mov [rax+0x325], 2` medium, `mov [rax+0x32c], 0` primary; the same as macOS 2.0.101652,
 // where the call sites were checked), or the ones the patcher read off Button::new (fields
@@ -1172,8 +1181,10 @@ void probe_button_styles() {
     if ((size_t)variant + 2 > kButton) return;
     ButtonBuf b;
     memset(b.b, 0xcc, sizeof b.b);
-    SStr l = sstr("");
-    fn<BtnNew>(F_BTN_NEW)(b.b, "cinder-probe", 12, &l);
+    if (!fresh_button(b.b)) {
+        vp_log("native page: making a Button faulted, text buttons");
+        return;
+    }
     uint16_t ic;
     memcpy(&ic, b.b + icon, 2);
     if (ic != 0xffff || b.b[scale] != 2 || b.b[variant] != 0) {
