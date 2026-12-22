@@ -23,7 +23,7 @@ export const menu = menus => host => {
                 if (Array.isArray(made)) { entries.push(...made); continue; }
                 entries.push(...made.entries);
                 for (const id of made.hide) hide.add(id);
-            } catch (e) { host.log("error", `${name}: ${e?.name ?? "failed"}`); }
+            } catch (e) { host.log("error", `${name}: ${host.why(e)}`); }
         }
         return { n: ++built, entries, ...hide.size ? { hide: [...hide] } : {} };
     }

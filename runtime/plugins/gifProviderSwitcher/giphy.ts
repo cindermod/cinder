@@ -8,10 +8,6 @@
  * them to Phoenix). Giphy has no share endpoint, so registerShare does nothing.
  */
 
-import { addGatewayInterceptor } from "@api/Gateway";
-import { updateMessage } from "@api/MessageUpdater";
-import { definePluginSettings } from "@api/Settings";
-
 // Vencord: src/plugins/gifProviderSwitcher/giphy.ts. Cinder: the media format and locale come from
 // Phoenix's own request (its media_format and locale) instead of GIFPickerViewStore and LocaleStore.
 

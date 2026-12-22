@@ -22,7 +22,7 @@ export default menu(target => [["message", host => {
                 told.add(name);
                 host.log("info", `${name}: ${hidden.filter(id => !said.includes(id)).join(", ")} stays in the menu, because hidesMenuItems doesn't name it`);
             }
-        } catch (e) { host.log("error", `${name}: ${e?.name ?? "failed"}`); }   // its text could hold the message
+        } catch (e) { host.log("error", `${name}: ${host.why(e)}`); }   // its text could hold the message
     }
     return { entries, hide };
 }]]);

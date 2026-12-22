@@ -59,6 +59,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | `gameActivityToggle` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
 | `hideMedia` | On phones, it is in the menu of a message. While Cinder starts or doesn’t answer, every picture is blurred, and what can’t be is behind a link. |
 | `ignoreActivities` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
+| `messageClickActions` | On phones, you double tap a message. Deleting one needs a held Backspace key, so that isn’t there. |
 | `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
 | `reviewDB` | On phones, you can read reviews but not write them. When you open the reviews of a person or a server, ReviewDB’s own server is asked for them, so it learns whose you opened. It isn’t asked before that. |
 | `spotifyShareCommands` | It shares what your account shows as “Listening to Spotify”, so that has to be on in Discord. |

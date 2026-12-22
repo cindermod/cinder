@@ -559,7 +559,7 @@ const handlers = {
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
             if (++k % STEP === 0) yield;
         }
-        N.log("info", `stores: READY as ${me?.username}: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
+        N.log("info", `stores: READY: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
     *READY_SUPPLEMENTAL(d) {
         let k = 0;
@@ -736,7 +736,7 @@ const listeners = () => {
     const set = new Set();
     return {
         addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
-        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error(e); } },
+        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); } },
     };
 };
 
@@ -1153,7 +1153,7 @@ C.navMenuProps = (navId, a, b) => {
         case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated
             const id = a && a !== "0" ? String(a) : "";
             const e = id ? C.emojiById(id) : undefined;
-            if (id && !e) N.log("info", `stores: emoji ${id} not in any server's emoji list`);
+            if (id && !e) N.log("info", "stores: an emoji that is in no server's emoji list");
             const animated = !!e?.animated || (b && b !== "0");
             const src = id ? `https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=48&animated=${animated}` : "";
             return { target: { dataset: { type: "emoji", id, name: e?.name ?? (id ? "emoji" : ""), animated: String(animated) }, firstChild: { src } } };
@@ -1326,10 +1326,8 @@ export const accountGeneration = () => accountGen;
 C.accountGeneration = accountGeneration;
 // Clears the old account's state; whether it switched. accountSwitched() tells the listeners once
 // READY has set the new identity (UserStore.getCurrentUser(), the session).
-let switchedFrom = null;
 function switchAccount(id) {
     if (accountId === null || accountId === id) { accountId = id; return false; }
-    switchedFrom = accountId;
     accountId = id;
     accountGen++;
     for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
@@ -1349,10 +1347,10 @@ function switchAccount(id) {
     return true;
 }
 function accountSwitched() {
-    N.log("info", `stores: account switched (${switchedFrom} -> ${accountId}), per-account stores cleared`);
+    N.log("info", "stores: account switched, per-account stores cleared");
     for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
         PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
     typingChanged();
-    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); }
 }

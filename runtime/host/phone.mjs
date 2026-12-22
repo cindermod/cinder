@@ -6,8 +6,11 @@
 //   phone.status()                  for the settings: { TextReplace: { state, missing, without, started, notes } }
 // Tests do the same (test/phone.mjs), so what runs on a phone is what is tested.
 import { choose } from "./features/lib/choose.js";
+import { quietly, said } from "./said.mjs";
 
-export function start({ boot, plugins, choices = {} }) {
+// An error that reaches the native side goes into the phone's log with its text (said.mjs).
+export const start = info => quietly({ begin }).begin(info);
+function begin({ boot, plugins, choices = {} }) {
     const link = globalThis.__link;
     const run = code => (0, eval)(code);
     const loaded = new Map();
@@ -67,7 +70,7 @@ export function start({ boot, plugins, choices = {} }) {
             for (const p of plugins) {
                 if (loaded.has(`plugin:${p.folder}`) || !N.pluginEnabled(p.name, p.enabledByDefault)) continue;
                 if (trail) note(p.name);
-                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`, p.name); } finally { if (trail) note(null); }
+                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${said(e)}`, p.name); } finally { if (trail) note(null); }
             }
             // One that is always on runs without asking. Only a crash can switch it off.
             for (const p of plugins) if (p.required) for (const q of C.plugins) if (q.name === p.name) q.required = !!saved(p.name, true);
@@ -79,8 +82,9 @@ export function start({ boot, plugins, choices = {} }) {
     C.hostChanged = () => { read(); sync(); link.changed?.(); };
     sync();
 
-    return globalThis.__phone = {
-        load, sync, host, C,
+    Object.assign(C, quietly({ tick: C.tick }));
+    return Object.assign(globalThis.__phone = quietly({
+        sync,
         // Before the native side throws this engine away (a reset): no plugin runs any more.
         stop() { saved = () => false; sync(); },
         status() {
@@ -91,5 +95,5 @@ export function start({ boot, plugins, choices = {} }) {
             const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`), ...host.notes(name)];
             return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started, notes: notes(p) }])));
         },
-    };
+    }), { load, host, C });
 }
