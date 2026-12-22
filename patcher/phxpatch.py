@@ -3005,8 +3005,37 @@ def _node_api(img):
     keyed = _one(keyed, "node api: keyed element call in its wrapper")
     if len(_callers(img, keyed)) < 10 or len(_callers(img, add_cached)) < 50 or len(_call_sites(img, new_node)) < 500:
         raise PatchError("node api: a found call is not as widely used as the node API is")
+    # message_top.cpp makes the block and the element itself, in buffers of 0x200 and 0x400 bytes.
+    sizes = {"block": _moved_bytes(img, keyed), "element": _moved_bytes(img, add_cached)}
+    if sizes["block"] > 0x200 or sizes["element"] > 0x400:
+        raise PatchError(f"node api: the block has {sizes['block']:#x} bytes and the element {sizes['element']:#x}, "
+                         "more than message_top.cpp has room for")
+    img._node_api_sizes = sizes
     img._node_api = {"new_node": new_node, "add_cached": add_cached, "keyed_element": keyed}
     return img._node_api
+
+
+def _node_sizes(img):
+    """{"block", "element"}: how many bytes keyed_element and add_cached move out of what they are given."""
+    _node_api(img)
+    return img._node_api_sizes
+
+
+def _moved_bytes(img, fn):
+    """The size of the one large struct a small function moves: `mov r8d, N; ..; call memcpy`, or
+    `mov ecx, N; ..; rep movsb` (movsq: N times 8)."""
+    ins, sizes = img.disasm(*img.func_of(fn)), set()
+    for k, x in enumerate(ins):
+        m = re.match(r"(r8d|ecx), (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "mov" else None
+        if not m:
+            continue
+        move = next((y.mnemonic for y in ins[k + 1:k + 8] if y.mnemonic == "call" or y.mnemonic.startswith("rep movs")), "")
+        n = int(m[2], 16)
+        if (m[1] == "r8d") == (move == "call") and move:
+            n *= 8 if move == "rep movsq" else 1
+            if n >= 0x80:
+                sizes.add(n)
+    return _one(sizes, f"node api: the size {fn:#x} moves")
 
 
 _APP_API_CHAT =("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"

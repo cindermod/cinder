@@ -106,6 +106,21 @@ def test_two_ids_or_two_functions():
     refused({TEXT: code(), OTHER: code(MOVSQ)}, "msg_text_build: expected 1, found 2")
 
 
+def test_the_sizes_of_what_message_top_cpp_makes():
+    def moved(*lines):
+        try:
+            return P._moved_bytes(Image({TEXT: list(lines)}), TEXT)
+        except P.PatchError as e:
+            assert "expected 1, found" in str(e), e
+    assert moved("mov rsi, rcx", "mov r8d, 0x168", "mov rcx, rbx", "call 0x30000", "ret") == 0x168
+    assert moved("mov ecx, 0x1c", "mov rdi, rax", "rep movsq qword ptr [rdi], qword ptr [rsi]", "ret") == 0xe0
+    assert moved("mov ecx, 0x88", "mov rdi, rax", "rep movsb byte ptr [rdi], byte ptr [rsi]", "ret") == 0x88
+    # none, two different ones, or a number that is no size of a move
+    assert moved("mov r8d, 0x168", "ret") is None
+    assert moved("mov r8d, 0x168", "call 0x30000", "mov r8d, 0x100", "call 0x30000") is None
+    assert moved("mov ecx, 0x168", "call 0x30000") is None
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):
