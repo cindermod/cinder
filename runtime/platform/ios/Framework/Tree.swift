@@ -7,12 +7,24 @@ struct TreeNode: Decodable {
         var p: [Double]?, m: [Double]?, w: Double?, h: Double?, maxh: Double?, fullWidth: Int?
         var radius: Double?, gap: Double?, justify: Int?, align: Int?, center: Int?, upper: Int?, scroll: Int?
     }
+    /// A piece of a text with pictures in it: a text, or a picture from the web. Discord's own icons are
+    /// not here; what they mean is usually in the text too.
+    struct Part: Decodable {
+        struct Image: Decodable { let url: String, width: Double, height: Double, radius: Double }
+        private struct Picture: Decodable { let image: Image? }
+        let text: String?, image: Image?
+        init(from decoder: Decoder) throws {
+            let value = try decoder.singleValueContainer()
+            text = try? value.decode(String.self)
+            image = text == nil ? (try? value.decode(Picture.self))?.image : nil
+        }
+    }
     var t: String, s: String?, st: Style?, dir: String?, click: Int?, c: [TreeNode]?
-    var id: String?, ph: String?, v: String?
+    var id: String?, ph: String?, v: String?, parts: [Part]?, img: String?
 
     /// All the text in it, for people and for VoiceOver.
     var words: String {
-        let own = [s].compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
+        let own = ([s] + (parts ?? []).map(\.text)).compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
         return (own + (c ?? []).map(\.words).filter { !$0.isEmpty }).joined(separator: " ")
     }
 
@@ -31,6 +43,7 @@ struct TreeView: View {
 
     var body: some View {
         switch node.t {
+        case "text" where node.parts != nil: mixed
         case "text": text
         case "input": TreeField(node: node, runtime: runtime, name: name).modifier(Look(style: node.st))
         default: box
@@ -48,6 +61,18 @@ struct TreeView: View {
             .fixedSize(horizontal: false, vertical: true)
     }
 
+    private var mixed: some View {
+        HStack(spacing: 4) {
+            ForEach(node.parts!.indices, id: \.self) { i in
+                if let words = node.parts![i].text {
+                    TreeView(node: TreeNode(t: "text", s: words, st: node.st, dir: nil, click: nil, c: nil), runtime: runtime)
+                } else if let image = node.parts![i].image {
+                    Picture(address: image.url, width: image.width, height: image.height, radius: image.radius)
+                }
+            }
+        }
+    }
+
     private func child(_ index: Int) -> TreeView {
         TreeView(node: node.c![index], runtime: runtime, name: node.name(ofChild: index, outer: name))
     }
@@ -56,7 +81,9 @@ struct TreeView: View {
         let children = node.c ?? []
         let gap = node.st?.gap ?? 0
         let content = Group {
-            if node.dir == "row" {
+            if let address = node.img {
+                Picture(address: address, width: node.st?.w ?? 32, height: node.st?.h ?? 32, radius: node.st?.radius ?? 0)
+            } else if node.dir == "row" {
                 HStack(alignment: node.st?.align == 4 ? .center : .top, spacing: gap) {
                     if node.st?.justify == 4 || node.st?.center == 1 { Spacer(minLength: 0) }
                     ForEach(children.indices, id: \.self) { i in
@@ -78,6 +105,16 @@ struct TreeView: View {
         } else {
             content.modifier(Look(style: node.st))
         }
+    }
+}
+
+private struct Picture: View {
+    let address: String, width: Double, height: Double, radius: Double
+    var body: some View {
+        AsyncImage(url: address.hasPrefix("https:") ? URL(string: address) : nil) { $0.resizable().scaledToFit() } placeholder: { Color.clear }
+            .frame(width: min(width, 320), height: height * min(1, 320 / max(width, 1)))
+            .clipShape(RoundedRectangle(cornerRadius: radius))
+            .accessibilityHidden(true)
     }
 }
 

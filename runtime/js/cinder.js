@@ -108,6 +108,10 @@
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
     //   and has every plugin's C++.
     let hostInfo = null, listedStates = null, featureState = {};
+    function deepFreeze(v) {
+        if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+        return v;
+    }
     function readHost() {
         let text, info = null;
         try { text = realFn("hostInfo") ? N.hostInfo() : undefined; } catch (e) { report("hostInfo", e); }
@@ -115,8 +119,10 @@
             try { info = JSON.parse(text); } catch (e) { report("hostInfo: not JSON", e); }
             if (!info || typeof info !== "object" || Array.isArray(info)) info = null;
         }
-        hostInfo = info;
-        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? info.features : null;
+        // Frozen all the way down, and the states are a copy of their own: what cinder/host
+        // hostInfo() hands a plugin can't change what Cinder believes the host can do.
+        hostInfo = info && deepFreeze(info);
+        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
     }
@@ -1286,27 +1292,44 @@
     // "<submenu>: <item>". A disabled submenu disables its items.
     // Each item records the stock item before it in the tree ($after), so the native side can keep
     // it there (Translate spliced right after "copy-text") instead of at the end of the section.
-    function collect(children, stock, out, prefix = "", disabled = false) {
+    // A phone's sheets have submenus and switches: rowOf() below tells them which submenus an item is
+    // in (path) and what it is (type).
+    // An item that can't be read is left out; the others stay.
+    function collect(children, stock, out, prefix = "", disabled = false, path = []) {
         for (const c of [].concat(children ?? [])) {
             if (c == null || c === false) continue;
-            if (Array.isArray(c)) { collect(c, stock, out, prefix, disabled); continue; }
-            const p = c.props ?? {};
-            if (c.$stock) { stock.add(p.id); out.$after = p.id; continue; }
-            if (c.type === "MenuControlItem") {
-                const s = p.id ? sliderOf(p) : null;
-                if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, $after: out.$after ?? "" })));
-                continue;
-            }
-            if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled); continue; }
-            if (c.type === "MenuSeparator" || !p.id) continue;
-            const off = disabled || !!p.disabled;
-            if (p.children) {
-                collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off);
-                if (!p.action) continue;
-            }
-            out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, $after: out.$after ?? "" });
+            try { collectItem(c, stock, out, prefix, disabled, path); } catch (e) { report("menu item", e); }
         }
     }
+    function collectItem(c, stock, out, prefix, disabled, path) {
+        if (Array.isArray(c)) { collect(c, stock, out, prefix, disabled, path); return; }
+        const p = c.props ?? {};
+        if (c.$stock) { stock.add(p.id); out.$after = p.id; return; }
+        const place = () => ({ $after: out.$after ?? "", $path: path });
+        if (c.type === "MenuControlItem") {
+            const s = p.id ? sliderOf(p) : null;
+            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, ...place(), $label: it.label.slice(prefix.length) })));
+            return;
+        }
+        if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled, path); return; }
+        if (c.type === "MenuSeparator" || !p.id) return;
+        const off = disabled || !!p.disabled;
+        if (p.children) {
+            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: labelOf(p), icon: iconName(p.icon), disabled: off }]);
+            if (!p.action) return;
+        }
+        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: labelOf(p), $type: c.type });
+    }
+    const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
+    const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
+    // What only a phone's menus show: the item's own label, its submenus, its tick, and whether a tap
+    // does anything. Phoenix's flat menus get the joined label and nothing of this.
+    const rowOf = it => !hostFull() ? undefined : {
+        text: it.$label, path: it.$path,
+        type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
+        checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
+        plain: typeof it.action !== "function" && !it.phoenixAction || undefined,
+    };
     // A menu item's action under its key, with the owner it runs under (the plugin whose menu
     // patch made it); a disabled item has none (its click never runs anything).
     const setAction = (key, it, o) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o });
@@ -1344,8 +1367,8 @@
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const id = cutId(String(it.id));
             setAction(`${pluginName}\0${id}`, it, pluginName);
-            const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
+            const icon = iconName(it.icon);
+            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...rowOf(it) };
         });
         return JSON.stringify({ hide, add });
     }
@@ -1382,9 +1405,9 @@
             runAs(open?.owner, collect, undefined, open?.tree, stock, added);
             for (const it of added) {
                 setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
-                const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
+                const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
             }
             return JSON.stringify(out);
         }
@@ -1408,9 +1431,9 @@
             });
             for (const it of added) {
                 setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
-                const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
+                const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
             }
         }
         return JSON.stringify(out);
@@ -1555,7 +1578,10 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null };
+        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null, over: false };
+        // For a handler that works on after it returned (MessageEvents): true once the host has its
+        // answer (the time ran out), so it starts nothing more.
+        info.isAnswered = () => job.over;
         const out = runHttp(job);
         return out === LATER || queued ? later(job, out) : out;
     }
@@ -1563,6 +1589,7 @@
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
         for (; job.i < job.fns.length; job.i++) {
+            if (job.over) return "";
             const [who, fn, self, o] = job.fns[job.i];
             if (job.resumed && o && !byName.get(o)?.started) continue;
             let r;
@@ -1597,8 +1624,8 @@
         }
         if (r === CANCEL) {
             if (hostFull()) return "CANCEL";
-            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request; sent without that handler's change`);
-            return undefined;
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
+            return "";
         }
         if (r !== undefined) { job.body = r; job.changed = true; }
         return undefined;
@@ -1625,7 +1652,7 @@
         laterQueues.get(q).push(entry);
         const finish = answer => {
             if (entry.done) return;
-            entry.done = true;
+            entry.done = job.over = true;
             entry.answer = answer;
             timerApi.clear(entry.timer);
             flushLater(q);
@@ -1827,10 +1854,10 @@
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
         // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
-        // request: the answer is "CANCEL", and the handlers after it aren't asked. That is final
-        // (docs/host-contract.md "Cancelling"), so it is only answered to a host that can stop a
-        // request (host.full()). The desktop core can't (core/http.cpp only replaces the body):
-        // there that handler leaves the body as it is, the others go on, and it is logged.
+        // request: the handlers after it aren't asked (docs/host-contract.md "Cancelling"), and to a
+        // host that can stop a request (host.full()) the answer is "CANCEL". The desktop core can't
+        // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
+        // came, without any handler's changes (never half changed), and that is logged.
         // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
