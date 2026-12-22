@@ -815,25 +815,78 @@ def test_a_restart_for_another_build_than_the_staged_one_installs_nothing():
     assert h.apply(now=1070) == 0 and not h.runs
 
 
-def test_the_restart_helper_names_the_release_that_was_shown():
-    """The /bin/sh line updateQuit starts (updater_native.cpp), with a stand-in for linux.py."""
-    if not shutil.which("sh"):
-        raise unittest.SkipTest("no sh")
+def helper_line(start):
+    """A /bin/sh line of updater_native.cpp: what comes before each, then the one that begins with start."""
     with open(os.path.join(REPO, "runtime", "core", "updater_native.cpp"), encoding="utf-8") as f:
         native = f.read()
-    at = native.index('"while kill -0')
-    line = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', native[at:native.index("py.c_str()", at)])).replace('\\"', '"')
+    line = ""
+    for at in (native.index("kRunLogged ="), native.index(start, native.index("kRunLogged +"))):
+        line += "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', re.match(r'(?:[^"]*"(?:[^"\\]|\\.)*")+?;', native[at - 1:], re.S)[0])).replace('\\"', '"')
+    return line
+
+
+SAYS = ("import json, sys\nprint(json.dumps(sys.argv[1:]))\n"
+        "print('from https://site.example/SECRET in /home/SECRET/x', file=sys.stderr)\n"  # private-check: ok, made up
+        "open(__file__ + '.ran', 'w').close()\n")
+
+
+def run_helpers(t):
+    """Runs both lines in the folder t, with a stand-in for linux.py. Returns what linux.py was started with."""
+    if not shutil.which("sh"):
+        raise unittest.SkipTest("no sh")
+    with subprocess.Popen([sys.executable, "-c", ""]) as p:   # (a process that is gone: Discord has closed)
+        p.wait()
+    data, app = os.path.join(t, "da ta"), os.path.join(t, "a b")
+    os.makedirs(data, exist_ok=True)
+    cli = write(os.path.join(app, "linux.py"), SAYS)
+    shutil.copy(os.path.join(REPO, "patcher", "buildinfo.py"), app)
+    launcher = write(os.path.join(app, "cinder"), b"#!/bin/sh\n: >\"$0.ran\"\n")
+    os.chmod(launcher, 0o755)
+    for start, more in (('"run --update-check', []), ('"while kill -0', [str(p.pid), launcher, "0.15.0", NEW])):
+        said = subprocess.run(["sh", "-c", helper_line(start), sys.executable, cli.replace(os.sep, "/"), data, *more],
+                              capture_output=True, text=True, timeout=60)
+        assert said.returncode == 0 and "SECRET" not in said.stdout + said.stderr, said
+        assert os.path.exists(cli + ".ran"), start     # whatever happens to the log
+        os.remove(cli + ".ran")
+    assert os.path.exists(launcher + ".ran")           # and Discord comes back
+    return ["--update-check"], ["--apply-staged", "--after-pid", str(p.pid), "--restart-for", "0.15.0", NEW]
+
+
+def test_the_helpers_of_the_updater_page_write_a_clean_log():
     with tempfile.TemporaryDirectory() as t:
-        with subprocess.Popen([sys.executable, "-c", ""]) as p:   # (a process that is gone: Discord has closed)
-            p.wait()
-        cli = write(os.path.join(t, "a b", "linux.py"), "import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
-        launcher = write(os.path.join(t, "a b", "cinder"), "#!/bin/sh\n: >\"$0.ran\"\n")
-        os.chmod(launcher, 0o755)
-        log = os.path.join(t, "launcher.log")
-        subprocess.run(["sh", "-c", line, sys.executable, cli, launcher, str(p.pid), log, "0.15.0", NEW], check=True, timeout=30)
-        with open(log) as f:
-            assert json.loads(f.read()) == ["--apply-staged", "--after-pid", str(p.pid), "--restart-for", "0.15.0", NEW]
-        assert os.path.exists(launcher + ".ran")
+        want = run_helpers(t)
+        with open(os.path.join(t, "da ta", "launcher.log"), encoding="utf-8") as f:
+            text = f.read()
+        lines = text.replace("\r", "").splitlines(keepends=True)
+        assert lines[0] == linux.buildinfo.LOG_FIRST and "SECRET" not in text, text
+        assert [json.loads(line) for line in lines if line.startswith("[")] == list(want), text
+        assert text.count("https://site.example in /home/~/x") == 2, text  # private-check: ok, made up
+        assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_the_helpers_of_the_updater_page_never_write_through_a_link():
+    for link in (os.link, os.symlink):
+        with tempfile.TemporaryDirectory() as t:
+            mine = write(os.path.join(t, "mine.txt"), "my own letter\n")
+            os.makedirs(os.path.join(t, "da ta"))
+            try:
+                link(mine, os.path.join(t, "da ta", "launcher.log"))
+            except OSError:
+                continue       # (Windows without the right to make one)
+            run_helpers(t)
+            with open(mine, encoding="utf-8") as f:
+                assert f.read() == "my own letter\n"
+            assert os.listdir(os.path.join(t, "da ta", "runtime")) == []
+
+
+def test_an_update_from_the_page_goes_on_without_a_log():
+    for blocked in ("launcher.log/x", "runtime"):      # a folder where the log should be; no folder for what is said
+        with tempfile.TemporaryDirectory() as t:
+            write(os.path.join(t, "da ta", *blocked.split("/")), "in the way\n")
+            run_helpers(t)
+            with open(os.path.join(t, "da ta", *blocked.split("/")), encoding="utf-8") as f:
+                assert f.read() == "in the way\n"
+            assert os.path.isdir(os.path.join(t, "da ta", "launcher.log")) == (blocked != "runtime")
 
 
 def test_restart_waits_for_the_rest_of_discord():

@@ -422,7 +422,9 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
   `update.lock`); Restart starts a helper (without Cinder's preload) that waits for Discord
   to close, runs `linux.py --apply-staged --after-pid PID --restart-for VERSION BUILD` (the release
   the button showed), then the launcher (`$CINDER_LAUNCHER`), so
-  Discord comes back with the new release, or with the old one if the install failed.
+  Discord comes back with the new release, or with the old one if the install failed. What both say
+  goes into `launcher.log` the way the launcher writes it: cleaned by `buildinfo.py`, never through a
+  link. When that log can't be written, the update goes on without it.
 
 Not yet on Linux: a rollback after a release that installs and scans fine but crashes at start
 (the crash fallback starts Discord without Cinder instead).

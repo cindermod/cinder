@@ -101,6 +101,16 @@ bool installed() {
     return fs::is_regular_file(h / "install.sh", ec) && fs::is_regular_file(h / "app" / "patcher" / "linux_update.py", ec) &&
            !str_of(c, "python").empty() && !str_of(c, "cli").empty() && !c.contains("source") && !bool_of(c, "dev");
 }
+
+// The start of the /bin/sh lines below: $0 is python, $1 linux.py, $2 Cinder's folder. `run` starts linux.py with its
+// arguments. What it says goes into launcher.log when it is done, as in the launcher (patcher/linux.py): buildinfo.py takes
+// out names and paths, and never writes through a link. When that can't be written, linux.py runs all the same.
+const std::string kRunLogged =
+    "cli=$1 data=$2; run() { "
+    "[ -d \"$data/runtime\" ] || mkdir -p \"$data/runtime\" 2>/dev/null; "
+    "said=$(mktemp \"$data/runtime/say.XXXXXX\" 2>/dev/null) || said=/dev/null; "
+    "\"$0\" \"$cli\" \"$@\" </dev/null >\"$said\" 2>&1; "
+    "[ \"$said\" = /dev/null ] || { \"$0\" \"${cli%/*}/buildinfo.py\" \"$data\" <\"$said\" >/dev/null 2>&1; rm -f \"$said\"; }; }; ";
 #else
 bool installed() { return false; }
 #endif
@@ -160,12 +170,11 @@ void ensure_watcher() {
     }
 #elif defined(__linux__)
     // No watcher: one round of linux_update.tick takes the request (it holds update.lock,
-    // so a second one started meanwhile exits). Without Cinder's preload (os_spawn), output to
-    // launcher.log as the launcher's own background check.
+    // so a second one started meanwhile exits). Without Cinder's preload (os_spawn).
     json c = linux_conf();
-    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), log = (home() / "launcher.log").string();
-    const char* argv[] = {"/bin/sh", "-c", "exec \"$0\" \"$1\" --update-check </dev/null >>\"$2\" 2>&1",
-                          py.c_str(), cli.c_str(), log.c_str(), nullptr};
+    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), data = home().string();
+    std::string line = kRunLogged + "run --update-check";
+    const char* argv[] = {"/bin/sh", "-c", line.c_str(), py.c_str(), cli.c_str(), data.c_str(), nullptr};
     if (!os_spawn(argv)) vp_log("updater ui: could not start linux.py --update-check");
 #endif
 }
@@ -325,17 +334,17 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
         return JS_FALSE;
     }
     json c = linux_conf();
-    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), log = (h / "launcher.log").string();
+    std::string py = str_of(c, "python"), cli = str_of(c, "cli"), data = h.string();
     std::string pid = std::to_string(getpid());
     // Waits for this process to exit, installs the staged release (linux.py --apply-staged waits
     // for the rest of Discord too, and puts the previous release back if the install fails), then
     // runs the launcher: Discord starts again either way.
-    const char* helper[] = {"/bin/sh", "-c",
-                          "while kill -0 \"$3\" 2>/dev/null; do sleep 0.3; done; "
-                          "\"$0\" \"$1\" --apply-staged --after-pid \"$3\" --restart-for \"$5\" \"$6\" </dev/null >>\"$4\" 2>&1; "
-                          "exec \"$2\" </dev/null >/dev/null 2>&1",
-                          py.c_str(), cli.c_str(), launcher, pid.c_str(), log.c_str(),
-                          version.c_str(), build.c_str(), nullptr};
+    std::string line = kRunLogged +
+        "while kill -0 \"$3\" 2>/dev/null; do sleep 0.3; done; "
+        "run --apply-staged --after-pid \"$3\" --restart-for \"$5\" \"$6\"; "
+        "exec \"$4\" </dev/null >/dev/null 2>&1";
+    const char* helper[] = {"/bin/sh", "-c", line.c_str(), py.c_str(), cli.c_str(), data.c_str(), pid.c_str(), launcher,
+                            version.c_str(), build.c_str(), nullptr};
     if (!os_spawn(helper)) {
         vp_log("updater ui: restart refused (could not start the install helper)");
         return JS_FALSE;
