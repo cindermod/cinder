@@ -35,12 +35,16 @@
  },
  "alwaysTrust": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "linkTrust",
   "android": "same",
   "cpp": {
    "does": "Answers yes to “is this domain trusted” and skips the download warning.",
-   "shared": "Yes. A call links.trusted(url) makes it one file."
-  }
+   "shared": "Yes, as a value: it can read the choice `links.trusted`. The file warning stays its own option."
+  },
+  "phone": "Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing on phones."
  },
  "anonymiseFileNames": {
   "verdict": "as-is",
@@ -70,11 +74,14 @@
  },
  "betterGifPicker": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "gifPicker",
   "android": "same",
   "cpp": {
    "does": "Sets the picker’s start page to Favorites.",
-   "shared": "No. State inside Discord’s view."
+   "shared": "Yes, as a value: the choice `gifs.startPage`."
   }
  },
  "betterRoleContext": {
@@ -156,12 +163,15 @@
  },
  "characterCounter": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "charCounter",
-  "phone": "Phones have a counter near the limit. This shows it always.",
+  "phone": "“123/2000” while there is text. Close to the limit, Discord’s own counter shows what is left.",
   "android": "same",
   "cpp": {
    "does": "Makes the counter visible and writes “123/2000”.",
-   "shared": "No. It runs per keystroke inside Discord’s view."
+   "shared": "Yes, as a value: the choice `composer.counter`."
   }
  },
  "clearURLs": {
@@ -264,11 +274,14 @@
  },
  "dontRoundMyTimestamps": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "relativeTime",
   "android": "same",
   "cpp": {
    "does": "Replaces the rounding of relative times with rounding down.",
-   "shared": "Yes. A call text.relativeTime(seconds) makes it one file."
+   "shared": "Yes, as a value: the choice `time.rounding`."
   }
  },
  "experiments": {
@@ -319,14 +332,13 @@
  "favoriteEmojiFirst": {
   "verdict": "hook",
   "needs": [
-   "native.lists",
-   "gateway.events"
+   "choices"
   ],
   "hook": "emojiAutocomplete",
   "android": "same",
   "cpp": {
    "does": "Sorts the rows of the emoji list while typing.",
-   "shared": "Yes, together with NoServerEmojis: a call composer.emojiRows(rows)."
+   "shared": "Yes, as a value: the choice `emojis.first`."
   }
  },
  "forceOwnerCrown": {
@@ -363,14 +375,15 @@
  "gifPaste": {
   "verdict": "hook",
   "needs": [
-   "composer.text"
+   "choices"
   ],
   "hook": "gifPicker",
   "android": "same",
   "cpp": {
    "does": "Passes “insert” instead of “send” when a GIF is picked.",
-   "shared": "No. One flag inside Discord’s picker."
-  }
+   "shared": "Yes, as a value: the choice `gifs.tap`."
+  },
+  "phone": "Same as on desktop. Only in chats."
  },
  "gifProviderSwitcher": {
   "verdict": "as-is",
@@ -426,11 +439,14 @@
  },
  "imageLink": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "imageLink",
   "android": "same",
   "cpp": {
    "does": "Answers no to “hide the text that is only this picture’s link”.",
-   "shared": "No. A question inside Discord’s row builder."
+   "shared": "Yes, as a value: the choice `messages.imageLink`."
   }
  },
  "implicitRelationships": {
@@ -572,7 +588,7 @@
  "noMaskedUrlPaste": {
   "verdict": "hook",
   "hook": "pasteLink",
-  "phone": "First check that phones do this at all.",
+  "phone": "Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off.",
   "android": "same",
   "cpp": {
    "does": "Answers “not a link” when pasting over a selection.",
@@ -608,13 +624,13 @@
  "noServerEmojis": {
   "verdict": "hook",
   "needs": [
-   "gateway.events"
+   "choices"
   ],
   "hook": "emojiAutocomplete",
   "android": "same",
   "cpp": {
    "does": "Filters the rows of the emoji list while typing.",
-   "shared": "Yes, with FavoriteEmojiFirst."
+   "shared": "Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now."
   }
  },
  "noSystemBadge": {
@@ -648,11 +664,14 @@
  },
  "noTypingAnimation": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "typingDots",
   "android": "same",
   "cpp": {
    "does": "Makes the dots’ animation answer “not running”.",
-   "shared": "No. Inside Discord’s drawing."
+   "shared": "Yes, as a value: the choice `typing.dots`."
   }
  },
  "onePingPerDM": {
@@ -675,11 +694,14 @@
  },
  "overrideForumDefaults": {
   "verdict": "hook",
+  "needs": [
+   "choices"
+  ],
   "hook": "forumDefaults",
   "android": "same",
   "cpp": {
    "does": "Answers Discord’s two questions for a forum’s defaults with the settings.",
-   "shared": "Yes. A call forum.defaults(channel) makes it one file."
+   "shared": "Yes, as a value: the choices `forums.layout` and `forums.order`."
   }
  },
  "pauseInvitesForever": {
@@ -822,12 +844,14 @@
   "android": "same"
  },
  "replyTimestamp": {
-  "verdict": "hook",
-  "hook": "replyPreview",
+  "verdict": "as-is",
+  "needs": [
+   "text.replyName"
+  ],
   "android": "same",
   "cpp": {
    "does": "Adds the time to the name in a reply’s preview.",
-   "shared": "Yes. A call text.replyName(message, name) makes it one file."
+   "shared": "Yes. The text is made in JavaScript now (messageReplyName); the C++ can ask for it with the reply it draws."
   }
  },
  "reverseImageSearch": {
@@ -908,19 +932,13 @@
   "android": "same"
  },
  "shikiCodeblocks": {
-  "verdict": "hook",
-  "needs": [
-   "fetch"
-  ],
-  "also": [
-   "theme"
-  ],
-  "hook": "codeColors",
+  "verdict": "no",
   "android": "same",
   "cpp": {
    "does": "Recolours the text of code blocks while it is drawn.",
    "shared": "No. Only the theme download is JavaScript already."
-  }
+  },
+  "why": "On phones the native side picks the colours, and only for accounts in Discord’s experiment for coloured code. Experiments are off limits."
  },
  "showAllMessageButtons": {
   "verdict": "no",
