@@ -22,7 +22,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: () => true, requestRedraw: () => { redraws++; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
-const { default: P } = await bundle("plugins/roleColorEverywhere");
+const [{ default: P }, { GuildMemberStore }] = await bundle(["plugins/roleColorEverywhere/index.ts", "@webpack/common"]);
 C.sync();
 // (after the start: cinder.js brings timers of its own)
 globalThis.setTimeout = (fn, ms = 0) => { timers.set(nextTimer, { fn, at: now + ms }); return nextTimer++; };
@@ -40,11 +40,17 @@ timers.clear();
 
 const color = name => P.userColor("mention", { name });
 
+// Whether a paint asks for the members at all: the plugin's store, watched.
+let copies = 0;
+const own = GuildMemberStore.getMemberIds;
+GuildMemberStore.getMemberIds = gid => { copies++; return own(gid); };
+
 C.setSelected("c1", "g1");
 check("the first paint gets no colour and doesn't wait for one", color("u49999"), undefined);
 check("it only asked for the list", timers.size, 1);
 for (let i = 0; i < 20; i++) color("u" + i);
 check("asking again starts nothing new", timers.size, 1);
+check("no paint copied the list of members", copies, 0);
 
 step = 0.05;
 const slices = runTimers(3);
@@ -73,8 +79,19 @@ check("another server: nothing from the one before", color("u1"), undefined);
 runTimers();
 check("its own names, by nickname", [color("five"), color("u5"), color("u1")], ["#112233", undefined, undefined]);
 
-now += 10 * 60 * 1000;
+// To another server and back before its list was begun: this one's stays.
+C.setSelected("c1", "g1");
+color("u1"); runTimers();
+check("back in the first server", color("u1"), "#abcdef");
+C.setSelected("c2", "g2");
 color("five");
+C.setSelected("c1", "g1");
+check("there and back at once: the colour is there", color("u1"), "#abcdef");
+runTimers();
+check("and stays when all timers have run", color("u1"), "#abcdef");
+
+now += 10 * 60 * 1000;
+color("u1");
 P.stop();
 check("switched off: nothing left running", timers.size, 0);
 Date.now = real.Date;

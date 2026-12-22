@@ -119,7 +119,8 @@ int32_t role_colors_name(const char* kind, const char* name, size_t n) {
         auto it = g_cache.find(key);
         if (it != g_cache.end()) {
             if (now - it->second.at < 3000) return it->second.rgb;
-            before = it->second.rgb;
+            // (not for long: it may be from another server, or the role changed)
+            if (now - it->second.at < 10000) before = it->second.rgb;
         }
     }
     int32_t rgb = -1;

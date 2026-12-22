@@ -30,11 +30,12 @@ let mentionGuild: string | undefined, mentionNames = new Map<string, string>();
 let listing: string | undefined, nextList = 0, timer: ReturnType<typeof setTimeout> | undefined;
 
 function listMentions(guildId: string) {
-    const ids = GuildMemberStore.getMemberIds(guildId), names = new Map<string, string>();
-    let at = 0, spent = 0;
+    const names = new Map<string, string>();
+    let ids: string[] | undefined, at = 0, spent = 0;   // ids: not before the first slice, there can be 50,000
     listing = guildId;
     const slice = () => {
         const start = Date.now();
+        ids ??= GuildMemberStore.getMemberIds(guildId) as string[];
         while (at < ids.length && Date.now() - start < SLICE_MS)
             for (const end = Math.min(at + 50, ids.length); at < end; at++) {
                 const member = GuildMemberStore.getMember(guildId, ids[at]);
@@ -66,6 +67,11 @@ function forgetMentions() {
 function mentionColor(name: string) {
     const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) return undefined;
+    // The list of a server that isn't open anymore: not finished, it would take the place of this one's.
+    if (listing && listing !== guildId) {
+        clearTimeout(timer);
+        listing = timer = undefined;
+    }
     if (listing !== guildId && (guildId !== mentionGuild || Date.now() >= nextList)) {
         clearTimeout(timer);
         listMentions(guildId);
