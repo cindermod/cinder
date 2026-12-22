@@ -215,6 +215,42 @@ def test_prune_keeps_newest_two(tmp_path):
     assert got == ["phoenix-2.0.1", "phoenix-2.0.10.partial", "phoenix-2.0.2", "phoenix-2.0.9.old-123"]
 
 
+def test_prune_removes_backups_under_both_names(tmp_path):
+    """update.py's swap_in names a backup .old-<time>, or .old-<time>-<n> when that is taken. Both
+    are leftovers the cleanup removes, or a full copy of Discord stays behind for good."""
+    out = str(tmp_path)
+    write(os.path.join(out, "phoenix-2.0.9", "build.json"), "{}")
+    for name in ("phoenix-2.0.9.old-1700000000", "phoenix-2.0.9.old-1700000000-1", "phoenix-2.0.9.old-1700000000-12"):
+        write(os.path.join(out, name, "build.json"), "{}")
+    os.makedirs(os.path.join(out, "phoenix-2.0.9.old-x"))          # not a name update.py makes: left alone
+    cinder.prune(out, keep=2, protect=())
+    assert sorted(os.listdir(out)) == ["phoenix-2.0.9", "phoenix-2.0.9.old-x"]
+
+
+def test_a_backup_swap_in_could_not_delete_is_cleaned_up(tmp_path):
+    """The real swap: .old-<time> taken, the new backup can't be deleted (a file in it held), and the
+    launcher's cleanup removes it."""
+    try:
+        import pefile  # noqa: F401  (update.py imports the scanner)
+        import update
+    except ImportError as e:
+        raise unittest.SkipTest(f"patcher not importable: {e}")
+    out = tmp_path / "builds"
+    dst = out / "phoenix-2.0.9"
+    write(os.path.join(dst, "build.json"), "{}")
+    os.makedirs(out / "phoenix-2.0.9.old-1700000000")               # taken by an earlier swap
+    tmp = out / "phoenix-2.0.9.partial"
+    write(os.path.join(tmp, "build.json"), "{}")
+    real = update.shutil.rmtree
+    held = lambda p, *a, **k: None if ".old-" in str(p) else real(p, *a, **k)   # the backup stays
+    with mock.patch.object(update.time, "time", lambda: 1700000000.0), mock.patch.object(update.shutil, "rmtree", held):
+        assert update.swap_in(str(tmp), str(dst)) == 0
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9", "phoenix-2.0.9.old-1700000000",
+                                                      "phoenix-2.0.9.old-1700000000-1"]
+    cinder.prune(str(out), keep=2, protect=())
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9"]
+
+
 def test_prune_never_removes_protected(tmp_path):
     out = str(tmp_path)
     for v in ("2.0.1", "2.0.2", "2.0.3"):
