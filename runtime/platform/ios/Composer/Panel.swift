@@ -98,9 +98,7 @@ struct ComposerPanel: View {
                         }
                         Toggle("Send Timestamps", isOn: $runtime.preferences.timestamps)
                     }
-                } else if let error = runtime.error {
-                    Text(error).foregroundStyle(.red)
-                } else if runtime.active.isEmpty {
+                } else if !runtime.preferences.textReplace && !runtime.preferences.timestamps {
                     Button("Enable a plugin") { model.editing = true }.buttonStyle(.bordered)
                 } else {
                     VStack(spacing: 10) {

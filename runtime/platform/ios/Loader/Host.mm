@@ -1,22 +1,27 @@
-// The bridge between Discord's React Native engine (Hermes, through JSI) and Cinder.
+// The bridge between Discord's React Native engine (Hermes, through JSI) and Cinder's (CinderHost).
 //
 // React Native tells its host about each new engine, on the JavaScript thread, before it loads the
-// app's bundle: -[RCTHost instance:didInitializeRuntime:]. We run host.js there. JSI is a C++
-// interface, so jsi.h has to be the one the app was built with (see prepare.sh and the README).
+// app's bundle: -[RCTHost instance:didInitializeRuntime:]. We run runtime/host/react-native there. Only
+// text goes between the two engines. What Cinder sends is run on the JavaScript thread through React
+// Native's own way in, callFunctionOnBufferedRuntimeExecutor:, which waits until the bundle has loaded.
+// JSI is a C++ interface, so jsi.h has to be the one the app was built with (see prepare.sh).
 #import "Host.h"
+#import <CinderRuntime/CinderRuntime-Swift.h>
 #import <objc/runtime.h>
+#include <functional>
 #include <jsi/jsi.h>
 #include "HostScript.h"
 
 namespace jsi = facebook::jsi;
 
 namespace {
-CinderTransform g_transform;
+NSArray<NSString *> *g_without;
 dispatch_block_t g_open;
 BOOL (^g_starts)(void);
 void (^g_status)(NSString *);
 void (^g_count)(NSString *);
 void (*g_original)(id, SEL, id, jsi::Runtime *);
+SEL g_schedule;
 
 struct Script : jsi::Buffer {
     size_t size() const override { return sizeof kHostScript; }
@@ -37,30 +42,76 @@ template <class F> void method(jsi::Runtime &rt, jsi::Object &object, const char
         }));
 }
 
-void install(jsi::Runtime &rt) {
-    jsi::Object host(rt);
-    if (g_transform) method(rt, host, "transform", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
-        NSString *out = g_transform(string(rt, args, n, 0), string(rt, args, n, 1));
+NSInteger number(const jsi::Value *args, size_t count, size_t i) { return i < count && args[i].isNumber() ? (NSInteger)args[i].getNumber() : 0; }
+
+// The engine that runs now. One that is over must not be called any more, so what is on its way to it
+// asks here first, on its own thread.
+struct Engine {
+    NSInteger session = 0;
+    std::shared_ptr<jsi::Function> receive;
+};
+std::shared_ptr<Engine> g_engine;   // JavaScript thread only
+
+void install(jsi::Runtime &rt, id instance) {
+    auto engine = std::make_shared<Engine>();
+    g_engine = engine;
+    std::weak_ptr<Engine> weak = engine;
+    __weak id host = instance;
+    jsi::Object bridge(rt);
+    jsi::Array without(rt, g_without.count);
+    for (NSUInteger i = 0; i < g_without.count; i++) without.setValueAtIndex(rt, i, jsi::String::createFromUtf8(rt, g_without[i].UTF8String));
+    bridge.setProperty(rt, "without", without);
+    method(rt, bridge, "connect", 1, [weak, host](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        NSArray *features = [NSJSONSerialization JSONObjectWithData:[string(rt, args, n, 0) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        NSInteger session = [CinderHost.shared connect:@"react-native" features:features ?: @[] receive:^(NSString *feature, NSString *name, NSString *text) {
+            id instance = host;
+            if (!instance) return;
+            std::function<void(jsi::Runtime &)> work = [weak, feature, name, text](jsi::Runtime &rt) {
+                auto engine = weak.lock();
+                if (!engine || engine != g_engine || !engine->receive) return;
+                try {
+                    engine->receive->call(rt, jsi::String::createFromUtf8(rt, feature.UTF8String), jsi::String::createFromUtf8(rt, name.UTF8String),
+                                          jsi::String::createFromUtf8(rt, text.UTF8String));
+                } catch (const std::exception &) { g_count(@"receive-failed"); }
+            };
+            ((void (*)(id, SEL, std::function<void(jsi::Runtime &)> &&))[instance methodForSelector:g_schedule])(instance, g_schedule, std::move(work));
+        }];
+        if (auto engine = weak.lock()) engine->session = session;
+        return jsi::Value((double)session);
+    });
+    method(rt, bridge, "state", 3, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        NSString *feature = string(rt, args, n, 1), *state = string(rt, args, n, 2);
+        [CinderHost.shared state:number(args, n, 0) feature:feature is:state];
+        g_status([NSString stringWithFormat:@"%@=%@", feature, state]);
+        return jsi::Value::undefined();
+    });
+    method(rt, bridge, "from", 4, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        NSString *out = [CinderHost.shared ask:number(args, n, 0) feature:string(rt, args, n, 1) name:string(rt, args, n, 2) args:string(rt, args, n, 3)];
         const char *utf8 = out.UTF8String;
-        return utf8 ? jsi::Value(jsi::String::createFromUtf8(rt, utf8)) : jsi::Value::null();
+        return utf8 ? jsi::Value(jsi::String::createFromUtf8(rt, utf8)) : jsi::Value::undefined();
     });
-    method(rt, host, "openSettings", 0, [](jsi::Runtime &, const jsi::Value *, size_t) -> jsi::Value {
-        dispatch_async(dispatch_get_main_queue(), g_open);
+    method(rt, bridge, "post", 4, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        NSString *feature = string(rt, args, n, 1);
+        // Opening the settings must work even when the runtime doesn't.
+        if ([feature isEqualToString:@"settings.open"]) dispatch_async(dispatch_get_main_queue(), g_open);
+        else [CinderHost.shared tell:number(args, n, 0) feature:feature name:string(rt, args, n, 2) args:string(rt, args, n, 3)];
         return jsi::Value::undefined();
     });
-    method(rt, host, "ready", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
-        g_status(string(rt, args, n, 0));
+    method(rt, bridge, "receive", 1, [weak](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        if (auto engine = weak.lock(); engine && n && args[0].isObject() && args[0].getObject(rt).isFunction(rt))
+            engine->receive = std::make_shared<jsi::Function>(args[0].getObject(rt).getFunction(rt));
         return jsi::Value::undefined();
     });
-    method(rt, host, "count", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
-        g_count(string(rt, args, n, 0));
+    method(rt, bridge, "report", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        NSString *word = string(rt, args, n, 0);
+        if ([word isEqualToString:@"running"]) g_status(word); else g_count(word);
         return jsi::Value::undefined();
     });
-    method(rt, host, "failed", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+    method(rt, bridge, "failed", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         g_status([@"failed: " stringByAppendingString:string(rt, args, n, 0)]);
         return jsi::Value::undefined();
     });
-    rt.global().setProperty(rt, "__cinderHost", host);
+    rt.global().setProperty(rt, "__cinderHost", bridge);
     rt.evaluateJavaScript(std::make_shared<Script>(), "cinder.js");
 }
 
@@ -69,14 +120,14 @@ void didInitializeRuntime(id self, SEL cmd, id instance, jsi::Runtime *rt) {
     if (!g_starts()) return;
     g_status(@"started");
     try {
-        install(*rt);
+        install(*rt, self);
     } catch (const std::exception &e) {
         g_status([NSString stringWithFormat:@"failed: %.200s", e.what()]);
     }
 }
 }  // namespace
 
-BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSettings, BOOL (^starts)(void),
+BOOL CinderHookReactNative(NSArray<NSString *> *without, dispatch_block_t openSettings, BOOL (^starts)(void),
                            void (^status)(NSString *), void (^count)(NSString *)) {
     SEL selector = NSSelectorFromString(@"instance:didInitializeRuntime:");
     Method m = class_getInstanceMethod(NSClassFromString(@"RCTHost"), selector);
@@ -85,7 +136,10 @@ BOOL CinderHookReactNative(CinderTransform transform, dispatch_block_t openSetti
     char type[8] = {};
     method_getArgumentType(m, 3, type, sizeof type);
     if (type[0] != '^') return NO;
-    g_transform = [transform copy];
+    g_schedule = NSSelectorFromString(@"callFunctionOnBufferedRuntimeExecutor:");
+    Method schedule = class_getInstanceMethod(NSClassFromString(@"RCTHost"), g_schedule);
+    if (!schedule || method_getNumberOfArguments(schedule) != 3) return NO;
+    g_without = [without copy];
     g_open = [openSettings copy];
     g_starts = [starts copy];
     g_status = [status copy];

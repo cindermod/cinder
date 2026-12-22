@@ -19,6 +19,207 @@
         console.error(`${where}:`, e);
     }
 
+    // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
+    // Each feature with its __native functions and what it does (runtime/host/contract.json: its
+    // "functions", and its "what" up to the first full stop), for the lines on a plugin's settings
+    // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
+    // list against core/js.cpp, and against contract.json where that file is.
+    const FEATURES = Object.fromEntries([
+        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
+        ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
+        ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
+        ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
+        ["fetch", "fetch", "The plugin’s own web requests"],
+        ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
+        ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
+        ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
+        ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
+        ["http.request", "", "Change the body of an API request"],
+        ["http.response", "", "Change the answer to an API request before Discord sees it"],
+        ["http.block", "", "Don’t send an API request"],
+        ["http.url", "", "Change the address and query of an API GET request"],
+        ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["clipboard", "copy", "Copy text"],
+        ["links", "openUrl", "Open a web link"],
+        ["navigate", "navigate", "Go to a channel, a message or a profile"],
+        ["links.hook", "", "See, change or stop a link Discord is about to open"],
+        ["toast", "toast", "A short message on screen"],
+        ["notice", "noticeShow noticeClear", "The bar across the top, with a button"],
+        ["notify", "notify appFocused notifLogAdd notifLogGet", "A system notification while the app is open, and the notification log"],
+        ["menu.message", "", "Entries in the menu of a message"],
+        ["menu.user", "", "Entries in the menu of a user"],
+        ["menu.channel", "", "Entries in the menu of a channel, thread or group"],
+        ["menu.guild", "", "Entries in the menu of a server"],
+        ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
+        ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
+        ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
+        ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
+        ["commands", "", "Slash commands: run them when sent, and list them while typing"],
+        ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
+        ["composer.refuse", "", "Keep a typed message from being sent"],
+        ["slot.chatbar", "", "Buttons next to the message box"],
+        ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.serverList", "", "Elements in the server list"],
+        ["slot.account", "", "Elements above the account panel"],
+        ["slot.settingsFooter", "", "Text under Discord’s settings list"],
+        ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["text.messageHeader", "", "Text and icons after the time of a message"],
+        ["text.authorName", "", "The author’s name on a message"],
+        ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
+        ["text.dmRow", "", "Text after a name in the list of private chats"],
+        ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
+        ["text.typing", "", "The text of the typing indicator"],
+        ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
+        ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
+        ["files.pick", "openFile", "Let the user choose a file"],
+        ["speech", "", "Speak a text aloud"],
+        ["theme", "themeTokens themePluginColors", "Read and change the client’s colours"],
+        ["assets", "assetOverrides assetOverridesPlatform", "Replace pictures of Discord’s own"],
+        ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
+        ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
+        ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
+        ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
+    ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
+    const STATES = new Set(["yes", "starting", "no", "missing"]);
+    const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);
+    // The words before the feature on a settings page and in the log, per state.
+    const STATE_WORDS = { no: "Not available on this platform", missing: "Doesn't work with this version of Discord" };
+    // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
+    const featureWords = f => {
+        if (f.startsWith("hook.")) return `its own change inside Discord (${f.slice(5)})`;
+        const w = FEATURES[f]?.what ?? f;
+        return w[0].toLowerCase() + w.slice(1);
+    };
+
+    // The functions the host really has. Missing ones get a stand-in below, so this is read once,
+    // before them (and again on hostChanged, ignoring the stand-ins).
+    const standIns = new WeakSet();
+    const realFn = name => typeof N[name] === "function" && !standIns.has(N[name]);
+    // __native.hostInfo(), parsed: null for a host without it (an old desktop core) or with an answer
+    // that is not a JSON object. host.state(feature): "yes", "starting", "no" or "missing".
+    // - with hostInfo().features (a phone host): what it says; a feature not in it is "no";
+    // - without hostInfo, or a hostInfo without "features" (the desktop core, core/js.cpp): "yes"
+    //   when all of the feature's functions are there, else "no". A feature without functions of its
+    //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
+    //   and has every plugin's C++.
+    let hostInfo = null, listedStates = null, featureState = {};
+    function readHost() {
+        let text, info = null;
+        try { text = realFn("hostInfo") ? N.hostInfo() : undefined; } catch (e) { report("hostInfo", e); }
+        if (typeof text === "string" && text) {
+            try { info = JSON.parse(text); } catch (e) { report("hostInfo: not JSON", e); }
+            if (!info || typeof info !== "object" || Array.isArray(info)) info = null;
+        }
+        hostInfo = info;
+        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? info.features : null;
+        featureState = {};
+        for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
+    }
+    readHost();
+    const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
+    const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
+    // A host that lists its features has all of docs/host-contract.md, the answers to __cinder.http
+    // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
+    // answers inside a request instead (runJobs, waitIO) and can't stop a request (core/http.cpp).
+    const hostFull = () => !!listedStates;
+    // windows, macos, linux, ios or android. A host without hostInfo is a desktop core from before
+    // it, which ran on Windows only.
+    const hostPlatform = () => PLATFORMS.has(hostInfo?.platform) ? hostInfo.platform : hostInfo ? "unknown" : "windows";
+
+    // A __native function the host doesn't have: calling it does nothing and returns what that
+    // function answers when it doesn't work (false, or NOTHING's: the same as runtime/host/kernel.mjs
+    // on the runtime/ios-plugins branch), logs once per plugin which feature is missing, and adds that
+    // feature to the plugin's lines on its settings page. Never throws. ABSENT stay missing: the shims
+    // look whether they are there and have their own way without them.
+    const NOTHING = { draftText: "", themeTokens: "", iconMarker: "", imageMarker: "", nativeHelpers: "[]", channelListRows: 0,
+        themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
+    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    const missingTold = new Set();
+    function standIn(feature, name) {
+        const fn = function () {
+            const who = owner ?? null;
+            const p = who ? byName.get(who) : null;
+            if (p) (p.cinderMissing ??= new Set()).add(feature);
+            const key = `${who}|${feature}`;
+            if (!missingTold.has(key)) {
+                missingTold.add(key);
+                console.warn(`[${who ?? "Cinder"}] ${STATE_WORDS[hostState(feature) === "missing" ? "missing" : "no"]}: ${featureWords(feature)} (__native.${name})`);
+            }
+            return name in NOTHING ? NOTHING[name] : false;
+        };
+        standIns.add(fn);
+        return fn;
+    }
+    function addStandIns() {
+        for (const [f, { functions }] of Object.entries(FEATURES)) {
+            for (const name of functions) {
+                if (typeof N[name] === "function" || ABSENT.has(name)) continue;
+                try { N[name] = standIn(f, name); } catch (e) { report(`__native.${name}: no stand-in`, e); }
+            }
+        }
+    }
+    addStandIns();
+
+    // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
+    // something that starts it. Its own start() needs only core, which every host has. What it
+    // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
+    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    const MENU_FEATURES = {
+        "message": "menu.message", "message-actions": "menu.message",
+        "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
+        "channel-context": "menu.channel", "gdm-context": "menu.channel", "thread-context": "menu.channel",
+        "guild-context": "menu.guild", "dev-context": "menu.role", "expression-picker": "menu.expression",
+    };
+    const FIELD_FEATURES = {
+        flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
+        httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
+        onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
+        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
+        userColor: "color.user", typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
+        onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+    };
+    function entryFeatures(p) {
+        const out = new Set();
+        for (const [field, f] of Object.entries(FIELD_FEATURES)) {
+            const v = p[field];
+            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) out.add(f);
+        }
+        for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        return out;
+    }
+    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
+    // requires is there (its own hook too), and something can start it. The saved setting is left as
+    // it is, so it is on again on a host that has it.
+    function hostUsable(p) {
+        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        if (typeof p.start === "function") return true;
+        const entries = [...entryFeatures(p)];
+        return !entries.length || entries.some(hostHas);
+    }
+    // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
+    // nothing is missing (always on a desktop core).
+    function hostNotes(p) {
+        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
+        const lines = [];
+        for (const state of ["no", "missing"]) {
+            for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
+        }
+        return lines;
+    }
+    const host = {
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
+        usable: hostUsable, notes: hostNotes,
+    };
+
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
     // A plugin's native side: the helpers its native.cpp registers (NativeHelper in
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
@@ -296,6 +497,9 @@
         const url = String(input?.url ?? input);
         const headers = {};
         new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
+        // As a browser's fetch: no CR, LF or NUL in a header (core/js.cpp checks again, header_ok).
+        for (const [k, v] of Object.entries(headers))
+            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k) || /[\r\n\0]/.test(v)) return reject(new TypeError(`fetch ${url}: bad header ${JSON.stringify(k)}`));
         let body = init.body ?? "";
         if (typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
             if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
@@ -327,9 +531,24 @@
         f.resolve(new Response(body, { status: Number(status), headers, url: f.url }));
     };
 
-    // window.open: links open in the default browser; app links (spotify:, steam://, ... as in
-    // core/link_schemes.h) in their app. Anything else is refused.
-    globalThis.open = (url) => { N.openUrl(String(url)); return null; };
+    // Opening a link, for window.open, @utils/misc openUrl, Link, Button and @utils/discord.
+    // A link to Discord itself (https://discord.com/channels/..., /users/<id>; ptb. and canary. too)
+    // stays in the client that runs, where the host can open it there: __native.navigate(path, true)
+    // (docs/host-contract.md "Links"; on a phone the system could open another Discord app). Where it
+    // can't (true not returned; macOS has no in-client navigation yet), and for every other link,
+    // __native.openUrl: the default browser, or the app of an app link (spotify:, steam://, ... as in
+    // core/link_schemes.h). Anything else is refused. True when opened.
+    // A desktop core (!hostFull()) opens channels and messages only (core/js.cpp
+    // navigate_path_ok), so a profile isn't asked of it: it opens in the browser, as before.
+    const DISCORD_LINK = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com(\/(?:channels|users)\/[^?#]*)(?:[?#].*)?$/i;
+    function openUrl(url) {
+        const text = String(url);
+        const path = DISCORD_LINK.exec(text)?.[1].replace(/\/+$/, "");
+        const inClient = path && (path.startsWith("/channels/") || hostFull());
+        if (inClient && hostHas("navigate") && N.navigate(path, true) === true) return true;
+        return N.openUrl(text) === true;
+    }
+    globalThis.open = (url) => { openUrl(url); return null; };
     // Vencord plugins call window.open, window.setTimeout and the like.
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
@@ -509,7 +728,7 @@
     function urlOk(u) {
         if (typeof u !== "string" || u.length > 4096) return false;
         const q = u.indexOf("?"), path = q === -1 ? u : u.slice(0, q);
-        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%2e/i.test(path))) return false;
+        if (!(path.length >= 2 && path.length <= 2048 && URL_PATH.test(path) && !path.includes("..") && !/%(2e|2f|5c)/i.test(path))) return false;
         if (q === -1) return true;
         const query = u.slice(q + 1);
         if (!URL_QUERY.test(query)) return false;
@@ -570,7 +789,8 @@
     // APIs that act on plugin fields when a plugin starts/stops (like Vencord's PluginManager does
     // for onBeforeMessageSend etc.): { start(p), stop(p) }.
     const pluginHooks = new Set();
-    const isEnabled = p => p.required || N.pluginEnabled(p.name, !!p.enabledByDefault);
+    // Off where the host can't run it (host.usable), whatever its saved setting says.
+    const isEnabled = p => p.required || (N.pluginEnabled(p.name, !!p.enabledByDefault) && hostUsable(p));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
     const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
@@ -775,6 +995,8 @@
         QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
     };
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
+    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
+    const TOKEN_HIDDEN = "[token hidden by Cinder]";
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -1294,6 +1516,158 @@
         }
     }
 
+    // What an http handler returns to stop a request (see __cinder.http).
+    const CANCEL = Object.freeze({ cinderCancel: true });
+
+    // ---- REST bodies, and answers that come later (docs/host-contract.md) ------------------------
+    // A handler that returns a promise is waited for:
+    // - where the host can wait inside a request (feature "wait": the desktop core's runJobs and
+    //   waitIO), right there, for up to 5 s, as MessageEvents and GifProviderSwitcher always did;
+    // - on a host that answers later (host.full() and __native.httpDone), the answer is
+    //   {"pending": n}, and __native.httpDone(n, answer) follows once with "", a new body or
+    //   CANCEL. The handlers after it run when it is done. If that takes longer than LATER_MS, the
+    //   answer is "" (the host sends Discord's original after 5 s anyway) and what comes later is
+    //   dropped. A handler whose plugin is switched off meanwhile is left out; the others go on.
+    // - anywhere else the promise is left out (logged once).
+    // Answers of one queue go to the host in the order the requests came, so a message sent after a
+    // slow one is never sent before it: one that is ready waits for those before it. Sends and edits
+    // are one queue; every other route is its own.
+    const LATER_MS = 4500;
+    const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
+    let laterSeq = 0;
+    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
+    const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
+    const LATER = Symbol("later");
+    const laterTold = new Set();
+
+    function httpBody(key, path, status, text, asked) {
+        const res = key.startsWith("res:");
+        const route = key.slice(4);
+        const fns = [];
+        for (const p of plugins) {
+            const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
+            if (fn) fns.push([p.name, fn, p, p.name]);
+        }
+        for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        const queued = laterQueues.get(queueOf(key))?.length > 0;
+        if (!fns.length && !queued) return "";
+        let body = text, json = false;
+        try { body = JSON.parse(text); json = true; } catch { }
+        const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null };
+        const out = runHttp(job);
+        return out === LATER || queued ? later(job, out) : out;
+    }
+
+    // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
+    function runHttp(job) {
+        for (; job.i < job.fns.length; job.i++) {
+            const [who, fn, self, o] = job.fns[job.i];
+            if (job.resumed && o && !byName.get(o)?.started) continue;
+            let r;
+            try { r = runAs(o, fn, self, job.body, job.info); } catch (e) { report(`${who} http ${job.key}`, e); continue; }
+            if (isThenable(r)) {
+                if (hostHas("wait")) {
+                    const got = settleHere(r, `${who} http ${job.key}`);
+                    if (!got.done) continue;
+                    r = got.value;
+                } else if (hostFull() && realFn("httpDone")) {
+                    job.wait = r;
+                    return LATER;
+                } else {
+                    if (!laterTold.has(who)) {
+                        laterTold.add(who);
+                        console.warn(`[${who}] http ${job.key}: an answer that comes later needs a host that waits or answers later; left out`);
+                    }
+                    continue;
+                }
+            }
+            const step = httpStep(job, who, r);
+            if (step !== undefined) return step;
+        }
+        if (!job.changed) return "";
+        return typeof job.body === "string" && !job.json ? job.body : JSON.stringify(job.body);
+    }
+    // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
+    function httpStep(job, who, r) {
+        if (r === CANCEL && job.key.startsWith("res:")) {
+            console.warn(`[${who}] http ${job.key}: a response can't be cancelled; left as it is`);
+            return undefined;
+        }
+        if (r === CANCEL) {
+            if (hostFull()) return "CANCEL";
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request; sent without that handler's change`);
+            return undefined;
+        }
+        if (r !== undefined) { job.body = r; job.changed = true; }
+        return undefined;
+    }
+
+    // A promise waited for inside the request (the desktop core): its jobs and network callbacks run
+    // here (runJobs, waitIO). { done, value }; not done after 5 s.
+    function settleHere(v, where) {
+        let value, done = false;
+        v.then(r => { value = r; done = true; }, e => { done = true; report(where, e); });
+        N.runJobs();
+        const until = Date.now() + 5000;
+        while (!done && Date.now() < until) N.waitIO(50);
+        if (!done) console.warn(`${where}: no answer within 5 s; left out`);
+        return { done, value };
+    }
+
+    // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
+    function later(job, out) {
+        const n = ++laterSeq;
+        const q = queueOf(job.key);
+        if (!laterQueues.has(q)) laterQueues.set(q, []);
+        const entry = { n, done: false, answer: "", timer: 0 };
+        laterQueues.get(q).push(entry);
+        const finish = answer => {
+            if (entry.done) return;
+            entry.done = true;
+            entry.answer = answer;
+            timerApi.clear(entry.timer);
+            flushLater(q);
+        };
+        entry.timer = timerApi.setTimeout(() => {
+            if (entry.done) return;
+            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; Discord's original is sent`);
+            finish("");
+        }, LATER_MS);
+        if (out === LATER) waitLater(job, entry, finish); else finish(out);
+        return JSON.stringify({ pending: n });
+    }
+    function waitLater(job, entry, finish) {
+        const p = job.wait;
+        job.wait = null;
+        const [who, , , o] = job.fns[job.i];
+        const go = (r, failed) => {
+            if (entry.done) return;   // too late: the original was answered
+            job.resumed = true;
+            let out;
+            if (failed) report(`${who} http ${job.key}`, r);
+            else if (!o || byName.get(o)?.started) out = httpStep(job, who, r);
+            if (out === undefined) {
+                job.i++;
+                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = ""; }
+            }
+            if (out === LATER) waitLater(job, entry, finish); else finish(out);
+        };
+        // Promise.resolve: never before http() has returned {"pending": n} to the host (it learns n
+        // from that), not even for a thenable that calls back at once.
+        Promise.resolve(p).then(r => go(r, false), e => go(e, true));
+    }
+    function flushLater(q) {
+        const list = laterQueues.get(q);
+        if (!list) return;
+        while (list.length && list[0].done) {
+            const e = list.shift();
+            try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
+        }
+        if (!list.length) laterQueues.delete(q);
+    }
+
     // ---- entry points used by core/js.cpp ------------------------------------------------------
     globalThis.__cinder = {
         // A Flux action Cinder makes itself (CHANNEL_SELECT from the chat pane), to plugins' flux
@@ -1309,6 +1683,16 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
+        // What the host is and can do (see "the host" above; cinder/host for plugins).
+        host, openUrl, CANCEL,
+        // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
+        // it again, give functions that are gone a stand-in, and start or stop the plugins whose
+        // switch that changed.
+        hostChanged() {
+            readHost();
+            addStandIns();
+            globalThis.__cinder.sync();
+        },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -1320,10 +1704,17 @@
             refreshHidden(s);
         },
 
-        // Metadata for the native plugin registry and settings page.
+        // Metadata for the native plugin registry and settings page. Where the host lacks something
+        // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
+        // run here at all, unusable: true (its switch is off and can't be used). Neither is there
+        // when nothing is missing.
         describe() {
             for (const p of plugins) refreshHidden(p.settings);
             return JSON.stringify(plugins.map(p => ({
+                ...(() => {
+                    const notes = hostNotes(p);
+                    return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
+                })(),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -1396,7 +1787,9 @@
         // object replaces it, returning null (or false) drops the event, returning undefined keeps it.
         // Returns the new frame text, "DROP", or "" when nothing changed.
         // Outgoing commands arrive as type "send:<op>" (plugin `gatewaySend: { PRESENCE_UPDATE(d) {} }`);
-        // those can be changed but not dropped.
+        // those can be changed but not dropped. Plugins never see the account token: in an outgoing
+        // payload that has one (IDENTIFY, RESUME) d.token is TOKEN_HIDDEN, and a changed frame goes
+        // out with the real token in its place, whatever token the handlers returned.
         intercept(type, frameText) {
             const fns = [];
             const outgoing = type.startsWith("send:");
@@ -1409,6 +1802,11 @@
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
+            let token;   // only here: no object a handler gets ever holds it
+            if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
+                token = frame.d.token;
+                frame.d.token = TOKEN_HIDDEN;
+            }
             let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
@@ -1416,7 +1814,9 @@
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r !== undefined) { frame.d = r; changed = true; }
             }
-            return changed ? JSON.stringify(frame) : "";
+            if (!changed) return "";   // native sends the frame it had, byte for byte
+            if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
+            return JSON.stringify(frame);
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
@@ -1426,29 +1826,16 @@
         // { method, path, route, status, askedPath }; returning a value replaces the body, undefined
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
+        // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
+        // request: the answer is "CANCEL", and the handlers after it aren't asked. That is final
+        // (docs/host-contract.md "Cancelling"), so it is only answered to a host that can stop a
+        // request (host.full()). The desktop core can't (core/http.cpp only replaces the body):
+        // there that handler leaves the body as it is, the others go on, and it is logged.
+        // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
-            const res = key.startsWith("res:");
-            const route = key.slice(4);
-            const fns = [];
-            for (const p of plugins) {
-                const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
-                if (fn) fns.push([p.name, fn, p, p.name]);
-            }
-            for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-            if (!fns.length) return "";
-            let body = text, json = false;
-            try { body = JSON.parse(text); json = true; } catch { }
-            const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
-                let r;
-                try { r = runAs(o, fn, self, body, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
-                if (r !== undefined) { body = r; changed = true; }
-            }
-            if (!changed) return "";
-            return typeof body === "string" && !json ? body : JSON.stringify(body);
+            return httpBody(key, path, status, text, asked);
         },
 
         // A link Phoenix is about to open. Plugin `onOpenLink(url)` returns another URL to open

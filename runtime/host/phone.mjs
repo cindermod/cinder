@@ -1,26 +1,68 @@
-// Runs what build.mjs makes: the steps every phone host takes, in the order they take them.
-// The iOS host has the same in Swift (platform/ios/Framework/Engine.swift); tests use this one.
-//   const phone = createPhone({ modules, boot, link })
-//   phone.load(name)      a module's exports; it runs once
-//   phone.C, phone.host   __cinder and __host
-export function createPhone({ modules, boot, link }) {
-    const nothing = () => undefined;
-    globalThis.__link = {
-        info: { platform: "test", arch: "none" }, system: [], send: nothing, log: nothing, ...link,
-        native: { now: Date.now, log: nothing, wake: nothing, settingsGen: () => 0, pluginEnabled: () => false, settingSet: () => true, ...link.native },
-    };
+// Starts the runtime on a phone, from what build.mjs makes. The native side sets globalThis.__link
+// (kernel.mjs says what is in it, and here also source(name): a module's text) and calls
+//   const phone = start(info)       info: build.mjs
+//   phone.sync()                    after a setting changed: starts and stops plugins
+//   phone.status()                  for the settings: { plugins: { TextReplace: { state, missing, without } } }
+// Tests do the same (test/phone.mjs), so what runs on a phone is what is tested.
+export function start({ boot, plugins }) {
+    const link = globalThis.__link;
     const run = code => (0, eval)(code);
     const loaded = new Map();
     function load(name) {
         if (loaded.has(name)) return loaded.get(name).exports;
-        if (!modules[name]) throw new Error(`Cinder has no module '${name}'`);
+        const source = link.source(name);
+        if (!source) throw new Error(`Cinder has no module '${name}'`);
         const module = { exports: {} };
         loaded.set(name, module);   // before it runs: modules may import each other
-        run(`${modules[name]}\n//# sourceURL=${name}.js`)(load, module.exports, module);
+        run(`${source}\n//# sourceURL=${name}.js`)(load, module.exports, module);
         return module.exports;
     }
-    run(modules.host);
-    run(modules.cinder);
+    run(link.source("host"));
+    const N = globalThis.__native, host = globalThis.__host;
+    const byName = new Map(plugins.map(p => [p.name, p]));
+
+    // What a plugin can't have here: missing, what it doesn't work without; without, what it only loses.
+    // A feature that is still being looked for counts as there.
+    function status(p, states) {
+        const lacks = ids => ids.filter(id => states[id] !== "yes" && states[id] !== "starting");
+        const missing = lacks(p.needs);
+        return { state: p.verdict === "no" || p.verdict === "ask" ? "never" : missing.length ? "no" : "yes", missing, without: lacks(p.also) };
+    }
+    const states = () => JSON.parse(host.info()).features;
+    const saved = N.pluginEnabled;
+    let allowed = new Set();
+    // Required ones are asked for by cinder.js itself, without this.
+    N.pluginEnabled = (name, byDefault) => allowed.has(name) && !!saved(name, byDefault);
+
+    run(link.source("cinder"));
+    const C = globalThis.__cinder;
     for (const name of boot) load(name);
-    return { load, host: globalThis.__host, C: globalThis.__cinder };
+
+    let syncing = false;
+    function sync() {
+        if (syncing) return;   // a plugin that starts can change what there is
+        syncing = true;
+        try {
+            const now = states();
+            allowed = new Set(plugins.filter(p => status(p, now).state === "yes").map(p => p.name));
+            // A plugin's file runs when it is first switched on.
+            for (const p of plugins) {
+                if (loaded.has(`plugin:${p.folder}`) || !N.pluginEnabled(p.name, p.enabledByDefault)) continue;
+                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`); }
+            }
+            C.sync();
+        } finally { syncing = false; }
+    }
+    // Set before anyone else can: the settings and the plugins follow every change.
+    const read = C.hostChanged;
+    C.hostChanged = () => { read(); sync(); link.changed?.(); };
+    sync();
+
+    return globalThis.__phone = {
+        load, sync, host, C,
+        status() {
+            const now = states();
+            return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started }])));
+        },
+    };
 }

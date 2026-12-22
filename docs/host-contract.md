@@ -5,7 +5,7 @@ A plugin is one file. It must run unchanged on Windows, macOS, Linux and phones.
 - **Runtime**: `runtime/js/cinder.js`, the shims next to it (`@api/*`, `@webpack/common`, `cinder/*`) and the built plugins. The same files everywhere.
 - **Host**: the native side that runs them. Today that is the C++ core on desktop. On phones there are two hosts in one app, one for each of Discord's clients (React Native and Phoenix).
 
-Status: the functions exist on desktop. The phone side is being built in `runtime/host` and `runtime/platform`. Cancelling a message and async answers also need a change in the shared runtime, which has its own pull request.
+Status: the functions exist on desktop. The phone side is being built in `runtime/host` and `runtime/platform`. On desktop a message can't be cancelled yet: the request is already on its way when plugins see it.
 
 ## How the two sides talk
 
@@ -117,7 +117,8 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - `__cinder.http` answers with one of: `""` (leave it), a new body, `CANCEL` (don't send it), or `{"pending": 7}`. After the last one, the runtime calls `__native.httpDone(7, answer)` with one of the first three.
 - The first answer counts. `httpDone` returns false for every other one.
 - The host remembers which client asked. If that client has restarted or been replaced since, the answer is dropped, even if a new client uses the same number.
-- After 5 seconds the host sends the original, and a later answer is dropped.
+- `httpDone` never comes before `__cinder.http` has returned the number. Messages and edits share one queue: they are answered in the order the user sent them.
+- After 4.5 seconds the runtime answers with the original by itself. If nothing has come after 5 seconds, the host sends the original, and a later answer is dropped.
 - If a plugin is switched off while it works on an answer, its part is left out and the others go on.
 
 **Privacy**
@@ -130,6 +131,17 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - Sign-in data never gets through, also not inside an allowed field: tokens of any kind, the resume address, session hashes, tokens of voice and stream servers.
 - `session_id` is `this-device` for the session of this device, and `other-device-1`, `other-device-2` and so on for the others, in the order they came. The stores compare them to find this device's voice state and to keep the others apart. A number stays the same while the app runs. It is never made from the real id, so no hash either.
 - `gateway.send` isn't available on phones for now.
+
+**Requests on phones** (`http.*`, `rest`)
+- `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
+- Whatever changes something is closed by default: deleting or leaving servers, giving them away, deleting channels, roles or many messages, bans, kicks, removing friends, accepting invites. A plugin in `plugins.json` that needs one gets a rule for exactly that, with its name next to it. Only one's own messages can be deleted.
+- Plugins see the address, the query, the body and the status. They never see a header. Fields like `token` and `session_id` are taken out first and put back into a changed body. If one is further down, plugins only learn that the request happened.
+- A stopped request ends. Where Discord only wants to hear that it arrived (typing, tracking, read marks), it gets an empty success. Anywhere else it gets a refusal, because a made-up success would be a lie. `stopped` in `routes.mjs` has the answer for every client.
+- Only a request that a plugin which is on asked for waits, for one second at most, then it goes on unchanged. The same again for its answer. How often that happens is counted as `http-late`. A plugin that says it needs longer (`pending`) has 5 seconds. Discord itself never stands still. What only Cinder's stores read doesn't wait at all.
+- `rest` takes only a path of Discord's API: no other host, no `..`, no `//`, no hidden slash.
+- After a 429, requests to that address wait as long as Discord says. Only a GET is asked again, once. Files can't be sent yet; such a call fails and says so.
+- What a plugin asks with `rest` doesn't go through `http.*`.
+- `http.request` leaves out sending and editing messages: `message.send` had them already.
 
 **Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
 - On phones this comes last.
@@ -163,18 +175,14 @@ The runtime sees the same event. The host decides what the user does for it.
 
 - **`message.send`:** a listener gets and may change the text, `tts`, the flags (`SilentMessageToggle`) and the mentions of a reply (`NoReplyMention`). It can read which message is replied to, the stickers, and whether there are attachments. A host passes all of these, under the names of Discord's API.
 - **Icons in menus** are names from Phoenix's icon list, for example `At`. A host without that icon shows the entry without one.
+- **`navigate(path, inClient)`** opens `/channels/<server or @me>/<channel>[/<message>]` or `/users/<id>` in the client that runs, and returns whether it did. With `inClient`, a host that can't do that returns false and doesn't hand the link to the system; the runtime then decides what to do. On phones it never goes to the system, with or without `inClient`.
 - **`openUserProfile`** with a server opens that server's profile. In a menu entry, plugins give it as `phoenixAction`. On phones the host does it through `navigate`.
 - **Timers** stop while the phone keeps Discord in the background, and go on when it is open again.
 
-## Changes to the shared runtime
+## Still to do in the shared runtime
 
-These go into their own pull request against `main`, so that they are tested on desktop first:
-
-1. `hostChanged`, `cinder/host`, and the platform constants.
-2. Cancelling: a listener that returns `{ cancel: true }` stops the message. Today the runtime logs that this isn't supported and sends it.
-3. Answers that come later. Some plugins wait for the internet inside a request (GifProviderSwitcher, and Translate when it translates before sending). On desktop the runtime runs its waiting jobs in the middle of a call (`runJobs`, `waitIO`). Apple's JavaScript engine can't do that.
-4. `speech` as a host function, taken out of VcNarrator's C++.
-5. Opening a profile through `navigate` and not as a web link.
+1. `speech` as a host function, taken out of VcNarrator's C++.
+2. Cancelling a message on desktop.
 
 ## How to add a host function
 
@@ -203,11 +211,11 @@ export default host => ({
 });
 ```
 
-- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, gets every call, and answers true if it was for it.
+- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
-- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
+- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `ask` and `gaveUp` are taken.
 - `connected()` and `disconnected()` are explained above.
-- `host.later(n, session, convert)` passes on an answer that comes later (see `message.send.js`).
+- `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
 - A client only copies what something listens to: `features/lib/wanted.js` sends it that list (see `gateway.events.js`). Code that several files share goes into a `lib` folder.
 
 **2. The React Native half**, `runtime/host/react-native/toast.js`:
@@ -234,8 +242,9 @@ export default cinder => {
 - `module` sees every module Discord loads, until you call `cinder.ready()`. Discord's modules say their own source path while they load, so find them by `path`, and then check that they have what you need. Never use module numbers: they change with every build.
 - Read with `cinder.value(object, name)`. It never runs a getter, which could load a module too early.
 - `cinder.missing()` says that this Discord doesn't have it. Without `ready()` that happens by itself after a minute, unless the module has `late: true` because Discord loads its part only when it is used.
+- `cinder.ask(ms, name, ...args)` asks the runtime's half without holding up Discord: a promise for the answer, `null` when it failed, `undefined` when none came in time.
 - `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
-- An error here switches off this feature and nothing else.
+- An error here never reaches Discord. The feature goes on looking, and gives up after ten.
 
 **3. The Phoenix half**, `runtime/platform/ios/Phoenix/toast.m`: a class named `CinderPhoenix_toast` (dots in the id become `_`) with the protocol `CinderFeature`, described in `runtime/platform/ios/Framework/Feature.swift`. A system half is the same with `CinderSystem_<id>`.
 
@@ -258,6 +267,50 @@ Put it in a file of its own, `runtime/test/phone_<id>_test.mjs`. For the runtime
 
 Run it with `node runtime/test/run_all.mjs phone`.
 
+### Things Discord draws often: rows and lists
+
+The names and texts in rows of messages, members, chats and channels, the typing text and the colours of names. Discord draws them while the user scrolls, so **drawing never waits for a plugin**. Don't use `cinder.call` there.
+
+A row takes the last answer it has, at once. New questions go to the plugins together, and a row is drawn again only when its answer has changed. The runtime's halves are done and tested. For React Native, `react-native/lib/drawn.js` does the other side:
+
+```js
+import { drawn } from "./lib/drawn.js";
+
+export default cinder => {
+    const names = drawn(cinder, keys => { /* tell Discord to draw the rows of these keys again */ });
+    return {
+        module(exports, { path }) {
+            if (path !== "modules/chat/useTypingText.tsx") return;
+            // Replace the function that makes the text:
+            //   const answer = names.get("some", "some", text);
+            //   return answer ? ...answer.parts... : text;
+            // then cinder.ready();
+        },
+        on: names.on,
+    };
+};
+```
+
+| Feature | Question | Answer |
+| --- | --- | --- |
+| `text.messageHeader` | `message` | text after the time |
+| `text.authorName` | `message, name` | the new name |
+| `text.memberRow` | `"text", guildId, userId, isOwner` or `"crown", guildId` | text after the name, or the id of the owner |
+| `text.dmRow` | `channelId, userId` | text after the name |
+| `text.channelRow` | `channelId, name` | the new name |
+| `text.typing` | `"several"` or `"some", text` | the new text |
+| `color.user` | `kind, guildId, userId, name` | `"#rrggbb"` |
+
+- `get` gives `undefined` for "leave it as it is".
+- A text is `{ parts: ["12 ms ", { icon }], tip }`. Pictures only come when `image.inline` is `yes`, which a client says when it can draw them.
+- `message` is written as Discord's API does (`channel_id`, not `channelId`), with only the fields of the shape `message` in `gateway.json`.
+- `redraw` needs nothing from a client. The runtime's half does it alone.
+- **Elements** (`slot.message`, `slot.serverList`, `slot.account`, `slot.settingsFooter`) come by themselves: `on.set(name, tree)` gets the tree of a place, or null when it is empty. A tap goes back with `cinder.post("click", id)`, typing with `cinder.post("input", id, text)`.
+- **A double tap** (`message.click`) is no drawing: there `cinder.call("click", message)` is right.
+- An empty file in `react-native/` would claim that the feature is being looked for. Add it when it finds something.
+
+`runtime/test/phone_drawn_test.mjs` has an example for every one of these. Start your half's test from it.
+
 ### Before you open a pull request
 
 - `node runtime/host/table.mjs --check` and `node runtime/test/run_all.mjs phone` pass.
@@ -268,6 +321,10 @@ Run it with `node runtime/test/run_all.mjs phone`.
 
 Made by `node runtime/host/table.mjs`. "Called from" are the files under `runtime/js`, and the plugins, that use the functions directly.
 
+Some things stay closed to plugins on phones and can never be `yes`. A plugin that needs one isn’t available there. So far that is `signin`: addresses of Discord’s API that sign in, list logins or give a token, also another service’s.
+
+Two functions belong to no feature: `hostInfo`, and `httpDone` for answers that come later.
+
 Some features share functions: `gateway.send` and all of `http.*` are switched on with `gatewayWant`, and every `slot.*` and `modal` is filled with `uiSet`.
 
 <!-- features -->
@@ -275,7 +332,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | Feature | What it does | `__native` | `__cinder` | Called from |
 | --- | --- | --- | --- | --- |
 | `core` | Log, clock, timers, settings, plugin data, the list of plugins. Every host has it. | `log` `now` `wake` `settingGet` `settingSet` `pluginSettings` `pluginEnabled` `settingsGen` `optionState` `dataLoad` `dataSave` `dataKeepBad` `nativeHelpers` `nativeCall` | `tick` `describe` `sync` `syncOne` `settingChanged` `settingsExpanded` `beginReload` `endReload` `afterInterrupt` | @api/DataStore, @api/Settings, @webpack/common, cinder, cinder/stores, cinder/welcome, plugin GifProviderSwitcher, plugin ShowHiddenChannels |
-| `wait` | Hold a request until a plugin’s async code has an answer. | `runJobs` `waitIO` | - | @api/MessageEvents, plugin GifProviderSwitcher |
+| `wait` | Hold a request until a plugin’s async code has an answer. | `runJobs` `waitIO` | - | @api/MessageEvents, cinder, plugin GifProviderSwitcher |
 | `settings.open` | A way into Cinder’s settings from Discord’s own. | - | - | - |
 | `settings.pages` | A list of the plugins and a page for each, made from describe(). | - | - | - |
 | `settings.component` | A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>. | `uiSet` `pointerInside` | `uiSchedule` `uiClick` `uiInput` | @api/MessageAccessories, cinder/ui |
@@ -291,8 +348,8 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `http.url` | Change the address and query of an API GET request. | - | `http` | - |
 | `message.send` | Run the send and edit listeners on a message the user typed, once. The runtime builds it on http.request; a host may call it earlier. | - | `http` | - |
 | `clipboard` | Copy text. | `copy` | - | @webpack/common |
-| `links` | Open a web link. | `openUrl` | - | @components/Button, @components/Link, @utils/misc, cinder |
-| `navigate` | Go to a channel, a message or a profile. | `navigate` | - | @webpack/common, plugin JumpToTop, plugin KeepCurrentChannel |
+| `links` | Open a web link. | `openUrl` | - | cinder |
+| `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder, plugin JumpToTop, plugin KeepCurrentChannel |
 | `links.hook` | See, change or stop a link Discord is about to open. | - | `openLink` | - |
 | `toast` | A short message on screen. | `toast` | - | @api/Notifications, @webpack/common |
 | `notice` | The bar across the top, with a button. | `noticeShow` `noticeClear` | `noticeEvent` | @api/Notices |
@@ -318,7 +375,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.authorName` | The author’s name on a message. | - | `messageAuthorName` | - |
 | `text.memberRow` | Text after a name in the member list, and the owner’s crown. | - | `memberDecoration` `guildOwner` | - |
 | `text.dmRow` | Text after a name in the list of private chats. | - | `dmDecoration` | - |
-| `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` `paneChannel` | plugin ShowHiddenChannels |
+| `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
 | `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @utils/misc, cinder/stores, plugin Updater |

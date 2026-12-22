@@ -8,29 +8,34 @@
 //       system: { clipboard: { copy(text) {} } }   what the system side does. Can return a value.
 //       discord: { "path/to/File.tsx": () => ({ ...exports }) }   Discord's modules, in load order.
 //   })                                          (path: its deps: [f, ["path", ...]])
+//   bridge: { from() { throw ... } } replaces parts of the native bridge, to break them.
+//
 //   phone.C              __cinder         phone.shim("@webpack/common")   a shim's exports
 //   phone.discord.r(path)   Discord's module, after Cinder has seen it
 //   phone.state("toast") what hostInfo says
+//   phone.status("TextReplace")   what the settings say: { state, missing, without, started }
 //   phone.settle()       runs everything that is waiting between the two worlds
-//   phone.log            what Cinder logged; phone.reports, the fixed words
+//   phone.log            what Cinder logged; phone.reports and phone.outcomes, the fixed words of
+//                        Discord's side and of the runtime's
 //
 // A client that isn't React Native (Phoenix), or none of Discord's code: client: ["toast"] gives a
 // client with these features. phone.sent has what it got, phone.client.from(feature, name, ...args) asks
 // the runtime, phone.client.state(feature, "yes").
 import vm from "node:vm";
-import { createPhone } from "../host/phone.mjs";
+import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without } = {}) {
+export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge } = {}) {
     const { modules, info } = await runtime(plugins);
+    system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
-    const log = [], reports = [], failed = [], sent = [];
+    const log = [], outcomes = [], reports = [], failed = [], sent = [];
     const receivers = new Map();   // session -> fn(feature, name, args)
-    let queue = [], gen = 1, now = 1000;
-    const phone = createPhone({
-        modules, boot: info.boot,
-        link: {
+    let queue = [], gen = 1, now = 1000, sessions = 0;
+    globalThis.__link = {
+            info: { platform: "test", arch: "none" },
+            source: name => modules[name],
             system: Object.keys(system),
             send(session, feature, name, args) {
                 if (session === 0) {
@@ -40,22 +45,22 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
                 queue.push(() => receivers.get(session)?.(feature, name, args));
             },
             log: (level, text) => log.push(`${level} ${text}`),
+            report: word => outcomes.push(word),
             native: {
                 now: () => now, log: (level, text) => log.push(`${level} ${text}`),
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
-                pluginEnabled: name => on.has(name),
+                pluginEnabled: name => on.has(name), wake() { },
                 dataLoad: () => saved.get("data"), dataSave: text => { saved.set("data", text); return true; },
             },
-        },
-    });
-    for (const f of plugins) phone.load(`plugin:${f}`);
-    phone.C.sync();
+    };
+    const phone = start(info);
 
     const out = {
-        C: phone.C, host: phone.host, shim: phone.load, log, reports, failed, sent, saved, info,
+        C: phone.C, host: phone.host, shim: phone.load, log, outcomes, reports, failed, sent, saved, info,
         state: id => JSON.parse(phone.host.info()).features[id],
-        setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.C.sync(); },
+        setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
+        status: name => JSON.parse(phone.status())[name],
         async settle() {
             for (let i = 0; i < 20; i++) {
                 const work = queue;
@@ -67,7 +72,8 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
         },
         tick(ms) { now += ms; phone.C.tick(); },
         startClient: ids => {
-            const session = phone.host.connect("test", ids);
+            const session = ++sessions;
+            phone.host.connect("test", ids, session);
             receivers.set(session, (feature, name, args) => sent.push([feature, name, ...JSON.parse(args)]));
             return {
                 session,
@@ -89,7 +95,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
         let session;
         ctx.__cinderHost = {
             without,
-            connect: ids => session = phone.host.connect("react-native", JSON.parse(ids)),
+            connect(ids) { phone.host.connect("react-native", JSON.parse(ids), session = ++sessions); return session; },
             state: (...a) => phone.host.state(...a),
             from: (...a) => phone.host.from(...a),
             // Nobody waits for it, so an error in the runtime ends in its log, as on a phone.
@@ -97,6 +103,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
             failed: text => failed.push(text),
+            ...bridge,
         };
         script.runInContext(ctx);
         ctx.files = Object.entries({ "utils/ImportTracker.tsx": () => { const s = new Set(); return { clear() { }, size: () => s.size, fileFinishedImporting: p => { s.add(p); } }; }, ...files })
