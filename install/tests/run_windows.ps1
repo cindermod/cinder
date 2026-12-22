@@ -34,6 +34,12 @@ $runs = [ordered]@{
     # Cinder's Phoenix older than the pinned one: -Repair keeps it, -Update downloads the pinned one
     'win-repair-keep'  = @('-Repair', '-TestHome', (Join-Path $Out 'home-windows-old'))
     'win-update-old'   = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-old'))
+    # a canary app, and a separate PTB Cinder, older than stable's pinned build: -Update doesn't move them
+    # to it; -CheckUpdate takes the newer build of their own channel once a release supports it
+    'win-update-canary' = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-canary'))
+    'win-update-ptb'   = @('-Update', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
+    'win-check-canary' = @('-CheckUpdate', '-Yes', '-TestHome', (Join-Path $Out 'home-windows-canary-new'))
+    'win-check-ptb'    = @('-CheckUpdate', '-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Out 'home-windows-ptb'))
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
@@ -49,6 +55,8 @@ $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
     'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
+    'win-check-canary' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
+    'win-check-ptb' = @{ CINDER_BASE_URL = (Join-Path $Out 'release-latest') }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
@@ -87,6 +95,32 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
+# The homes with a canary app or a PTB Cinder: home-windows-old again, its app from that channel. In -new and
+# -ptb this release is installed already, so only Discord can be new.
+foreach ($h in @(@('canary', 'canary', ''), @('canary-new', 'canary', ''), @('ptb', 'ptb', '\ptb'))) {
+    $to = Join-Path $Out "home-windows-$($h[0])"
+    Remove-Item -LiteralPath $to -Recurse -Force -ErrorAction SilentlyContinue
+    New-Item -ItemType Directory -Force -Path (Join-Path $to 'AppData\Local\Cinder'), (Join-Path $to 'AppData\Roaming') | Out-Null
+    $cinder = Join-Path $to "AppData\Local\Cinder$($h[2])"
+    New-Item -ItemType Directory -Force -Path $cinder | Out-Null
+    Copy-Item -Path (Join-Path $oldHome 'AppData\Local\Cinder\*') $cinder -Recurse
+    Set-Content -LiteralPath (Join-Path $cinder 'phoenix\.cinder-phoenix') -Value '2.0.101321', $h[1]
+    if ($h[0] -ne 'canary') { Set-Content -LiteralPath (Join-Path $cinder 'app\version.txt') -Value '0.9.0+fake' }
+    foreach ($j in 'install.json', 'launcher.json') {
+        $f = Join-Path $cinder $j
+        $t = [IO.File]::ReadAllText($f).Replace((Join-Path $oldHome 'AppData\Local\Cinder').Replace('\', '\\'), $cinder.Replace('\', '\\'))
+        [IO.File]::WriteAllText($f, $t.Replace('"channel": "stable"', "`"channel`": `"$($h[1])`""))
+    }
+}
+# the same release, but it supports the build Discord offers (2.0.101700)
+$latest = Join-Path $Out 'release-latest'
+Remove-Item -LiteralPath $latest -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Join-Path $Fixtures 'release') $latest -Recurse
+$man = [IO.File]::ReadAllText((Join-Path $latest 'manifest.json')) | ConvertFrom-Json
+foreach ($p in $man.discord.PSObject.Properties) {
+    $p.Value.builds | Add-Member -NotePropertyName '2.0.101700' -NotePropertyValue ([pscustomobject]@{ status = 'ok'; cinder = '0.8.0'; gate = $false }) -Force
+}
+[IO.File]::WriteAllText((Join-Path $latest 'manifest.json'), ($man | ConvertTo-Json -Depth 20))
 # win-swap-cut's home: home-windows-installed with its app\ moved aside as app.old
 $cutHome = Join-Path $Out 'home-windows-swapcut'
 Remove-Item -LiteralPath $cutHome -Recurse -Force -ErrorAction SilentlyContinue
@@ -161,6 +195,9 @@ Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app"
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-update-canary' @('Get Cinder ready for your Discord'); Lacks 'win-update-canary' @("Download Discord's new app")
+Has 'win-update-ptb' @('Up to date'); Lacks 'win-update-ptb' @('Which Phoenix build?', "Download Discord's new app")
+foreach ($name in 'win-check-canary', 'win-check-ptb') { Has $name @("Download Discord's new app from Discord"); Lacks $name @('Up to date') }
 Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
@@ -204,6 +241,8 @@ $logWant = [ordered]@{
     'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
     # -Update moves Cinder's own Phoenix to the pinned build, not to a newer supported one (2.0.101680)
     'win-update-old'  = @('Phoenix build: Phoenix 2.0.101652 ')
+    'win-check-canary' = @('Phoenix build: Latest canary: Phoenix 2.0.101700 ')
+    'win-check-ptb'   = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-channel'     = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-no-phoenix'  = @('Phoenix build: Phoenix 2.0.101652 ')
     'win-swap-cut'    = @('a swap was cut short', '+ move ', 'Cinder           0.8.1+old')

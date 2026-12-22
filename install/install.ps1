@@ -914,6 +914,20 @@ function Supported([string]$Build) {
 
 # ===================================================================== Phoenix downloads
 
+# The channel this run may take Discord builds from: the one named with -Channel (a PTB/canary Cinder's
+# own), else the one Cinder's downloaded app is from. "pinned" is a tested build of stable.
+function Own-Channel {
+    if ($Channel) { return $Channel }
+    if ($script:PhxChannel -eq 'ptb' -or $script:PhxChannel -eq 'canary') { return $script:PhxChannel }
+    return 'stable'
+}
+
+# Is the release's tested build one that -Update moves Cinder's own Phoenix to? The tested builds are
+# stable's, so a PTB or canary app never moves to one.
+function Pinned-Newer([string]$Pinned) {
+    return [bool]($script:PhxOwned -and $Pinned -and (Own-Channel) -eq 'stable' -and ([version]$Pinned -gt [version]$script:PhxVersion))
+}
+
 function Phoenix-Offers {
     $offers = @()
     $cdn = if ($script:Arch -eq 'x86_64') { 'x64' } else { 'arm64' }
@@ -1133,18 +1147,21 @@ function Do-Install {
     $pinned = $null
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $d.Value.pin) { $pinned = $d.Value.pin }
-    $pinnedNewer = $script:PhxOwned -and $pinned -and ([version]$pinned -gt [version]$script:PhxVersion)
-    if ($Update -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer) {
+    $pinnedNewer = Pinned-Newer $pinned
+    # the build Do-CheckUpdate found on the app's own channel
+    $offeredNewer = $script:PhxOwned -and $script:PickPhx -and ([version]$script:PickPhx.Version -gt [version]$script:PhxVersion)
+    if ($Update -and $script:Record['version'] -and $script:InstalledVersion -eq $script:ReleaseBuild -and -not $pinnedNewer -and -not $offeredNewer) {
         Section 'Up to date'; Say "  Cinder $($script:ReleaseBuild) is installed."; return
     }
 
     # ---- questions first: none by default (the one is "Install Cinder?" below)
     $script:WantPhoenix = $false
-    # A Phoenix that is there stays: only -Update (to the pinned build, when it is newer than Cinder's
-    # own) or -Channel downloads another one. -Repair and plain re-runs never replace it.
+    # A Phoenix that is there stays: only -Update (to the pinned build, when Cinder's own is an older one
+    # of stable), -CheckUpdate (to the build it found) or -Channel downloads another one. -Repair and
+    # plain re-runs never replace it.
 
     # (A PTB/canary Cinder's -Channel names its channel: it downloads only without Discord's own.)
-    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and $pinnedNewer)) { Choose-Phoenix }
+    if (-not $script:Phx -or ($Channel -and $script:Side -eq 'stable') -or ($Update -and ($pinnedNewer -or $offeredNewer))) { Choose-Phoenix }
 
     $mode = $Mode
     if ($script:Side -ne 'stable') { $mode = 'Alongside' }   # Discord's shortcuts and discord:// stay stable's
