@@ -170,7 +170,7 @@ function askDelete(kind: Kind, expression, guild) {
         question,
         callback({ dismiss }) {
             const counts = asked === question;
-            asked = null;
+            if (counts) asked = null;
             dismiss();
             if (counts) return deleteExpression(kind, expression, guild);
         },
