@@ -420,7 +420,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
     HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
+        vp_log("vpcore: second Discord.exe (pid=%lu, %s), staying inactive", GetCurrentProcessId(),
+               wcsstr(GetCommandLineW(), L"discord:") ? "with a link" : "no link");
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
         // Discord" ends it) must not make the next Discord.exe think Cinder already runs.
         if (core_mutex) CloseHandle(core_mutex);
@@ -460,7 +461,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
-    if (!g_map_early) { vp_log("no symbol map at %ls", (module_dir(nullptr) + L"/vp-symbols.json").c_str()); return 0; }
+    if (!g_map_early) { vp_log("no symbol map beside libcinder.so"); return 0; }
     vp_log("cinder: crash reports %s", g_crash_off ? "off (gate patched)" : "NOT turned off");
     // A fault in a hooked function would be reported with Cinder in it: no hooks unless the
     // reporter is off (as on Windows and macOS).
@@ -469,7 +470,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_map_loaded) {
         std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
         std::string json;
-        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        if (!read_map(map, &json)) { vp_log("no symbol map beside vpcore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
     }
 #endif

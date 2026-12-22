@@ -760,7 +760,7 @@ void relaunch_now() {
     if (!ok) { vp_log("settings: relaunch failed (CreateProcess %lu)", GetLastError()); return; }
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    vp_log("settings: relaunch via the patched Discord.exe (%ls), pid %lu waits for %lu", exe, pi.dwProcessId, GetCurrentProcessId());
+    vp_log("settings: relaunch via the patched Discord.exe, pid %lu waits for %lu", pi.dwProcessId, GetCurrentProcessId());
     cinder_settings_flush();
     TerminateProcess(GetCurrentProcess(), 0);
 #elif defined(__APPLE__)

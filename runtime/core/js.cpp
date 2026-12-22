@@ -46,6 +46,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/user_modules.h"
 #include "core/flux_slices.h"
 #include "core/health.h"
 #include <cstdlib>
@@ -146,8 +147,48 @@ bool source_of(const std::string& path, std::string& out) {
 void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 
 // ---- errors -------------------------------------------------------------------------------------
-void log_exception(const char* where) {
+// A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
+// in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
+// run. Once no JS is on the stack (the cut has unwound to native code), the next JsScope that
+// opens or closes has cinder.js reset that state (__cinder.afterInterrupt), before any other JS
+// runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
+bool g_interrupted = false;
+
+// What may be in the log of an error, or "" when it can't be said: its kind, a reason from a fixed list and the places in
+// our own files (js/cinder.js errorText). Never its text: a plugin's can have anything in it, and the engine's has the
+// name of whatever was asked for. loading: a file was being read, so a SyntaxError is about the code.
+std::string error_words(JSValueConst e, bool loading, bool* core) {
+    JSValue global = JS_GetGlobalObject(g_ctx), cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
+    *core = JS_IsObject(cinder);
+    JSValue f = *core ? JS_GetPropertyStr(g_ctx, cinder, "errorText") : JS_UNDEFINED;
+    std::string out;
+    if (JS_IsFunction(g_ctx, f)) {
+        // The call that failed may have used up its time, and reading an error can run a plugin's code.
+        const uint64_t deadline = g_deadline;
+        const bool interrupted = g_interrupted;
+        g_deadline = plat::now_ms() + 50;
+        JSValue args[] = {JS_DupValue(g_ctx, e), JS_NewBool(g_ctx, loading)};
+        JSValue r = JS_Call(g_ctx, f, cinder, 2, args);
+        g_deadline = deadline;
+        g_interrupted = interrupted;
+        if (JS_IsException(r)) JS_FreeValue(g_ctx, JS_GetException(g_ctx));
+        else if (const char* s = JS_ToCString(g_ctx, r)) { out = s; JS_FreeCString(g_ctx, s); }
+        JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, args[0]);
+    }
+    JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
+    return out;
+}
+
+void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
+    bool core = false;
+    const std::string words = error_words(e, loading, &core);
+    if (core) {
+        vp_log("js: %s: %s", where, words.empty() ? "an error that can't be read" : words.c_str());
+        JS_FreeValue(g_ctx, e);
+        return;
+    }
+    // cinder.js itself didn't get to its end: no plugin has run yet, and all of this is our own.
     const char* msg = JS_ToCString(g_ctx, e);
     std::string stack;
     if (JS_IsObject(e)) {
@@ -204,12 +245,6 @@ void run_jobs(bool report = true) {
     if (report && !g_rejected.empty()) report_rejections();
 }
 
-// A call cut off by its time budget: QuickJS's interrupt can't be caught, so the finally blocks
-// in cinder.js that put back its state (the owner plugin, the plugins in start()/stop()) did not
-// run. Once no JS is on the stack (the cut has unwound to native code), the next JsScope that
-// opens or closes has cinder.js reset that state (__cinder.afterInterrupt), before any other JS
-// runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
-bool g_interrupted = false;
 void after_interrupt();
 // Whether a JS function is running below this point (a JsScope opened by a native function JS
 // called). JS_GetScriptOrModuleName names the function at a stack level, and nothing for a native
@@ -980,9 +1015,11 @@ void install_native() {
 
 // ---- modules ------------------------------------------------------------------------------------
 // Names: "@utils/types" -> embedded js/@utils/types.js; "./x" relative to the importer;
-// "user:<abs path>" for user plugin files.
+// "user:<abs path>" for user plugin files. The engine never has that one: it gets the name in core/user_modules.h.
+UserModules g_user_modules;
 char* module_normalize(JSContext* ctx, const char* base, const char* name, void*) {
     std::string n = name, b = base ? base : "";
+    if (const std::string* p = g_user_modules.path(b)) b = "user:" + *p;
     std::string out;
     if (n.rfind("@", 0) == 0 || n.rfind("cinder", 0) == 0) {
         out = "js/" + n;
@@ -1007,6 +1044,7 @@ char* module_normalize(JSContext* ctx, const char* base, const char* name, void*
     } else {
         out = n;
     }
+    if (out.rfind("user:", 0) == 0) out = g_user_modules.name(out.substr(5));
     char* r = (char*)js_malloc(ctx, out.size() + 1);
     memcpy(r, out.c_str(), out.size() + 1);
     return r;
@@ -1022,8 +1060,8 @@ JSModuleDef* compile_module(JSContext* ctx, const std::string& name, const std::
 
 JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
     std::string n = name, src;
-    if (n.rfind("user:", 0) == 0) {
-        if (!read_file(upath(n.substr(5)), src)) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
+    if (const std::string* p = g_user_modules.path(n)) {
+        if (!read_file(upath(*p), src)) { JS_ThrowReferenceError(ctx, "cannot read module %s", name); return nullptr; }
     } else if (!source_of(n, src)) {
         JS_ThrowReferenceError(ctx, "Cinder has no module '%s'", name);
         return nullptr;
@@ -1034,7 +1072,7 @@ JSModuleDef* module_loader(JSContext* ctx, const char* name, void*) {
 // Evaluates a plugin's entry module; definePlugin() inside registers it with __cinder.
 bool eval_entry(const std::string& name, const std::string& src) {
     JSValue v = JS_Eval(g_ctx, src.c_str(), src.size(), name.c_str(), JS_EVAL_TYPE_MODULE);
-    if (JS_IsException(v)) { log_exception(name.c_str()); return false; }
+    if (JS_IsException(v)) { log_exception(name.c_str(), true); return false; }
     run_jobs(false);
     forget_rejection(v);   // a module that failed to load is logged below, under its name
     report_rejections();
@@ -1042,7 +1080,7 @@ bool eval_entry(const std::string& name, const std::string& src) {
     if (JS_PromiseState(g_ctx, v) == JS_PROMISE_REJECTED) {
         JSValue r = JS_PromiseResult(g_ctx, v);
         JS_Throw(g_ctx, r);
-        log_exception(name.c_str());
+        log_exception(name.c_str(), true);
         ok = false;
     }
     JS_FreeValue(g_ctx, v);
@@ -1365,7 +1403,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     if (const char* dev = getenv("CINDER_JS_DIR"); dev && *dev) {
         g_dev_dir = upath(dev);
         plat::file_mtime(g_dev_dir / "out" / "gen" / ".reload", g_dev_reload_mtime);
-        vp_log("js: development mode, JS from %s first (CINDER_JS_DIR)", dev);
+        vp_log("js: development mode, JS from the folder in CINDER_JS_DIR first");
     }
     // Without cinder.js there is no __cinder to call: g_ctx is cleared again (after the scope, whose
     // promise jobs may still log through it), so every entry point sees JS plugins as off.
@@ -1402,14 +1440,20 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
     std::error_code ec;
+    std::vector<std::string> files;
     for (const auto& e : std::filesystem::directory_iterator(user_dir, ec)) {
         std::filesystem::path path = e.path();
         if (e.is_directory(ec)) path /= "index.js";
         else if (path.extension() != ".js") continue;
+        std::error_code no;
+        if (std::filesystem::exists(path, no)) files.push_back(ustr(path));
+    }
+    g_user_modules.plugins(std::move(files));
+    for (const std::string& file : g_user_modules.plugins()) {
         std::string src;
-        if (!read_file(path, src)) continue;
+        if (!read_file(upath(file), src)) continue;
         JsScope one(3000);
-        (eval_entry("user:" + ustr(path), src) ? loaded : failed)++;
+        (eval_entry(g_user_modules.name(file), src) ? loaded : failed)++;
     }
     register_plugins();
     {

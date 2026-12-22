@@ -164,7 +164,7 @@ void cinder_main() {
     msglog_open(cinder_dir() / "msglog.jsonl");
     if (!cinder_js_init(cinder_dir() / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
     cinder_import_vencord_file(cinder_dir());
-    vp_log("cinder loaded (macOS): pid=%d exe=%s", (int)getpid(), exe_path().c_str());
+    vp_log("cinder loaded (macOS): pid=%d", (int)getpid());
     install_hooks();
     debug_mac_start();
     cinder_js_start();

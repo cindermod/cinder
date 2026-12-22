@@ -216,6 +216,12 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 | Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.js` or `<name>\index.js` (plain JS, ES module) |
 
+People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
+error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
+`at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
+`dir /b /on` lists them that way (Explorer puts folders first and sorts numbers its own way). A plugin that didn't load is
+also the one that is missing on the Plugins page.
+
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
 When a plugin needs native hooks (drawing into Phoenix's UI every frame, work on every keystroke),

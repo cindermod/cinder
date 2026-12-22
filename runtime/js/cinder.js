@@ -18,6 +18,10 @@
     const REASONS = [
         [/^cannot read propert.* of (undefined|null)$|^cannot read properties of (undefined|null)/i, m => `cannot read property of ${m[1] ?? m[2]}`],
         [/^cannot set propert.* of (undefined|null)$|^cannot set properties of (undefined|null)/i, m => `cannot set property of ${m[1] ?? m[2]}`],
+        // What core/js.cpp says about an import. A module of Cinder's may be named; any other can be a path.
+        [/^Cinder has no module '((?:js\/)?(?:@(?:api|components|utils|vencord|webpack)|cinder)[\w\/-]{0,60})(?:\.js)?'$/, m => `Cinder has no module ${m[1]}`],
+        [/^Cinder has no module /, () => "it imports a module that Cinder doesn't have"],
+        [/^cannot read module /, () => "a file that it imports can't be read"],
         ...Object.entries({
             "not a function": /\bnot a function$/, "is not defined": /\bis not defined$/, "is not iterable": /\bnot iterable\b/, "not an object": /\bnot an object$/,
             "not a constructor": /\bnot a constructor$/, "is read-only": /\bread[- ]only\b|^assignment to constant/i, "used before it was made": /\bnot initialized$|before initialization$/,
@@ -56,10 +60,13 @@
         if (file && !FILES.has(file) && FILES.size < 2000) FILES.set(file, file.startsWith("plugins/") || file.startsWith("plugin:") ? file : file.split(/[\\/]/).pop());
     }
     const KINDS = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "InternalError", "EvalError", "URIError", "AggregateError", "AbortError"]);
-    const errorWords = e => {
+    // The names of a user plugin's files (core/user_modules.h): numbers, whoever says them.
+    const USER_FILE = /^(?:user plugin \d{1,5} of \d{1,5}|a user plugin)(?:, file \d{1,5})?$/;
+    // loading: a file was being read, so what can't be parsed is code.
+    const errorWords = (e, loading) => {
         const name = read(e, "name"), text = read(e, "message"), status = read(e, "status"), code = read(e, "code") ?? read(read(e, "body") ?? {}, "code");
-        const reason = ours.has(e) ? text : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined;
-        const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1])).map(m => `    at ${FILES.get(m[1])}:${m[2]}`);
+        const reason = ours.has(e) ? text : loading && name === "SyntaxError" ? "not JavaScript, or an import of something that isn't there" : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined;
+        const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1]) || USER_FILE.test(m[1])).map(m => `    at ${FILES.get(m[1]) ?? m[1]}:${m[2]}`);
         return [KINDS.has(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
             + (where.length ? `\n${where.join("\n")}` : "");
     };
@@ -2225,6 +2232,8 @@
         // A plugin module evaluated again (core/js.cpp, CINDER_JS_DIR): between these two calls a
         // definePlugin() replaces the plugin of its name. endReload returns the names defined.
         beginReload() { reloading = []; },
+        // What the core writes into the log of an error that nobody caught.
+        errorText: (e, loading) => clean(isError(e) ? errorWords(e, loading) : fmt(e, true)),
         endReload() { const names = reloading ?? []; reloading = null; return JSON.stringify(names); },
 
         // Starts/stops plugins to match their enabled settings.

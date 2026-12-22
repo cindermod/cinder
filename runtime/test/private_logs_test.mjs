@@ -3,6 +3,7 @@
 // Run: node runtime/test/private_logs_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
 import path from "node:path";
+import vm from "node:vm";
 import { bootCinder, BOOT_IMPORTS, bundle, check, done, ok, R } from "./harness.mjs";
 
 const { URL, URLSearchParams } = await import("../js/cinder/url.js");
@@ -169,6 +170,23 @@ quiet("ShowHiddenChannels: how many, not which", /by server \(text\/all\) 1\/1/)
 // A value with one of these names may be somebody's. If a new line needs one, log a number or a fixed word instead.
 // If it is harmless, like the name of a plugin, it goes on the list.
 const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]ontent|[tT]ext|[nN]ame|[fF]ind|Id)|label|topic|query|path|id|key|title|body|details|tags?)\b(?!\s*\()/;
+{   // ---- an error that nobody caught, as core/js.cpp logs it: its kind, a known reason and places, never its text ----
+    const thrown = (code, filename) => { try { vm.runInThisContext(code, { filename }); } catch (e) { return e; } };
+    const error = (Kind, text, stack = "") => Object.assign(new Kind(text), { stack });
+    const text = (e, loading = false) => C.errorText(e, loading);
+    check("a place in a user plugin, by its number", text(thrown("null.x", "user plugin 3 of 5")).split("\n")[1], "    at user plugin 3 of 5:1");
+    check("... and in a file it imports", text(error(TypeError, "not a function", "    at f (user plugin 3 of 5, file 2:12:4)\n    at alice(mine.js:3:1)\n    at C:/Users/you/alice.js:1")),
+        "TypeError, not a function\n    at user plugin 3 of 5, file 2:12");
+    check("code that can't be read", text(error(SyntaxError, "unexpected token 'alice'"), true), "SyntaxError, not JavaScript, or an import of something that isn't there");
+    check("... after loading it is data", text(error(SyntaxError, "unexpected token 'alice'")), "SyntaxError, invalid JSON");
+    check("an import that is a path", text(error(ReferenceError, "Cinder has no module 'C:/Users/you/alice.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have");
+    check("... or looks like one of Cinder's", text(error(ReferenceError, "Cinder has no module 'js/@alice/x.js'"), true), "ReferenceError, it imports a module that Cinder doesn't have");
+    check("one of Cinder's that isn't there", text(error(ReferenceError, "Cinder has no module 'js/@api/Styles.js'"), true), "ReferenceError, Cinder has no module js/@api/Styles");
+    check("a file that can't be read", text(error(ReferenceError, "cannot read module user plugin 1 of 2, file 2"), true), "ReferenceError, a file that it imports can't be read");
+    check("a plugin's own text", text(error(Error, "alice wrote https://example.com/alice")), "Error");
+    check("what is no error", [text("alice"), text({ alice: 1 }), text(undefined)].filter(t => /alice/.test(t)), []);
+}
+
 const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)"];
 // The route a plugin asked for, with ":id" in the place of ids.
 const ROUTES = ["js/cinder.js key", "js/cinder.js job.key"];
