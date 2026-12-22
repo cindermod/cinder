@@ -169,19 +169,12 @@ def run(root, cinder_min, channels=tuple(mp.CHANNEL_DIRS), platforms=None, key_s
         summary["finished"] = time.strftime("%Y-%m-%dT%H:%M:%S")
         summary["exit"] = code
         try:
-            last = os.path.join(root, "last-run.json")
-            with open(last + ".part", "w", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(summary, indent=1) + "\n")
-            os.replace(last + ".part", last)
+            ownfolder.write_whole(os.path.join(root, "last-run.json"), json.dumps(summary, indent=1) + "\n")
         except Exception as e:                   # noqa: BLE001
             log(f"problem: last-run.json not written: {type(e).__name__}: {e}")
             code = 4
             summary["exit"] = code                # the summary run() returns says so too
             summary["problems"].append(f"last-run.json not written: {type(e).__name__}: {e}")
-            try:
-                os.remove(last + ".part")
-            except OSError:
-                pass
         finally:
             lock.release()
     for p in summary["problems"]:

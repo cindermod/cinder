@@ -228,11 +228,12 @@ def _staged(folder, path, data):
 
 
 def write_whole(path, text):
-    """Replace path with a finished file, by way of a temporary one next to it that is new for sure."""
-    tmp = f"{path}.{os.urandom(4).hex()}.part"
-    with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+    """Replace path with a finished file (text or bytes), by way of a temporary one next to it that is
+    new for sure."""
+    data, tmp = text if isinstance(text, bytes) else text.encode("utf-8"), f"{path}.{os.urandom(4).hex()}.part"
+    with open(tmp, "xb") as f:
         try:
-            f.write(text)
+            f.write(data)
         except BaseException:
             f.close()
             os.remove(tmp)

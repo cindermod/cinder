@@ -161,12 +161,17 @@ def test_waiting_maps_are_listed_but_not_problems(tmp_path):
 def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     root = tmp_path / "job"
     (root / "last-run.json").mkdir(parents=True)          # can't be replaced by a file
+    (root / "last-run.json.part").write_text("somebody's")
     logged = []
     code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
                          log=logged.append)
     assert code == 4 and s["exit"] == 4                     # the reviewer, #202: the summary said exit 0
     assert any("last-run.json not written" in p for p in s["problems"])
-    assert not (root / "last-run.json.part").exists()
+    assert sorted(n for n in os.listdir(root) if n.startswith("last-run")) == ["last-run.json", "last-run.json.part"]
+    assert (root / "last-run.json.part").read_text() == "somebody's"
+    (root / "last-run.json").rmdir()                        # and when it can be written
+    code, _ = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED)
+    assert code == 0 and last_run(root)["exit"] == 0 and (root / "last-run.json.part").read_text() == "somebody's"
     mapjob.Lock(str(root / "job.lock")).release()
     assert any("last-run.json not written" in line for line in logged)
 
