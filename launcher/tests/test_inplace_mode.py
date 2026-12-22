@@ -888,6 +888,55 @@ def test_a_wish_during_an_update_is_never_lost(w, monkeypatch, applier):
     assert "open_after" not in cinder.load_state()
 
 
+@pytest.mark.parametrize("args", [(), ("--stock",)])
+def test_an_ordinary_start_fulfils_the_wish_of_a_killed_update(w, monkeypatch, args):
+    """Clicked during an update that was then killed; clicked again, and Discord opened. The wish is
+    still fresh when they close it, and the watcher's next build must not open Discord by itself."""
+    w.run()
+    cinder.update_state(lambda st: st.__setitem__("open_after", {"at": cinder.time.time(), "args": ["discord://x"]}))
+    w.run(*args)
+    n = len(w.started)
+    assert n == 2 and "open_after" not in cinder.load_state()
+    assert w.run("--build-only") == 0 and len(w.started) == n
+
+
+@pytest.mark.parametrize("updated", [True, False])
+@pytest.mark.parametrize("args", [(), ("--stock",)])
+def test_the_exe_goes_away_right_before_it_is_started(w, monkeypatch, args, updated):
+    """Discord's own update takes the old build: the new one starts, without a question. With no newer
+    build the start fails as before."""
+    w.run()
+    w.answer, real, seen, new = 7, w.start, [], os.path.join(w.source, "phoenix-2.0.101990")
+
+    def start(exe, a=()):
+        if not seen:
+            seen.append(exe)
+            if updated:
+                for rel, data in T.STOCK.items():
+                    T.write(os.path.join(new, *rel.split("/")), data)
+                T.write(os.path.join(w.source, "install-state", "phoenix.toml"), b'next = "2.0.101990"\n')
+            os.remove(exe)
+        real(exe, a)
+    monkeypatch.setattr(cinder, "start_detached", start)
+    w.run(*args)
+    if updated:
+        assert w.started[-1][0] == os.path.join(new, "Discord.exe") and len(w.started) == 2
+        assert not any("launcher error" in b for b in w.boxes)
+    else:
+        assert len(w.started) == 1 and "launcher error" in w.boxes[-1]
+
+
+def test_the_doctor_looks_at_the_build_that_is_patched_in_place(w):
+    args = ["--source", w.source, "--out", w.out, "--runtime", w.runtime, "--doctor", "--share"]
+    ready = lambda: "Build ready: pass" in cinder._doctor_report(cinder.parse_args(args))
+    w.own_paths()
+    assert not ready()
+    w.run()
+    assert ready()
+    w.damage("a dll changed")
+    assert not ready()
+
+
 def test_another_programs_vpcore_doesnt_keep_anybody_from_a_copy(w, monkeypatch):
     """Never in place, no checksums to be had: nothing says that Cinder changed anything here."""
     w.config()

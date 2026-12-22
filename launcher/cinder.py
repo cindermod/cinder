@@ -848,12 +848,19 @@ def still_current(a, src):
 
 
 def with_current_build(work, a):
-    """work(a), again with the new build after a DiscordMoved."""
+    """work(a), again with the new build after a DiscordMoved, or when the exe went away right before it
+    was started and another build is current by then."""
     for _ in range(3):
+        name = current_build(a, load_config())
         try:
             return work(a)
         except DiscordMoved as e:
             log.info("in place: Discord has updated itself meanwhile: going on with %s", e)
+        except FileNotFoundError:
+            now = current_build(a, load_config())
+            if not now or now == name:
+                raise
+            log.info("Discord has updated itself at the last moment: going on with %s", now)
     a.settled = True        # whatever this is, it doesn't settle down: take what there is
     return work(a)
 
@@ -1796,9 +1803,10 @@ def _doctor_report(a):
         if isinstance(a.config.get("paused", ""), str):
             active = not is_paused(a.config, name)
         with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, RecursionError):
-            ready = check_build(os.path.join(a.out, name), os.path.join(a.source, name),
-                                runtime=a.runtime, app_access=a.app_access,
-                                patcher_hash=buildinfo.patcher_hash()) is None
+            src = os.path.join(a.source, name)
+            ready = in_place_build(src, a).current() if in_place_on(a.source, a.config) else \
+                check_build(os.path.join(a.out, name), src, runtime=a.runtime, app_access=a.app_access,
+                            patcher_hash=buildinfo.patcher_hash()) is None
     checks = {"Discord found": bool(name), "Runtime found": runtime, "Build ready": ready,
               "Launcher active": active, "Launcher config readable": a.config_readable}
     # Channels have separate update records but share runtime health.
@@ -1895,6 +1903,8 @@ def main(argv=None):
                 return unpatch(a)
         if not a.build_only and installing_now(a):
             return 0
+        if not a.build_only:
+            take_open_wish()    # this start fulfils it: Discord must not open by itself later
         with launcher_lock():
             rc = launch(a)
         if a.build_only and not updater.lock_held(updater.Paths(CINDER_HOME).lock):
