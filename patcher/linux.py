@@ -1469,7 +1469,7 @@ def uninstall(root, purge, force):
     if purge and os.path.islink(root):
         sys.exit(f"cinder: {root} is a link to {os.path.realpath(root)}, and --purge does not delete through a link. "
                  "Nothing was removed. Run cinder --uninstall (it keeps settings, themes, user plugins and logs), then "
-                 "delete that folder and the link yourself.")
+                 "look into that folder: it can hold other files too. Remove only what you know is Cinder's, and the link.")
     conf = load_conf(root)
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
