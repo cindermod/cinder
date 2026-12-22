@@ -182,6 +182,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - `activity.hide` can only take away. A plugin has `hidesActivity({ type, application_id, name })` and says yes or no for each activity. It never gets the list that Discord sends and never gives one back.
 - The client's half keeps Discord's own objects and compares the shorter list with Discord's, piece by piece, before it is used. If anything isn't as it should be, or no answer comes, Discord's own list goes out unchanged.
 - A custom status is never asked about and never hidden.
+- Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status. After 5 seconds without an answer Discord's own list goes out, with a line in Cinder's log. If such a plugin is off after a crash, activities stay out until the user decides about it.
 
 **Requests on phones** (`http.*`, `rest`)
 - `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
