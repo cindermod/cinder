@@ -33,6 +33,7 @@ import hostinfo  # noqa: E402
 FINDERS = re.compile(r"patcher/(phxpatch|fields|native_fields|native_patterns|native_anchors|anchor_rules|"
                      r"mac_symbols|mac_ui_symbols|winarm64_symbols)\.py|scanner/src/finders/[a-z_]+\.rs")
 MAX_EDITS, MAX_TEXT = 30, 60000
+MAX_ANSWER = 8 << 20             # bytes of what a patched finder gives back
 MAX_ERROR = 4000                 # characters of a finder's reason in try_finder: an AI prints what it needs there
 IMPORTS = {"re", "struct", "collections", "bisect", "itertools", "functools", "math", "numpy", "capstone",
            "phxpatch", "fields", "native_fields", "native_patterns", "native_anchors", "anchor_rules", "mac_symbols",
@@ -213,18 +214,39 @@ def in_copy(tree, what, spec, edits, cargo_target=None):
     with open(path, "w", encoding="utf-8") as f:
         json.dump(spec, f)
     before = _hashes(spec["stock"])
-    subprocess.run([sys.executable, os.path.join(tree, "tools", "mapfix.py"), what, path], env=env,
-                   stdin=subprocess.DEVNULL)
+    r = subprocess.run([sys.executable, os.path.join(tree, "tools", "mapfix.py"), what, path], env=env,
+                       stdin=subprocess.DEVNULL)
     if _hashes(spec["stock"]) != before:
         raise RuntimeError("the patched finders changed Discord's files: nothing of this result is used")
+    if r.returncode:
+        raise RuntimeError(f"the patched finders ended with exit code {r.returncode}: nothing of this result is used")
     try:
-        with open(path + ".answer", encoding="utf-8") as f:
-            answer = json.load(f)
-    except (OSError, ValueError):
+        with open(path + ".answer", "rb") as f:
+            raw = f.read(MAX_ANSWER + 1)
+        answer = json.loads(raw) if len(raw) <= MAX_ANSWER else None
+    except (OSError, ValueError, RecursionError):
         raise RuntimeError("the patched finders ended without an answer") from None
-    if answer.get("error"):
-        raise RuntimeError(answer["error"])
+    if isinstance(answer, dict) and set(answer) == {"error"} and isinstance(answer["error"], str):
+        raise RuntimeError(answer["error"][:20000] or "the patched finders failed and don't say why")
+    if not well_formed(what, answer, spec):
+        raise RuntimeError("the patched finders gave an answer in a form that none has: nothing of this result is used")
     return answer
+
+
+def well_formed(what, answer, spec):
+    """Whether this is what `what` gives back: only patched code would give something else."""
+    if not isinstance(answer, dict):
+        return False
+    if what == "_scan":                                 # the scan's folder, inside the one that was made for it
+        folder, work = answer.get("folder"), os.path.realpath(spec["work"])
+        if set(answer) != {"folder"} or not isinstance(folder, str) or "\0" in folder or not os.path.isdir(folder):
+            return False
+        return os.path.realpath(folder).startswith(work + os.sep)
+    found, errors, names = answer.get("found"), answer.get("errors"), set(spec["names"])
+    return set(answer) == {"found", "errors"} and isinstance(found, dict) and isinstance(errors, dict) \
+        and set(found) <= names and set(errors) <= names \
+        and all(type(v) is int and 0 <= v < 1 << 40 for v in found.values()) \
+        and all(isinstance(v, str) and len(v) <= MAX_ERROR for v in errors.values())
 
 
 def head_at(plat, stock, rva):

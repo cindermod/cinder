@@ -90,7 +90,7 @@ class Reviewer:
         self.events, self.asked = collections.deque(), collections.deque()
         self.open, self.busy, self.done, self.rust = None, "the script is starting", [], bool(mapfix.cargo())
         self.person = False                             # whether a person is being asked right now
-        self.handed = threading.local()                 # .event: what the call in this thread was the first to get
+        self.handed = threading.local()                 # .session: whose call this thread answers; .event: what it was the first to get
 
     # --- the script's side
 
@@ -112,24 +112,26 @@ class Reviewer:
         with self.lock:
             self.busy = what
 
-    def not_heard(self, event):
-        """The connection broke before the AI got this event (or None): it is told again."""
+    def not_heard(self, event, session):
+        """The connection broke before the AI got this event (or None): it is told again, unless another AI
+        has taken over, which was told what is open."""
         with self.lock:
-            if event is not None:
+            if event is not None and session == self.session:
                 self.events.appendleft(event)
                 self.lock.notify_all()
 
     def ask_person(self, ask, question):
         """ask(question, stop)'s answer from the person at the terminal, or None when the AI didn't wait for
-        it: its next answer (approve, reject, another fix) takes the place of what the person is asked about."""
+        it: its next answer (approve, reject, another fix) takes the place of what the person is asked about.
+        That counts up to the moment the question is closed, also when the person has said yes by then."""
         with self.lock:
             self.person = True
         try:
             got = ask(question, lambda: bool(self.asked))
         finally:
-            with self.lock:
-                self.person = False
-        return got
+            with self.lock:                             # in one step: nothing can be taken back after this
+                self.person, taken_back = False, bool(self.asked)
+        return None if taken_back else got
 
     def show(self, target):
         """Open a target: {"result": what the AI is told, "map", "exe", "platform", "arch", "base",
@@ -144,8 +146,8 @@ class Reviewer:
             self.lock.notify_all()
 
     def answer(self):
-        """The AI's next request about the open target, {"do": ...}. Another AI may take over when this one
-        left; Gone when none is heard of in time."""
+        """The AI's next request about the open target, {"do": ..., "by": who asked for it}. Another AI may take
+        over when this one left; Gone when none is heard of in time."""
         with self.lock:
             start = self.clock()
             while not self.asked:
@@ -172,16 +174,24 @@ class Reviewer:
 
     # --- the AI's side: each tool is a method tool_<name>(args), under the lock only where it must be
 
+    def _still_theirs(self):
+        """Wrong when another AI has taken over since the call in this thread began. Under the lock."""
+        if getattr(self.handed, "session", self.session) != self.session:
+            raise Wrong("another AI has taken over: call ready to take over again" if self.session else "call ready first")
+
     def _ask(self, do, **more):
         with self.lock:
+            self._still_theirs()
             t = self._target()
             if self.asked or self.busy and not self.person:
                 raise Wrong("the script is still working on what you asked before: wait with next_result")
-            t["tries"] = t.get("tries", 0) + (do in ("try", "patch", "address"))
-            if t["tries"] > MAX_TRIES:
-                raise Wrong(f"that were {MAX_TRIES} tries for this target: approve it if it can be, or reject it with what you found")
-            self.asked.append({"do": do} | more)
-            self.busy = {"try": "trying the finders", "patch": "running your patch", "address": "checking the address"}.get(do, "")
+            if do in ("try", "patch", "address"):       # the last word is always possible
+                if t.get("tries", 0) >= MAX_TRIES:
+                    raise Wrong(f"that were {MAX_TRIES} tries for this target: approve it if it can be, or reject it with what you found")
+                t["tries"] = t.get("tries", 0) + 1
+            self.asked.append({"do": do, "by": self.name} | more)
+            self.busy = {"try": "trying the finders", "patch": "running your patch", "address": "checking the address"}.get(
+                do, "putting the map away")
             self.lock.notify_all()
 
     def _target(self):
@@ -198,8 +208,10 @@ class Reviewer:
         seconds = args.get("wait_seconds", most)
         end = self.clock() + min(max(float(seconds) if isinstance(seconds, (int, float)) else most, 0), most)
         with self.lock:
+            self._still_theirs()
             while not self.events and self.clock() < end:
                 self.lock.wait(min(1.0, max(0.01, end - self.clock())))
+                self._still_theirs()                    # what comes now is for the AI that is here now
                 self.last = self.clock()
             if self.events:
                 self.handed.event = self.events.popleft()
@@ -375,6 +387,7 @@ class Reviewer:
 
     def tool_finish(self, args):
         with self.lock:
+            self._still_theirs()
             self.log(f"AI: {self.name} left. The script waits up to {self.wait / 60:.0f} minutes for another one")
             self.session = None
             self.lock.notify_all()
@@ -403,9 +416,9 @@ class Reviewer:
             if tool == "ready":
                 model = plain(_need(args, "model", str, "which model you are"), 60)
                 return json.dumps(self.ready(session, f"{model} ({client})" if client else model)), False
+            self.handed.session = session
             with self.lock:
-                if session != self.session:
-                    raise Wrong("another AI has taken over: call ready to take over again" if self.session else "call ready first")
+                self._still_theirs()
                 self.last = self.clock()
             got = self.tool_next_result(args, LONG_WAIT) if tool == "next_result" and streams else getattr(self, f"tool_{tool}")(args)
         except (Wrong, mapfix.Refused, ValueError) as e:
@@ -611,7 +624,7 @@ class Server:
                     self.wfile.flush()
                 except OSError:                        # it hung up
                     worker.join()
-                    server.reviewer.not_heard(got[0])
+                    server.reviewer.not_heard(got[0], session)
 
             def do_GET(self):
                 self._send(405 if self._allowed() else 401, Allow="POST")

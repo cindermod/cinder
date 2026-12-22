@@ -64,6 +64,10 @@ class World:
             while not stop():
                 time.sleep(0.01)
             return None
+        if self.person == "too late":                                     # says yes just when the AI goes on
+            while not stop():
+                time.sleep(0.01)
+            return True
         return self.person
 
     def poll(self, *a):
@@ -386,9 +390,11 @@ def test_a_symbol_that_was_wrong_on_the_build_before(tmp_path, monkeypatch, agre
     assert w.end() == 0 and w.read("maps", "stable-win-x64-2.0.9.json")["symbols"]["loading_tip_text"]["rva"] == "0x99"
 
 
-def test_an_answer_takes_back_what_the_person_was_asked(tmp_path, monkeypatch):
-    """Nobody reads the patch. The AI finds out by itself and approves without waiting for a yes."""
-    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN}, "away", "ask")
+@pytest.mark.parametrize("person", ["away", "too late"])
+def test_an_answer_takes_back_what_the_person_was_asked(tmp_path, monkeypatch, person):
+    """Nobody reads the patch, or the yes comes when it was taken back already. The AI finds out by itself and
+    approves without waiting for a yes."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN}, person, "ask")
     w.start("--channels", "stable")
     ai = Ai(w)
     r = ai.next()
@@ -402,6 +408,113 @@ def test_an_answer_takes_back_what_the_person_was_asked(tmp_path, monkeypatch):
     ai.next("finished")
     assert w.end() == 0 and w.files("maps") and any("taken back" in line for line in w.log)
     assert ("stable", "try") not in w.scans                              # it never ran
+
+
+def test_a_yes_counts_for_the_question_it_was_given_to(monkeypatch, capsys):
+    """_ask itself: the person types; the question before was taken back."""
+    monkeypatch.setattr(am, "a_person_is_here", lambda: True)
+    monkeypatch.setattr(am, "_read_terminal", lambda: time.sleep(30))
+    monkeypatch.setattr(am, "_questions", am.itertools.count(7))
+
+    def types(*lines):
+        """The answer to a question while which these lines are typed."""
+        todo = list(lines)
+
+        def stop():
+            if todo:
+                am._typed.put(todo.pop(0))
+            elif am._typed.empty():
+                raise AssertionError("still asking")
+            return False
+        return am._ask("Run it?", stop)
+    assert types("yes 7") is True
+    assert types("yes 7", "y", "yes", " YES  8 ") is True              # only the one with its own number
+    assert types("yes 8", "no") is False and types("") is False and types("yes 12 or so") is False and types(None) is False
+    assert am._ask("Run it?", lambda: True) is None
+    assert 'type "yes 8"' in capsys.readouterr().out
+
+
+def test_a_yes_and_a_taking_back_at_the_same_moment():
+    """Reviewer.ask_person: after a yes that counts, nothing can be taken back any more; before, all can."""
+    reviewer = mapai.Reviewer(60, log=lambda text: None)
+    reviewer.show({"result": {"target": "x"}})
+    reviewer.working("waiting for a person")
+
+    def late(question, stop):
+        assert not stop()
+        reviewer._ask("reject", reason="never mind")
+        return True
+    assert reviewer.ask_person(late, "Run it?") is None and reviewer.answer()["do"] == "reject"
+    reviewer.working("waiting for a person")
+    assert reviewer.ask_person(lambda question, stop: True, "Run it?") is True
+    with pytest.raises(mapai.Wrong, match="still working"):
+        reviewer._ask("reject", reason="too late")
+
+
+def test_after_the_last_try_there_is_still_a_last_word(tmp_path, monkeypatch):
+    for word in ("approve", "reject"):
+        w = World(tmp_path / word, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+        w.start("--channels", "stable")
+        ai = Ai(w)
+        r = ai.next()
+        for _ in range(mapai.MAX_TRIES):
+            ai.ok("try_finder", names=["dm_sort_key"])
+            ai.next("tried")
+        for _ in range(3):
+            assert "tries for this target" in ai.no("try_finder", names=["dm_sort_key"])
+            assert "tries for this target" in ai.no("submit_address", addresses={"loading_tip_text": "0x1020"}, reason="x")
+        ai.ok(word, reason="that is all I found", **({"checksum": r["checksum"]} if word == "approve" else {}))
+        ai.next("finished")
+        assert w.end() == (0 if word == "approve" else 1) and len(w.scans) == 1 + mapai.MAX_TRIES
+
+
+def test_a_takeover_while_the_one_before_still_waits():
+    """The result goes to the AI that is here now, and what the one before said keeps its name."""
+    reviewer = mapai.Reviewer(60, log=lambda text: None)
+    server = mapai.Server(reviewer)
+    try:
+        world = type("W", (), {"server": server})
+        for streams in (False, True):
+            first = Ai(world, name="first")
+            got = []
+            if streams:
+                c, r = stream(first, 20)
+                r.readline()
+            else:
+                waiting = threading.Thread(target=lambda: got.append(first.call("next_result", wait_seconds=20)), daemon=True)
+                waiting.start()
+                time.sleep(0.3)
+            second = Ai(world, name="second")
+            reviewer.tell("tried", found={"a": "0x1"})
+            assert second.next("tried")["found"] == {"a": "0x1"}
+            if streams:
+                message = json.loads(r.read().decode().split("data: ", 1)[1])["result"]
+                c.close()
+                assert message["isError"] and "taken over" in message["content"][0]["text"]
+            else:
+                waiting.join(10)
+                assert got[0][1] and "taken over" in got[0][0]
+        # an event whose connection broke isn't told to the one that came after
+        reviewer.not_heard({"event": "refused", "why": "x"}, first.session)
+        assert second.ok("next_result", wait_seconds=0)["event"] == "nothing yet"
+        # an approval that is on its way when another one takes over
+        reviewer.show({"result": {"target": "x", "can_be_approved": True, "checksum": "1" * 64, "why": ""}})
+        second.next()
+        second.ok("approve", checksum="1" * 64, reason="fine")
+        third = Ai(world, name="third")
+        assert third.ok("next_result", wait_seconds=0)["event"] == "nothing yet"              # not asked again about the same
+        assert "still working" in third.no("reject", reason="no") and "taken over" in second.no("reject", reason="no")
+        said = reviewer.answer()
+        assert said["do"] == "approve" and "second" in said["by"] and "third" in reviewer.name
+        # a call of the one before that had begun already when it was replaced
+        reviewer.handed.session = second.session
+        with pytest.raises(mapai.Wrong, match="taken over"):
+            reviewer._ask("reject", reason="no")
+        with pytest.raises(mapai.Wrong, match="taken over"):
+            reviewer.tool_finish({})
+        assert reviewer.session == third.session
+    finally:
+        server.close()
 
 
 def test_an_approval_that_slips_past_the_server_counts_for_nothing(tmp_path, monkeypatch):
@@ -601,6 +714,74 @@ def test_the_ai_disconnects_and_another_one_goes_on_later(tmp_path, monkeypatch)
     assert w.read("maps", "stable-win-x64-2.0.9.json")["checks"]["ai"]["by"] == "third model (second 1)"
 
 
+def test_one_that_cannot_go_on_does_not_stop_the_others(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9", PTB: "2.0.10"}, {"stable": PIN, "ptb": PIN})
+    w.wait = 0.5
+    for channel in ("stable", "ptb"):                                    # nobody answers, so both wait
+        w.start("--channels", channel)
+        Ai(w).next()
+        assert w.end() == 5
+    w.wait = 60
+    before, real, scans = w.files("waiting"), am.unpack, list(w.scans)
+    assert len(before) == 4
+
+    def unpack(t, *more):
+        if t["channel"] == "stable":
+            raise OSError("the disk was away for a moment")
+        return real(t, *more)
+    monkeypatch.setattr(am, "unpack", unpack)
+    w.start()
+    ai = Ai(w)
+    assert "the disk was away" in ai.next("skipped")["why"]
+    r = ai.next()
+    assert r["target"] == "Windows x64, ptb 2.0.10"
+    ai.ok("approve", checksum=r["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == 1 and [t["result"] for t in w.report["targets"]] == ["failed", "made"]
+    assert w.files("maps") == ["ptb-win-x64-2.0.10.json"] and w.files("waiting") == [f for f in before if f.startswith("stable")]
+    monkeypatch.setattr(am, "unpack", real)                              # the next run goes on with it
+    w.start()
+    ai = Ai(w)
+    ai.ok("approve", checksum=ai.next()["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == 0 and len(w.files("maps")) == 2 and w.files("waiting") == [] and w.scans == scans
+
+
+@pytest.mark.parametrize("spoil", ["older map", "no map", "older record", "half a record", "nothing found"])
+def test_what_waits_is_used_only_when_its_two_files_belong_together(tmp_path, monkeypatch, spoil):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.wait = 0.5
+    w.start("--channels", "stable")
+    Ai(w).next()
+    assert w.end() == 5
+    a_file = w.root / "waiting" / "stable-win-x64-2.0.9.json"
+    review = w.root / "waiting" / "stable-win-x64-2.0.9.review.json"
+    m, saved = json.loads(a_file.read_text()), json.loads(review.read_text())
+    assert saved["map"] == am._whole_sha256(m)
+    if spoil == "older map":                                            # also when only its checks are others
+        a_file.write_text(json.dumps(m | {"checks": m["checks"] | {"static": "another"}}))
+    elif spoil == "no map":
+        a_file.unlink()
+    elif spoil == "older record":
+        review.write_text(json.dumps(saved | {"map": "0" * 64}))
+    elif spoil == "half a record":
+        review.write_text(json.dumps({k: v for k, v in saved.items() if k not in ("map", "fix")}))
+    else:                                                               # the scan failed; the map there is from before
+        review.write_text(json.dumps(saved | {"map": None, "answer": {"error": "the scan failed"}}))
+    w.wait = 60
+    w.start("--channels", "stable")
+    ai = Ai(w)
+    r = ai.next()
+    if spoil == "nothing found":
+        assert not r["can_be_approved"] and r["checksum"] is None and len(w.scans) == 1
+        ai.ok("reject", reason="no map")
+    else:
+        assert r["can_be_approved"] and w.scans == [("stable", "scan")] * 2 and any("scanned again" in line for line in w.log)
+        ai.ok("approve", checksum=r["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == (1 if spoil == "nothing found" else 0)
+
+
 def test_nobody_connects(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
     w.wait = 0.2
@@ -692,7 +873,9 @@ def test_nobody_signs_publishes_or_lists_a_map_without_its_approval(tmp_path):
     good = mapai.mark(a_map(t), "approved", "x", "fine")
     for m, why in ((mapai.mark(a_map(t), "waiting", "nobody", "x"), "waits for"), (mapai.mark(a_map(t), "rejected", "x", "bad"), "rejected"),
                    (good | {"symbols": {}}, "changed after"), (a_map(t) | {"checks": {"ai": "yes"}}, "no approval"),
-                   (a_map(t) | {"checks": {"ai": {"answer": "approved"}}}, "changed after")):
+                   (a_map(t) | {"checks": {"ai": {"answer": "approved"}}}, "changed after"),
+                   (a_map(t) | {"checks": {"ai": {"answer": ["approved"]}}}, "no approval"),
+                   (a_map(t) | {"checks": {"ai": {"answer": {"approved": 1}}}}, "no approval")):
         path.write_text(json.dumps(m))
         with pytest.raises(PermissionError, match=why):
             am.mp.sign_with_seed(str(path), seed, pub, unchecked=True)       # not even then
@@ -704,6 +887,16 @@ def test_nobody_signs_publishes_or_lists_a_map_without_its_approval(tmp_path):
         path.write_text(json.dumps(m))
         am.mp.sign_with_seed(str(path), seed, pub, unchecked=True)           # a map with less in it than a real one
         assert mappublish.publishable(str(path), pub)[0] and len(am.mp.write_index(str(tmp_path))) == 1
+
+
+def test_a_malformed_record_does_not_hide_the_other_maps(tmp_path):
+    good = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.9"}
+    (tmp_path / "stable-win-x64-2.0.9.json").write_text(json.dumps(a_map(good)))
+    for n, checks in enumerate(({"ai": {"answer": []}}, {"ai": {"answer": {}}}, {"ai": []}, {"ai": 1}, "x", [1]), 10):
+        t = good | {"build": f"2.0.{n}"}
+        (tmp_path / f"stable-win-x64-2.0.{n}.json").write_text(json.dumps(a_map(t) | {"checks": checks}))
+    names = [e["name"] for e in am.mp.write_index(str(tmp_path))]
+    assert "stable-win-x64-2.0.9.json" in names and not {f"stable-win-x64-2.0.{n}.json" for n in range(10, 14)} & set(names)
 
 
 def test_an_ais_own_work_is_signed_one_by_one_and_never_by_a_stored_key(tmp_path):
@@ -797,6 +990,33 @@ def test_a_patch_runs_in_a_copy_without_secrets(tmp_path, monkeypatch):
     def spoils(*a, **kw):
         write(str(stock / "Discord.exe"), b"changed")
         return real(*a, **kw)
+    copies = iter(range(100))
+
+    def gives(answer, code=0):
+        """What comes back when the program in the copy ends like this."""
+        def ends(cmd, **kw):
+            with open(cmd[-1] + ".answer", "w") as f:
+                f.write(answer if isinstance(answer, str) else json.dumps(answer))
+            return mapfix.subprocess.CompletedProcess(cmd, code)
+        monkeypatch.setattr(mapfix.subprocess, "run", ends)
+        what = "_try" if isinstance(answer, dict) and "found" in answer else "_scan"
+        return mapfix.in_copy(str(tmp_path / f"copy{next(copies)}"), what, spec | {"names": ["a", "b"]}, edit("x"))
+    folder = tmp_path / "w" / "phoenix"
+    folder.mkdir(parents=True)
+    whole = {"found": {"a": 1}, "errors": {"b": "not found"}}
+    assert gives({"folder": str(folder)}) == {"folder": str(folder)} and gives(whole) == whole
+    for answer in ({"folder": str(folder)}, whole):                      # the right answer, and then it crashed
+        with pytest.raises(RuntimeError, match="exit code 3"):
+            gives(answer, 3)
+    with pytest.raises(RuntimeError, match="without an answer"):
+        gives('{"folder": ')
+    for answer in ([], "null", {}, {"folder": 1}, {"folder": str(stock)}, {"folder": str(tmp_path / "w")}, {"folder": str(folder / ".." / "..")},
+                   {"folder": str(folder / "gone")}, {"folder": str(folder), "more": 1}, {"error": ["x"]}, whole | {"more": 1},
+                   {"found": {}}, whole | {"found": {"c": 1}}, whole | {"found": {"a": "0x1"}}, whole | {"found": {"a": True}},
+                   whole | {"found": {"a": -1}}, whole | {"found": {"a": 1 << 40}}, whole | {"found": []},
+                   whole | {"errors": {"b": 1}}, whole | {"errors": {"b": "x" * (mapfix.MAX_ERROR + 1)}}, whole | {"errors": {"c": "x"}}):
+        with pytest.raises(RuntimeError, match="in a form that none has"):
+            gives(answer)
     monkeypatch.setattr(mapfix.subprocess, "run", spoils)
     with pytest.raises(RuntimeError, match="changed Discord's files"):
         mapfix.in_copy(str(tmp_path / "tree3"), "_scan", spec, edit("x"))

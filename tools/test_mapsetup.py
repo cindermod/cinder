@@ -21,7 +21,7 @@ WIN = {"platform": "win", "arch": "x64"}
 def machine(monkeypatch):
     """A machine where everything is there; the test takes things away."""
     here = {"packages": set(ms.PACKAGES), "native": "/x/cinder-scan", "cargo": "/x/cargo", "memory": (16000, 9000), "disk": 90000}
-    monkeypatch.setattr(ms.importlib.util, "find_spec", lambda name: object() if name in here["packages"] or name not in ms.PACKAGES else None)
+    monkeypatch.setattr(ms, "packages", lambda names=None: {n: n in here["packages"] for n in ms.PACKAGES})
     monkeypatch.setattr(ms, "native", lambda: here["native"])
     monkeypatch.setattr(ms.mapfix, "cargo", lambda: here["cargo"])
     monkeypatch.setattr(ms.hostinfo, "memory", lambda: here["memory"])
@@ -53,8 +53,10 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
 
     def run(cmd, **kw):
         ran.append(cmd)
+        if "pip" in cmd and code[0] == 0 and works[0]:
+            machine["packages"] |= {re.match("[a-z]+", part).group() for part in cmd[4:] if not part.startswith("-")}
         return subprocess.CompletedProcess(cmd, code[0], "", err[0])
-    code, err = [0], [""]
+    code, err, works = [0], [""], [True]
     assert ms.install(lambda text: 1 / 0, said.append, run) and ran == []          # nothing is missing, nothing is asked
     machine |= {"packages": {"brotli", "truststore"}, "native": None}
     monkeypatch.setattr(ms.sys, "prefix", ms.sys.base_prefix)
@@ -63,8 +65,13 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
     assert ms.install(lambda text: True, said.append, run)
     assert ran[0] == [sys.executable, "-m", "pip", "install", "--user", "numpy", "capstone", "pefile"] and ran[1][:3] == ["/x/cargo", "build", "--release"]
     assert not any("sudo" in part or "runas" in part for cmd in ran for part in cmd)
+    machine["packages"] = {"brotli"}
+    works[0] = False                                                               # pip is content, and nothing came of it
+    assert not ms.install(lambda text: True, said.append, run) and "still doesn't find numpy" in " ".join(said)
     monkeypatch.setattr(ms.sys, "prefix", "/a/venv")
     assert "--user" not in ms.pip_command(["x"])
+    ms.install(lambda text: asked.append(text), said.append, run)
+    assert "into this virtual environment" in asked[2]
     code[0], err[0] = 1, "error: externally-managed-environment\n..."
     assert not ms.install(lambda text: True, said.append, run) and any("python3 -m venv" in line for line in said)
     machine["cargo"] = None
@@ -82,11 +89,33 @@ def test_the_doctor_knows_every_package_the_scans_need():
         assert f"{name}>={ms.OLDEST[name]}" in line if name in ms.OLDEST else ">=" not in line, line
 
 
-def test_an_old_brotli_counts_as_missing(machine, monkeypatch):
-    brotli = pytest.importorskip("brotli")
-    assert ms.has("brotli")
-    monkeypatch.setattr(brotli, "Decompressor", object)
-    assert problems(ms.look("x")) == ["Python package brotli"] and ms.missing_packages() == ["brotli"]
+def test_an_old_package_counts_as_missing_until_a_newer_one_is_there(tmp_path, monkeypatch):
+    """Made-up packages, looked at by a real new interpreter, also when this one has imported the old one."""
+    def put(name, version, code):
+        (tmp_path / f"{name}.py").write_text(code)
+        for old in tmp_path.glob(f"{name}-*.dist-info"):
+            (old / "METADATA").unlink()
+            old.rmdir()
+        info = tmp_path / f"{name}-{version}.dist-info"
+        info.mkdir()
+        (info / "METADATA").write_text(f"Metadata-Version: 2.1\nName: {name}\nVersion: {version}\n")
+    monkeypatch.setenv("PYTHONPATH", str(tmp_path))
+    monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
+    names = ["brotli", "truststore", "not_there_at_all"]
+    old, new = "class Decompressor: pass\n", "class Decompressor:\n    def can_accept_more_data(self): pass\n"
+    put("brotli", "1.1.0", old)
+    put("truststore", "0.9.2", "")
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "truststore", raising=False)
+    import truststore  # noqa: F401  (this interpreter keeps the old one)
+    assert ms.packages(names) == dict.fromkeys(names, False)
+    put("brotli", "1.2.0", new)
+    put("truststore", "0.10.5", "print('packages:{')\n")                           # what it prints doesn't matter
+    assert ms.packages(names) == {"brotli": True, "truststore": True, "not_there_at_all": False}
+    put("truststore", "0.10.10", "")
+    put("brotli", "1.2.0", "raise ImportError('half of it is missing')\n")
+    assert ms.packages(names) == {"brotli": False, "truststore": True, "not_there_at_all": False}
+    monkeypatch.delitem(sys.modules, "truststore", raising=False)
     assert ms.pip_command(["brotli", "numpy"])[-2:] == ["brotli>=1.2", "numpy"]
 
 
@@ -94,8 +123,14 @@ def test_what_a_scan_needs(machine):
     assert ms.needs(WIN) == ms.NEEDS[("win", "x64")] and ms.needs({"platform": "linux", "arch": "x64"}) == ms.NATIVE_NEEDS
     machine["native"] = None
     assert ms.needs({"platform": "linux", "arch": "x64"}) == ms.NEEDS[("linux", "x64")] and ms.needs({"platform": "win", "arch": "arm64"}) == ms.OTHER
-    state = {"targets": {"stable-win-x64-2.0.1.json": {"peak_mb": 1000}, "ptb-win-x64-2.0.2.json": {"peak_mb": 2000}, "stable-win-arm64-2.0.1.json": {"peak_mb": None}}}
+    state = {"targets": {"stable-win-x64-2.0.1.json": {"peak_mb": 1000, "scanner": "python"}, "ptb-win-x64-2.0.2.json": {"peak_mb": 2000, "scanner": "python"},
+                         "stable-win-arm64-2.0.1.json": {"peak_mb": None, "scanner": "python"}, "stable-linux-x64-2.0.1.json": {"peak_mb": 700, "scanner": "cinder-scan"},
+                         "ptb-linux-x64-2.0.1.json": {"peak_mb": 100}}}
     assert ms.needs(WIN, state) == 2300 and ms.needs({"platform": "win", "arch": "arm64"}, state) == ms.OTHER
+    linux = {"platform": "linux", "arch": "x64"}
+    assert ms.needs(linux, state) == ms.NEEDS[("linux", "x64")]                    # what cinder-scan took says nothing about Python's finders
+    machine["native"] = "/x/cinder-scan"
+    assert ms.needs(linux, state) == 805
 
 
 def fill(room, sizes, hold=0.15):
@@ -156,6 +191,54 @@ def test_scans_side_by_side(tmp_path, monkeypatch):
     w.finders = "finders 2"
     w.run("--jobs", "1")
     assert most[0] == 1 and len(order) == 9 and order[0].startswith("ptb-win")      # what has no map goes first
+
+
+def test_nothing_begins_after_an_early_end(monkeypatch):
+    """One result is used, then the caller stops, as after an error or Ctrl+C."""
+    for jobs, free in ((1, 90000), (5, 5000)):                                     # the others wait for a place, or for memory
+        began, go = [], threading.Event()
+        monkeypatch.setattr(ms.hostinfo, "memory", lambda: (16000, free))
+        monkeypatch.setattr(ms, "needs", lambda t, state=None: 4000)
+
+        def make(t, *_):
+            began.append(t["name"])
+            if len(began) > 1:
+                go.wait(20)                                                        # the second one is running when the end comes
+            return {"error": "x"}
+        monkeypatch.setattr(am, "make", make)
+        todo = [{"platform": "win", "arch": "x64", "channel": "stable", "build": f"2.0.{n}", "name": str(n), "why": ""} for n in range(5)]
+        results = am._side_by_side(todo, None, None, am.parser().parse_args(["run", "--jobs", str(jobs)]), {}, None, None, lambda text: None)
+        next(results)
+        end = time.monotonic() + 10
+        while len(began) < 2 and time.monotonic() < end:
+            time.sleep(0.01)
+        threading.Timer(0.3, go.set).start()
+        results.close()
+        assert len(began) == 2 and not [t for t in threading.enumerate() if t.name.startswith("ThreadPoolExecutor") and t.is_alive()]
+    room = ms.Room(1, lambda: 90000)
+    room.close()
+    with pytest.raises(ms.Closed):
+        room.take(1).__enter__()
+
+
+def test_what_was_measured_is_kept_with_the_scanner(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {("stable", "win", "x64"): "2.0.9", ("stable", "linux", "x64"): "2.0.9"})
+    seen = []
+    monkeypatch.setattr(ms, "native", lambda: "/x/cinder-scan")
+    monkeypatch.setattr(ms.hostinfo, "memory", lambda: (16000, 12000))
+    real = ms.needs
+    monkeypatch.setattr(ms, "needs", lambda t, state=None: seen.append(threading.current_thread() is threading.main_thread()) or real(t, state))
+    w.run()
+    kept = json.loads((w.path / "state.json").read_text())["targets"]
+    assert kept["stable-win-x64-2.0.9.json"]["scanner"] == "python" and kept["stable-linux-x64-2.0.9.json"]["scanner"] == "cinder-scan"
+    assert seen == [True, True]                                                    # asked before anything ran, not by the scans' threads
+
+
+@pytest.mark.parametrize("jobs", ["0", "-1", "x", "1.5", ""])
+def test_jobs_is_a_number_from_one_on(jobs, capsys):
+    with pytest.raises(SystemExit):
+        am.parser().parse_args(["run", f"--jobs={jobs}"])
+    assert "from 1 on" in capsys.readouterr().err and am.parser().parse_args(["run", "--jobs", "12"]).jobs == 12
 
 
 def test_the_doctor_command(tmp_path, machine, monkeypatch, capsys):

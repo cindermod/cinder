@@ -32,6 +32,9 @@ AI left or never came, and what is open waits in ROOT/waiting for the next run w
 """
 import argparse
 import concurrent.futures
+import contextlib
+import hashlib
+import itertools
 import json
 import os
 import queue
@@ -237,6 +240,7 @@ def plan(targets, root, state, served=(), force=False, ai=False):
             continue
         try:
             t["finders"] = mapplatforms.adapter(*key(t)).finders()
+            t["scanner"] = mapsetup.scanner(t)
         except mapplatforms.NotScannable as e:
             t.update(result="current" if have else "setup", why="" if have else str(e))
             continue
@@ -548,16 +552,16 @@ class AiLook:
             self.edits, self.fix = [e for p in used for e in p["edits"]], ", ".join(f"finder patch {p['id']} for {', '.join(p['fixes'])}" for p in used)
             if self.edits and not self._allowed(self.edits):
                 self.edits, self.fix = [], ""
-            if waits and waits["edits"]:              # from a file: only what would be taken from an AI, too
-                try:
-                    mapfix.check_edits(waits["edits"])
-                except mapfix.Refused:
-                    waits = None
-            if waits:                                 # scanned before, and no AI answered
+            saved = self._saved(t, waits) if waits else None
+            if waits and not saved:
+                self.log("      what was saved for it isn't whole or doesn't belong together: it is scanned again")
+            if saved:                                 # scanned before, and no AI answered
                 self.reviewer.working(f"unpacking {label(t)}, {t['channel']} {t['build']}")
-                self.answer = waits["answer"] | {"found": _read_map(self.root.waiting, t["name"]), "peak_mb": waits["answer"].get("peak_mb")}
                 self.edits, self.fix = waits["edits"], waits["fix"]
-                self.answer["stock"], _ = unpack(t, self.root, self.run, self.download, unpacked)
+                try:
+                    self.answer = saved | {"stock": unpack(t, self.root, self.run, self.download, unpacked)[0]}
+                except Exception as e:                # noqa: BLE001  (one target never stops the run; it goes on waiting)
+                    self.answer = {"error": f"{type(e).__name__}: {e}", "again": True, "seconds": 0, "phases": {}}
             else:
                 self.reviewer.working(f"scanning {label(t)}, {t['channel']} {t['build']}")
                 self.answer = make(t, self.root, self.run, self.args, self.download, self.run_worker, unpacked, self.edits)
@@ -571,6 +575,22 @@ class AiLook:
             raise
         finally:
             unpacked.empty()
+
+    def _saved(self, t, waits):
+        """The answer that _save_waiting saved, with its map, or None when it can't be used: the two files are
+        written one after the other, so after an interruption one can be older than the other."""
+        try:
+            answer, edits, fix, sha = waits["answer"], waits["edits"], waits["fix"], waits["map"]
+            if not (isinstance(answer, dict) and isinstance(edits, list) and isinstance(fix, str)):
+                return None
+            if edits:                                 # from a file: only what would be taken from an AI, too
+                mapfix.check_edits(edits)
+        except (KeyError, mapfix.Refused):
+            return None
+        m = _read_map(self.root.waiting, t["name"]) if sha is not None else None
+        if sha is not None and (m is None or _whole_sha256(m) != sha):
+            return None
+        return {"seconds": 0, "phases": {}, "peak_mb": None} | answer | {"found": m}
 
     @staticmethod
     def _title(t):
@@ -604,10 +624,10 @@ class AiLook:
             if do in ("approve", "reject"):
                 word = "approved" if do == "approve" else "rejected"
                 if self.answer.get("found"):
-                    self.answer["found"] = m = mapai.mark(self.answer["found"], word, self.reviewer.name, want["reason"], self.fix)
+                    self.answer["found"] = m = mapai.mark(self.answer["found"], word, want["by"], want["reason"], self.fix)
                     t["ai"] = {k: v for k, v in m["checks"]["ai"].items() if k != "content"}
                 else:
-                    t["ai"] = mapai.word(word, self.reviewer.name, want["reason"])
+                    t["ai"] = mapai.word(word, want["by"], want["reason"])
                 if do == "reject" and self.answer.get("found"):
                     t.update(result="rejected", why="")
                 for fn in (t["name"], _review_name(t["name"]), t["name"][:-len(".json")] + ".debug.jsonc"):
@@ -638,7 +658,7 @@ class AiLook:
         self.log(f"\nFinder patch {number}:\n" + "\n".join("  " + re.sub(r"[^\x20-\x7e\t]", "?", line) for line in mapfix.diff(edits).splitlines()) + "\n")
         self.reviewer.working("waiting for a person to read your patch and allow it")
         if self.args.ai_patches == "never" or self.args.ai_patches == "ask" and not self._person(
-                "This is code from the AI, and it runs on this machine. Run it?"):
+                f"Finder patch {number} is code from the AI, and it runs on this machine. Run it?"):
             return False
         self.reviewer.working("running your patch; the first one can take a while to build")
         self.allowed.add(number)
@@ -677,7 +697,7 @@ class AiLook:
         if moved:
             self.root.save_state(self.state, self.run)
         number = mapfix.patch_id(want["edits"])
-        record = {"id": number, "edits": want["edits"], "fixes": want["names"], "reason": want["reason"], "by": self.reviewer.name,
+        record = {"id": number, "edits": want["edits"], "fixes": want["names"], "reason": want["reason"], "by": want["by"],
                   "when": time.time_ns(), "finders": t["finders"], "tested_on": [self._title(t), *tested]}
         put({os.path.join(self.root.finder_patches, number + ".json"): json.dumps(record, indent=1) + "\n",
              os.path.join(self.root.finder_patches, number + ".patch"): mapfix.diff(want["edits"], self.edits)}, self.root.replaced, self.run)
@@ -756,8 +776,14 @@ class AiLook:
             self.answer["found"] = mapai.mark(self.answer["found"], "waiting", "nobody", "no AI has answered yet", self.fix)
         keep = {k: v for k, v in self.answer.items() if k not in ("found", "stock", "map")}
         write_own(os.path.join(self.root.waiting, _review_name(t["name"])), json.dumps({
-            "finders": t["finders"], "package": t["feed"]["package_sha256"], "edits": self.edits, "fix": self.fix, "answer": keep}) + "\n", self.run)
+            "finders": t["finders"], "package": t["feed"]["package_sha256"], "edits": self.edits, "fix": self.fix, "answer": keep,
+            "map": _whole_sha256(self.answer["found"]) if self.answer.get("found") else None}) + "\n", self.run)      # see _saved
         t.update(result="waiting", why="")
+
+
+def _whole_sha256(m):
+    """A map's checksum with everything in it, however the file is laid out."""
+    return hashlib.sha256(json.dumps(m, sort_keys=True).encode()).hexdigest()
 
 
 def _not_here(b, folder):
@@ -876,22 +902,25 @@ def run(args, log=_say, poll=dm.poll, download=dm.download, run_worker=hostinfo.
         look = None
         if reviewer:
             look = AiLook(root, folder, args, reviewer, state, download, run_worker, ask, log, plugin_index)
-        for t, answer in _with_ai_one_by_one(todo, look, root, served, log) if look else \
-                _side_by_side(todo, root, folder, args, state, download, run_worker, log):
-            if look:
-                gone = look.gone
-            else:
-                judge(t, answer, *previous(t, root, served), plugin_index)
-            try:
-                put_away(t, answer, root, folder)
-            except (OSError, NotOurs) as e:           # what was there before is still there
-                t.update(result="failed", why=f"the map could not be put away: {type(e).__name__}: {e}", again=True)
-            if not t.pop("again") and t["result"] != "waiting":
-                state["targets"][t["name"]] = {
-                    "finders": t["finders"], "package": t["feed"]["package_sha256"], "result": t["result"], "ai": t.get("ai"),
-                    "why": t["why"], "seconds": t["seconds"], "peak_mb": t["peak_mb"], "when": int(time.time())}
-                root.save_state(state, folder)
-            log(f"{_short(t)}: {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))
+        results = _with_ai_one_by_one(todo, look, root, served, log) if look else \
+            _side_by_side(todo, root, folder, args, state, download, run_worker, log)
+        with contextlib.closing(results):             # also after an error here: then no other scan begins
+            for t, answer in results:
+                if look:
+                    gone = look.gone
+                else:
+                    judge(t, answer, *previous(t, root, served), plugin_index)
+                try:
+                    put_away(t, answer, root, folder)
+                except (OSError, NotOurs) as e:           # what was there before is still there
+                    t.update(result="failed", why=f"the map could not be put away: {type(e).__name__}: {e}", again=True)
+                if not t.pop("again") and t["result"] != "waiting":
+                    state["targets"][t["name"]] = {
+                        "finders": t["finders"], "package": t["feed"]["package_sha256"], "result": t["result"], "ai": t.get("ai"),
+                        "scanner": t.get("scanner"),
+                        "why": t["why"], "seconds": t["seconds"], "peak_mb": t["peak_mb"], "when": int(time.time())}
+                    root.save_state(state, folder)
+                log(f"{_short(t)}: {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))
     unsigned = len([1 for _, status in mp.unsigned_maps(root.maps) if status in mp.SIGNABLE]) if root.exists else 0
     for t in targets:
         for k in ("feed", "waits"):
@@ -933,20 +962,26 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
     """(target, answer) of each target as it ends. As many at once as fit into the free memory (at most
     --jobs); they begin in the order of todo, and one that fits may overtake one that doesn't yet."""
     room, numbers, say = mapsetup.Room(args.jobs), {id(t): i for i, t in enumerate(todo, 1)}, threading.Lock()
+    memory = {id(t): mapsetup.needs(t, state) for t in todo}      # before anything runs: the caller adds to state
 
     def one(t):
-        with room.take(mapsetup.needs(t, state)) as tight:
+        with room.take(memory[id(t)]) as tight:
             with say:
                 log(f"[{numbers[id(t)]}/{len(todo)}] {_short(t)}: {t['why']}"
                     + (" (there is less free memory than it needs, so it will be slow)" if tight else ""))
             return make(t, root, run, args, download, run_worker)
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
-        waiting = {pool.submit(one, t): t for t in todo}
-        for done in concurrent.futures.as_completed(waiting):
-            yield waiting[done], done.result()
+        try:
+            waiting = {pool.submit(one, t): t for t in todo}
+            for done in concurrent.futures.as_completed(waiting):
+                yield waiting[done], done.result()
+        finally:                                      # an error or Ctrl+C: what runs ends, nothing else begins
+            room.close()
+            pool.shutdown(wait=False, cancel_futures=True)
 
 
 _typed = queue.Queue()             # lines from the terminal, while _ask(text, stop) needs them
+_questions = itertools.count(1)
 
 
 def _read_terminal():
@@ -956,14 +991,17 @@ def _read_terminal():
             line = os.read(0, 4096)
         except OSError:
             line = b""
-        _typed.put(line.decode(errors="replace") if line else None)
+        for one in line.decode(errors="replace").splitlines():
+            _typed.put(one)
         if not line:
+            _typed.put(None)
             return
 
 
 def _ask(text, stop=None):
     """A yes from the person at the terminal; no when there is none. stop: checked while waiting; None when it
-    says that nobody needs the answer any more."""
+    says that nobody needs the answer any more. Then another question can follow at once, so each has a number,
+    and a yes needs it: one that was typed for the question before never counts for this one."""
     text = mapshape.shown(text, keep="\n\t")
     if not a_person_is_here():
         print(f"{text} Nobody is here to answer" + ("." if stop else ": add --yes."))
@@ -973,18 +1011,29 @@ def _ask(text, stop=None):
             threading.Thread(target=_read_terminal, daemon=True, name="terminal").start()
         while not _typed.empty():                     # typed before the question
             _typed.get_nowait()
-        print(f"{text} [y/N] ", end="", flush=True)
+        yes = f"yes {next(_questions)}"
+        print(f"{text} Type \"{yes}\" to agree, or \"no\": ", end="", flush=True)
         while not stop():
             try:
-                return (_typed.get(timeout=0.3) or "").strip().lower() in ("y", "yes")
+                line = _typed.get(timeout=0.3)
             except queue.Empty:
-                pass
+                continue
+            said = " ".join((line or "").lower().split())
+            if said == yes or not re.fullmatch(r"y|yes( \d+)?", said):
+                return said == yes
+            print(f"To agree with this question, type \"{yes}\": ", end="", flush=True)
         print("\nThe AI doesn't need an answer any more.")
         return None
     try:
         return input(f"{text} [y/N] ").strip().lower() in ("y", "yes")
     except EOFError:
         return False
+
+
+def _positive(text):
+    if not re.fullmatch(r"0*[1-9][0-9]{0,3}", text):
+        raise argparse.ArgumentTypeError("give a number from 1 on")
+    return int(text)
 
 
 def _list(allowed):
@@ -1014,7 +1063,7 @@ def parser():
         p.add_argument("--cinder-min", default=CINDER_MIN, help="the oldest Cinder the maps are for (default: %(default)s)")
         p.add_argument("--timeout", type=int, default=SCAN_TIMEOUT,
                        help="seconds before a scan is stopped (default: %(default)s)")
-        p.add_argument("--jobs", type=int, default=None, metavar="N",
+        p.add_argument("--jobs", type=_positive, default=None, metavar="N",
                        help="at most this many scans at once (default: as many as fit into the free memory; with --ai always one)")
         if cmd == "run":
             p.add_argument("--ai", action="store_true", help="an AI connects first, and has to approve or fix every map (docs/ai-maps.md)")

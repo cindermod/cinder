@@ -192,9 +192,9 @@ def index_of(out, new=None):
                     m = json.load(f)
         except (OSError, ValueError, RecursionError):
             continue
-        if not mappublish.is_map(fn, m) or not mapverify.ai_ok(m)[0]:     # other JSON lying there, or no approval
-            continue
         try:
+            if not mappublish.is_map(fn, m) or not mapverify.ai_ok(m)[0]:     # other JSON lying there, or no approval
+                continue
             maps.append(mappublish.index_entry(fn, m, path, hashlib.sha256(new[fn].encode()).hexdigest() if fn in new else None))
         except (AttributeError, TypeError):       # a map in a form no map has: never signed, not worth listing
             continue
@@ -371,7 +371,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
     ok, why = mapverify.ai_ok(m)
-    said = (m.get("checks") or {}).get("ai")
+    said = m["checks"].get("ai") if isinstance(m.get("checks"), dict) else None
     if ok and said is not None and (ai == "none" or ai == "unfixed" and "fix" in said):
         ok, why = False, (f"an AI's own work is in it ({str(said['fix'])[:300]}). Look at that" if "fix" in said else
                           "an AI approved it, not a person. Look at it") + ", then sign it by itself with the password: sign MAP"
