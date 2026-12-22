@@ -3,7 +3,7 @@
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { build, transform } from "esbuild";
-import { BOOT_IMPORTS, R } from "../../test/harness.mjs";
+import { BOOT_IMPORTS, R } from "../core_facts.mjs";
 import { pluginBuildOptions } from "../plugin_syntax.mjs";
 
 const js = join(R, "js");

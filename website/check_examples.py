@@ -41,7 +41,8 @@ def main():
         shutil.copytree(HERE / 'examples', root, dirs_exist_ok=True)
         shutil.copytree(RUNTIME / 'js', root / 'js')
         for rel in ('core/js.cpp', 'tools/build_plugins.mjs', 'tools/plugin_syntax.mjs',
-                    'tools/package.json', 'test/harness.mjs'):
+                    'tools/package.json', 'tools/core_facts.mjs', 'test/harness.mjs',
+                    'test/keep_in_folder.mjs', 'test/test_folder.mjs'):
             (root / rel).parent.mkdir(exist_ok=True)
             shutil.copyfile(RUNTIME / rel, root / rel)
         run('node', 'tools/build_plugins.mjs', cwd=root)

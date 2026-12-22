@@ -169,4 +169,17 @@ const isolated = report(fixture("Isolated", `
     }
 `));
 check("Node globals unavailable", statuses(isolated), all);
+// Hints: an empty list has to mean "nothing found", never "it didn't work" (which nobody noticed once).
+const { diagnose } = await import("../tools/check-plugin/diagnostics.mjs");
+const hinted = 'import { findByCode } from "@webpack"; findByCode("x"); export default definePlugin({ name: "A" });';
+const codes = (...a) => diagnose(...a).map(d => d.code);
+check("hints: a find is one", codes(hinted, "ts"), ["webpack-patch"]);
+check("hints: nothing to say about a plain plugin", codes('export default definePlugin({ name: "A" });', "ts"), []);
+check("hints: a syntax error is the build's to report", codes("export default {", "ts"), []);
+const denied = () => { throw Object.assign(new Error("Access to this API has been restricted"), { code: "ERR_ACCESS_DENIED" }); };
+const none = diagnose(hinted, "ts", denied);
+check("hints: any other failure shows", [none.map(d => d.code), none[0].message.includes("has been restricted")], [["hints-unavailable"], true]);
+check("hints: also without a loader", codes(hinted, undefined, denied), ["hints-unavailable"]);
+check("hints: also when the code can't be taken apart", codes(hinted, "ts", () => ({ code: "a ) b" })), ["hints-unavailable"]);
+
 done();

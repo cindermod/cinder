@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { extname } from "node:path";
 import { parseArgs } from "node:util";
-import { NATIVE_NAMES } from "../test/harness.mjs";
+import { NATIVE_NAMES } from "./core_facts.mjs";
 import { compile } from "./check-plugin/compile.mjs";
 import { diagnose } from "./check-plugin/diagnostics.mjs";
 import { profiles } from "./check-plugin/profiles.mjs";

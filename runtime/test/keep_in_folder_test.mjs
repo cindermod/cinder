@@ -35,4 +35,16 @@ for (const [name, code] of Object.entries(CHANGES)) {
 check("nothing outside was made", fs.existsSync(outside), false);
 const fine = run("fine", "fs.writeFileSync(inside, 'y'); fs.rmSync(inside); fs.readFileSync(process.execPath)");
 check("the same inside, and reading anywhere: fine", [fine.status, fine.stdout.trim()], [0, "went on"]);
+// The lock is for tests. A tool that loads it, through whatever it imports, would be locked in as well.
+const tools = path.join(R, "tools"), seen = new Map();
+const follow = (file, from) => {
+    if (seen.has(file) || !fs.existsSync(file)) return;
+    seen.set(file, from);
+    for (const m of fs.readFileSync(file, "utf8").matchAll(/(?:from|import)\s*\(?\s*"(\.[^"]+)"/g)) follow(path.resolve(path.dirname(file), m[1]), file);
+};
+const sources = fs.readdirSync(tools, { recursive: true }).filter(f => /\.[cm]?js$/.test(f) && !f.includes("node_modules"));
+for (const f of sources) follow(path.join(tools, f), "");
+ok("the tools were found", sources.length > 4, sources.join(" "));
+check("no tool loads the lock", [...seen].filter(([f]) => /(?:keep_in_folder|harness)\.mjs$/.test(f)).map(([f, from]) => `${path.basename(from)} -> ${path.basename(f)}`), []);
+
 done();

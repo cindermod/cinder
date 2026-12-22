@@ -16,7 +16,7 @@ export function makeFolder() {
         TEMP: tmp, TMP: tmp, TMPDIR: tmp,
     };
     for (const d of Object.values(env)) fs.mkdirSync(d, { recursive: true });
-    const flags = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${root}`, "--allow-child-process",
+    const flags = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${root}`, "--allow-child-process", "--allow-worker",
         "--disable-warning=SecurityWarning", "--disable-warning=ExperimentalWarning"];   // (they warn about the flags themselves)
     if (process.allowedNodeEnvironmentFlags.has("--allow-net")) flags.push("--allow-net");   // (Node 25 and later ask for it)
     return {

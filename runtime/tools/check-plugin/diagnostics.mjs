@@ -4,8 +4,8 @@ import { transformSync } from "esbuild";
 // Let the same parser as the build remove comments, types and JSX. Lower template literals so
 // their expressions count as code but the text does not. Keep groups together when splitting on
 // commas or semicolons. Skip a shape we can't recognise instead of guessing at control flow.
-function groups(source, loader) {
-    const { code } = transformSync(source, {
+function groups(source, loader, parse) {
+    const { code } = parse(source, {
         loader, target: "esnext", supported: { "template-literal": false },
         treeShaking: false, legalComments: "none", logLevel: "silent",
     });
@@ -129,14 +129,24 @@ function unused(options, name, all, warn) {
     }
 }
 
-export function diagnose(source, loader) {
+// An empty list means that nothing was found. When the hints could not be worked out, that is one itself.
+// Only a syntax error gives none: the build reports it. parse: for the test.
+const unavailable = why => [{ code: "hints-unavailable", message: "The hints are not available for this file: " + why }];
+const isSyntaxError = e => Array.isArray(e?.errors) && e.errors.some(x => x?.location);
+
+export function diagnose(source, loader, parse = transformSync) {
+    try { return hints(source, loader, parse); }
+    catch (e) { return isSyntaxError(e) ? [] : unavailable(String(e?.message ?? e).split("\n")[0]); }
+}
+
+function hints(source, loader, parse) {
     let all;
-    try { all = groups(source, loader ?? "tsx"); }
-    catch {
-        if (loader) return []; // the build reports syntax errors
-        try { all = groups(source, "ts"); } catch { return []; }
+    try { all = groups(source, loader ?? "tsx", parse); }
+    catch (e) {
+        if (loader || !isSyntaxError(e)) throw e;
+        all = groups(source, "ts", parse);
     }
-    if (!all.length) return [];
+    if (!all.length) return unavailable("its code could not be taken apart.");
     const warnings = new Map(), imports = bindings(all[0]);
     const warn = (code, message) => warnings.set(message, { code, message });
     const patch = () => warn("webpack-patch", "Replace webpack source patches or code finders with a supported Cinder hook or store.");
