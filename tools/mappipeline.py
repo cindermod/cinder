@@ -63,9 +63,11 @@ import mappublish  # noqa: E402
 import mapshape  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
+import ownfolder  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
+WORK_LOCK = "work.lock"          # in a work folder: whoever writes there holds it (ownfolder.Lock)
 
 
 # --- timing
@@ -124,6 +126,10 @@ def static_gate(m, stock, plat=None):
     for e in m.get("edits", []):
         edits.setdefault(e["file"], []).append(e)
     for rel, h in m["files"].items():
+        if not edits.get(rel):          # not patched: verify has checked its stock hash already
+            if h.get("patched_sha256") != h.get("stock_sha256"):
+                problems.append(f"{rel}: the map has no edits for it, but other bytes than stock")
+            continue
         with open(os.path.join(stock, rel), "rb") as f:
             data = f.read()
         for e in edits.get(rel, []):
@@ -161,35 +167,43 @@ def write_map(m, out, info=None, folder=None):
     path = os.path.join(out, map_name(m["discord"]))
     if _signed(path):
         raise FileExistsError(f"{path} is signed already: not overwritten")
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(m, indent=1) + "\n")
-    os.replace(path + ".part", path)
+    ownfolder.write_whole(path, json.dumps(m, indent=1) + "\n")
     pm.write_debug(m, path, info, folder)
     return path
 
 
-def write_index(out):
-    """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
-    checks, signed, sha256, files). Live launch attestations (<name>.live.json) and other JSON
-    files in out are not maps and are left out."""
-    maps = []
-    for fn in sorted(os.listdir(out)):
+def index_of(out, new=None):
+    """(entries, the text of index.json) for the maps in out: mappublish.index_entry of each (name,
+    discord, status, checks, signed, sha256, files). Live launch attestations (<name>.live.json) and
+    other JSON files in out are not maps and are left out. new: {name: text} of maps that are about
+    to be written there."""
+    maps, new = [], new or {}
+    for fn in sorted({*os.listdir(out), *new}):
         if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(out, fn)
         try:
-            with open(path, encoding="utf-8") as f:
-                m = json.load(f)
+            if fn in new:
+                m = json.loads(new[fn])
+            else:
+                with open(path, encoding="utf-8") as f:
+                    m = json.load(f)
         except (OSError, ValueError, RecursionError):
             continue
         if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
         try:
-            maps.append(mappublish.index_entry(fn, m, path))
+            maps.append(mappublish.index_entry(fn, m, path, hashlib.sha256(new[fn].encode()).hexdigest() if fn in new else None))
         except (AttributeError, TypeError):       # a map in a form no map has: never signed, not worth listing
             continue
-    with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
+    return maps, json.dumps({"format": 1, "maps": maps}, indent=1) + "\n"
+
+
+def write_index(out):
+    """Write out/index.json (index_of), whole or not at all. Returns its entries."""
+    maps, text = index_of(out)
+    path = os.path.join(out, INDEX)
+    ownfolder.write_whole(path, text)
     return maps
 
 
@@ -235,6 +249,25 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
 
 
 # --- fetch
+
+def package(work, b, download=dm.download):
+    """The path of build b's package, whole and with the feed's sha256: one that is in a package folder
+    of work already, else downloaded into a new one. A download that was cut off goes on from a copy
+    of what is there. Packages stay until somebody cleans up (ownfolder.clean)."""
+    name = f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro"
+    sha256, cut = str(b.get("package_sha256", "")).lower(), None
+    for folder, about in ownfolder.runs(work, "package"):
+        if about.get("sha256") == sha256:
+            path = os.path.join(folder, name)
+            if os.path.isfile(path) and pm.sha256_file(path) == sha256:
+                return path
+            if os.path.isfile(path + ".part") and os.path.getsize(path + ".part"):
+                cut = path + ".part"
+    folder = ownfolder.new_run(work, "package", sha256=sha256, package=name)
+    if cut:
+        shutil.copyfile(cut, os.path.join(folder, name + ".part"))
+    return download(b, folder)
+
 
 def _cached_distro(b, folder):
     """The .distro dm.download would have written for b, if it is there with the feed's sha256."""
@@ -346,9 +379,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}
     if not pm.check_signature(signed, pubkey):
         raise RuntimeError("the new signature doesn't verify: nothing was written")
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps(signed, indent=1) + "\n")
-    os.replace(path + ".part", path)
+    ownfolder.write_whole(path, json.dumps(signed, indent=1) + "\n")
     write_index(os.path.dirname(os.path.abspath(path)))
     return signed
 

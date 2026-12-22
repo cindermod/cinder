@@ -129,7 +129,7 @@ def scanners(d, symbols=None, fields=None, errors=(), names=NAMES, native=True, 
 
 def tar_of(entries):
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         for name, data, kind, link in entries:
             info = tarfile.TarInfo(name)
             info.type, info.linkname = kind, link

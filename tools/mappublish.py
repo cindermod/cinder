@@ -42,12 +42,12 @@ def is_map(fn, m):
             and isinstance(m.get("discord"), dict))
 
 
-def index_entry(name, m, path):
-    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 and files
-    ({file: stock_sha256})."""
+def index_entry(name, m, path, sha256=None):
+    """One index.json entry: name, discord, status, cinder_min, checks, signed, sha256 (of the file at
+    path unless given) and files ({file: stock_sha256})."""
     return {"name": name, "discord": m.get("discord"), "status": m.get("status"),
             "cinder_min": m.get("cinder_min"), "checks": m.get("checks"),
-            "signed": bool(m.get("signature")), "sha256": pm.sha256_file(path),
+            "signed": bool(m.get("signature")), "sha256": sha256 or pm.sha256_file(path),
             "files": {rel: (h or {}).get("stock_sha256") for rel, h in (m.get("files") or {}).items()}}
 
 
