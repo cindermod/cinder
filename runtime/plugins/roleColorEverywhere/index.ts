@@ -23,12 +23,13 @@ import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserSto
 // Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
 // shows (server nickname, else display name, else username) among the open server's members.
 const MENTION_TTL = 5000;
-let mentionGuild: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
+let mentionGuild: string | undefined, mentionAccount: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
 function mentionColor(name: string) {
     const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) return undefined;
-    if (guildId !== mentionGuild || Date.now() - mentionAt > MENTION_TTL) {
-        mentionGuild = guildId; mentionAt = Date.now(); mentionNames = new Map();
+    const account = UserStore.getCurrentUser()?.id;   // another account in the same server looks for itself
+    if (guildId !== mentionGuild || account !== mentionAccount || Date.now() - mentionAt > MENTION_TTL) {
+        mentionGuild = guildId; mentionAccount = account; mentionAt = Date.now(); mentionNames = new Map();
         for (const userId of GuildMemberStore.getMemberIds(guildId)) {
             const member = GuildMemberStore.getMember(guildId, userId);
             const color = member?.colorString || member?.colorStrings?.primaryColor;
