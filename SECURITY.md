@@ -122,8 +122,13 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Your token:** Cinder's own code does not read your Discord token and does not send it
   anywhere. Plugins make Discord API requests through Discord's own client. Plugins that watch or
   change outgoing gateway commands (`gatewaySend`, `addGatewayInterceptor("send:...")`) get
-  IDENTIFY and RESUME with the token replaced by a placeholder; what goes out to Discord carries
-  the real token, which a plugin can neither read nor replace through those commands.
+  IDENTIFY and RESUME with the token replaced by a placeholder. Native code
+  (`runtime/core/token_guard.h`) does that before the text reaches JavaScript, and puts the real
+  token back only in its own place, on the connection Phoenix sends it on. It also keeps a new token
+  in READY and the answer to a changed account away from plugins, never asks plugins about the
+  routes that sign in, refuses those routes to plugins' own requests, and keeps the gateway's
+  address as Discord sent it. This is about the token. A plugin can still act as you: it reads your
+  messages and sends requests through Discord's client. Install only plugins you trust.
 - **Plugin requests:** a plugin's `fetch` is refused when a header name is not a plain token or a
   header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
   paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and

@@ -1017,7 +1017,9 @@
         QOS_HEARTBEAT: 40, UPDATE_TIME_SPENT_SESSION_ID: 41,
     };
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
-    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
+    // What gatewaySend handlers see as d.token (IDENTIFY, RESUME). The desktop core has put it there
+    // already (core/token_guard.h), so the token isn't in this engine at all. What intercept does with
+    // it is for a host that hands over the whole frame.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
