@@ -224,8 +224,10 @@ The order is fixed, and each step can fail without leaving the user without Disc
 
 1. **Stage** while Discord is running. The Windows watcher checks the downloads in
    `updates/.new-<version>/`, unpacks them and records every app file and `install.ps1`
-   in `staged.json`. It publishes the folder as `updates/<version>/` and saves the receipt's
-   SHA-256 in `update.json`. The stage lock keeps cleanup away until publication finishes.
+   in `staged.json`. It saves the receipt's SHA-256 in `update.json` and publishes the folder as
+   `updates/<version>/`. The stage lock keeps cleanup away until publication finishes. If that is
+   cut short, the next start first puts the folder the receipt names (or a complete one, when that
+   one is gone) in its place, and only then deletes the others.
    These local checks detect changes after download. They do not authenticate the publisher.
 2. **Wait** for Discord to close. Before launching the staged app and again before installing,
    Windows checks the receipt, the installed files to be copied and that the update is newer.
