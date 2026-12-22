@@ -1845,8 +1845,14 @@
         }
         if (r === CANCEL) {
             if (hostFull()) return "CANCEL";
-            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
-            return "";
+            // What the handlers before it did stays: the protecting ones ran first, and a cancel the
+            // host can't carry out must not send what they kept out (only the canceller's own
+            // unfinished changes are dropped).
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent with the changes made before the cancel`);
+            // the protecting plugins it still owes (switched off and on while it was sent): logged, as
+            // at the end of runHttp
+            for (let o; (o = owed(job));) { protectFailed(o, job.key, "was switched off and on while it was sent"); settled(job, o); }
+            return sofar(job);
         }
         commit(job, r, work);
         return undefined;

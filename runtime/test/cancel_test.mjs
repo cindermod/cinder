@@ -59,15 +59,17 @@ async function boot(hostInfo) {
     asked.length = 0;
     check("desktop: a message nobody cancels is changed", sent(C.http(SEND, "/channels/1/messages", 0, body("hi"))), "hi [E] [A] [B]");
     asked.length = 0;
-    check("desktop: cancelled: sent exactly as typed, no listener's changes (not half changed)", C.http(SEND, "/channels/1/messages", 0, body("please stop")), "");
+    // (what the ones before the canceller did stays: a protecting plugin's change must never be lost
+    // to a cancel the host can't carry out; the canceller's own unfinished change is dropped)
+    check("desktop: cancelled: sent with the changes made before it, not the canceller's (not half changed)", sent(C.http(SEND, "/channels/1/messages", 0, body("please stop"))), "please stop [E]");
     check("desktop: cancelling is final: the listeners after it aren't asked", asked, ["Stopper"]);
     check("desktop: and it says why", logs.filter(([l]) => l === "warn").map(([, t]) => t),
-        ["[interceptor] http req:POST /channels/:id/messages: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes"]);
-    check("desktop: an edit cancelled: as typed too", C.http(EDIT, "/channels/1/messages/2", 0, body("stop that")), "");
+        ["[interceptor] http req:POST /channels/:id/messages: cancelled, but this host can't stop a request yet; sent with the changes made before the cancel"]);
+    check("desktop: an edit cancelled: the same", sent(C.http(EDIT, "/channels/1/messages/2", 0, body("stop that"))), "stop that [E]");
     logs.length = 0;
     check("desktop: an http handler's CANCEL leaves the body", C.http("req:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "");
     check("desktop: ... and says so", logs.filter(([l]) => l === "warn").map(([, t]) => t),
-        ["[RawStop] http req:POST /channels/:id/typing: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes"]);
+        ["[RawStop] http req:POST /channels/:id/typing: cancelled, but this host can't stop a request yet; sent with the changes made before the cancel"]);
 }
 
 done();
