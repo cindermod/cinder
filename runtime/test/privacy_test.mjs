@@ -567,8 +567,8 @@ const timeout = () => { now += 4500; C.tick(); };
     const content = t => t === "" ? "(original)" : JSON.parse(t).content;
     check("desktop: a failing listener loses only its own changes", content(D.http(SEND, "/channels/1/messages", 0, msg("break x"))), "break x [pre] [after]");
     logs.length = 0;
-    check("desktop: a protecting plugin that fails: sent as today (no cancel here)", content(D.http(SEND, "/channels/1/messages", 0, msg("guard x"))), "guard x [pre] [after]");
-    check("desktop: ... and logged", logs.some(([l, t]) => l === "warn" && /Guard2.*can't stop a request yet.*protects secrets/.test(t)), true);
+    check("desktop: a protecting plugin that fails: refused (body {}: Discord turns it down, nothing of it leaves)", D.http(SEND, "/channels/1/messages", 0, msg("guard x")), "{}");
+    check("desktop: ... and logged", logs.some(([l, t]) => l === "warn" && /Guard2.*refused.*protects secrets/.test(t)), true);
     check("desktop: ... once, for what happened", logs.filter(([l, t]) => l === "warn" && /Guard2/.test(t)).map(([, t]) => /failed/.test(t)), [true]);
 }
 
