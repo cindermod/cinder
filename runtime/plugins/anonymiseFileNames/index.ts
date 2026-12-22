@@ -58,14 +58,17 @@ const settings = definePluginSettings({
     }
 });
 
-// original name -> anonymised name, so the message names a file the same way its upload slot did
+// "<channel>/<original name>" -> anonymised name, so the message names a file the same way its own
+// upload slot did. Per channel and per file: uploads waiting in other channels keep theirs.
 const renamed = new Map<string, string>();
+const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 
-function anonymise(originalFileName: string) {
+function anonymise(channelId: string, originalFileName: string) {
     if (typeof originalFileName !== "string") return originalFileName;
+    const key = `${channelId}/${originalFileName}`;
     // Named in its upload slot already: the message names it the same way, also when the setting
     // was switched off in between (the uploaded file already went out under that name).
-    if (renamed.has(originalFileName)) return renamed.get(originalFileName)!;
+    if (renamed.has(key)) return renamed.get(key)!;
     if (!settings.store.anonymiseByDefault) return originalFileName;
 
     const tarMatch = tarExtMatcher.exec(originalFileName);
@@ -87,7 +90,7 @@ function anonymise(originalFileName: string) {
         }
     })() ?? originalFileName;
 
-    renamed.set(originalFileName, newFilename);
+    renamed.set(key, newFilename);
     if (renamed.size > 200) renamed.delete(renamed.keys().next().value);
     return newFilename;
 }
@@ -103,14 +106,17 @@ export default definePlugin({
     protects: "file names",
 
     httpRequest: {
-        "POST /channels/:id/attachments"(body) {
+        "POST /channels/:id/attachments"(body, { path }) {
             if (!Array.isArray(body?.files)) return;
-            return { ...body, files: body.files.map(f => ({ ...f, filename: anonymise(f.filename) })) };
+            const ch = channelOf(path);
+            return { ...body, files: body.files.map(f => ({ ...f, filename: anonymise(ch, f.filename) })) };
         },
-        "POST /channels/:id/messages"(body) {
+        "POST /channels/:id/messages"(body, { path }) {
             if (!Array.isArray(body?.attachments) || !body.attachments.length) return;
-            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: anonymise(a.filename) } : a);
-            renamed.clear();
+            const ch = channelOf(path);
+            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: anonymise(ch, a.filename) } : a);
+            // this message's files are sent: only their names go, other uploads keep theirs
+            for (const a of body.attachments) if (a?.filename) renamed.delete(`${ch}/${a.filename}`);
             return { ...body, attachments };
         },
     },
