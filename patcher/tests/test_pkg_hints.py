@@ -78,7 +78,11 @@ def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
     for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod", "grep", "cut", "head", "sed", "tr"):
         real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
         if real.startswith("/"):
-            os.symlink(real, os.path.join(d, tool))
+            try:
+                os.symlink(real, os.path.join(d, tool))
+            except OSError as e:   # Windows without Developer Mode: no symlinks for this user
+                import pytest
+                pytest.skip(f"this system cannot make symlinks for the stand-in tools ({e.strerror})")
     if python:
         with open(os.path.join(d, "python3"), "w") as f:
             f.write(f"""#!/bin/sh
@@ -186,12 +190,15 @@ def test_patcher_hashes_keep_their_values():
         linux.scanner_binary = lambda: None
         assert linux.patcher_hash() == h.hexdigest()
         # with a scanner its hash joins in: a new cinder-scan rescans
-        with tempfile.NamedTemporaryFile() as f:
+        # delete=False: Windows cannot open a NamedTemporaryFile a second time while it is open
+        with tempfile.NamedTemporaryFile(delete=False) as f:
             f.write(b"\x7fELF scanner")
-            f.flush()
+        try:
             linux.scanner_binary = lambda: f.name
             joined = hashlib.sha256(f"{h.hexdigest()}\0{buildinfo.sha256_file(f.name)}".encode()).hexdigest()
             assert linux.patcher_hash() == joined
+        finally:
+            os.unlink(f.name)
     finally:
         linux.scanner_binary = saved
     h = hashlib.sha256()

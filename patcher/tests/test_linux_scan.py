@@ -10,6 +10,10 @@ import json, os, sys, tempfile, time
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
+import pytest  # noqa: E402
+
+# For tests that run the stand-in scanner: a #! script, which Windows cannot start.
+runs_scanner = pytest.mark.skipif(os.name == "nt", reason="Linux only: the stand-in cinder-scan is a #! script, which Windows cannot run")
 
 linux.notify = lambda *a, **k: None   # no notify-send from the tests
 
@@ -72,6 +76,7 @@ def runs(t):
         return 0
 
 
+@runs_scanner
 def test_scan_fills_the_cache_and_the_live_list():
     saved = dict(os.environ)
     try:
@@ -102,6 +107,7 @@ def test_scan_fills_the_cache_and_the_live_list():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_failed_scan_stops_without_a_cache():
     saved = dict(os.environ)
     try:
@@ -129,6 +135,7 @@ def scan_exit(t, **kw):
     raise AssertionError("no exit")
 
 
+@runs_scanner
 def test_a_scanner_killed_by_a_signal_says_which():
     saved = dict(os.environ)
     try:
@@ -140,6 +147,7 @@ def test_a_scanner_killed_by_a_signal_says_which():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_unreadable_scanner_output_stops_with_a_message():
     saved = dict(os.environ)
     try:
@@ -170,6 +178,7 @@ def test_a_scanner_that_cannot_start_stops_with_a_message():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_hung_scan_is_stopped():
     """A scanner that hangs is killed after SCAN_TIMEOUT: the scan fails as any other (the launcher
     then starts Discord without Cinder, the reason in launcher.log), nothing is cached."""
@@ -192,6 +201,7 @@ def test_a_hung_scan_is_stopped():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
     """A finder that panicked leaves a partial map: Cinder runs with it, but it is not cached, and
     not stamped the first time, so the next start scans again instead of keeping the partial map
@@ -222,6 +232,7 @@ def test_a_scan_with_an_internal_error_is_retried_once_and_never_cached():
         os.environ.update(saved)
 
 
+@runs_scanner
 def test_a_missing_scanner_keeps_the_cached_scan():
     """The scan of this Discord build is in the cache, then cinder-scan goes missing (or cannot run):
     the cached map is used, not thrown away with Cinder turned off. Without a cache it stops."""
