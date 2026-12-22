@@ -3,7 +3,7 @@
 // finished plugins changed stays. A cancel that finished stands. The upload slot and the message
 // name a file the same way. Plugins that protect something (definePlugin({ protects })) run first,
 // and where the host can stop a request it is not sent without them.
-// The reviewer's three cases on #268 (review 6451369027) come first, then one check per rule.
+// The three review cases on #268 come first, then one check per rule.
 // Run: node runtime/test/privacy_test.mjs (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
@@ -36,7 +36,7 @@ globalThis.priv = { gate, asked: [] };
 const [tests, { default: Anon }, { default: Translate }, { default: Typing }] = await bundle([{ ts: `
     import definePlugin from "@utils/types";
     const P = globalThis.priv;
-    // A raw handler that edits the body in place and answers later (the reviewer's third case).
+    // A raw handler that edits the body in place and answers later (review case 3).
     export const Raw = definePlugin({ name: "Raw", description: "d", authors: [],
         httpRequest: { "POST /channels/:id/messages"(body) { if (!body.content.startsWith("raw")) return; body.content += " [raw]"; return P.gate("raw"); } } });
     // Pre-send listeners: First (sync, always), Second (async when the text says so), Third (sync).
@@ -62,7 +62,7 @@ const [tests, { default: Anon }, { default: Translate }, { default: Typing }] = 
             if (m.content.includes("late")) return P.gate("guard").then(() => { m.content = m.content.replace("secret", "*****"); });
             m.content = m.content.replace("secret", "*****");
         } });
-    // An ordinary raw handler that stays pending (the reviewer's recheck), and a protecting raw handler.
+    // An ordinary raw handler that stays pending (the recheck), and a protecting raw handler.
     export const ORaw = definePlugin({ name: "ORaw", description: "d", authors: [],
         httpRequest: { "POST /channels/:id/messages"(body) { if (body.content.includes("oraw")) return P.gate("oraw").then(() => ({ ...body, content: body.content + " [oraw]" })); } } });
     export const PRaw = definePlugin({ name: "PRaw", description: "d", authors: [], protects: "numbers",
@@ -84,7 +84,7 @@ const msg = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1"
 const pend = text => { const v = JSON.parse(text); if (typeof v?.pending !== "number") throw new Error(`not pending: ${text}`); return v.pending; };
 const timeout = () => { now += 4500; C.tick(); };
 
-// ---- The reviewer 1: AnonymiseFileNames, then a stalled Auto Translate runs into the time limit ---------
+// ---- case 1: AnonymiseFileNames, then a stalled Auto Translate runs into the time limit ----------
 {
     only("AnonymiseFileNames", "Translate");
     Anon.settings.store.anonymiseByDefault = true;
@@ -95,26 +95,26 @@ const timeout = () => { now += 4500; C.tick(); };
     globalThis.fetch = () => new Promise(r => { late = () => r({ ok: true, status: 200, json: async () => ({ sourceLanguage: "en", translation: "légende" }), text: async () => "" }); });
     reset();
     const slot = parse(C.http(SLOT, "/channels/1/attachments", 0, JSON.stringify({ files: [{ filename: "original.png", file_size: 3, id: "0" }] })));
-    check("the reviewer 1: the upload slot asks for photo.png", slot.files.map(f => f.filename), ["photo.png"]);
+    check("case 1: the upload slot asks for photo.png", slot.files.map(f => f.filename), ["photo.png"]);
     const n = pend(C.http(SEND, "/channels/1/messages", 0, msg("caption", { attachments: [{ id: "0", filename: "original.png", uploaded_filename: "u/photo.png" }] })));
     await settled();
     timeout();
-    check("the reviewer 1: one answer at 4.5 s", answers.length, 1);
+    check("case 1: one answer at 4.5 s", answers.length, 1);
     const a = parse(answers[0][1]);
-    check("the reviewer 1: the message still names photo.png, untranslated", [a.attachments?.[0]?.filename, a.content], ["photo.png", "caption"]);
-    check("the reviewer 1: original.png is nowhere in it", answers[0][1].includes("original.png"), false);
+    check("case 1: the message still names photo.png, untranslated", [a.attachments?.[0]?.filename, a.content], ["photo.png", "caption"]);
+    check("case 1: original.png is nowhere in it", answers[0][1].includes("original.png"), false);
     late?.(); await settled();
-    check("the reviewer 1: the late translation is dropped, exactly one answer", answers.length, 1);
+    check("case 1: the late translation is dropped, exactly one answer", answers.length, 1);
     Translate.settings.store.autoTranslate = false;
 }
 
-// ---- The reviewer 3: a raw handler edits the body in place, answers later, and is switched off --------
+// ---- case 3: a raw handler edits the body in place, answers later, and is switched off ---------
 {
     only("Raw", "Third"); reset();
     const n = pend(C.http(SEND, "/channels/1/messages", 0, msg("raw x")));
     enabled.set("Raw", false); C.syncOne("Raw");
     gates.raw?.ok(); await settled();
-    check("the reviewer 3: the switched-off handler's in-place edit is gone, the enabled listener's stays",
+    check("case 3: the switched-off handler's in-place edit is gone, the enabled listener's stays",
         answers.map(([k, t]) => [k, parse(t).content]), [[n, "raw x [3]"]]);
 }
 
@@ -231,7 +231,7 @@ const timeout = () => { now += 4500; C.tick(); };
     // all done
     await row("P raw + P listener + O raw + O listener, all done", ["PRaw", "Guard", "ORaw", "Third"], "guard secret 1234 oraw",
         () => gates.oraw.ok(), "guard ***** #### oraw [oraw] [3]");
-    // O pending at the limit: P stays (the reviewer: the ordinary raw handler stalls before the guard's turn)
+    // O pending at the limit: P stays (the ordinary raw handler stalls before the guard's turn)
     await row("O raw pending, P listener done: P's change goes out", ["ORaw", "Guard"], "guard secret oraw", null, "guard ***** oraw");
     await row("O listener pending, P raw done", ["PRaw", "Second"], "1234 slow", null, "#### slow");
     // O failed: P and the other O stay
@@ -272,7 +272,7 @@ const timeout = () => { now += 4500; C.tick(); };
     Anon.settings.store.method = 1;
 }
 
-// ---- The reviewer 2: a host that can't wait or answer later: the answer is final at once ----------------
+// ---- case 2: a host that can't wait or answer later: the answer is final at once -----------------
 {
     const logs = [];
     const D = bootCinder({ now: () => 1000, log: (l, t) => logs.push([l, t]), pluginEnabled: n => n === "AsyncOne" || n === "Next" },
@@ -286,9 +286,9 @@ const timeout = () => { now += 4500; C.tick(); };
         export const Next = definePlugin({ name: "Next", description: "d", authors: [], onBeforeMessageSend() { globalThis.priv2.order.push("Next"); } });
     ` }], { imports: BOOT_IMPORTS });
     D.sync();
-    check("the reviewer 2: answered at once with the original", D.http(SEND, "/channels/1/messages", 0, msg("x")), "");
+    check("case 2: answered at once with the original", D.http(SEND, "/channels/1/messages", 0, msg("x")), "");
     release(); await settled();
-    check("the reviewer 2: once answered, the listener after it never starts", order, ["AsyncOne"]);
+    check("case 2: once answered, the listener after it never starts", order, ["AsyncOne"]);
 }
 
 // ---- the desktop core (it waits inside the request, can't cancel): the same rules ----------------
