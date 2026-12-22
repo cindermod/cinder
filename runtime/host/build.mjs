@@ -32,9 +32,23 @@ async function bundleFolder(folder, first, last, options) {
     return outputFiles[0].text;
 }
 
+// What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
+// none can: { name, needs, "message.send": [routes], "http.request": [...], "http.block": [...] }. It is in
+// plugins.json, and runtime() compares it with the plugin.
+const guards = Object.values(plugins).filter(p => p.protects).map(p => ({ needs: p.needs ?? [], ...p.protects }));
+const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
+function protects(p) {
+    if (typeof p.protects !== "string" || !p.protects) return undefined;
+    const routes = Object.keys(p.httpRequest ?? {}), found = {
+        "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
+        "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
+    };
+    return { name: p.name, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
+}
+
 export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))));`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards)});`,
     { target: "es2017", supported: { "async-await": false } });
 
 const wrap = code => `(function (require, exports, module) {${code}\n})`;
@@ -87,6 +101,8 @@ export async function runtime(only) {
     const described = new Map(JSON.parse(phone.C.describe()).map(d => [d.name, d]));
     const list = folders.map((folder, i) => {
         const { verdict, needs = [], also = [], hook } = plugins[folder];
+        const guarded = JSON.stringify(protects(phone.C.plugins.find(p => p.name === names[i])));
+        if (guarded !== JSON.stringify(plugins[folder].protects)) throw new Error(`plugins.json: ${folder} needs "protects": ${guarded}`);
         // What can never run here isn't shipped.
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
         return { folder, ...described.get(names[i]), verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also };
