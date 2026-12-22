@@ -35,6 +35,9 @@ Python Linux finders still exist, `tests/oracle.py` also compares against a live
 `cinder-scan check` on them: exit 0, the `--out` map equal to the reference here, nothing moved
 against it; and a copy with the gateway's anchor string broken exits 1 naming the miss.
 
+Windows builds have no map here: `tests/golden_win.py` compares the scan of a Discord.exe with a live
+run of the Python finders, or with a map made earlier (`--map`: a published patch map works too).
+
 To add a build:
 1. Make sure the Python scan (or, once it is gone, a reviewed Rust scan) finds every symbol that
    build has.

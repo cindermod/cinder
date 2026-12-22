@@ -34,7 +34,7 @@ fn crash_gate(s: &Scan) -> R<std::sync::Arc<Vec<u64>>> {
         let nodsn: BTreeSet<u64> = s.strings("no DSN in this build").into_iter().collect();
         if nodsn.is_empty() { miss!("crash gate: no 'no DSN in this build' string"); }
         let d = s.img.text_bytes();
-        let t0 = s.img.text.0 as i64;
+        let t0 = s.img.text().0 as i64;
         let mut sites = Vec::new();
         // movups/movaps/lea with a rip-relative operand (optional REX), target = end of instruction + disp
         for (a, e) in rip_loads(d) {

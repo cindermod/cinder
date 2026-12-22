@@ -1,5 +1,6 @@
-//! The Linux finders: phxpatch.py's LINUX_SYMBOLS and linux_fields, in the same order, so the map
-//! this writes is byte for byte the one the Python scan writes.
+//! The finders: for Linux phxpatch.py's LINUX_SYMBOLS and linux_fields, in the same order, so the map
+//! this writes is byte for byte the one the Python scan writes (the Intel Mac build uses them too);
+//! for Windows the part of SYMBOLS that windows.rs has.
 //!
 //! One module per group of finders; each ports the Python named in its header.
 pub mod footer;
@@ -13,8 +14,9 @@ pub mod sites;
 pub mod text;
 pub mod themes;
 pub mod util;
+pub mod windows;
 
-use util::{Fields, Miss, Scan, R};
+use util::{Fallback, Fields, Miss, Scan, R};
 
 pub type Finder = fn(&Scan, &str) -> R<u64>;
 
@@ -119,7 +121,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
 /// position, like dict.update) or adds an error. The second item is the symbol group whose search
 /// the fields come from: they run right after that group's symbols, on the same thread.
-pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
+pub const FIELDS: &[FieldFinder] = &[
     (settings::fields, Some("settings")),     // _linux_settings(img)["fields"]
     (native::fields, Some("native")),         // _linux_native(img)["fields"]
     (misc::element_id, None),                       // _lx_element_id
@@ -134,8 +136,31 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (net::rest_future_size, Some("net")),     // {"rest_future_size": _rest_future(img)["size"]}
 ];
 
+/// (a finder, the symbol group whose search it shares), as in FIELDS.
+pub type FieldFinder = (fn(&Scan) -> R<Fields>, Option<&'static str>);
+
+/// What a scan looks for: the symbols and the fields, each in the map's order; and the tables its
+/// patterns and anchor rules come from, if it has any.
+pub struct Registry {
+    pub symbols: &'static [(&'static str, &'static str, Finder)],
+    pub fields: &'static [FieldFinder],
+    pub tables: Option<&'static crate::patterns::Tables>,
+    /// What must hold of a symbol once it is found, by its finder or a rule, for it to count.
+    pub check: fn(&Scan, &str, u64) -> R<()>,
+}
+
+/// What to look for in this kind of build.
+pub fn registry(img: &dyn crate::image::Image) -> Registry {
+    match img.system() {
+        "win-x64" => Registry { symbols: windows::symbols(), fields: windows::fields::FIELDS, tables: Some(&windows::TABLES), check: windows::check },
+        _ => Registry { symbols: SYMBOLS, fields: FIELDS, tables: None, check: |_, _, _| Ok(()) },
+    }
+}
+
 pub struct Found {
     pub symbols: Vec<(String, u64, String)>, // name, rva, head
+    /// The symbols among them that a fallback found, in the same order.
+    pub fallbacks: Vec<(String, Fallback)>,
     pub fields: Fields,
     /// (symbol name or "fields", why): the finders' errors, then the scan's notes (Scan::note).
     pub errors: Vec<(String, String)>,
@@ -168,34 +193,67 @@ pub fn guarded<T>(what: &str, f: impl FnOnce() -> R<T>) -> R<T> {
     }
 }
 
+/// One symbol: its finder, and where that finds nothing, its anchor rule if the build's tables have one
+/// (phxpatch.symbols does the same). The map says which symbols a rule found.
+fn look(s: &Scan, name: &str, finder: Finder) -> (R<u64>, Option<Fallback>) {
+    let (found, fallback) = find(s, name, finder);
+    match found.and_then(|rva| guarded(name, || (registry(s.img).check)(s, name, rva)).map(|_| rva)) {
+        Ok(rva) => (Ok(rva), fallback),
+        Err(m) => (Err(m), None),
+    }
+}
+
+/// `look`, once per scan: a field finder may ask for a symbol before its turn.
+fn looked(s: &Scan, name: &str, finder: Finder) -> (R<u64>, Option<Fallback>) {
+    s.memo(&format!("symbol/{name}"), || Ok(look(s, name, finder))).map_or_else(|m| (Err(m), None), |r| (*r).clone())
+}
+
+/// The symbol as the map will have it: by its finder or a rule, and checked.
+pub fn resolve(s: &Scan, name: &str) -> R<u64> {
+    match registry(s.img).symbols.iter().find(|x| x.0 == name) {
+        Some(x) => looked(s, name, x.2).0,
+        None => Err(Miss::Error(format!("cinder-scan does not look for {name}"))),
+    }
+}
+
+fn find(s: &Scan, name: &str, finder: Finder) -> (R<u64>, Option<Fallback>) {
+    match guarded(name, || finder(s, name)) {
+        Err(Miss::Error(why)) => match guarded(name, || crate::patterns::by_anchor(s, name).transpose()) {
+            Ok(Some(rva)) => (Ok(rva), Some(Fallback { by: "anchor", why })),
+            Ok(None) => (Err(Miss::Error(why)), None),
+            Err(m) => (Err(Miss::Error(format!("{why}; anchors: {}", m.msg()))), None),
+        },
+        r => (r, None),
+    }
+}
+
 /// One unit of work: look for the i-th symbol, or run the i-th FIELDS finder.
 #[derive(Clone, Copy)]
 enum Job { Sym(usize), Fields(usize) }
 
-enum Done { Sym(R<u64>), Fields(R<Fields>) }
+enum Done { Sym(R<u64>, Option<Fallback>), Fields(R<Fields>) }
 
 /// What a chain worker tells the scan's thread, in the order it happens.
 enum Event { Start(Job), Done(Job, (Done, (f64, f64))) }
 
 /// The jobs in chains, each chain run in order on one thread: a group's symbols together (they
 /// share its search, so splitting them would only make threads wait on each other), then the
-/// fields that come from that group. UI sites are each their own search, so each is a chain.
+/// fields that come from that group. UI sites are each their own search, so each is a chain, and so
+/// is each symbol found by its byte pattern (the patterns are matched all at once).
 /// Chains are started longest first (`cost`).
-fn chains(todo: &[(&str, &str, Finder)], fields: bool) -> Vec<Vec<Job>> {
+fn chains(todo: &[(&str, &str, Finder)], fields: &[FieldFinder]) -> Vec<Vec<Job>> {
     let mut out: Vec<(Option<&str>, Vec<Job>)> = Vec::new();   // (group, jobs)
     for (i, &(_, group, _)) in todo.iter().enumerate() {
-        let key = (group != "sites").then_some(group);
+        let key = (group != "sites" && group != "patterns").then_some(group);
         match out.iter_mut().find(|c| c.0.is_some() && c.0 == key) {
             Some(c) => c.1.push(Job::Sym(i)),
             None => out.push((key, vec![Job::Sym(i)])),
         }
     }
-    if fields {
-        for (k, &(_, group)) in FIELDS.iter().enumerate() {
-            match group.and_then(|g| out.iter_mut().find(|c| c.0 == Some(g))) {
-                Some(c) => c.1.push(Job::Fields(k)),
-                None => out.push((None, vec![Job::Fields(k)])),
-            }
+    for (k, &(_, group)) in fields.iter().enumerate() {
+        match group.and_then(|g| out.iter_mut().find(|c| c.0 == Some(g))) {
+            Some(c) => c.1.push(Job::Fields(k)),
+            None => out.push((None, vec![Job::Fields(k)])),
         }
     }
     // Longest first, so the long chains start at once and the short ones fill in around them
@@ -252,16 +310,18 @@ pub fn scan_threads(flag: Option<&str>) -> Result<usize, String> {
     threads(flag, std::env::var("CINDER_SCAN_THREADS").ok().as_deref(), std::thread::available_parallelism().map_or(1, |n| n.get()))
 }
 
-/// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
-/// checking one group. The finder chains run on the image's pool (`Elf::open`'s threads); the
+/// phxpatch.symbols and the fields. `only`: look for these symbols alone (and no fields), for
+/// checking one group. The finder chains run on the image's pool (`image::open`'s threads); the
 /// result does not depend on how many (each finder's result depends only on the image). Progress
 /// comes as the scan goes: a Look as each symbol's finder starts, a Hit as one finds its symbol.
-pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
+pub fn scan(img: &dyn crate::image::Image, only: Option<&[String]>, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
     let threads = img.pool().threads();
     let s = Scan::new(img);
-    let todo: Vec<(&str, &str, Finder)> = SYMBOLS.iter().copied()
+    let reg = registry(img);
+    let fields = if only.is_none() { reg.fields } else { &[] };
+    let todo: Vec<(&str, &str, Finder)> = reg.symbols.iter().copied()
         .filter(|(n, _, _)| only.is_none_or(|o| o.iter().any(|x| x == n))).collect();
-    let chains = chains(&todo, only.is_none());
+    let chains = chains(&todo, fields);
     let mut times = Vec::new();
     if index_first {
         // --profile: the shared indexes built first, each timed, so the finder times are the
@@ -273,7 +333,7 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
             let _ = guarded(n, || { f(); Ok(()) });
             times.push((format!("index: {n}"), -1.0, t.elapsed().as_secs_f64()));
         };
-        time("funcs (.eh_frame_hdr)", &|| { let _ = img.funcs(); });
+        time("funcs", &|| { let _ = img.funcs(); });
         time("rip-relative lea/mov", &|| { img.rip_index(); });
         time("GOT calls", &|| { img.got_calls(); });
         time("calls", &|| { s.lx_call_index(); });
@@ -284,13 +344,13 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
     let run = |job: Job| -> (Done, (f64, f64)) {
         let t = std::time::Instant::now();
         let d = match job {
-            Job::Sym(i) => Done::Sym(guarded(todo[i].0, || (todo[i].2)(&s, todo[i].0))),
-            Job::Fields(k) => Done::Fields(guarded("fields", || (FIELDS[k].0)(&s))),
+            Job::Sym(i) => { let (r, fallback) = looked(&s, todo[i].0, todo[i].2); Done::Sym(r, fallback) }
+            Job::Fields(k) => Done::Fields(guarded("fields", || (fields[k].0)(&s))),
         };
         (d, ((t - t_scan).as_secs_f64(), t.elapsed().as_secs_f64()))
     };
-    let mut syms: Vec<Option<(R<u64>, (f64, f64))>> = (0..todo.len()).map(|_| None).collect();
-    let mut flds: Vec<Option<(R<Fields>, (f64, f64))>> = (0..FIELDS.len()).map(|_| None).collect();
+    let mut syms: Vec<Option<(R<u64>, Option<Fallback>, (f64, f64))>> = (0..todo.len()).map(|_| None).collect();
+    let mut flds: Vec<Option<(R<Fields>, (f64, f64))>> = (0..fields.len()).map(|_| None).collect();
     let mut started = 0;   // symbols whose finder has started
     let mut on = |ev: Event| match ev {
         Event::Start(Job::Sym(i)) => {
@@ -298,9 +358,9 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
             started += 1;
         }
         Event::Start(Job::Fields(_)) => {}
-        Event::Done(Job::Sym(i), (Done::Sym(r), t)) => {
+        Event::Done(Job::Sym(i), (Done::Sym(r, fallback), t)) => {
             if let Ok(rva) = r { progress(Progress::Hit(todo[i].0, rva)); }
-            syms[i] = Some((r, t));
+            syms[i] = Some((r, fallback, t));
         }
         Event::Done(Job::Fields(k), (Done::Fields(r), t)) => flds[k] = Some((r, t)),
         Event::Done(..) => unreachable!(),
@@ -337,19 +397,22 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
         drop(lent);
     }
     drop(on);
-    let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), absent: Vec::new(), times };
+    let mut found = Found { symbols: Vec::new(), fallbacks: Vec::new(), fields: Vec::new(), errors: Vec::new(), absent: Vec::new(), times };
     for (i, slot) in syms.into_iter().enumerate() {
-        let (r, t) = slot.expect("every symbol ran");
+        let (r, fallback, t) = slot.expect("every symbol ran");
         let name = todo[i].0;
         found.times.push((name.to_string(), t.0, t.1));
         match r {
-            Ok(rva) => found.symbols.push((name.to_string(), rva, s.head(rva))),
+            Ok(rva) => {
+                found.symbols.push((name.to_string(), rva, s.head(rva)));
+                found.fallbacks.extend(fallback.map(|f| (name.to_string(), f)));
+            }
             Err(Miss::Absent(m)) => found.absent.push((name.to_string(), m)),
-            Err(Miss::Error(m)) => found.errors.push((name.to_string(), m)),
+            Err(Miss::Error(m) | Miss::Refused(m)) => found.errors.push((name.to_string(), m)),
         }
     }
     for (k, slot) in flds.into_iter().enumerate() {
-        let Some((r, t)) = slot else { continue };   // --only: no fields
+        let (r, t) = slot.expect("every field finder ran");
         found.times.push((format!("fields #{k}"), t.0, t.1));
         match r {
             Ok(fs) => {
@@ -390,7 +453,7 @@ mod tests {
 
     #[test]
     fn each_group_runs_on_one_chain_with_its_fields_after() {
-        let c = chains(SYMBOLS, true);
+        let c = chains(SYMBOLS, FIELDS);
         let group_of = |j: &Job| match *j { Job::Sym(i) => Some(SYMBOLS[i].1), Job::Fields(k) => FIELDS[k].1 };
         for (_, g, _) in SYMBOLS.iter().filter(|s| s.1 != "sites") {
             let n = c.iter().filter(|ch| ch.iter().any(|j| group_of(j) == Some(*g))).count();
@@ -435,5 +498,13 @@ mod tests {
         n.sort();
         n.dedup();
         assert_eq!(n.len(), 89);
+    }
+
+    #[test]
+    fn windows_symbols_are_unique() {
+        let mut n: Vec<_> = windows::symbols().iter().map(|s| s.0).collect();
+        n.sort();
+        n.dedup();
+        assert_eq!(n.len(), windows::symbols().len());
     }
 }

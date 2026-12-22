@@ -1,4 +1,4 @@
-use cinder_scan::{dis::Dis, image::Elf};
+use cinder_scan::{dis::Dis, image::{self, Elf}};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::time::Instant;
@@ -29,6 +29,28 @@ fn purge_at_once() {
     }
 }
 
+/// (peak resident, private now) memory of this process in MiB. Windows counts the peak working set,
+/// mapped pages of the scanned file included, and the memory committed.
+#[cfg(windows)]
+fn memory_mib() -> (u64, u64) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters { cb: u32, faults: u32, peak: usize, now: usize, pools: [usize; 4], committed: usize, peak_committed: usize }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters { cb: size, ..Default::default() };
+    // SAFETY: PROCESS_MEMORY_COUNTERS, with its size; the pseudo handle needs no closing.
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0 { return (0, 0); }
+    (c.peak as u64 >> 20, c.committed as u64 >> 20)
+}
+
+#[cfg(not(windows))]
+fn memory_mib() -> (u64, u64) { (status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024) }
+
 fn status_kib(key: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines()
         .find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -40,7 +62,7 @@ fn hex(h: impl AsRef<[u8]>) -> String { h.as_ref().iter().map(|b| format!("{b:02
 /// patcher/tests/dump_index.py's output for the same binary.
 fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
-    let img = Elf::open(path, cinder_scan::finders::scan_threads(None)?)?;
+    let img = image::open(path, cinder_scan::finders::scan_threads(None)?)?;
     let t_open = t.elapsed().as_secs_f64();
     let mut out = serde_json::Map::new();
     let (b, e) = img.funcs()?;
@@ -62,7 +84,7 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     let dis = Dis::new();
     let (mut h, mut n, mut text) = (Sha256::new(), 0usize, String::new());
     for i in (0..b.len()).step_by(500) {
-        for x in dis.disasm(&img, b[i] as u64, e[i] as u64)? {
+        for x in dis.disasm(&*img, b[i] as u64, e[i] as u64)? {
             text.clear();
             writeln!(text, "{:x} {} {} {}", x.address, x.size, x.mnemonic, x.op_str).unwrap();
             h.update(&text);
@@ -72,7 +94,7 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     out.insert("disasm".into(), serde_json::json!([n, hex(h.finalize())]));
     out.insert("seconds".into(), serde_json::json!({"open": t_open, "total": t.elapsed().as_secs_f64()}));
     out.insert("rss_mib".into(), serde_json::json!({
-        "peak": status_kib("VmHWM") / 1024, "anon": status_kib("RssAnon") / 1024, "file": status_kib("RssFile") / 1024}));
+        "peak": memory_mib().0, "anon": status_kib("RssAnon") / 1024, "file": status_kib("RssFile") / 1024}));
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }
@@ -86,8 +108,9 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
-/// indent 2). "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
-/// build. --progress (needs --out) prints one JSON line per event on stdout:
+/// indent 2), plus "fallbacks" when a symbol was not found by its own finder: {name: {"by": "anchor",
+/// "why": what its finder said}}. "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
+/// build and win-x64-<...> for a Windows one. --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
 /// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
 /// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
@@ -125,13 +148,13 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // given, or read on a thread of its own while the finders run.
     let given_sha = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()));
     let hasher = (given_sha.is_none() && threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
-    let img = Elf::open(path, threads)?;
+    let img = image::open(path, threads)?;
     let t_open = t.elapsed().as_secs_f64();
     let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
-    let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
+    let names: Vec<&str> = cinder_scan::finders::registry(&*img).symbols.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
     emit(serde_json::json!({"names": names}));
-    let found = cinder_scan::finders::scan(&img, only.as_deref(), profile, &mut |p| match p {
+    let found = cinder_scan::finders::scan(&*img, only.as_deref(), profile, &mut |p| match p {
         cinder_scan::finders::Progress::Look(i, n, name) => emit(serde_json::json!({"look": [i, n, name]})),
         cinder_scan::finders::Progress::Hit(name, rva) => emit(serde_json::json!({"hit": [name, rva]})),
     });
@@ -141,7 +164,12 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         (None, Some(t)) => t.join().map_err(|_| "hashing the binary failed")??,
         (None, None) => sha256_file(path)?,
     };
-    let text = serde_json::to_string_pretty(&cinder_scan::check::map(img.system, &found.symbols, &found.fields, &sha))?;
+    let mut map = cinder_scan::check::map(img.system(), &found.symbols, &found.fields, &sha);
+    if !found.fallbacks.is_empty() {
+        let by: serde_json::Map<_, _> = found.fallbacks.iter().map(|(n, f)| (n.clone(), serde_json::json!({"by": f.by, "why": f.why}))).collect();
+        map["fallbacks"] = by.into();
+    }
+    let text = serde_json::to_string_pretty(&map)?;
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
@@ -160,15 +188,15 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the regex, {tot:.3} s in all", st.len());
         for (p, r, t, n) in &st { eprintln!("    {r:6.3} s regex {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
     }
-    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB, {} MiB private at exit",
-        found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),
-        status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024);
+    let (peak, private) = memory_mib();
+    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {peak} MiB, {private} MiB private at exit",
+        found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64());
     Ok(())
 }
 
 /// The time and peak memory of a command, on stderr.
 fn stats(what: &str, t: Instant) {
-    eprintln!("cinder-scan: {what} {:.2} s, peak RSS {} MiB", t.elapsed().as_secs_f64(), status_kib("VmHWM") / 1024);
+    eprintln!("cinder-scan: {what} {:.2} s, peak RSS {} MiB", t.elapsed().as_secs_f64(), memory_mib().0);
 }
 
 /// Options and positional arguments: `flags` take no value, every other `--x` takes one.
@@ -272,6 +300,7 @@ usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors
        cinder-scan dis <phoenix binary> <addr> [--len N | --func]
        cinder-scan dump-index <phoenix binary> [strings...]
 <phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice).
+  scan and dump-index also read a Windows x64 one (Discord.exe: not every symbol yet); patcher/check.py checks those.
 scan: write the symbol map (vp-symbols.json).
 check: every symbol and field, grouped as patcher/cinder_symbols.py declares them, one report (text,
   or --json); --baseline: what moved, appeared or vanished since an earlier map; --out: also write the

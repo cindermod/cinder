@@ -17,12 +17,12 @@ pub fn parse_addr(s: &str) -> std::result::Result<u64, String> {
     v.map_err(|_| format!("{s:?} is not an address (0x-prefixed hex, or decimal)"))
 }
 
-pub struct Query<'a> { s: Scan<'a> }
+pub struct Query<'a> { s: Scan<'a>, img: &'a Elf }
 
 impl<'a> Query<'a> {
-    pub fn new(img: &'a Elf) -> Query<'a> { Query { s: Scan::new(img) } }
+    pub fn new(img: &'a Elf) -> Query<'a> { Query { s: Scan::new(img), img } }
 
-    fn img(&self) -> &Elf { self.s.img }
+    fn img(&self) -> &Elf { self.img }
 
     /// An address must lie in the image.
     fn in_image(&self, rva: u64) -> Result<()> {
