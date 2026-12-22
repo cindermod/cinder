@@ -386,6 +386,82 @@ def test_a_symbol_that_was_wrong_on_the_build_before(tmp_path, monkeypatch, agre
     assert w.end() == 0 and w.read("maps", "stable-win-x64-2.0.9.json")["symbols"]["loading_tip_text"]["rva"] == "0x99"
 
 
+def test_an_answer_takes_back_what_the_person_was_asked(tmp_path, monkeypatch):
+    """Nobody reads the patch. The AI finds out by itself and approves without waiting for a yes."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN}, "away", "ask")
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+    ai.ok("try_finder", names=["loading_tip_text"], edits=edit("loading_tip_text"))
+    end = time.monotonic() + 20
+    while not w.asked and time.monotonic() < end:
+        time.sleep(0.01)
+    got = ai.ok("next_result", wait_seconds=0)
+    assert got["event"] == "nothing yet" and "a person" in got["the_script"] and "takes your question back" in got["do"]
+    ai.ok("approve", checksum=r["checksum"], reason="read the code instead")
+    ai.next("finished")
+    assert w.end() == 0 and w.files("maps") and any("taken back" in line for line in w.log)
+    assert ("stable", "try") not in w.scans                              # it never ran
+
+
+def stream(ai, wait):
+    """An open next_result call of a client that takes a stream."""
+    c = http.client.HTTPConnection("127.0.0.1", ai.server.port, timeout=30)
+    c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+        "name": "next_result", "arguments": {"wait_seconds": wait}}}), {
+        "Authorization": f"Bearer {ai.server.token}", "Accept": "application/json, text/event-stream", "Mcp-Session-Id": ai.session})
+    return c, c.getresponse()
+
+
+def test_waiting_in_one_call(tmp_path, monkeypatch):
+    monkeypatch.setattr(mapai, "SIGN_OF_LIFE", 0.05)
+    reviewer = mapai.Reviewer(60, log=lambda text: None)
+    server = mapai.Server(reviewer)
+    try:
+        ai = Ai(type("W", (), {"server": server}))
+        c, r = stream(ai, 20)
+        assert r.status == 200 and r.headers["Content-Type"] == "text/event-stream"
+        assert r.readline() == b": still here\n"                          # before there is an answer
+        reviewer.tell("tried", found={"a": "0x1"})
+        rest = r.read().decode()
+        c.close()
+        message = json.loads(rest.split("data: ", 1)[1])
+        assert message["id"] == 7 and json.loads(message["result"]["content"][0]["text"]) == {"event": "tried", "found": {"a": "0x1"}}
+        # the connection breaks while it waits: what comes then isn't lost
+        c, r = stream(ai, 2)
+        r.readline()
+        r.close()
+        c.close()
+        time.sleep(0.3)
+        reviewer.tell("refused", why="x")
+        assert ai.next("refused")["why"] == "x"
+        # it breaks when nothing came: the last thing isn't told twice
+        c, r = stream(ai, 1)
+        r.readline()
+        r.close()
+        c.close()
+        time.sleep(1.5)
+        assert ai.ok("next_result", wait_seconds=0)["event"] == "nothing yet"
+    finally:
+        server.close()
+
+
+def test_it_reads_cinders_code_and_nothing_else(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+    used = ai.ok("symbol", name="theme_builtin")["used_in"]
+    assert any(x.startswith("runtime/ui/themes.cpp:") for x in used)
+    assert ai.ok("finder_source", file="runtime/ui/themes.cpp", find="ThemeDef")["of"] > 3
+    for bad in ("runtime/../tools/mapkey.py", "runtime/ui/../../tools/mapkey.h", "runtime/js/cinder.js", "runtime/nothing.cpp", "/etc/passwd", "tools/mapai.py"):
+        ai.no("finder_source", file=bad)
+    long = "what I looked at. " * 100
+    ai.ok("approve", checksum=r["checksum"], reason=long)
+    ai.next("finished")
+    assert w.end() == 0 and w.read("maps", w.files("maps")[0])["checks"]["ai"]["reason"] == long.strip()
+
+
 def test_a_failed_scan_is_mended_or_given_up(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9", PTB: "2.0.10"}, {"stable": {"broken": 1}, "ptb": {"broken": 1}})
     w.start()

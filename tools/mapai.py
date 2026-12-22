@@ -190,6 +190,7 @@ class Reviewer:
             return f.read()
 
     def tool_next_result(self, args, most=MAX_WAIT):
+        self.handed = None
         seconds = args.get("wait_seconds", most)
         end = self.clock() + min(max(float(seconds) if isinstance(seconds, (int, float)) else most, 0), most)
         with self.lock:
@@ -384,7 +385,7 @@ class Reviewer:
                 self.log(f"AI: {name} takes over from {self.name}")
             elif self.session != session:
                 self.log(f"AI: {name} is ready")
-            self.session, self.name, self.last = session, name, self.clock()
+            self.session, self.name, self.last, self.handed = session, name, self.clock(), None
             self.events.clear()
             if self.open and not self.busy:
                 self.events.append({"event": "result", "result": self.open["result"]})
