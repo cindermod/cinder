@@ -272,7 +272,8 @@ after a brotli decoder:
   `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
   venv is `<data>/.brotli-venv`, not in the temp folder: on a `/tmp` mounted `noexec` its C extension
   would not load. Only that case needs `python3-venv`, and the Linux preflight asks for it only then,
-  also before `--check-update` downloads a Discord update.
+  also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
+  a real run would, and leaves Discord's package packed.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
