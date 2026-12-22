@@ -36,7 +36,7 @@ const waiting = new Map<string, number>();
 
 export default definePlugin({
     name: "VoiceChatDoubleClick",
-    description: "Join voice chats via double click instead of single click",
+    description: "Join voice chats via double click instead of single click. On Cinder: only in the channel list, on Windows with Discord 2.0.101989. On other builds, or when the client is busy, one click still joins.",
     tags: ["Voice"],
     authors: [Devs.Ven, Devs.D3SOX],
 
