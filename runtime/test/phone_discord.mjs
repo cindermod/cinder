@@ -61,8 +61,9 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     const host = name => ({ children, ...props }) => jsx(name, { ...props, children });
 
     const files = {
-        "npm:react": () => ({ ...React }),
-        "npm:jsx": () => ({ ...jsxRuntime }),
+        // As in Discord: the code, and the module that hands it on, which is the one others depend on.
+        "npm:react/code": () => ({ ...React }), "npm:react": r => r("npm:react/code"),
+        "npm:jsx/code": () => ({ ...jsxRuntime }), "npm:jsx": r => r("npm:jsx/code"),
         "npm:react-native": () => ({
             Alert: { alert(title, text, buttons, options) { self.alerts.push({ title, text, buttons, options }); } },
             get View() { return "View"; }, get ScrollView() { return "ScrollView"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; },
