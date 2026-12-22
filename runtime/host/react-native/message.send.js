@@ -6,8 +6,9 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeSent } from "./lib/composer.js";
-import { note } from "./lib/note.js";
+import { note, offer } from "./lib/note.js";
 
+const SEND = "POST /channels/:id/messages";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
 export default cinder => {
@@ -44,6 +45,14 @@ export default cinder => {
         const location = options && options.location;
         if (!message || typeof message.content !== "string" || !message.content && !filesOf(options).length || typeof channelId !== "string" ||
             handled.has(message) || NOT_TYPED.has(location)) return go(message, options);
+        // Files would go out without what a plugin protects in them, when a crash has switched that plugin off.
+        const off = filesOf(options).length && cinder.isOn("Cinder") && cinder.crashed(SEND);
+        if (off) {
+            cinder.report("held");
+            if (fromBox) putBack(cinder, fromBox, options.attachmentsToUpload);
+            offer(cinder, off);
+            return new Promise(() => { });
+        }
         const before = bodyOf(message, options);
         const use = out => {
             const held = !out && isGuarded();

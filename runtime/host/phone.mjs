@@ -63,6 +63,8 @@ export function start({ boot, plugins, choices = {} }) {
                 if (trail) note(p.name);
                 try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`); } finally { if (trail) note(null); }
             }
+            // One that is always on runs without asking. Only a crash can switch it off.
+            for (const p of plugins) if (p.required) for (const q of C.plugins) if (q.name === p.name) q.required = !!saved(p.name, true);
             C.sync();
         } finally { syncing = false; }
     }
