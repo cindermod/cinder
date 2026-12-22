@@ -61,6 +61,8 @@ ringtone events (those rings win). Restart before each step: Phoenix keeps its p
 The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
 
 ## VoiceChatDoubleClick
+**Not fully tested.** Passed in Windows Sandbox build 3 (`4ae81307`). Nobody tried Narrator (step 6) yet.
+
 Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
 1. Plugin off: one click on the voice channel joins. Leave it again.
 2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
