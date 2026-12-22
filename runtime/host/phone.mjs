@@ -50,6 +50,7 @@ export function start({ boot, plugins, choices = {} }) {
     };
     const note = name => { trail[LANE] = name ? numberOf(name) : 0; trail[LANE + 2] = name ? STEP : 0; };
     if (trail) C.noteOwner = note;
+    if (link.engine) C.laterFrom = link.engine * 1e6;   // how often the runtime was thrown away before this one
     for (const name of boot) load(name);
 
     let syncing = false;

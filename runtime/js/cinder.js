@@ -1912,6 +1912,9 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        // For a host that starts the runtime again (a reset on phones): the numbers of answers that come later
+        // go on from here, so a client that still waits never takes a new one for its own.
+        set laterFrom(n) { laterSeq = n; },
         set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
