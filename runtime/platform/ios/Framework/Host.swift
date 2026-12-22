@@ -155,6 +155,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         store.onSecret = { log.hide($0) }
         self.store = store
         startedLocked = store.stillLocked
+        Self.keepOutOfBackups(folder)
         self.log = log
         self.folder = folder
         self.trail = trail
@@ -278,10 +279,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             self?.lock.withLock { self?.options[plugin] = JSON.value(state) as? [String: [String]] }
             self?.onChange?()
         }
-        let file = dataFile
+        let file = dataFile, folder = self.folder
         let load: @convention(block) () -> Any? = { (try? String(contentsOf: file, encoding: .utf8)) ?? NSNull() }
         let save: @convention(block) (String) -> Bool = {
-            try? FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            Self.keepOutOfBackups(folder)
             return (try? Data($0.utf8).write(to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
         }
         for (name, block) in ["now": now, "log": log, "wake": wake, "settingGet": get, "pluginSettings": all, "settingSet": set,
@@ -300,6 +302,13 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private static func files(_ folder: URL) throws -> [String] {
         do { return try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "running" } }
         catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) { return [] }
+    }
+    /// The plugins' data holds ids of servers and people, and all of it makes itself again. So it stays on this device,
+    /// like the crash notes. What is in the settings (rules, lists) does go into a backup, but for the secrets.
+    private static func keepOutOfBackups(_ folder: URL) {
+        var folder = folder, values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? folder.setResourceValues(values)
     }
     private static func empty(_ folder: URL) {
         for file in (try? files(folder)) ?? [] { try? FileManager.default.removeItem(at: folder.appendingPathComponent(file)) }
@@ -392,6 +401,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private static let trial = Bundle.main.object(forInfoDictionaryKey: "CinderTry") as? [String: [String]] ?? [:]
     @objc public var triedFeatures: [String] { Self.trial.keys.sorted() }
 
+    /// A part of Cinder in one of Discord's clients failed. The text can hold anything, so it goes to our own log only.
+    @objc(failed:text:) public func failed(_ part: String, _ text: String) { log.add(.error, part, text) }
     /// Features that are off after a crash.
     @objc public var featuresOff: [String] { crashes.offFeatures }
 
