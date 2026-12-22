@@ -417,8 +417,6 @@ export default definePlugin({
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
     },
 
-    // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
-    // is parsed for its stickers.
     flux: {
         READY() {
             keepRealTier();
@@ -426,12 +424,6 @@ export default definePlugin({
         },
         USER_UPDATE: keepRealTier,
         CHANNEL_SELECT({ channelId }: any) { if (asked && asked.channelId !== channelId) forgetQuestion(); },
-        INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
-        GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
-        GUILD_STICKERS_UPDATE(e: any) {
-            for (const [id, st] of stickers) if (st.guild_id === e.guildId) stickers.delete(id);
-            indexStickers(e.guildId, e.stickers);
-        },
     },
 
     httpRequest: {
