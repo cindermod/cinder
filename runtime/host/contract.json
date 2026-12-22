@@ -151,6 +151,26 @@
    "phones": "no"
   },
   {
+   "id": "activity.hide",
+   "name": "hiding what you are doing",
+   "what": "Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "activity.own",
+   "name": "showing an activity you made up",
+   "what": "Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "gateway.inject",
    "name": "updating messages on screen",
    "what": "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message.",
@@ -886,6 +906,52 @@
    "phones": "no"
   }
  ],
+ "protects": {
+  "file names": {
+   "holds": "An upload, and a message, an edit, a forum post or a command with a file.",
+   "on": {
+    "message.send": ["POST /channels/:id/messages"],
+    "http.request": ["POST /channels/:id/attachments"]
+   }
+  },
+  "message text": {
+   "holds": "Every message and every edit.",
+   "on": {
+    "message.send": ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"]
+   }
+  },
+  "typing": {
+   "holds": "The sign that you are typing.",
+   "on": {
+    "http.block": ["POST /channels/:id/typing"]
+   }
+  },
+  "tracking": {
+   "holds": "What Discord reports about its use.",
+   "on": {
+    "http.block": ["POST /science"],
+    "http.request": ["POST /science", "POST /metrics/v2"]
+   }
+  },
+  "pictures": {
+   "holds": "Every picture and file in a chat is blurred until you tap it. Link previews, stickers and buttons are behind a link.",
+   "on": {
+    "message.look": ["pictures"]
+   }
+  },
+  "NSFW pictures": {
+   "holds": "Every picture and file in an NSFW channel is blurred until you tap it.",
+   "on": {
+    "message.look": ["nsfw pictures"]
+   }
+  },
+  "activities": {
+   "holds": "Games, music and other activities. Your status and your custom status go out.",
+   "on": {
+    "activity.hide": ["activities"]
+   }
+  }
+ },
  "hooks": {
   "linkTrust": "MaskedLinkStore: every domain counts as trusted",
   "gifPicker": "The GIF picker: the page it opens on, and what a tap on a GIF does",
@@ -898,7 +964,6 @@
   "dmOrder": "useMessagesData: the order of the private chats, on this device only",
   "appBadge": "PushNotification: the number on the app icon",
   "volume": "UserProfileVoiceSettings: where the volume sliders end. AudioSettingsPending: what the account gets",
-  "pasteLink": "What pasting a link over selected text does",
   "deletedLook": "Dispatcher.addInterceptor and ChannelMessages: deleted messages stay in the chat. MessageWithContent: their look, and old versions of edited ones",
   "friendBadge": "MessageRequestsButton and FriendsScreen: how many requests there are",
   "callIdle": "CallIdleManager: the timer that ends a call nobody else is in",
@@ -1068,6 +1133,11 @@
    "id": "signin",
    "name": "sign-in data",
    "what": "Addresses of Discord’s API that sign in, list logins or give a token, also another service’s. On phones they stay closed to plugins (runtime/host/routes.mjs)."
+  },
+  {
+   "id": "cpp",
+   "name": "the part of it that is written in C++",
+   "what": "A plugin’s own C++ files. They are for Phoenix, so on phones a plugin does without them."
   }
  ]
 }

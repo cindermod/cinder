@@ -17,13 +17,13 @@ const CLOSED = /(^|-)(token|secret|password|passkey|credential|mfa|captcha|webho
 const NAMED = new Set(["invites", "reactions", "streams"]);
 
 // ---- Changing: everything else ----------------------------------------------------------------------------
-// Closed unless it is here, with the plugins of plugins.json that need it. A new one needs a reason: a plugin
+// Closed unless it is here, with the plugins that need it. A new one needs a reason: a plugin
 // must not be able to delete or leave a server, give it away, delete channels, roles or many messages, ban,
 // kick, remove friends, block, or accept an invite.
 //
 // What a plugin may ask for itself. only: the fields its body may have. own: only for a message of one's own.
 export const MAKE = {
-    "POST /channels/:id/messages": { for: ["customCommands", "greetStickerPicker", "petpet"] },
+    "POST /channels/:id/messages": { for: ["customCommands", "greetStickerPicker", "petpet", "spotifyShareCommands"] },
     "POST /channels/:id/greet": { for: ["greetStickerPicker"] },
     "POST /channels/:id/attachments": { for: ["addAttachments", "petpet"] },
     "PATCH /channels/:id/messages/:id": { for: ["addAttachments", "unsuppressEmbeds"], only: ["attachments", "flags"] },
@@ -101,6 +101,13 @@ export function mayAsk(method, url, body = "") {
 const ARRIVED = new Set(["POST /science", "POST /metrics/v2", "POST /channels/:id/typing", "POST /channels/:id/messages/:id/ack"]);
 export const stopped = route => ARRIVED.has(route) ? { status: 204, body: {} } : { status: 403, body: { code: 0, message: "Stopped by a plugin" } };
 
+// The kind of a request, for diagnostics: never its address.
+const KINDS = { "POST /science": "tracking", "POST /metrics/v2": "metrics", "POST /channels/:id/typing": "typing", "POST /channels/:id/messages/:id/ack": "read",
+    "POST /channels/:id/attachments": "upload", "POST /channels/:id/messages": "message", "POST /channels/:id/threads": "message", "POST /interactions": "command" };
+export const kindOf = route => has(KINDS, route) ? KINDS[route] : "other";
+// Whether Discord only reports something with it, and nobody waits for what comes of it.
+export const arrives = route => ARRIVED.has(route);
+
 const SECRET = /^(.*_)?(token|secret|password|ticket|session_id|session_id_hash)$/i;
 export const hide = value => JSON.stringify(value, (k, v) => SECRET.test(k) ? undefined : v);
 // kept: what was taken out at the top, to put it back into a changed copy. undefined when there was
@@ -114,6 +121,25 @@ export function split(value) {
         return undefined;
     });
     return deep ? undefined : { text, kept };
+}
+// A list with things to hide inside its items, as Discord's reports about its use have (an event's session). The
+// plugins see the items without that, and may only leave some out: back() puts Discord's own in their place.
+// undefined when an item comes back that wasn't there.
+export function splitList(value, name) {
+    const list = value && value[name];
+    if (!Array.isArray(list)) return undefined;
+    const rest = split(Object.assign({}, value, { [name]: [] }));
+    if (!rest) return undefined;
+    const own = new Map(list.map(item => [hide(item), item]));
+    return {
+        kept: rest.kept, text: hide(value),
+        back(body) {
+            const now = body[name];
+            if (!Array.isArray(now)) return undefined;
+            const items = now.map(item => JSON.stringify(item));
+            return items.every(t => own.has(t)) ? Object.assign({}, body, { [name]: items.map(t => own.get(t)) }) : undefined;
+        },
+    };
 }
 // The same question for a JSON text, without reading it.
 export const mayHaveSecrets = text => /"(?:[^"\\]*_)?(?:token|secret|password|ticket|session_id|session_id_hash)"\s*:/i.test(text);

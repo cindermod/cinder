@@ -17,8 +17,8 @@
 //   users: [user]      people Discord doesn't know, so that a mention has a name
 //   reply: message     the message it answers, where Discord doesn't have it. null: it was deleted
 //
-// A plugin that hides something says definePlugin({ holdsPictures: "nsfw" or "all" }). While it is on, pictures (in
-// NSFW channels, or all) stay blurred until it has called all() or channels(), and if it never does.
+// A plugin that hides something says definePlugin({ protects: ["pictures"] }), or ["NSFW pictures"]. While it is on, they
+// stay blurred until it has called all() or channels(), and if it never does.
 const C = globalThis.__cinder;
 
 export function messageLooks(plugin) {

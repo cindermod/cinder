@@ -5,7 +5,7 @@
 //                                                          all of this plugin's, whatever it had before
 //                  rule(plugin, { except: [ids] })         every message in an NSFW channel is blurred. null: none
 //                  spoken([plugins])                       the ones that are on and have said all they know. Until a
-//                                                          plugin with holdsPictures is in here, pictures are held back
+//                                                          plugin that protects pictures is in here, pictures are held back
 //                  gone(plugin)                            it is off: nothing of it is left
 import { isId, lookFrom } from "../looks.mjs";
 

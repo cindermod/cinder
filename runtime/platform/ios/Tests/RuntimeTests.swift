@@ -183,12 +183,12 @@ final class RuntimeTests: XCTestCase {
         let host = CinderHost(defaults: try defaults()), start = Date()
         XCTAssertEqual(host.evaluate("typeof __phone"), "object")
         print("MEASURE start of the runtime: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-        let shipped = Bundled.info.plugins.filter { ["as-is", "hook"].contains($0.verdict) }
+        let shipped = Bundled.info.plugins.filter { $0.leftOut == nil }
         XCTAssertGreaterThan(shipped.count, 90)
         for plugin in shipped {
             XCTAssertEqual(host.evaluate("__phone.load('plugin:\(plugin.folder)'); String(__cinder.plugins.some(p => p.name === '\(plugin.name)'))"), "true", plugin.name)
         }
-        XCTAssertTrue(Bundled.info.plugins.allSatisfy { ["as-is", "hook"].contains($0.verdict) || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
+        XCTAssertTrue(Bundled.info.plugins.allSatisfy { $0.leftOut == nil || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
     }
 
     /// What the runtime sends reaches the client, and one that is over gets nothing more.
@@ -430,6 +430,22 @@ final class RuntimeTests: XCTestCase {
         _ = host.evaluate("1")
         XCTAssertEqual([host.isOn("NoTrack"), host.isOff("NoTrack")], [true, true])
         XCTAssertFalse(host.running.contains("NoTrack"))
+    }
+
+    /// A plugin that protects something counts as on when nobody can say, and can always be switched off.
+    func testProtectorsWithoutTheRuntime() throws {
+        let store = try defaults(), host = CinderHost(defaults: store, trail: Trail(file: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)))
+        XCTAssertEqual(host.protectors, ["NoTrack"], "the one that is always on")
+        SettingsStore(defaults: store).set("AnonymiseFileNames", "enabled", true)
+        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames"])
+        host.decide("AnonymiseFileNames", again: false)
+        XCTAssertFalse(host.isOn("AnonymiseFileNames"), "switched off, although no crash is the reason")
+        store.set(Data("{broken".utf8), forKey: SettingsStore.key)
+        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames", "SilentTyping"])
+        XCTAssertFalse(host.isOn("TextReplace"), "one that protects nothing stays off")
+        host.decide("SilentTyping", again: false)
+        XCTAssertFalse(host.isOn("SilentTyping"), "there are settings again")
+        XCTAssertEqual(Bundled.info.plugins.first { $0.name == "AnonymiseFileNames" }?.protectsLine, "Protects: file names")
     }
 
     @MainActor func testDrafts() async throws {

@@ -8,15 +8,23 @@ import os
 enum Bundled {
     struct Plugin: Decodable {
         struct Option: Decodable {
-            struct Choice: Decodable { let label: String; let value: JSON }
+            struct Value: Decodable { let label: String; let value: JSON }
             let key: String, type: Int, description: String
-            let `default`: JSON?, choices: [Choice]?, multiline: Bool?, markers: [Double]?
+            let `default`: JSON?, options: [Value]?, multiline: Bool?, markers: [Double]?
         }
         let folder: String, name: String, description: String, authors: [String]
-        let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
+        let enabledByDefault: Bool, required: Bool, hidden: Bool
+        /// Why it isn't on phones. Not there for one that is.
+        let leftOut: String?
         let options: [Option]
         let hides: [String]?
+        let protects: [String]?
 
+        /// What waits, or isn't sent, when the plugin is on and can't do its work.
+        var protectsLine: String? {
+            guard let protects, !protects.isEmpty else { return nil }
+            return "Protects: " + protects.joined(separator: ", ")
+        }
         /// Which of Discord's own rows it can hide in a menu. The menu itself doesn't say so.
         var hidesLine: String? {
             guard let hides, !hides.isEmpty else { return nil }
@@ -131,8 +139,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc(isOn:) public func isOn(_ name: String) -> Bool {
         if name == "Cinder" { return store.changesMessages }
         guard let plugin = Bundled.info.plugins.first(where: { $0.name == name }) else { return false }
-        return plugin.required || store.isOn(name, byDefault: plugin.enabledByDefault)
+        return plugin.required || store.isOn(name, byDefault: plugin.enabledByDefault) || store.isBroken && plugin.protects != nil
     }
+
+    /// The plugins that the user has on and that protect something, for a start in which nothing of Cinder runs.
+    @objc public var protectors: [String] { Bundled.info.plugins.filter { $0.protects != nil && isOn($0.name) }.map(\.name) }
 
     /// Whether a crash has switched this plugin off, although the user has it on (isOn). While that is so,
     /// what it protects isn't sent (docs/host-contract.md).
@@ -140,7 +151,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// What the user says to that: run the plugin again, or switch it off.
     @objc(decide:again:) public func decide(_ name: String, again: Bool) {
-        guard isOff(name), Bundled.info.plugins.contains(where: { $0.name == name }) else { return }
+        // Running it again is an answer to a crash. Switching it off is always possible.
+        guard isOff(name) || !again, Bundled.info.plugins.contains(where: { $0.name == name }) else { return }
         crashes.switched(name, on: again)
         store.set(name, "enabled", again)
         changed(name, "enabled")

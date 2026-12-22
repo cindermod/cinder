@@ -20,6 +20,12 @@ export function read(text) {
     return typeof value?.pending === "number" && Object.keys(value).length === 1 ? { pending: value.pending } : { body: value };
 }
 
+// An answer, with the protecting plugins that have seen the request to the end: { ..., saw: [names] }. An answer alone
+// doesn't prove that: "unchanged" is also what comes when nobody was asked.
+export const seen = answer => { const saw = globalThis.__cinder?.saw?.() ?? []; return saw.length ? { ...answer, saw } : answer; };
+// The protecting plugin that failed, when that is why something must not be sent: { failed: name }.
+export const failed = () => { const name = globalThis.__cinder?.failed?.(); return name ? { failed: name } : {}; };
+
 // prefix: how __cinder.http and gatewayWant name it. field: where plugins declare it.
 export const http = (prefix, field, from, closed = () => false) => host => {
     const told = new Set();

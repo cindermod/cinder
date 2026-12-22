@@ -5,7 +5,7 @@
 // What is drawn is known before (features/message.look.js), so a row costs a look into a map, and once per version of
 // a message a copy of it. Nothing is asked, and nothing waits.
 //
-// A plugin that is on and hides pictures (holdsPictures) may not have said yet which: the runtime is starting, or
+// A plugin that is on and protects pictures may not have said yet which: the runtime is starting, or
 // doesn't work. Until then pictures are blurred, and what can't be blurred is left out, with a link that shows it.
 // The saved settings say which plugins are on, so it is right from the first moment, and over when the user switches
 // the plugin off, with or without the runtime.
@@ -44,8 +44,8 @@ export default cinder => {
         at = now;
         const before = `${[...on]} ${holds}`;
         on = new Set([...layers.keys()].filter(name => cinder.isOn(name)));
-        const silent = cinder.guarded().map(g => g.split(":")).filter(([name]) => !spoken.includes(name)).map(([, what]) => what);
-        holds = silent.includes("all") ? "all" : silent.length ? "nsfw" : "";
+        const silent = what => cinder.protectors(what).some(g => !spoken.includes(g.name));
+        holds = silent("pictures") ? "all" : silent("nsfw pictures") ? "nsfw" : "";
         if (holds && timer === undefined) timer = setTimeout(() => { timer = undefined; at = 0; settings(); }, AGAIN);
         if (before === `${[...on]} ${holds}`) return;
         merged.clear();

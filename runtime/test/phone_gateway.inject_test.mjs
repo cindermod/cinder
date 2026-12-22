@@ -129,12 +129,12 @@ const errors = p => p.log.filter(l => l.startsWith("error"));
 }
 {   // ---- off unless something uses it ----
     const chat = makeChat(), p = await start(chat, { without: ["http.block", "http.url", "http.request", "http.response"] });
-    const D = p.discord.r, post = D(PATH).post, { getUser } = D(USERS).default, { getMessageByReference } = D(REPLIES).default, edit = D("modules/messages/canEditMessage.tsx").default;
+    const D = p.discord.r, { getUser } = D(USERS).default, { getMessageByReference } = D(REPLIES).default, edit = D("modules/messages/canEditMessage.tsx").default;
     await chat.receive(p, "MESSAGE_CREATE", message());
-    ok("nothing of Discord's is replaced", D(PATH).post === post && D(USERS).default.getUser === getUser && D(REPLIES).default.getMessageByReference === getMessageByReference && D("modules/messages/canEditMessage.tsx").default === edit);
+    ok("nothing of Discord's is replaced", D(USERS).default.getUser === getUser && D(REPLIES).default.getMessageByReference === getMessageByReference && D("modules/messages/canEditMessage.tsx").default === edit);
     bot(p, { content: "x" });
     await p.settle();
-    ok("only then", D(PATH).post !== post && D("modules/messages/canEditMessage.tsx").default !== edit && D(USERS).default.getUser === getUser);
+    ok("only then", D("modules/messages/canEditMessage.tsx").default !== edit && D(USERS).default.getUser === getUser);
 }
 const reply = more => message({ type: 19, message_reference: { type: 0, channel_id: CHANNEL, message_id: "400000000000009999" }, ...more });
 {   // ---- a Discord without it ----

@@ -88,17 +88,21 @@ struct PluginPage: View {
     let plugin: Bundled.Plugin
 
     private var available: Bool { runtime.isAvailable(plugin) }
+    /// On, but it can't work here. What it protects is held back all the same, so the switch must say so and work.
+    private var holds: Bool { !available && plugin.protects != nil && runtime.host.isOn(plugin.name) }
 
     var body: some View {
         Form {
             Section {
-                Toggle("Use this plugin", isOn: Binding(get: { available && runtime.isOn(plugin) }, set: { runtime.setOn(plugin.name, $0) }))
-                    .disabled(!available || plugin.required && runtime.crashLine(plugin.name) == nil)
+                Toggle("Use this plugin", isOn: Binding(get: { holds || available && runtime.isOn(plugin) }, set: { runtime.setOn(plugin.name, $0) }))
+                    .disabled(!available && !holds || plugin.required && runtime.crashLine(plugin.name) == nil)
                     .accessibilityIdentifier("enabled")
             } header: { Text(plugin.description).textCase(nil).font(.subheadline) } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
+                    if holds { Text("It is on, but it can’t work right now. What it protects isn’t sent without asking you.").foregroundStyle(.orange).accessibilityIdentifier("holds") }
+                    if let line = plugin.protectsLine { Text(line).accessibilityIdentifier("protects") }
                     if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
                     if !plugin.authors.isEmpty { Text("By " + plugin.authors.joined(separator: ", ")) }
                 }
@@ -145,10 +149,10 @@ private struct OptionView: View {
             section { Toggle(title, isOn: Binding(get: { value as? Bool ?? false }, set: { save($0) })).accessibilityIdentifier(option.key) }
         case 4:
             section {
-                let choices = option.choices ?? []
-                Picker(title, selection: Binding(get: { choices.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
-                                                 set: { if choices.indices.contains($0) { save(choices[$0].value.value) } })) {
-                    ForEach(choices.indices, id: \.self) { Text(choices[$0].label).tag($0) }
+                let options = option.options ?? []
+                Picker(title, selection: Binding(get: { options.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
+                                                 set: { if options.indices.contains($0) { save(options[$0].value.value) } })) {
+                    ForEach(options.indices, id: \.self) { Text(options[$0].label).tag($0) }
                 }
             }
         case 5:

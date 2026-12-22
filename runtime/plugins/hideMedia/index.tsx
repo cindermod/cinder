@@ -120,7 +120,8 @@ export default definePlugin({
     description: "Hide attachments and embeds for individual messages via hover button",
     tags: ["Chat", "Appearance"],
     authors: [Devs.Ven, Devs.c0nnorgg],
-    holdsPictures: "all",   // on phones: blurred until it has said which messages
+    requires: ["message.look"],
+    protects: ["pictures"],   // on phones: blurred until this has said which messages
 
     contextMenus: {
         message(children, { message }) {

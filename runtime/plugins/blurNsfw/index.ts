@@ -175,7 +175,8 @@ export default definePlugin({
     tags: ["Privacy", "Appearance"],
     authors: [Devs.Ven],
     settings,
-    holdsPictures: "nsfw",   // on phones: blurred until it has said which
+    requires: ["message.look"],
+    protects: ["NSFW pictures"],   // on phones: blurred until this has said in which channels
 
     shouldBlur(channel?: { id: string; }) {
         return shouldBlur(channel?.id);

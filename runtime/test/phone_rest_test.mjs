@@ -84,13 +84,13 @@ const settled = async (p, promise) => { for (let i = 0; i < 4; i++) { await p.se
     for (const [what, method, url, body] of [["pausing invites", "PATCH", "/guilds/1", { features: ["INVITES_DISABLED"] }], ["embeds of a message", "PATCH", "/channels/1/messages/101", { flags: 4 }], ["files of a message", "PATCH", "/channels/1/messages/100", { attachments: [] }],
         ["opening a private chat", "POST", "/users/@me/channels", { recipients: ["2"] }], ["muting a server", "PATCH", "/users/@me/guilds/1/settings", { muted: true }]]) check(`${what}: open`, await asks(method, url, body), true);
 
-    // Every rule names plugins that are in our table, run on phones and really do it.
+    // Every rule names plugins that are there, run on phones and really do it.
     const { readFileSync, readdirSync } = await import("node:fs");
-    const at = f => new URL(f, import.meta.url), table = JSON.parse(readFileSync(at("../host/plugins.json"), "utf8"));
+    const at = f => new URL(f, import.meta.url), { decided, folders } = await import("../host/build.mjs");
     const wrong = [], stores = readFileSync(at("../js/cinder/stores.js"), "utf8");
     for (const [route, who] of [...Object.entries(MAKE).map(([r, m]) => [r, m.for]), ...Object.entries(SEE)]) {
         if (!who.length && !(route in SEE && stores.includes(`"${route}"`))) wrong.push(route);   // or only for the stores
-        for (const folder of who) if (!table[folder] || ["no", "ask"].includes(table[folder].verdict) || !readdirSync(at("../plugins")).includes(folder)) wrong.push(`${route} ${folder}`);
+        for (const folder of who) if (!folders.includes(folder) || decided.leftOut[folder] || decided.offLimits[folder]) wrong.push(`${route} ${folder}`);
     }
     for (const [route, who] of Object.entries(SEE)) for (const folder of who) {
         const text = readdirSync(at(`../plugins/${folder}`)).filter(f => /\.tsx?$/.test(f)).map(f => readFileSync(at(`../plugins/${folder}/${f}`), "utf8")).join("");
