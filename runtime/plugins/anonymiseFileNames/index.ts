@@ -21,7 +21,9 @@ const enum Methods {
     Timestamp,
 }
 
-const tarExtMatcher = /\.tar\.\w+$/;
+// What stays of a name is its ending, and only what looks like one: "Contract v1.2 Anna Svensson" has none, and
+// what comes after its last dot says who it is about.
+const extMatcher = /(\.tar)?\.[a-z0-9]{1,5}$/i;
 
 const settings = definePluginSettings({
     anonymiseByDefault: {
@@ -61,19 +63,22 @@ const settings = definePluginSettings({
 // "<channel>/<original name>" -> anonymised name, so the message names a file the same way its own
 // upload slot did. Per channel and per file: uploads waiting in other channels keep theirs.
 const renamed = new Map<string, string>();
+// The names made here. A phone changes the message first and uploads afterwards, with the new name: that one stays.
+// Without the ending, which can be another one after a conversion.
+const made = new Set<string>();
+const plain = (name: string) => name.replace(extMatcher, "");
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 
 function anonymise(channelId: string, originalFileName: string) {
-    if (typeof originalFileName !== "string") return originalFileName;
+    if (typeof originalFileName !== "string" || made.has(plain(originalFileName))) return originalFileName;
     const key = `${channelId}/${originalFileName}`;
     // Named in its upload slot already: the message names it the same way, also when the setting
     // was switched off in between (the uploaded file already went out under that name).
     if (renamed.has(key)) return renamed.get(key)!;
     if (!settings.store.anonymiseByDefault) return originalFileName;
 
-    const tarMatch = tarExtMatcher.exec(originalFileName);
-    const extIdx = tarMatch?.index ?? originalFileName.lastIndexOf(".");
-    const ext = extIdx !== -1 ? originalFileName.slice(extIdx) : "";
+    const found = extMatcher.exec(originalFileName);
+    const ext = found?.index ? found[0] : "";   // ".name" is all name
 
     const newFilename = (() => {
         switch (settings.store.method) {
@@ -90,6 +95,8 @@ function anonymise(channelId: string, originalFileName: string) {
         }
     })() ?? originalFileName;
 
+    if (newFilename !== originalFileName) made.add(plain(newFilename));
+    if (made.size > 200) made.delete(made.values().next().value!);
     renamed.set(key, newFilename);
     if (renamed.size > 200) renamed.delete(renamed.keys().next().value);
     return newFilename;
@@ -103,7 +110,7 @@ export default definePlugin({
     settings,
     // Runs before slow plugins (Translate), and a message is never sent without it where the host
     // can stop it (js/cinder.js "answers that come later").
-    protects: "file names",
+    protects: ["file names"],
 
     httpRequest: {
         "POST /channels/:id/attachments"(body, { path }) {
