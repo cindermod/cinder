@@ -48,7 +48,7 @@ class World:
         monkeypatch.setattr(am, "_ask", self._person)
         monkeypatch.setattr(mapfix, "cargo", lambda: None)
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as t:
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
             exe = make_pe(b"\x90" * 0x40)
             info = tarfile.TarInfo("files/Discord.exe")
             info.size = len(exe)
@@ -58,8 +58,12 @@ class World:
         import hashlib
         self.feed_sha = hashlib.sha256(self.package).hexdigest()
 
-    def _person(self, text):
+    def _person(self, text, stop=None):
         self.asked.append(text)
+        if self.person == "away":                                         # nobody answers
+            while not stop():
+                time.sleep(0.01)
+            return None
         return self.person
 
     def poll(self, *a):

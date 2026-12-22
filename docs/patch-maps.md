@@ -152,7 +152,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - If all of that passes, the status is `verified-static`. Otherwise it is `experimental`. `checks.static` says which, and why. `build` exits 1 when the gate fails.
 - **Output:** `<out>/<channel>-<platform>-<arch>-<build>.json` (unsigned), its `.debug.jsonc` and `<out>/index.json`. The index lists each map's name, discord, status, cinder_min, checks, whether it is signed, and its sha256. A signed map is never overwritten.
 - **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest build of every channel, platform and arch it serves. For each target an adapter can scan, and that has no map in `--out` yet, it:
-  - downloads the full `.distro` and checks its sha256;
+  - downloads the full `.distro` and checks its sha256 ([what it doesn't trust](all-maps.md#what-it-doesnt-trust));
   - unpacks it in Python (a brotli tar; the app is under `files/`) into a new folder of this run, `<work>/run-<random>/<channel>-<platform>-<arch>-<build>/stock/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
   - builds the map.
   - A target no adapter can scan is listed as `not scannable: <why>`, and one that fails as `failed: <error>`. Neither stops the run.

@@ -148,19 +148,26 @@ Disable file logging to stop future writes.
 
 ## Where the signing key lives
 
-Maps are built and signed automatically on one build machine of Inimi's (docs/map-schedule.md). The
-signing key is stored there for the job's user only: a DPAPI-protected file (CurrentUser) on
-Windows, a 0600 file of a dedicated user (or a systemd credential) on Linux. Nothing prints it, and
-the job signs only maps that passed the static gate. **Whoever controls that machine, or that
-user account, can sign maps**, and a signed map is applied by every Cinder install whose Discord
-build and file hashes it matches. The map can still only patch the files it was made for, and the
-bytes it writes are visible in the published map, but they could be any code. That machine is
-therefore part of what has to stay secure; a compromise of it counts as a compromise of the key.
+Making maps and signing them are separate (docs/map-schedule.md). The program that downloads Discord's
+builds and takes them apart (tools/mapjob.py) runs as a user without the signing key and without a login
+to the map server, and doesn't start as a user who has the key. It leaves unsigned maps in a folder.
+
+Inimi signs them by hand, with a password. A signer that runs by itself exists (tools/mapsign.py) and is
+switched off; only Inimi can switch it on. It reads only the maps, as if an attacker had written them: the
+build has to be the one Discord offers now, a Linux or Mac map must change no file, and a Windows map must
+change exactly what Cinder's patcher does, byte for byte, with only addresses free. It can't notice a wrong
+address, which can make Discord crash.
+
+Where the key is stored for that signer, it belongs to the signer's user only: a DPAPI-protected file
+(CurrentUser) on Windows, a 0600 file on Linux. Nothing prints it. **Whoever controls that user account can
+sign maps**, and a signed map is applied by every Cinder install whose Discord build and file hashes it
+matches. The map can still only patch the files it was made for, and the bytes it writes are visible in the
+published map, but they could be any code. A compromise of that account counts as a compromise of the key.
 
 ## If the patch map signing key is compromised
 
 We publish a release with a new public key, and that release refuses maps signed with the old
-key; the build machine gets the new key and the published maps are re-signed with it (the steps are
+key, and the published maps are signed again with the new one (the steps are
 in docs/map-schedule.md, "Rotating the key"). We also say so in the release notes and in this repository. Until you update, the installer
 can still fall back to scanning Discord locally, which uses no maps at all.
 

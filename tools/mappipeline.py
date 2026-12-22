@@ -499,7 +499,7 @@ def main(argv=None):
     s.add_argument("--key-store", nargs="?", const="", metavar="PATH",
                    help="unattended: the key stored by key-setup (default place, or PATH); only "
                         "verified-static or better maps are signed")
-    k = sub.add_parser("key-setup", help="store the signing key for the scheduled job (asks for the password once)")
+    k = sub.add_parser("key-setup", help="store the signing key for the user who signs (asks for the password once; never for the job's user)")
     k.add_argument("--key-store", metavar="PATH", help="where (default: mapkey.default_path())")
     i = sub.add_parser("index", help="rewrite DIR/index.json")
     i.add_argument("out")
@@ -611,7 +611,7 @@ def main(argv=None):
             return 1
         finally:
             del password
-        print(f"stored the signing key for this user at {path} (the job signs with --key-store)")
+        print(f"stored the signing key for this user at {path} (sign with --key-store)")
         return 0
     if a.cmd == "sign":
         if bool(a.map) == bool(a.all):

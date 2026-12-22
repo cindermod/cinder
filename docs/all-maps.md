@@ -68,6 +68,20 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 - A map that gets replaced moves to `replaced/`. A map and its readable copy are put in place together, or not at all.
 - Two runs, or a run and `clean`, can't use the folder at the same time. The system holds the lock, so a crash doesn't leave it behind.
 
+## What it doesn't trust
+
+Everything that comes from the internet is treated as if somebody else could have written it (`tools/discord_manifests.py`, `tools/mapplatforms.py`):
+
+- **Addresses:** the manifests only from `updates.discord.com`, packages only from `*.dl2.discordapp.net`, always over https. A redirect to anywhere else isn't followed.
+- **The manifest:** the build number, the sha256, the size and the address are checked before anything uses them. A manifest of more than 1 MB is refused.
+- **Downloads** stop at the size in the manifest, and never go over 1 GB.
+- **Unpacking** counts as it goes. It stops at 20 times the package's size or 4 GB, at a file of 2 GB, and at 100,000 files. Discord's largest package today is 0.36 GB and unpacks to 1.0 GB. Only ordinary files are written, never outside the folder. A package with parts that Discord's don't have is refused.
+- **Nothing from a package is started.** The scan reads the files.
+
+Only https protects the manifest itself: Discord doesn't sign it. Somebody who controls Discord's servers can give you a wrong package. So look at what a report says before you sign.
+
+`report.json`, `report.md`, `state.json` and `logs/` say `<root>`, `<cinder>` and `~` instead of the real folders, so they can be passed on without your user name. The files in `work/` have the real paths.
+
 ## Disk space
 
 A package is 220 to 360 MB. A run over everything that can be done today leaves about 2.7 GB of them, and each Windows scan also leaves the copy of Discord that it patched. Every run ends with a line that says how much there is. To free it:
@@ -103,8 +117,8 @@ A build that failed isn't scanned again until its finders change, because the an
 
 ## Needs
 
-Python 3.11 or newer, `brotli`, and the packages in `patcher/requirements-scan.txt`. For Linux maps also `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`. Without it, the Python scan runs. It takes minutes and more than 2 GB.
+Python 3.11 or newer, `brotli` 1.2 or newer, and the packages in `patcher/requirements-scan.txt`. For Linux maps also `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`. Without it, the Python scan runs. It takes minutes and more than 2 GB.
 
 It runs on Windows, Linux and macOS, and every target can be made on every one of them.
 
-Tests: `tools/test_allmaps.py`, with a made-up feed and made-up scans.
+Tests: `tools/test_allmaps.py`, with a made-up feed and made-up scans, and `tools/test_unpack_limits.py`, with hostile packages.
