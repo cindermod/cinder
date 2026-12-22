@@ -51,7 +51,7 @@ node tools/commit-title.mjs --range origin/main..HEAD
 [PROGRESS.md](PROGRESS.md) lists every Vencord plugin (and the other parts of Cinder) with a status
 emoji. A PR that changes a plugin's status updates its row there and in `docs/plugin-status.md`,
 moves "Last updated", and runs `node tools/progress-counts.mjs --write`, which recounts both files'
-summary lines from their tables. Run it again after merging main into a branch: git merges those
+summary lines from their tables, and the counts in README.md. Run it again after merging main into a branch: git merges those
 lines without recounting them. `runtime/test/progress_counts_test.mjs` fails while they are stale.
 Keep each note to one short line.
 
