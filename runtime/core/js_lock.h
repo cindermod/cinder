@@ -326,9 +326,10 @@ private:
 // READY's lock: take(wait_ms), which takes the JS lock within wait_ms (true) or gives up (false),
 // once the startup is over, all within limit_ms of READY's coming. A sync that began between the
 // wait and the lock (it then waits for the lock before its first plugin) is let go first and waited
-// for again. Not over by then: missed(the plugins not started yet) is told, and READY takes the lock
-// between two plugins (take(late_lock_ms)) and goes on with those started so far. False: READY goes
-// to Phoenix without the plugins' rewrite (JS stayed busy).
+// for again. Not over by then: READY takes the lock between two plugins (take(late_lock_ms)) and goes
+// on with those started so far; missed(the plugins not started yet) is told once it has the lock (or
+// gave up on it), so a plugin that started while READY waited for the lock isn't named (a plugin
+// starts under the lock), and not at all when the startup ended meanwhile. False: READY goes to Phoenix without the plugins' rewrite (JS stayed busy).
 template <class Take, class Missed>
 bool js_lock_after_startup(JsStartup& startup, JsLock& lock, uint32_t limit_ms, Take&& take, Missed&& missed,
                            uint32_t late_lock_ms = kReadyLateLockMs) {
@@ -336,9 +337,10 @@ bool js_lock_after_startup(JsStartup& startup, JsLock& lock, uint32_t limit_ms, 
     const Clock::time_point deadline = Clock::now() + std::chrono::milliseconds(limit_ms);
     for (;;) {
         if (!startup.wait_until(deadline)) {
-            missed(startup.pending());
             startup.give_up();
-            return take(late_lock_ms);
+            const bool got = take(late_lock_ms);
+            if (!got || startup.running()) missed(startup.pending());   // (over by then: none missed)
+            return got;
         }
         auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
         if (!take(left > 1 ? (uint32_t)left : 1u)) return false;

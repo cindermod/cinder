@@ -482,6 +482,21 @@ int main() {
             CHECK(r.ms >= limit && r.ms < limit + late + 40.0);
             CHECK(again.late && !again.ok && again.ms < late + 40.0);
         }
+        // the limit comes during a slow plugin's start: READY takes the lock after it, and names only
+        // the plugins that still haven't started then (not the one it waited for)
+        {
+            Startup s;
+            s.start_ms = 40;
+            std::thread t([&] { s.run(); });
+            while (!s.loaded) std::this_thread::yield();
+            Ready r = ready(s, 50, 200);
+            t.join();
+            std::string m;
+            for (auto& n : r.missed) m += n;
+            printf("R: the limit during a slow start: READY saw %d of %d started, went on without %s\n", r.saw, all, m.c_str());
+            CHECK(r.late && r.ok && r.saw >= 1 && r.missed.size() == (size_t)(all - r.saw));
+            CHECK(m.find(s.names[r.saw - 1]) == std::string::npos);
+        }
         // the startup never comes (the plugins' start never called): READY goes on after its limit,
         // with the lock, without all of them
         {
