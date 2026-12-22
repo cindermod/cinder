@@ -24,12 +24,15 @@
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
+#include "ui/hover_colors.h"
 #include "ui/tooltip.h"
 #include "core/log.h"
 #include "core/settings.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
+void click_actions_hover_end();
+static void redraw_slot(const std::string& name, bool from_event = false);
 
 namespace {
 
@@ -67,8 +70,15 @@ void on_press(uint64_t id, int button, uint64_t) {
     if (g_click) g_click(id, button);
 }
 void add_press(uint8_t* div, uint64_t id) { click_actions_add_press(div, id, &on_press); }
+HoverColors g_hover_colors;   // under g_mu
 void on_hover(uint64_t id, bool on) {   // to JS as buttons 3 (enter) and 4 (leave)
     if (native_page_hover(id, on)) return;
+    std::string in;   // the slot to redraw, for an element that changes colour
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        if (const std::string* s = g_hover_colors.slot(id)) in = *s;
+    }
+    if (!in.empty()) redraw_slot(in, true);
     if (g_click) g_click(id, on ? 3 : 4);
 }
 
@@ -390,6 +400,7 @@ void modal_capture(void* window, void* app);   // ui/modal.cpp
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 bool modal_redraw_pane();
 void modal_redraw_front();
+void modal_redraw_front_from_event();
 #endif
 namespace {
 
@@ -757,9 +768,15 @@ bool user_panels_install(uint8_t* exe) {
 
 // A slot changed: draws again what shows it. A modal's slot and a plugin setting's component are in
 // Cinder's own view; the chat bar's buttons are in the chat pane. The others are in Phoenix's views.
-static void redraw_slot(const std::string& name) {
+// from_event: on the UI thread, in a mouse event.
+static void redraw_slot(const std::string& name, bool from_event) {
 #ifdef __linux__
-    if (name.starts_with("modal:")) { modal_redraw_front(); return; }
+    if (name.starts_with("modal:")) { from_event ? modal_redraw_front_from_event() : modal_redraw_front(); return; }
+#else
+    (void)from_event;
+    // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
+    // setting, openModal).
+    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
 #endif
     if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
@@ -778,6 +795,7 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         std::lock_guard<std::mutex> lk(g_mu);
         bool had = g_slots.count(name) != 0;
         if (node) g_slots[name] = node; else g_slots.erase(name);
+        g_hover_colors.set_slot(name, node.get());
         if (int bit = hook_slot_bit(name); bit >= 0) {
             if (node) g_hook_slots.fetch_or(1u << bit); else g_hook_slots.fetch_and(~(1u << bit));
         }
@@ -786,11 +804,11 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name == "message-top") g_message_top = node != nullptr;
     }
     redraw_slot(name);
-#ifdef _WIN32
-    // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
-    // setting, openModal).
-    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
-#endif
+}
+
+void ui_inject_hover_end() {
+    click_actions_hover_end();
+    native_page_request_redraw();
 }
 
 void ui_inject_message(void* sret, uint64_t id) {

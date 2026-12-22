@@ -84,6 +84,7 @@ extern int cinder_import_vencord(const std::string& text);   // core/import_venc
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -3414,6 +3415,11 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             if (S) S[0x27d] = 5;   // kCursor: pointer
         }
         if (hv) ui_inject_add_hover(out.b, id);
+#ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
+        // "hbg": the background while the mouse is over it (ui/hover_colors.h).
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
+            tree_style(out, nlohmann::json{{"bg", *h}});
+#endif
     }
 }
 

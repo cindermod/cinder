@@ -795,6 +795,13 @@ void modal_redraw_front() {
     if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_front();
     else g_redraw.want_window();
 }
+// The same from a mouse event (UI thread, inside Phoenix's own App update, as its listeners notify):
+// the next frame shows it, one sooner than a request.
+void modal_redraw_front_from_event() {
+    void* app = g_app.load(std::memory_order_relaxed);
+    if (g_frame_hooked && g_notify && app) notify_front(app);
+    else modal_redraw_front();
+}
 // Something waits for a render, any one (core/toast.cpp).
 void modal_redraw_any() {
     if (!g_frame_hooked) return;
