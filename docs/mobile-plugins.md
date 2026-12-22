@@ -6,11 +6,11 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 
 | | Plugins |
 | --- | --- |
-| Work from their normal file once the host functions exist | 73 |
-| Also need a hook of their own in the phone client | 22 |
+| Work from their normal file once the host functions exist | 74 |
+| Also need a hook of their own in the phone client | 19 |
 | Need something phones don’t have for now | 7 |
 | Left out of the port | 5 |
-| Make no sense on a phone | 12 |
+| Make no sense on a phone | 14 |
 | **All** | **119** |
 
 ## Order of the work
@@ -23,11 +23,11 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | 1. Reading events, requests to Discord | `gateway.events` `rest` `http.request` `http.block` `http.url` | 5 | 9 | AnonymiseFileNames, BetterSearch, NoReplyMention, NoTrack, SilentTyping |
 | 2. Menus, windows, messages to the user | `toast` `notice` `notify` `navigate` `modal` `menu.message` `menu.user` `menu.channel` `menu.guild` `menu.role` `menu.expression` `menu.element` | 26 | 35 | AccountPanelServerProfile, BetterRoleContext, BiggerStreamPreview, CopyEmojiMarkdown, CopyFileContents, CopyUserURLs, ExpressionManager, GreetStickerPicker, ImplicitRelationships, KeepCurrentChannel, MemberCount, MutualGroupDMs, PauseInvitesForever, PermissionsViewer, ReadAllNotificationsButton, RelationshipNotifier, ReplaceGoogleSearch, ReverseImageSearch, ServerInfo, ShowTimeoutDuration, UnsuppressEmbeds, UserVoiceShow, ViewIcons, ViewRaw, VoiceDownload, WhoReacted |
 | 3. Message box and commands | `commands` `composer.text` `composer.refuse` `slot.chatbar` | 4 | 39 | BetterFormatting, JumpToTop, QuickMention, SilentMessageToggle |
-| 4. Message rows | `text.messageHeader` `text.authorName` `slot.message` `image.inline` `redraw` `message.click` | 5 | 44 | MessageLatency, MessageLinkEmbeds, ShowHiddenThings, ShowMeYourName, Translate |
-| 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 50 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
-| 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 53 | AddAttachments, OpenInApp, VcNarrator |
-| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 20 | 73 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, HideMedia, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, ShowHiddenChannels, UserMessagesPronouns, ValidReply, ValidUser |
-| 8. One hook per plugin | `voice.elapsed` `native.lists` `theme` | 22 | 95 | AlwaysExpandRoles, AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, ReplyTimestamp, ShikiCodeblocks, VolumeBooster |
+| 4. Message rows | `text.messageHeader` `text.authorName` `text.replyName` `slot.message` `image.inline` `redraw` `message.click` | 6 | 45 | MessageLatency, MessageLinkEmbeds, ReplyTimestamp, ShowHiddenThings, ShowMeYourName, Translate |
+| 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 51 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
+| 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 54 | AddAttachments, OpenInApp, VcNarrator |
+| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 20 | 74 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, HideMedia, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, ShowHiddenChannels, UserMessagesPronouns, ValidReply, ValidUser |
+| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 93 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
 
 ## Host functions by number of plugins
 
@@ -35,15 +35,16 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 
 | Host function | Needed by | Better with | Size | Where in the React Native client |
 | --- | --- | --- | --- | --- |
-| `gateway.events` | 60 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
+| `gateway.events` | 57 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
 | `menu.message` | 24 | 0 | M | LongPressMessageActionSheet: long press on a message. |
 | `rest` | 22 | 0 | S | Discord’s HTTP module. |
 | `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
+| `choices` | 16 | 0 | S | No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them. |
 | `http.response` | 12 | 1 | M | Discord’s HTTP module. |
-| `gateway.inject` | 11 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
 | `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
-| `fetch` | 10 | 0 | S | No hook. The system’s HTTP client. |
+| `gateway.inject` | 10 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
+| `fetch` | 9 | 0 | S | No hook. The system’s HTTP client. |
 | `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. |
 | `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
@@ -53,10 +54,10 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `slot.chatbar` | 4 | 3 | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. |
 | `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `commands` | 4 | 1 | M | ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils. |
-| `composer.text` | 4 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
 | `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
 | `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does. |
+| `composer.text` | 3 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
 | `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
 | `slot.message` | 2 | 2 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
 | `http.block` | 2 | 1 | S | Discord’s HTTP module. |
@@ -72,19 +73,17 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `image.decode` | 1 | 0 | S | Nothing. The system’s decoder, which answers at once; see features/image.decode.js. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
 | `message.click` | 1 | 0 | M | modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there. |
-| `native.lists` | 1 | 0 | S | Part of the hooks that need them. |
 | `slot.serverList` | 1 | 0 | M | modules/guilds_bar/native/hooks/useGuildsBarProps.tsx: the list’s header, and below the line in front of the servers. |
 | `slot.settingsFooter` | 1 | 0 | S | createList: the text below the section with Log Out. |
 | `speech` | 1 | 0 | S | No hook. The system’s speech. |
 | `text.authorName` | 1 | 0 | S | The same as text.messageHeader. |
+| `text.replyName` | 1 | 0 | S | The same as text.messageHeader. |
 | `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx, for the open chat. |
-| `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
 | `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
 | `gateway.send` | 0 | 2 | S | Not on phones for now. |
 | `composer.refuse` | 0 | 1 | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. |
 | `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
 | `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/channel/MessagesItemChannelContent.tsx, and MessagesItemChannelBase.tsx for VoiceOver. |
-| `theme` | 0 | 1 | L | The theme context provider. |
 
 ## Plugins that work from their normal file
 
@@ -137,6 +136,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | ReadAllNotificationsButton | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
 | RelationshipNotifier | `http.request` `toast` `navigate` `gateway.events` | `notify` `notice` | Same as on desktop. | same |
 | ReplaceGoogleSearch | `menu.message` `links` | - | Same as on desktop. | same |
+| ReplyTimestamp | `text.replyName` | - | Same as on desktop. | same |
 | ReverseImageSearch | `menu.message` `links` | - | Same as on desktop. | same |
 | RoleColorEverywhere | `color.user` `gateway.events` | - | Needs the members in Cinder’s stores. Many come with the member list, and a phone may ask Discord for less of it. Check that early; names without a known member stay as they are. | same |
 | SendTimestamps | `message.send` | `slot.chatbar` `modal` `composer.text` `clipboard` | Same as on desktop. | same |
@@ -172,28 +172,25 @@ Their work is done in C++ on desktop, inside one Discord view. The phone client 
 
 | Plugin | Hook | Needs | On a phone | Android |
 | --- | --- | --- | --- | --- |
-| AlwaysExpandRoles | UserProfileRolesCard: start with all roles shown | - | Same as on desktop. | same |
-| AlwaysTrust | MaskedLinkStore: every domain counts as trusted | - | Same as on desktop. | same |
-| BetterGifPicker | The GIF picker: the page it opens on, and what a tap on a GIF does | - | Same as on desktop. | same |
-| CallTimer | The status line of the voice panel | `voice.elapsed` `gateway.events` | Same as on desktop. | same |
-| CharacterCounter | ChatInputCharCounter: always shown | - | Phones have a counter near the limit. This shows it always. | same |
-| DisableCallIdle | The check that ends an idle call after 3 minutes, if phones have it | - | First check that phones end idle calls at all. The hook may only change that check, not the experiment it reads. | same |
-| DontRoundMyTimestamps | The rounding of relative times | - | Same as on desktop. | same |
-| FavoriteEmojiFirst | The emoji list while typing “:”: its order and filter | `native.lists` `gateway.events` | Same as on desktop. | same |
-| GifPaste | The GIF picker: the page it opens on, and what a tap on a GIF does | `composer.text` | Same as on desktop. | same |
-| ImageLink | createMessageContent: keep the link of a picture | - | Same as on desktop. | same |
+| AlwaysTrust | MaskedLinkStore: every domain counts as trusted | `choices` | Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing on phones. | same |
+| BetterGifPicker | The GIF picker: the page it opens on, and what a tap on a GIF does | `choices` | Same as on desktop. | same |
+| CallTimer | VoicePanelTitleButton and DockChannelTitle: the time behind the title | `choices` | Behind the title of the voice panel and of the small bar. The time comes from Discord’s connection, so it starts anew after a move to another channel. | same |
+| CharacterCounter | ChatInputCharCounter: always shown | `choices` | “123/2000” while there is text. Close to the limit, Discord’s own counter shows what is left. | same |
+| DisableCallIdle | CallIdleManager: the timer that ends a call nobody else is in | `choices` | Same as on desktop. Only the timer is stopped; the experiment that Discord reads isn’t touched. | same |
+| DontRoundMyTimestamps | moment’s own setting for rounding | `choices` | Same as on desktop. | same |
+| FavoriteEmojiFirst | AutocompleteUtils, queryEmojiResults: the emoji list while typing “:” | `choices` | Same as on desktop. | same |
+| GifPaste | The GIF picker: the page it opens on, and what a tap on a GIF does | `choices` | Same as on desktop. Only in chats. | same |
+| ImageLink | MarkupParsers: keep the link of a picture | `choices` | Same as on desktop. | same |
 | MessageLogger | How a deleted message looks in its row (colour) | `gateway.rewrite` `http.request` `http.response` `menu.message` `menu.channel` `menu.user` `modal` `gateway.events` | Same as on desktop. | same |
-| NoMaskedUrlPaste | What pasting a link over selected text does | - | First check that phones do this at all. | same |
-| NoPendingCount | The badge of the Friends row, and the total of requests | - | Same as on desktop. | same |
-| NoServerEmojis | The emoji list while typing “:”: its order and filter | `gateway.events` | Same as on desktop. | same |
-| NoSystemBadge | The number on the app icon | - | The number on the app icon. Discord’s servers also set it with a push, which Cinder can’t see. | different |
-| NotificationVolume | The volume of Discord’s own sounds | - | Only sounds inside the app. The system plays those of notifications. | same |
-| NoTypingAnimation | The dots of TypingIndicator | - | Same as on desktop. | same |
-| OverrideForumDefaults | The default layout and order of a forum | - | Same as on desktop. | same |
-| PinDMs | The order of the private chats | `menu.user` `menu.channel` `modal` `gateway.inject` `gateway.events` | Same as on desktop. | same |
-| ReplyTimestamp | RowGenerator: the line above a reply | - | Same as on desktop. | same |
-| ShikiCodeblocks | The colours of code blocks (a native view) | `fetch` | Same as on desktop. | same |
-| VolumeBooster | The range of the volume slider in a user’s sheet | - | The audio engine may cut anything above its own limit. Check that first. | same |
+| NoMaskedUrlPaste | What pasting a link over selected text does | - | Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off. | same |
+| NoPendingCount | MessageRequestsButton and FriendsScreen: how many requests there are | `choices` | Message requests: the number on their button. Friend requests: the line “3 incoming, 1 outgoing”; phones have no badge for them. | same |
+| NoServerEmojis | AutocompleteUtils, queryEmojiResults: the emoji list while typing “:” | `choices` | Same as on desktop. | same |
+| NoSystemBadge | PushNotification: the number on the app icon | `choices` | The number on the app icon. One that comes with a push is set by the system, which Cinder can’t stop. | different |
+| NotificationVolume | SoundUtils: the volume of Discord’s own sounds | `choices` | Only sounds inside the app while it is open. The system plays those of notifications. | same |
+| NoTypingAnimation | Ellipsis: the dots of the typing indicator | `choices` | Same as on desktop. | same |
+| OverrideForumDefaults | ForumChannelStore: how a forum opens. Not the channel’s own defaults: Discord’s settings page sends those back | `choices` | Same as on desktop. | same |
+| PinDMs | useMessagesData: the order of the private chats, on this device only | `menu.user` `menu.channel` `modal` `gateway.events` | A category’s title is a row of its own. A tap folds the category, a long press opens its menu. Discord’s favorites stay above. | same |
+| VolumeBooster | UserProfileVoiceSettings: where the volume sliders end. AudioSettingsPending: what the account gets | `choices` | The account never gets more than 200%. Check on a phone whether the sound engine plays more than that. | same |
 
 ## Plugins that have to wait
 
@@ -225,6 +222,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 
 | Plugin | Why |
 | --- | --- |
+| AlwaysExpandRoles | A profile on a phone always shows all roles. |
 | AutoDNDWhilePlaying | Phones don’t detect running games. |
 | BetterUploadButton | The “+” on phones already opens the picker with one tap. |
 | CustomIdle | Phones have no idle timer. Leaving the app is what counts. |
@@ -233,6 +231,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | NoF1 | There is no F1 key. |
 | PictureInPicture | It turns on Phoenix's floating player on Windows. Phones have the system's picture in picture. |
 | QuickReply | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
+| ShikiCodeblocks | On phones the native side picks the colours, and only for accounts in Discord’s experiment for coloured code. Experiments are off limits. |
 | ShowAllMessageButtons | Phones have no hover bar. The message sheet always shows everything. |
 | Updater | An app on a phone can’t replace itself. Cinder’s screen shows the version. |
 | VoiceMessages | Phones record voice messages themselves. |
@@ -244,32 +243,32 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 
 | Plugin | What the C++ does | One file? |
 | --- | --- | --- |
-| AlwaysExpandRoles | Turns the “expanded” flag of the profile’s role list around. | No. It is a flag inside Discord’s view. |
-| AlwaysTrust | Answers yes to “is this domain trusted” and skips the download warning. | Yes. A call links.trusted(url) makes it one file. |
-| BetterGifPicker | Sets the picker’s start page to Favorites. | No. State inside Discord’s view. |
+| AlwaysExpandRoles | Turns the “expanded” flag of the profile’s role list around. | Not needed on phones. |
+| AlwaysTrust | Answers yes to “is this domain trusted” and skips the download warning. | Yes, as a value: it can read the choice `links.trusted`. The file warning stays its own option. |
+| BetterGifPicker | Sets the picker’s start page to Favorites. | Yes, as a value: the choice `gifs.startPage`. |
 | BetterUploadButton | Makes a click upload and a right click open the menu. | Not needed on phones. |
-| CallTimer | Adds the time to the voice panel’s status text. | Yes. The time already comes from JavaScript; a call text.voiceStatus makes it one file. |
-| CharacterCounter | Makes the counter visible and writes “123/2000”. | No. It runs per keystroke inside Discord’s view. |
-| DisableCallIdle | Makes the check for an idle call never say yes. | No. One comparison inside Discord. |
-| DontRoundMyTimestamps | Replaces the rounding of relative times with rounding down. | Yes. A call text.relativeTime(seconds) makes it one file. |
-| FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, together with NoServerEmojis: a call composer.emojiRows(rows). |
-| GifPaste | Passes “insert” instead of “send” when a GIF is picked. | No. One flag inside Discord’s picker. |
-| ImageLink | Answers no to “hide the text that is only this picture’s link”. | No. A question inside Discord’s row builder. |
+| CallTimer | Adds the time to the voice panel’s status text. | Yes, as a value: the choice `calls.timer`. |
+| CharacterCounter | Makes the counter visible and writes “123/2000”. | Yes, as a value: the choice `composer.counter`. |
+| DisableCallIdle | Makes the check for an idle call never say yes. | Yes, as a value: the choice `calls.idle`. |
+| DontRoundMyTimestamps | Replaces the rounding of relative times with rounding down. | Yes, as a value: the choice `time.rounding`. |
+| FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.first`. |
+| GifPaste | Passes “insert” instead of “send” when a GIF is picked. | Yes, as a value: the choice `gifs.tap`. |
+| ImageLink | Answers no to “hide the text that is only this picture’s link”. | Yes, as a value: the choice `messages.imageLink`. |
 | MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines. |
 | NoMaskedUrlPaste | Answers “not a link” when pasting over a selection. | No. Inside Discord’s editor. |
-| NoPendingCount | Answers 0 for the number of friend requests and takes message requests out of the total. | No. Two numbers inside Discord. |
-| NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, with FavoriteEmojiFirst. |
-| NoSystemBadge | Stops the taskbar and tray badge. | No. Each system has its own badge. |
-| NotificationVolume | Multiplies the volume of each sound Discord plays. | No. Each system plays sounds in its own way. |
-| NoTypingAnimation | Makes the dots’ animation answer “not running”. | No. Inside Discord’s drawing. |
-| OverrideForumDefaults | Answers Discord’s two questions for a forum’s defaults with the settings. | Yes. A call forum.defaults(channel) makes it one file. |
+| NoPendingCount | Answers 0 for the number of friend requests and takes message requests out of the total. | Yes, as a value: the choice `requests.friendCount`. |
+| NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now. |
+| NoSystemBadge | Stops the taskbar and tray badge. | Yes, as a value: the choice `app.badge`. |
+| NotificationVolume | Multiplies the volume of each sound Discord plays. | Yes, as a value: the choice `sounds.volume`. |
+| NoTypingAnimation | Makes the dots’ animation answer “not running”. | Yes, as a value: the choice `typing.dots`. |
+| OverrideForumDefaults | Answers Discord’s two questions for a forum’s defaults with the settings. | Yes, as a value: the choices `forums.layout` and `forums.order`. |
 | PictureInPicture | Asks core for the experiment that shows the floating player. | Not needed on phones. |
 | PinDMs | Changes the sort key of pinned chats and makes the list sort again. | Partly. A call dms.order(ids) leaves a few lines per client. |
-| ReplyTimestamp | Adds the time to the name in a reply’s preview. | Yes. A call text.replyName(message, name) makes it one file. |
+| ReplyTimestamp | Adds the time to the name in a reply’s preview. | Yes. The text is made in JavaScript now (messageReplyName); the C++ can ask for it with the reply it draws. |
 | ShikiCodeblocks | Recolours the text of code blocks while it is drawn. | No. Only the theme download is JavaScript already. |
 | ShowAllMessageButtons | Adds the extra buttons to the hover bar. | Not needed on phones. |
 | SpotifyCrack | Stops Discord from pausing Spotify in calls. | No. A task inside Discord. |
 | TypingTweaks | Swaps the strings of the typing bar. | Yes. The texts already come from JavaScript, so with text.typing it is one file. |
 | VcNarrator | Speaks through the system’s voices. | Yes. With the function speech it is one file on every system. |
-| VolumeBooster | Raises the end of the volume slider. | No. Inside Discord’s slider. |
+| VolumeBooster | Raises the end of the volume slider. | Yes, as a value: the choice `calls.maxVolume`. |
 | XSOverlay | Talks to the overlay over a local socket. | Not needed on phones. |

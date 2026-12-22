@@ -2,9 +2,11 @@
 // (kernel.mjs says what is in it, and here also source(name): a module's text) and calls
 //   const phone = start(info)       info: build.mjs
 //   phone.sync()                    after a setting changed: starts and stops plugins
-//   phone.status()                  for the settings: { plugins: { TextReplace: { state, missing, without } } }
+//   phone.status()                  for the settings: { TextReplace: { state, missing, without, started, notes } }
 // Tests do the same (test/phone.mjs), so what runs on a phone is what is tested.
-export function start({ boot, plugins }) {
+import { choose } from "./features/lib/choose.js";
+
+export function start({ boot, plugins, choices = {} }) {
     const link = globalThis.__link;
     const run = code => (0, eval)(code);
     const loaded = new Map();
@@ -62,7 +64,11 @@ export function start({ boot, plugins }) {
         load, sync, host, C,
         status() {
             const now = states();
-            return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started }])));
+            // A plugin that wanted Discord to decide something, while one before it in the list wants it otherwise.
+            const { overruled } = choose(C.plugins, choices, (p, f) => C.runAs(p.name, f, p));
+            // note: what is different here, from plugins.json.
+            const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`)];
+            return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started, notes: notes(p) }])));
         },
     };
 }

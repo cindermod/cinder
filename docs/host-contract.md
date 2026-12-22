@@ -76,6 +76,52 @@ if (hostHas("menu.message")) { ... }
 
 `IS_WINDOWS`, `IS_MAC` and `IS_LINUX` in `@utils/constants` must come from `platform`. Today they are fixed to Windows.
 
+## Choices
+
+Many small plugins only want Discord to decide one thing differently: which page the GIF picker opens on, whether the typing dots move. Such a plugin says so in `definePlugin`, and needs no code for a system:
+
+```js
+choices: { "gifs.tap": "insert" }
+choices: { "links.trusted": () => settings.store.domain }   // depends on an option
+```
+
+- **A choice is a value from the list below, never code.** Only this name with this value goes to a client. A name or value that isn't in the list is ignored, with one line in the log. The client checks it again.
+- Most choices have a list of values. A number has a range with steps instead, `{ min, max, step }`: it is brought to the nearest step inside the range, on both sides. Something that is no number, `NaN` and infinity are refused. `0` is a value like any other.
+- A function runs in the runtime, when a plugin starts or stops or an option changes. `false`, `null` and `undefined` mean "no opinion".
+- **A choice is the same everywhere.** The function isn't told a server or a channel and isn't asked again when the user goes to another one. So a plugin that decides by server, channel or message must not use a choice, because its value would be wrong after the next switch. That needs a feature that gets the server or the message in its question, such as `text.channelRow`.
+- With two plugins that want different values, the first one in the settings list (by name) decides. The page of the other says so: "GifPaste decides here: a tap on a GIF".
+- The client keeps the values. Discord's code reads one where it decides, so nothing waits or is asked while Discord draws or the user types.
+- A new choice needs an entry under `choices` in `contract.json` and the place in Discord that reads it, `react-native/hook.<name>.js` with `choice("...")` from `lib/choices.js`. Several choices can belong to one place. The plugin `needs` `choices` and that hook.
+- A choice must not take away a warning that protects the user. `links.trusted` answers "You are leaving Discord" and nothing else: warnings about dangerous files and blocked sites stay.
+- Where a plugin does less on phones, a `note` in `plugins.json` says so on its page.
+
+**On desktop later:** `native.cpp` of these plugins asks "is GifPaste on" and reads its options itself. The runtime's half (`features/choices.js`, `lib/choose.js`) has nothing about phones in it. If the desktop core takes the same `set({ name: value })`, keeps the text and offers `cinder_choice("gifs.tap")`, a hook reads that instead of a plugin's name and settings. Then the C++ belongs to the place in Discord, not to one plugin, and another plugin can make the same choice.
+
+<!-- choices -->
+
+| Choice | Values | What it decides |
+| --- | --- | --- |
+| `links.trusted` | `true` | Every domain counts as trusted. Warnings about files and blocked sites stay. |
+| `gifs.startPage` | `"favorites"` | The page the GIF picker of a chat opens on. |
+| `gifs.tap` | `"insert"` | What picking a GIF in a chat does: put its link into the message box. |
+| `composer.counter` | `"always"` | When the message box shows how long the text is. |
+| `emojis.first` | `"favorites"` | The emoji list while typing “:”. The user’s own favorites, as Discord knows them, before the others. |
+| `emojis.shown` | `"unicode"` `"currentServer"` | The emoji list while typing “:”: no emoji of servers, or only those of the server whose channel is typed in. |
+| `time.rounding` | `"down"` | 7.6 years ago is “7 years ago”. |
+| `messages.imageLink` | `"show"` | Whether a message that is only the link of a picture shows the link too. |
+| `typing.dots` | `"still"` | Whether the dots of the typing indicator move. |
+| `forums.layout` | `"list"` `"gallery"` | How a forum looks until the user picks something there. |
+| `forums.order` | `"activity"` `"created"` | How a forum is sorted until the user picks something there. |
+| `app.badge` | `"none"` | The number on the app icon, as far as the app sets it itself. One that comes with a push is the system’s. |
+| `calls.idle` | `"stay"` | Whether a private call that nobody else is in ends by itself after three minutes. |
+| `calls.timer` | `"stopwatch"` `"human"` | How long this device has been in its call, behind the title of the voice panel: 01:02:03 or 1h 2m 3s. |
+| `calls.maxVolume` | 1 to 5 in steps of 0.5 | Where the volume sliders of a user and a stream end, as a multiple of Discord’s own end. The account never gets more than Discord’s own. |
+| `requests.friendCount` | `"hidden"` | Whether the row that leads to the friend requests says how many there are. The row stays. |
+| `requests.messageCount` | `"hidden"` | Whether the button of the message requests says how many there are. The button stays. |
+| `sounds.volume` | 0 to 100 in steps of 1 | Discord’s own sounds while the app is open, in percent of its volume. 0 is silent. Not the soundboard, warnings or notifications. |
+
+<!-- /choices -->
+
 ## What a plugin needs
 
 The author writes nothing. The plugin build finds the features from what the file uses:
@@ -328,6 +374,7 @@ export default cinder => {
 | --- | --- | --- |
 | `text.messageHeader` | `message` | text after the time |
 | `text.authorName` | `message, name` | the new name |
+| `text.replyName` | `answered, name, reply` | the new name in the line above a reply |
 | `text.memberRow` | `"text", guildId, userId, isOwner` or `"crown", guildId` | text after the name, or the id of the owner |
 | `text.dmRow` | `channelId, userId` | text after the name |
 | `text.channelRow` | `channelId, name` | the new name |
@@ -425,6 +472,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `channel.click` | A click on a channel in a server’s channel list, which a plugin can take over. | - | `channelClick` | - |
 | `text.messageHeader` | Text and icons after the time of a message. | - | `messageDecoration` | - |
 | `text.authorName` | The author’s name on a message. | - | `messageAuthorName` | - |
+| `text.replyName` | The name in the line above a reply, of the message it answers. | - | `messageReplyName` | - |
 | `text.memberRow` | Text after a name in the member list, and the owner’s crown. | - | `memberDecoration` `guildOwner` | - |
 | `text.dmRow` | Text after a name in the list of private chats. | - | `dmDecoration` | - |
 | `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
@@ -441,6 +489,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `loading.quotes` | The sentences on the loading screen. | `loadingQuotes` `loadingQuotesPlatform` | - | @api/LoadingQuotes |
 | `keys` | Keyboard shortcuts. | `keyPressedWithin` `keyWant` `dropKeyCommands` | `keyDown` | cinder, plugin NoF1 |
 | `voice.elapsed` | How long this account has been in its call, for the native timer. | - | `voiceElapsed` | - |
+| `choices` | What Discord decides differently while a plugin is on: values from a fixed list, not code. | - | - | - |
 | `native.lists` | Lists that C++ plugins ask the runtime for while Discord draws. | - | `messageExtraKinds` `favoriteEmojis` | - |
 | `updater` | Cinder’s own updates through its launcher. | `updateInfo` `updateRequest` `updateSetMode` `updateQuit` | - | plugin Updater |
 
