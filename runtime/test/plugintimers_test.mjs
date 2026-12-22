@@ -123,7 +123,7 @@ const nativeBase = {
     rest: (id, method, url) => { restQueue.push({ id, method, url }); return true; },
     openFile: id => { setTimeout(() => globalThis.__cinderFileDone(id, "a.png", "", new Uint8Array([1]).buffer), 5); },
 };
-const C = bootCinder(nativeBase, { allowErrors: /^Broken start: Error: no\n/ });   // the start() that throws
+const C = bootCinder(nativeBase, { allowErrors: /^Broken start: Error\n/ });   // the start() that throws
 const M = await bundle({ ts: source });
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };

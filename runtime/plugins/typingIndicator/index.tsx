@@ -103,6 +103,7 @@ export default definePlugin({
     description: "Adds an indicator if someone is typing on a channel.",
     tags: ["Notifications", "Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.fawn, Devs.Sqaaakoi],
+    requires: ["text.channelRow"],
     settings,
 
     start() { TypingStore.addChangeListener(onTypingChange); },

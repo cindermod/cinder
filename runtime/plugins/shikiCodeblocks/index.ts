@@ -253,7 +253,7 @@ async function apply() {
         Native.setPalette(palette(t));
         if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
     } catch (e) {
-        console.error("ShikiCodeblocks: could not load the theme", url, e);
+        console.error("ShikiCodeblocks: could not load the theme", e);
         setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
     }
 }

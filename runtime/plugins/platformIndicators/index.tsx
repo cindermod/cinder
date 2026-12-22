@@ -20,8 +20,8 @@
 // member list and after the time in message headers (Cinder draws <svg> elements inside text).
 // Profile badges: Phoenix draws a profile's badges itself and loads their images only from Discord's
 // CDN, so each icon in each status colour is a custom emoji on a Cinder server (BADGE_EMOJI), with
-// the platform's name as the badge's tooltip. Not on Phoenix yet: tooltips outside message headers
-// (there they go in the time's tooltip) and the mobile avatar mask patch.
+// the platform's name as the badge's tooltip. In message headers the tooltips go in the time's own
+// tooltip. Not on Phoenix yet: the mobile avatar mask patch.
 
 import { addProfileBadge, BadgePosition, BadgeUserArgs, ProfileBadge, removeProfileBadge } from "@api/Badges";
 import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";

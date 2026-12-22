@@ -30,6 +30,7 @@ Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   --app-access  TEMPORARY, test accounts only: also apply the app-access patch.
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
                 (a separate build under <out>\\gate; for when Cinder does not support a build yet).
+  --doctor      show local diagnostics and exit. Add --share to omit private details.
   --stock       start stock Discord Phoenix.
   --retry       forget remembered build failures and crashes, then start with Cinder.
   Cinder.exe --expand-brotli IN OUT   decompress a brotli file (Discord's .distro package) and exit:
@@ -649,7 +650,7 @@ def start_stock(src, a, why, tell=False, retry=False):
             st["told"] = {"session": sid, "at": now}
             return True
         if update_state(due):
-            again = "\n\nTo try with Cinder again: Start Menu > Cinder (try again)." if retry else ""
+            again = "\n\nTo try again, open the Start menu and select Cinder (try again)." if retry else ""
             notes = getattr(a, "notes", None)
             text = f"Discord started without Cinder: {why}.{again}\n\nDetails: {LOG_PATH}"
             if notes is None:
@@ -689,7 +690,7 @@ def launch(a):
     cfg = load_config()
     name = pick_build(a.source, cfg)
     if not name:
-        msg = f"No Discord Phoenix install found under\n{a.source}\n\nInstall Discord Phoenix first."
+        msg = f"Cinder could not find Discord Phoenix in this folder.\n{a.source}\n\nInstall Discord Phoenix, then open Cinder again."
         log.error(msg.replace("\n", " "))
         if gui:
             message_box(msg, MB_OK | MB_ICONERROR)
@@ -701,7 +702,7 @@ def launch(a):
             if a.stock:
                 start_stock(src, a, "--stock")
             else:
-                start_stock(src, a, f"Cinder is paused for Discord {ver} until a Cinder release supports it", tell=True)
+                start_stock(src, a, f"Cinder is paused for Discord {ver}. It will turn back on when you install a compatible Cinder update", tell=True)
         return 0
     with_runtime = not a.gate_only
     if a.gate_only:   # Discord with only its access gate opened, in a folder of its own
@@ -748,13 +749,13 @@ def launch(a):
                 return updater.EXIT_REPORTED if known else 1
             memo = load_state()["failed"].get(dst) or {}
             if known and memo.get("key") == known["key"] and memo.get("stock"):
-                start_stock(src, a, f"Cinder could not patch Discord {ver}", tell=True, retry=True)
+                start_stock(src, a, f"Cinder could not prepare Discord {ver} to run with plugins", tell=True, retry=True)
                 return 1
-            later = ("(Until Discord or Cinder updates, Discord then starts without Cinder.)" if known
-                     else "(Cinder tries again at the next start.)")
+            later = ("If you choose Yes, Discord will open without Cinder until either app updates." if known
+                     else "Cinder will try again at the next start.")
             ans = message_box(
-                f"Cinder could not patch Discord {ver}.\n\n{why}\n\n"
-                f"The modded client was not started. Start stock (unmodded) Discord Phoenix instead?\n"
+                f"Cinder could not prepare Discord {ver} to run with plugins.\n\n{why}\n\n"
+                f"Start Discord without Cinder using the original (stock) app?\n"
                 f"{later}\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONWARNING)
             if ans == IDYES:
                 if known:
@@ -791,8 +792,8 @@ def ask_crash_fallback(ver, count):
     return message_box(
         f"Discord {ver} closed {count} times right after starting with Cinder.\n\n"
         f"Start Discord without Cinder?\n\n"
-        f"Yes: Discord starts without Cinder until Discord or Cinder updates (or Start Menu > Cinder (try again)).\n"
-        f"No: try with Cinder once more.\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONWARNING) == IDYES
+        f"Choose Yes to leave Cinder off until either app updates. To retry sooner, open the Start menu and select Cinder (try again).\n"
+        f"Choose No to try again with Cinder now.\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
 def confirm_start(started, a, secs=CONFIRM_SECS):
@@ -980,9 +981,9 @@ def ask_paused_update(approval):
 
     def run():
         shown = version if build == version else f"{version} (build {build})"   # same version, another build: told apart
-        text = (f"Cinder {shown} supports Discord {discord_build}, which runs without Cinder for now.\n\n"
+        text = (f"Cinder {shown} supports Discord {discord_build}. Discord is currently running without Cinder.\n\n"
                 f"Install Cinder {shown} now?\n\n"
-                "No: Cinder stays paused for this Discord build (run the Cinder installer to update later).")
+                "If you choose No, Cinder will stay off for this version of Discord. You can run the Cinder installer later.")
         if message_box(text, MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES:   # No is the default
             updater.write_json(updater.Paths(CINDER_HOME).request,
                                {"action": "install", "at": updater.now_iso(), "version": version,
@@ -1179,7 +1180,7 @@ def installing_now(a):
         start_detached(app_exe_path(os.path.join(a.source, name)), a.discord_args)
     # This process runs from app\, which the applier swaps: the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
-                "Start Discord again in a minute to have Cinder back.", MB_OK | MB_ICONINFORMATION, timeout=5)
+                "Wait a minute, then quit and reopen Discord to use Cinder.", MB_OK | MB_ICONINFORMATION, timeout=5)
     return True
 
 
@@ -1215,14 +1216,26 @@ def run_check_update(script):
         log.error("watch: update check failed: %s", e)
 
 
+def _diagnostic_options(options):
+    return any(x.partition("=")[0] in ("--doctor", "--share") for x in options)
+
+
 def parse_args(argv):
     argv = list(argv)
     extra = []
     if "--" in argv:
         i = argv.index("--")
         argv, extra = argv[:i], argv[i + 1:]
-    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
-    cfg = load_config()
+    # A regular argparse error (or --help) could print arguments or local paths.
+    diagnostic = _diagnostic_options(argv)
+    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.",
+                                 allow_abbrev=False, add_help=not diagnostic, exit_on_error=not diagnostic)
+    ap.add_argument("--doctor", action="store_true", help="show local diagnostics without starting Discord")
+    ap.add_argument("--share", action="store_true", help="with --doctor, show a report for support")
+    if diagnostic:
+        cfg, readable = _doctor_config()
+    else:
+        cfg = load_config()
     source = cfg.get("source") if isinstance(cfg.get("source"), str) and cfg.get("source") else DISCORD_SOURCE
     ap.add_argument("--channel", default=CHANNEL, choices=tuple(buildinfo.CHANNEL_DIRS),
                     help="Discord's channel (stable, ptb, canary): PTB and canary get their own files "
@@ -1250,7 +1263,13 @@ def parse_args(argv):
     ap.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--discord-build", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--roll-back", action="store_true", help=argparse.SUPPRESS)
-    a = ap.parse_args(argv)
+    if diagnostic:
+        a, unknown = ap.parse_known_args(argv)
+        if unknown or not a.doctor:
+            raise argparse.ArgumentError(None, "invalid diagnostic arguments")
+        a.config, a.config_readable = cfg, readable
+    else:
+        a = ap.parse_args(argv)
     a.discord_args = extra
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
     a.app_access = True if (a.app_access or a.gate_only) else config_app_access(cfg)
@@ -1296,12 +1315,76 @@ def expand_brotli_cli(args):
     return 0
 
 
+def _doctor_config():
+    """Distinguish an optional, absent config from a broken one without reporting its contents."""
+    import support_report
+
+    if not os.path.lexists(CONFIG_PATH):
+        return {}, None
+    cfg = support_report.read_record(CINDER_HOME, "launcher.json", default=False)
+    return cfg or {}, cfg is not False
+
+
+def _doctor_report(a):
+    import support_report
+
+    version = name = ready = active = None
+    paths = updater.Paths(CINDER_HOME)
+    with contextlib.suppress(OSError, ValueError):
+        version_path = os.path.join(paths.app, "version.txt")
+        if not os.path.lexists(version_path) or (os.path.isfile(version_path) and os.path.getsize(version_path) <= 1024):
+            version = updater.installed_build(paths)
+    with contextlib.suppress(OSError, ValueError, RecursionError):
+        name = pick_build(a.source, a.config)
+    runtime = os.path.isfile(a.runtime)
+    if name and a.config_readable is not False:
+        if isinstance(a.config.get("paused", ""), str):
+            active = not is_paused(a.config, name)
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, RecursionError):
+            ready = check_build(os.path.join(a.out, name), os.path.join(a.source, name),
+                                runtime=a.runtime, app_access=a.app_access,
+                                patcher_hash=buildinfo.patcher_hash()) is None
+    checks = {"Discord found": bool(name), "Runtime found": runtime, "Build ready": ready,
+              "Launcher active": active, "Launcher config readable": a.config_readable}
+    # Channels have separate update records but share runtime health.
+    report = support_report.render(CINDER_HOME, "Windows", checks=checks, version=version,
+                                   build=name.removeprefix("phoenix-") if name else None,
+                                   runtime_root=os.path.join(LOCAL, "Cinder"))
+    if not a.share:
+        report += (f"\nCinder folder: {CINDER_HOME}\nDiscord folder: {a.source}\nBuilds: {a.out}"
+                   f"\nRuntime: {a.runtime}\nRun Cinder with --doctor --share to preview a report without paths or plugin names. Nothing is sent.")
+    return report
+
+
+def doctor_cli(argv):
+    """Read-only. Never echo command lines, invalid input or exceptions in support output."""
+    try:
+        a = parse_args(argv)
+        text, rc = _doctor_report(a), 0
+    except argparse.ArgumentError:
+        text, rc = "Usage: Cinder.exe --doctor [--share]", 2
+    except Exception:
+        text, rc = "Cinder could not prepare the diagnostic report.", 1
+    if sys.stdout is not None:
+        try:
+            print(text)
+        except (OSError, ValueError):
+            return 1
+    elif "--doctor" in argv:   # PyInstaller --windowed and pythonw have no standard streams
+        message_box(text + "\n\nPress Ctrl+C to copy this dialog.", MB_OK | MB_ICONINFORMATION)
+    return rc
+
+
 def main(argv=None):
-    argv = sys.argv[1:] if argv is None else argv
-    if argv and argv[0] == "--expand-brotli":
+    argv = list(sys.argv[1:] if argv is None else argv)
+    options = argv[:argv.index("--")] if "--" in argv else argv
+    diagnostic = _diagnostic_options(options)
+    if not diagnostic and argv and argv[0] == "--expand-brotli":
         return expand_brotli_cli(argv[1:])
     ch = channel_from(argv, sys.executable if buildinfo.FROZEN else None)
     use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
+    if diagnostic:
+        return doctor_cli(options)
     a = parse_args(argv)
     setup_logging()
     log.info("cinder launcher: %s", " ".join(argv))
@@ -1328,10 +1411,10 @@ def main(argv=None):
         if a.build_only or a.watch or (a.apply_update and not a.restart):   # nobody asked for Discord
             return 1
         if getattr(a, "started", None):   # Discord is already on its way
-            message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", MB_OK | MB_ICONERROR)
+            message_box(f"Cinder ran into a problem while opening Discord.\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", MB_OK | MB_ICONERROR)
         else:
             # Never no Discord: offer it without Cinder.
-            if message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\n"
+            if message_box(f"Cinder ran into a problem while opening Discord.\n\n{type(e).__name__}: {e}\n\n"
                            f"Start Discord without Cinder?\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONERROR) == IDYES:
                 with contextlib.suppress(Exception):
                     name = buildinfo.pick_version(a.source)

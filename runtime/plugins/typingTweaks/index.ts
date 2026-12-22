@@ -11,9 +11,9 @@
  * userColor hook gives those runs the member's role colour (kind "typing", matched by the name
  * Phoenix shows among the users typing in the open channel). With more than three people typing,
  * Phoenix's "Several people are typing…" becomes Vencord's "A, B, and N others are typing..."
- * (native.cpp swaps the text; the names in it are plain). showAvatars puts each typing user's
- * avatar before their name, inside Phoenix's own text (typingDecorate; drawn by Cinder's inline
- * images).
+ * (native.cpp swaps the text; the names in it have no role colours). showAvatars puts each typing
+ * user's avatar before their name, inside Phoenix's own text (typingDecorate, and the text for more
+ * than three people; drawn by Cinder's inline images).
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -51,16 +51,23 @@ function displayName(userId: string, guildId: string | undefined) {
 // FIGURE SPACE, slot and 12 tag selectors (each followed by ZWNJ), EM SPACE.
 const AVATAR_MARKER = /^\u2007(?:[\u{E0100}-\u{E01EF}]\u200c){13}\u2003/u;
 
-function typingColor(name: string) {
+function typingColor(name: string, id?: string) {
     name = name.replace(AVATAR_MARKER, "");
     const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
     const guildId = channel?.guild_id;
     if (!channel || !guildId) return undefined;
     for (const userId of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
-        if (displayName(userId, guildId) !== name) continue;
+        if (id ? userId !== id : displayName(userId, guildId) !== name) continue;
         const member = GuildMemberStore.getMember(guildId, userId);
         return member?.colorString || member?.colorStrings?.primaryColor || undefined;
     }
+}
+
+// Their avatar as a mark in the text; "" while showAvatars is off or it can't be drawn.
+function avatarMark(userId: string, guildId: string | undefined): string {
+    if (!settings.store.showAvatars) return "";
+    const url = UserStore.getUser(userId)?.getAvatarURL?.(guildId, 32);
+    return url ? N?.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";
 }
 
 export default definePlugin({
@@ -70,8 +77,8 @@ export default definePlugin({
     authors: [Devs.zt, Devs.sadan],
     settings,
 
-    // Vencord's buildSeveralUsers, as text: the first (count) names, then "and {count} others",
-    // count being the number of users typing minus two (as Vencord has it).
+    // Vencord's buildSeveralUsers, as text: two names, then how many more. Vencord names all but two
+    // people and still says "and {all but two} others", which counts five people as six.
     typingSeveralText() {
         if (!settings.store.alternativeFormatting) return "";
         const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
@@ -80,8 +87,7 @@ export default definePlugin({
         const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
             .filter(id => id !== me && !RelationshipStore.isBlockedOrIgnored(id));
         if (ids.length <= 3) return "";
-        const count = ids.length - 2;
-        return ids.slice(0, count).map(id => displayName(id, channel.guild_id) + ", ").join("") + `and ${count} others are typing...`;
+        return ids.slice(0, 2).map(id => avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) + ", ").join("") + `and ${ids.length - 2} others are typing...`;
     },
 
     // A string Phoenix makes while it builds its typing bar: a typing user's name gets their avatar
@@ -93,14 +99,14 @@ export default definePlugin({
         const me = UserStore.getCurrentUser()?.id;
         for (const id of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
             if (id === me || RelationshipStore.isBlockedOrIgnored(id) || displayName(id, channel.guild_id) !== text) continue;
-            const url = UserStore.getUser(id)?.getAvatarURL?.(channel.guild_id, 32);
-            const m = url ? N?.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";
+            const m = avatarMark(id, channel.guild_id);
             return m ? m + text : "";
         }
         return "";
     },
 
-    userColor(kind: string, { name }: { name?: string; }) {
-        if (kind === "typing" && settings.store.showRoleColors && name) return typingColor(name);
+    // userId: only on phones. Phoenix's text has just the name.
+    userColor(kind: string, { userId, name }: { userId?: string; name?: string; }) {
+        if (kind === "typing" && settings.store.showRoleColors && name) return typingColor(name, userId);
     },
 });

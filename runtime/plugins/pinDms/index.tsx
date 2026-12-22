@@ -15,6 +15,7 @@
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 import { ChannelStore, ContextMenuApi, FluxDispatcher, Menu } from "@webpack/common";
@@ -23,8 +24,9 @@ import { contextMenus } from "./components/contextMenu";
 import { openCategoryModal } from "./components/CreateCategoryModal";
 import { canMoveCategory, canMoveCategoryInDirection, Category, collapseCategory, currentUserCategories, init as initData, moveCategory, removeCategory } from "./data";
 
+// Absent on phones, whose host takes the pins from dmSections below.
 const Native = VencordNative.pluginHelpers.PinDMs as {
-    setPins(pins: { ids: string[]; custom: boolean; }): void;
+    setPins?(pins: { ids: string[]; custom: boolean; }): void;
 };
 
 // Newest message first. The stores see a message before the plugins' flux handlers do, and leave
@@ -91,11 +93,12 @@ let sentHeaders = "";
 export function syncPins(force = true) {
     const secs = sections();
     shown = secs;
+    if (!Native.setPins) requestRedraw();   // a phone also shows whether a category is collapsed
     const ids = secs.flatMap(s => s.ids);
     const key = ids.join(",");
     if (force || key !== sent) {
         sent = key;
-        Native.setPins({ ids, custom: true });
+        Native.setPins?.({ ids, custom: true });
         resort();
     }
     (globalThis as any).__cinder?.uiSchedule?.(true);   // the headers at once, not on the next pass
@@ -109,6 +112,7 @@ export function syncPins(force = true) {
 }
 
 function resort() {
+    if (!Native.setPins) return;   // a phone's host asks for dmSections instead
     // Phoenix re-sorts its DM list only while handling an event; a call ending in a channel that
     // does not exist is one that changes nothing else.
     FluxDispatcher.dispatch({ type: "CALL_DELETE", d: { channel_id: "1" } });
@@ -178,8 +182,13 @@ export default definePlugin({
     description: "Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs",
     tags: ["Friends", "Organisation"],
     authors: [Devs.Ven, Devs.Aria],
+    requires: ["hook.dmOrder"],
     settings,
     contextMenus,
+
+    // For phones (runtime/host/features/hook.dmOrder.js): what is above the other chats, in this order. Each
+    // section's header is in the slot, and a collapsed one shows nothing else.
+    dmSections: () => shown.filter(s => s.first).map(({ category, ids, first }) => ({ slot: `dm-top:${first}`, ids, collapsed: !!category.collapsed })),
 
     start() {
         addSlotProvider(headers);
@@ -190,7 +199,7 @@ export default definePlugin({
         sent = "";
         sentHeaders = "";
         shown = [];
-        Native.setPins({ ids: [], custom: false });
+        Native.setPins?.({ ids: [], custom: false });
         resort();
     },
     flux: {
