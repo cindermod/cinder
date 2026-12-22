@@ -10,7 +10,11 @@
 #include <cstring>
 #include <map>
 #include <string>
+#define min(a, b) ((a) < (b) ? (a) : (b))   // as windows.h on Windows
+#define max(a, b) ((a) > (b) ? (a) : (b))
 #include "ui/name_contrast.h"
+#undef min
+#undef max
 
 bool message_header_install();
 

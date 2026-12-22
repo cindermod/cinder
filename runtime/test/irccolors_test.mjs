@@ -25,6 +25,7 @@ const ask = (author = "123456789012345678", guild = "10", colored = "") => C.aut
 const rgb = s => [16, 8, 0].map(n => Number(s) >> n & 255);
 
 check("named as Vencord's", Plugin.name, "IrcColors");
+check("needs a host that colours author names", Plugin.requires, ["message.authorColor"]);
 check("off: Phoenix's colour", ask(), "");
 enabled.IrcColors = true;
 C.sync();
