@@ -820,7 +820,7 @@ def unpatch(a):
 
 def start_stock(src, a, why, tell=False, retry=False):
     """Discord without Cinder, started by Cinder: noted, so the watcher takes discord:// back from
-    stock Discord too (it registers itself as the handler when it starts). tell: say so once per
+    stock Discord too (it registers itself as the handler when it starts; not in place). tell: say so once per
     Windows session (after Discord is on its way, and after launcher.lock is released: the message
     is queued in a.notes for main()); retry: offer "Cinder (try again)"."""
     log.info("starting Discord %s without Cinder: %s", os.path.basename(src), why)
@@ -1152,10 +1152,11 @@ def watch(a):
                     return 0
                 woke = idle(a.interval)
                 continue
-            # stock Discord that Cinder started (paused, fallback) took discord:// too: take it back
-            reassert_url_handler(cfg, stock_dirs=[a.source] if load_state().get("stock_started") else ())
-            if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
-                retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
+            if not in_place_on(a.source, cfg):      # in place, links and shortcuts are Discord's own
+                # stock Discord that Cinder started (paused, fallback) took discord:// too: take it back
+                reassert_url_handler(cfg, stock_dirs=[a.source] if load_state().get("stock_started") else ())
+                if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
+                    retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
             name = pick_build(a.source, cfg)
             if name and name not in asked and cfg.get("check_update") and needs_build(a, cfg, name):
                 # A Discord build Cinder has not built yet: let the installer check that a Cinder

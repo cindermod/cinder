@@ -78,9 +78,9 @@ class Home:
     def start(self, exe, args=()):
         self.started.append((exe, list(args)))
 
-    def tick(self, web, procs=None, now=None, discord="2.0.7", ask=None):
+    def tick(self, web, procs=None, now=None, discord="2.0.7", ask=None, discord_dirs=()):
         return updater.tick(self.paths, self.cfg, self.record, discord, start=self.start, my_pid=1,
-                            opener=web.open, procs=procs or {}, now=now, ask=ask)
+                            opener=web.open, procs=procs or {}, now=now, ask=ask, discord_dirs=discord_dirs)
 
     def state(self):
         return updater.load_state(self.paths)
@@ -219,6 +219,15 @@ def test_min_updater_too_new_only_tells():
 
 
 # ---------------------------------------------------------------- stage and hand over to the applier
+
+def test_an_update_waits_for_a_discord_patched_in_place_too():
+    h = Home()
+    folder = os.path.join(h.dir, "Discord", "phoenix-2.0.7")
+    procs = {42: os.path.join(folder, "Discord.exe")}
+    assert h.tick(Web(), procs=procs, discord_dirs=[folder]) is None
+    assert h.state()["state"] == "staged" and h.started == []       # only Discord holds it up
+    assert h.tick(Web(), procs=procs) == "exit"                     # not patched in place: none of Cinder's business
+
 
 def test_auto_stages_and_starts_the_applier_once_discord_is_closed():
     h = Home()

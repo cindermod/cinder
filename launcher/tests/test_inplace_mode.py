@@ -24,6 +24,7 @@ import inplace  # noqa: E402
 import inplace_mode as im  # noqa: E402
 import mapapply  # noqa: E402
 import test_inplace as T  # noqa: E402  (its made-up build and map)
+from test_inplace import app  # noqa: E402,F401  (fixture)
 import updater  # noqa: E402
 
 BUILD = "phoenix-2.0.101989"
@@ -212,6 +213,23 @@ def test_an_unreadable_file_is_never_ready(w, monkeypatch):
     assert not cinder.in_place_build(w.src, a).current()
     w.run()
     assert "can't read media.dll" in w.boxes[0] and not w.with_cinder[-1]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' byte locks")
+def test_a_file_that_opens_but_cant_be_read_is_never_ready(w):
+    import msvcrt
+    w.run()
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    assert cinder.in_place_build(w.src, a).current()
+    with open(os.path.join(w.src, T.DLL), "r+b") as f:
+        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        try:
+            assert not cinder.in_place_build(w.src, a).current()
+            w.run()
+            assert "media.dll" in w.boxes[0] and not w.with_cinder[-1]
+        finally:
+            f.seek(0)
+            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
 
 
 def test_a_new_runtime_goes_in(w):
@@ -835,6 +853,24 @@ def test_the_watcher_does_not_retry_a_missing_map_every_round(w, monkeypatch):
 
 
 @pytest.mark.parametrize("in_place", [True, False])
+def test_links_and_shortcuts_are_discords_own_in_place(w, monkeypatch, in_place):
+    class Stop(Exception):
+        pass
+    taken = []
+    w.config(in_place=in_place)
+    cinder.update_state(lambda st: st.__setitem__("stock_started", "now"))
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    monkeypatch.setattr(cinder, "reassert_url_handler", lambda *a, **k: taken.append("links"))
+    monkeypatch.setattr(cinder, "retake_shortcuts", lambda *a, **k: taken.append("shortcuts"))
+    monkeypatch.setattr(cinder, "pick_build", lambda *a: None)
+    monkeypatch.setattr(cinder, "update_round", lambda *a: None)
+    monkeypatch.setattr(cinder, "idle", mock.Mock(side_effect=Stop))
+    with pytest.raises(Stop):
+        cinder.watch(cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime]))
+    assert taken == ([] if in_place else ["links", "shortcuts"])
+
+
+@pytest.mark.parametrize("in_place", [True, False])
 def test_cinders_own_update_is_told_where_discord_runs(w, monkeypatch, in_place):
     """The watcher's round, the applier, and the check just before it swaps app\\."""
     w.config(in_place=in_place)
@@ -862,12 +898,24 @@ def test_cinders_own_update_waits_for_a_discord_patched_in_place(tmp_path, monke
     started = []
     rc = updater.apply_update(paths, "1.1.0", run=lambda cmd: 0, start=lambda *x: started.append(x), procs=procs, discord_dirs=[folder])
     assert rc == 1 and started
-    # and the round of the watcher
-    monkeypatch.setattr(updater, "load_state", lambda p: {"state": "staged", "latest": "1.1.0", "wanted": True, "checked_at": 10 ** 12})
-    monkeypatch.setattr(updater, "staged_latest", lambda p, st: True)
-    monkeypatch.setattr(updater, "handoff_rollback", lambda *x: False)
-    monkeypatch.setattr(updater, "handed_off", lambda *x: pytest.fail("installed under a running Discord"))
-    assert updater.tick(paths, {}, {}, None, start=lambda *x: None, my_pid=1, procs=procs, discord_dirs=[folder]) is None
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own locks and read-only attribute")
+@pytest.mark.parametrize("how", ["read-only", "locked", "scanned"])
+@pytest.mark.parametrize("rel", [T.EXE, T.DLL, *T.ADD, inplace.RECORD_NAME])
+def test_a_held_file_stops_discords_own_files_before_the_first_change(app, how, rel):
+    """As in patch() and restore(): no Discord half put back, no record left behind."""
+    T.patch(app)
+    T.write(os.path.join(app, *T.CLIPS.split("/")), b"damaged")
+    before = T.tree(app)
+    fetch = lambda: inplace.put_stock(app, T.HASHES, [(k, io.BytesIO(v)) for k, v in T.STOCK.items()])
+    with T.held(os.path.join(app, *rel.split("/")), how):
+        with pytest.raises(inplace.InPlaceError) as e:
+            fetch()
+    assert os.path.basename(rel) in str(e.value) and "WinError" not in str(e.value)
+    assert T.tree(app) == before
+    fetch()
+    assert T.tree(app) == T.STOCK_TREE
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="junctions and short names are Windows'")

@@ -876,7 +876,10 @@ def put_stock(folder, stock, members, known=None):
         order = sorted(bad, key=lambda rel: ("/" in rel, not rel.lower().endswith(".exe"), rel))
         try:
             with _io("putting stock files back"):
-                _need_unlocked(_path(folder, rel) for rel in bad)
+                # what goes away afterwards too: a held one is found out before the first change
+                own = [n for n in ADDED if _is_ours(folder, n, rec, known)] + ([RECORD_NAME] if rec else [])
+                in_use = [_path(folder, rel) for rel in (*bad, *own)]
+                _need_unlocked(in_use)
                 for rel, src in members if bad else ():
                     if rel not in bad or rel in ready:
                         continue
@@ -895,7 +898,7 @@ def put_stock(folder, stock, members, known=None):
                         break
                 if ready != bad:
                     raise InPlaceError(f"not in Discord's package: {', '.join(sorted(bad - ready))}")
-                _need_unlocked(_path(folder, rel) for rel in bad)
+                _need_unlocked(in_use)
                 for rel in order:
                     run.put(_path(folder, rel))
                 kept = {}

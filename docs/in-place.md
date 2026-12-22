@@ -107,6 +107,17 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 
 The access-gate patch is not in the signed maps, so an in-place install never has it. Today's uninstallers don't call `--unpatch` yet; that comes with the installer part, before any installer can turn in-place on.
 
+### Shortcuts, sign-in, links and login
+
+In place, these belong to Discord. Cinder doesn't take them over, so there is less to put back later.
+
+- **Login:** Cinder starts Discord's own `Discord.exe`, which uses the normal login and settings. Cinder doesn't move or delete them.
+- **Discord's own sign-in entry and shortcuts** start the patched Discord directly, without `Cinder.exe` and its messages. After a Discord update that is Discord without Cinder, until Cinder has patched the new build.
+- **`discord://` links** go to Discord's own exe, which registers itself for them at every start.
+- **Shortcuts that an older Replace install took over** go back to Discord when somebody switches to in place (part of the installer step).
+
+**Still to do before any installer may turn in-place on:** the crash question above only works for a Discord that `Cinder.exe` started. The watcher must also notice when a Discord started any other way keeps crashing with Cinder, put the stock files back and say so. It should also say when Discord runs without Cinder after an update.
+
 ## Testing with real files
 
 `patcher/tests/test_inplace.py` uses made-up files. One more test copies a real build, patches it with a map signed by Cinder's key, and restores it. Use Discord's public package, never the installed Discord:
