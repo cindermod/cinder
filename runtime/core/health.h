@@ -6,7 +6,8 @@
 // It holds names and reasons only: no ids, no message or account data.
 #include <string>
 
-// kind: "hook", "symbol", "field" or "offsets". ok=false entries say why in `why`.
+// kind: "hook", "symbol", "field", "offsets" or "startup" (READY, INITIAL_GUILD and the plugins' start: those it
+// went on without). ok=false entries say why in `why`.
 void cinder_health(const char* kind, const char* name, bool ok, const std::string& why = std::string());
 // The current report as JSON: {"build", "entries": [{"kind","name","ok","why"}], "off": n}.
 std::string cinder_health_json();

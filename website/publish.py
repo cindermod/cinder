@@ -4,12 +4,23 @@ import hashlib
 import json
 import os
 from pathlib import Path
-from deploy import allowed
+import re
 import subprocess
 
 DIST = Path('website/out')
 BRANCH = 'site-dist'
 MARKER = 'static/build.txt'
+
+
+# Restrict generated paths to Next.js static output and public site assets. The web server checks
+# the same list when it fetches the branch, so a new kind of file has to be allowed there first.
+def allowed(name):
+    return re.fullmatch(
+        r'[a-z0-9_-]+\.(?:html|txt)|static/compat\.json|'
+        r'static/[a-zA-Z0-9_-]+\.(?:png|svg|txt|css|js)|'
+        r'(?:[a-z0-9_-]+/)?__next\.[a-zA-Z0-9_.$-]+\.txt|'
+        r'_next/static/(?:[A-Za-z0-9_\[\]-]+/)+[A-Za-z0-9_-][A-Za-z0-9_.-]*\.(?:js|css|svg|woff2)',
+        name) is not None
 
 
 def api(route, payload=None):

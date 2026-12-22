@@ -1,6 +1,7 @@
 #!/bin/sh
 # core/settings.cpp's test (test/settings_test.cpp), without Phoenix, on Linux. Run from runtime/:
-#   sh test/settings_test.sh [dir]   (dir: where the test's settings.json goes; a temp dir by default)
+#   sh test/settings_test.sh [dir]   (dir: a new or empty folder; the test works in one of its own inside it,
+#                                     by default in the temporary folder)
 set -e
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/cinder-settings-test.$$

@@ -1,7 +1,20 @@
 # Dry runs of install.ps1 in their own console windows (so the live step list draws as it does for
 # a person), each screen saved to a text file. Needs the fixtures from make_fixtures.py.
-#   pwsh -File install/tests/run_windows.ps1 -Fixtures <OUT of make_fixtures.py> [-Shell powershell.exe]
-param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out = $Fixtures)
+#   pwsh -File install/tests/run_windows.ps1 -Fixtures <OUT of make_fixtures.py> [-Shell powershell.exe] [-Out DIR]
+# The screens, logs and homes go into a new folder run-<random> in the fixtures or in -Out (a new or
+# empty folder). Nothing is deleted: any folder may be named here by mistake.
+param([Parameter(Mandatory)][string]$Fixtures, [string]$Shell = 'pwsh', [string]$Out)
+foreach ($f in 'scan-detail.txt', 'release', 'fixtures', 'home-windows') {
+    if (-not (Test-Path -LiteralPath (Join-Path $Fixtures $f))) { "$Fixtures is not a folder make_fixtures.py filled (it has no $f)"; exit 2 }
+}
+if (-not $Out) { $Out = $Fixtures }
+elseif (Test-Path -LiteralPath $Out) {
+    if (-not (Test-Path -LiteralPath $Out -PathType Container)) { "$Out is not a folder. Name a new or an empty one."; exit 2 }
+    if (Get-ChildItem -LiteralPath $Out -Force | Select-Object -First 1) { "$Out is not empty. Name a new or an empty folder."; exit 2 }
+}
+$Out = Join-Path $Out ('run-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Path $Out -ErrorAction Stop | Out-Null   # (no -Force: it must not be there yet)
+"screens and logs in $Out"
 $script = Join-Path $PSScriptRoot '..\install.ps1' | Resolve-Path
 $env:CINDER_BASE_URL = Join-Path $Fixtures 'release'
 $env:CINDER_FIXTURES = Join-Path $Fixtures 'fixtures'
@@ -52,7 +65,6 @@ $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
-Remove-Item -LiteralPath $lnkHome -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows') $lnkHome -Recurse
 $stockExe = Join-Path $lnkHome 'AppData\Local\Discord\Discord.exe'
 $progs = Join-Path $lnkHome 'AppData\Roaming\Microsoft\Windows\Start Menu\Programs'
@@ -63,7 +75,6 @@ foreach ($l in (Join-Path $progs 'Discord.lnk'), (Join-Path $progs 'Discord Inc\
 New-Item -ItemType Directory -Force -Path (Join-Path $Fixtures 'home-windows-empty\AppData\Local'), (Join-Path $Fixtures 'home-windows-empty\AppData\Roaming') | Out-Null
 # win-gate's home: home-windows with Discord's Phoenix at 2.0.101321, its shortcut pointing at the copy
 $gateHome = Join-Path $Out 'home-windows-gate'
-Remove-Item -LiteralPath $gateHome -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows') $gateHome -Recurse
 $dd = Join-Path $gateHome 'AppData\Local\Discord'
 Rename-Item -LiteralPath (Join-Path $dd 'phoenix-2.0.101652') 'phoenix-2.0.101321'
@@ -72,7 +83,6 @@ $s = $wsh.CreateShortcut((Join-Path $gateHome 'Desktop\Discord.lnk')); $s.Target
 # win-repair-keep's and win-update-old's home: home-windows-installed with Cinder's Phoenix at
 # 2.0.101321 (older than the pinned 2.0.101652), its records pointing at the copy
 $oldHome = Join-Path $Out 'home-windows-old'
-Remove-Item -LiteralPath $oldHome -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $oldHome -Recurse
 $op = Join-Path $oldHome 'AppData\Local\Cinder\phoenix'
 Rename-Item -LiteralPath (Join-Path $op 'phoenix-2.0.101652') 'phoenix-2.0.101321'
@@ -89,16 +99,13 @@ foreach ($j in 'install.json', 'launcher.json') {
 }
 # win-swap-cut's home: home-windows-installed with its app\ moved aside as app.old
 $cutHome = Join-Path $Out 'home-windows-swapcut'
-Remove-Item -LiteralPath $cutHome -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $cutHome -Recurse
 Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
 foreach ($name in $runs.Keys) {
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
-    Remove-Item -LiteralPath $screen -ErrorAction SilentlyContinue
     $env:CINDER_TEST_SCREEN = $screen
     $env:CINDER_TEST_LOG = Join-Path $Out "$name.$shellName.log"
-    Remove-Item -LiteralPath $env:CINDER_TEST_LOG -ErrorAction SilentlyContinue
     $extra = if ($runEnv.Contains($name)) { $runEnv[$name] } else { @{} }
     $before = @{}
     foreach ($k in $extra.Keys) { $before[$k] = [Environment]::GetEnvironmentVariable($k); Set-Item "env:$k" $extra[$k] }
@@ -139,7 +146,7 @@ $works = "Cinder works with this version of Discord (found $($total - 2) of $tot
 # step titles, one line for the scan, a short end box. The rest is -Detailed (and in the log).
 $noAccess = 'If yours isn''t one of them yet, Discord shows "No Access" after you log in.'
 $cant = "On this version of Discord, Cinder can't change that."
-Has 'win-replace' @('Good to know', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
+Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
     'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',
@@ -161,6 +168,7 @@ Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app"
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {

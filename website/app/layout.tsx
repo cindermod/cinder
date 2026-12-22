@@ -1,5 +1,6 @@
 import { Site, PageContent } from '../components/Site';
 import Navigation from '../components/Navigation';
+import links from '../components/links.json';
 import '../static/night.css';
 
 export const metadata = {
@@ -31,6 +32,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               <a href="/project#team">Contributors</a>
               <a href="/install">Install</a>
               <a href="/security">Security</a>
+              <a href={links.discord}>Discord</a>
               <p>
                 An independent community project based on Vencord. Discord prohibits client
                 modifications. Using one can put your account at risk.

@@ -6,6 +6,7 @@ drawn inline, and a lone link node), with a caller that stores None when it answ
 the reply quote's inlined copy: that the finders take them, and what they refuse. The real builds are checked in test_build_scans.py (CINDER_TEST_PHOENIX).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_image_link.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 import numpy as np
