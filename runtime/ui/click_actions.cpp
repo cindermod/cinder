@@ -52,7 +52,7 @@ constexpr size_t kShiftBaseline = 0x4140;          // Window: the Shift modifier
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
-constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
+constexpr uint8_t kButtonLeft = 2, kButtonRight = 3, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
 // The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
 // constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
@@ -298,7 +298,7 @@ const void* const kUiPressVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (v
 void __fastcall ui_ctx_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (!g_ui_press || phase != kPhaseBubble) return;
     Press p = read_press(ev, hitbox, window);
-    if (!p.ok || !p.hovered || p.button == kButtonLeft) return;
+    if (!p.ok || !p.hovered || p.button != kButtonRight) return;
     SEH_TRY { g_last_press = *(const uint64_t*)(ev + kEvPosition); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {}
     g_ui_press((uint64_t)(uintptr_t)data, 2, p.clicks);
     stop_guarded(app);
@@ -630,6 +630,18 @@ bool click_actions_last_press(float* x, float* y) {
     memcpy(x, &v, 4);
     memcpy(y, (const uint8_t*)&v + 4, 4);
     return true;
+}
+
+// A right-click on the bottom `height` px of a Div of Phoenix's is reported as click id `id`, button 2.
+// Nothing in the Div moves, and every other press goes on to what is there.
+bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks)) {
+    if (!g_push || !g_fn[S_HOVERED]) return false;
+    g_ui_press = handler;
+    SEH_TRY {
+        return native_div_overlay_bottom(div, height, &add_ctx_listener, &id);
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
 }
 
 // Wraps Phoenix's absolutely positioned element in sret (`height` tall, at the bottom of its parent)

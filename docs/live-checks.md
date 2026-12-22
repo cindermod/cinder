@@ -43,6 +43,20 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## AccountPanelServerProfile
+Windows, 2.0.101989. In a server, then in a DM.
+1. Plugin on: right-click your name bottom left. A menu with "View Server Profile" opens at the mouse, and
+   it opens your profile in that server. In a DM the item is there but disabled.
+2. The panel sits exactly where it does with the plugin off, and so does the channel list above it.
+3. Left clicks as before: the name opens the popout; mute, deafen and settings work, also with Tab and
+   Enter. A middle click opens no menu.
+4. In a voice channel: right-click the account row, the menu opens; right-click the voice panel above it,
+   no menu. All its buttons work.
+5. Steps 1 to 4 at 125 % and 150 % Windows scaling: the whole account row takes the right-click.
+6. With SpotifyControls on and a song playing: its player and the menu both work.
+7. Under an open modal or popout: no menu. Plugin off: no menu, without a restart.
+The log has no `right-click layer failed`.
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.

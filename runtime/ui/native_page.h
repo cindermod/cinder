@@ -29,6 +29,7 @@ size_t native_div_bytes();
 bool native_div_wrap_column(void* div);
 // Appends an AnyElement to one of Phoenix's Divs in place.
 bool native_div_append(void* div, void* any);
+bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
 // Wraps an element in the flow (as native_page_wrap) and adds a marker over its top left corner:
 // absolute, `size` x `size`, taking no place. `decorate` gets the marker (see native_page.cpp).

@@ -29,6 +29,7 @@
 #include "core/settings.h"
 bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_wrap_context(void* sret, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
+bool click_actions_overlay_context(void* div, float height, uint64_t id, void (*handler)(uint64_t id, int button, uint64_t clicks));
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on));
 
 namespace {
@@ -136,7 +137,8 @@ const Site kSites[] = {
     // It also hosts the hover tooltips (on every build, always on screen in the main window).
     {"rail_item", nullptr, "serverlist-above", &rail_home, nullptr, 0.f, true},
     // The account panel (user_panel.rs), bottom left: elements above it (SpotifyControls' place).
-    // Not on 2.0.101989 (a frame region): there the slot goes into its cards (user_panels_child).
+    // Not on 2.0.101989 (a frame region): there the slot and the right-click layer go into its cards
+    // (user_panels_child).
     {"account_panel", "accountpanel-above", nullptr, nullptr, "account-panel", 64.f},
     // The typing indicator row under the composer (chat/typing.rs).
     {"typing", "typing-above", "typing-below", nullptr},
@@ -671,6 +673,22 @@ bool panel_cards_guarded(void* host, const nlohmann::json* node, bool probe) {
     }
 }
 
+// The panel's right-click menu (addElementContextMenu("account-panel")): a layer over the account row,
+// the bottom of the card just added to `host`. The voice panel and activity cards above it are left out.
+void panel_context(void* host) {   // UI thread only
+    static const int site = [] {
+        int i = 0;
+        while (i < kSiteCount && strcmp(kSites[i].name, "account_panel") != 0) i++;
+        return i;
+    }();
+    static bool failed = false;   // not retried every frame
+    if (failed || g_failed || site == kSiteCount || !native_page_ready() || !slot("account-panel:context")) return;
+    if (!click_actions_overlay_context(host, kSites[site].context_height, kElementIdBase + site, &on_press)) {
+        failed = true;
+        vp_log("ui: the account panel's right-click layer failed, its right-click menu is off");
+    }
+}
+
 void* user_panels_child(void* out, void* host, void* card) {
     if (!g_failed && native_page_ready()) {
         auto node = slot("accountpanel-above");
@@ -681,7 +699,9 @@ void* user_panels_child(void* out, void* host, void* card) {
             vp_log("ui: building slot accountpanel-above faulted, plugin elements off");
         }
     }
-    return g_cards_child(out, host, card);
+    void* r = g_cards_child(out, host, card);
+    panel_context(out);
+    return r;
 }
 
 // Points the `call rel32` at `at` (to ui_child_any) at user_panels_child, through a near thunk.

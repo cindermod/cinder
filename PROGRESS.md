@@ -32,7 +32,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 
 | Plugin | Status | What it does | Notes |
 |---|:-:|---|---|
-| AccountPanelServerProfile | ⚠️ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option; off on 2.0.101989 (its account panel is a frame region Cinder does not wrap) |
+| AccountPanelServerProfile | ⚠️ | Right click your account panel in the bottom left to view your profile in the current server | Right-click the account panel for your server profile; no Prioritize option. On 2.0.101989 the menu comes from a layer over the account row, not checked live yet |
 | AddAttachments | ✅ | Allows you to add new attachments while editing messages | Message menu item with a file picker (no hover bar or paste) |
 | AlwaysAnimate | ❌ | Animates anything that can be animated | Triage: needs a render hook for animation gating |
 | AlwaysExpandRoles | ✅ | Always expands the role list in profile popouts | Profile role lists start expanded, collapse button works |

@@ -2991,6 +2991,24 @@ bool native_div_append(void* div, void* any) {
     return true;
 }
 
+// Adds an empty layer to a Div of Phoenix's in place: full width, `height` tall, at the Div's bottom.
+// It is absolutely positioned, so nothing in the Div moves, and does not occlude, so what is under
+// it keeps its hover and clicks. `decorate` gets the layer. False: the Div is unchanged.
+bool native_div_overlay_bottom(void* div, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !div || !decorate) return false;
+    DivBuf o, t;
+    column(o, 0);
+    uint8_t* S = style_of(o);
+    if (!S) return false;
+    S[kPosition] = 1;
+    for (int e = 1; e < 4; e++) put_len(S + kInset + 8 * e, 0, 0.0f);   // right, bottom, left
+    put_len(S + kHeight, 0, height);
+    decorate(o.b, ctx);
+    fn<DivChild>(F_CHILD_DIV)(t.b, div, o.b);
+    memcpy(div, t.b, kDiv);
+    return true;
+}
+
 bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
     if (!g_ready || !any) return false;
     DivBuf d, t;
