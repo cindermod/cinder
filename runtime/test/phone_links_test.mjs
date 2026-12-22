@@ -77,14 +77,48 @@ const start = async (plugins = [], { discord, system } = {}) => {
     check("and nothing opens behind the caller's back", d.log, [["go", "/channels/30/20", true]]);
     check("a link still opens", await open("https://discord.com/users/9"), [true, ["browser", "in-app", "https://discord.com/users/9"]]);
     ok("said once, without who it was", p.log.filter(l => l.includes("can't open users")).length === 1 && !p.log.some(l => /users\/[89]/.test(l)), p.log);
-    const broken = await start([], {});
-    broken.p.discord.r("modules/routing/router_utils.tsx").transitionTo = () => { throw Error("Discord's own"); };
-    globalThis.__native.navigate("/channels/30/20");
-    await broken.p.settle();
-    check("Discord's router fails: the same, and it is reported", [broken.d.log.at(-1), broken.p.reports.includes("navigate"), broken.p.failed], [["browser", "in-app", "https://discord.com/channels/30/20"], true, []]);
-    const again = broken.p.startDiscord(makeDiscord().files);
-    await broken.p.settle();
-    check("Discord starts again: it is asked again", [!!again, globalThis.__native.navigate("/channels/30/20")], [true, true]);
+    p.startDiscord(makeDiscord().files);
+    await p.settle();
+    check("Discord starts again: it is asked again", N.navigate("/users/9"), true);
+}
+{   // ---- Discord's router fails, once ----
+    const { d, p } = await start(), N = globalThis.__native, router = p.discord.r("modules/routing/router_utils.tsx"), { transitionTo } = router;
+    let fail = 1, calls = 0;
+    router.transitionTo = (...a) => { calls++; if (fail-- > 0) throw Error("Discord's own"); return transitionTo(...a); };
+    N.navigate("/channels/1/2");
+    await p.settle();
+    check("the page opens in Discord's browser, without asking the router again", [d.log, calls, p.reports.includes("navigate"), p.failed], [[["browser", "in-app", "https://discord.com/channels/1/2"]], 1, true, []]);
+    d.log.length = 0;
+    check("it is there, so it is asked again", N.navigate("/channels/1/5"), true);
+    await p.settle();
+    check("and opens", d.log, [["go", "/channels/1/5", true]]);
+
+    d.log.length = calls = 0; fail = 1;
+    check("two at once: both are asked for", [N.navigate("/channels/1/2"), N.navigate("/channels/1/3")], [true, true]);
+    await p.settle();
+    check("the first fails, the second opens: nothing takes its place", [d.log, calls], [[["go", "/channels/1/3", true]], 2]);
+    check("and the next one opens too", N.navigate("/channels/1/4"), true);
+    await p.settle();
+    check("in its turn", d.log.at(-1), ["go", "/channels/1/4", true]);
+
+    // The runtime has said "page" for one that failed, and asks for another before Discord gets to that.
+    d.log.length = 0; fail = 1;
+    const link = globalThis.__link, { send } = link;
+    link.send = (s, feature, name, args) => {
+        if (feature !== "navigate" || name !== "page") return send(s, feature, name, args);
+        link.send = send;
+        N.navigate("/channels/1/6");
+        return send(s, feature, name, args);
+    };
+    N.navigate("/channels/1/2");
+    await p.settle();
+    check("the page of the older one doesn't come over the newer", d.log, [["go", "/channels/1/6", true]]);
+}
+{   // ---- an older request, for what this Discord doesn't have ----
+    const { d, p } = await start([], { discord: { without: ["modules/user_profile/native/showUserProfileActionSheet.tsx"] } }), N = globalThis.__native;
+    N.navigate("/users/8"); N.navigate("/channels/1/3");
+    await p.settle();
+    check("nothing opens for it, and nothing is remembered from it", [d.log, N.navigate("/channels/1/4"), N.navigate("/users/8")], [[["go", "/channels/1/3", true]], true, true]);
 }
 {   // ---- the channel that is open, for plugins that ask ----
     const { d, p } = await start(["keepCurrentChannel"]);
@@ -97,6 +131,31 @@ const start = async (plugins = [], { discord, system } = {}) => {
     d.select(undefined);
     await p.settle();
     check("none", SelectedChannelStore.getChannelId() ?? null, null);
+    // Discord's engine starts again: nothing is left of the old choice, also when the new one has none yet.
+    d.select("20");
+    await p.settle();
+    p.host.disconnect(p.discord.session);
+    check("gone with the client", [SelectedChannelStore.getChannelId() ?? null, SelectedGuildStore.getGuildId() ?? null, selects.at(-1)], [null, null, null]);
+    d.selected = undefined;
+    const { session } = p.startDiscord(d.files);
+    p.C.paneChannel("20");   // as if something had been left behind
+    await p.settle();
+    check("a new client that shows none says so", SelectedChannelStore.getChannelId() ?? null, null);
+    d.select("20");
+    await p.settle();
+    check("and it goes on", SelectedChannelStore.getChannelId(), "20");
+    // The same client, gone for a while: it says again what is open.
+    p.host.state(session, "navigate", "missing");
+    check("gone for a while", SelectedChannelStore.getChannelId() ?? null, null);
+    p.host.state(session, "navigate", "yes");
+    await p.settle();
+    check("there again, with the channel that is open", SelectedChannelStore.getChannelId(), "20");
+    // Discord without that part: still "none", never the old one.
+    const { "stores/SelectedChannelStore.tsx": _, ...files } = d.files;
+    p.startDiscord(files);
+    p.C.paneChannel("20");
+    await p.settle();
+    check("a client that can't tell yet", SelectedChannelStore.getChannelId() ?? null, null);
 }
 {   // ---- the clipboard ----
     const { d, p } = await start();
