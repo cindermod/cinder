@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks, choices, itself, closed } = JSON.parse(read("contract.json"));
+const { features, hooks, choices, itself, closed, protects } = JSON.parse(read("contract.json"));
 const plugins = JSON.parse(read("plugins.json"));
 const problems = [];
 
@@ -41,7 +41,7 @@ const unknown = folders.filter(f => !plugins[f]);
 if (unknown.length) console.warn(`not looked at for phones yet (plugins.json): ${unknown.join(", ")}`);
 const named = {};
 for (const [folder, p] of Object.entries(plugins)) {
-    for (const id of [...p.needs ?? [], ...p.also ?? []]) if (!ids.has(id)) problems.push(`${folder}: unknown feature ${id}`);
+    for (const id of [...p.needs ?? [], ...p.oneOf ?? [], ...p.also ?? []]) if (!ids.has(id)) problems.push(`${folder}: unknown feature ${id}`);
     if (p.verdict === "hook" && !hooks[p.hook]) problems.push(`${folder}: unknown hook ${p.hook}`);
     if (!folders.includes(folder)) { named[folder] = folder[0].toUpperCase() + folder.slice(1); continue; }   // on another branch
     const files = readdirSync(at(`../plugins/${folder}`));
@@ -49,9 +49,10 @@ for (const [folder, p] of Object.entries(plugins)) {
     const index = files.find(f => /^index\.(tsx?|jsx?)$/.test(f));
     named[folder] = index && /\bname:\s*["']([^"']+)["']/.exec(read(`../plugins/${folder}/${index}`).split("definePlugin(").at(-1))?.[1] || folder;
 }
+for (const [folder, p] of Object.entries(plugins)) for (const w of p.protects ? p.protects.words ?? [] : []) if (!protects[w]) problems.push(`${folder}: contract.json has no word "${w}" in protects`);
 if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
 
-const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], also: [], ...p }))
+const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], oneOf: [], ...p, also: [...p.oneOf ?? [], ...p.also ?? []] }))
     .sort((a, b) => a.name.localeCompare(b.name, "en"));
 // A plugin that can't work without something phones don't have for now.
 const never = new Set([...features.filter(f => f.phones === "no"), ...closed].map(f => f.id));
@@ -115,7 +116,7 @@ function ownNative(folder, plugin) {
     const here = new Set([...halves].filter(id => id !== "lib" && there(id)).flatMap(id => helpers(plugin, id)));
     return name ? [...new Set([...text.matchAll(new RegExp(`\\b${name}\\.(\\w+)\\(`, "g"))].map(m => m[1]))].filter(f => !here.has(f)) : [];
 }
-const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(folders.includes(p.folder) && ownNative(p.folder, p.name).length ? [`its own C++ (${ownNative(p.folder, p.name).join(", ")})`] : [])];
+const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(p.oneOf.length && !p.oneOf.some(there) ? [`one of ${code(p.oneOf)}`] : []), ...(folders.includes(p.folder) && ownNative(p.folder, p.name).length ? [`its own C++ (${ownNative(p.folder, p.name).join(", ")})`] : [])];
 const waiting = all.filter(p => ["as-is", "hook", "later"].includes(p.verdict)).map(p => ({ ...p, lacks: lacks(p) })).filter(p => p.lacks.length);
 const works = v => by(v).filter(p => !waiting.some(w => w.folder === p.folder)).length;
 
@@ -133,6 +134,12 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Left out of the port | ${by("ask").length} |
 | Make no sense on a phone | ${by("no").length} |
 | **All** | **${all.length}** |
+
+## What plugins protect
+
+While such a plugin is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)).
+
+${table(["Word", "What waits", "Plugins"], Object.entries(protects).map(([word, p]) => [word, p.holds, all.filter(x => x.protects?.words.includes(word)).map(x => x.name).join(", ") || "-"]))}
 
 ## Today
 
