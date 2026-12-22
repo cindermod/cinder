@@ -509,14 +509,15 @@ def test_a_skip_that_ends_while_launcher_json_is_in_use(copy, monkeypatch):
 def test_the_question_comes_again_after_a_skip(copy, monkeypatch):
     class Stop(Exception):
         pass
+    """One watcher all the time: it remembers for which build it has asked already."""
     w, asked, rounds = copy, [], []
     script = w.path("install.ps1")
     T.write(script, b"")
-    w.config(pin=BUILD, check_update=script)
+    w.config(check_update=script)
 
     def answer(path):
         asked.append(len(rounds))
-        w.config(pin=BUILD, check_update=script)        # skipped again
+        w.config(pin=BUILD, check_update=script)        # skipped
 
     def idle(*_):
         rounds.append(1)
@@ -528,7 +529,7 @@ def test_the_question_comes_again_after_a_skip(copy, monkeypatch):
     monkeypatch.setattr(cinder, "idle", idle)
     with pytest.raises(Stop):
         cinder.watch(cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime]))
-    assert asked == [2]
+    assert asked == [0, 2]
 
 
 def test_a_skip_with_the_copy_can_be_taken_back(copy):
