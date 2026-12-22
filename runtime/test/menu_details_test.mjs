@@ -110,6 +110,44 @@ for (const kind of ["message", "server", "custom"]) {
     check(`${kind} menu: switched off, nothing runs any more, not even a tap`, [fired, started], [[], 0]);
     ok(`${kind} menu: and it has no entries`, kind === "message" ? C.messageMenu("Demo", "{\"id\":\"1\",\"content\":\"\"}") === null : !build().length);
 }
+// ---- a menu that stays open while its plugin is switched off and on ----
+for (const info of [PHONE, DESKTOP("windows")]) for (const kind of ["message", "server", "custom"]) {
+    let on = true, run = 0;
+    const opened = [], ran = [], name = `${kind} menu, ${info.platform}`;
+    const { C } = await start(info, { ...marks, pluginEnabled: () => on, contextMenuOpen: id => { opened.push(id); return true; } });
+    // Each start has entries of its own: what is made in the first start says 1, also when it is tapped later.
+    const entries = () => { const mine = run; return [C.h("MenuItem", { id: "a", label: `Start ${mine}`, action: () => ran.push(mine) }), ...(mine === 1 ? [C.h("MenuItem", { id: "first", label: "Only in the first", action: () => ran.push("first") })] : [])]; };
+    const patch = children => { children.push(...entries()); };
+    C.definePlugin({ name: "Demo", description: "", authors: [], start() { run++; }, contextMenus: { message: patch, "guild-context": patch } });
+    C.definePlugin({ name: "Other", description: "", authors: [], required: true, contextMenus: { message: c => { c.push(C.h("MenuItem", { id: "o", label: "Other", action: () => ran.push("other") })); } } });
+    C.sync();
+    const open = () => { if (kind === "custom") C.runAs("Demo", () => C.openContextMenu(null, () => C.h("Menu", {}, ...entries()))); };
+    const build = () => (kind === "message" ? JSON.parse(C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" }))).add
+        : JSON.parse(C.navMenu(opened.at(-1) ?? "guild-context", "3"))).map(i => i.label);
+    const tap = (id, at = opened.at(-1)) => { C.menuAction(kind === "custom" ? "Cinder" : "Demo", kind === "message" ? id : `${at ?? "guild-context"}|${id}`); return ran.splice(0); };
+    const again = () => { on = false; C.sync(); on = true; C.sync(); };
+
+    open();
+    const old = opened.at(-1);
+    check(`${name}: a tap in the start that made it`, [build(), tap("a"), tap("first")], [["Start 1", "Only in the first"], [1], ["first"]]);
+    C.messageMenu("Other", JSON.stringify({ id: "1", channel_id: "2", content: "x" }));
+    again();
+    check(`${name}: still open after off and on: a tap does nothing`, [tap("a"), tap("first")], [[], []]);
+    C.menuAction("Other", "o");
+    check(`${name}: another plugin's entry still runs`, ran.splice(0), ["other"]);
+    if (kind === "custom") check(`${name}: drawn once more, it is empty`, build(), []);
+    open();
+    check(`${name}: the next one is the new start's`, [build(), tap("a"), tap("first")], [["Start 2"], [2], []]);
+    check(`${name}: and only that`, tap("a", old), kind === "custom" ? [] : [2]);
+    again(); again();
+    check(`${name}: also after several`, tap("a"), []);
+    if (kind === "custom") {
+        on = false;
+        C.sync();
+        open();
+        check(`${name}: opened by code of a plugin that is off: empty, and a tap does nothing`, [build(), tap("a")], [[], []]);
+    }
+}
 {
     // On a desktop core nothing of this is drawn: a label that is an element never was.
     const { C } = await start(DESKTOP("windows"));

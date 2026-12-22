@@ -461,6 +461,38 @@ const timeout = () => { now += 4500; C.tick(); };
         check("... the consistent name keeps it as well", c, "SPOILER_" + Anon.settings.store.consistent + ".png");
         Anon.settings.store.method = 0;
     }
+    // two uploads of the same file at once, the first with the setting off, the second with it on;
+    // Discord's answers (upload names with no ending) come later, in either order: each message
+    // with the second upload's name gets a made-up name, never the plain one
+    for (const order of [[0, 1], [1, 0]]) {
+        const ch = 97 + order[0];
+        Anon.settings.store.anonymiseByDefault = false;
+        const [plain] = slots(ch, [{ id: "0", filename: "cat.png" }]);
+        Anon.settings.store.anonymiseByDefault = true;
+        const [madeUp] = slots(ch, [{ id: "0", filename: "cat.png" }]);
+        const ups = [`u/opaque-a${ch}`, `u/opaque-b${ch}`];
+        for (const k of order) answer(ch, [{ id: 0, upload_url: "https://x", upload_filename: ups[k] }]);
+        const sendB = () => { const n = send(ch, [{ id: "0", filename: "cat.png", uploaded_filename: ups[1] }]); return n.length ? n : ["cat.png"]; };   // unchanged: the plain name
+        const got = [sendB(), sendB()].flat();
+        check(`answers in the order ${order}: the protected upload's messages are not sent under the plain name`, [plain, got.map(n => n === "cat.png")], ["cat.png", [false, false]]);
+        check("... but under the made-up name", got, [madeUp, madeUp]);
+    }
+    // two different files uploaded at once, both with id 0, answers that name neither, in either
+    // order, the setting on or off: each message keeps a name of its own file, also when tried again
+    for (const on of [true, false]) for (const order of [[0, 1], [1, 0]]) {
+        const ch = (on ? 80 : 84) + order[0];
+        Anon.settings.store.anonymiseByDefault = on;
+        const files = ["SPOILER_memo.txt", "photo.png"];
+        const made = files.map(filename => slots(ch, [{ id: "0", filename }])[0]);
+        const ups = [`u/none-a${ch}`, `u/none-b${ch}`];
+        for (const k of order) answer(ch, [{ id: 0, upload_url: "https://x", upload_filename: ups[k] }]);
+        const sendOne = (k, nonce) => { const n = send(ch, [{ id: "0", filename: files[k], uploaded_filename: ups[k] }], nonce); return n.length ? n[0] : files[k]; };
+        const got = [sendOne(0, `m${ch}`), sendOne(1, `p${ch}`)];
+        const again = [sendOne(0, `m${ch}`), sendOne(1, `p${ch}`)];
+        const what = `two files at once, answers naming neither, in the order ${order}, setting ${on ? "on" : "off"}`;
+        check(`${what}: each keeps a name of its own`, [got, again], [on ? made : files, on ? made : files]);
+    }
+    Anon.settings.store.anonymiseByDefault = true;
     // a phone host: the message names the file by id and file name only, after Discord's answer and
     // a settings change
     const [p1] = slots(5, [{ id: "0", filename: "cat.jpg" }]);
