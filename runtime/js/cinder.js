@@ -59,12 +59,14 @@
         ["commands", "", "Slash commands: run them when sent, and list them while typing"],
         ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
         ["composer.refuse", "", "Keep a typed message from being sent"],
+        ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
         ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
@@ -72,6 +74,7 @@
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
         ["text.typing", "", "The text of the typing indicator"],
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
         ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
@@ -188,14 +191,19 @@
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
         renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
-        userColor: "color.user", typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
+        userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+        // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
+        // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
+        // author colour of ui/message_header.cpp on the desktop core).
+        stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
     };
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
             const v = p[field];
-            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) out.add(f);
+            // a field with several features (userColor: lists, and message authors) needs one of them
+            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
         return out;
