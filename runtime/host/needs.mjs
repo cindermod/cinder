@@ -1,0 +1,92 @@
+// What a plugin needs from a host, found from the plugin file itself (docs/host-contract.md, "What a plugin needs").
+// Its author writes none of this down.
+//   needsOf(plugin, code, host, cpp) -> { needs, also }
+//     plugin   the definePlugin object
+//     code     its file, bundled by esbuild as a CommonJS module, so without what it doesn't use
+//     host     { fields(plugin), menus, startsItself(plugin) } of js/cinder.js, and features and choices of contract.json
+//     cpp      whether C++ files lie next to it. They run on desktop only
+//   needs   what it doesn't work without. A list inside it: one of those is enough
+//   also    what else it uses. It works without, and its settings say what is missing
+
+// What an import stands for. "*Store" is every name that ends like that. A new function in js/ that needs something
+// of the host gets its place here; test/needs_test.mjs says when one is missing.
+export const IMPORTS = {
+    "@webpack/common": {
+        "Toasts showToast": "toast", "Clipboard ClipboardUtils": "clipboard", "NavigationRouter": "navigate",
+        "MessageActions": "navigate rest", "RestAPI UserUtils": "rest", "openModal openModalLazy Modal": "modal", "ContextMenuApi": "menu.element",
+        "FluxDispatcher": "gateway.events gateway.inject", "DraftStore": "composer.text", "*Store": "gateway.events",
+    },
+    "cinder/stores": { "*Store accountGeneration": "gateway.events" },
+    "cinder/rest": { "RestAPI": "rest" },
+    "cinder/canvas": { "decodeImage loadImage": "image.decode" },
+    "cinder/ui": { "addElementContextMenu": "menu.element" },
+    "@utils/clipboard": { "copyToClipboard": "clipboard", "copyWithToast": "clipboard toast" },
+    "@utils/discord": {
+        "getCurrentChannel getCurrentGuild": "gateway.events", "copyWithToast": "clipboard toast", "openPrivateChannel openUserProfile": "navigate",
+        "openInviteModal": "links", "insertTextIntoChatInputBox": "composer.text", "openImageModal": "modal", "sendMessage": "rest",
+    },
+    "@utils/misc": { "openUrl": "links", "requestRedraw": "redraw" },
+    "@utils/modal": { "openModal openModalLazy ModalAPI": "modal" },
+    "@components/Button": { "LinkButton": "links" },
+    "@components/Link": { "Link": "links" },
+    "@api/Assets": { "addAssetOverride": "assets" },
+    "@api/Badges": { "addProfileBadge": "http.response" },
+    "@api/ChatButtons": { "addChatBarButton": "slot.chatbar" },
+    "@api/Commands": { "registerCommand": "commands", "sendBotMessage": "gateway.inject" },
+    "@api/Gateway": { "addGatewayInterceptor": "gateway.rewrite", "addGatewaySendInterceptor": "gateway.send", "watchGatewayDispatch": "gateway.events" },
+    "@api/LoadingQuotes": { "setLoadingQuotes": "loading.quotes" },
+    "@api/MemberListDecorators": { "addMemberListDecorator": "text.memberRow text.dmRow" },
+    "@api/MessageAccessories": { "addMessageAccessory": "slot.message" },
+    "@api/MessageDecorations": { "addMessageDecoration": "text.messageHeader" },
+    "@api/MessageEvents": { "addMessagePreSendListener addMessagePreEditListener": "message.send", "addMessageClickListener": "message.click" },
+    "@api/MessageUpdater": { "updateMessage": "gateway.inject" },
+    "@api/Notices": { "showNotice": "notice" },
+    "@api/Notifications": { "showNotification": "notify" },
+    "@api/ServerList": { "addServerListElement": "slot.serverList" },
+    "@api/Upload": { "openFile": "files.pick", "uploadFiles sendFiles fetchMessage addFilesToMessage": "rest" },
+};
+// Sending and editing, which on phones are message.send alone.
+export const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
+const COMPONENT = 6;   // OptionType in js/cinder.js
+
+function imported(module, name) {
+    for (const [names, features] of Object.entries(IMPORTS[module] ?? {}))
+        if (names.split(" ").some(n => n[0] === "*" ? name.endsWith(n.slice(1)) : n === name)) return features.split(" ");
+    return [];
+}
+
+export function needsOf(plugin, code, { fields, menus, startsItself, features, choices }, cpp) {
+    const uses = new Set();
+    // esbuild: var import_common = require("@webpack/common"); ... (0, import_common.showToast)("...")
+    for (const [, variable, module] of code.matchAll(/\bvar (\w+) = (?:__toESM\()?require\("([^"]+)"\)/g)) {
+        for (const [, name] of code.matchAll(new RegExp(`\\b${variable}\\.(\\w+)`, "g"))) for (const f of imported(module, name)) uses.add(f);
+        const text = [...code.matchAll(new RegExp(`\\b${variable}\\.\\w+\\)?\\(\\s*"([^"]+)"`, "g"))].map(m => m[1]);
+        if (module === "@api/Http") for (const kind of text) uses.add(`http.${kind}`);
+        if (module === "@api/ContextMenu") for (const id of text) if (menus[id]) uses.add(menus[id]);
+    }
+    if (/(?<![.\w])fetch\(/.test(code)) uses.add("fetch");
+    if (/(?<![.\w])(?:window\.|globalThis\.)?open\(/.test(code)) uses.add("links");
+    for (const f of features) if (f.id !== "core" && f.functions.some(n => new RegExp(`(?:\\bN|__native)\\)?\\??\\.${n}\\b`).test(code))) uses.add(f.id);
+    if (Object.values(plugin.settings?.def ?? {}).some(d => d?.type === COMPONENT)) uses.add("settings.component");
+
+    // What can start it, besides its own start(). A choice works where the place in Discord is that reads it, and
+    // the requests for messages are message.send's.
+    const ways = fields(plugin), hooks = [...new Set(Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`))];
+    ways.delete("choices");
+    for (const h of hooks) ways.add(h);
+    const routes = Object.keys(plugin.httpRequest ?? {});
+    if (routes.some(r => MESSAGES.includes(r))) ways.add("message.send");
+    if (routes.length && routes.every(r => MESSAGES.includes(r))) ways.delete("http.request");
+
+    const needs = [...plugin.requires ?? []];
+    const one = list => { if (list.length && !list.some(f => needs.includes(f))) needs.push(list.length > 1 ? list : list[0]); };
+    // One that protects something needs all of what it does that with.
+    if (plugin.protects) needs.push(...["message.send", "http.request", "http.block"].filter(f => ways.has(f) && !needs.includes(f)));
+    // C++ runs on desktop only. A choice takes its place; without one it depends on what else the plugin has. Its
+    // start() is for the C++, so here that starts nothing.
+    if (cpp && !ways.size && !needs.length) needs.push("cpp");
+    if (cpp) one(hooks);
+    if (cpp || !startsItself(plugin)) one([...ways]);
+    const known = new Set(needs.flat());
+    return { needs, also: [...new Set([...ways, ...uses])].filter(f => !known.has(f)) };
+}

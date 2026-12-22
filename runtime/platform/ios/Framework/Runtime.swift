@@ -70,12 +70,12 @@ import Combine
     /// What a page says about the parts this phone doesn't have, and about what another plugin decides.
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
-        if status.state == "never" { return ["Not available on this platform"] }
+        if status.state == "never" { return ["Not available on this platform. " + (plugin.leftOut ?? "")] }
         return (status.missing + status.without).map { id in
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + (status.notes ?? [])
     }
-    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
+    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.
     public var active: [String] { status.filter(\.value.started).keys.sorted() }

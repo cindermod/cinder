@@ -1,0 +1,123 @@
+// Node test: what the build for phones finds out from a plugin's file (host/needs.mjs, host/build.mjs). The plugins
+// here are written into a folder of their own, as somebody would who has never seen host/, and nothing is told
+// about them anywhere.
+// Run: node runtime/test/needs_test.mjs (needs npm install in runtime/tools).
+import fs from "node:fs";
+import path from "node:path";
+import { R, check, done, ok } from "./harness.mjs";
+import { startPhone } from "./phone.mjs";
+import { contract, decided, folders, reactNative, runtime } from "../host/build.mjs";
+import { IMPORTS } from "../host/needs.mjs";
+
+const tmp = fs.mkdtempSync(path.join(R, "out-needs-"));
+process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
+let count = 0;
+// A plugin file, with files next to it. Returns its folder for runtime() and startPhone().
+function write(source, more = {}) {
+    const dir = path.join(tmp, `p${++count}`);
+    for (const [name, text] of Object.entries({ "index.tsx": source, ...more })) { fs.mkdirSync(path.dirname(path.join(dir, name)), { recursive: true }); fs.writeFileSync(path.join(dir, name), text); }
+    return path.relative(path.join(R, "plugins"), dir).replaceAll("\\", "/");
+}
+const plugin = (fields, imports = "", name = `P${count + 1}`) => `import definePlugin, { OptionType } from "@utils/types"; import { definePluginSettings } from "@api/Settings"; ${imports}
+    export default definePlugin({ name: "${name}", description: "What it does", authors: [{ name: "Somebody" }], ${fields} });`;
+const describe = async (source, more) => { const { info, modules } = await runtime([write(source, more)]); return { ...info.plugins[0], modules }; };
+const needs = async (...a) => { const p = await describe(...a); return [p.needs, p.also.sort()]; };
+const fails = async source => { try { await runtime([write(source)]); return "built"; } catch (e) { return e.message.replace(/^.*p\d+: /, ""); } };
+
+{   // ---- a whole plugin, only its file: built, listed, switched on, works, stops and comes back ----
+    const file = plugin(`settings, tags: ["Chat"],
+        onBeforeMessageSend(_channel, message) { message.content = settings.store.label + ": " + message.content; },
+        contextMenus: { message(children) { children.push(Menu.MenuItem({ id: "x", label: "Copy", action: () => copyWithToast("x") })); } }`,
+    `import { Menu } from "@webpack/common"; import { copyWithToast } from "@utils/clipboard";
+     const settings = definePluginSettings({ label: { type: OptionType.SELECT, description: "Which label", options: [{ label: "A note", value: "Note", default: true }, { label: "A question", value: "Question" }] } });`, "Labels");
+    const folder = write(file);
+    const p = await startPhone({ plugins: [folder], settings: { Labels: { label: "Question" } }, client: ["message.send", "menu.message"] });
+    const [about] = p.info.plugins;
+    check("name, description and authors", [about.name, about.description, about.authors], ["Labels", "What it does", ["Somebody"]]);
+    check("a select's values are its options, as the plugin wrote them", about.options, [{ key: "label", type: 4, description: "Which label", default: "Note", options: [{ label: "A note", value: "Note" }, { label: "A question", value: "Question" }] }]);
+    check("one of its two ways in is enough, the rest it only uses", [about.needs, about.also], [[["message.send", "menu.message"]], ["clipboard", "toast"]]);
+    const send = () => p.client.from("message.send", "message", { kind: "send", channelId: "1", body: { content: "hi" } })?.body?.content;
+    p.client.state("message.send", "yes");
+    check("the saved value counts", [p.status("Labels").started, send()], [true, "Question: hi"]);
+    p.client.state("message.send", "missing");
+    check("one way in left: on, and its page says what is missing", [p.status("Labels").started, p.status("Labels").missing, p.status("Labels").without.includes("message.send")], [true, [], true]);
+    p.client.state("menu.message", "missing");
+    check("none left: off, with both", [p.status("Labels").state, p.status("Labels").started, p.status("Labels").missing], ["no", false, ["message.send", "menu.message"]]);
+    p.client.state("message.send", "yes");
+    check("back, with its setting", [p.status("Labels").started, send()], [true, "Question: hi"]);
+}
+{   // ---- the file changes: nothing old stays ----
+    const folder = write(plugin(`contextMenus: { message() { } }`, "", "Changing"));
+    const look = async () => { const p = (await runtime([folder])).info.plugins[0]; return [p.name, p.needs]; };
+    check("before", await look(), ["Changing", ["menu.message"]]);
+    fs.writeFileSync(path.join(R, "plugins", folder, "index.tsx"), plugin(`commands: [{ name: "x", execute() { } }]`, "", "Changed"));
+    check("after", await look(), ["Changed", ["commands"]]);
+}
+{   // ---- what is found ----
+    check("start() with something in it starts it, whatever is missing", await needs(plugin(`start() { showToast("x"); }, flux: { MESSAGE_CREATE() { } }`, `import { showToast } from "@webpack/common";`)), [[], ["gateway.events", "toast"]]);
+    check("the empty start() of a new plugin doesn't", (await needs(plugin(`start() { }, stop() { }, onBeforeMessageSend() { }`)))[0], ["message.send"]);
+    check("requires", await needs(plugin(`requires: ["message.send"], start() { addMessagePreSendListener(() => { }); }`, `import { addMessagePreSendListener } from "@api/MessageEvents";`)), [["message.send"], []]);
+    check("an import that isn't used doesn't count", await needs(plugin(`contextMenus: { "user-context"() { } }`, `import { openModal } from "@utils/modal"; import { showToast } from "@webpack/common";`)), [["menu.user"], []]);
+    check("under another name, from a file next to it, and through a whole module", await needs(plugin(`contextMenus: { "user-context"() { go(); all.RestAPI.get({ url: "/x" }); } }`, `import { go } from "./more"; import * as all from "@webpack/common";`), { "more.ts": `import { showNotification as tell } from "@api/Notifications"; import { UserStore } from "@webpack/common"; export const go = () => { tell({}); UserStore.getUser("1"); fetch("https://example.com"); __native.copy("x"); };` }),
+        [["menu.user"], ["clipboard", "fetch", "gateway.events", "notify", "rest"]]);
+    check("a method called fetch or open isn't the global one", (await needs(plugin(`contextMenus: { message() { this.fetch(); this.open("x"); } }`)))[1], []);
+    check("listeners with their kind", (await needs(plugin(`start() { addHttpInterceptor("block", "POST /science", () => true); addContextMenuPatch("guild-context", () => { }); }`, `import { addHttpInterceptor } from "@api/Http"; import { addContextMenuPatch } from "@api/ContextMenu";`)))[1], ["http.block", "menu.guild"]);
+    check("its own part of the settings", (await needs(plugin(`settings: definePluginSettings({ a: { type: OptionType.COMPONENT, component: () => null } }), contextMenus: { message() { } }`)))[1], ["settings.component"]);
+    check("a request for a message is message.send's", (await needs(plugin(`httpRequest: { "POST /channels/:id/messages"() { } }`)))[0], ["message.send"]);
+    check("a choice needs its place in Discord", (await needs(plugin(`choices: { "gifs.tap": "insert" }`)))[0], ["hook.gifPicker"]);
+    check("two choices in one place", (await needs(plugin(`choices: { "forums.layout": "list", "forums.order": "created" }`)))[0], ["hook.forumDefaults"]);
+}
+{   // ---- C++ next to it ----
+    const cpp = { "native.cpp": "" };
+    check("nothing but C++: not here", (await needs(plugin(""), cpp))[0], ["cpp"]);
+    check("a choice takes its place, and its start() is for the C++", (await needs(plugin(`start() { VencordNative.pluginHelpers.X.go(); }, flux: { MESSAGE_CREATE() { } }, choices: { "gifs.tap": "insert" }`), cpp))[0], ["hook.gifPicker"]);
+    const p = await startPhone({ plugins: [write(plugin("", "", "OnlyCpp"), cpp)], client: [] });
+    check("its page says so", [p.status("OnlyCpp").state, p.info.names[p.status("OnlyCpp").missing[0]]], ["no", "the part of it that is written in C++"]);
+}
+{   // ---- one that protects something ----
+    const guard = await describe(plugin(`protects: "names", httpRequest: { "POST /channels/:id/messages"() { }, "POST /channels/:id/attachments"() { } }, chatBarButton: { icon: () => null, render: () => null }`, "", "Guard"));
+    check("needs everything it does that with", [guard.needs, guard.protects], [["message.send", "http.request"], { "message.send": ["POST /channels/:id/messages"], "http.request": ["POST /channels/:id/attachments"] }]);
+    const script = await reactNative([guard, { name: "Other", needs: [] }]);
+    ok("Discord's side is told, before any plugin runs", script.includes('"Guard"') && script.includes("/attachments") && !script.includes('"Other"'));
+}
+{   // ---- mistakes in a plugin stop the build and say what is wrong ----
+    check("choices instead of options in a setting", await fails(plugin(`settings: definePluginSettings({ a: { type: OptionType.SELECT, description: "", choices: [{ label: "A", value: 1 }] } })`)), 'the setting "a" is a select without options: [{ label, value }]');
+    check("a feature that doesn't exist", await fails(plugin(`requires: ["message.sent"]`)), 'there is no feature "message.sent" to require (docs/host-contract.md, "All features")');
+    check("a choice that doesn't exist", await fails(plugin(`choices: { "gifs.size": 3 }`)), 'there is no choice "gifs.size" (docs/host-contract.md, "Choices")');
+}
+{   // ---- the plugins there are ----
+    const { info, modules } = await runtime();
+    check("every plugin is in the list", info.plugins.map(p => p.folder).sort(), folders.slice().sort());
+    const out = info.plugins.filter(p => p.leftOut);
+    check("only those we decided to are left out, with the reason", out.map(p => [p.folder, p.leftOut]).sort(), Object.entries({ ...decided.leftOut, ...decided.offLimits }).sort());
+    check("and they aren't in the app", info.plugins.filter(p => !!modules[`plugin:${p.folder}`] === !!p.leftOut).map(p => p.folder), []);
+    const ids = new Set([...info.features, ...contract.closed.map(f => f.id)]);
+    check("only features there are", info.plugins.flatMap(p => [...p.needs.flat(), ...p.also].filter(f => !ids.has(f))), []);
+    const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
+    check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste"].map(f => need[f]),
+        [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.request", "http.block"], ["cpp"]]);
+    // Paid features, Discord's rollout and other people's DRM.
+    for (const f of ["fakeNitro", "fakeProfileThemes", "clientTheme", "experiments", "spotifyCrack"]) ok(`${f} isn't on phones`, decided.offLimits[f] && !modules[`plugin:${f}`]);
+    ok("each reason is a sentence", Object.values(decided).every(list => Object.values(list).every(t => /^[A-Z].{10,}\.$/.test(t))));
+}
+{   // ---- IMPORTS: the modules in js/ have these names, and one that calls something of the host is in it ----
+    const text = f => fs.readFileSync(path.join(R, "js", `${f}.js`), "utf8");
+    const exported = f => new Set([...text(f).matchAll(/^export (?:async )?(?:const|let|function|class) (\w+)/gm)].map(m => m[1]).concat([...text(f).matchAll(/^export \{([^}]*)\}/gm)].flatMap(m => m[1].split(",").map(s => s.trim().split(" as ").pop()).filter(Boolean))));
+    const wrong = [];
+    for (const [module, names] of Object.entries(IMPORTS)) {
+        const has = exported(module);
+        for (const n of Object.keys(names).join(" ").split(" ")) if (n[0] === "*" ? ![...has].some(x => x.endsWith(n.slice(1))) : !has.has(n)) wrong.push(`${module} has no ${n}`);
+        for (const f of Object.values(names).join(" ").split(" ")) if (!contract.features.some(x => x.id === f)) wrong.push(`${module}: no feature ${f}`);
+    }
+    check("only names there are", wrong, []);
+    // What these do with the host isn't something a plugin asked for: the stores keep themselves up to date.
+    const OWN = { "cinder/stores": "redraw composer.text", "cinder/ui": "settings.component image.inline", "@api/MessageEvents": "wait", "@api/Notifications": "toast", "@api/MessageAccessories": "settings.component", "@api/MemberListDecorators": "redraw", "@api/MessageDecorations": "redraw", "@webpack/common": "", "@api/Gateway": "" };
+    const missing = [];
+    for (const f of fs.readdirSync(path.join(R, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.includes("/") && f.endsWith(".js")).map(f => f.slice(0, -3))) {
+        const listed = `${Object.values(IMPORTS[f] ?? {}).join(" ")} ${OWN[f] ?? ""}`.split(" ");
+        for (const { id, functions } of contract.features) if (id !== "core" && functions.some(n => new RegExp(`(?:\\bN|__native)\\??\\.${n}\\b`).test(text(f))) && !listed.includes(id)
+            && !(f === "@api/Http" && id === "gateway.rewrite")) missing.push(`${f} uses ${id}`);
+    }
+    check("a module that uses the host says so in IMPORTS", missing, []);
+}
+done();
