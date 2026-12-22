@@ -17,7 +17,7 @@ import definePlugin from "@utils/types";
 
 export default definePlugin({
     name: "StickerPaste",
-    description: "Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending",
+    description: "Makes picking a sticker in the sticker picker insert it into the chatbox instead of instantly sending. On Cinder: only on Windows with Discord 2.0.101989. On other builds, or when the client is busy, the sticker is still sent at once.",
     tags: ["Emotes", "Chat"],
     authors: [Devs.ImBanana],
 
