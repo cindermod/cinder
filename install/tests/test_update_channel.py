@@ -10,7 +10,7 @@ import subprocess
 import pytest
 
 SCRIPT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "install.sh")
-pytestmark = pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
+pytestmark = pytest.mark.skipif(os.name != "posix" or not shutil.which("sh"), reason="needs a Unix sh")
 
 STUBS = r"""
 work=$(pwd) log=$(pwd)/log man=$(pwd)/man conf=$(pwd)/none state_dir=$(pwd)/none home=$(pwd)/none data_home=$(pwd)/none
@@ -101,7 +101,7 @@ def test_nothing_older_and_nothing_when_all_is_new(tmp_path):
 @pytest.mark.parametrize("had,want", [("pinned", "2.0.250 stable"), ("canary", "2.0.400 canary")])
 def test_a_yes_to_the_update_check_takes_the_build_it_offered(tmp_path, had, want):
     """--check-update asks about Discord's latest build; the install after the yes has to take that one."""
-    tail = "state_dir=none\n: >none\nconf=none\ndiscord_build_now() { echo 2.0.200; }\nask_update() { return 0; }\nfact() { :; }\ndo_check_update"
+    tail = "state_dir=$(pwd)/data conf=$(pwd)/data/install.conf\nmkdir data\n: >$conf\ndiscord_build_now() { echo 2.0.200; }\nask_update() { return 0; }\nfact() { :; }\ndo_check_update"
     out, _ = build(tmp_path, action="check", latest=NEWER | {"stable": "2.0.250"}, phx_channel=had, phx_version="2.0.200",
                    installed_version="0.9.0+new", tail=tail)
     assert out.splitlines()[-1] == want
