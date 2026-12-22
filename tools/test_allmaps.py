@@ -54,6 +54,10 @@ class World:
         for p in am.mapplatforms.PLATFORMS.values():
             monkeypatch.setattr(type(p), "finders", lambda _p: self.finders)
             monkeypatch.setattr(type(p), "available", lambda _p: (True, ""))
+        # What can be scanned is made up as well, so a system Cinder learns later changes nothing here
+        monkeypatch.setattr(am.mapplatforms, "ARCH_PLATFORMS", {})
+        for name, arch in (("win", "x64"), ("linux", "x64"), ("osx", "arm64")):
+            monkeypatch.setattr(type(am.mapplatforms.PLATFORMS[name]), "arches", (arch,))
         monkeypatch.setattr(am, "ON_REQUEST", ())
         monkeypatch.setattr(am, "make", self.make)
 
