@@ -543,7 +543,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
   dropped. Your presence goes out in two of them: `PRESENCE_UPDATE`, and `IDENTIFY` (`d.presence`) at
-  every login. A plugin that hides something there handles both and has `protects: "..."`: when it
+  every login. A plugin that hides something there handles both and has `protects: "..."`. It returns
+  the changed `d`, or nothing when there is nothing to hide; any other answer (`null`, a promise) counts
+  as a failure. When it
   couldn't check a presence (not started yet, failed, over 0.1 s), it goes out without any activities.
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
@@ -551,6 +553,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
+- `httpGuards: { "POST /channels/:id/messages"(body, req) { return body.attachments?.length > 0; } }`
+  (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
+  protect. Return `false` and the request isn't held back for it when its handler fails, runs out
+  of time or the plugin isn't running; anything else (or no guard) counts as something to protect.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
@@ -689,7 +695,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
   listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
   the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
-  listener that fails or is too slow loses only its own changes. Not checked at all: forum posts,
+  listener that fails or is too slow loses only its own changes. While such a plugin is switched
+  on but not running (its start hasn't come yet, failed or ran out of time), what it checks is held
+  back too: Cinder knows this from its `httpRequest` / `httpBlock` routes and from
+  `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
+  `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
+  its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
   threads started with a message, and the text of slash commands (#408).
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts

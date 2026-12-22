@@ -10,6 +10,8 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     toast: text => { toasts.push(text); return true; },
 }, { allowErrors: /(gateway send:3|IgnoreActivities start\w*).*Error/ }   /* (the log has no text of an error) */);
+// (before the others: it takes the game out in place and says nothing)
+C.definePlugin({ name: "First", description: "d", authors: [], gatewaySend: { PRESENCE_UPDATE(d) { d.activities = d.activities.filter(a => a.type !== 0); } } });
 const [{ default: Toggle }, { default: Ignore }] = await bundle(["plugins/gameActivityToggle", "plugins/ignoreActivities"]);
 const Ordinary = C.definePlugin({ name: "Ordinary", description: "d", authors: [], gatewaySend: {} });
 
@@ -59,6 +61,15 @@ Ignore.gatewaySend.PRESENCE_UPDATE = d => ({ ...d, n: 1n });
 check("one makes something that can't be sent: held", hold("send:3")[0], "HOLD");
 Ignore.gatewaySend.PRESENCE_UPDATE = () => () => { };
 check("or no presence at all: held", hold("send:3")[0], "HOLD");
+// Only a presence, or nothing at all, is an answer.
+const says = answer => { Ignore.gatewaySend.PRESENCE_UPDATE = () => answer; return hold("send:3")[0]; }, wrong = { null: null, false: false, true: true, "a number": 7, "a text": "x", "a list": [], "an empty object": {},
+    "a promise": Promise.resolve(presence), "activities that are no list": { ...presence, activities: "Game" }, "something that hides itself": { toJSON() { } }, "something that throws": { get status() { throw new Error("boom"); } } };
+check("any other answer: held", Object.keys(wrong).filter(k => says(wrong[k]) !== "HOLD"), []);
+const login = Ignore.gatewaySend.IDENTIFY, saysAtLogin = f => { Ignore.gatewaySend.IDENTIFY = f; const r = C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "secret", presence } })); return [r.startsWith("HOLD"), r === "HOLD" || JSON.parse(r.slice(4)).d.token]; };
+check("at the login too, and the token isn't lost with it", [() => null, () => false, () => [], () => ({}), () => ({ presence }), d => ({ ...d, presence: null }), d => ({ ...d, presence: 1 })].map(f => saysAtLogin(f)), Array(7).fill([true, true]));
+Ignore.gatewaySend.IDENTIFY = login;
+Ignore.gatewaySend.PRESENCE_UPDATE = d => { d.activities = []; };
+check("changed in place, without an answer: that is what goes out", names(JSON.parse(C.intercept("send:3", JSON.stringify({ op: 3, d: presence }))).d), []);
 Ignore.gatewaySend.PRESENCE_UPDATE = real;
 only(null);
 Ignore.start = () => { throw new Error("boom"); };
@@ -76,10 +87,15 @@ const after = () => { const r = C.intercept("send:3", JSON.stringify({ op: 3, d:
 check("nor one that protects nothing: what was hidden before it stays hidden", after(), ["Custom Status"]);
 Ordinary.gatewaySend = { PRESENCE_UPDATE: d => ({ ...d, n: 1n }) };
 check("the same when its answer can't be sent", after(), ["Custom Status"]);
+Ordinary.gatewaySend = { PRESENCE_UPDATE: () => null };
+check("or it says null: as before, only its own answer doesn't count", after(), ["Custom Status"]);
 Ordinary.gatewaySend = { PRESENCE_UPDATE() { throw new Error("boom"); } };
 presence.fill = "x".repeat(1 << 19);
-check("a very big one, where a failure takes back what was hidden too: held", after(), "HOLD");
+check("the same in a very big one", after(), ["Custom Status"]);
 delete presence.fill;
+Ordinary.gatewaySend = {};
+only("IgnoreActivities"); enabled.add("First"); C.sync();
+check("one before it hid the game in place, so it saw none: what it saw goes out", after(), ["Custom Status", "Spotify"]);
 check("other commands are never held", C.intercept("send:4", JSON.stringify({ op: 4, d: {} })), "");
 // core/js.cpp has their names for a login that comes before the plugins are loaded.
 const here = new URL("..", import.meta.url);
