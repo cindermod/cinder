@@ -207,6 +207,118 @@ def sh(home, script, *args):
                           env={**os.environ, "HOME": home})
 
 
+def test_a_purge_needs_a_proof():
+    """CINDER_DATA_DIR on another program's folder. Its install.sh is not run either."""
+    with made_up_home() as home:
+        root = os.path.join(home, "other program")
+        for n in ("settings.json", "settings.json.bak", "install.sh", "paused", "update.json", "themes/a.css", "userplugins/b/index.js",
+                  "updates/1.2.3/notes.txt", "runtime/song.mp3", "venv/pyvenv.cfg", "venv/lib/python3.12/site-packages/numpy/x",
+                  "venv/lib/python3.12/site-packages/capstone/x"):
+            write(os.path.join(root, *n.split("/")))
+        os.makedirs(os.path.join(root, "backup", "bin"))
+        before = tree(root)
+        with mock.patch.object(linux.os, "execvpe", side_effect=AssertionError("started their install.sh")):
+            for purge in (False, True):
+                code, said = uninstall(root, purge)
+                assert tree(root) == before and "nothing in it was deleted" in said and bool(code) == purge, (purge, code, said)
+            subprocess.run(["sh", "-c", next(x for x in said.splitlines() if x.startswith("touch -- "))], check=True, timeout=30)   # (it is the user's word now)
+            os.environ["CINDER_INSTALLER"] = "1"                                                # (else install.sh does the work)
+            code, said = uninstall(root, purge=True)
+        assert not code and sorted(os.listdir(root)) == ["install.sh", "runtime"], (said, os.listdir(root))
+
+
+def test_what_proves_a_folder():
+    """linux.py and install.sh agree, or one of them would delete what the other leaves."""
+    ours = ([], ["backup/bin/"], [linux.MARKER], ["linux.json", "themes/a"], ["app/libcinder.so", "x"], ["app.prev/patcher/keep.py", "x"],
+            ["runtime/vp-symbols.json", "x"], ["installer-undo", "x"], ["install.conf=discord_build=1", "x"])
+    theirs = (["settings.json"], ["themes/a"], ["app/VERSION"], ["app/patcher/x.py"], ["install.sh", "install.conf=version=1"],
+              ["updates/1.2.3/x"], ["runtime/x"], ["linux.json/x"], ["paused"], ["link@x"], [linux.MARKER + "@x"])
+    for names, want in [(n, True) for n in ours] + [(n, False) for n in theirs]:
+        with made_up_home() as home:
+            root = os.path.join(home, "my data")
+            os.mkdir(root)
+            for n in names:
+                name, eq, text = n.partition("=")
+                if "@" in name:
+                    os.symlink("nowhere", os.path.join(root, name.split("@")[0]))
+                elif name.endswith("/"):
+                    os.makedirs(os.path.join(root, name))
+                else:
+                    write(os.path.join(root, *name.split("/")), text if eq else "mine")
+            assert linux.is_cinders(root) == want, names
+            r = sh(home, 'cinders_folder "$1" && echo yes; :', root)
+            assert (r.stdout == "yes\n") == want and not r.stderr, (names, r)
+
+
+def test_a_record_with_another_name_is_the_users():
+    with made_up_home() as home:
+        root = os.path.join(home, "data")
+        install(home, root)
+        for n in ("linux.json.my copy.new", "linux.json.ABCDEFGH.new", "linux.json.abcdefghi.new", "linux.json.ab12cd3_.new"):
+            write(os.path.join(root, n))
+        assert not uninstall(root, purge=True)[0]
+        assert sorted(os.listdir(root)) == ["linux.json.ABCDEFGH.new", "linux.json.abcdefghi.new", "linux.json.my copy.new"]
+
+
+def test_an_uninstall_that_keeps_nothing_leaves_no_proof():
+    with made_up_home() as home:
+        root = os.path.join(home, "data")
+        install(home, root)
+        assert not uninstall(root, purge=False)[0] and os.listdir(root) == []
+
+
+def test_a_link_called_updates_is_the_users():
+    with made_up_home() as home:
+        root, away = os.path.join(home, "data"), os.path.join(home, "away")
+        kept = write(os.path.join(away, "1.2.3", "notes.txt"))
+        install(home, root)
+        os.symlink(away, os.path.join(root, "updates"))
+        linux.remove_folder(root, "updates", [])                          # as install() does
+        assert os.path.islink(os.path.join(root, "updates")) and os.path.isfile(kept)
+        assert not uninstall(root, purge=True)[0] and os.listdir(root) == ["updates"] and os.path.isfile(kept)
+
+
+def test_no_list_of_mounts_means_leave_it():
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("/proc")
+    with made_up_home() as home:
+        d = os.path.join(home, "x")
+        write(os.path.join(d, "a"))
+        with mock.patch.object(linux, "open", mock.Mock(side_effect=PermissionError(13, "no")), create=True):
+            assert linux.mounted_in(d)
+        r = sh(home, 'deletable "$1" && echo yes; awk() { return 2; }; deletable "$1" || echo no; unset -f awk\nmkdir "$2"; deletable "$2" || echo no',
+               d, os.path.join(home, "line\nbreak"))
+        assert r.stdout == "yes\nno\nno\n", r
+
+
+def test_a_command_to_paste_runs_nothing_else():
+    with made_up_home() as home:
+        for path in (os.path.join(home, "a $(touch RUN) `touch RUN` \"b\" 'c' \\", "install.sh"), "/x/$(touch RUN)'s"):
+            printed = sh(home, 'tilde_cmd "$1"', path).stdout
+            r = subprocess.run(["sh", "-c", "printf %s " + printed], capture_output=True, text=True, timeout=30, cwd=home, env={**os.environ, "HOME": home})
+            assert r.stdout == path and not os.path.exists(os.path.join(home, "RUN")), (printed, r)
+
+
+def test_the_downloaded_discord_goes_only_when_nothing_is_mounted_in_it():
+    with made_up_home() as home:
+        app, venv = os.path.join(home, "opt", "phx"), os.path.join(home, "data", "venv.cinder-removing")
+        write(os.path.join(app, ".cinder-phoenix"), "1\nstable\n")
+        write(os.path.join(app, "usb", "photo.jpg"))
+        write(os.path.join(venv, "usb", "photo.jpg"))
+        before = tree(home)
+        mounted = 'mounted_in() { case $1 in */phx | */venv.cinder-removing) return 0 ;; *) return 1 ;; esac; }\n'
+        r = sh(home, mounted + 'remove_owned_phoenix "$1"', app)
+        assert r.returncode != 0 and "--keep-phoenix" in r.stdout, r
+        r = sh(home, mounted + 'state_dir=$1 bindir=$HOME/none data_home=$HOME/none purge=; undo_extras() { :; }; linux_uninstall', os.path.dirname(venv))
+        assert r.returncode != 0 and "left " in r.stdout, r
+        assert {k: v for k, v in tree(home).items() if k in before} == before
+        os.symlink(app, os.path.join(home, "link"))
+        r = sh(home, 'remove_owned_phoenix "$1"', os.path.join(home, "link"))
+        assert r.returncode == 0 and "is a link" in r.stdout and os.path.isdir(os.path.join(app, "usb")), r
+        r = sh(home, 'remove_owned_phoenix "$1"', app)
+        assert r.returncode == 0 and not os.path.exists(app), r
+
+
 SWAP = '''phx_owned= prev_owned= pick_version=new pick_channel= dir_arg=$1 owned_default=$1
 unpack_phoenix() { mkdir -p "$2/bin" && printf '\\177ELF' >"$2/bin/discord-phoenix"; }
 install_phoenix pkg'''

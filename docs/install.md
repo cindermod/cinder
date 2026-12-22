@@ -347,7 +347,14 @@ that cannot delete a file goes on with the rest and names what it kept.
 
 On Linux an install or an update replaces Cinder's `app` folder. A file in it that isn't Cinder's is kept in
 `app.kept` in the data folder, which Cinder never deletes, also not with `--purge`. An `app` folder that
-isn't Cinder's at all stops the install and stays as it is. No folder with another disk mounted in it is deleted.
+isn't Cinder's at all stops the install and stays as it is. Before a folder is deleted whole, the scripts look
+whether another disk is mounted in it. If one is, or if that cannot be found out, the folder stays.
+
+On Linux `--uninstall` and `--purge` delete files in the data folder only when something in it proves that it is
+Cinder's: `linux.json`, `installer-undo`, `install.conf` from an install, an `app` or `runtime` of Cinder's, or
+`.cinder-folder`. An install writes that last one, and an uninstall that keeps the settings leaves it there. A
+custom folder (`CINDER_DATA_DIR`, or a link in the default place) with other files and no such proof is refused, also
+by an install. Settings kept by an older Cinder have no proof: the message gives the `touch` command that adds it.
 
 On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a

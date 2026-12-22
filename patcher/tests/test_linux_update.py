@@ -711,6 +711,40 @@ def test_a_file_of_the_users_in_app_survives_a_failed_update():
     assert h.read("app.kept", "older.txt") == "mine too" and not os.path.exists(os.path.join(h.root, "app.failed"))
 
 
+def test_a_folder_called_app_failed_does_not_stop_a_rollback():
+    for taken in (("app.failed",), ("app.failed", "app.old", "app.new")):
+        h = staged_home()
+        h.install_rc = 1
+        for d in taken:
+            write(os.path.join(h.root, d, "photo.jpg"), "mine")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+            h.apply(now=3000)
+        assert h.read("app", "VERSION").strip() == OLD and not os.path.exists(os.path.join(h.root, "app.prev")), taken
+        assert all(h.read(d, "photo.jpg") == "mine" for d in taken)
+        apps = {n for n in os.listdir(h.root) if n.startswith("app")}
+        assert apps == {"app", *taken, *(["app.kept"] if len(taken) == 3 else [])}, apps
+        if len(taken) == 3:
+            assert h.read("app.kept", "VERSION").strip() == NEW and "app.kept" in err.getvalue()
+
+
+def test_a_download_deletes_nothing_through_a_link_or_a_mount():
+    h, away = Home("auto"), tempfile.mkdtemp()
+    theirs = write(os.path.join(away, "0.9.0", "x"), "mine")
+    os.symlink(away, h.paths.updates)
+    out = io.StringIO()
+    with contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        h.tick(Web(), now=1000)
+    assert "is a link" in h.state()["error"] and h.state()["state"] == "failed", h.state()
+    assert os.path.isfile(theirs) and os.listdir(away) == ["0.9.0"]
+    from unittest import mock
+    h = Home("auto")
+    theirs = write(os.path.join(h.paths.updates, "0.9.0", "usb", "x"), "mine")
+    with mock.patch.object(linux, "mounted_in", lambda p: p.endswith("0.9.0")), contextlib.redirect_stderr(out), contextlib.redirect_stdout(out):
+        h.tick(Web(), now=1000)
+    assert h.state()["state"] == "staged" and os.path.isfile(theirs), h.state()
+
+
 def test_an_update_stops_at_a_folder_that_is_not_cinders():
     h = staged_home()
     write(os.path.join(h.root, "app.prev", "VERSION"), "my own file")

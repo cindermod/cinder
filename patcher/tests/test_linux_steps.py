@@ -147,6 +147,29 @@ def test_every_step_of_an_uninstall():
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
 
 
+def test_every_step_of_an_uninstall_that_keeps_the_settings():
+    """A later --purge finishes it. Only when the proof could not be written does it ask first."""
+    def before(h):
+        setup(h)
+        with contextlib.redirect_stderr(io.StringIO()):
+            install(h)
+
+    def after(h, where, got):
+        check(h, where)
+        settings = os.path.join(h.root, "settings.json")
+        assert os.path.isfile(settings), where
+        for _ in range(2):
+            rc, said = uninstall(h)
+        if rc:
+            assert "touch -- " in said and os.path.isfile(settings), (where, rc, said)
+            linux.mark(h.root)
+            for _ in range(2):
+                rc, said = uninstall(h)
+        assert rc == 0, (where, said)
+        check(h, where + ", purged", done=True, clean=True)
+    every_step(before, lambda h: uninstall(h, purge=False), after)
+
+
 THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
           "app/patcher/__pycache__/keep.cpython-notes.pyc", "app/patcher/__pycache__/keep.pyc",
           "launcher.log/child.txt", "health.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/say.hello", "runtime/more/b.txt",

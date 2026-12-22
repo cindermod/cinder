@@ -324,10 +324,21 @@ def _safe_members(t, dest):
     return out
 
 
-def stage(paths, m, fbase, opener=U.open_url):
+def _drop(lx, folder):
+    """An old download goes. One that cannot is only named."""
+    try:
+        lx.delete_tree(folder)
+    except OSError as e:
+        _log(f"left {folder}: {e.strerror or e}")
+
+
+def stage(paths, m, fbase, lx, opener=U.open_url):
     """Download and check the bundle and install.sh into updates/<version>/, unpack the bundle in
-    bundle/ there. Returns the version staged; older stages go."""
+    bundle/ there. Returns the version staged; older stages go. Never through a link: a folder of that
+    name in there isn't known to be Cinder's."""
     version = m["version"]
+    if os.path.islink(paths.updates):
+        raise OSError(f"{paths.updates} is a link, and Cinder does not download through it: remove the link")
     files = assets(m)
     st = U.load_state(paths)
     st["state"] = "downloading"
@@ -338,8 +349,9 @@ def stage(paths, m, fbase, opener=U.open_url):
             # (only a release's folder, also one half renamed: what else is in there isn't Cinder's)
             if name != version and U.VERSION_RE.fullmatch(name.removeprefix(".new-").removeprefix(".old-")
                                                           .removesuffix(".new").removesuffix(".old")):
-                shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
-    shutil.rmtree(dest, ignore_errors=True)
+                _drop(lx, os.path.join(paths.updates, name))
+    if os.path.lexists(dest):
+        lx.delete_tree(dest)
     receipt = _stage_files(dest, m, files, fbase, opener)
     st = U.load_state(paths)
     st.update(state="staged", error=None, stage_sha256=receipt)
@@ -477,7 +489,7 @@ def _tick(root, lx, paths, opener, now, tell, request):
     drop_unwanted(paths, st)   # the check may have found another release or build
     if m and st.get("state") == "available" and not st.get("error") and (mode == "auto" or wanted_here(st)):
         try:
-            stage(paths, m, fbase, opener)
+            stage(paths, m, fbase, lx, opener)
         except Exception as e:   # a broken download: again at the next interval
             U.update_state(paths, lambda s: s.update(state="failed", error=f"could not download Cinder {m['version']}: {e}"))
             _log(f"could not download Cinder {m['version']}: {e}")
@@ -528,17 +540,29 @@ def _backup(root):
     return os.path.join(root, "linux.json.prev")
 
 
+def _aside(root, lx):
+    """A free name for the app that failed. app.failed can be taken by something that isn't Cinder's, so
+    then another name that the next install and an uninstall clean up, and as the last one app.kept."""
+    for name in ("app.failed", "app.old", "app.new"):
+        lx.tidy_up(root, name)
+        if not os.path.lexists(os.path.join(root, name)):
+            return name
+    return os.path.basename(lx.free_kept(root))
+
+
 def _put_back(root, lx):
     """The old app (app.prev) and its linux.json back in place, its launcher and menu entries
     written again from this (the old) release's templates. app/ is never left missing."""
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if os.path.isdir(prev):
-        bad = os.path.join(root, "app.failed")
-        lx.tidy_up(root, "app.failed")
+        bad = _aside(root, lx)
         if os.path.isdir(app):
-            os.replace(app, bad)
+            os.replace(app, os.path.join(root, bad))
         os.replace(prev, app)
-        lx.tidy_up(root, "app.failed")
+        if bad in lx.APP_FOLDERS:
+            lx.tidy_up(root, bad)
+        else:
+            _log(f"the app that failed is in {os.path.join(root, bad)}: delete it yourself")
     if os.path.isfile(_backup(root)):
         os.replace(_backup(root), os.path.join(root, "linux.json"))
     # The failed install's scan may have left the new runtime in <data>/runtime: the next start
@@ -693,7 +717,7 @@ def _apply(paths, root, lx, s, run, now, tell):
             st.update(state="idle", current=installed_build(root) or build,
                       last={"version": version, "discord": discord, "result": "ok", "at": U.now_iso(now)})
         U.update_state(paths, done)
-        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _drop(lx, paths.stage(version))
         _log(f"Cinder {build} is installed (the previous one stays in {prev} until the next update)")
         tell(f"Cinder {version} is installed", s.get("notes") or "Discord starts with it now.")
         return EXIT_RELAUNCH

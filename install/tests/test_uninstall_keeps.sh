@@ -29,7 +29,7 @@ if [ "$(uname -s)" = Linux ]; then
    if [ "$(id -u)" != 0 ]; then
       case="read-only folder"; home_with ro; chmod a-w "$h/.local/bin"
       uninstall "$script"; kept; [ -f "$bak" ]; ok $? "$case: the backup stays"
-      says "could not remove $cmd: check that its folder is writable"; says 'Then run this again: sh ~/".local/share/cinder/install.sh" --uninstall'
+      says "could not remove $cmd: check that its folder is writable"; says "Then run this again: sh ~/'.local/share/cinder/install.sh' --uninstall"
       chmod u+w "$h/.local/bin"; finished "# the user's own"
    fi
    case="a file in the way"; home_with way; printf '#!/bin/sh\n# newer\n' >"$cmd"
@@ -225,6 +225,18 @@ data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
+
+   case="a program of the user's called cinder, linux.py gone"; home_with own; rm -rf "$d/app"
+   printf '#!/bin/sh\necho "$@" >"%s"\n' "$h/ran" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/own"
+   uninstall "$script"; [ $? = 0 ] && [ ! -e "$h/ran" ] && cmp -s "$tmp/own" "$h/.local/bin/cinder" && [ ! -e "$d/install.sh" ]; ok $? "$case: it is not started, and the uninstall finishes"
+
+   launcher() { printf "#!/bin/sh\n# Written by \`linux.py --install\`\ncli=%s\nexit 3\n" "$d/app/patcher/linux.py" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; }
+   case="stopped just before its end"; home_with end; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"; echo '{}' >"$d/settings.json"
+   mv "$tmp/own" "$d/backup/bin/cinder"
+   uninstall "$script"; [ $? = 0 ] && grep -q ran "$h/.local/bin/cinder" && [ ! -e "$d/linux.json" ] && [ -f "$d/settings.json" ] && [ -f "$d/.cinder-folder" ]; ok $? "$case: finished, the user's own cinder is back"
+   case="the app deleted by hand"; home_with hand; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"
+   mkdir -p "$h/.local/share/applications"; echo 'X-Cinder=true' >"$h/.local/share/applications/com.discord.libdiscord.desktop"
+   uninstall "$script"; [ $? != 0 ] && [ -f "$h/.local/bin/cinder" ] && [ -f "$d/linux.json" ] && [ -f "$d/install.sh" ]; ok $? "$case: it says what to do, and nothing goes"
 
    case="nothing wrong"; home_with fine; uninstall "$script"
    [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: back, and the script is gone"

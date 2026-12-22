@@ -467,7 +467,7 @@ def test_uninstall_keeps_what_a_second_try_needs():
                         linux.uninstall(h.root, purge=purge, force=True)
                 finally:
                     os.environ.pop("CINDER_INSTALLER") if old is None else os.environ.__setitem__("CINDER_INSTALLER", old)
-                assert sorted(os.listdir(h.root)) == (["backup"] if how == "in the way" else []) + \
+                assert sorted(os.listdir(h.root)) == ([] if purge else [linux.MARKER]) + (["backup"] if how == "in the way" else []) + \
                     ["install.conf", "install.sh", "installer-undo"], (how, purge)
                 assert open(os.path.join(h.root, "installer-undo")).read() == line
                 assert os.path.isfile(backup) == (how == "in the way") and says in err.getvalue()
@@ -744,6 +744,76 @@ def test_somebody_elses_entry_for_a_cinder_stays():
         assert os.path.isfile(mine) and not os.path.exists(ours)
 
 
+def test_a_custom_folder_with_other_things_is_not_taken():
+    """An install into another program's folder would use its themes, and --purge would delete them later."""
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        h.root = os.environ["CINDER_DATA_DIR"] = os.path.join(h.home, "other program")
+        os.mkdir(h.root, 0o700)
+        theme = write(os.path.join(h.root, "themes", "mine.css"), "mine")
+        said = refused(fake_install, h, False)
+        assert "holds other files" in said and os.listdir(h.root) == ["themes"], said
+        subprocess.run(["sh", "-c", said.split("\n")[-1]], check=True, timeout=30)      # (the user says it is Cinder's)
+        with contextlib.redirect_stderr(io.StringIO()):
+            fake_install(h, checkout=False)
+            assert linux.uninstall(h.root, purge=False, force=True) == 0
+            assert sorted(os.listdir(h.root)) == [linux.MARKER, "themes"] and os.path.isfile(theme)
+            fake_install(h, checkout=False)                  # only settings are left: still Cinder's
+            assert linux.uninstall(h.root, purge=False, force=True) == 0
+            assert linux.uninstall(h.root, purge=True, force=True) == 0
+        assert not os.path.exists(h.root)
+
+
+def test_the_installer_does_not_touch_another_programs_folder():
+    """Private and the user's own, but not Cinder's: also an uninstall takes no install.sh or paused from it."""
+    if not sys.platform.startswith("linux"):
+        return
+    for linked in (False, True):
+        with temp_home() as h:
+            real = os.path.join(h.home, "other")
+            for n in ("install.sh", "paused", "settings.json", "themes/a.css"):
+                write(os.path.join(real, *n.split("/")), "mine")
+            os.chmod(real, 0o700)
+            launcher = write(os.path.join(h.home, ".local", "bin", "cinder"), "# linux.py --install\n", 0o755)
+            env = {"CINDER_DATA_DIR": real}
+            if linked:                                       # the default folder is a link to it
+                os.rmdir(h.root)
+                os.symlink(real, h.root)
+                env = {}
+            for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--yes"), ("--uninstall", "--purge", "--yes")):
+                rc, said = installer(h, *args, **env)
+                assert rc == 1 and "holds other files" in said and "install.log" not in said, (args, said)
+                assert sorted(os.listdir(real)) == ["install.sh", "paused", "settings.json", "themes"], args
+            assert os.path.isfile(launcher)
+
+
+def test_with_a_lost_record_other_programs_entries_stay():
+    """linux.json is broken, so every menu entry is looked at. One that starts some other `cinder` is not Cinder's."""
+    with temp_home() as h:
+        apps, own = linux.apps_dir(), linux.launcher_path()
+        write(os.path.join(h.root, "linux.json"), '{"desktop_id": "my.disc')
+        theirs = [write(os.path.join(apps, n + ".desktop"), f"[Desktop Entry]\nName=Render\n{line}\n") for n, line in (
+            ("render", "Exec=/opt/cinder/cinder %U"), ("quoted", 'Exec="/opt/cinder/cinder" %U'), ("longer", f'Exec="{own}-too" %U'))]
+        ours = [write(os.path.join(apps, n + ".desktop"), text) for n, text in (
+            ("marked", "[Desktop Entry]\n" + linux.MARK + "\n"), ("old", "[Desktop Entry]\nComment=Discord with Cinder\n"),
+            ("runtime", f'[Desktop Entry]\nExec="{own}" %u\n'))]
+        assert quiet_uninstall(h, purge=False)[0] is None
+        assert all(os.path.isfile(p) for p in theirs) and not any(os.path.exists(p) for p in ours), os.listdir(apps)
+
+
+def test_the_systems_home_folder_counts_too():
+    if os.name != "posix":
+        return
+    import pwd
+    from unittest import mock
+    with temp_home() as h:
+        real = h.home
+        os.environ["HOME"] = "/"
+        with mock.patch.object(pwd, "getpwuid", lambda uid: types.SimpleNamespace(pw_dir=real)):
+            assert linux.unsafe_base(real) and linux.unsafe_base(os.path.dirname(real)) and not linux.unsafe_base(os.path.join(real, "x"))
+
+
 def test_a_data_folder_that_cannot_be_cinders_is_refused():
     with temp_home() as h:
         mine = write(os.path.join(h.home, "app", "patcher", "linux.py"), "mine")
@@ -785,6 +855,7 @@ def test_a_menu_entry_in_the_way_stops_the_uninstall():
         saved = write(os.path.join(h.root, "backup", "applications", name), "Name=Mine\n")
         path = write(os.path.join(apps, name), "Name=Newer\n")
         write(os.path.join(h.root, "settings.json"), "{}")
+        write(os.path.join(h.root, "linux.json"), "{}")
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
@@ -860,7 +931,7 @@ def test_uninstall_hands_off_to_the_one_line_installer():
     it downloaded (install.conf), which linux.py's own uninstall would leave behind with no record."""
     with temp_home() as h:
         one_line = write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
-        conf = write(os.path.join(h.root, "install.conf"), "version=0.9.0\n")
+        conf = write(os.path.join(h.root, "install.conf"), "version=0.9.0\ndiscord_build=2.0.1\n")
         r = run_main("--uninstall")
         assert r[0] == "exec" and r[2] == ["sh", one_line, "--uninstall"], r
         assert r[3]["CINDER_INSTALLER"] == "1" and r[3]["CINDER_DATA_DIR"] == h.root
