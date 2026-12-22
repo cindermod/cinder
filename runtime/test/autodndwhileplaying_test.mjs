@@ -95,13 +95,16 @@ await after(3000);
 setting("idle");
 
 Plugin.settings.store.statusToSet = "invisible";
-check("IDENTIFY counts too (reconnect while playing); status to set: invisible",
-    [C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status: "idle", since: 0, activities: [GAME], afk: false } } })) || "same", await after(3000)], ["same", ["invisible"]]);
+check("IDENTIFY counts too (reconnect while playing), but not before READY",
+    [C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status: "idle", since: 0, activities: [GAME], afk: false } } })) || "same", await after(3000)], ["same", []]);
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, guilds: [] } }));
+check("... then it does; status to set: invisible", await after(3000), ["invisible"]);
 
 // Phoenix identifies with its cached settings version, so READY often has no settings proto.
 const restart = () => { enabled = false; C.syncOne("AutoDNDWhilePlaying"); enabled = true; C.syncOne("AutoDNDWhilePlaying"); };
 Plugin.settings.store.statusToSet = "dnd";
 restart();
+check("switched off while it holds the status: idle put back, once it is sure whose it is", await after(0), ["idle"]);
 logs.length = 0;
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, guilds: [] } }));
 check("READY without the proto: logged, nothing fetched yet", [logs.some(l => l.includes("READY has no userSettingsProto")), await after(0)], [true, []]);
