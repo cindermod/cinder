@@ -850,11 +850,15 @@ std::wstring remove_entry(const std::wstring& home) {
 // Without its marker and state (a cut-off download) it is known by a build in it: Cinder's own are only in builds.
 bool is_build_name(const std::wstring& name);
 bool list_folder(const std::wstring& dir, std::vector<WIN32_FIND_DATAW>* in);
-bool is_phoenix(const std::wstring& dir) {
-    for (const wchar_t* f : {L"\\.cinder-phoenix", L"\\install-state\\phoenix.toml"}) {
+bool is_marked(const std::wstring& dir) {
+    for (const wchar_t* f : {L"\\.cinder-phoenix", L"\\install-state\\phoenix.toml", L"\\.cinder-keep"}) {
         DWORD a = GetFileAttributesW((dir + f).c_str());
         if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;
     }
+    return false;
+}
+bool is_phoenix(const std::wstring& dir) {
+    if (is_marked(dir)) return true;
     std::vector<WIN32_FIND_DATAW> in;
     if (_wcsicmp(dir.c_str(), builds_dir().c_str()) == 0 || !list_folder(dir, &in)) return false;
     return std::any_of(in.begin(), in.end(), [](const auto& e) { return (e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && is_build_name(e.cFileName); });
@@ -907,6 +911,99 @@ bool is_build_name(const std::wstring& name) {
     return std::regex_match(name, re);
 }
 
+// Cinder's own names in one of its folders (kOurDirs, app): the builds, the releases (launcher/updater.py _stage_entry) and
+// what a release has in app (installer/build.py). Whatever else is in there is somebody else's. As install.ps1's Is-OursIn.
+bool is_ours_in(const std::wstring& in, const std::wstring& name, bool folder) {
+    if (in == L"builds") return folder && is_build_name(name);
+    if (in == L"updates") {
+        static const std::wregex re(LR"((\.new-|\.old-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.new|\.old)?)");
+        return folder && std::regex_match(name, re);
+    }
+    static const std::vector<std::wstring> folders = {L"_internal", L"licenses"},
+        files = {L"Cinder.exe", L"vpcore.dll", L"version.txt", L"VERSION", L"CinderInstaller.exe", L"LICENSE", L"THIRD_PARTY_NOTICES.md", L"cinder-files.txt"};
+    const auto& names = folder ? folders : files;
+    return std::any_of(names.begin(), names.end(), [&](const std::wstring& n) { return _wcsicmp(n.c_str(), name.c_str()) == 0; });
+}
+// Deletes what is Cinder's in its folder home\in, and the folder when nothing else is in it. The rest is added to *theirs.
+// False when something of Cinder's is still there.
+bool remove_named(const std::wstring& home, const std::wstring& in, std::wstring* kept, std::wstring* theirs) {
+    std::wstring dir = home + L"\\" + in;
+    DWORD a = GetFileAttributesW(dir.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;   // (a file of that name is not Cinder's)
+    if (a & FILE_ATTRIBUTE_REPARSE_POINT) return RemoveDirectoryW(dir.c_str()) != 0;    // the link only
+    if (is_phoenix(dir)) { *kept += L"\n" + dir; return true; }
+    std::vector<WIN32_FIND_DATAW> all;
+    bool done = list_folder(dir, &all);
+    for (const auto& e : all) {
+        std::wstring p = dir + L"\\" + e.cFileName;
+        bool folder = (e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+        if (!is_ours_in(in, e.cFileName, folder)) *theirs += L"\n" + p;
+        else if (folder) done = remove_ours(p, kept) && done;
+        else if (!DeleteFileW(p.c_str())) {
+            SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);
+            done = DeleteFileW(p.c_str()) && done;
+        }
+    }
+    RemoveDirectoryW(dir.c_str());   // only when empty
+    return done;
+}
+
+// Every text that a JSON file has under name, at any depth. False when the file is there and can't be read.
+bool json_texts(const std::wstring& path, const std::string& name, std::vector<std::wstring>* out) {
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return !exists(path);
+    std::string s;
+    char buf[4096];
+    DWORD n = 0;
+    BOOL ok;
+    while ((ok = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n) s.append(buf, n);
+    CloseHandle(f);
+    const std::string key = "\"" + name + "\"", space = " \t\r\n";
+    for (size_t at = s.find(key); at != std::string::npos; at = s.find(key, at + 1)) {
+        size_t i = s.find_first_not_of(space, at + key.size());
+        if (i == std::string::npos || s[i] != ':') continue;
+        i = s.find_first_not_of(space, i + 1);
+        if (i == std::string::npos || s[i] != '"') continue;   // (null)
+        size_t end = i + 1;
+        while (end < s.size() && s[end] != '"') end += s[end] == '\\' ? 2 : 1;
+        if (end >= s.size()) continue;
+        std::wstring raw = widen(s.substr(i + 1, end - i - 1)), text;
+        for (size_t k = 0; k < raw.size(); k++) {
+            if (raw[k] != L'\\' || k + 1 >= raw.size()) { text += raw[k]; continue; }
+            if (raw[++k] == L'u' && k + 4 < raw.size()) { text += (wchar_t)wcstoul(raw.substr(k + 1, 4).c_str(), nullptr, 16); k += 4; }
+            else text += raw[k];   // (a path has no control characters)
+        }
+        out->push_back(text);
+    }
+    return ok != FALSE;
+}
+// A copy of Discord's app that only the records know (no marker, no state) gets a mark of its own before anything is deleted:
+// install.ps1 takes the records away before this program goes on, and a second try has none either. Returns what is in the way.
+std::wstring mark_recorded(const std::wstring& home) {
+    std::vector<std::wstring> paths;
+    for (auto [file, name] : {std::pair{L"\\install.json", "phoenix_owned"}, std::pair{L"\\launcher.json", "source"}})
+        if (!json_texts(home + file, name, &paths)) return home + file;
+    auto real = [](const std::wstring& p) {   // the one way to write it, whatever its case, short names and links
+        HANDLE h = CreateFileW(p.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return std::wstring();
+        std::wstring r(32768, L'\0');
+        DWORD n = GetFinalPathNameByHandleW(h, r.data(), (DWORD)r.size(), 0);
+        CloseHandle(h);
+        r.resize(n < r.size() ? n : 0);
+        return r;
+    };
+    for (const std::wstring& p : paths) {
+        DWORD a = GetFileAttributesW(p.c_str());
+        if (p.size() < 4 || !(p[1] == L':' || p[1] == L'\\') || a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        std::wstring at = real(p), top = real(home);
+        if (at.empty() || top.empty()) return p;
+        if (_wcsnicmp(at.c_str(), (top + L"\\").c_str(), top.size() + 1) != 0 || is_marked(at)) continue;
+        static const char why[] = "Discord's app was put into this folder with install.ps1 -Dir. Cinder's uninstall leaves a folder with this file alone.\r\n";
+        if (!write_file(at + L"\\.cinder-keep", (const uint8_t*)why, sizeof why - 1)) return p;
+    }
+    return L"";
+}
+
 std::wstring do_uninstall(bool purge) {
     post_status(L"Removing Cinder...");
     // Every path below starts at LOCALAPPDATA: never at a drive's root or in the current folder.
@@ -917,6 +1014,8 @@ std::wstring do_uninstall(bool purge) {
     // Apps & Features starts the copy in Cinder\app. A running program can be moved but not deleted:
     // out of the way, so that app can go now. The helper at the end removes the moved file.
     bool in_app = _wcsnicmp(self.c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
+    std::wstring blocked = mark_recorded(home);
+    if (!blocked.empty()) return L"!" + lnk_name() + L" is not uninstalled: " + blocked + L" could not be read or written. Nothing was changed. Close programs that use it, then uninstall again.";
     std::wstring last = self;   // what the helper removes: only ever this one file
     if (in_app) {
         SetCurrentDirectoryW(env(L"SystemRoot").c_str());
@@ -962,6 +1061,7 @@ std::wstring do_uninstall(bool purge) {
     }
     std::wstring stuck;   // what could not be removed, mostly as something still uses it
     std::wstring discords;   // copies of Discord's app in a folder of Cinder's: they stay
+    std::wstring theirs;     // and so does what has none of Cinder's names in there
     auto gone = [&](const std::wstring& path, bool folder) {
         if (folder ? !remove_ours(path, &discords) : (!DeleteFileW(path.c_str()) && exists(path))) stuck += L"\n" + path;
     };
@@ -974,14 +1074,13 @@ std::wstring do_uninstall(bool purge) {
     gone(desktop_lnk(), false);
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
         gone(known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk", false);
-    auto is_folder = [](const std::wstring& p) { DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY); };
     // really a folder, or a file: not a link to one
     auto is = [](const std::wstring& p, bool folder) {
         DWORD a = GetFileAttributesW(p.c_str());
         return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT) && folder == ((a & FILE_ATTRIBUTE_DIRECTORY) != 0);
     };
     for (const wchar_t* d : kOurDirs)
-        if (is_folder(home + L"\\" + d)) gone(home + L"\\" + d, true);   // (a file of that name is not Cinder's)
+        if (!remove_named(home, d, &discords, &theirs)) stuck += L"\n" + home + L"\\" + d;
     RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
     for (const wchar_t* f : kOurFiles) stuck += delete_files(home, f);
     std::wstring in_apps;   // files in there that are not Cinder's
@@ -1014,6 +1113,7 @@ std::wstring do_uninstall(bool purge) {
     }
     if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
     if (!in_apps.empty()) stayed += L"\nThese files stay, as Cinder did not put them there: " + in_apps;
+    if (!theirs.empty()) stayed += L"\nThese stay, as they do not have a name that Cinder gives:" + theirs;
     if (!discords.empty()) stayed += L"\nDiscord's app stays in:" + discords;
     // Last of all what a second try needs: the record, the script and the entry in Windows' settings.
     if (stuck.empty()) stuck = remove_entry(home);
