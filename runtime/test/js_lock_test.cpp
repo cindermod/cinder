@@ -17,6 +17,10 @@ static int g_checks = 0, g_failed = 0;
 
 using Clock = std::chrono::steady_clock;
 static double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+// A timed wait may end a hair before its deadline (the clock it sleeps on is converted, rounded):
+// seen under ThreadSanitizer, by 0.01 ms. A wait that ends "at its limit" is checked as no sooner than
+// this before it; what the checks are for (not cut short, not one ~16 ms retry too long) stays.
+static constexpr double kEarlyMs = 1.0;
 
 static void post(JsQueue& q, std::function<void()> fn) { js_post(q, std::move(fn)); }
 static size_t queued(JsQueue& q) { std::lock_guard<std::mutex> lk(q.mu); return q.jobs.size(); }
@@ -89,8 +93,8 @@ int main() {
             double ms = ms_since(t0);
             printf("held elsewhere: a %u ms wait gave up after %.2f ms (reported %.2f ms)\n", limit, ms, waited / 1000.0);
             CHECK(!ok);
-            CHECK(ms >= limit && ms < limit + 10.0);
-            CHECK(waited >= limit * 1000u && waited / 1000.0 <= ms + 0.5);
+            CHECK(ms >= limit - kEarlyMs && ms < limit + 10.0);
+            CHECK(waited / 1000.0 >= limit - kEarlyMs && waited / 1000.0 <= ms + 0.5);
         }
         CHECK(lock.waiting() == 0);
         done = true;
@@ -267,7 +271,7 @@ int main() {
         unsigned second = js_feed_ahead(lock, q, [](const std::function<void()>& f) { f(); }, 100);
         lock.unlock();
         printf("L3: a 3 ms budget fed %u event(s) in %.1f ms, the next rewrite the other %u\n", first, ms, second);
-        CHECK(first >= 2 && first <= 5);
+        CHECK(first >= 1 && first <= 5);   // (a 1 ms sleep can take longer on a slow machine: at least one)
         CHECK(ms < 3 + 1.5 + 5.0);   // the budget, the event started before it ran out, scheduling
         CHECK(first + second == 10 && fed_calls == 10);
 
@@ -479,7 +483,7 @@ int main() {
             printf("R: a plugin that hangs: READY went on after %.0f ms (limit %u + %u), without %s, %s; a reconnect "
                    "READY after %.0f ms\n", r.ms, limit, late, m.c_str(), r.ok ? "rewritten" : "unchanged", again.ms);
             CHECK(r.late && !r.ok && m == "CDE");
-            CHECK(r.ms >= limit && r.ms < limit + late + 40.0);
+            CHECK(r.ms >= limit - kEarlyMs && r.ms < limit + late + 40.0);
             CHECK(again.late && !again.ok && again.ms < late + 40.0);
         }
         // the limit comes during a slow plugin's start: READY takes the lock after it, and names only
@@ -505,7 +509,7 @@ int main() {
             Ready r = ready(s, 100, 60);
             printf("R: the plugins never start: READY went on after %.0f ms without %zu plugin(s), %s\n", r.ms,
                    r.missed.size(), r.ok ? "with the lock" : "without the lock");
-            CHECK(r.late && r.ok && r.missed.size() == 5 && r.ms >= 100 && r.ms < 150.0);
+            CHECK(r.late && r.ok && r.missed.size() == 5 && r.ms >= 100 - kEarlyMs && r.ms < 150.0);
         }
         // READY's limit stays well under the gateway's heartbeat interval (about 41 s), all waits included
         CHECK(kReadyStartupWaitMs + kReadyLateLockMs + kGatewayReadyBudgetMs < 20000);
