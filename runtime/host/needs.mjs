@@ -4,6 +4,7 @@
 //     plugin   the definePlugin object
 //     code     its file, bundled by esbuild as a CommonJS module, so without what it doesn't use
 //     host     { fields(plugin), menus, startsItself(plugin) } of js/cinder.js, and features and choices of contract.json
+//              guarding: the features with which it protects something (build.mjs)
 //     cpp      whether C++ files lie next to it. They run on desktop only
 //     instead  the features that do here what those do: helpers in features/
 //   needs   what it doesn't work without. A list inside it: one of those is enough
@@ -59,7 +60,7 @@ function imported(module, name) {
 // has written, so with every template turned into texts and without comments.
 export const bare = code => code.replace(/(?<=^|[=(,:!&|?{};\n>[]|\breturn)(\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])*\/[a-z]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m, space) => space === undefined ? '""' : `${space}/ /`);
 
-export function needsOf(plugin, code, { fields, menus, startsItself, features, choices }, cpp, instead = []) {
+export function needsOf(plugin, code, { fields, menus, startsItself, guarding = [], features, choices }, cpp, instead = []) {
     const uses = new Set();
     // It ends a reply that the message box ends by itself: that goes no further than the runtime (js/@webpack/common.js).
     code = code.replace(/\w+\.FluxDispatcher\.dispatch\(\{\s*type: "DELETE_PENDING_REPLY"/g, "({ type: 0");
@@ -86,7 +87,7 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     const needs = [...plugin.requires ?? []];
     const one = list => { if (list.length && !list.some(f => needs.includes(f))) needs.push(list.length > 1 ? list : list[0]); };
     // One that protects something needs all of what it does that with.
-    if (plugin.protects) needs.push(...["message.send", "http.request", "http.block"].filter(f => ways.has(f) && !needs.includes(f)));
+    needs.push(...guarding.filter(f => !needs.includes(f)));
     // C++ runs on desktop only, and a plugin that calls its own can't do without it, unless a feature does that here.
     // A choice takes its place too. Its start() is for the C++, so here that starts nothing.
     const own = /\b(\w+) = VencordNative\.pluginHelpers/.exec(code)?.[1];   // Native?.x() and Native.x?.() ask first

@@ -3,6 +3,7 @@
 import { startPhone } from "./phone.mjs";
 import { TEXTS, makeDiscord, others } from "./phone_discord.mjs";
 import { React } from "./phone_react.mjs";
+import { api } from "./phone_http.mjs";
 import { check, done, ok } from "./harness.mjs";
 
 const SHEET = "modules/messages/native/long_press/LongPressMessageActionSheet.tsx";
@@ -16,7 +17,7 @@ const record = (id, content, more = {}) => ({
 });
 const start = async (plugins, options = {}) => {
     const d = makeDiscord(options.discord);
-    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: others() });
+    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: Object.fromEntries(Object.entries(others()).filter(([id]) => !options.real?.includes(id))) });
     return { d, p, show: (message, key = "MessageLongPressActionSheet") => d.show(p, SHEET, { message, channel }, key) };
 };
 
@@ -313,5 +314,27 @@ const hider = p => (name, says, ids) => {
     process.stdout.write(`${all.length} plugins on: ${all.join(", ")}\n${rows.length} rows: ${rows.join(" / ")}\n`);
     ok("many entries, and every one a proper row", rows.length >= 10 && rows.every(l => typeof l === "string" && l && !/undefined|object Object/.test(l)), rows.join(", "));
     check("nothing failed", [p.failed, p.reports.filter(r => r !== "running"), p.log.filter(l => l.startsWith("error"))], [[], [], []]);
+}
+{   // ---- an open menu gets what a plugin only has later: WhoReacted ----
+    const people = [{ id: "7", username: "ann", global_name: "Ann" }, { id: "8", username: "bob" }];
+    let answer = { status: 200, body: people };
+    const server = api(({ url }) => /\/reactions\//.test(url) ? answer : { status: 200, body: {} });
+    const { d, p, show } = await start(["whoReacted"], { files: server.modules, real: ["rest"] });
+    check("requests can be made", p.state("rest"), "yes");
+    const asked = () => server.urls().filter(u => /reactions/.test(u)).length;
+    const wait = async ms => { for (let i = 0; i < ms / 50; i++) { p.tick(50); await p.settle(); } };
+    const liked = id => record(id, "liked", { reactions: [{ emoji: { id: null, name: "x" }, count: 2, me: false }] });
+    d.press(await show(liked("100")), "Who Reacted");
+    await p.settle();
+    const line = () => d.labels(d.sheets.at(-1).root).flat().find(l => /^x 2/.test(l));
+    check("at first", line(), "x 2 · loading");
+    await wait(300);
+    check("the names come by themselves, in the same menu", [line(), d.sheets.length, asked()], ["x 2 · Ann, bob", 2, 1]);
+    for (const s of [...d.sheets].reverse()) d.swipe(s.key);
+    answer = { status: 500, body: {} };
+    d.press(await show(liked("101")), "Who Reacted");
+    await p.settle();
+    await wait(600);
+    check("it can't be loaded: says so, and doesn't try over and over", [line(), asked()], ["x 2 · couldn't load", 2]);
 }
 done();

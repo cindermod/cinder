@@ -106,8 +106,11 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("its page says so", [p.status("OnlyCpp").state, p.info.names[p.status("OnlyCpp").missing[0]]], ["no", "the part of it that is written in C++"]);
 }
 {   // ---- one that protects something ----
-    const guard = await describe(plugin(`protects: "names", httpRequest: { "POST /channels/:id/messages"() { }, "POST /channels/:id/attachments"() { } }, chatBarButton: { icon: () => null, render: () => null }`, "", "Guard"));
-    check("needs everything it does that with", [guard.needs, guard.protects], [["message.send", "http.request"], { what: "names", "message.send": ["POST /channels/:id/messages"], "http.request": ["POST /channels/:id/attachments"] }]);
+    const guard = await describe(plugin(`protects: ["file names", "message text"], httpRequest: { "POST /channels/:id/messages"() { }, "POST /channels/:id/attachments"() { } }, chatBarButton: { icon: () => null, render: () => null }`, "", "Guard"));
+    check("needs everything it does that with", [guard.needs, guard.protects, guard.holds], [["message.send", "http.request"], ["file names", "message text"], { "message.send": ["POST /channels/:id/messages"], "http.request": ["POST /channels/:id/attachments"] }]);
+    const files = await describe(plugin(`protects: ["file names"], httpRequest: { "POST /channels/:id/messages"() { }, "POST /channels/:id/attachments"() { } }`, "", "Files"));
+    check("files get their name in the upload, so message.send may be missing", [files.needs, files.also.includes("message.send")], [["http.request"], true]);
+    check("a word that isn't there", await fails(plugin(`protects: ["names"], httpRequest: { "POST /channels/:id/attachments"() { } }`, "", "X")), 'X: protects "names", which contract.json doesn\'t have');
     const script = await reactNative([guard, { name: "Other", needs: [] }]);
     ok("Discord's side is told, before any plugin runs", script.includes('"Guard"') && script.includes("/attachments") && !script.includes('"Other"'));
 }
@@ -129,7 +132,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("only features there are", info.plugins.flatMap(p => [...p.needs.flat(), ...p.also].filter(f => !ids.has(f))), []);
     const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
     check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste", "vcNarrator"].map(f => need[f]),
-        [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.request", "http.block"], ["cpp"], ["speech"]]);
+        [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.block", "http.request"], ["cpp"], ["speech"]]);
     const phone = await startPhone({ plugins: ["fakeNitro", "alwaysTrust"], client: [] });
     check("one that is left out can't be on, whatever is saved", [phone.status("FakeNitro").state, phone.status("FakeNitro").started], ["never", false]);
     // Paid features, Discord's rollout and other people's DRM.

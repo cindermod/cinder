@@ -58,6 +58,21 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 
 <!-- /decided -->
 
+## What plugins protect
+
+A plugin that keeps something private says so in its file with one or more of these words: `protects: ["file names"]`. While it is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)). `--plugins` says which plugin protects what.
+
+<!-- protects -->
+
+| Word | What waits |
+| --- | --- |
+| `file names` | An upload, and a message, an edit, a forum post or a command with a file. |
+| `message text` | Every message and every edit. |
+| `typing` | The sign that you are typing. |
+| `tracking` | What Discord reports about its use. |
+
+<!-- /protects -->
+
 ## What is different on a phone
 
 | Plugin | On a phone |
