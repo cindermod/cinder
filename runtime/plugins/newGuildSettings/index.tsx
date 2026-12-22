@@ -25,6 +25,7 @@ import { hasGuildFeature } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import { GuildSettingsFlags } from "@vencord/discord-types/enums";
 import { GuildStore, Menu, RestAPI, UserGuildSettingsStore, UserStore } from "@webpack/common";
+import { accountGeneration } from "cinder/stores";
 
 const logger = new Logger("NewGuildSettings");
 
@@ -76,10 +77,25 @@ function updateGuildNotificationSettings(guildId: string, body: Record<string, u
         .catch(e => logger.error(`could not update settings of ${guildId}:`, e.message));
 }
 
-// Servers whose flags may still be on their way: Discord sends them after the join, and again after
-// the settings below are saved. id -> until when that counts as part of the join.
-const awaited = new Map<string, number>();
+// Servers joined just now: Discord sends their flags after the join, and again after the settings
+// below are saved. What the stores have before that can be from an earlier stay in the server.
+// gen: the account that joined. Another one may be in the server too, and its settings stay as they are.
+const awaited = new Map<string, { gen: number; until: number; flags: boolean; }>();
 const AWAIT_MS = 10_000;
+
+// Joins that Discord hasn't answered yet: path -> the account that asked first. An answer can come
+// after a switch to another account.
+const asked = new Map<string, { gen: number; at: number; }>();
+const ANSWER_MS = 60_000;
+function noteJoin(path: string) {
+    const had = asked.get(path);
+    if (!had || Date.now() - had.at > ANSWER_MS) asked.set(path, { gen: accountGeneration(), at: Date.now() });
+}
+function joinedByThisAccount(path: string) {
+    const by = asked.get(path);
+    asked.delete(path);
+    return !by || by.gen === accountGeneration();
+}
 
 // A server that isn't a community shows all its channels anyway.
 function showAllChannels(guildId: string) {
@@ -91,13 +107,15 @@ function showAllChannels(guildId: string) {
     return true;
 }
 
-function onNews(guildId: string | undefined) {
-    const until = guildId && awaited.get(guildId);
-    if (!until) return;
-    if (Date.now() > until || !settings.store.showAllChannels || showAllChannels(guildId)) awaited.delete(guildId);
+function onNews(guildId: string | undefined, flags: boolean) {
+    const join = guildId && awaited.get(guildId);
+    if (!join) return;
+    if (join.gen !== accountGeneration() || Date.now() > join.until || !settings.store.showAllChannels) return void awaited.delete(guildId);
+    join.flags ||= flags;
+    if (join.flags && showAllChannels(guildId)) awaited.delete(guildId);
 }
 
-function applyDefaultSettings(guildId: string | null | undefined) {
+function applyDefaultSettings(guildId: string | null | undefined, joined = false) {
     if (guildId === "@me" || guildId === "null" || guildId == null) return;
     updateGuildNotificationSettings(guildId, {
         muted: settings.store.guild,
@@ -111,7 +129,9 @@ function applyDefaultSettings(guildId: string | null | undefined) {
             message_notifications: settings.store.messages,
         });
     }
-    if (settings.store.showAllChannels && !showAllChannels(guildId)) awaited.set(guildId, Date.now() + AWAIT_MS);
+    if (!settings.store.showAllChannels) return;
+    if (joined) awaited.set(guildId, { gen: accountGeneration(), until: Date.now() + AWAIT_MS, flags: false });
+    else showAllChannels(guildId);
 }
 
 export default definePlugin({
@@ -135,23 +155,31 @@ export default definePlugin({
 
     httpResponse: {
         // Accepting an invite: the response is the invite, with the guild it belongs to.
-        "POST /invites/:code"(body, { status }) {
-            if (status >= 200 && status < 300 && body?.guild?.id) applyDefaultSettings(body.guild.id);
+        "POST /invites/:code"(body, { status, path }) {
+            if (joinedByThisAccount(path) && status >= 200 && status < 300 && body?.guild?.id) applyDefaultSettings(body.guild.id, true);
         },
         // Joining from server discovery (not lurking).
         "PUT /guilds/:id/members/@me"(_body, { status, path }) {
-            if (status >= 200 && status < 300 && !/lurker=true/.test(path)) applyDefaultSettings(path.split("/")[2]);
+            if (joinedByThisAccount(path) && status >= 200 && status < 300 && !/lurker=true/.test(path)) applyDefaultSettings(path.split("/")[2], true);
         },
     },
 
-    stop: () => awaited.clear(),
+    httpRequest: {
+        "POST /invites/:code"(_body, { path }) { noteJoin(path); },
+        "PUT /guilds/:id/members/@me"(_body, { path }) { noteJoin(path); },
+    },
+
+    stop() {
+        awaited.clear();
+        asked.clear();
+    },
 
     flux: {
-        USER_GUILD_SETTINGS_UPDATE({ guildId }) { onNews(guildId); },
-        GUILD_CREATE({ id }) { onNews(id); },
+        USER_GUILD_SETTINGS_UPDATE({ guildId }) { onNews(guildId, true); },
+        GUILD_CREATE({ id }) { onNews(id, false); },
         GUILD_JOIN_REQUEST_UPDATE({ guildId, guild_id, request, status }) {
             if (status === "APPROVED" && request?.user_id === UserStore.getCurrentUser()?.id)
-                applyDefaultSettings(guildId ?? guild_id);
+                applyDefaultSettings(guildId ?? guild_id, true);
         }
     }
 });

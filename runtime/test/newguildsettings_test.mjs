@@ -26,10 +26,17 @@ flux("READY", {
     user_guild_settings: { entries: [entry("10", ON | UNREADS), entry("11", 0)] },
 });
 
-// ---- the server and its flags are known -----------------------------------------------------------
-accept("10");
+// ---- the server's menu: the flags are known ------------------------------------------------------
+P.applyDefaultSettings("10");
 check("the notification settings as before", asked.filter(([, path]) => path === "/users/@me/guilds/10/settings").length, 1);
 check("only some channels are shown: Discord's own request, the other flags as they were", take(), wanted("10", UNREADS));
+
+// ---- a server joined again: what is known is from last time -----------------------------------------
+accept("10");
+flux("GUILD_CREATE", { id: "10", features: ["COMMUNITY"] });
+check("joined again: the old flags aren't used", take(), []);
+flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
+check("... Discord's new ones are", take(), wanted("10", 0));
 
 // ---- a new server: Discord's news about it comes later ----------------------------------------------
 accept("20");
@@ -58,6 +65,29 @@ flux("USER_GUILD_SETTINGS_UPDATE", entry("11", ON));
 check("a minute later it is the user's own choice", take(), []);
 flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
 check("a server that wasn't joined just now: left alone", take(), []);
+
+// ---- another account ---------------------------------------------------------------------------------
+const ready = id => flux("READY", { user: { id, username: "u" + id }, guilds: [{ id: "10", properties: { features: ["COMMUNITY"] } }], user_guild_settings: { entries: [entry("10", ON)] } });
+accept("10");
+take();
+ready("2");
+flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
+flux("GUILD_CREATE", { id: "10", features: ["COMMUNITY"] });
+check("joined, then another account within the 10 seconds: its setting stays", asked.length, 0);
+ready("1");
+flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
+check("... also after switching back", asked.length, 0);
+
+const request = path => C.http("req:POST /invites/:code", path, 0, "{}");
+request("/invites/abc");
+ready("2");
+accept("10");
+flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
+check("the answer to a join comes after the switch: nothing is saved for the other account", asked.length, 0);
+request("/invites/abc");
+accept("10");
+flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
+check("a join of this account: as always", [asked.length > 1, take()], [true, wanted("10", 0)]);
 
 P.settings.store.showAllChannels = false;
 accept("10");
