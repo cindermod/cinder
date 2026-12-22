@@ -27,7 +27,7 @@ Kept in launcher-state.json, with "stock_started" while Cinder itself starts sto
 Usage (pythonw for no console; launcher\\Cinder.cmd does that):
   pythonw launcher\\cinder.py [--out DIR] [--force] [--build-only] [-- discord args]
   python  launcher\\cinder.py --install-shortcut      # Start Menu entry "Cinder"
-  --app-access  TEMPORARY, test accounts only: also apply the app-access patch.
+  --app-access  also apply the app-access patch (Discord's access gate); fails where it is not ported.
   --gate-only   Discord with only its access gate opened: no Cinder runtime, no plugins
                 (a separate build under <out>\\gate; for when Cinder does not support a build yet).
   --doctor      show local diagnostics and exit. Add --share to omit private details.
@@ -51,7 +51,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; the watcher puts Cinder's handler back.
 """
-import argparse, contextlib, io, json, logging, logging.handlers, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
+import argparse, contextlib, io, json, logging, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -414,14 +414,14 @@ def shortcut_spec(out=None, python=sys.executable):
 # ---------------------------------------------------------------- side effects
 
 def setup_logging(path=None):
+    """Whether launcher.log is written."""
     path = path or LOG_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
-    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(h)
     if sys.stderr is not None:  # None under pythonw
         log.addHandler(logging.StreamHandler(sys.stderr))
+    home = os.path.join(LOCAL, "Cinder") if path == LOG_PATH else os.path.dirname(path)
+    return buildinfo.log_to(log, home, os.path.relpath(path, home).replace("\\", "/"))
 
 
 @contextlib.contextmanager
@@ -714,7 +714,7 @@ def launch(a):
     reason = "--force" if a.force else check()
     log.info("current Phoenix: %s; build %s: %s", name, dst, reason or "up to date")
     if a.app_access:
-        log.warning("app-access patch requested (TEMPORARY, test accounts only)")
+        log.warning("app-access patch requested")
 
     if reason:
         known = None if (a.force or getattr(a, "retry", False)) else reported()
@@ -1251,7 +1251,7 @@ def parse_args(argv):
                     help="stay running and patch each new Discord build as soon as Discord installs it")
     ap.add_argument("--interval", type=int, default=WATCH_INTERVAL, help=argparse.SUPPRESS)
     ap.add_argument("--app-access", action="store_true",
-                    help="TEMPORARY, test accounts only: also bypass the phoenix-app-access gate")
+                    help="also apply the app-access patch (Discord's access gate); fails where it is not ported")
     ap.add_argument("--gate-only", action="store_true",
                     help="Discord with only its access gate opened (no Cinder runtime, no plugins)")
     ap.add_argument("--stock", action="store_true", help="start stock Discord Phoenix")
@@ -1413,8 +1413,9 @@ def main(argv=None):
         return doctor_cli(options)
     a = parse_args(argv)
     try:
-        setup_logging()
-    except OSError as e:
+        if setup_logging() is False:
+            a.log_details = ""      # it goes on without a log, and no message names one
+    except OSError as e:            # not even its folder can be made
         if a.stock or a.install_shortcut:
             return storage_failure(a, LOG_PATH, e)
         # A log failure should not stop startup, the watcher, its background builds or an update.
