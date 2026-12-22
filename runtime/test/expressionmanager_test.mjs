@@ -188,6 +188,22 @@ type(1, "  a hop  "); type(1, "  a hop ");
 await press("Save");
 check("sticker: typed and put back: nothing is sent", writes(), []);
 
+// Clicks that come before the window is drawn again: one question, one answer.
+const twice = async (a, b) => { const [x, y] = [button(a).click, button(b).click]; C.uiClick(x, 0); C.uiClick(y, 0); await settle(); tick(); };
+rests.length = 0;
+await picker("70", "party", "Delete Emoji"); await twice("Delete", "Delete");
+check("delete clicked twice: once", writes(), [["DELETE", "/guilds/manage/emojis/70", null]]);
+rests.length = 0;
+await picker("70", "party", "Delete Emoji"); await twice("Cancel", "Delete");
+check("Cancel and at once Delete: nothing is deleted", [writes(), modal()], [[], undefined]);
+await picker("70", "party", "Edit Emoji"); type(0, "other"); await twice("Cancel", "Save"); close();
+check("Cancel and at once Save: nothing is saved", writes(), []);
+await picker("70", "party", "Edit Emoji"); type(0, "other"); await twice("Save", "Save"); close();
+check("Save clicked twice: once", writes(), [["PATCH", "/guilds/manage/emojis/70", { name: "other" }]]);
+rests.length = 0; answer = () => [403, JSON.stringify({ code: 50013, message: "Missing Permissions" }), "HTTP 403"];
+await picker("70", "party", "Edit Emoji"); type(0, "other"); await press("Save"); answer = () => [200, "{}", ""]; await press("Save");
+check("refused, then saved again: both are sent", [writes().length, modal()], [2, undefined]);
+
 // What changed while the question or the dialog was open counts.
 const rights = b => C.flux("GUILD_ROLE_UPDATE", JSON.stringify({ op: 0, t: "GUILD_ROLE_UPDATE", d: { guild_id: "manage", role: { id: "r", permissions: P(b) } } }));
 const switchedOff = [
