@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include "core/gateway.h"
 #include "core/js.h"
 #include "core/symbols.h"
 #include "core/log.h"
@@ -24,7 +25,7 @@ using BufferFrame = void* (__fastcall*)(void* out, void* self, void* stream, uin
 using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
 BufferFrame g_orig_a = nullptr, g_orig_b = nullptr;
 const void* g_static_vtable = nullptr;
-std::atomic<void*> g_main_ctx{nullptr};   // the websocket that sent IDENTIFY (op 2): the main gateway
+std::atomic<void*> g_main_ctx{nullptr};   // the main gateway's websocket (gateway_op_starts_main)
 
 // "{"op":N," -> N, or -1.
 int op_of(const uint8_t* p, size_t n) {
@@ -49,7 +50,7 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     size_t len = 0;
     int op = -1;
     if (!read_payload(frame, &ptr, &len, &op)) return orig(out, self, stream, frame);
-    if (op == 2) g_main_ctx = self;
+    if (gateway_op_starts_main(op) && g_main_ctx.exchange(self) != self) vp_log("gateway out: main gateway from op %d", op);
     if (self != g_main_ctx.load() || !g_static_vtable) return orig(out, self, stream, frame);
 
     std::string res = cinder_js_gateway_send(op, ptr, len);

@@ -10,6 +10,9 @@ bool gateway_can_inject();
 
 // Outgoing gateway frames (core/gateway_out.cpp): lets JS plugins change commands sent to Discord.
 void gateway_out_install();
+// Whether this command comes from the main gateway's websocket alone, so that websocket is it: IDENTIFY (2), or after a
+// lost connection RESUME (6), which comes over a new one. Voice websockets send neither.
+inline bool gateway_op_starts_main(int op) { return op == 2 || op == 6; }
 
 // REST bodies for JS plugins (core/http.cpp).
 void http_install();
