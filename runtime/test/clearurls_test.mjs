@@ -1,0 +1,110 @@
+// Node test: ClearURLs through the real cinder.js: links are cleaned, and the rules are loaded again after a
+// failed start. Run: node runtime/test/clearurls_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+let now = 1000, hold = false;
+const fetched = [], waiting = [], slots = new Map(), log = [];
+const RULES = JSON.stringify({ providers: {
+    broken: { urlPattern: "(" },
+    twitter: { urlPattern: "^https?:\\/\\/(?:[a-z0-9-]+\\.)*?twitter\\.com", completeProvider: false, rules: ["s", "t"], exceptions: ["^https:\\/\\/twitter\\.com\\/keep"] },
+    globalRules: { urlPattern: ".*", rules: ["utm_[a-z]+"], rawRules: ["\\/ref=[^/?]*"] },
+} });
+let answer = () => ["200", "", RULES];
+const C = bootCinder({
+    now: () => now, pluginEnabled: () => true, log: (level, text) => log.push(`${level} ${text}`),
+    uiSet: (slot, json) => { if (json) slots.set(slot, json); else slots.delete(slot); },
+    fetch: (id, method, url) => {
+        fetched.push(url);
+        const [status, error, body] = answer();
+        waiting.push(() => globalThis.__cinderFetchDone(id, status, error, "HTTP/1.1\r\n", new TextEncoder().encode(body).buffer));
+        if (!hold) setImmediate(waiting.pop());
+        return true;
+    },
+});
+const { default: Plugin } = await bundle("plugins/clearURLs/index.ts", { imports: BOOT_IMPORTS });
+const wait = async ms => { now += ms; C.tick(); for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+const seconds = async n => { for (let i = 0; i < n; i++) await wait(1000); };
+const send = content => { const m = { content }; Plugin.onBeforeMessageSend("1", m); return m.content; };
+const DIRTY = "look https://twitter.com/a/status/1?s=20&utm_source=x&id=5.", CLEAN = "look https://twitter.com/a/status/1?id=5.";
+// Whether the settings say that the rules are missing.
+const line = async () => { C.settingsExpanded("ClearURLs", true); await wait(300); const text = [...slots].filter(([k]) => k.startsWith("setting:ClearURLs")).map(([, v]) => v).join(); C.settingsExpanded("ClearURLs", false); return text.includes("The rules aren't loaded yet"); };
+const offline = () => ["0", "no internet", ""], good = answer;
+
+// ---- as always ----
+C.sync();
+await wait(0);
+check("loaded once", fetched, ["https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json"]);
+check("a link is cleaned, the rest stays", send(DIRTY), CLEAN);
+check("raw rules, exceptions, no link", [send("https://a.example/x/ref=abc?utm_source=1&b=2"), send("https://twitter.com/keep?s=1"), send("s=1 utm_source=2")], ["https://a.example/x?b=2", "https://twitter.com/keep?s=1", "s=1 utm_source=2"]);
+check("rules that can't be read are left out, with their name in the log", log.filter(l => l.includes("left out the rules for broken")).length, 1);
+check("nothing in the settings", await line(), false);
+await seconds(3600);
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [], users: [], private_channels: [] } }));
+await seconds(10);
+check("and never loaded again", fetched.length, 1);
+
+// ---- started without internet ----
+const start = async () => { Plugin.stop(); await seconds(10); fetched.length = 0; Plugin.start(); await wait(0); };
+answer = offline;
+await start();
+check("no internet: links stay as they are, and the settings say so", [send(DIRTY), await line(), fetched.length], [DIRTY, true, 1]);
+await seconds(600);
+const ten = fetched.length;
+await seconds(3600);
+check("it goes on trying, with growing pauses", [ten >= 6 && ten <= 9, fetched.length - ten >= 11 && fetched.length - ten <= 13], [true, true]);
+answer = good;
+await seconds(301);
+check("the internet is back: loaded without a restart", [send(DIRTY), await line()], [CLEAN, false]);
+for (const [name, bad] of [["an error of the server, whatever is in it", () => ["500", "", RULES.replace("utm_", "nothing_")]], ["something else than rules", () => ["200", "", "<html>"]], ["an empty list", () => ["200", "", '{"providers":{}}']]]) {
+    answer = bad;
+    await start();
+    const before = [send(DIRTY), await line()];
+    answer = good;
+    await seconds(6);
+    check(`${name}: tried again`, [before, send(DIRTY)], [[DIRTY, true], CLEAN]);
+}
+
+// ---- when Discord is connected again, and when a link is sent ----
+for (const [name, does] of [["RESUMED", () => C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }))], ["READY", () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [], users: [], private_channels: [] } }))], ["a link is sent", () => send(DIRTY)]]) {
+    answer = offline;
+    await start();
+    await seconds(1000);   // the pause is long by now
+    answer = good;
+    const before = fetched.length;
+    does();
+    await wait(0); await wait(0);
+    check(`${name}: tried at once`, [fetched.length - before <= 1, send(DIRTY)], [true, CLEAN]);
+}
+answer = offline;
+await start();
+await seconds(1000);
+const flapping = fetched.length;
+for (let i = 0; i < 50; i++) { C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} })); send(DIRTY); await wait(100); }
+check("a connection that comes and goes: not more than one in five seconds", fetched.length - flapping <= 2, true);
+
+// ---- switched off ----
+hold = true; answer = good;
+await start();
+Plugin.stop();
+let drawn = 0;
+const { uiSchedule } = C;
+C.uiSchedule = () => { drawn++; };
+waiting.shift()();
+await wait(0);
+C.uiSchedule = uiSchedule;
+check("rules that arrive after switching off change nothing", [Plugin.rules.length, send(DIRTY), drawn, await line()], [0, DIRTY, 0, false]);
+await seconds(1000);
+check("and nothing more is loaded", fetched.length, 1);
+Plugin.start(); await wait(0);
+check("on again: loaded again", fetched.length, 2);
+Plugin.stop(); await wait(100); Plugin.start(); await wait(100); Plugin.stop(); Plugin.start(); await wait(0);
+check("off and on while it loads: no second one", fetched.length, 2);
+waiting.shift()();
+await wait(0);
+check("and its rules are used", send(DIRTY), CLEAN);
+hold = false; answer = offline;
+await start();
+Plugin.stop();
+await seconds(1000);
+check("off between two tries: no more", fetched.length, 1);
+done();
