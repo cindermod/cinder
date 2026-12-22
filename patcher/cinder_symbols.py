@@ -298,6 +298,7 @@ GROUPS = [
         ("typing_dots_anim_ret", "w", ""),             # a return address, not a function
         ("msg_image_link_hide", "w", ""),              # imageLink
         ("msg_image_link_reply", "w", ""),             # imageLink
+        ("ringtone_secret_roll", "w", ""),             # secretRingTone: an instruction, not a function
         ("sound_play", "w", ""),                       # notificationVolume
         ("sound_send", "w", ""),
         ("voice_sound_play", "w", ""),
