@@ -19,7 +19,8 @@
 // Cinder: Vencord patches Discord's GIF picker store to ask Tenor or Giphy instead of Discord's
 // /gifs routes (Klipy). Phoenix's picker has no store to patch, so its own /gifs responses are
 // replaced: the handler asks the provider and waits for it (as MessageEvents waits for async
-// listeners) for up to 4 seconds; if the provider fails or is too slow, Discord's Klipy results
+// listeners) for up to 4 seconds, or on a host that can't wait (a phone) answers later; if the
+// provider fails or is too slow, Discord's Klipy results
 // stay. The media format and locale come from Phoenix's request (a format asked for is the one
 // handed back; Phoenix asks for mp4 and plays search tiles as video, the preview too). Not on
 // Cinder: the provider selector in the picker (only in the plugin's settings). The /tenor command
@@ -29,6 +30,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { hostHas } from "cinder/host";
 
 import { tenorCommand } from "./command";
 import * as GiphyProvider from "./giphy";
@@ -131,7 +133,7 @@ export async function replacement(route: string, path: string, body: any): Promi
 // runs Cinder's network callbacks). Undefined when it fails or takes longer than `ms`.
 function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     let out: T | undefined, done = false;
-    promise.then(r => { out = r; done = true; }, e => { done = true; logger.warn("provider request failed", e); });
+    promise.then(r => { out = r; done = true; }, () => { done = true; logger.warn("the provider can't be reached, or its answer makes no sense: Discord's results stay"); });
     N.runJobs?.();
     const clock = () => N.now?.() ?? Date.now();
     const until = clock() + ms;
@@ -140,32 +142,23 @@ function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     return out;
 }
 
-// The shape of an answer, for the log: its type and keys, and the first GIF's keys and links.
-export function describe(v: any): string {
-    const cut = (x: any) => JSON.stringify(x)?.slice(0, 160);
-    const item = (g: any) => g && typeof g === "object"
-        ? `first {${Object.keys(g).join(", ")}} src=${cut(g.src)} gif_src=${cut(g.gif_src)} preview=${cut(g.preview)} width=${cut(g.width)} height=${cut(g.height)}`
-        : `first ${cut(g)}`;
-    if (Array.isArray(v)) return `array(${v.length})${v.length ? " " + item(v[0]) : ""}`;
-    if (v && typeof v === "object") {
-        const list = Object.keys(v).find(k => Array.isArray(v[k]) && v[k].length && typeof v[k][0] === "object");
-        return `object {${Object.keys(v).join(", ")}}${list ? ` ${list}[${v[list].length}] ${item(v[list][0])}` : ""}`;
-    }
-    return cut(v) ?? "undefined";
-}
+// Only the kind of search goes into the log, once: never what was searched for or found.
+const logged = new Set<string>();
 
-const described = new Set<string>();
-
+// Where the host can't wait inside the request (a phone), the answer comes later: the promise goes
+// to Cinder (js/cinder.js httpBody), which answers when it is done, Discord's results after 4.5 s.
 function handle(body: any, req: { route: string, path: string, method: string; }) {
     const route = `${req.method} ${req.route}`;
-    const out = wait(replacement(route, req.path, body));
-    if (!described.has(route)) {
-        described.add(route);
-        logger.info(`${route} path: ${req.path}`);
-        logger.info(`${route} Discord's: ${describe(body)}`);
-        if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
-    }
-    return out;
+    const told = (out: any) => {
+        if (!logged.has(route)) {
+            logged.add(route);
+            logger.info(`${route}: ${out === undefined ? "Discord's results" : settings.store.provider}`);
+        }
+        return out;
+    };
+    const asked = replacement(route, req.path, body);
+    if (hostHas("wait")) return told(wait(asked));
+    return asked.then(told, () => { logger.warn("provider request failed"); return undefined; });
 }
 
 export default definePlugin({

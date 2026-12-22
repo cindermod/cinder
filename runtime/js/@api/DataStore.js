@@ -18,10 +18,10 @@ function db() {
         // Every plugin's data is in this one file: an unreadable one is set aside (renamed to
         // datastore.json.bad-<time>) before anything is saved over it; if that fails, nothing is.
         const kept = N.dataKeepBad?.();
-        if (typeof kept === "string" && kept) console.error(`[DataStore] datastore.json could not be read (${error}); kept as ${kept}, starting empty`);
+        if (typeof kept === "string" && kept) console.error(`[DataStore] datastore.json could not be read; kept as ${kept}, starting empty`);
         else {
             readOnly = true;
-            console.error(`[DataStore] datastore.json could not be read (${error}) nor set aside: changes are not saved this session, so it is not overwritten`);
+            console.error(`[DataStore] datastore.json could not be read nor set aside: changes are not saved this session, so it is not overwritten`);
         }
         data = {};
     }
