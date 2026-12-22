@@ -14,7 +14,7 @@ import Combine
     }
 
     let host: CinderHost
-    private static let welcome = "Cinder.iOS.welcomeSeen"
+    nonisolated static let welcome = "Cinder.iOS.welcomeSeen"
     @Published public private(set) var welcomeSeen: Bool
     @Published var status: [String: CinderHost.Status] = [:]
     @Published var trees: [String: TreeNode] = [:]

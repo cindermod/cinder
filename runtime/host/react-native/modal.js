@@ -5,6 +5,7 @@ import { Tree } from "./lib/tree.js";
 
 const NEEDED = ["ActionSheet", "Text", "PressableOpacity", "sheets", "createStyles", "tokens"];
 const name = key => `CINDER-MODAL-${key}`;
+const AGAIN = 500, TRIES = 60;   // ms and times: right after a start Discord hasn't loaded what shows a sheet
 
 export default cinder => {
     const open = new Map();   // key -> { tree, redraw }
@@ -25,6 +26,19 @@ export default cinder => {
         return h(part("ActionSheet"), null, modal && modal.tree ? h(Boundary, null, h(Tree, { cinder, node: modal.tree, on, panel })) : null);
     }
 
+    function show(key, modal) {
+        if (open.get(key) !== modal) return;   // closed meanwhile
+        const { part, open: sheet } = ui(cinder);
+        const missing = NEEDED.filter(p => !part(p));
+        if (missing.length && ++modal.tries < TRIES) return void setTimeout(() => show(key, modal), AGAIN);
+        try {
+            if (missing.length) throw Error("missing");
+            if (!useStyles) useStyles = part("createStyles")({ panel: { backgroundColor: part("tokens").colors.BACKGROUND_SURFACE_HIGH } });
+            sheet(name(key), Modal, { id: key });
+            modal.shown = true;
+        } catch (e) { cinder.report("modal"); over(key); }   // often in a timer, where nobody else catches it
+    }
+
     return {
         module(exports, { path }) {
             // Discord's text is there as soon as there is a screen; the other parts are loaded when needed.
@@ -32,14 +46,9 @@ export default cinder => {
         },
         on: {
             open(key, tree) {
-                const { part, open: show } = ui(cinder);
-                open.set(key, { tree: tidy(tree), redraw() { } });
-                try {
-                    const missing = NEEDED.filter(p => !part(p));
-                    if (missing.length) throw Error(`no ${missing}`);
-                    if (!useStyles) useStyles = part("createStyles")({ panel: { backgroundColor: part("tokens").colors.BACKGROUND_SURFACE_HIGH } });
-                    show(name(key), Modal, { id: key });
-                } catch (e) { over(key); throw e; }
+                const modal = { tree: tidy(tree), redraw() { }, tries: 0 };
+                open.set(key, modal);
+                show(key, modal);
             },
             tree(key, tree) {
                 const modal = open.get(key);
@@ -48,7 +57,9 @@ export default cinder => {
                 modal.redraw();
             },
             close(key) {
-                if (!open.has(key)) return;
+                const modal = open.get(key);
+                if (!modal) return;
+                if (!modal.shown) return over(key);
                 ui(cinder).close(name(key));
                 // The sheet says so itself when it goes. This is for one that never came.
                 setTimeout(() => over(key), 1000);
