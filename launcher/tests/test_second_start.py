@@ -456,6 +456,9 @@ def test_many_starts_at_the_same_moment(w):
             time.sleep(0.3)
             w.go()
         w.done(*ps)
+        end = time.monotonic() + SLOW
+        while not set(links) <= {x for r in w.discord() for x in r[2].split()} and time.monotonic() < end:
+            time.sleep(0.05)        # (a busy computer: the last one can be seconds behind)
         rows = w.settled(4)
         assert len([r for r in rows if r[0] == "open"]) == 1, (n, kind, rows, read_text(os.path.join(w.dir, "log"))[-6000:])
         assert sorted(x for r in rows for x in r[2].split()) == links, (n, kind, rows, read_text(os.path.join(w.dir, "log"))[-6000:])
