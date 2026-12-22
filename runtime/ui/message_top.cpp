@@ -97,7 +97,8 @@ void* __fastcall closure_call(void* out, const Env* env, void* /*window*/, void*
     }
     fail(native_page_ready() ? "building the slot faulted" : "the native pages were turned off");
     if (tree && empty_guarded(out)) return out;
-    vp_log("message top: an empty element faulted too");   // nothing valid to hand back
+    static bool told = false;   // UI thread
+    if (!told) { told = true; vp_log("message top: an empty element faulted too"); }   // nothing valid to hand back
     return out;
 }
 void __fastcall closure_drop(void*) {}   // Env holds no resources

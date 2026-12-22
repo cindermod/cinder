@@ -25,6 +25,7 @@
 #include <mutex>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 #include "json.hpp"
 #include "MinHook.h"
@@ -71,6 +72,8 @@ struct Request { bool open; std::string key; std::function<void(const void* ws, 
 std::deque<Request> g_requests;
 struct Open { std::string key; uint8_t entity[0x20]; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
+std::unordered_set<std::string> g_broken;           // keys whose modal could not be drawn: closed, not opened again (UI thread)
+bool request(bool open, const std::string& key);
 
 // The between-frames hand-off (see the top). wake() asks for the queue to run at the next chance.
 bool handoff_ok();
@@ -253,15 +256,17 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
     // Always write an element: the layer draws whatever this returns.
     if (!key.empty() && native_page_build_modal(key, out, window, app)) return out;
     std::shared_ptr<const nlohmann::json> tree;
-    static bool faulted = false;   // UI thread: a tree that faulted once is not built every frame
-    if (!key.empty() && !faulted) tree = ui_inject_slot("modal:" + key);
+    // A tree that faulted is not built again in the frames until its modal is closed.
+    if (!key.empty() && !g_broken.count(key)) tree = ui_inject_slot("modal:" + key);
     native_tree_set_context(app, window);   // text inputs in the modal
     int built = tree ? build_tree_guarded(tree.get(), out) : 0;
     native_tree_set_context(nullptr, nullptr);
     if (built == 1) return out;
-    if (built < 0) {
-        faulted = true;
-        vp_log("modal: building %s faulted, plugins' modals stay empty", key.c_str());
+    // An empty box over Discord helps nobody: this modal is closed, and the plugin hears of it as of
+    // any other close. The others go on, unless the fault turned the native pages off.
+    if (!key.empty() && (built < 0 || !native_page_ready()) && g_broken.insert(key).second) {
+        vp_log("modal: %s %s, it is closed", key.c_str(), built < 0 ? "faulted" : "can't be drawn (the native pages are off)");
+        request(false, key);   // queued: it runs after this frame
     }
     if (!empty_guarded(out)) {
         static bool told = false;
@@ -280,6 +285,7 @@ bool open_now(const std::string& key) {
     void* w = g_window.load();
     void* app = g_app.load();
     if (!g_open || !g_key_new || !w || !app || !g_ws_ok) { vp_log("modal: cannot open %s (not ready)", key.c_str()); return false; }
+    if (!native_page_ready() || g_broken.count(key)) { vp_log("modal: %s is not opened, a fault was caught before", key.c_str()); return false; }
     ModalHandle h{};
     if (!native_page_new_entity(h.entity, app, w)) { vp_log("modal: no backing entity"); return false; }
     h.render = (void*)&render_modal;
