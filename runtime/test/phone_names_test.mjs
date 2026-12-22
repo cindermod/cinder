@@ -6,7 +6,6 @@ import { makeChat, message, R as ROWS } from "./phone_chat.mjs";
 import { contrast } from "../host/react-native/lib/colour.js";
 import { check, done, ok } from "./harness.mjs";
 
-const PICTURES = { "image.inline": {} };   // another part of the client says when it can draw them
 const users = { 1: "me", 2: "ann", 3: "bob", 4: "cat", 5: "dan", 6: "eve", 7: "ann" };
 const USERS = Object.fromEntries(Object.entries(users).map(([id, username]) => [id, { id, username, avatar: `a${id}` }]));
 const RED = "#e74c3c", GREEN = "#2ecc71";
@@ -34,7 +33,7 @@ const coloured = root => root.all("RNText").map(t => [root.text([t]), t.props.st
 
 {   // ---- who is typing, with TypingTweaks ----
     const lists = makeLists({ users: USERS });
-    const p = await start(lists, { plugins: ["typingTweaks"], system: PICTURES });
+    const p = await start(lists, { plugins: ["typingTweaks"] });
     check("it runs", [p.status("TypingTweaks").started, p.state("text.typing"), p.state("color.user")], [true, "yes", "yes"]);
     const root = p.root = lists.show(p, "typing");
     check("nobody", root.text(), "");

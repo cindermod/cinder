@@ -4,8 +4,8 @@ import { startPhone } from "./phone.mjs";
 import { makeLists, PATHS } from "./phone_lists.mjs";
 import { check, done, ok } from "./harness.mjs";
 
-// Other parts of the client, which PlatformIndicators and TypingIndicator also need.
-const PICTURES = { "image.inline": {}, "text.messageHeader": { wanted() { }, answers() { } } };
+// Another part of the client, which PlatformIndicators also needs.
+const OTHERS = { "text.messageHeader": { wanted() { }, answers() { } } };
 const people = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), { id: String(i + 1), username: `u${i + 1}` }]));
 const group = (title, ids, more = () => ({})) => ({ title, members: ids.map(id => ({ id, ...more(id) })) });
 const texts = (root, type = "Pressable") => root.all(type).map(r => root.text([r]));
@@ -25,7 +25,7 @@ async function start(lists, options = {}) {
     await p.settle();
     return p;
 }
-const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n, [, v]) => n + v, 0);
+const total = d => Object.entries(d).reduce((n, [, v]) => n + v, 0);
 
 {   // ---- nothing wants the rows: they are Discord's own ----
     const lists = makeLists({ users: people(30), groups: [group("Online", ["1", "2", "3"], id => ({ owner: id === "1" }))], dms: [{ id: "d2", users: ["2"], name: "u2" }], channels: [{ id: "c1", type: "text", name: "general" }] });
@@ -143,31 +143,31 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
 }
 {   // ---- icons in rows, with PlatformIndicators' own file ----
     const lists = makeLists({ users: people(5), groups: [group("Online", ["2", "3", "4"])], dms: [{ id: "d2", users: ["2"], name: "u2" }, { id: "d9", users: ["2", "4"], name: "a group" }] });
-    const p = await start(lists, { plugins: ["platformIndicators"], system: PICTURES });
+    const p = await start(lists, { plugins: ["platformIndicators"], system: OTHERS });
     check("it runs", p.status("PlatformIndicators"), { state: "yes", missing: [], without: [], started: true });
     const here = (id, status) => p.event("PRESENCE_UPDATE", { user: { id }, guild_id: "g1", status: Object.values(status)[0], client_status: status, activities: [] });
     here("2", { mobile: "online" });
     here("3", { desktop: "dnd", web: "idle" });
     const root = lists.show(p, "members"), chats = lists.show(p, "dms");
     await p.change();
-    const icons = r => r.all("Pressable").map(x => { const n = []; const walk = c => { if (c.type === "Svg") n.push(/fill="(#\w+)"/.exec(c.props.xml)[1]); (c.children ?? []).forEach(walk); }; walk(x); return n; });
+    const icons = r => r.all("Pressable").map(x => { const n = []; const walk = c => { if (c.type === "Svg") n.push(c.props.color); (c.children ?? []).forEach(walk); }; walk(x); return n; });
     check("each user's own, in the colour of the status", icons(root).map(x => x.length), [1, 2, 0]);
-    ok("a colour the plugin chose", /^#[0-9a-f]{6}$/.test(icons(root)[0][0]) && icons(root)[0][0] !== icons(root)[1][0], icons(root).join());
+    ok("a colour the plugin chose", /^#[0-9a-f]{8}$/.test(icons(root)[0][0]) && icons(root)[0][0] !== icons(root)[1][0], icons(root).join());
     check("in the private chat too, and not in the group", icons(chats).map(x => x.length), [1, 0]);
     check("they fit into a row", root.all("Svg").every(s => s.props.width <= 16 && s.props.height <= 16), true);
     check("VoiceOver reads the row as one text", chats.all("Pressable").map(r => r.props.accessibilityLabel), ["u2, unread, Mobile", "a group, unread"]);
-    const reads = lists.drawn["svg read"], rows = lists.drawn.UserRow;
+    const rows = lists.drawn.UserRow;
     here("4", { mobile: "online" });
     p.tick(400); await p.settle(); p.tick(60); await p.settle();
     check("somebody comes online: their row", icons(root).map(x => x.length), [1, 2, 1]);
-    check("and nothing else is drawn or read again", [lists.drawn.UserRow, lists.drawn["svg read"]], [rows, reads]);
+    check("and no row of Discord's is drawn again", lists.drawn.UserRow, rows);
     here("2", {});
     p.tick(400); await p.settle(); p.tick(60); await p.settle();
     check("and goes offline", icons(root).map(x => x.length), [0, 2, 1]);
 }
 {   // ---- channels, with TypingIndicator's and ShowHiddenChannels' own files ----
     const lists = makeLists({ users: people(5), channels: [{ id: "c1", type: "text", name: "general" }, { id: "c2", type: "text", name: "news", subtitle: "a subtitle" }, { id: "c3", type: "voice", name: "Lounge", subtitle: "status" }, { id: "c4", type: "thread", name: "a thread" }] });
-    const p = await start(lists, { plugins: ["typingIndicator"], system: PICTURES });
+    const p = await start(lists, { plugins: ["typingIndicator"], system: OTHERS });
     check("it runs", p.status("TypingIndicator").started, true);
     const root = lists.show(p, "channels");
     const rows = () => root.all("Pressable").map(r => [root.text([r]), JSON.stringify(r).includes('"type":"Svg"')]);
@@ -205,13 +205,11 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     await p.change();
     check("roles as dots: another box around the name", texts(root), ["u1|ok", "u2|ok"]);
 
-    const l2 = makeLists({ users: people(3), channels: [{ id: "c1", type: "text", name: "general" }] });
-    const q = await start(l2, { system: PICTURES });
+    const l2 = makeLists({ users: people(3), badSvg: true, channels: [{ id: "c1", type: "text", name: "general" }] });
+    const q = await start(l2, { system: OTHERS });
     q.C.plugins.push({ name: "T", started: true, channelListName: (c, name) => [name, q.C.h("svg", {}, q.C.h("path", { d: "M0" }))] });
     await q.change();
-    l2.files["npm:svg"];
     const c2 = l2.show(q, "channels");
-    q.discord.r("npm:svg").parse = () => { throw Error("not an svg"); };
     await q.settle();
     check("a picture that can't be drawn leaves Discord's name", texts(c2), ["general"]);
 }
