@@ -460,10 +460,12 @@ the draft and the `/dl` upload are published by hand.
    X.Y.Z must not install this release by themselves (it changes update.json, update-request.json
    or `--apply-update`): they only say a release is out and the user runs the installer
    (docs/updater.md).
-3. **Dry run** (the default, no network):
+3. **Dry run** (the default, no network). Capture the UTC timestamp once for a new candidate.
+   Keep the same `--released` value for retries and the draft so the manifest and checksums match.
 
    ```
-   python tools/release.py --dist ../rel/dist --out ../rel/dry --dl-out ../rel/dl
+   RELEASED=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+   python tools/release.py --released "${RELEASED:?}" --dist ../rel/dist --out ../rel/dry --dl-out ../rel/dl
    ```
 
    It prints the plan: version, tag (`v<version>`) and commit; each asset with its size and SHA-256,
@@ -487,8 +489,13 @@ the draft and the `/dl` upload are published by hand.
 
    ```
    git worktree add ../cinder-release origin/main && cd ../cinder-release
-   GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
+   RELEASED=$(python -c 'import json, sys; sys.stdout.write(json.load(open("../rel/dl/manifest.json"))["released"])')
+   GITHUB_TOKEN=... python tools/release.py --released "${RELEASED:?}" --dist ../rel/dist --out ../rel/draft --draft
+   cmp ../rel/dl/manifest.json ../rel/draft/dl/manifest.json && cmp ../rel/dl/manifest.txt ../rel/draft/dl/manifest.txt
    ```
+
+   The two `cmp` say nothing when the draft is what was tested. If they differ, delete the draft and find out why:
+   another commit, a missing `--min-updater`, or other files.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs

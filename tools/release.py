@@ -43,6 +43,7 @@ import version as cinder_version  # noqa: E402
 DOCS = os.path.join(REPO, "docs", "install.md")
 DOCS_TABLE = "## What each system gets today"
 GITHUB_REPO = "cindermod/cinder"
+RELEASED_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")   # as make_manifest.py writes it
 API = "https://api.github.com"
 
 
@@ -919,7 +920,8 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
-    ap.add_argument("--released", help=argparse.SUPPRESS)   # fixed manifest time, for tests
+    ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
+                    help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the plan, no network (the default)")
     mode.add_argument("--draft", action="store_true", help="create a DRAFT GitHub release and upload the assets")
@@ -930,6 +932,8 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if args.released is not None and not RELEASED_RE.fullmatch(args.released):
+        ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
 

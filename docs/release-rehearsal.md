@@ -12,10 +12,11 @@ The release team runs the checks and prepares the files. **Inimi enters the sign
 
 ## Prepare and test · release team
 
-- [ ] Run the following in a fresh shell from the release checkout. Choose new output paths for each pass. Use the same compatibility and minimum-updater options on every pass.
+- [ ] Run the following in a fresh shell from the release checkout. Capture the UTC time once for this candidate and record it with the commit. Reuse that exact value for `--released` on every later pass, including the draft. Otherwise the manifest has another time in it, and no signature or checksum of the tested one fits. Keep the compatibility and minimum-updater options identical and choose new output paths for each pass.
 
 ```sh
-python tools/release.py --dry-run --min-updater 0.15.0 --dist ../rel/dist --out ../rel/plan --dl-out ../rel/dl
+RELEASED=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
+python tools/release.py --dry-run --released "${RELEASED:?}" --min-updater 0.15.0 --dist ../rel/dist --out ../rel/plan --dl-out ../rel/dl
 (cd ../rel/plan/assets && shasum -a 256 -c SHA256SUMS)
 (cd ../rel/dl && shasum -a 256 -c SHA256SUMS)
 ```
@@ -40,10 +41,10 @@ python tools/release.py --dry-run --min-updater 0.15.0 --dist ../rel/dist --out 
 
 ## Signing and handoff
 
-- [ ] **Release team** prepares the final download tree on the signing machine. Compare it to the tested tree. After signing support lands, run `python install/sign_release.py sign ../rel/dl /path/to/offline-key` using the agreed local key path.
+- [ ] **Release team** transfers the tested download tree to the signing machine. If it must be regenerated, use the recorded `--released` value and compare both manifests and `SHA256SUMS` byte for byte with the tested tree before signing. After signing support lands, run `python install/sign_release.py sign ../rel/dl /path/to/offline-key` using the agreed local key path.
 - [ ] **Inimi** enters the passphrase at the local signing prompt. Keep it out of command arguments, chat and CI.
 - [ ] **Release team** confirms verification succeeded for both manifest signatures, checks the hashes again and repeats the installer checks with the signed tree. Any change to a manifest requires signing it again. Keep the two detached signatures beside the manifests.
-- [ ] **Release team**, only for an authorized real release, follows the [draft procedure](install.md#releasing) with the same assets and options. Check the target SHA, uploaded files, downloaded hashes, reviewed notes and download tree against the signed candidate. Keep the signed tree intact. Stop on any difference. Prepare a private staging copy and preserve the previous download tree for rollback.
+- [ ] **Release team**, only for an authorized real release, follows the [draft procedure](install.md#releasing) with the same assets, `--min-updater 0.15.0` and the timestamp from the tested `manifest.json`. Check the target SHA, uploaded files, downloaded hashes, reviewed notes and download tree against the signed candidate. Keep the signed tree intact. Stop on any difference. Prepare a private staging copy and preserve the previous download tree for rollback.
 - [ ] **Release team** obtains the approved server and a private staging directory from the host operator. Start with a snapshot that retains earlier version folders. Use the same trailing slashes as the [upload instructions](install.md#releasing). Check the destination and the dry-run listing before transferring. Never use `--delete`.
 
 ```sh
