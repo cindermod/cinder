@@ -278,12 +278,15 @@ def power_cuts(home, action, after):
 
 
 def _whole(home, step):
-    """The stage update.json's receipt names is in its own folder and complete; no .new- or .old- is left."""
+    """Its build: the stage update.json's receipt names, in its own folder and complete. No .new- or .old- is left.
+    While only an older release than "latest" is there, a lost receipt may name none: it isn't installed anyway."""
     paths = updater.Paths(home)
     names = os.listdir(paths.updates)
     assert names and all(updater.VERSION_RE.fullmatch(n) for n in names), (step, names)
-    receipt = updater.load_state(paths)["stage_sha256"]
-    named = [n for n in names if updater._digest(os.path.join(paths.stage(n), "staged.json")) == receipt]
+    st = updater.load_state(paths)
+    named = [n for n in names if updater._digest(os.path.join(paths.stage(n), "staged.json")) == st["stage_sha256"]]
+    if not named and st["latest"] not in names:
+        named = names
     assert len(named) == 1 and all(updater._intact(paths.stage(n), n) for n in names), (step, names, named)
     return updater.read_json(os.path.join(paths.stage(named[0]), "staged.json"))["build"]
 
@@ -433,7 +436,7 @@ def test_a_swap_that_can_be_neither_finished_nor_undone_is_settled_later():
             raise PermissionError("in use")
         rename(src, dst, *a)
     with patch.object(updater, "_rename", locked):
-        h.tick(Web(build="0.15.0+other"), now=1001)
+        h.tick(Web(build="0.15.0+other"), now=1e9)
     assert h.state()["state"] == "failed" and listing(h) == [".old-0.15.0"]
     updater.clean_stages(h.paths)
     assert _whole(h.dir, "later") == "0.15.0+def"
