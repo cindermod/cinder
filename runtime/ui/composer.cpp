@@ -25,6 +25,7 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // co
 int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // core/js.cpp: 0 send, 1 cancelled, 2 held
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
 std::string ui_inject_draft();                                             // ui/ui_inject.cpp
+bool ui_inject_box_text(const void* handle, void* app, std::string* out);
 
 namespace {
 
@@ -86,13 +87,20 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
 // autocomplete_enter (0x69a40a0, bool f(&Entity<RichTextState>, &Window, &App)) and returns without
 // sending when that is true, so "/artist" became the picker's highlighted "/gif". When the message
 // box holds a Cinder command, the picker is skipped (false): pane_send goes on to submit, where
-// classify_hook runs the command and Phoenix clears the box (and closes the picker).
+// classify_hook runs the command and Phoenix clears the box (and closes the picker). The text comes
+// from the box itself (handle): the draft can be older than what was just typed, and then "/preview"
+// became the picker's bot command.
 using AutocompleteEnter = bool (__fastcall*)(void* handle, void* window, void* app);
 AutocompleteEnter g_orig_ac = nullptr;
 
 bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
-    std::string d = ui_inject_draft();
+    std::string d;
+    bool live = ui_inject_box_text(handle, app, &d);
+    if (!live) d = ui_inject_draft();
     size_t i = d.find_first_not_of(" \t\r\n");
+    static std::atomic<int> seen{0};
+    if (i != std::string::npos && d[i] == '/' && seen.fetch_add(1) < 5)
+        vp_log("composer: Enter with the command picker open, %zu bytes from the %s", d.size(), live ? "box" : "last chat bar");
     if (i != std::string::npos && d[i] == '/' && cinder_js_has_command(d)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, Phoenix's command picker skipped");

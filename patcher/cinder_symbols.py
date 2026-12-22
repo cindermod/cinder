@@ -318,6 +318,7 @@ GROUPS = [
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
+        ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),

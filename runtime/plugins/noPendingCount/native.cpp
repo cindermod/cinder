@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoPendingCount: the badges stop counting incoming friend requests and message requests, as
 // Vencord's patches of getPendingCount() and getMessageRequestsCount() (return 0).
 //

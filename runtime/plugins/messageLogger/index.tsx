@@ -337,9 +337,10 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
 export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
-    authors: [Devs.Cinder],
+    authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
     enabledByDefault: true,
     settings,
+    hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
     // soon as the delete request succeeds, so tell the native side to add it back.

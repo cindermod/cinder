@@ -99,6 +99,7 @@ export default definePlugin({
     description: "Automatically removes tracking elements from URLs you send",
     tags: ["Privacy", "Utility"],
     authors: [Devs.adryd, Devs.thororen],
+    requires: ["message.send"],
 
     settings,
 
