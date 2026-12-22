@@ -206,8 +206,18 @@ def _path(folder, rel):
 
 
 def _drop(path):
-    with contextlib.suppress(FileNotFoundError):
+    with contextlib.suppress(FileNotFoundError), _held(path):
         os.remove(path)
+
+
+@contextlib.contextmanager
+def _held(path):
+    """A rename or delete that Windows refuses: said as _need_unlocked says it, with the file's name."""
+    try:
+        yield
+    except PermissionError as e:
+        _need_unlocked([path])
+        raise InPlaceError(f"Windows doesn't let Cinder replace {os.path.basename(path)} ({e.strerror or e})") from e
 
 
 @contextlib.contextmanager
@@ -236,6 +246,11 @@ def _read(path, limit=None):
             return f.read() if limit is None else f.read(limit)
     except FileNotFoundError:
         return None
+
+
+def _rename(old, new):
+    with _held(old):
+        os.rename(old, new)
 
 
 def _identity(st):
@@ -361,13 +376,14 @@ class _Run:
         file at path."""
         if _identity(os.lstat(self.new(path))) != self.made[path]:
             raise WrongBytes(f"{os.path.basename(path)}: its new version was replaced by another file")
-        if replace:
-            os.replace(self.new(path), path)
-        elif os.name == "nt":
-            os.rename(self.new(path), path)     # refuses an existing file
-        else:
-            os.link(self.new(path), path)       # refuses an existing file
-            os.remove(self.new(path))
+        with _held(path):
+            if replace:
+                os.replace(self.new(path), path)
+            elif os.name == "nt":
+                os.rename(self.new(path), path)     # refuses an existing file
+            else:
+                os.link(self.new(path), path)       # refuses an existing file
+                os.remove(self.new(path))
         del self.made[path]
 
     def write_bytes(self, path, data, replace=True):
@@ -530,7 +546,7 @@ def recover_record(folder, copy):
         path = os.path.join(folder, RECORD_NAME)
         with _io(f"putting {RECORD_NAME} back"):
             if damaged:
-                os.rename(path, f"{path}.damaged-{run.token[:8]}")
+                _rename(path, f"{path}.damaged-{run.token[:8]}")
             run.write_bytes(path, copy, replace=False)
         return True
 
@@ -654,8 +670,8 @@ def _patch(run, folder, m, edits, add):
 
     paths = {rel: _path(folder, rel) for rel in files}
     own = {n: _path(folder, n) for n in new}
-    in_use = [*paths.values(), *own.values()]
     record = os.path.join(folder, RECORD_NAME)
+    in_use = [*paths.values(), *own.values(), record]
     started, moved, before, old_record = False, None, {}, None
     try:
         with _io("patching"):
@@ -689,7 +705,7 @@ def _patch(run, folder, m, edits, add):
             _need_unlocked(in_use)      # again: preparing takes a while, and Discord may have started
             if damaged:                 # kept, in case it says something to somebody
                 moved = f"{record}.damaged-{run.token[:8]}"
-                os.rename(record, moved)
+                _rename(record, moved)
             run.write_bytes(record, raw, replace=not damaged)
             started = True
             for n in new:
@@ -715,7 +731,7 @@ def _patch(run, folder, m, edits, add):
             if moved:
                 with _io(f"putting {RECORD_NAME} back"):
                     if not os.path.lexists(record):
-                        os.rename(moved, record)
+                        _rename(moved, record)
         except NeedsReinstall:
             raise
         except InPlaceError as e2:
@@ -790,7 +806,7 @@ def _restore(run, folder, rec, stock):
     todo = [rel for rel in reversed(rec["files"]) if state[rel] == PATCHED]
     paths = {rel: _path(folder, rel) for rel in rec["files"]}
     own = {n: _path(folder, n) for n in rec["added"]}
-    in_use = [*paths.values(), *own.values()]
+    in_use = [*paths.values(), *own.values(), os.path.join(folder, RECORD_NAME)]
     _need_readable([*(_path(folder, rel) for rel in stock), *own.values()])
     moved, kept = 0, []
     try:
@@ -929,5 +945,5 @@ def set_aside(folder, names):
         for n in names:
             if n in ADDED and os.path.lexists(_path(folder, n)):
                 out[n] = f"{n}.not-cinder-{run.token[:8]}"
-                os.rename(_path(folder, n), _path(folder, n) + f".not-cinder-{run.token[:8]}")
+                _rename(_path(folder, n), _path(folder, n) + f".not-cinder-{run.token[:8]}")
     return out
