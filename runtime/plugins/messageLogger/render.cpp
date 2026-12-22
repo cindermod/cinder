@@ -164,8 +164,6 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
         if (InterlockedIncrement(&g_header_colors) <= 6) vp_log("render: role headers have the colour #%06x (%s)", rgba >> 8, tokens.c_str());
     }
     if (header_color::count((const char*)t, n)) return false;
-    // A header was found by its place, so a text without one (a message) is none.
-    if (!at && header_color::g_seen.load(std::memory_order_relaxed)) return false;
     // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
     // matched too. JS only answers for names of the open server's hoisted roles.
     size_t dash = n;
@@ -173,7 +171,7 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns, con
         if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
     if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
-    if (!header_color::is(first)) return false;
+    if (!header_color::is(first, at != nullptr)) return false;
     int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
     if (rgb <= 0) return false;
     header_color::confirm(first);

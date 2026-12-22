@@ -28,7 +28,9 @@ void vp_log(const char*, ...) {}
 MH_STATUS WINAPI MH_CreateHook(LPVOID, LPVOID, LPVOID*) { return MH_ERROR_NOT_INITIALIZED; }
 MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_ERROR_NOT_INITIALIZED; }
 const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
-#else
+#else   // instead of platform/linux/win32.cpp, which doesn't build on macOS: no text here faults
+CinderFaultGuard::CinderFaultGuard() : prev(nullptr) {}
+CinderFaultGuard::~CinderFaultGuard() {}
 void Sleep(DWORD) {}
 HANDLE CreateThread(void*, size_t, DWORD (*)(void*), void*, DWORD, DWORD*) { return nullptr; }
 #endif
@@ -100,8 +102,7 @@ static bool header(const Hsl& c, float y = 100) {
     return yes;
 }
 static void reset() {
-    for (auto& k : header_color::g_known) k = 0;
-    header_color::g_seen = false;
+    header_color::theme_changed();
     ui("something else", kChat, 0, 0);
     g_themes_told = 0;
 }
@@ -146,7 +147,8 @@ int main() {
     check(g_themes_told == 0, "the theme isn't searched for any of these");
 
     // A header does, in every kind of colour.
-    for (const Hsl& c : {kHeader, kViolet, kChat}) {
+    const Hsl colors[] = {kHeader, kViolet, kChat};
+    for (const Hsl& c : colors) {
         reset();
         header(c);
         check(header(c), "a header is coloured once it was painted with its count");
@@ -155,9 +157,16 @@ int main() {
         check(!message("Admins", kChat), "a message in any colour stays as it is, also the headers' own");
         check(header(c), "and the headers go on");
         header_color::theme_changed();
+        check(!message("Admins", kChat), "a message after a change of theme, before a header was seen");
+        check(ui("Admins", c, 900, 100) == (&c == &colors[0]), "a header's colour from before is forgotten, only the greys count");
+        header_color::learn(header_color::rgba_of(kChat.c));   // ui/themes.cpp: the new theme's headers have this one
+        check(!message("Admins", kChat), "nor is a message coloured if the new theme's headers have its colour");
+        check(ui("Admins", kChat, 900, 100), "but a header is, at once");
+        header_color::theme_changed();
         const Hsl other = {{0.6f, 0.05f, 0.5f, 1}};
         header(other);
         check(header(other), "after a change of theme too");
+        check(!message("Admins", kChat) && !message("Admins", c), "and messages stay as they are, also in the old colour");
     }
     printf("header_paint_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;

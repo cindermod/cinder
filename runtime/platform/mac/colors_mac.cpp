@@ -267,15 +267,13 @@ void recolor_header(const char* t, size_t n, uint64_t runs, size_t nruns, const 
         g_header_colors.fetch_add(1) < 6)
         vp_log("colors: role headers have the colour #%06x", header_color::rgba_of(first) >> 8);
     if (header_color::count(t, n)) return;
-    // A header was found by its place, so a text without one (a message) is none.
-    if (!at && header_color::g_seen.load(std::memory_order_relaxed)) return;
     const uint8_t* u = (const uint8_t*)t;
     size_t dash = n;
     for (size_t i = 1; i + 5 <= n; i++)
         if (u[i] == ' ' && u[i + 1] == 0xE2 && u[i + 2] == 0x80 && u[i + 3] == 0x94 && u[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (u[i] < '0' || u[i] > '9') return;
     if (u[0] == ' ' || memchr(t, '\n', dash)) return;
-    if (!header_color::is(first)) return;
+    if (!header_color::is(first, at != nullptr)) return;
     int32_t rgb = name_color("roleHeader", t, dash);
     if (rgb <= 0) return;
     header_color::confirm(first);

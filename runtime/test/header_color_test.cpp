@@ -23,7 +23,7 @@ static Hsl hsl(uint32_t rgb) {
 }
 static bool is(uint32_t rgb) { return header_color::is(hsl(rgb).c); }
 static bool count(const std::string& s) { return header_color::count(s.data(), s.size()); }
-static void reset() { for (auto& k : header_color::g_known) k = 0; header_color::g_seen = false; }
+static void reset() { header_color::theme_changed(); }
 static header_color::Row g_row;
 static bool paint(const std::string& s, uint32_t rgb, float x, float y) {
     header_color::Place at{x, y, 16};
@@ -66,7 +66,7 @@ int main() {
         theme_changed();
         check(is(0x767780), "after a change of theme the greys count again");
         header(0x767780);
-        check(header(0x767780) && is(own) && (own == 0xabacb2 || !is(0xabacb2)), "until its colour is known; a header from before it stays one");
+        check(header(0x767780) && !is(own) && !is(0xabacb2), "until its colour is known; the one from before is forgotten");
     }
     // Somebody writes the count's text in a message.
     reset();

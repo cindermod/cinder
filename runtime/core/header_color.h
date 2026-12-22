@@ -9,16 +9,16 @@
 // Discord paints a header as two texts of one colour, "Admins" and " — 3", side by side. Such a pair says what colour
 // headers have on screen, whatever the theme (class Row). The words alone don't: anybody can write them in a message.
 // ui/themes.cpp then looks up which of the theme's colours that is and tells the new value with every change of theme.
-// Until a header was seen in such a colour, any quiet grey counts.
+// Until a header was seen in such a colour, any quiet grey counts. A change of theme forgets all of it: the old theme's
+// headers can have the colour of the new one's messages.
 #include <cmath>
 #include <cstring>
 #include "core/mention_color.h"
 
 namespace header_color {
 
-constexpr int kKept = 4;   // texts laid out before a change of theme are still painted in the colour from before
-inline std::atomic<uint32_t> g_known[kKept];   // 0xRRGGBBAA, the newest first; 0: none
-inline std::atomic<bool> g_seen{false};        // a role's name had one of them, so they are right
+inline std::atomic<uint32_t> g_known{0};   // the headers' colour, 0xRRGGBBAA; 0: not known
+inline std::atomic<bool> g_seen{false};    // a role's name had it, so it is right
 
 // " — 3", " — 1,234": the form of the number of members after a header's name.
 inline bool count(const char* t, size_t n) {
@@ -35,9 +35,8 @@ inline bool count(const char* t, size_t n) {
 // Headers have this colour. True if that is news.
 inline bool learn(uint32_t rgba) {
     if (!(rgba >> 8)) return false;
-    for (auto& k : g_known) if (k.load(std::memory_order_relaxed) >> 8 == rgba >> 8) return false;
-    for (int i = kKept - 1; i > 0; i--) g_known[i].store(g_known[i - 1].load(std::memory_order_relaxed), std::memory_order_relaxed);
-    g_known[0].store(rgba, std::memory_order_relaxed);
+    if (g_known.load(std::memory_order_relaxed) >> 8 == rgba >> 8) return false;
+    g_known.store(rgba, std::memory_order_relaxed);
     g_seen.store(false, std::memory_order_relaxed);
     return true;
 }
@@ -51,22 +50,25 @@ inline uint32_t rgba_of(const float* c) {
     return v << 8 | 0xff;
 }
 
-// Another theme: its headers may have a colour that no header was seen in yet.
-inline void theme_changed() { g_seen.store(false, std::memory_order_relaxed); }
+// Another theme: what its headers look like isn't known yet.
+inline void theme_changed() {
+    g_known.store(0, std::memory_order_relaxed);
+    g_seen.store(false, std::memory_order_relaxed);
+}
 
 inline bool known(const float* c) {
+    const uint32_t rgba = g_known.load(std::memory_order_relaxed);
+    if (!rgba) return false;
     float rgb[3];
     mention_color::to_rgb(c, rgb);
-    for (auto& k : g_known) {
-        uint32_t rgba = k.load(std::memory_order_relaxed);
-        if (rgba && mention_color::same(rgb, rgba)) return true;
-    }
-    return false;
+    return mention_color::same(rgb, rgba);
 }
 
 // Whether a role's name in this colour is a header. After a yes, and once the text is known to be such a name: confirm().
-inline bool is(const float* c) {
-    if (known(c)) return true;
+// placed: the text has a place (below). The known colour is that of a header found by its place, so a text without one
+// (a message) is none, whatever its colour.
+inline bool is(const float* c, bool placed = true) {
+    if (known(c)) return placed;
     if (g_seen.load(std::memory_order_relaxed)) return false;
     // Greys, but not the nearly white or black of plain text. A theme can tint them: #8989aa was seen, saturation 0.163.
     // Saturation says little for very light and dark colours, so more of it counts only in the middle.
