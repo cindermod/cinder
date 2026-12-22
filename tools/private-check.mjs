@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url";
 const ALLOW = "private-check: ok";
 const EXAMPLE_USERS = /^(you|user|users|username|your-?name|name|me|u|alice|bob|public|shared|default|linuxbrew|runner\w*|test\w*|private\w*|example\w*|someone|x+)$/i;
 const EXAMPLE_HOSTS = /(^|\.)(example\.(com|org|net)|example|invalid|test|localhost|noreply\.github\.com)$/i;
+// The project's own addresses, which its website shows on purpose. Only there.
+const onWebsite = (address, file) => /^website\//.test(file) && /^(?:security|contact)@inimi\.dev$/i.test(address);
 const CODE_HOSTS = /^(ssh\.)?(github\.com|gitlab\.com|bitbucket\.org|codeberg\.org)$/i;
 
 // A placeholder such as <name>, %USER%, $USER or {user} doesn't start with a letter or a digit.
@@ -36,7 +38,7 @@ export const RULES = [
     ["a user's folder", /(?:[A-Za-z]:[\\/]+users[\\/]+|\\+users\\+|\/[A-Za-z]\/users\/+)([^\\/\s"'`:;,)]+)/gi, m => realUser(m[1])],
     ["a user's folder", /(?:\/home\/+|\\+home\\+|\/Users\/+)([^\\/\s"'`:;,)]+)/g, m => realUser(m[1]) && !inWebAddress(m)],
     ["a mail address", /(?<![\w.+-])([\w.+-]+)@([\w-]+(?:\.[\w-]+)+)/g,
-        m => mailHost(m[2]) && !EXAMPLE_HOSTS.test(m[2]) && !/^no-?reply$/i.test(m[1]) && !(m[1] === "git" && CODE_HOSTS.test(m[2]))],
+        (m, file) => mailHost(m[2]) && !onWebsite(m[0], file) && !EXAMPLE_HOSTS.test(m[2]) && !/^no-?reply$/i.test(m[1]) && !(m[1] === "git" && CODE_HOSTS.test(m[2]))],
     ["a Discord id", /(?<![\da-f]|\d\.)(\d{17,20})(?![\da-f]|\.\d)/gi, m => possibleId(m[1]) && !madeUpId(m[1])],
     ["a private address", /(?<![A-Za-z\d]|\d\.)(\d{1,3}(?:\.\d{1,3}){3})(?!\d|\.\d)/g, m => privateAddress(m[1])],
     ["a Discord token", /\b(?:mfa\.[\w-]{20,}|[MNO][\w-]{23,27}\.[\w-]{6}\.[\w-]{27,})/g, () => true],
@@ -86,10 +88,10 @@ export function isAttribution(line) {
 }
 
 /** The kinds of private details in one line of text. The detail itself stays in here. */
-export function findPrivate(line) {
+export function findPrivate(line, file = "") {
     if (line.includes(ALLOW)) return [];
     const kinds = new Set();
-    for (const [what, pattern, counts] of RULES) for (const m of line.matchAll(pattern)) if (counts(m)) { kinds.add(what); break; }
+    for (const [what, pattern, counts] of RULES) for (const m of line.matchAll(pattern)) if (counts(m, file)) { kinds.add(what); break; }
     return [...kinds];
 }
 
@@ -120,24 +122,32 @@ export function findInDiff(diff, place = file => hasPrivateName(file) ? "a file 
         if (!parents) { if (row.startsWith("+++ ")) file = fileName(row.slice(4)); continue; }
         if (row.startsWith("\\")) continue;
         const signs = row.slice(0, parents);
-        if (signs === "+".repeat(parents)) for (const what of findPrivate(row.slice(parents))) found.push({ what, where: `${place(file)}, line ${line}` });
+        if (signs === "+".repeat(parents)) for (const what of findPrivate(row.slice(parents), file)) found.push({ what, where: `${place(file)}, line ${line}` });
         if (!signs.includes("-")) line++;
     }
     return found;
 }
 
+// The name and the address of a co-author are meant to be there. What else is in such a line isn't.
+const ADDRESS = String.raw`[^\s<>@\\/]+@[\w.-]+`;
+const PERSON = new RegExp(String.raw`^((?:co-authored|signed-off)-by:)(?:\s*${ADDRESS}(?=\s|$))?([^<>@]*)(?:<${ADDRESS}>)?`, "i");
+
 /** The same for a message or a description, and the lines AI tools add there. */
 export const findInText = (text, where) => text.split(/\r?\n/).flatMap(l => [
     ...(isAttribution(l) ? ["a line an AI tool added about itself"] : []),
-    ...(/^(Co-authored-by|Signed-off-by):/i.test(l) ? [] : findPrivate(l)),
+    ...findPrivate(l.replace(PERSON, "$1$2 ")),
 ].map(what => ({ what, where })));
 
-/** A message as the commit-msg hook gets it, without what git takes out again: the diff of "commit -v", and the comments at the end. */
+/**
+ * A message as it is in the editor, without what git itself put there: the diff of "commit -v", and the last block of comments.
+ * Other comments are read, also those git would take out: whether it does depends on options a hook can't see.
+ */
 export function withoutGitsPart(text, comment = "#") {
-    const lines = text.split(/\r?\n/), cut = lines.findIndex(l => /^\S+ -{8,} >8 -{8,}\s*$/.test(l));
+    const lines = text.split(/\r?\n/), cut = lines.findIndex(l => /^\S+ -{24} >8 -{24}$/.test(l));
     if (cut >= 0) lines.length = cut;
     const isComment = l => comment === "auto" ? /^[#;@!$%^&|:]/.test(l) : l.startsWith(comment);
-    while (lines.length && (!lines.at(-1).trim() || isComment(lines.at(-1)))) lines.pop();
+    while (lines.length && !lines.at(-1).trim()) lines.pop();
+    while (lines.length && isComment(lines.at(-1))) lines.pop();
     return lines.join("\n");
 }
 
@@ -151,6 +161,13 @@ function git(args, problem, input = "") {
 }
 function read(file) {
     try { return fs.readFileSync(file, "utf8"); } catch { throw new Stop("can't read the message file"); }
+}
+
+/** What a commit's message will be. git sets GIT_EDITOR to ":" for its hooks when there was no editor: then it added nothing, and it can keep comments. */
+function messageOfCommit(file) {
+    const text = read(file), setting = name => { try { return git(["config", "--get", name], "").trim(); } catch { return ""; } };
+    if (process.env.GIT_EDITOR === ":" || /^(verbatim|whitespace)$/.test(setting("commit.cleanup"))) return text;
+    return withoutGitsPart(text, setting("core.commentString") || setting("core.commentChar") || "#");
 }
 
 /** `--name-status -z`: [{ name, isNew }], in the order git lists them. */
@@ -220,11 +237,7 @@ function main(args) {
         if (given.range) ({ found, commits } = findInRange(given.range));
         else if (given.staged) {
             found = findStaged();
-            if (given.message) {
-                let comment = "#";
-                try { comment = git(["config", "--get", "core.commentChar"], "").trim() || "#"; } catch { /* not set */ }
-                found.push(...findInText(withoutGitsPart(read(given.message), comment), "the commit message"));
-            }
+            if (given.message) found.push(...findInText(messageOfCommit(given.message), "the commit message"));
         } else found = findInText(read(given.message), "the text");
     } catch (e) {
         console.error(`private-check: ${e instanceof Stop ? e.message : "something went wrong, nothing was checked"}.`);

@@ -54,7 +54,12 @@ const kinds = found => found.map(f => f.what);
 check("in a message", kinds(findInText(`fix: a thing\n\nWhy.\n\n${ai[0]}`, "the text")), ["a line an AI tool added about itself"]);
 check("a heading of a description is read", kinds(findInText(`# On ${WIN}\n\nText`, "the text")), ["a user's folder"]);
 check("an address in a co-author line is fine", findInText(`${by}Alice <${AT}>`, "the text"), []);
-check("git's comments at the end aren't read", withoutGitsPart(`fix: a\n\n# Why\ntext\n\n# Please enter the message.\n#\n#\tnew file: ${WIN}\n`), "fix: a\n\n# Why\ntext");
+const signed = "Signed-off" + "-by: ";
+check("but what else is in such a line is read", [`${signed}Alice <${AT}> ${WIN}`, `${by}Alice <${AT}> ${ID}`, `${signed}${WIN} <${AT}>`, `${signed}Alice <${WIN}>`, `${signed}Alice <${AT}> ${AT}`].map(l => kinds(findInText(l, "the text"))),
+    [["a user's folder"], ["a Discord id"], ["a user's folder"], ["a user's folder"], ["a mail address"]]);
+check("a name that is the address itself", findInText(`${signed}${AT} <${AT}>\n${signed}${AT}`, "the text"), []);
+check("only the last block of comments is git's", withoutGitsPart(`fix: a\n\n# ${WIN}\n\n# Please enter the message.\n#\n`), `fix: a\n\n# ${WIN}\n`);
+check("git's comments at the end aren't read", withoutGitsPart(`fix: a\n\n# Why\ntext\n\n# Please enter the message.\n#\n#\tnew file: ${WIN}\n`), "fix: a\n\n# Why\ntext\n");
 check("another comment sign", [withoutGitsPart(`fix: a\n; ${ID}\n`, ";"), withoutGitsPart(`fix: a\n; ${ID}\n`, "auto")], ["fix: a", "fix: a"]);
 check("the diff of commit -v isn't read", withoutGitsPart(`fix: a\n# ------------------------ >8 ------------------------\n# x\ndiff --git a/x b/x\n-${ID}\n`), "fix: a");
 
@@ -63,5 +68,8 @@ const diff = ["diff --git a/a.md b/a.md", "--- a/a.md", "+++ b/a.md", "@@ -1,2 +
 check("only what a diff adds, with its line", findInDiff(diff), [{ what: "a user's folder", where: "a.md, line 9" }]);
 check("a merge: only what no parent has", findInDiff(["diff --combined a b.md", "--- a/a b.md", "+++ b/a b.md\t", "@@@ -1,2 -1,2 +1,4 @@@", `+ ${WIN}`, ` +${IP}`, "- gone", `++${ID}`, "  same"].join("\n")),
     [{ what: "a Discord id", where: "a b.md, line 3" }]);
+const added = (file, line) => findInDiff(["diff --git a/x b/x", "--- a/x", `+++ b/${file}`, "@@ -0,0 +1 @@", `+${line}`].join("\n")).length, OWN = ["security@", "contact@"].map(n => n + "inimi.dev");
+check("the project's addresses are fine on its website", OWN.map(a => added("website/app/page.tsx", a)), [0, 0]);
+check("only there, and only those", [added("docs/x.md", OWN[0]), added("a/website/x.md", OWN[0]), added("website/x.md", "x-" + OWN[0]), added("website/x.md", AT)], [1, 1, 1, 1]);
 check("a line that looks like a header", kinds(findInDiff(["diff --git a/a b/a", "--- a/a", "+++ b/a", "@@ -0,0 +1,2 @@", "+++ b/x", `+${ID}`].join("\n"))), ["a Discord id"]);
 done();

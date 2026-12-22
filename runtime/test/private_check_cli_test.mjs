@@ -98,6 +98,35 @@ check("the title check doesn't show such a title", [run(["--file", file], TITLE)
 commit(`Fix ${ID}`);
 check("nor in a range", run(["--range", "base..HEAD"], TITLE).code, 1);
 check("the private check comes first in the hook", /private-check[\s\S]*&&[\s\S]*commit-title/.test(fs.readFileSync(path.join(TOOLS, "../.githooks/commit-msg"), "utf8").replace(/^#.*$/gm, "")), true);
+
+// The real hook, with real commits.
+newRepo();
+for (const f of ["tools/private-check.mjs", "tools/commit-title.mjs", ".githooks/commit-msg"]) write(f, fs.readFileSync(path.join(TOOLS, "..", f), "utf8").replaceAll("\r\n", "\n"));
+fs.chmodSync(path.join(repo, ".githooks/commit-msg"), 0o755);
+write(`gone-${ID}.txt`, "x\n");
+commit();
+git("config", "core.hooksPath", ".githooks");
+const hooked = (...args) => {
+    const r = spawnSync("git", ["commit", "-q", "--allow-empty", ...args], { cwd: repo, env: { ...env, GIT_EDITOR: "true" }, encoding: "utf8" });
+    if (SECRET.some(s => (r.stdout + r.stderr).toLowerCase().includes(s.toLowerCase()))) { leaks++; console.log("a detail is in the output of the hook"); }
+    return r.status;
+};
+const signed = `Signed-off${"-by"}: Alice <${AT}>`, title = ["-m", "test: a step"];
+check("the hook lets a plain message through", hooked(...title, "-m", "# Why\n\nText", "-m", signed), 0);
+check("git keeps a comment line of -m", git("log", "-1", "--format=%b").startsWith("# Why"), true);
+check("so it is read", ["default", "strip", "whitespace", "verbatim", "scissors"].map(c => hooked(...title, "-m", `# ${WIN}`, `--cleanup=${c}`)), [1, 1, 1, 1, 1]);
+fs.writeFileSync(file, `test: a step\n\n# ------------------------ >8 ------------------------\n${WIN}\n`);
+check("also from a file, below a line like git's own", hooked("-F", file), 1);
+check("text after the address of a trailer", [hooked(...title, "-m", `${signed} ${WIN}`), hooked(...title, "-m", signed)], [1, 0]);
+git("rm", "-q", `gone-${ID}.txt`);
+check("a comment in the editor", hooked("-e", ...title, "-m", `# ${WIN}`), 1);
+git("config", "commit.cleanup", "whitespace");
+check("git's own block, when it is kept", hooked("-e", ...title), 1);
+git("config", "commit.cleanup", "strip");
+check("git's own block and diff, when they aren't", hooked("-e", "-v", ...title), 0);
+git("commit", "-q", "--no-verify", "--allow-empty", ...title, "-m", `${signed} ${WIN}`);
+check("such a trailer in a range", run(["--range", "HEAD~1..HEAD"]).places.map(l => l.replace(/^commit \w+, /, "")), ["its message: a user's folder"]);
+
 const missing = path.join(dir, "gone", NAME), wrong = [["--range", `${NAME}..HEAD`], ["--range", `--${NAME}`], ["--message", missing], ["--staged", "--message", missing], [`--${NAME}`], ["--range"]];
 check("errors have a sentence of their own", wrong.map(a => run(a)).map(e => [e.code, e.text.trim().split("\n").length]), wrong.map(() => [2, 1]));
 check("also those of the title check", [run(["--range", `${NAME}..HEAD`], TITLE).code, run(["--file", missing], TITLE).code], [2, 2]);
