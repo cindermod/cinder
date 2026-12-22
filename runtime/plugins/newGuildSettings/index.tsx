@@ -61,7 +61,8 @@ const settings = definePluginSettings({
         default: true
     },
     showAllChannels: {
-        description: "Show all channels automatically (not available on Phoenix yet)",
+        description: "Show all channels automatically",
+        unavailable: "Not on Cinder yet: a new server shows the channels that Discord picks.",
         type: OptionType.BOOLEAN,
         default: true
     }
@@ -69,7 +70,7 @@ const settings = definePluginSettings({
 
 function updateGuildNotificationSettings(guildId: string, body: Record<string, unknown>) {
     return RestAPI.patch({ url: `/users/@me/guilds/${guildId}/settings`, body })
-        .catch(e => logger.error(`could not update settings of ${guildId}:`, e.message));
+        .catch(e => logger.error("could not update the settings of a server:", e));
 }
 
 function applyDefaultSettings(guildId: string | null | undefined) {
