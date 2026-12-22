@@ -42,12 +42,16 @@ await seconds(3600);
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [], users: [], private_channels: [] } }));
 await seconds(10);
 check("and never loaded again", fetched.length, 1);
+check("a link with nothing to remove stays as it was typed", send("https://EXAMPLE.test:443?x=5"), "https://EXAMPLE.test:443?x=5");
 
 // ---- started without internet ----
+const edit = content => { const m = { content }; Plugin.onBeforeMessageEdit("1", "2", m); return m.content; };
+const ODD = "https://EXAMPLE.test:443?x=5 and https://twitter.com?s=1";
 const start = async () => { Plugin.stop(); await seconds(10); fetched.length = 0; Plugin.start(); await wait(0); };
 answer = offline;
 await start();
 check("no internet: links stay as they are, and the settings say so", [send(DIRTY), await line(), fetched.length], [DIRTY, true, 1]);
+check("no other form of a link either, sent or edited", [send(ODD), edit(ODD)], [ODD, ODD]);
 await seconds(600);
 const ten = fetched.length;
 await seconds(3600);
@@ -55,7 +59,9 @@ check("it goes on trying, with growing pauses", [ten >= 6 && ten <= 9, fetched.l
 answer = good;
 await seconds(301);
 check("the internet is back: loaded without a restart", [send(DIRTY), await line()], [CLEAN, false]);
-for (const [name, bad] of [["an error of the server, whatever is in it", () => ["500", "", RULES.replace("utm_", "nothing_")]], ["something else than rules", () => ["200", "", "<html>"]], ["an empty list", () => ["200", "", '{"providers":{}}']]]) {
+for (const [name, bad] of [["an error of the server, whatever is in it", () => ["500", "", RULES.replace("utm_", "nothing_")]], ["something else than rules", () => ["200", "", "<html>"]], ["an empty list", () => ["200", "", '{"providers":{}}']], ["no list", () => ["200", "", "null"]],
+    ["an empty provider", () => ["200", "", '{"providers":{"empty":{}}}']], ["rules without a pattern", () => ["200", "", '{"providers":{"a":{"rules":["^id$"]},"b":{"urlPattern":" ","rules":["^id$"]},"c":{"urlPattern":5,"rules":["^id$"]}}}']],
+    ["a pattern without usable rules", () => ["200", "", '{"providers":{"a":{"urlPattern":".*","rules":["", " ", null, 5, "("],"rawRules":[""]}}}']], ["rules that aren't a list", () => ["200", "", '{"providers":{"a":{"urlPattern":".*","rules":"id"}}}']]]) {
     answer = bad;
     await start();
     const before = [send(DIRTY), await line()];
@@ -63,6 +69,14 @@ for (const [name, bad] of [["an error of the server, whatever is in it", () => [
     await seconds(6);
     check(`${name}: tried again`, [before, send(DIRTY)], [[DIRTY, true], CLEAN]);
 }
+
+// ---- some rules can be used, others not ----
+answer = () => ["200", "", JSON.stringify({ providers: {
+    everywhere: { rules: ["^page$"] }, blank: { urlPattern: ".*", rules: ["", "^gone$"] },
+    exception: { urlPattern: ".*", rules: ["^keep$"], exceptions: ["https://fine.example", "("] },
+} })];
+await start(); await wait(0);
+check("only those with a pattern, without blank rules, and none without its exceptions", [send("https://example.test/?page=2&gone=1&keep=3"), await line()], ["https://example.test/?page=2&keep=3", false]);
 
 // ---- when Discord is connected again, and when a link is sent ----
 for (const [name, does] of [["RESUMED", () => C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} }))], ["READY", () => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [], users: [], private_channels: [] } }))], ["a link is sent", () => send(DIRTY)]]) {
@@ -82,6 +96,13 @@ const flapping = fetched.length;
 for (let i = 0; i < 50; i++) { C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} })); send(DIRTY); await wait(100); }
 check("a connection that comes and goes: not more than one in five seconds", fetched.length - flapping <= 2, true);
 
+answer = offline;
+await start();
+for (let i = 0; i < 20; i++) { Plugin.stop(); await wait(10); Plugin.start(); await wait(15); }
+check("off and on again and again after a failure: no more than one in five seconds", fetched.length, 1);
+await seconds(5);
+check("and then it is tried", fetched.length, 2);
+
 // ---- switched off ----
 hold = true; answer = good;
 await start();
@@ -99,6 +120,9 @@ Plugin.start(); await wait(0);
 check("on again: loaded again", fetched.length, 2);
 Plugin.stop(); await wait(100); Plugin.start(); await wait(100); Plugin.stop(); Plugin.start(); await wait(0);
 check("off and on while it loads: no second one", fetched.length, 2);
+await seconds(20);
+send(DIRTY); C.flux("RESUMED", JSON.stringify({ op: 0, t: "RESUMED", d: {} })); Plugin.stop(); Plugin.start(); await seconds(10);
+check("a slow answer: still no second one, whatever happens", fetched.length, 2);
 waiting.shift()();
 await wait(0);
 check("and its rules are used", send(DIRTY), CLEAN);
