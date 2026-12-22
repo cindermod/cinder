@@ -142,16 +142,20 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
             if (typeof start === "function") p.start = start;
         }
 
-        // MessageEvents binds and registers this callback at start. Invoke it with
-        // its real owner and a synthetic draft, bypassing native desktop waitIO.
-        if (p.started && C.host.has("message.send") && p.__preSend) {
+        // The plugin's own callback, under its name and with a synthetic draft, as MessageEvents calls it. Without
+        // MessageEvents' native wait, and without its private fields: those can move, and a check that then finds
+        // nothing to call would pass everything.
+        const hook = p.onBeforeMessageSend;
+        if (p.started && C.host.has("message.send") && hook !== undefined && hook !== null) {
+            if (typeof hook !== "function") return error("send", "onBeforeMessageSend has to be a function.");
+            if (typeof C.runAs !== "function") return error("probe", "This checker can't call onBeforeMessageSend() on this version of Cinder, so it says nothing about it. Use the checker of the same checkout.");
             try {
                 const message = { content: "Hello", tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
                 const options = { location: "chat_input", flags: 0,
                     allowedMentions: { parse: ["users", "roles", "everyone"], repliedUser: true } };
                 const props = { content: message.content, channel: { id: "1", type: 0 }, hasStickers: false,
                     hasAttachments: false, openWarningPopout: noop };
-                await settle(C, C.callOwned(p.__preSend, undefined, "1", message, options, props));
+                await settle(C, C.runAs(p.name, hook, p, "1", message, options, props));
                 if (loggedError) throw new Error();
             } catch {
                 return error("send", "Check onBeforeMessageSend(). A simulated text send failed or logged an error.");
