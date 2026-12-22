@@ -515,10 +515,24 @@ def take_request(paths, full=False, now=None):
 
 def give_back_request(paths, body):
     """A round that could not read update.json did nothing for the request it took: the next one gets it, unless
-    a newer one waits."""
-    if body and not os.path.exists(paths.request):
+    a newer one waits. A link fails when there is one, so a click at this very moment is never replaced."""
+    if not body:
+        return
+    mine = f"{paths.request}.{int(time.time())}.{uuid.uuid4().hex}{TAKING}"   # (left behind, take_request removes it)
+    try:
+        write_json(mine, body)
+        try:
+            os.link(mine, paths.request)
+        except FileExistsError:
+            pass
+        except OSError:   # a file system without links
+            if not os.path.exists(paths.request):
+                os.replace(mine, paths.request)
+    except OSError as e:
+        _warn("could not keep the request for the next round: %s", e)
+    finally:
         with contextlib.suppress(OSError):
-            write_json(paths.request, body)
+            os.remove(mine)
 
 
 def approval_of(st, discord_build):
