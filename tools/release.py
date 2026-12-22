@@ -38,7 +38,7 @@ import version as cinder_version  # noqa: E402
 
 DOCS = os.path.join(REPO, "docs", "install.md")
 DOCS_TABLE = "## What each system gets today"
-GITHUB_REPO = "InimicalPart/cinder"
+GITHUB_REPO = "cindermod/cinder"
 API = "https://api.github.com"
 
 

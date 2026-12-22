@@ -85,3 +85,52 @@ warn() { echo "$1" >&2; }
     assert subprocess.run(cmd).returncode == 3
     result = subprocess.run(cmd[:-1] + [""], capture_output=True, check=True)
     assert b"unauthenticated" in result.stderr
+
+
+def test_signature_failure_precedes_json_decoding(signed):
+    (signed / "manifest.json").write_bytes(b"not JSON")
+    with pytest.raises(ValueError, match="signature"):
+        updater.read_manifest("https://example.test", lambda url: (
+            io.BytesIO((signed / url.split("/")[-1]).read_bytes()), url))
+
+
+def test_only_the_verified_offer_can_be_approved(signed):
+    paths = updater.Paths(str(signed))
+    Path(paths.app).mkdir()
+    (Path(paths.app) / "version.txt").write_text("0.9.0")
+    cfg = {"updates": "notify", "paused": "2.0.7", "update_base": "https://example.test"}
+    asked = []
+
+    def fetch(url):
+        assert url.split("/")[-1] in ("manifest.json", "manifest.json.sig")
+        return io.BytesIO((signed / url.split("/")[-1]).read_bytes()), url
+
+    def tick():
+        updater.tick(paths, cfg, {}, "2.0.7", opener=fetch, my_pid=1, procs={},
+                     start=lambda *args: pytest.fail("unexpected launch"), ask=asked.append)
+
+    def publish(build):
+        (signed / "manifest.json").write_bytes(
+            b'{"schema":1,"name":"cinder","version":"1.0.0","build":"' + build +
+            b'","discord":{"windows-x86_64":{"unlisted":"try"}}}')
+
+    publish(b"1.0.0+first")  # Still has the fixture's original signature.
+    tick()
+    state = updater.load_state(paths)
+    assert "signature" in state["error"] and not asked
+    assert "latest" not in state and "latest_build" not in state
+
+    sign_release.sign(signed, signed, signed / "test")
+    updater.write_json(paths.request, {"action": "check"})
+    tick()
+    assert asked == [{"version": "1.0.0", "build": "1.0.0+first", "discord": "2.0.7"}]
+
+    # The user says yes while the same version is republished with a new, valid signature.
+    updater.write_json(paths.request, {"action": "install", **asked[0]})
+    publish(b"1.0.0+second")
+    sign_release.sign(signed, signed, signed / "test")
+    tick()
+    state = updater.load_state(paths)
+    assert state["state"] == "available" and not state.get("wanted")
+    assert len(asked) == 2 and asked[1] == dict(asked[0], build="1.0.0+second")
+    assert not Path(paths.updates).exists()
