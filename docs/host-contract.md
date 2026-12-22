@@ -144,6 +144,10 @@ The result decides three cases:
 
 An author who knows better can add `requires: ["speech"]` to `definePlugin`. Without those features it is always case 3. Use it for a plugin with a `start()`, which counts as something that starts it even when what it sets up there is missing. `requires: ["signin"]` says that a plugin signs in somewhere, which phones don't have.
 
+A list inside it means that one of those is enough: `requires: ["rest", ["menu.user", "menu.guild"]]` needs `rest`, and a menu of a user or of a server. If only one of the two menus is there, the plugin runs, and its page has a line for the other. If none is there, it is case 3 with a line for each. `status().missing` stays a flat list of names, so whoever reads it needs to know nothing about this.
+
+A mistake never counts as there: a name that doesn't exist, an empty list, something that is no name. The build for phones refuses the plugin. On desktop it is in the log as an error, the plugin's switch is off and can't be used, and its page says what is wrong. (The name after `hook.` is only checked by the build.)
+
 A call to a missing function does nothing, returns the "didn't work" value of that function, and is logged once per plugin with the name of the feature. It never throws and never looks like it worked.
 
 ## Rules for every host

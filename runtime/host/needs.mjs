@@ -85,8 +85,9 @@ export function needsOf(plugin, code, { fields, menus, startsItself, guarding = 
     if (ways.has("activity.hide") || ways.has("activity.own")) ways.delete("gateway.send");   // phones do the same another way
     for (const h of hooks) ways.add(h);
 
-    const needs = [...plugin.requires ?? []];
-    const one = list => { if (list.length && !list.some(f => needs.includes(f))) needs.push(list.length > 1 ? list : list[0]); };
+    const needs = (plugin.requires ?? []).map(r => Array.isArray(r) && r.length === 1 ? r[0] : r);
+    // Not when something it needs anyway sees to it: one of these, or some of them of which one is enough.
+    const one = list => { if (list.length && !needs.some(n => [n].flat().every(f => list.includes(f)))) needs.push(list.length > 1 ? list : list[0]); };
     // One that protects something needs all of what it does that with.
     needs.push(...guarding.filter(f => !needs.includes(f)));
     // C++ runs on desktop only, and a plugin that calls its own can't do without it, unless a feature does that here.

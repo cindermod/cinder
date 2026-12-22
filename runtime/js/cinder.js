@@ -188,7 +188,8 @@
     // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
     // imports is found by the build for phones (runtime/host/needs.mjs); a
-    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    // plugin can name more in requires: ["speech", "hook.linkTrust"]. A list inside it means that one of
+    // those is enough: requires: ["rest", ["menu.user", "menu.guild"]].
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message",
         "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
@@ -232,7 +233,24 @@
     const ASYNC = String.raw`__async\(\w+, null, function\s*\*\s*\(\)\s*\{\s*\}\)`;
     const EMPTY = new RegExp(String.raw`(?:\)|=>)\s*(?:\{\s*(?:return ${ASYNC};?\s*)?\}|${ASYNC})$`);
     const startsItself = p => typeof p.start === "function" && !EMPTY.test(String(p.start).replace(/\/\*[^]*?\*\/|\/\/.*$/gm, ""));
-    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    // requires, as { lists, wrong }: each entry as a list of features of which one is enough, and what is
+    // wrong with it, in words. A name that doesn't exist is no feature of any host, so a plugin with a
+    // mistake there is never usable, on desktop as on phones (whose build refuses it already). Only the
+    // names of hooks aren't known here: runtime/test/needs_test.mjs checks those of Cinder's own plugins.
+    const NOT_FEATURES = new Set(["signin", "cpp"]);   // contract.json "closed": what no phone has
+    const isFeature = f => typeof f === "string" && (Object.hasOwn(FEATURES, f) || NOT_FEATURES.has(f) || /^hook\.\w+$/.test(f));
+    function required(p) {
+        const lists = [], wrong = [];
+        if (p.requires === undefined || p.requires === null) return { lists, wrong };
+        if (!Array.isArray(p.requires)) return { lists, wrong: ["requires must be a list"] };
+        for (const r of p.requires) {
+            const list = Array.isArray(r) ? r : [r];
+            if (!list.length) wrong.push("requires has an empty list in it");
+            for (const f of list) if (!isFeature(f)) wrong.push(`there is no feature ${JSON.stringify(f) ?? String(f)} to require`);
+            lists.push(list.filter(isFeature));
+        }
+        return { lists, wrong };
+    }
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
@@ -242,16 +260,19 @@
     function hostUsable(p) {
         const answer = decided(p.name);
         if (answer !== undefined) return answer;
-        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        const { lists, wrong } = required(p);
+        if (wrong.length || !lists.every(list => list.some(hostHas))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
     }
-    // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
+    // The lines for the plugin's settings page: a mistake in its file, then one per missing feature, "no"
+    // first. One of several that would do has a line too, whether another is there or not. Empty when
     // nothing is missing (always on a desktop core).
     function hostNotes(p) {
-        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
-        const lines = [];
+        const { lists, wrong } = required(p);
+        const all = new Set([...lists.flat(), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
+        const lines = wrong.map(w => `A mistake in this plugin's file: ${w}`);
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
@@ -762,6 +783,7 @@
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
+        for (const w of required(p).wrong) report(`${p.name} requires`, new Error(`${w} (docs/host-contract.md, "All features")`));
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
