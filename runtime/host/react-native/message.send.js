@@ -87,6 +87,7 @@ export default cinder => {
     let composerDeps;
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
+        late: true,   // the message box's part loads with the first message
         module(exports, { id, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {
