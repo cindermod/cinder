@@ -87,4 +87,24 @@ update(b64([0x12, 0]), true);
 check("a partial update without it: unchanged", activitySharingEnabled(), true);
 check("kept in the plugin's settings for the next launch", settings.store.activitySharing, true);
 
+// Settings that can't be read never turn it on.
+const cut = [SHARING_OFF.slice(0, 3), b64([0x5a, 2, 0x1a]), b64([0x5a, 4, 0x1a, 2, 0x08]), "", "?" + SHARING_ON.slice(1)];
+for (const partial of [false, true]) for (const proto of cut) {
+    remote = null;
+    ready(SHARING_OFF);
+    update(proto, partial);
+    await flush();
+    check(`unreadable update ${JSON.stringify(proto)} (${partial ? "partial" : "full"}) after off: stays off`, activitySharingEnabled(), false);
+}
+remote = SHARING_ON;
+ready(SHARING_ON);
+update(cut[1]);
+check("an unreadable update while on: off", activitySharingEnabled(), false);
+await flush();
+check("... until Discord's answer says on", activitySharingEnabled(), true);
+remote = null;
+ready(cut[1]);
+await flush();
+check("READY with settings that can't be read: off", activitySharingEnabled(), false);
+
 done();

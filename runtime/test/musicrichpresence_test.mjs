@@ -34,15 +34,15 @@ globalThis.fetch = async (url, init) => {
     return { ok: a.status >= 200 && a.status < 300, status: a.status, json: async () => a.json };
 };
 
-const [{ default: Plugin, updatePresence }] = await bundle(["plugins/musicRichPresence/index.tsx", "plugins/ignoreActivities/index.ts", "plugins/gameActivityToggle/index.ts"]);
+const [{ default: Plugin, updatePresence }, , , { UserStore }] = await bundle(["plugins/musicRichPresence/index.tsx", "plugins/ignoreActivities/index.ts", "plugins/gameActivityToggle/index.ts", "@webpack/common"]);
 const s = Plugin.settings.store;
 C.sync();
 
 const b64 = bytes => Buffer.from(bytes).toString("base64");
 const SHARING_ON = b64([0x5a, 4, 0x1a, 2, 0x08, 1]), SHARING_OFF = b64([0x5a, 2, 0x1a, 0]);
 const flush = async () => { for (let i = 0; i < 12; i++) await new Promise(r => setImmediate(r)); };
-const ready = proto => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1" }, guilds: [], ...(proto === undefined ? {} : { user_settings_proto: proto }) } }));
-const sharingUpdate = proto => C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE", d: { settings: { type: 1, proto }, partial: false } }));
+const ready = (proto, user = "1") => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: user }, guilds: [], ...(proto === undefined ? {} : { user_settings_proto: proto }) } }));
+const sharingUpdate = (proto, partial = false) => C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ op: 0, t: "USER_SETTINGS_PROTO_UPDATE", d: { settings: { type: 1, proto }, partial } }));
 // The activities that go out when Phoenix sends a presence with these.
 const send = (activities = [], status = "online", op = 3) => {
     const presence = { status, since: 0, activities, afk: false };
@@ -59,6 +59,7 @@ const track = (extra = {}) => ({
 const plays = (...tracks) => () => ({ status: 200, json: { recenttracks: { track: tracks } } });
 
 // ---- Nothing without what it needs ----
+ready(SHARING_ON);
 await updatePresence();
 check("no username: nobody is asked", asked.length, 0);
 s.username = "alice";
@@ -71,15 +72,12 @@ answer = plays(track(), track({ "@attr": undefined }));
 await updatePresence();
 const u = new URL(asked.at(-1)[0]);
 check("Last.fm: the request", [u.host, Object.fromEntries(u.searchParams)], ["ws.audioscrobbler.com", { method: "user.getrecenttracks", api_key: "key1", user: "alice", limit: "1", format: "json" }]);
-check("sharing not known yet: nothing is added", send(), []);
-ready(SHARING_ON);
 const [a] = send();
 check("the activity, as Vencord builds it", a, {
     application_id: APP, name: "some music", details: "Song", state: "Band & Co", status_display_type: 1,
     assets: { large_text: "Album", large_image: "mp:external/25", small_image: "12", small_text: "lastfm", large_url: "https://www.last.fm/music/Band%20%26%20Co/Album" },
     type: 0, flags: 1, details_url: "https://www.last.fm/song", state_url: "https://www.last.fm/music/Band%20%26%20Co",
 });
-check("the login's presence gets it too", names(send([], "online", 2)), ["some music"]);
 check("after Discord's own", names(send([{ name: "Game", type: 0 }])), ["Game", "some music"]);
 
 let before = rest.length;
@@ -127,8 +125,10 @@ on.delete("GameActivityToggle"); C.sync();
 const spotify = { name: "Spotify", type: 2 }, custom = { name: "Custom Status", type: 4, state: "hi" };
 check("Spotify plays: only Spotify", names(send([spotify])), ["Spotify"]);
 s.hideWithSpotify = false;
+await updatePresence();
 check("... unless that is off", send([spotify]).length, 2);
 s.hideWithActivity = true;
+await updatePresence();
 check("hidden with any other activity", names(send([{ name: "Game", type: 0 }])), ["Game"]);
 check("a custom status isn't one", send([custom]).length, 2);
 s.hideWithActivity = false;
@@ -216,6 +216,123 @@ check("own server without addresses: nobody is asked, nothing is added", [asked.
 Object.assign(s, { instanceBaseURL: "https://lb.example/", instanceAPIBaseUrl: "https://api.lb.example/" });
 await updatePresence();
 check("own server: asked there", asked[before][0], "https://api.lb.example/1/user/alice/playing-now");
+
+// Two servers with the same song and no ids: each gives links to itself.
+const at = async (site, api) => { Object.assign(s, { instanceBaseURL: site, instanceAPIBaseUrl: api }); await updatePresence(); return send()[0]?.details_url; };
+answer = url => url.includes("playing-now") ? listen({ track_name: "Shared" }) : url.includes("musicbrainz.org") ? { status: 200, json: { recordings: [{ id: "q1" }] } } : { status: 404, json: {} };
+check("a server's links", await at("https://one.example", "https://api.one.example"), "https://one.example/track/q1/");
+stored.set("MusicRichPresence.instanceBaseURL", JSON.stringify("https://two.example"));   // without onChange, as an import does
+await updatePresence();
+check("another server: its own links, not the kept ones of the first", send()[0].details_url, "https://two.example/track/q1/");
+check("back to Discord's default server", await (async () => { s.scrobblerBackend = "listenbrainz"; await updatePresence(); return send()[0].details_url; })(), "https://listenbrainz.org/track/q1/");
+
+// ---- Nothing goes out that was turned off ----
+Object.assign(s, { scrobblerBackend: "lastfm", clickableLinks: false, shareUsername: true });
+answer = plays(track());
+await updatePresence();
+ok("the profile button is there", send()[0].buttons.length === 1);
+s.shareUsername = false;
+check("profile button turned off: the very next presence is without it", send().filter(a => a.buttons || a.metadata), []);
+await updatePresence();
+check("... and the song is back, without the button", send().map(a => [a.details, a.buttons, a.metadata]), [["Song", undefined, undefined]]);
+stored.set("MusicRichPresence.username", JSON.stringify("bob"));
+check("a setting changed without onChange: the old activity isn't sent either", send(), []);
+s.username = "alice";
+
+// holdFetch(): requests wait until release(); what was asked meanwhile is in `asked`.
+const holdFetch = () => {
+    let release;
+    const gate = new Promise(r => release = r), plain = globalThis.fetch;
+    globalThis.fetch = async (...args) => { const res = await plain(...args); await gate; return res; };
+    return async () => { globalThis.fetch = plain; release(); await flush(); };
+};
+s.shareUsername = true;
+let letGo = holdFetch(), out = updatePresence();
+s.shareUsername = false;
+await letGo(); await out;
+check("a setting changes while the song is asked for: the answer isn't used", send(), []);
+
+const musicPlays = { scrobblerBackend: "listenbrainz" };
+for (const [what, change, undo] of [
+    ["the plugin is turned off", () => { on.delete("MusicRichPresence"); C.sync(); }, () => { on.add("MusicRichPresence"); C.sync(); }],
+    ["sharing is turned off", () => sharingUpdate(SHARING_OFF, true), () => {}],
+    ["the username is removed", () => { s.username = ""; }, () => { s.username = "alice"; }],
+    ["another service is chosen", () => { s.scrobblerBackend = "lastfm"; }, () => {}],
+    ["you log out", () => C.http("req:POST /auth/logout", "/auth/logout", 0, "{}"), () => {}],
+    ["a login begins", () => send([], "online", 2), () => {}],
+]) {
+    Object.assign(s, musicPlays);
+    remote = SHARING_ON;
+    ready(SHARING_ON);
+    await flush();
+    answer = url => url.includes("playing-now") ? listen({ track_name: what }) : { status: 404, json: {} };
+    letGo = holdFetch();
+    out = updatePresence();
+    asked.length = 0;
+    const posts = rest.length;
+    change();
+    remote = null;
+    await letGo(); await out;
+    check(`${what} while the song is asked for: no lookup follows, nothing is added`,
+        [asked.filter(x => !x[0].includes("ws.audioscrobbler")).length, rest.slice(posts).filter(x => x.startsWith("POST")), send()], [0, [], []]);
+    undo();
+}
+
+// ---- Activity Sharing that is unclear is off ----
+Object.assign(s, { scrobblerBackend: "lastfm" });
+answer = plays(track());
+const cut = [SHARING_OFF.slice(0, 3), b64([0x5a, 2, 0x1a]), b64([0x5a, 4, 0x1a, 2, 0x08]), "", undefined, "?" + SHARING_ON.slice(1), b64([0x5a, 0])];
+for (const partial of [false, true]) for (const proto of cut) {
+    remote = null;
+    ready(SHARING_OFF);
+    sharingUpdate(proto, partial);
+    await flush();
+    await updatePresence();
+    check(`turned off, then ${partial ? "a partial" : "a full"} update ${JSON.stringify(proto)}: stays off`, send(), []);
+}
+ready(SHARING_ON);
+await flush();
+ok("on", send().length === 1);
+sharingUpdate(cut[1]);
+check("an unreadable update while on: nothing is added", send(), []);
+remote = cut[1];
+await updatePresence(); await flush();
+check("Discord's answer can't be read either: nothing", send(), []);
+remote = SHARING_ON;
+await updatePresence(); await flush();
+check("Discord says on: added again", send().length, 1);
+sharingUpdate(b64([0x5a, 0]));
+check("a full update that leaves it out while it is on: still on", send().length, 1);
+sharingUpdate(b64([0x5a, 2, 0x1a, 0, 0x5a, 0]));
+check("the status twice, off in the first: off", send(), []);
+remote = null;
+ready(cut[1]);
+await flush();
+check("READY with settings that can't be read: nothing", send(), []);
+
+// ---- Logging out and other accounts ----
+remote = SHARING_ON;
+ready(SHARING_ON);
+await flush();
+ok("on again", send().length === 1);
+asked.length = 0;
+check("a login's presence has no song: the account isn't known", send([], "online", 2), []);
+check("... nor the presences before READY", send(), []);
+before = rest.length;
+await updatePresence();
+check("... and nobody is asked for anything", [asked.length, rest.length], [0, before]);
+ready(SHARING_OFF, "2");
+await flush();
+check("the other account doesn't share: nothing", [UserStore.getCurrentUser().id, send()], ["2", []]);
+ready(SHARING_ON, "1");
+await flush();
+ok("the first one again", send().length === 1);
+C.http("req:POST /auth/logout", "/auth/logout", 0, "{}");
+asked.length = 0; before = rest.length;
+await updatePresence();
+check("logged out: nothing is added, nobody is asked", [send(), asked.length, rest.length], [[], 0, before]);
+ready(SHARING_ON);
+await flush();
 
 // ---- Off ----
 ok("it was there before", send().length === 1);

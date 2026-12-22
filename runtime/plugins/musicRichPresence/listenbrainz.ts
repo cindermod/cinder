@@ -27,10 +27,13 @@ class Kept<T> {
 const coverArtCache = new Kept<string>();
 const metadataCache = new Kept<Partial<TrackData>>();
 
-const isCustomInstance = () => settings.store.scrobblerBackend === "listenbrainz-compatible";
 const base = (url: string | undefined) => (url ?? "").trim().replace(/\/+$/, "");
-const url = (path: string) => `${isCustomInstance() ? base(settings.store.instanceBaseURL) : "https://listenbrainz.org"}${path}`;
-const apiUrl = (path: string) => `${isCustomInstance() ? base(settings.store.instanceAPIBaseUrl) : "https://api.listenbrainz.org"}${path}`;
+
+interface Server { site: string; api: string; }
+// Read once for each song check, so that one check never mixes two servers.
+const currentServer = (): Server => settings.store.scrobblerBackend === "listenbrainz-compatible"
+    ? { site: base(settings.store.instanceBaseURL), api: base(settings.store.instanceAPIBaseUrl) }
+    : { site: "https://listenbrainz.org", api: "https://api.listenbrainz.org" };
 
 export function invalidateListenBrainzCache() {
     coverArtCache.clear();
@@ -44,32 +47,36 @@ function fallbackToYoutubeThumbnail(originUrl: string | undefined): string | und
     return match ? `https://i.ytimg.com/vi/${match[5]}/maxresdefault.jpg` : undefined;
 }
 
-async function getJson(address: string, init?: any) {
+type Wanted = () => boolean;
+
+// Every request asks first whether the song is still wanted: one check can be several requests.
+async function getJson(wanted: Wanted, address: string, init?: any) {
+    if (!wanted()) throw new Error("not wanted any more");
     const res = await fetch(address, init);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return await res.json();
 }
 
-async function fetchCoverArtArchive(id: string, path: string) {
+async function fetchCoverArtArchive(wanted: Wanted, id: string, path: string) {
     if (coverArtCache.has(id)) return coverArtCache.get(id);
-    const json = await getJson(`https://coverartarchive.org${path}`);
+    const json = await getJson(wanted, `https://coverartarchive.org${path}`);
     const image: string = json.images[0].thumbnails.large;
     coverArtCache.set(id, image);
     return image;
 }
 
-async function fetchCoverArt(releaseMBID?: string, releaseGroupMBID?: string, originUrl?: string): Promise<string | undefined> {
+async function fetchCoverArt(wanted: Wanted, releaseMBID?: string, releaseGroupMBID?: string, originUrl?: string): Promise<string | undefined> {
     return (
-        (releaseMBID && await fetchCoverArtArchive(releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
-        (releaseGroupMBID && await fetchCoverArtArchive(releaseGroupMBID, `/release-group/${releaseGroupMBID}`).catch(() => null)) ||
+        (releaseMBID && await fetchCoverArtArchive(wanted, releaseMBID, `/release/${releaseMBID}`).catch(() => null)) ||
+        (releaseGroupMBID && await fetchCoverArtArchive(wanted, releaseGroupMBID, `/release-group/${releaseGroupMBID}`).catch(() => null)) ||
         fallbackToYoutubeThumbnail(originUrl)
     );
 }
 
-async function tryLookup(query: string): Promise<Record<string, any> | undefined> {
+async function tryLookup(wanted: Wanted, query: string): Promise<Record<string, any> | undefined> {
     const params = new URLSearchParams({ fmt: "json", limit: "1", query });
     // MusicBrainz asks every program to say what it is.
-    const json = await getJson(`https://musicbrainz.org/ws/2/recording/?${params}`, {
+    const json = await getJson(wanted, `https://musicbrainz.org/ws/2/recording/?${params}`, {
         headers: { "User-Agent": "Cinder ( https://github.com/cindermod/cinder )" }
     });
     return json.recordings?.[0];
@@ -79,18 +86,29 @@ async function tryLookup(query: string): Promise<Record<string, any> | undefined
 const quoted = (name: string) => `"${name.replace(/[\\"]/g, "\\$&")}"`;
 
 async function getUrls(
+    wanted: Wanted,
+    server: Server,
     additionalInfo: Record<string, any> | undefined,
     trackName: string,
     artistName: string,
     releaseName: string | undefined
 ): Promise<Partial<TrackData>> {
+    const url = (path: string) => server.site + path;
+    // Kept answers hold links to the server, so each server has its own.
+    const keyOf = (query: string) => JSON.stringify([server.site, server.api, query]);
+    const keep = (query: string, data: Partial<TrackData>) => {
+        // Requests that were not made any more left something out.
+        if (wanted()) metadataCache.set(keyOf(query), data);
+        return data;
+    };
+
     // Well tagged music will have MBIDs which we can use directly. These are optional but highly recommended in ListenBrainz scrobbles.
     // If your music doesn't have these, it's highly recommended to use https://picard.musicbrainz.org/ to automatically add them
     if (additionalInfo?.recording_mbid) {
         const { release_group_mbid, release_mbid, recording_mbid, artist_mbids, origin_url } = additionalInfo;
 
         return {
-            imageURL: await fetchCoverArt(release_mbid, release_group_mbid, origin_url),
+            imageURL: await fetchCoverArt(wanted, release_mbid, release_group_mbid, origin_url),
             trackURL: url(`/track/${recording_mbid}`),
             albumURL: release_mbid
                 ? url(`/release/${release_mbid}`)
@@ -106,10 +124,10 @@ async function getUrls(
     const queries = additionalInfo?.isrc ? [`isrc:${additionalInfo.isrc}`, nameQuery] : [nameQuery];
 
     for (const query of queries) {
-        const kept = metadataCache.get(query);
+        const kept = metadataCache.get(keyOf(query));
         if (kept) return kept;
 
-        const metadata = await tryLookup(query);
+        const metadata = await tryLookup(wanted, query);
         if (!metadata) continue;
 
         const artist = metadata["artist-credit"]?.[0]?.artist;
@@ -117,7 +135,7 @@ async function getUrls(
         const group = release?.["release-group"];
 
         const data: Partial<TrackData> = {
-            imageURL: await fetchCoverArt(release?.id, group?.id, additionalInfo?.origin_url),
+            imageURL: await fetchCoverArt(wanted, release?.id, group?.id, additionalInfo?.origin_url),
             trackURL: url(`/track/${metadata.id}/`),
             albumURL: release?.id
                 ? url(`/release/${release.id}/`)
@@ -127,21 +145,19 @@ async function getUrls(
             artistURL: artist?.id ? url(`/artist/${artist.id}/`) : undefined,
             album: releaseName ?? release?.title ?? "Unknown",
         };
-        metadataCache.set(query, data);
-        return data;
+        return keep(query, data);
     }
 
-    const fallback: Partial<TrackData> = { imageURL: fallbackToYoutubeThumbnail(additionalInfo?.origin_url) };
-    metadataCache.set(queries[queries.length - 1], fallback);
-    return fallback;
+    return keep(queries[queries.length - 1], { imageURL: fallbackToYoutubeThumbnail(additionalInfo?.origin_url) });
 }
 
 export const ListenBrainzScrobbler: ScrobblerBackend = {
     name: "ListenBrainz",
     id: "listenbrainz",
 
-    async fetchTrackData() {
-        const json = await getJson(apiUrl(`/1/user/${encodeURIComponent(settings.store.username!)}/playing-now`));
+    async fetchTrackData(wanted) {
+        const server = currentServer();
+        const json = await getJson(wanted, `${server.api}/1/user/${encodeURIComponent(settings.store.username!)}/playing-now`);
         const data = json.payload?.listens?.[0];
         if (!data?.playing_now || !data?.track_metadata)
             return null;
@@ -149,7 +165,7 @@ export const ListenBrainzScrobbler: ScrobblerBackend = {
         const { track_name, artist_name, release_name, additional_info } = data.track_metadata;
         const name = track_name || "Unknown", artist = artist_name || "Unknown";
         // Links and the cover are extras: the song shows without them too.
-        const urls = await getUrls(additional_info, name, artist, release_name || undefined).catch((): Partial<TrackData> => ({}));
+        const urls = await getUrls(wanted, server, additional_info, name, artist, release_name || undefined).catch((): Partial<TrackData> => ({}));
 
         return {
             name,
@@ -160,5 +176,5 @@ export const ListenBrainzScrobbler: ScrobblerBackend = {
         };
     },
 
-    getUserURL: username => url(`/user/${encodeURIComponent(username)}`),
+    getUserURL: username => `${currentServer().site}/user/${encodeURIComponent(username)}`,
 };

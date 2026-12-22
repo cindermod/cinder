@@ -77,31 +77,34 @@ function byteAt(s, k) {
     return (sextet(s, q + 2) & 3) << 6 | sextet(s, q + 3);
 }
 const byteLength = s => { let n = s.length; while (n && s.charCodeAt(n - 1) === 61) n--; return n * 3 >> 2; };
-// The last field number `field` (wire type `wire`) between start and end: [start, end) of a
-// length-delimited one, or { value } of a varint. A repeated message field: the last one wins,
-// as protobuf merges them, which is enough for the singular fields read here.
-function lastField(s, field, wire, start, end) {
+// Every field number `field` (wire type `wire`) between start and end: { start, end } of a
+// length-delimited one, { value } of a varint. Throws when what it walks over isn't whole.
+function fieldsOf(s, field, wire, start, end) {
     let i = start;
-    let found = null;
+    const found = [];
     const varint = () => { let r = 0, m = 1, c; do { if (i >= end) throw new Error("truncated"); c = byteAt(s, i++); r += (c & 0x7f) * m; m *= 128; } while (c & 0x80); return r; };
     while (i < end) {
         const key = varint(), f = Math.floor(key / 8), w = key & 7;
-        if (w === 0) { const v = varint(); if (f === field && w === wire) found = { value: v }; }
-        else if (w === 2) { const len = varint(); if (f === field && w === wire) found = { start: i, end: i + len }; i += len; }
+        if (w === 0) { const v = varint(); if (f === field && w === wire) found.push({ value: v }); }
+        else if (w === 2) { const len = varint(); if (f === field && w === wire) found.push({ start: i, end: i + len }); i += len; }
         else if (w === 1) i += 8;
         else if (w === 5) i += 4;
         else throw new Error("unknown wire type");
+        if (i > end) throw new Error("truncated");
     }
-    if (i > end) throw new Error("truncated");
     return found;
 }
-// status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto; undefined when not in it.
+// status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto: true or false, undefined when
+// the proto is whole and says nothing about it, null when it can't be read. Never take null for on.
 export function showCurrentGameOf(base64) {
     try {
-        const status = lastField(base64, PRELOADED_STATUS, 2, 0, byteLength(base64));
-        if (!status) return undefined;
-        const game = lastField(base64, STATUS_SHOW_CURRENT_GAME, 2, status.start, status.end);
-        if (!game) return undefined;
-        return Boolean(lastField(base64, 1, 0, game.start, game.end)?.value);   // BoolValue: false is an empty message
-    } catch { return undefined; }
+        // Discord's base64 is padded, so another length was cut short.
+        if (typeof base64 !== "string" || !base64 || base64.length % 4) return null;
+        // A field that is there more than once counts as one, as protobuf merges them.
+        const inside = (parts, field, wire) => parts.flatMap(p => fieldsOf(base64, field, wire, p.start, p.end));
+        const all = [{ start: 0, end: byteLength(base64) }];
+        const game = inside(inside(all, PRELOADED_STATUS, 2), STATUS_SHOW_CURRENT_GAME, 2);
+        if (!game.length) return undefined;
+        return Boolean(inside(game, 1, 0).at(-1)?.value);   // BoolValue: false is an empty message
+    } catch { return null; }
 }

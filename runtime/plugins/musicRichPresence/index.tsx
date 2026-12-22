@@ -40,7 +40,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityFlags, ActivityStatusDisplayType, ActivityType } from "@vencord/discord-types/enums";
-import { RestAPI } from "@webpack/common";
+import { RestAPI, UserStore } from "@webpack/common";
 import { assetResolver, showCurrentGameOf } from "cinder/activities";
 
 import { LastFMScrobbler } from "./lastfm";
@@ -63,7 +63,8 @@ export interface ScrobblerBackend {
     name: string,
     id: string,
 
-    fetchTrackData(): Promise<TrackData | null>;
+    // wanted: false once the answer is of no use any more. Then no further request goes out.
+    fetchTrackData(wanted: () => boolean): Promise<TrackData | null>;
     getUserURL(username: string): string;
 }
 
@@ -251,7 +252,7 @@ function About() {
 
     return [
         <Card>
-            <Paragraph>Discord only sends your status when something about it changes, and Cinder adds the song then. So a new song can take a while to show, and the last one can stay after you stop. Changing your status shows it at once.</Paragraph>
+            <Paragraph>Discord only sends your status when something about it changes, and Cinder adds the song then. So a new song can take a while to show, and the last one can stay after you stop, change something here or turn this off. Changing your status shows it at once.</Paragraph>
         </Card>,
         !username && (
             <Card variant="warning">
@@ -362,68 +363,94 @@ export async function createActivity(scrobbler: ScrobblerBackend, track: TrackDa
 }
 
 let current: any = null;       // what is added to the presence Phoenix sends
-let builtFor = "";             // the song and settings current was made of
+let currentSettings = "";      // the settings it was made with
+let currentTrack = "";         // and the song
 let round = 0;                 // an answer of an older round changes nothing
 let failing = false;
 let interval: ReturnType<typeof setInterval> | undefined;
 
+// Compared rather than waited for with onChange: settings also change without it (an import, a sync).
+const settingsNow = () => JSON.stringify(settings.plain);
+
+function drop() {
+    current = null;
+    currentSettings = currentTrack = "";
+}
+
 function forget() {
     round++;
-    current = null;
-    builtFor = "";
+    drop();
 }
 
 export async function updatePresence() {
-    if (sharing === null) fetchSharing();
+    // While nothing may be shown, nobody is asked for the song either.
+    if (sharing !== true) {
+        forget();
+        if (sharing === null) fetchSharing();
+        return;
+    }
     if (!settings.store.username || hasInvalidCustomInstance()) return forget();
 
-    const mine = ++round;
+    const mine = ++round, made = settingsNow();
+    const wanted = () => mine === round && made === settingsNow();
     const scrobbler = settings.store.scrobblerBackend === "lastfm" ? LastFMScrobbler : ListenBrainzScrobbler;
     try {
-        const track = await scrobbler.fetchTrackData();
-        if (mine !== round) return;
+        const track = await scrobbler.fetchTrackData(wanted);
+        if (!wanted()) return;
         if (!track) {
-            current = null;
-            builtFor = "";
-        } else {
-            const { about, apiKey, ...rest } = settings.plain as any;
-            const key = JSON.stringify([track, rest]);
-            if (key !== builtFor) {
-                const activity = await createActivity(scrobbler, track);
-                if (mine !== round) return;
-                current = activity;
-                builtFor = key;
-            }
+            drop();
+        } else if (JSON.stringify(track) !== currentTrack || made !== currentSettings) {
+            const activity = await createActivity(scrobbler, track);
+            if (!wanted()) return;
+            current = activity;
+            currentTrack = JSON.stringify(track);
+            currentSettings = made;
         }
         failing = false;
     } catch (e) {
-        if (mine !== round) return;
-        current = null;
-        builtFor = "";
+        if (!wanted()) return;
+        drop();
         if (!failing) logger.warn(`${scrobbler.name} didn't answer, no song is shown until it does`, e);
         failing = true;
     }
 }
 
 // ---- What others may see ---------------------------------------------------------------------------
-// "Share your detected activities" (status.showCurrentGame). Unknown (null): nothing is added.
+// "Share your detected activities" (status.showCurrentGame) of the account that is logged in. Not known
+// (null): nothing is added and Discord is asked.
 let sharing: boolean | null = null;
-let sharingChanges = 0;   // a fetch that an update overtook is dropped
-let fetching = false;
+let sharingChanges = 0;        // a fetch that an update or a login overtook is dropped
+let fetchingAt = -1;           // sharingChanges of the fetch that is out
+let loggedIn = false;
 
 function setSharing(on: boolean | null) {
+    const was = sharing;
     sharing = on;
     sharingChanges++;
+    if (on !== true) forget();
+    else if (was !== true) updatePresence();
 }
 
 function fetchSharing() {
-    if (fetching) return;
-    fetching = true;
-    const seen = sharingChanges;
+    if (!loggedIn || fetchingAt === sharingChanges) return;
+    const seen = fetchingAt = sharingChanges;
     RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
-        const proto = r?.body?.settings;
-        if (seen === sharingChanges && typeof proto === "string") setSharing(showCurrentGameOf(proto) ?? true);
-    }, () => { }).finally(() => fetching = false);   // asked again with the next song check
+        if (seen !== sharingChanges) return;
+        const on = showCurrentGameOf(r?.body?.settings);
+        // All of the settings, and nothing about it: Discord's default. Unreadable: stays unknown.
+        if (on !== null) setSharing(on ?? true);
+    }, () => { }).finally(() => { if (fetchingAt === seen) fetchingAt = -1; });   // asked again with the next song check
+}
+
+function askAgain() {
+    setSharing(null);
+    fetchSharing();
+}
+
+// Another account may come next: what the last one shares says nothing about it.
+function loggedOut() {
+    loggedIn = false;
+    setSharing(null);
 }
 
 // Vencord's activity goes through the filters of these two. Here they may have looked at the presence
@@ -443,6 +470,7 @@ function hiddenByPlugins(status: unknown) {
 
 function addTo(presence: any) {
     if (!current || !presence || presence.status === "invisible" || sharing !== true) return;
+    if (currentSettings !== settingsNow()) return drop();   // made with settings that changed since
     const others: any[] = Array.isArray(presence.activities) ? presence.activities : [];
     if (settings.store.hideWithActivity && others.some(a => a?.type !== ActivityType.CUSTOM_STATUS)) return;
     if (settings.store.hideWithSpotify && others.some(a => a?.type === ActivityType.LISTENING)) return;
@@ -465,39 +493,44 @@ export default definePlugin({
 
     start() {
         failing = false;
+        loggedIn = !!UserStore.getCurrentUser()?.id;
         updatePresence();
         interval = setInterval(updatePresence, POLL_MS);
     },
 
     stop() {
         clearInterval(interval);
-        forget();
-        setSharing(null);
+        loggedOut();
     },
 
     flux: {
         READY(e: any) {
-            // READY often leaves the settings out: then they are asked for.
-            if (typeof e?.userSettingsProto === "string") setSharing(showCurrentGameOf(e.userSettingsProto) ?? true);
-            else {
-                setSharing(null);
-                fetchSharing();
-            }
+            loggedIn = true;
+            setSharing(null);
+            const on = typeof e?.userSettingsProto === "string" ? showCurrentGameOf(e.userSettingsProto) : null;
+            // Nothing about it in the settings: Discord's default. READY often leaves them out: asked for.
+            if (on === null) fetchSharing();
+            else setSharing(on ?? true);
         },
+        LOGOUT: loggedOut,
         USER_SETTINGS_PROTO_UPDATE(e: any) {
-            if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
-            const on = showCurrentGameOf(e.settings.proto);
-            // A partial update leaves out what did not change; a full one leaves out defaults.
-            if (on !== undefined) setSharing(on);
-            else if (!e.partial) setSharing(true);
+            const type = e?.settings?.type;
+            if (type !== undefined && type !== 1) return;   // other settings
+            const on = showCurrentGameOf(e?.settings?.proto);
+            if (typeof on === "boolean") setSharing(on);
+            // It can't be read, or it is all of the settings and leaves this out: only Discord knows then,
+            // unless it was on and still is by default.
+            else if (on === null || (e.partial !== true && sharing !== true)) askAgain();
         },
     },
 
+    httpRequest: {
+        "POST /auth/logout": () => loggedOut(),
+    },
+
     gatewaySend: {
-        IDENTIFY(d: any) {
-            const presence = addTo(d?.presence);
-            if (presence) return { ...d, presence };
-        },
+        // A login gets no song: which account it is, and what it shares, is only known with READY.
+        IDENTIFY: () => loggedOut(),
         PRESENCE_UPDATE: (d: any) => addTo(d),
     },
 });

@@ -57,12 +57,13 @@ export const LastFMScrobbler: ScrobblerBackend = {
     name: "Last.FM",
     id: "lastfm",
 
-    async fetchTrackData() {
+    async fetchTrackData(wanted) {
         const { apiKey, username } = settings.store;
         if (!apiKey || apiKey === unusableUserApiKey) return null;
 
         const res = await getRecentTracks(apiKey, username!);
         const json = await res.json().catch(() => null);
+        if (!wanted()) return null;
         if (res.status === 403 && json?.error !== LastFmError.LoginRequired) {
             unusableUserApiKey = apiKey;
             logger.warn("Last.fm refused the API key: not asked again until it is changed");

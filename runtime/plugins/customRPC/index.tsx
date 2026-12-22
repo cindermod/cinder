@@ -296,13 +296,19 @@ function setActivitySharing(on: boolean) {
     if (settings.store.activitySharing !== on) settings.store.activitySharing = on;
 }
 
+// Settings that say nothing about it: Discord's default (on). Settings that can't be read: off.
+function sharingIn(proto: string): boolean {
+    const sharing = showCurrentGameOf(proto);
+    return sharing === undefined ? true : sharing === true;
+}
+
 let sharingUpdates = 0;   // updates that set Activity Sharing: one during a fetch is newer than it
 function fetchActivitySharing() {
     const seen = sharingUpdates;
     RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
         const proto = r?.body?.settings;
         if (typeof proto !== "string" || sharingUpdates !== seen) return;
-        setActivitySharing(showCurrentGameOf(proto) ?? true);
+        setActivitySharing(sharingIn(proto));
     }, e => logger.error("Failed to fetch Activity Sharing", e));
 }
 
@@ -364,14 +370,22 @@ export default definePlugin({
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.
         READY(e: any) {
             // Not in READY's settings: Discord's default (on). No settings in READY: fetched.
-            if (typeof e?.userSettingsProto === "string") setActivitySharing(showCurrentGameOf(e.userSettingsProto) ?? true);
-            else fetchActivitySharing();
+            const known = typeof e?.userSettingsProto === "string";
+            if (known) setActivitySharing(sharingIn(e.userSettingsProto));
+            if (!known || showCurrentGameOf(e.userSettingsProto) === null) fetchActivitySharing();
             setRpc();
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
             if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
             const sharing = showCurrentGameOf(e.settings.proto);
             // A partial update leaves out what did not change; a full one leaves out defaults.
+            // One that can't be read may have turned it off: off until Discord says otherwise.
+            if (sharing === null) {
+                sharingUpdates++;
+                setActivitySharing(false);
+                fetchActivitySharing();
+                return;
+            }
             if (sharing !== undefined) setActivitySharing(sharing);
             else if (!e.partial) setActivitySharing(true);
             else return;   // another setting (AutoDNDWhilePlaying's status, say): a fetch still holds
