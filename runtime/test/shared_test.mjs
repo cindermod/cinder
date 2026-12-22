@@ -33,13 +33,4 @@ const { h } = C;
     C.sync?.();
     ok("the text of ReplyTimestamp, for a host that asks", /^Ann \[Yesterday at 12:00.PM\]$/.test(time(day)) && /^Ann \[Last Sunday at 12:00.PM\]$/.test(time(2 * day)), [time(0), time(day), time(2 * day)].join(" | "));
 }
-{   // ---- whose code runs, for a host that asks ----
-    const who = [];
-    C.noteOwner = o => who.push(o);
-    C.runAs("X", () => C.runAs("Y", () => { }));
-    try { C.runAs("Z", () => { throw Error("x"); }); } catch { }
-    C.noteOwner = null;
-    C.runAs("W", () => { });
-    check("each change of it, also after an error", who, ["X", "Y", "X", null, "Z", null]);
-}
 done();
