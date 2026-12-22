@@ -1028,6 +1028,7 @@
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
     // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
+    const BIG_FRAME = 1 << 19;   // characters
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -1991,12 +1992,25 @@
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
             }
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
+            // What a handler that fails had changed so far goes: the next one gets the payload as it was before.
+            // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
+            // changes of the ones before go too, and Discord's own frame is what is left.
+            let changed = false, good = null;
+            const keeps = frameText.length <= BIG_FRAME;
+            const undo = (who, e) => {
+                report(`${who} gateway ${type}`, e);
+                changed = good !== null;
+                frame.d = changed ? JSON.parse(good) : JSON.parse(frameText).d;
+                if (token !== undefined && frame.d && typeof frame.d === "object") frame.d.token = TOKEN_HIDDEN;
+            };
+            for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, e); continue; }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
-                if (r !== undefined) { frame.d = r; changed = true; }
+                if (r === undefined) continue;
+                if (keeps && i < fns.length - 1) try { good = JSON.stringify(r) ?? good; } catch (e) { undo(who, e); continue; }   // nothing that can be sent
+                frame.d = r;
+                changed = true;
             }
             if (!changed) return "";   // native sends the frame it had, byte for byte
             if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
