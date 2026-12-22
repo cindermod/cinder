@@ -41,6 +41,10 @@ function mentionColor(name: string) {
     }
     return mentionNames.get(name);
 }
+// What Discord says about a role or a member of that server counts at once.
+function forgetNames({ guildId }: { guildId: string; }) {
+    if (guildId === mentionGuild) mentionGuild = undefined;
+}
 
 // Member list group headers ("Name — N"): a hoisted role of the open server with that name.
 function roleHeaderColor(name: string) {
@@ -109,6 +113,14 @@ export default definePlugin({
     getColorInt(userId: string, channelOrGuildId: string) {
         const colorString = this.getMember(userId, channelOrGuildId)?.member.colorString;
         return colorString && parseInt(colorString.slice(1), 16);
+    },
+
+    flux: {
+        GUILD_ROLE_UPDATE: forgetNames,
+        GUILD_ROLE_DELETE: forgetNames,
+        GUILD_MEMBER_ADD: forgetNames,
+        GUILD_MEMBER_UPDATE: forgetNames,
+        GUILD_MEMBER_REMOVE: forgetNames,
     },
 
     // Cinder: names Phoenix draws in its theme colour.
