@@ -299,3 +299,6 @@ hides a missing redraw.
 1. Open a plugin's settings from the Plugins page and flip a switch: it moves at once.
 2. Type in a text field there: every letter shows as it is typed, also when nothing in the chat moves.
 3. Close it: the Plugins page under it shows the change.
+4. Move the mouse slowly over the buttons of a Cinder window, then leave it still on one: each button
+   takes its hover colour when the mouse is on it and loses it when the mouse leaves.
+5. Hold a button down: the pressed colour shows while it is held. A copy button says that it copied.
