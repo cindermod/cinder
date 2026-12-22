@@ -159,7 +159,8 @@ const described = new Set<string>();
 function handle(body: any, req: { route: string, path: string, method: string; }) {
     const route = `${req.method} ${req.route}`;
     const told = (out: any) => {
-        if (!described.has(route)) {
+        // What somebody searched for, and what was found, only goes into the log of a desktop.
+        if (hostHas("wait") && !described.has(route)) {
             described.add(route);
             logger.info(`${route} path: ${req.path}`);
             logger.info(`${route} Discord's: ${describe(body)}`);

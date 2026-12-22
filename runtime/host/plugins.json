@@ -405,7 +405,6 @@
    "http.request",
    "http.response",
    "fetch",
-   "gateway.rewrite",
    "gateway.events"
   ],
   "phone": "Its answers come later (docs/host-contract.md).",
@@ -511,10 +510,10 @@
   "needs": [
    "message.click",
    "rest",
-   "gateway.inject",
    "gateway.events"
   ],
   "phone": "Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace.",
+  "note": "On phones, you double tap a message. Deleting one needs a held Backspace key, so that isn’t there.",
   "android": "same"
  },
  "messageLatency": {
