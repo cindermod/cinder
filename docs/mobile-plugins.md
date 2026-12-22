@@ -60,16 +60,16 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
 | `slot.message` | 2 | 2 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
 | `http.block` | 2 | 1 | S | Discord’s HTTP module. |
-| `files.pick` | 2 | 0 | S | No hook. The system’s file and photo picker. |
+| `files.pick` | 2 | 0 | S | Nothing. The system’s file and photo picker; the messages are in features/files.pick.js. |
 | `menu.expression` | 2 | 0 | S | MessageEmojiActionSheet. The runtime describes no stickers yet. |
 | `text.channelRow` | 2 | 0 | S | modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads. |
 | `text.memberRow` | 2 | 0 | M | modules/main_tabs_v2/native/shared_components/user_list/UserRow.tsx: the row of UsersFastList, only where it has a server. |
 | `image.inline` | 1 | 4 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
-| `menu.element` | 1 | 2 | S | No hook. A sheet of our own, on long press. |
+| `menu.element` | 1 | 2 | S | No hook. A sheet of our own with Discord’s rows, on long press. |
 | `color.user` | 1 | 1 | M | Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
 | `menu.role` | 1 | 1 | S | UserProfileRolesCard: the long press of a RoleItem, or one we add. |
-| `image.decode` | 1 | 0 | S | No hook. The system’s decoder. |
+| `image.decode` | 1 | 0 | S | Nothing. The system’s decoder, which answers at once; see features/image.decode.js. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
 | `message.click` | 1 | 0 | M | modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there. |
 | `native.lists` | 1 | 0 | S | Part of the hooks that need them. |
