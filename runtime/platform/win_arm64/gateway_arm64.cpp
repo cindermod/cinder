@@ -258,7 +258,10 @@ void wake_gateway() {
     if (g_wake_vt) ((void (*)(void*))g_wake_vt[2])(g_wake_data);
 }
 
-// passthru: the distinct result tags ws_next returned (the first 8), logged when new.
+// passthru: the distinct result tags ws_next returned (the first 8), logged when new, and the last
+// one on this thread: on_message logs it, which shows the websocket message's tag (ws_message_tag
+// is not proven offline: the select stores the message in its state and on_message runs later).
+thread_local int64_t t_last_tag = kNoField;
 std::mutex g_tags_mu;
 int64_t g_tags[8];
 int g_ntags = 0;
@@ -268,6 +271,7 @@ void ws_next_c(void* out, void* state, void* cx) {
     int64_t* q = (int64_t*)out;
     if (g_pass) {
         int64_t tag = q[0];
+        t_last_tag = tag;
         bool fresh = false;
         {
             std::lock_guard<std::mutex> lk(g_tags_mu);
@@ -290,7 +294,8 @@ void ws_next_c(void* out, void* state, void* cx) {
 
 void on_message_c(void* out, void* transport, const uint8_t* p, size_t n, uint64_t a5, uint64_t a6) {
     if (g_pass) {
-        note(kOnMessage, "%zu bytes", n);
+        if (t_last_tag == kNoField) note(kOnMessage, "%zu bytes", n);
+        else note(kOnMessage, "%zu bytes, after ws_next tag %lld on this thread", n, (long long)t_last_tag);
         return g_on_message_orig(out, transport, p, n, a5, a6);
     }
     if (inject_pending() && g_decode_text) drain_injected(transport, a5, a6);
