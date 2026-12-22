@@ -137,6 +137,73 @@ def test_the_last_record_cannot_be_written():
     assert release(h.paths.app) == OLD and h.state()["state"] == "staged"
 
 
+def downloads(h):
+    """The complete releases in updates: all their files as their receipt says."""
+    whole = []
+    for name in sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []:
+        folder = os.path.join(h.paths.updates, name)
+        s = updater.read_json(os.path.join(folder, "staged.json"))
+        if s.get("version") == name and s["payload"] == updater._payload(os.path.join(folder, "app"), os.path.join(folder, "install.ps1")):
+            whole.append(name)
+    return whole
+
+
+def newer(h, now=None):
+    """The watcher finds 0.16.0 while 0.15.0 is downloaded and Discord is open."""
+    return h.tick(t.Web("0.16.0"), procs={42: os.path.join(h.paths.builds, "x", "Discord.exe")}, now=now)
+
+
+def check_downloads(h, where):
+    st = h.state()
+    assert release(h.paths.app) == OLD, where
+    updater.clean_stages(h.paths)   # the next start
+    assert downloads(h), (where, st, os.listdir(h.paths.updates))
+    if st["state"] == "staged":
+        assert updater._verified_stage(h.paths, st), (where, st)
+    for later in (1e10, 2e10):      # and the next checks
+        newer(h, later)
+    updater.clean_stages(h.paths)
+    st = h.state()
+    assert st["state"] == "staged" and st["latest"] == "0.16.0" and updater._verified_stage(h.paths, st), (where, st)
+    assert downloads(h) == ["0.16.0"] == os.listdir(h.paths.updates), (where, os.listdir(h.paths.updates))
+
+
+def test_a_new_download_that_cannot_be_recorded():
+    """Only the write that says "staged" fails: once, or as long as this round lasts."""
+    for times in (1, 99):
+        h, real, left = home(), updater.write_json, [times]
+
+        def write(path, value):
+            if path == h.paths.state and value.get("state") == "staged" and value.get("latest") == "0.16.0" and left[0]:
+                left[0] -= 1
+                raise OSError(28, "No space left on device")
+            return real(path, value)
+        with mock.patch.object(updater, "write_json", write):
+            newer(h, 1e9)
+            assert h.state()["state"] != "staged", times
+            assert "0.16.0" in downloads(h), (times, downloads(h))
+        check_downloads(h, f"{times} times")
+
+
+def test_every_step_of_a_newer_download():
+    h = home()
+    with mock.patch.object(updater.time, "sleep", lambda s: None):
+        steps = faults.count(h.dir, lambda: newer(h, 1e9))
+        check_downloads(h, "no failure")
+        assert len(steps) > 15, steps
+        for mode in faults.MODES:
+            for n, step in enumerate(steps, 1):
+                if mode == "half" and not step.startswith("write "):
+                    continue
+                if os.name == "nt" and not (mode == "rest" and step.startswith("replace ")):
+                    continue
+                h = home()
+                with faults.Faults(h.dir, n, mode) as f:
+                    newer(h, 1e9)
+                if f.hit:
+                    check_downloads(h, f"{mode}, step {n}: {step}")
+
+
 def test_a_pause_that_cannot_be_put_back_is_not_forgotten():
     h, real, full = home(), updater.write_json, [True]
 
