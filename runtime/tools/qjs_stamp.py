@@ -5,14 +5,15 @@ the QuickJS commit into the build.
 Those builds compile QuickJS once and reuse the objects. Reusing them only by "the object exists"
 silently kept an old engine after a submodule bump. A stamp file next to the objects now says what
 they were built from: the submodule commit, a hash of its sources (local changes included, also
-without git), the compiler and the flags. When any of it differs, the objects are deleted and built
-again. The stamp also covers the four target-specific object names and their contents, so missing,
-empty, changed or leftover objects invalidate the cache. Use --ext .obj on Windows and .o on macOS.
+without git), the compiler, flags and MSVC environment. A cache miss saves those inputs before
+compilation. Only matching inputs at write time can publish the resulting objects. The stamp also
+covers the four target-specific object names and their contents, so missing, empty, changed or
+leftover objects invalidate the cache. Use --ext .obj on Windows and .o on macOS.
 
     python tools/qjs_stamp.py check  OBJDIR --ext EXT --compiler CC --flags "FLAGS"   exit 0: up to date,
-                                    1: OBJDIR emptied, build it (the reason is printed)
+                                    1: objects removed, inputs recorded, build it
     python tools/qjs_stamp.py write  OBJDIR --ext EXT --compiler CC --flags "FLAGS"   after a good build;
-                                    exit 2 (no stamp) unless every object is there
+                                    exit 2 if inputs changed or any object is missing
     python tools/qjs_stamp.py current OBJDIR --ext EXT    exit 0 when the objects are from today's QuickJS
                                                   (the smoke tests that link them), 2 if not
     python tools/qjs_stamp.py header out/gen/qjs_commit.h                   CINDER_QJS_COMMIT, for
@@ -28,6 +29,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.dirname(HERE)
 QJ = os.path.join(RUNTIME, "third_party", "quickjs")
 STAMP = "stamp.txt"
+PENDING = STAMP + ".pending"
 OBJ_EXT = (".obj", ".o")
 OBJECTS = ("quickjs", "libregexp", "libunicode", "dtoa")   # what build.cmd and mac/build.sh compile
 
@@ -81,12 +83,18 @@ def compiler_id(cc):
     return f"{path} {version}"
 
 
-def stamp_text(src, compiler, flags, objects):
+def input_text(src, compiler, flags, ext):
+    # MSVC prepends CL, appends _CL_ and searches INCLUDE. Hash the raw values to retain
+    # significant whitespace without writing private paths or defines to the stamp or logs.
+    env = "-"
+    if ext == ".obj":
+        values = (os.environ.get(name, "") for name in ("CL", "_CL_", "INCLUDE"))
+        env = hashlib.sha256("\0".join(values).encode("utf-8", "surrogatepass")).hexdigest()
     return (f"quickjs {commit(src)}\n"
             f"sources {sources_hash(src)}\n"
             f"compiler {compiler}\n"
             f"flags {' '.join(flags.split())}\n"
-            f"objects {objects}\n")
+            f"environment {env}\n")
 
 
 def read(path):
@@ -105,13 +113,14 @@ def differs(old, new):
     for key, line in (l.split(" ", 1) for l in new.splitlines()):
         if o.get(key) != line:
             what = {"quickjs": "the QuickJS commit", "sources": "the QuickJS sources (local changes)",
-                    "compiler": "the compiler", "flags": "the flags", "objects": "object contents"}[key]
+                    "compiler": "the compiler", "flags": "the flags", "environment": "the compiler environment",
+                    "objects": "object contents"}[key]
             return f"{what} changed: {o.get(key, '(none)')} -> {line}"
     return ""
 
 
 def remove_stamp(objdir):
-    for name in (STAMP, STAMP + ".tmp"):
+    for name in (STAMP, STAMP + ".tmp", PENDING):
         try:
             os.remove(os.path.join(objdir, name))
         except FileNotFoundError:
@@ -159,55 +168,71 @@ def object_hash(objdir, ext):
 def check(objdir, compiler, flags, src=QJ, out=sys.stdout, *, ext=".obj"):
     """Reuse only an intact, matching build. Otherwise invalidate its stamp before cleanup."""
     objects, why = object_hash(objdir, ext)
+    inputs = input_text(src, compiler, flags, ext)
     if not why:
-        new = stamp_text(src, compiler, flags, objects)
+        new = inputs + f"objects {objects}\n"
         why = differs(read(os.path.join(objdir, STAMP)), new)
     if not why:
         return True
     if why != "no objects yet":
         print(f"QuickJS objects in {objdir} rebuilt: {why}", file=out)
     empty(objdir)
+    os.makedirs(objdir, exist_ok=True)
+    with open(os.path.join(objdir, PENDING), "w", encoding="utf-8", newline="\n") as f:
+        f.write(inputs)
     return False
 
 
 def write(objdir, compiler, flags, src=QJ, *, ext=".obj"):
-    """Publish a stamp atomically only after the compiler produced all four objects."""
+    """Consume one cache miss. Never label old objects with newly observed inputs."""
+    inputs = read(os.path.join(objdir, PENDING))
+    remove_stamp(objdir)
     objects, why = object_hash(objdir, ext)
+    if not why and inputs is None:
+        why = "missing pre-compile snapshot, run check before compiling"
+    if not why and inputs != input_text(src, compiler, flags, ext):
+        why = "QuickJS build inputs changed during compilation, run the build again"
     if why:
-        remove_stamp(objdir)
         print(f"{objdir}: no stamp written, {why}", file=sys.stderr)
         return False
     path = os.path.join(objdir, STAMP)
     with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as f:
-        f.write(stamp_text(src, compiler, flags, objects))
+        f.write(inputs + f"objects {objects}\n")
     os.replace(path + ".tmp", path)
     return True
 
 
 def current(objdir, src=QJ, *, ext=".obj"):
-    """Check the smoke test's inputs without changing the cache or requiring its compiler."""
+    return cached_revision(objdir, src, ext=ext) is not None
+
+
+def cached_revision(objdir, src, *, ext):
+    """Return the revision from the same stamp we checked, without needing a compiler."""
     old = read(os.path.join(objdir, STAMP))
     if old is None:
-        return False
+        return None
     objects, why = object_hash(objdir, ext)
     if why:
-        return False
+        return None
     o = dict(l.split(" ", 1) for l in old.splitlines() if " " in l)
-    return (o.get("objects") == objects and o.get("quickjs") == commit(src)
-            and o.get("sources") == sources_hash(src))
+    # qjs_smoke.cmd runs before vcvars64. Leave environment comparison to check.
+    if ("environment" in o and o.get("objects") == objects and o.get("quickjs") == commit(src)
+            and o.get("sources") == sources_hash(src)):
+        return o["quickjs"]
+    return None
 
 
-def header_text(src=QJ):
+def header_text(src=QJ, revision=None):
     return ("// Written by tools/qjs_stamp.py header: the QuickJS commit this build compiled.\n"
-            f"#define CINDER_QJS_COMMIT \"{commit(src)}\"\n")
+            f"#define CINDER_QJS_COMMIT \"{revision or commit(src)}\"\n")
 
 
-def write_header(path, src=QJ):
+def write_header(path, src=QJ, revision=None):
     """Rewrites the header only when it changed (so nothing that includes it rebuilds for nothing).
     Without git (the Linux release container's copy) a header already written outside is kept."""
-    text = header_text(src)
+    text = header_text(src, revision)
     old = read(path)
-    if old == text or (old is not None and commit(src) == "unknown"):
+    if old == text or (revision is None and old is not None and commit(src) == "unknown"):
         return False
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     with open(path, "w", encoding="utf-8", newline="\n") as f:
@@ -220,6 +245,7 @@ def main(argv=None):
     ap.add_argument("what", choices=["check", "write", "current", "header"])
     ap.add_argument("path")
     ap.add_argument("--ext", choices=OBJ_EXT, help="target object extension")
+    ap.add_argument("--objects", help="header: use the revision of this validated object cache")
     ap.add_argument("--compiler", default="")
     ap.add_argument("--flags", default="")
     ap.add_argument("--src", default=QJ, help=argparse.SUPPRESS)
@@ -228,7 +254,16 @@ def main(argv=None):
         print(f"{a.src}: no QuickJS sources (git submodule update --init)", file=sys.stderr)
         return 2
     if a.what == "header":
-        write_header(a.path, a.src)
+        revision = None
+        if a.objects:
+            if not a.ext:
+                ap.error("header --objects needs --ext")
+            # Never stamp an already compiled DLL with a newly checked-out revision.
+            revision = cached_revision(a.objects, a.src, ext=a.ext)
+            if revision is None:
+                print("QuickJS inputs changed before header generation. Rebuild first.", file=sys.stderr)
+                return 2
+        write_header(a.path, a.src, revision)
         return 0
     if not a.ext:
         ap.error("--ext is needed for object caches")

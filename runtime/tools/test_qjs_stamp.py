@@ -57,8 +57,9 @@ def test_reuse_and_rebuild(tmp_path):
     assert qjs_stamp.check(str(objdir), CL, " /O2  /MT /c /std:c11 ", str(src)), "only spaces differ: reused"
 
     def rebuilt(why, compiler=CL, flags=FLAGS):
-        built(objdir)
-        qjs_stamp.write(str(objdir), CL, FLAGS, str(src))
+        if not qjs_stamp.check(objdir, CL, FLAGS, src):
+            built(objdir)
+            assert qjs_stamp.write(objdir, CL, FLAGS, src)
         why()
         out = io.StringIO()
         ok = qjs_stamp.check(str(objdir), compiler, flags, str(src), out)
@@ -91,6 +92,7 @@ def test_without_git(tmp_path):
     src.mkdir()
     (src / "quickjs.c").write_text("int js;\n")
     objdir = tmp_path / "qjs"
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
     built(objdir)
     qjs_stamp.write(str(objdir), CL, FLAGS, str(src))
     assert qjs_stamp.check(str(objdir), CL, FLAGS, str(src))
@@ -101,6 +103,7 @@ def test_without_git(tmp_path):
 def test_current(tmp_path):
     src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
     assert not qjs_stamp.current(str(objdir), str(src)), "no stamp"
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
     built(objdir)
     qjs_stamp.write(str(objdir), CL, FLAGS, str(src))
     assert qjs_stamp.current(str(objdir), str(src))
@@ -125,6 +128,7 @@ def test_header(tmp_path):
     before = h.read_text()
     assert not qjs_stamp.write_header(str(h), str(nogit))
     assert h.read_text() == before
+    assert head(src) not in qjs_stamp.header_text(src, "unknown")
     fresh = tmp_path / "gen2" / "qjs_commit.h"
     assert qjs_stamp.write_header(str(fresh), str(nogit))
     assert '"unknown"' in fresh.read_text()
@@ -145,6 +149,7 @@ def test_a_compile_cut_short_is_built_again(tmp_path):
     """Interrupted after the first object (Ctrl+C, a crash): the next run compiles again, also when a
     stamp of an earlier good build were still there; and no stamp is written over missing objects."""
     src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
     built(objdir)
     assert qjs_stamp.write(str(objdir), CL, FLAGS, str(src))
     assert qjs_stamp.check(str(objdir), CL, FLAGS, str(src))
@@ -156,6 +161,7 @@ def test_a_compile_cut_short_is_built_again(tmp_path):
     assert not qjs_stamp.check(str(objdir), CL, FLAGS + " /DX", str(src), out), "half the objects: compiled again"
     assert "objects missing: libregexp, libunicode, dtoa" in out.getvalue()
     # a stamp left with objects missing (deleted by hand, an older stamp tool) is not trusted either
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
     built(objdir)
     assert qjs_stamp.write(str(objdir), CL, FLAGS, str(src))
     (objdir / "dtoa.obj").unlink()
@@ -173,6 +179,7 @@ def test_a_compile_cut_short_is_built_again(tmp_path):
 @pytest.mark.parametrize("case", ["missing", "mixed", "empty", "truncated", "replaced", "extra", "legacy"])
 def test_object_cache_integrity(tmp_path, ext, other, case):
     src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src, ext=ext)
     built(objdir, ext)
     stamp = objdir / "stamp.txt"
     (objdir / "keep.log").write_text("unrelated")
@@ -199,7 +206,7 @@ def test_object_cache_integrity(tmp_path, ext, other, case):
     assert not qjs_stamp.current(objdir, src, ext=ext)
     assert stamp.read_bytes() == before, "the smoke check must leave the cache alone"
     assert not qjs_stamp.check(objdir, CL, FLAGS, src, ext=ext)
-    assert list(objdir.iterdir()) == [objdir / "keep.log"]
+    assert set(objdir.iterdir()) == {objdir / "keep.log", objdir / qjs_stamp.PENDING}
 
 
 @pytest.mark.parametrize("ext,other", [(".o", ".obj"), (".obj", ".o")])
@@ -211,6 +218,7 @@ def test_stamp_requires_target_objects(tmp_path, ext, other):
         return qjs_stamp.main([action, str(objdir), "--ext", target, "--src", str(src),
                                "--compiler", "definitely-not-a-compiler", "--flags", FLAGS])
 
+    assert run("check", ext) == 1
     built(objdir, ext)
     assert run("write", ext) == run("current", ext) == run("check", ext) == 0
     assert run("current", other) == 2
@@ -230,6 +238,7 @@ def test_stamp_requires_target_objects(tmp_path, ext, other):
 
 def test_cleanup_failure_stops_the_build(tmp_path, monkeypatch):
     src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
     built(objdir)
     assert qjs_stamp.write(objdir, CL, FLAGS, src)
     (objdir / "dtoa.obj").unlink()
@@ -244,3 +253,105 @@ def test_cleanup_failure_stops_the_build(tmp_path, monkeypatch):
     assert qjs_stamp.main(["check", str(objdir), "--ext", ".obj", "--src", str(src),
                            "--compiler", "definitely-not-a-compiler"]) == 2
     assert not (objdir / "stamp.txt").exists()
+
+
+@pytest.mark.parametrize("ext", [".obj", ".o"])
+@pytest.mark.parametrize("change", ["header", "commit", "compiler", "flags"])
+def test_inputs_change_during_compile(tmp_path, ext, change):
+    """The compiler read the old inputs. A post-build stamp must never bless them as new."""
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    if change == "header":
+        (src / "quickjs.h").write_text("#define V 2\n")  # already dirty
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src, ext=ext)
+    built(objdir, ext)
+    compiler, flags = CL, FLAGS
+    if change == "header":
+        (src / "quickjs.h").write_text("#define V 3\n")
+    elif change == "commit":
+        git(src, "commit", "--allow-empty", "-qm", "different revision, same sources")
+    elif change == "compiler":
+        compiler += ".1"
+    else:
+        flags += " /DX"
+    assert not qjs_stamp.write(objdir, compiler, flags, src, ext=ext)
+    assert not (objdir / "stamp.txt").exists()
+    assert not qjs_stamp.current(objdir, src, ext=ext)
+    assert not qjs_stamp.check(objdir, compiler, flags, src, ext=ext)
+    built(objdir, ext)
+    assert qjs_stamp.write(objdir, compiler, flags, src, ext=ext)
+    assert qjs_stamp.check(objdir, compiler, flags, src, ext=ext)
+
+
+@pytest.mark.parametrize("name", ["CL", "_CL_", "INCLUDE"])
+def test_msvc_environment_invalidates_objects(tmp_path, monkeypatch, name):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    monkeypatch.delenv(name, raising=False)
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
+    built(objdir)
+    assert qjs_stamp.write(objdir, CL, FLAGS, src)
+    monkeypatch.setenv(name, "private compiler input")
+    out = io.StringIO()
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src, out)
+    assert "private compiler input" not in out.getvalue()
+    built(objdir)
+    monkeypatch.delenv(name)
+    assert not qjs_stamp.write(objdir, CL, FLAGS, src)
+    assert not (objdir / "stamp.txt").exists()
+
+
+def test_write_requires_a_fresh_snapshot(tmp_path):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    built(objdir)
+    assert not qjs_stamp.write(objdir, CL, FLAGS, src)
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src)
+    built(objdir)
+    assert qjs_stamp.write(objdir, CL, FLAGS, src)
+    (objdir / "dtoa.obj").write_bytes(b"other")
+    assert not qjs_stamp.write(objdir, CL, FLAGS, src)
+    assert not qjs_stamp.current(objdir, src)
+
+
+def test_cli_rejects_changed_inputs_across_processes(tmp_path):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "objects with spaces"
+
+    def run(action):
+        return subprocess.run([sys.executable, qjs_stamp.__file__, action, str(objdir), "--src", str(src),
+                               "--ext", ".o", "--compiler", "definitely-not-a-compiler", "--flags=-O2"],
+                              capture_output=True, text=True)
+
+    assert run("check").returncode == 1
+    built(objdir, ".o")
+    git(src, "commit", "--allow-empty", "-qm", "move submodule")
+    result = run("write")
+    assert result.returncode == 2 and "inputs changed" in result.stderr
+    assert run("current").returncode == 2
+    assert run("check").returncode == 1
+    built(objdir, ".o")
+    assert run("write").returncode == run("current").returncode == run("check").returncode == 0
+
+
+def test_mac_objects_ignore_msvc_options(tmp_path, monkeypatch):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    assert not qjs_stamp.check(objdir, "clang", "-O2", src, ext=".o")
+    built(objdir, ".o")
+    monkeypatch.setenv("INCLUDE", "unused MSVC path")
+    assert qjs_stamp.write(objdir, "clang", "-O2", src, ext=".o")
+    monkeypatch.setenv("CL", "/DX")
+    assert qjs_stamp.check(objdir, "clang", "-O2", src, ext=".o")
+
+
+@pytest.mark.parametrize("ext", [".obj", ".o"])
+def test_header_after_a_commit_change(tmp_path, ext):
+    src, objdir = fake_quickjs(tmp_path), tmp_path / "qjs"
+    h = tmp_path / "generated.h"
+    args = ["header", str(h), "--objects", str(objdir), "--ext", ext, "--src", str(src)]
+    assert not qjs_stamp.check(objdir, CL, FLAGS, src, ext=ext)
+    built(objdir, ext)
+    assert qjs_stamp.write(objdir, CL, FLAGS, src, ext=ext)
+    assert qjs_stamp.main(args) == 0
+    before = h.read_text()
+    assert head(src) in before
+    git(src, "commit", "--allow-empty", "-qm", "changed after compilation")
+    assert qjs_stamp.main(args) == 2
+    assert h.read_text() == before
+    assert head(src) not in qjs_stamp.header_text(src, "unknown")

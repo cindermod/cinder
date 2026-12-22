@@ -20,7 +20,7 @@ if [ "$rc" = 1 ]; then
     python3 tools/qjs_stamp.py write "$OUT/qjs" --ext .o --compiler clang --flags "$QFLAGS"
 fi
 # The QuickJS commit, for core/js.cpp's log line and tools/release.py's check.
-python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
+python3 tools/qjs_stamp.py header out/gen/qjs_commit.h --objects "$OUT/qjs" --ext .o
 
 [ -d tools/node_modules/esbuild ] || (cd tools && npm install --silent)
 node tools/build_plugins.mjs
