@@ -46,6 +46,35 @@ from there. To add one:
    declared names, and that every name the runtime looks up is declared and not one typo away from
    one.
 
+## Adding a finder to cinder-scan
+
+`cinder-scan` (`scanner/`, Rust) finds the same symbols and offsets as `phxpatch.py`, for Windows x64,
+Linux and Intel Macs. For Windows both exist until the install uses `cinder-scan`: add a finder to both,
+or `scanner/tests/golden_win.py` reports the one that only one of them has.
+
+1. **Can a table do it?** A pattern (`native_patterns.py`), an anchor rule (`native_anchors.py`) or an
+   offset window (`native_fields.py`) needs no Rust. Add it there and run
+   `python scanner/gen_tables.py`. A symbol with a pattern is then in the scan by itself.
+2. **Else write the finder** in the file of its subject under `scanner/src/finders/windows/` (Linux and
+   Mac: `scanner/src/finders/`), as a function `fn name(s: &Scan) -> R<u64>`, and add its name to that
+   file's `symbol`. What a finder is built from:
+   - `finders/util.rs`: strings, references, call sites, panic Locations, disassembly (`lx_body`), and
+     `memo` for a search that gives several symbols. A `memo` key belongs to one search and one type.
+   - `finders/windows.rs`, under "shared": what a function calls, who calls it, where an argument is
+     kept, the instructions right before a call (`last_run`).
+3. **Register it** in `finders/windows.rs`: in `FIRST` or `LAST` at the place it has in
+   `phxpatch.SYMBOLS`, since a map keeps that order; or in `FALLBACKS` when it only stands in for a
+   pattern that fits nothing. Symbols that share a search share a group name, so one thread does them.
+   A struct offset goes into `FIELDS` in `finders/windows/fields.rs`.
+4. **Say no the right way.** `miss!` when it is not found: the scan then tries the symbol's anchor rule.
+   `refuse!` when the function is there but not as the runtime needs it: no rule may stand in, because
+   it would find the same function. `Miss::Absent` for an optional one this build simply doesn't have:
+   that is no error. When two candidates remain, never take the first.
+5. **Check it.** `cargo test --locked` in `scanner/`, then
+   `python scanner/tests/golden_win.py <cinder-scan> <Discord.exe>` on stable and on the newest canary.
+   The map has to be the Python scan's, byte for byte, at every thread count. Test what the finder
+   refuses, too: the runtime calls and patches what it finds.
+
 ## Struct offsets
 
 The runtime was written against 2.0.101321 and reads about 260 fixed struct offsets. 2.0.101652
