@@ -5,11 +5,18 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSInteger, CinderOutcome) {
     CinderOutcomeSame,     ///< send it as it is
     CinderOutcomeChanged,  ///< send the text instead
-    CinderOutcomeStopped,  ///< a plugin doesn't want it sent, or one that protects something gave no answer. Final.
+    CinderOutcomeStopped,  ///< it must not be sent. Final
+    CinderOutcomeNone,     ///< no answer, because of a fault of Cinder's. CinderInTime decides what that means
 };
 /// Runs the plugins on a message the user sends, or edits when `edited` is that message's id. `done` is
 /// called once, on any thread, at once or later, but never later than about five seconds.
 typedef void (^CinderTransform)(NSString *text, NSString *channel, NSString *_Nullable edited, void (^done)(CinderOutcome outcome, NSString *_Nullable text));
+
+/// `transform` with an end: one answer within `seconds`, whatever happens in it. Without one the message goes
+/// out as Discord wrote it, because a broken Cinder must not keep anyone from using Discord. Only when a
+/// plugin that is on protects something in messages (`guarded`, asked at that moment) it is stopped.
+/// `unanswered` hears of it. So a stopped message can be sent once that plugin is off. Any thread.
+FOUNDATION_EXPORT CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, BOOL (^guarded)(void), void (^unanswered)(BOOL stopped));
 
 /// Adds Cinder to Discord's React Native client: runtime/host/react-native runs in its engine and talks
 /// to CinderHost.

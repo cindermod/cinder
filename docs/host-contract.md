@@ -173,7 +173,7 @@ A timeout or a failing plugin only undoes that plugin’s own changes. What plug
 
 What a client has to do:
 - `CANCEL` on a message means: not sent, and the message box stays as it was.
-- If the runtime gives no answer at all in time, the original goes out, unless a plugin that is on protects something there. The runtime says beforehand where that is: `guarded(true)` for `message.send`, and the third list of `wanted(...)` for `http.block` and `http.request`. There the message goes back into the box and the request isn’t sent, and the user gets a short note.
+- If the runtime gives no answer at all in time, the original goes out, unless a plugin that is on protects something there. The runtime says beforehand where that is: `guarded(true)` for `message.send`, and the third list of `wanted(...)` for `http.block` and `http.request`. There the message goes back into the box and the request isn’t sent, and the user gets a short note. A held message must have a way out: once that plugin, or Cinder, is off in the saved settings, it goes out, also when the runtime is what fails. The saved settings count from the start of the app, before the runtime has said anything.
 
 **Links**
 - Links to Discord itself (`https://discord.com/users/<id>`, `/channels/...`, invites) are opened inside the client that is running. On a phone the system could otherwise open another Discord app.

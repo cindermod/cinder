@@ -4,13 +4,17 @@
 // about crashes (Recovery.h).
 #import "Phoenix.h"
 #import <UIKit/UIKit.h>
+#import <CinderRuntime/CinderRuntime-Swift.h>
+#import <os/log.h>
 #import "PhoenixClient.h"
 #import "PhoenixDraft.h"
 #import "PhoenixMessages.h"
 #import "PhoenixSettings.h"
+#import "Toast.h"
 #import "Recovery.h"
 
 static const int64_t kStartSeconds = 10, kRowSeconds = 5;
+static const NSTimeInterval kAnswerSeconds = 5;
 
 static void after(int64_t seconds, dispatch_block_t block) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, seconds * NSEC_PER_SEC), dispatch_get_main_queue(), block);
@@ -24,12 +28,20 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
         __block BOOL isFirst = NO;
         dispatch_once(&first, ^{ isFirst = YES; });
         if (!isFirst) return transform(text, channel, edited, done);
-        if (![notes arm]) return done(CinderPhoenixClient.shared.isGuarded ? CinderOutcomeStopped : CinderOutcomeSame, nil);
+        if (![notes arm]) return done(CinderOutcomeNone, nil);
         transform(text, channel, edited, ^(CinderOutcome outcome, NSString *changed) {
             [notes worked];
             done(outcome, changed);
         });
     };
+    watched = CinderInTime(watched, kAnswerSeconds, ^{ return CinderHost.shared.guardsMessages; }, ^(BOOL stopped) {
+        os_log_error(os_log_create("dev.inimi.cinder", "phoenix"), "no answer for a message, %{public}s", stopped ? "held because a plugin protects something in it" : "sent as Discord wrote it");
+        if (CinderHost.shared.onReport) CinderHost.shared.onReport(stopped ? @"held" : @"unanswered");
+        if (!stopped) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            CinderShowToast(@"Not sent: Cinder didn't answer, and a plugin protects something in your messages. Try again, or switch that plugin off.", 2);
+        });
+    });
     BOOL hooked = CinderHookRequests(ours, watched, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });

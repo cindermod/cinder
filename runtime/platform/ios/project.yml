@@ -134,6 +134,7 @@ targets:
       - Loader/PluginMenu.m
       - Loader/PhoenixMenus.m
       - Loader/Toast.m
+      - Loader/InTime.m
       - Phoenix
       - path: vendor/zstd/lib/common
         excludes: ["**/*.S", "**/*.h"]

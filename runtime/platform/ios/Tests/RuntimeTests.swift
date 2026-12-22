@@ -38,6 +38,24 @@ final class RuntimeTests: XCTestCase {
         return names.filter { !always.contains($0) }
     }
 
+    // MARK: plugins that protect something
+
+    func testWhatIsProtectedComesFromTheSavedSettings() throws {
+        let host = CinderHost(defaults: try defaults())
+        let all: (String) -> Bool = { _ in true }
+        XCTAssertFalse(host.guardsMessages(all), "nothing is on")
+        host.store.set("TextReplace", "enabled", true)
+        XCTAssertFalse(host.guardsMessages(all), "protects nothing")
+        host.store.set("AnonymiseFileNames", "enabled", true)
+        XCTAssertTrue(host.guardsMessages(all), "without the runtime")
+        XCTAssertFalse(host.guardsMessages { $0 != "http.request" }, "it can't run here, and its settings say so")
+        host.store.changesMessages = false
+        XCTAssertFalse(host.guardsMessages(all), "the user has switched message changes off")
+        host.store.changesMessages = true
+        host.store.set("AnonymiseFileNames", "enabled", false)
+        XCTAssertFalse(host.guardsMessages(all), "the plugin is off")
+    }
+
     // MARK: settings
 
     func testOldSettingsMoveOver() throws {

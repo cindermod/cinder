@@ -13,7 +13,7 @@ static BOOL isAPI(NSURL *url) {
         && [url.path hasPrefix:@"/api/"];
 }
 
-static const NSTimeInterval kSoon = 15, kAgain = 60, kPatience = 6;
+static const NSTimeInterval kSoon = 15, kAgain = 60, kPatience = 8;
 
 @interface CinderChange ()
 @property(nonatomic) NSData *typed, *changed, *request;
@@ -183,8 +183,8 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         changed = with;
         dispatch_semaphore_signal(answered);
     });
-    // `done` always comes; the limit is for a fault of ours. Then nobody knows whether it may go out.
-    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC))) outcome = CinderOutcomeStopped;
+    // CinderInTime has always answered by then.
+    dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC));
     if (outcome == CinderOutcomeStopped) {
         if (cancelled) *cancelled = YES;
         return nil;

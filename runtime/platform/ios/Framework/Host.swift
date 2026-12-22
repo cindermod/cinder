@@ -117,23 +117,24 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private var reasons: [String: String] = [:]
     func reason(_ feature: String) -> String? { lock.withLock { reasons[feature] } }
 
-    /// The plugins that are on and can run in Discord's Phoenix client. Doesn't start the runtime.
-    private var onInPhoenix: [Bundled.Plugin] {
-        func exists(_ id: String) -> Bool {
-            let name = id.replacingOccurrences(of: ".", with: "_")
-            return ["core", "message.send"].contains(id) || NSClassFromString("CinderSystem_" + name) != nil || NSClassFromString("CinderPhoenix_" + name) != nil
-        }
-        return Bundled.info.plugins.filter {
+    /// The plugins that are on and find everything they need. Doesn't start the runtime.
+    func on(_ exists: (String) -> Bool = CinderHost.existsInPhoenix) -> [Bundled.Plugin] {
+        Bundled.info.plugins.filter {
             ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault)) && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists)
         }
     }
+    static func existsInPhoenix(_ id: String) -> Bool {
+        let name = id.replacingOccurrences(of: ".", with: "_")
+        return ["core", "message.send"].contains(id) || NSClassFromString("CinderSystem_" + name) != nil || NSClassFromString("CinderPhoenix_" + name) != nil
+    }
 
-    /// Whether one of them needs this feature.
-    @objc public func needs(_ feature: String) -> Bool { onInPhoenix.contains { $0.needs.contains(feature) } }
+    /// Whether a plugin that is on needs this feature in Discord's Phoenix client.
+    @objc public func needs(_ feature: String) -> Bool { on().contains { $0.needs.contains(feature) } }
 
-    /// Whether one of them protects something in messages. For the time before the runtime says so itself.
-    @objc public var guardsMessages: Bool { onInPhoenix.contains(where: \.guards) }
-
+    /// Whether a plugin that is on protects something in messages there. From the saved settings, so it is
+    /// right before the runtime has started, when it fails, and as soon as the user switches something off.
+    @objc public var guardsMessages: Bool { guardsMessages(CinderHost.existsInPhoenix) }
+    func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains(where: \.guards) }
 
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {

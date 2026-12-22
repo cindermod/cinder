@@ -16,12 +16,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// message.send is hooked, or this build has no place for it.
 - (void)messagesHooked:(BOOL)hooked;
 
-/// Whether a plugin that is on protects something in messages. Also right before that plugin has started:
-/// then it counts as one that gives no answer.
-@property(nonatomic, readonly) BOOL isGuarded;
-
-/// A CinderTransform (Host.h). When a plugin that is on protects something in messages and there is no
-/// answer in time, the message is stopped and the user gets a short note.
+/// A CinderTransform (Host.h). CinderOutcomeNone when the runtime doesn't answer.
 - (void)message:(NSString *)text channel:(NSString *)channel edited:(nullable NSString *)edited
            done:(void (^)(CinderOutcome outcome, NSString *_Nullable text))done;
 

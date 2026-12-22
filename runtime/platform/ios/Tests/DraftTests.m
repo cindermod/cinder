@@ -335,6 +335,60 @@ static int g_changed;
     g_slow = 0;
 }
 
+// A fault of Cinder's own: no answer, or an exception. In the box and in the request.
+- (void)testAFaultKeepsNobodyFromSending {
+    __block BOOL guarded = NO;
+    NSMutableArray<NSNumber *> *heard = [NSMutableArray new];
+    CinderTransform silent = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {};
+    CinderTransform broken = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { [NSException raise:@"x" format:@"y"]; };
+    CinderTransform noNote = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { done(CinderOutcomeNone, nil); };
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:@"https://discord.com/api/v9/channels/1/messages"]];
+    request.HTTPMethod = @"POST";
+    NSData *body = [@"{\"content\":\"as typed\"}" dataUsingEncoding:NSUTF8StringEncoding];
+    for (CinderTransform fault in @[silent, broken, noNote]) {
+        CinderTransform inTime = CinderInTime(fault, 0.5, ^{ return guarded; }, ^(BOOL stopped) { @synchronized (heard) { [heard addObject:@(stopped)]; } });
+        // What the button does: 1 the message goes out, 0 it doesn't.
+        int (^press)(void) = ^int {
+            __block int sent = 0;
+            if (CinderChangeDraft(self->_box, inTime, nil, ^{ sent++; }) == CinderDraftGo) sent++;
+            [self waitSeconds:0.8];
+            return sent;
+        };
+        BOOL (^goesOut)(void) = ^BOOL {
+            BOOL cancelled = NO;
+            XCTAssertNil(CinderRewriteMessage(request, body, inTime, &cancelled), @"never changed");
+            return !cancelled;
+        };
+        [heard removeAllObjects];
+        [self type:@"as typed"];
+        guarded = NO;
+        XCTAssertEqual(press(), 1, @"nothing protects: Discord isn't kept from sending");
+        XCTAssertTrue(goesOut());
+        XCTAssertEqualObjects(heard, (@[@NO, @NO]), @"and the log hears of it");
+        guarded = YES;
+        XCTAssertEqual(press(), 0, @"a plugin protects something: held");
+        XCTAssertFalse(goesOut());
+        XCTAssertEqualObjects(heard, (@[@NO, @NO, @YES, @YES]));
+        XCTAssertEqualObjects(_input.text, @"as typed", @"still in the box");
+        guarded = NO;
+        XCTAssertEqual(press(), 1, @"the plugin is off: the same message goes out");
+        XCTAssertTrue(goesOut());
+    }
+}
+
+- (void)testALateAnswerCountsForNothing {
+    __block void (^late)(CinderOutcome, NSString *);
+    CinderTransform slow = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { late = done; };
+    __block int answers = 0;
+    CinderInTime(slow, 0.3, ^{ return YES; }, ^(BOOL stopped) {})(@"a", @"", nil, ^(CinderOutcome outcome, NSString *text) {
+        answers++;
+        XCTAssertEqual(outcome, CinderOutcomeStopped);
+    });
+    [self waitSeconds:0.6];
+    late(CinderOutcomeChanged, @"b");
+    XCTAssertEqual(answers, 1);
+}
+
 - (void)testAnEditFromTheMenuIsLeftToTheRequest {
     [self type:@"/hi"];
     for (NSString *name in @[@"message.actions.edit", @"send"]) {
