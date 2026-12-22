@@ -64,6 +64,8 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
     try { JSON.parse("SECRET {"); } catch (x) { real = x; }
     ok("a real one", line("error", "x", real).startsWith("error x SyntaxError, invalid JSON") && !log[0].includes("SECRET"), log[0]);
     check("numbers stay, and what a plugin's author writes while trying something out", [line("error", "x", 5, true, null, ""), line("info", "x", "word", { a: 1 })], ["error x 5 true null ", 'info x word {"a":1}']);
+    check("ids and addresses, whoever writes them", [line("info", `opened ${ID}, 7 of 1234567`), line("log", "from https://me:SECRET@site.example/SECRET?q=SECRET#SECRET, then"), line("warn", "discord://-/channels/SECRET/SECRET")],
+        ["info opened :id, 7 of 1234567", "log from https://site.example then", "warn discord://-"]);
     const { Logger } = globalThis.shims;
     log.length = 0;
     new Logger("P").error("it failed:", e, "SECRET");
