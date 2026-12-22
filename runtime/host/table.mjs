@@ -80,20 +80,7 @@ for (const [name, want] of [["mobile-plugins.md", page], ["host-contract.md", co
 console.log(`${folders.length} plugins, ${features.length} features, ${natives.length} native functions`);
 
 if (process.argv.includes("--plugins")) {
-    // What there is today, from the files: both halves of a feature, or the system's. Loader.m leaves out what isn't ready.
-    const names = folder => readdirSync(at(folder)).map(f => f.replace(/\.\w+$/, ""));
-    const halves = new Set(names("features")), client = new Set(names("react-native")), ios = readdirSync(at("../platform/ios/Framework")).filter(f => f.endsWith(".swift")).map(f => read(`../platform/ios/Framework/${f}`)).join("");
-    const swift = new Set([...names("../platform/ios/System"), ...[...ios.matchAll(/@objc\(CinderSystem_(\w+)\)\nfinal class/g)].map(m => m[1].replace(/_/g, "."))]);
-    const left = /NSArray \*notReady = @\[(.*?)\];/.exec(read("../platform/ios/Loader/Loader.m"));
-    // Without this line nobody knows what is off, and the count would be too high.
-    if (!left) { console.error("Loader.m: the list of what isn't ready (notReady = @[...]) isn't there. Change table.mjs with it."); process.exit(1); }
-    const off = [...left[1].matchAll(/@"([^"]+)"/g)].map(m => m[1]);
-    const there = id => {
-        if (id === "core" || swift.has(id)) return true;
-        if (off.includes(id)) return false;
-        const [, as, alone] = halves.has(id) && /as: "([^"]+)"|(alone): true/.exec(read(`features/${id}.js`)) || [];
-        return as ? there(as) : !!alone || client.has(id) && (halves.has(id) || id.startsWith("hook."));
-    };
+    const { there } = await import("./there.mjs");
     const { info } = await (await import("./build.mjs")).runtime(folders);
     const list = needs => needs.map(n => [n].flat().join(" or ")).join(", ") || "-", say = text => process.stdout.write(`${text}\n`);
     const count = { "have everything they use": 0, "work without a part, which their page names": 0, "wait for something": 0, "left out": 0 }, one = (what, text) => { count[what]++; say(text); };

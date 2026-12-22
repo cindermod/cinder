@@ -1,11 +1,13 @@
 // Everything the fake phone has of Discord, in one: chat, lists, message box, menus, HTTP and gateway, with every
 // plugin that phones can have switched on. Used to look for plugins that disturb each other (phone_soak.mjs).
 //
-//   const it = await everything({ plugins })
+//   const it = await everything({ plugins })            shipped: true, with what the iOS app has today and nothing more (host/there.mjs)
 //   it.p, it.d, it.chat, it.lists, it.box, it.server     the parts, see phone_*.mjs
 //   it.receive(type, data)     Discord's gateway sends something
 //   it.round(ms)               time goes on, on both sides, until nothing is under way
 //   it.timers()                { owner: number } of the runtime's timers
+//   it.absent                  calls of native functions that aren't there: ["module: function"], also those in a try
+//   it.used                    { owner: Set of features } whose native functions its code called after the start
 //   it.cost                    { "feature name": { n, bytes, ms } } of all that crossed, to and from
 import { performance } from "node:perf_hooks";
 import { contract, decided, folders, runtime } from "../host/build.mjs";
@@ -15,23 +17,32 @@ import { makeDiscord, others } from "./phone_discord.mjs";
 import { api } from "./phone_http.mjs";
 import { makeLists } from "./phone_lists.mjs";
 import { startPhone } from "./phone.mjs";
+import { notReady, system as systemHas } from "../host/there.mjs";
 
 export const ALL = folders.filter(f => !decided.leftOut[f] && !decided.offLimits[f]);
 export const ME = "900000000000000001", GUILD = "200000000000000001", CHANNEL = "300000000000000001";
 const GATEWAY = "modules/gateway/GatewaySocketDispatcher.tsx";
 // No client half yet, or a hook of one plugin: there, and does nothing.
+// A plain call of a native function, N.x(...) or Native.x(...), says so when there is no x. N.x?.(...) asks first.
+function watched(name, text) {
+    if (typeof text !== "string" || !name.includes(":") && !/^[@a-z]/.test(name)) return text;
+    const natives = [...text.matchAll(/\b(\w+) = (?:globalThis\.__native\b(?!\.)|VencordNative\.pluginHelpers)/g)].map(m => m[1]);
+    return text.replace(new RegExp(`(?<![.\\w])(${["globalThis\\.__native", ...natives].join("|")})\\.(\\w+)\\(`, "g"), (_, object, f) => `(typeof ${object}.${f} !== "function" && globalThis.__absent?.push(${JSON.stringify(`${name}: ${f}`)}), ${object}).${f}(`);
+}
 // All plugins, built once; a run gets those it wants.
 let whole;
 async function built(folders) {
-    const { modules, info } = await (whole ??= runtime(ALL));
+    const { modules, info } = await (whole ??= runtime(ALL).then(({ modules, info }) => ({ info, modules: Object.fromEntries(Object.entries(modules).map(([name, text]) => [name, watched(name, text)])) })));
     return { modules, info: { ...info, plugins: info.plugins.filter(p => folders.includes(p.folder)) } };
 }
+export const info = async () => (await built(ALL)).info;
 const STANDS_IN = id => id.startsWith("hook.") || ["gateway.rewrite", "gateway.send", "gateway.inject", "links.hook", "speech", "theme", "assets", "voice.elapsed", "native.lists", "files.pick", "image.decode"].includes(id);
 
-export async function everything({ plugins = ALL, answer, web, standIns = true, settings, bridge, listState = {} } = {}) {
+export async function everything({ plugins = ALL, answer, web, standIns = true, settings, bridge, shipped = false, listState = {} } = {}) {
     const d = makeDiscord(), box = makeBox(), chat = makeChat({ guildId: GUILD }), server = api(answer ?? discordAnswers), got = [], fetched = [];
     const lists = makeLists({ guildId: GUILD, ...listState });
-    const system = standIns ? Object.fromEntries(Object.entries(others()).filter(([id]) => STANDS_IN(id))) : {};
+    const system = Object.fromEntries(Object.entries(others()).filter(([id]) => shipped ? systemHas.has(id) && id !== "clipboard" : standIns && STANDS_IN(id)));
+    const absent = globalThis.__absent = [];
     system.fetch = { start(id, method, url) {
         fetched.push(`${method} ${url}`);
         const a = (web ?? internet)(url);
@@ -44,15 +55,21 @@ export async function everything({ plugins = ALL, answer, web, standIns = true, 
         [RN]: union(d.files[RN], lists.files[RN]), [TOKENS]: d.files[TOKENS],
         [TOKEN]: () => ({ useToken: t => t && t.token ? "#dbdee1" : typeof t === "string" && t[0] === "#" ? t : "#bbbbbb" }),
         [GATEWAY]: () => ({ default: class { receiveDispatch(data, type) { got.push(type); } } }) };
-    const p = await startPhone({ plugins, built: await built(plugins), settings, system, bridge, discord: files, patch: { cinder: text => text.replace("const timers = new Map();", "const timers = globalThis.__timers = new Map();") } });
+    const p = await startPhone({ plugins, built: await built(plugins), settings, system, bridge, without: shipped ? notReady : undefined, discord: files, patch: { cinder: text => text.replace("const timers = new Map();", "const timers = globalThis.__timers = new Map();") } });
     const cost = {}, count = (k, bytes, ms) => { const c = cost[k] ??= { n: 0, bytes: 0, ms: 0 }; c.n++; c.bytes += bytes; c.ms += ms; };
     p.host.from = (from => (s, id, name, args) => { const t = performance.now(); const out = from(s, id, name, args); count(`${id} < ${name === ":ask" ? `ask ${JSON.parse(args)[1]}` : name}`, args.length, performance.now() - t); return out; })(p.host.from);
     const link = globalThis.__link;
     link.send = (send => (s, id, name, args) => { count(`${id} > ${name}`, args.length, 0); return send(s, id, name, args); })(link.send);
+    const used = {}, native = globalThis.__native, all = contract.features.flatMap(f => f.functions);
+    for (const f of contract.features) for (const name of f.functions) {
+        const fn = native[name];
+        if (f.id === "core" || typeof fn !== "function" || name === "uiSet" || all.filter(n => n === name).length > 1) continue;   // uiSet fills every place
+        native[name] = (...args) => { const owner = p.C.currentOwner(); if (owner) (used[owner] ??= new Set()).add(f.id); return fn(...args); };
+    }
     const dispatcher = new (p.discord.r(GATEWAY).default)();
     const timers = () => { const n = {}; for (const t of globalThis.__timers.values()) n[t.owner ?? "-"] = (n[t.owner ?? "-"] ?? 0) + 1; return n; };
     return {
-        p, d: lists.discord, chat, lists, box, server, got, fetched, cost, timers, contract,
+        p, d: lists.discord, chat, lists, box, server, got, fetched, cost, timers, contract, absent, used,
         receive(type, data) { dispatcher.receiveDispatch(data, type); },
         async round(ms = 60) { for (let i = 0; i < 4; i++) { p.tick(ms / 4); p.discord.fire(ms); await p.settle(); } },
         resetCost() { for (const k of Object.keys(cost)) delete cost[k]; },

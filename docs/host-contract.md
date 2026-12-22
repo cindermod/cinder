@@ -485,6 +485,8 @@ A message in a chat is a native view. Its React Native side is only data, made b
 
 - If plugins get the feature through a function they import, it has its place in `IMPORTS` in `runtime/host/needs.mjs`. If they get it through a field of `definePlugin`, in `FIELD_FEATURES` in `runtime/js/cinder.js`.
 - `node runtime/host/table.mjs --check` and `node runtime/test/run_all.mjs phone` pass.
+- `runtime/test/phone_plugins_test.mjs` runs every plugin of phones in the whole fake phone, with what the iOS app has today: each alone, all together, off again, without internet. It fails when `table.mjs --plugins` promises something that doesn't happen, when a plugin calls a native function that phones don't have, and when two plugins get in each other's way. If a feature changes what they do, give the fake phone (`phone_everything.mjs`) that part of Discord.
+- `phone_busy.mjs` measures what many presences and messages cost, and `phone_memory.mjs` what stays in memory over a long day. They are for comparing and can't fail.
 - The real module paths and arguments come from Discord's own bundle, not from another mod.
 - Your test covers: it works, this Discord doesn't have it, and it fails without breaking anything of Discord's.
 

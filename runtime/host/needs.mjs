@@ -5,7 +5,7 @@
 //     code     its file, bundled by esbuild as a CommonJS module, so without what it doesn't use
 //     host     { fields(plugin), menus, startsItself(plugin) } of js/cinder.js, and features and choices of contract.json
 //     cpp      whether C++ files lie next to it. They run on desktop only
-//     instead  the features that do here what those do: helpers in features/
+//     instead  the features that do here what those do, { id, functions }: helpers in features/
 //   needs   what it doesn't work without. A list inside it: one of those is enough
 //   also    what else it uses. It works without, and its settings say what is missing
 
@@ -77,7 +77,7 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     if (Object.values(plugin.settings?.def ?? {}).some(d => d?.type === COMPONENT)) uses.add("settings.component");
 
     // What can start it, besides its own start(). A choice works where the place in Discord is that reads it.
-    const ways = fields(plugin), hooks = [...new Set([...instead, ...Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`)])];
+    const ways = fields(plugin), hooks = [...new Set([...instead.map(i => i.id), ...Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`)])];
     ways.delete("choices");
     for (const h of hooks) ways.add(h);
 
@@ -88,7 +88,11 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     // C++ runs on desktop only, and a plugin that calls its own can't do without it, unless a feature does that here.
     // A choice takes its place too. Its start() is for the C++, so here that starts nothing.
     const own = /\b(\w+) = VencordNative\.pluginHelpers/.exec(code)?.[1];   // Native?.x() and Native.x?.() ask first
-    if (cpp && !ways.size && !needs.length || own && !instead.length && new RegExp(`\\b${own}\\.\\w+\\(`).test(plain)) needs.push("cpp");
+    const helps = new Set(instead.flatMap(i => i.functions)), calls = own ? [...plain.matchAll(new RegExp(`\\b${own}\\.(\\w+)\\(`, "g"))].map(m => m[1]) : [];
+    // One that looks for a function first (if (!Native.x) return) knows that it may be missing. test/phone_plugins_test.mjs sees whether
+    // it really calls none that isn't there.
+    const looks = own && new RegExp(`\\b${own}\\.\\w+\\b(?!\\s*(?:\\?\\.)?\\()`).test(plain);
+    if (cpp && !ways.size && !needs.length || !looks && calls.some(f => !helps.has(f))) needs.push("cpp");
     if (cpp) one(hooks);
     if (cpp || !startsItself(plugin)) one([...ways]);
     const known = new Set(needs.flat());

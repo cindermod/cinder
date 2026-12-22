@@ -212,6 +212,6 @@ export function createHost(link, features, contract) {
             for (const s of sessions.keys()) link.send(s, ":host", "contents", `[${on}]`);
         },
         // The features that do here what this plugin's C++ does on desktop. For the build (needs.mjs).
-        insteadOfCpp: plugin => [...modules].filter(([, m]) => m.helpers?.[plugin]).map(([id]) => id),
+        insteadOfCpp: plugin => [...modules].filter(([, m]) => m.helpers?.[plugin]).map(([id, m]) => ({ id, functions: Object.keys(m.helpers[plugin]) })),
     };
 }

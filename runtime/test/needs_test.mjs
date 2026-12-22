@@ -102,6 +102,9 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("it calls its C++", (await needs(own("Native.go();"), cpp))[0], ["cpp", "menu.message"]);
     check("it asks first whether that is there", [(await needs(own("Native?.go();"), cpp))[0], (await needs(own("Native.go?.();"), cpp))[0]], [["menu.message"], ["menu.message"]]);
     check("a feature does here what its C++ does (helpers in features/speech.js)", (await needs(plugin(`flux: { MESSAGE_CREATE() { Native.speak("x"); } }`, `const Native = VencordNative.pluginHelpers.VcNarrator as any;`, "VcNarrator"), cpp))[0], ["speech"]);
+    const narrator = body => needs(plugin(`flux: { MESSAGE_CREATE() { ${body} } }`, `const Native = VencordNative.pluginHelpers.VcNarrator as any;`, "VcNarrator"), cpp);
+    check("but not if it also calls one that the feature doesn't have", (await narrator(`Native.speak("x"); Native.sing("x");`))[0], ["cpp", "speech"]);
+    check("unless it looks for one first", (await narrator(`if (!Native.sing) return Native.speak("x"); Native.sing("x");`))[0], ["speech"]);
     const p = await startPhone({ plugins: [write(plugin("", "", "OnlyCpp"), cpp)], client: [] });
     check("its page says so", [p.status("OnlyCpp").state, p.info.names[p.status("OnlyCpp").missing[0]]], ["no", "the part of it that is written in C++"]);
 }
