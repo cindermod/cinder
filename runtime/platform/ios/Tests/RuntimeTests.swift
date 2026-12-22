@@ -283,7 +283,7 @@ final class RuntimeTests: XCTestCase {
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
-        XCTAssertEqual(runtime.notes(find("AlwaysTrust")), ["Not available on this platform: a change inside Discord"])
+        XCTAssertEqual(runtime.notes(find("AlwaysTrust")).first, "Not available on this platform: a change inside Discord")   // and what it can do on phones
         XCTAssertEqual(find("SendTimestamps").options.first?.key, "replaceMessageContents")
     }
 

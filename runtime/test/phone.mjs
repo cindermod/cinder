@@ -146,7 +146,8 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, rea
             for (const [path, make, deps] of files) __d((g, require, a, b, module, exports, d) => {
                 const made = make(require);
                 if (path !== "utils/ImportTracker.tsx" && !path.startsWith("npm:")) require("utils/ImportTracker.tsx").fileFinishedImporting(path);
-                if (made && typeof made === "object") Object.defineProperties(exports, Object.getOwnPropertyDescriptors(made)); else module.exports = made;
+                if (path.startsWith("npm:")) module.exports = made;
+                else if (made && typeof made === "object") Object.defineProperties(exports, Object.getOwnPropertyDescriptors(made)); else module.exports = made;
             }, path, deps);
             for (const [path, , , lazy] of files) if (!lazy) __r(path);
         `, ctx);

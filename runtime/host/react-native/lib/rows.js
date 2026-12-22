@@ -34,7 +34,7 @@ function create(cinder) {
     const parts = [];
     const drawn = new WeakMap();       // the data of a message -> { id, record, message, theme, before }
     const messages = new WeakMap();    // Discord's record -> the message as plugins get it. A changed one is a new record.
-    const lists = new Map();           // a chat's ChatManager -> { send, active, due: ids, sent: ids }
+    const lists = new Map();           // a chat's ChatManager -> { send, active, screen, due: ids, sent: ids }
     let rowHook, againHook, theme, timer, generate, last;   // last: what Discord made a row of
     const ready = () => !!(rowHook && againHook);
     const wanted = () => parts.some(p => p.wanted());
@@ -96,32 +96,41 @@ function create(cinder) {
         const list = lists.get(chatManager);
         if (list) {
             list.send = onRefresh;
-            if (isActive && !list.active) back();   // a sheet was over it
+            if (isActive) list.screen = screen() || list.screen;
+            if (isActive && !list.active) back(list);   // a sheet was over it
             list.active = isActive;
             return;
         }
         for (const other of [...lists.keys()]) if (!shown(other).length) lists.delete(other);
-        lists.set(chatManager, { send: onRefresh, active: isActive, due: new Set(), sent: new Set() });
+        lists.set(chatManager, { send: onRefresh, active: isActive, screen: isActive ? screen() : undefined, due: new Set(), sent: new Set() });
     }
     const soon = () => { if (timer === undefined) timer = setTimeout(update, SOON); };
 
     // What is sent to a chat below another screen gets lost, and Discord doesn't say so. Plugins are switched on
-    // and off on such a screen. So what was sent is sent once more when the user has gone somewhere.
+    // and off on such a screen. So what was sent is sent once more when the chat's own screen is on top again.
     let navigation;
-    function back() {
-        for (const list of lists.values()) {
-            for (const id of list.sent) list.due.add(id);
-            list.again = list.due.size > 0;
-            list.sent.clear();
-            if (list.again) soon();
-        }
+    function back(list) {
+        for (const id of list.sent) list.due.add(id);
+        list.again = list.due.size > 0;
+        list.sent.clear();
+        if (list.again) soon();
+    }
+    // The key of the screen on top. undefined when Discord doesn't say.
+    function screen() {
+        follow();
+        try { const route = navigation && navigation.getCurrentRoute(); return route ? route.key : undefined; } catch (e) { return undefined; }
     }
     function follow() {
         if (navigation) return;
         const get = cinder.value(cinder.find(NAVIGATION), "getRootNavigationRef");
         navigation = typeof get === "function" && get();
         if (!navigation || typeof navigation.addListener !== "function") return;
-        try { navigation.addListener("state", () => { setTimeout(back, BACK); }); } catch (e) { cinder.report("chat"); }
+        try {
+            navigation.addListener("state", () => setTimeout(() => {
+                const now = screen();
+                for (const list of lists.values()) if (!list.screen || list.screen === now) back(list);
+            }, BACK));
+        } catch (e) { cinder.report("chat"); }
     }
     const shown = manager => manager.getPreviousRows() || [];
 
