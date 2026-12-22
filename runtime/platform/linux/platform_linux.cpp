@@ -34,6 +34,7 @@ fs::path data_dir() {
     std::error_code ec;
     if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
     if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};
+    if (!safe_resolved(d)) return {};   // (a link may lead to a root: before anything is changed there)
     // The user's own link (the folder moved to another disk) is followed; what it leads to has to be
     // private already, since it may be any directory. patcher/linux.py's folder_problem agrees.
     struct stat st{};

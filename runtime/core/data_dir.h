@@ -35,14 +35,45 @@ inline bool safe_base(const std::filesystem::path& dir) {
     return parts > 0;
 }
 
+// The same for where the folder really is, all links followed: one of them may lead to a root, and ".." behind a link
+// leaves another folder than its spelling says.
+inline bool safe_target(const std::filesystem::path& real) {
 #ifdef _WIN32
+    // A disk without a letter: \\?\GLOBALROOT\Device\HarddiskVolume5\folder.
+    const std::wstring disk = L"\\\\?\\GLOBALROOT\\Device\\";
+    if (const std::wstring& s = real.native(); s.starts_with(disk)) {
+        const size_t slash = s.find(L'\\', disk.size());
+        return slash != s.npos && slash + 1 < s.size();
+    }
+#endif
+    return safe_base(real);
+}
+// For a folder that is there. False too when nobody can say where it is.
+inline bool safe_resolved(const std::filesystem::path& dir) {
+    std::error_code ec;
+    const std::filesystem::path real = std::filesystem::canonical(dir, ec);
+    return !ec && safe_target(real);
+}
+
+#ifdef _WIN32
+// CINDER_DATA_DIR as it is now, or empty. A copy: what _wgetenv points to is gone once somebody changes the variable.
+inline std::wstring data_dir_setting() {
+    std::wstring s(260, L'\0');
+    for (;;) {
+        const DWORD n = GetEnvironmentVariableW(L"CINDER_DATA_DIR", s.data(), (DWORD)s.size());
+        const bool fits = n < s.size();
+        s.resize(n);
+        if (fits) return s;
+    }
+}
+
 // The folder CINDER_DATA_DIR names, made if missing, or empty when Cinder cannot keep its files there.
 inline std::filesystem::path usable_data_dir(const std::filesystem::path& wanted) {
     namespace fs = std::filesystem;
     if (!safe_base(wanted)) return {};
     std::error_code ec;
     fs::create_directories(wanted, ec);
-    if (!fs::is_directory(wanted, ec)) return {};
+    if (!fs::is_directory(wanted, ec) || !safe_resolved(wanted)) return {};   // (before anything is written there)
     // Read-only media and folders of other accounts are only told apart by writing. Windows deletes
     // the file as it is closed.
     fs::path probe = wanted / (L".cinder-write-test-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(GetCurrentThreadId()));

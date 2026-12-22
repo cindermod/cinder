@@ -51,8 +51,8 @@ uint64_t now_ms() { return GetTickCount64(); }
 fs::path data_dir() {
     // Checked once: the answer may not change while Cinder runs. One that cannot be used is not
     // replaced by the normal folder, which whoever set this wants left alone.
-    static const wchar_t* set = _wgetenv(L"CINDER_DATA_DIR");
-    if (set && *set) {
+    static const std::wstring set = data_dir_setting();
+    if (!set.empty()) {
         static const fs::path dir = usable_data_dir(set);
         return dir;
     }
@@ -63,7 +63,7 @@ fs::path data_dir() {
         if (safe_base(dir)) CreateDirectoryW(dir.c_str(), nullptr);
     }
     if (local) CoTaskMemFree(local);
-    return safe_base(dir) ? dir : fs::path();
+    return safe_base(dir) && safe_resolved(dir) ? dir : fs::path();
 }
 
 bool read_file(const fs::path& path, std::string& out) {
