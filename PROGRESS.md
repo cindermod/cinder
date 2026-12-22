@@ -20,7 +20,7 @@ Last updated: 2026-12-22
 
 ## Summary
 
-✅ 82 · 🧩 9 · ⚠️ 45 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
+✅ 82 · 🧩 9 · ⚠️ 46 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 1
 
 197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
@@ -167,7 +167,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | RelationshipNotifier | ✅ | Notifies you when a friend, group chat, or server removes you. | Ported |
 | ReplaceGoogleSearch | ✅ | Replaces the Google search with different Engine(s) | Searches the whole message text (no text selection on Phoenix) |
 | ReplyTimestamp | ✅ | Shows a timestamp on replied-message previews | Native: "Name [6:39 PM]" on reply previews (calendar format on other days, Phoenix's 12/24 h clock); the time sits inside the name, so it takes the name's colour |
-| RevealAllSpoilers | ➖ | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Not started; needs a Ctrl+click hook on spoilers |
+| RevealAllSpoilers | ⚠️ | Reveal all spoilers in a message by Ctrl-clicking a spoiler, or in the chat with Ctrl+Shift-click | Ctrl+click on a message with spoilers, Ctrl+Shift+click for every loaded message in the channel, or "Reveal Spoilers" in the message menu, until you open another channel. Spoilers in text, not images and files. Windows only (2.0.101989). Not checked live yet |
 | ReverseImageSearch | ✅ | Adds ImageSearch to image context menus | Ported |
 | ReviewDB | ⚠️ | Review other users (Adds a new settings to profiles) | View Reviews in the user and server menus and a profile's "..." menu opens the reviews modal; reviews have Discord's markdown. Logged in (asks first, in the modal or settings): write, vote, delete, report, block, new-review and ReviewDB notices. No profile card (native). Markdown, badge names on hover and the profile menu not checked live yet |
 | RoleColorEverywhere | ⚠️ | Adds the top role color anywhere possible | Voice list, mentions, role headers; not reactors, polls, message text |

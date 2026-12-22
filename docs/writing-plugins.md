@@ -434,11 +434,15 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `__native.keyPressedWithin(vk, ms)` tells whether a key (Windows virtual-key code) is held or
   was pressed in Phoenix within the last `ms`, e.g. to react only to links a hotkey opened (NoF1).
 - `onMessageClick(msg, channel, event)`: as in Vencord, for left clicks on a message that are a
-  double-click or have Backspace held (other clicks are not reported). `event` has `detail`
+  double-click or have Backspace held (other clicks are not reported, except single ones with Ctrl held
+  while RevealAllSpoilers is on: check `detail`). `event` has `detail`
   (click count), `shiftKey`, `ctrlKey`, `altKey`, `preventDefault()` and, Cinder only,
   `cinderKeys.backspace`. Inside it, `MessageActions.startEditMessage(...)` and a
   `FluxDispatcher.dispatch({ type: "CREATE_PENDING_REPLY", message, shouldMention })` run
   Phoenix's own Edit and Reply; `preventDefault()` keeps Phoenix from handling the click too.
+- `__native.revealSpoilers(ids)` (Cinder only): the messages whose text spoilers are shown open, a
+  JSON list of message ids that replaces the one before; the last 1000 count, `"[]"` closes them
+  again (not the ones you opened yourself). False where it can't: Windows with 2.0.101989 only for now.
 - `keybinds: [{ key: "ArrowUp", ctrl: true, shift?: true, alt?: true }]` with `onKeyDown(e)`
   (Cinder only; Vencord plugins add a `keydown` listener to `document` instead): the combos the
   plugin wants. While it runs, Cinder catches them in Phoenix's window and Phoenix never sees them

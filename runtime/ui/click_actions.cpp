@@ -1,12 +1,13 @@
 // Clicks on messages, for MessageClickActions (Vencord: double-click to edit or reply, Backspace +
-// click to delete). See docs/click-actions-research.md for where every address comes from.
+// click to delete) and RevealAllSpoilers (Ctrl + click). See docs/click-actions-research.md for where every address comes from.
 //
 // How it works (Discord Phoenix 2.0.101321):
 //   - Phoenix's message row render is hooked. While a plugin wants message clicks, the row it
 //     returns is wrapped in a div carrying a mouse-down listener (gpui's on_mouse_down list), whose
 //     closure data is the message id itself (a zero-sized closure, so gpui never frees it).
 //   - The listener runs inside Phoenix's own event dispatch, where `app` and `window` are lent to it
-//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held, it asks
+//     exactly as to Phoenix's listeners. On a double-click, or a click with Backspace held (or Ctrl,
+//     while RevealAllSpoilers is on), it asks
 //     the JS plugins (onMessageClick) synchronously; commands they queue (edit, reply) run right
 //     there through Phoenix's own Edit/Reply handlers, which need the chat pane's handle.
 //   - The pane handle (WeakEntity<ChatPaneView>, 0x20 bytes) comes from the message menu (it gets
@@ -188,6 +189,8 @@ bool stop_guarded(void* app) {
     SEH_TRY { *((uint8_t*)app + g_app_propagate) = 0; return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
+bool g_ctrl_clicks = false;   // a single click with Ctrl held is reported too (wanted())
+
 struct Press { uint64_t clicks; uint8_t button; bool hovered; bool ok; };
 Press read_press(const uint8_t* ev, const void* hitbox, void* window) {
     Press p{};
@@ -213,9 +216,10 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
         vp_log("clicks: press id %llu clicks %llu phase %u back %d", (unsigned long long)(uintptr_t)data,
                (unsigned long long)p.clicks, phase, back);
     }
-    if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
+    bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
+    if (phase != kPhaseBubble || (p.clicks < 2 && !back && !(ctrl && g_ctrl_clicks))) return;
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+                 {"ctrl", ctrl}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
     if (res.empty()) return;
@@ -331,7 +335,8 @@ bool wanted() {
         last = now;
         // QuickReply's Reply / Edit run from a message row's listener too (key_move).
         g_key_rows = cinder_plugin_enabled("QuickReply", false);
-        on = g_key_rows || cinder_plugin_enabled("MessageClickActions", false);
+        g_ctrl_clicks = cinder_plugin_enabled("RevealAllSpoilers", false);
+        on = g_key_rows || g_ctrl_clicks || cinder_plugin_enabled("MessageClickActions", false);
     }
     return on;
 }

@@ -1,0 +1,70 @@
+// Node test: RevealAllSpoilers: which messages it gives __native.revealSpoilers, from clicks and the
+// message menu, and when it closes them again. The native side runs in test/spoilers_native_test.cpp.
+// Run: node runtime/test/revealallspoilers_test.mjs (needs npm install in runtime/tools).
+import { bootCinder, bundle, check, done } from "./harness.mjs";
+
+const enabled = { RevealAllSpoilers: true };
+let given = null, works = true;
+const C = bootCinder({
+    pluginEnabled: n => enabled[n] ?? false, dataLoad: () => "{}", dataSave: () => {},
+    revealSpoilers: ids => { if (works) given = JSON.parse(ids); return works; },
+});
+const [{ default: Plugin }] = await bundle(["plugins/revealAllSpoilers/index.tsx"]);
+C.sync();
+
+const msg = (id, content, more = {}) => ({ id, channel_id: "20", content, author: { id: "8", username: "u" }, timestamp: "2026-12-18T09:00:00Z", attachments: [], embeds: [], ...more });
+const post = m => C.flux("MESSAGE_CREATE", JSON.stringify({ op: 0, t: "MESSAGE_CREATE", d: m }));
+const click = (id, keys = { ctrl: true }, clicks = 1) => C.messageClick(JSON.stringify({ id }), String(clicks), JSON.stringify(keys));
+const items = m => (JSON.parse(C.messageMenu("RevealAllSpoilers", JSON.stringify(m)) || "null")?.add ?? []).filter(i => i.id.includes("reveal-spoilers"));
+const fresh = () => { C.dispatchFlux("CHANNEL_SELECT", { channelId: null }); C.dispatchFlux("CHANNEL_SELECT", { channelId: "20" }); given = null; };
+
+const two = msg("101", "||a|| and ||b\nc||"), plain = msg("102", "no || spoiler"), embed = msg("103", "", { embeds: [{ type: "rich", description: "||x||" }] });
+const forward = msg("104", "", { message_snapshots: [{ message: { content: "||y||", attachments: [], embeds: [] } }] }), other = msg("201", "||z||", { channel_id: "21" });
+for (const m of [two, plain, embed, forward, other]) post(m);
+
+check("named as Vencord's", Plugin.name, "RevealAllSpoilers");
+fresh();
+click("101", {});
+click("101", { shift: true });
+click("101", { ctrl: true, backspace: true });
+check("without Ctrl, or with Backspace: nothing", given, null);
+click("102");
+check("a message without a spoiler: nothing", given, null);
+check("Ctrl+click: Phoenix still gets the click", click("101"), "");
+check("Ctrl+click: that message", given, ["101"]);
+given = null;
+click("101", { ctrl: true }, 2);
+check("already open: nothing to do", given, null);
+click("103");
+check("one in an embed is added", given, ["101", "103"]);
+click("104", { ctrl: true, shift: true });
+check("Ctrl+Shift+click: every one in the channel", [...given].sort(), ["101", "103", "104"]);
+
+C.dispatchFlux("CHANNEL_SELECT", { channelId: "20" });
+check("the same channel again: stay open", given.length, 3);
+C.dispatchFlux("CHANNEL_SELECT", { channelId: "21" });
+check("another channel: closed again", given, []);
+
+fresh();
+check("menu: on a message with a spoiler", items(two).map(i => i.label), ["Reveal Spoilers"]);
+check("menu: not without one", items(plain), []);
+given = null;
+C.menuAction("RevealAllSpoilers", items(two)[0].id);
+check("menu: opens it", given, ["101"]);
+check("menu: gone once open", items(two), []);
+fresh();
+works = false;
+check("menu: not where Cinder can't", items(two), []);
+works = true;
+
+fresh();
+for (let i = 0; i < 1005; i++) { post(msg(String(5000 + i), "||s||")); click(String(5000 + i)); }
+check("at most 1000, the oldest go first", [given.length, given[0], given.at(-1)], [1000, "5005", "6004"]);
+
+enabled.RevealAllSpoilers = false;
+C.sync();
+check("off: closed again", given, []);
+given = null;
+click("101");
+check("off: clicks do nothing", given, null);
+done();
