@@ -28,8 +28,11 @@ def stub_path(t, pm):
 def install_sh(path, script):
     """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
     with open(os.path.join(REPO, "install", "install.sh")) as f:
-        lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
-    return subprocess.run(["/bin/sh", "-c", lib + "\n" + script], capture_output=True, text=True,
+        lib, entry = f.read().rstrip("\n").rsplit("\n", 1)
+    if entry != 'main "$@"':
+        raise AssertionError("install.sh must end with the call of main")
+    # The installer can exceed Linux's limit for a single argument to sh -c.
+    return subprocess.run(["/bin/sh", "-s"], input=lib + "\n" + script + "\n", capture_output=True, text=True,
                           env={"PATH": path}).stdout
 
 
