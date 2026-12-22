@@ -454,6 +454,22 @@ def pytest_in(folder, test):
                           capture_output=True, text=True)
 
 
+def test_pytest_started_by_hand_may_keep_its_cache(tmp_path):
+    """Without -p no:cacheprovider, in a folder that has no cache yet. In a checkout the cache is outside the tests' folder."""
+    test = tmp_path / "test_one.py"
+    test.write_text("def test_it():\n    pass\n")
+    pytest_in(tmp_path, test)        # (copies what a checkout has)
+    env = {k: v for k, v in os.environ.items() if k != "CINDER_TEST_DIR"}        # so it makes a folder of its own
+    for extra in ([], ["--lf"], ["-p", "no:cacheprovider"]):
+        r = subprocess.run([sys.executable, "-m", "pytest", "-q", *extra, str(test)], cwd=tmp_path, env=env, capture_output=True, text=True)
+        assert r.returncode == 0 and "1 passed" in r.stdout and "PytestCacheWarning" not in r.stdout, r.stdout + r.stderr
+        assert (tmp_path / ".pytest_cache").is_dir() and not list(tmp_path.glob("pytest-cache-files-*"))
+    # the control: the same run may not write anywhere else in that checkout
+    test.write_text(f"def test_it():\n    open({str(tmp_path / 'other.txt')!r}, 'w')\n")
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", str(test)], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == 1 and "reached outside its own folder" in r.stdout and not (tmp_path / "other.txt").exists(), r.stdout + r.stderr
+
+
 def test_a_refusal_the_code_swallows_still_fails_the_test(tmp_path):
     """The case that started this: the launcher catches the error and goes on."""
     test = tmp_path / "test_swallows.py"

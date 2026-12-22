@@ -95,7 +95,11 @@ def _inside(full):
         entry = os.path.join(os.path.normcase(os.path.realpath(parent)), os.path.normcase(name))
     if entry.startswith(_root + os.sep) or _cleaning and entry == _root:
         return True
-    return entry.startswith(_repo + os.sep) and any(p in ("__pycache__", ".pytest_cache") for p in entry[len(_repo):].split(os.sep))
+    if not entry.startswith(_repo + os.sep):
+        return False
+    parts = entry[len(_repo) + 1:].split(os.sep)
+    # pytest makes its cache under the second name and then renames it
+    return "__pycache__" in parts or parts[0] == ".pytest_cache" or parts[0].startswith("pytest-cache-files-")
 
 
 def _check(event, path, dir_fd=None, through=False):
