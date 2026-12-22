@@ -1069,27 +1069,62 @@
     // "<submenu>: <item>". A disabled submenu disables its items.
     // Each item records the stock item before it in the tree ($after), so the native side can keep
     // it there (Translate spliced right after "copy-text") instead of at the end of the section.
-    function collect(children, stock, out, prefix = "", disabled = false) {
+    // rowOf() below tells a phone's sheets which submenus an item is in ($path) and what it is ($type).
+    // An item that can't be read is left out; the others stay.
+    function collect(children, stock, out, prefix = "", disabled = false, path = []) {
         for (const c of [].concat(children ?? [])) {
             if (c == null || c === false) continue;
-            if (Array.isArray(c)) { collect(c, stock, out, prefix, disabled); continue; }
-            const p = c.props ?? {};
-            if (c.$stock) { stock.add(p.id); out.$after = p.id; continue; }
-            if (c.type === "MenuControlItem") {
-                const s = p.id ? sliderOf(p) : null;
-                if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, $after: out.$after ?? "" })));
-                continue;
-            }
-            if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled); continue; }
-            if (c.type === "MenuSeparator" || !p.id) continue;
-            const off = disabled || !!p.disabled;
-            if (p.children) {
-                collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off);
-                if (!p.action) continue;
-            }
-            out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, $after: out.$after ?? "" });
+            try { collectItem(c, stock, out, prefix, disabled, path); } catch (e) { report("menu item", e); }
         }
     }
+    function collectItem(c, stock, out, prefix, disabled, path) {
+        if (Array.isArray(c)) { collect(c, stock, out, prefix, disabled, path); return; }
+        const p = c.props ?? {};
+        if (c.$stock) { stock.add(p.id); out.$after = p.id; return; }
+        const place = () => ({ $after: out.$after ?? "", $path: path });
+        if (c.type === "MenuControlItem") {
+            const s = p.id ? sliderOf(p) : null;
+            if (s) out.push(...sliderItems(p, s, prefix, disabled || !!p.disabled).map(it => ({ ...it, ...place(), $label: it.label.slice(prefix.length) })));
+            return;
+        }
+        if (c.type === "MenuGroup" || (p.children && c.type !== "MenuItem")) { collect(p.children, stock, out, prefix, disabled, path); return; }
+        if (c.type === "MenuSeparator" || !p.id) return;
+        const off = disabled || !!p.disabled;
+        if (p.children) {
+            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: labelOf(p), icon: iconName(p.icon), disabled: off }]);
+            if (!p.action) return;
+        }
+        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: labelOf(p), $type: c.type });
+    }
+    const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
+    const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
+    // A phone's host lists its features (docs/host-contract.md). It draws menus and elements itself, so it
+    // is told more than Phoenix can show. What a desktop core gets stays exactly the same.
+    let drawsItself;
+    const hostDraws = () => {
+        if (drawsItself === undefined) try { drawsItself = !!JSON.parse(N.hostInfo()).features; } catch { drawsItself = false; }
+        return drawsItself;
+    };
+    // An icon that a plugin draws itself, as SVG text: icon={<svg>...</svg>} or a component that returns one.
+    function iconSvg(icon) {
+        if (!icon || typeof icon === "string" || icon.cinderIcon) return undefined;
+        const find = n => {
+            if (Array.isArray(n)) { for (const c of n) { const svg = find(c); if (svg) return svg; } return undefined; }
+            if (!n || typeof n !== "object") return undefined;
+            if (n.type === "svg") return n;
+            return find(typeof n.type === "function" ? n.type(n.props ?? {}) : n.props?.children);
+        };
+        try { const svg = find(typeof icon === "function" ? h(icon, { width: 24, height: 24 }) : icon); return svg && svgMarkup(svg, true); }
+        catch (e) { report("menu icon", e); return undefined; }   // the item stays, without its icon
+    }
+    // What only such a host gets of an item: its own label, its submenus, its tick, and whether a tap does
+    // anything. Phoenix's flat menus have the joined label.
+    const rowOf = it => !hostDraws() ? undefined : {
+        text: it.$label, path: it.$path, svg: iconSvg(it.icon),
+        type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
+        checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
+        plain: typeof it.action !== "function" && !it.phoenixAction || undefined,
+    };
     // A menu item's action under its key, with the owner it runs under (the plugin whose menu
     // patch made it); a disabled item has none (its click never runs anything).
     const setAction = (key, it, o) => it.disabled ? actions.delete(key) : actions.set(key, { fn: it.action, owner: o });
@@ -1127,8 +1162,8 @@
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const id = cutId(String(it.id));
             setAction(`${pluginName}\0${id}`, it, pluginName);
-            const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after };
+            const icon = iconName(it.icon);
+            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...rowOf(it) };
         });
         return JSON.stringify({ hide, add });
     }
@@ -1165,9 +1200,9 @@
             runAs(open?.owner, collect, undefined, open?.tree, stock, added);
             for (const it of added) {
                 setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
-                const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
+                const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
             }
             return JSON.stringify(out);
         }
@@ -1191,9 +1226,9 @@
             });
             for (const it of added) {
                 setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
-                const icon = typeof it.icon === "string" ? it.icon : (it.icon?.cinderIcon ?? "");
+                const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction });
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
             }
         }
         return JSON.stringify(out);
@@ -1679,7 +1714,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu,
+        messageMenu, menuAction, navMenu, openContextMenu, hostDraws, iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
