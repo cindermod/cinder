@@ -93,11 +93,11 @@ struct State {
     int hot = -1, down = -1;
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
     std::wstring status, phoenix, installed, version;
-    bool registered = false;   // in Windows' settings: also after an uninstall that something stopped halfway
     bool status_error = false, status_ok = false;
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
     int channel = 0;                  // kChannelId index
+    bool registered = false;          // in Windows' settings: also after an uninstall that something stopped halfway
     bool offered[kChannels] = {};     // shown in the channel row: its Discord (or its Cinder) is installed
 } S;
 constexpr UINT_PTR kAnimTimer = 1;
