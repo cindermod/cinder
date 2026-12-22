@@ -9,10 +9,26 @@ enum Bundled {
         struct Option: Decodable {
             struct Choice: Decodable { let label: String; let value: JSON }
             let key: String, type: Int, description: String
-            let `default`: JSON?, choices: [Choice]?, multiline: Bool?, markers: [Double]?
+            let `default`: JSON?, multiline: Bool?, markers: [Double]?
+            private let choices: [Choice]?, options: [Choice]?   // one of the two, by the version of build.mjs
+            /// Of a select.
+            var values: [Choice] { options ?? choices ?? [] }
+        }
+        /// A feature it needs, or several, where one of them is enough.
+        struct Need: Decodable, Equatable {
+            let oneOf: [String]
+            init(from decoder: Decoder) throws {
+                let c = try decoder.singleValueContainer()
+                if let id = try? c.decode(String.self) { oneOf = [id] } else { oneOf = try c.decode([String].self) }
+            }
         }
         let folder: String, name: String, description: String, authors: [String]
-        let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
+        let enabledByDefault: Bool, required: Bool, hidden: Bool
+        let needs: [Need]?
+        /// Why it isn't on phones. An older build.mjs has a word for every plugin instead.
+        let leftOut: String?
+        private let verdict: String?
+        var isShipped: Bool { leftOut == nil && ["as-is", "hook"].contains(verdict ?? "as-is") }
         let options: [Option]
         let hides: [String]?
         let secrets: [String]?   // the options that are
@@ -229,7 +245,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: "Cinder.test.welcome") { return nil }
             #endif
             // Whoever saw the welcome of an earlier version has seen it.
-            if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: CinderRuntime.welcome) { return "true" }
+            if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: SettingsStore.welcome) { return "true" }
             return store.value($0, $1).flatMap(JSON.text)
         }
         let all: @convention(block) (String) -> String? = { store.plugin($0).flatMap(JSON.text) }

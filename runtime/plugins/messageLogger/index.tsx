@@ -339,6 +339,7 @@ export default definePlugin({
     description: "Temporarily logs deleted and edited messages",
     authors: [Devs.Cinder],
     enabledByDefault: true,
+    keepsData: true,
     settings,
     hidesMenuItems: buttonsToRemove,
 

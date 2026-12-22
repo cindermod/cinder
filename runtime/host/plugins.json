@@ -544,7 +544,6 @@
  },
  "messageLogger": {
   "verdict": "hook",
-  "keeps": true,
   "needs": [
    "gateway.rewrite",
    "http.request",

@@ -8,6 +8,7 @@ public final class SettingsStore: @unchecked Sendable {
     public static let key = "Cinder.settings"
     /// Cinder's own settings, not a plugin's.
     private static let changeMessages = "Cinder.iOS.changeMessages"
+    static let welcome = "Cinder.iOS.welcomeSeen"
     /// Before this one.
     private static let old = "Cinder.iOS.plugins.v1"
     /// Set with the first secret of this installation. The keychain can still have those of one that was deleted.
