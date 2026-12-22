@@ -71,6 +71,12 @@ def _vm_stat_free(text):
     return sum(pages.get(k, 0) for k in ("free", "inactive", "speculative", "purgeable")) * page // MB
 
 
+def build_jobs(each=700):
+    """How many compilers at once, when each takes so many MB: by what is free now, at least one."""
+    free = memory()[1]
+    return max(1, min(os.cpu_count() or 1, (4000 if free is None else free) // each))
+
+
 def disk_free(path):
     """Free disk space at path (or at its nearest folder that exists)."""
     path = os.path.abspath(path)
