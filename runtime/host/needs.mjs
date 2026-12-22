@@ -33,6 +33,7 @@ export const IMPORTS = {
     "@components/Button": { "LinkButton": "links" },
     "@components/Link": { "Link": "links" },
     "@api/Assets": { "addAssetOverride": "assets" },
+    "@api/ContextMenu": { "hasServerMenus": "menu.guild" },
     "@api/Badges": { "addProfileBadge": "http.response" },
     "@api/ChatButtons": { "addChatBarButton": "slot.chatbar" },
     "@api/Commands": { "registerCommand": "commands", "sendBotMessage": "gateway.inject" },

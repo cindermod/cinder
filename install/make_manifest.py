@@ -203,6 +203,10 @@ def collect(dist):
                 t.add(os.path.join(REPO, doc), doc)
             for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
                 t.add(py, "patcher/" + os.path.basename(py))
+            # The self-update's shared half (patcher/linux_update.py imports it from next to itself)
+            upd = os.path.join(REPO, "launcher", "updater.py")
+            if os.path.isfile(upd):
+                t.add(upd, "patcher/updater.py")
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)

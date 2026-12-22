@@ -3,13 +3,14 @@
 // about them anywhere.
 // Run: node runtime/test/needs_test.mjs (needs npm install in runtime/tools).
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { R, check, done, ok } from "./harness.mjs";
 import { startPhone } from "./phone.mjs";
 import { contract, decided, folders, reactNative, runtime } from "../host/build.mjs";
 import { IMPORTS } from "../host/needs.mjs";
 
-const tmp = fs.mkdtempSync(path.join(R, "out-needs-"));
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-needs-"));
 process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
 let count = 0;
 // A plugin file, with files next to it. Returns its folder for runtime() and startPhone().
@@ -148,7 +149,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     }
     check("only names there are", wrong, []);
     // What these do with the host isn't something a plugin asked for: the stores keep themselves up to date.
-    const OWN = { "cinder/stores": "redraw composer.text", "cinder/ui": "settings.component image.inline", "@api/MessageEvents": "wait", "@api/Notifications": "toast", "@api/MessageAccessories": "settings.component", "@api/MemberListDecorators": "redraw", "@api/MessageDecorations": "redraw", "@webpack/common": "", "@api/Gateway": "" };
+    const OWN = { "cinder/stores": "redraw composer.text", "cinder/ui": "settings.component image.inline", "@api/MessageEvents": "wait toast", "@api/Notifications": "toast", "@api/MessageAccessories": "settings.component", "@api/MemberListDecorators": "redraw", "@api/MessageDecorations": "redraw", "@webpack/common": "", "@api/Gateway": "" };
     const missing = [];
     for (const f of fs.readdirSync(path.join(R, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.includes("/") && f.endsWith(".js")).map(f => f.slice(0, -3))) {
         const listed = `${Object.values(IMPORTS[f] ?? {}).join(" ")} ${OWN[f] ?? ""}`.split(" ");

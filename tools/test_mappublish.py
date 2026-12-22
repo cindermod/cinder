@@ -8,8 +8,6 @@ import sys
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("runtime_artifacts")
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mappipeline as mp  # noqa: E402
 import mappublish  # noqa: E402
@@ -22,8 +20,7 @@ OTHER = hashlib.sha256(b"someone else's key").digest()
 
 
 def a_map(build="2.0.101989", status="verified-static", channel="stable"):
-    from patchmap import runtime_for
-    return {"runtime": runtime_for("win", "x64"), "format": 1, "status": status,
+    return {"format": 1, "status": status,
             "discord": {"build": build, "platform": "win", "arch": "x64", "channel": channel},
             "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
             "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {"static": "ok"}, "signature": None}
@@ -79,6 +76,39 @@ def test_old_maps_stay_and_bad_ones_never_get_indexed(tmp_path):
     done, _ = mappublish.publish([src2], tree, pubkey=PUB)
     names = [e["name"] for e in json.load(open(os.path.join(tree, "index.json")))["maps"]]
     assert names == ["canary-win-x64-2.0.102033.json", "stable-win-x64-2.0.101989.json"]
+
+
+def test_an_older_map_never_replaces_a_refreshed_one(tmp_path):
+    """The job's maps/ folder still has the map a refreshed one replaced in the tree."""
+    old_dir, new_dir, tree = str(tmp_path / "maps"), str(tmp_path / "rebuilt"), str(tmp_path / "tree")
+    old, new = put(old_dir, signed(a_map())), put(new_dir, signed({**a_map(), "made": 2000}))
+    name = os.path.basename(old)
+    in_tree = lambda: open(os.path.join(tree, name), "rb").read()   # noqa: E731
+    assert mappublish.publish([old_dir], tree, pubkey=PUB) == ([name], [])
+    assert mappublish.publish([new_dir], tree, pubkey=PUB) == ([name], []) and in_tree() == open(new, "rb").read()
+    assert mappublish.publish([old_dir], tree, pubkey=PUB) == ([], [(old, mappublish.OLDER)])
+    assert in_tree() == open(new, "rb").read()
+    [e] = json.load(open(os.path.join(tree, "index.json")))["maps"]
+    assert e["sha256"] == mp.pm.sha256_file(new)
+    # the same map promoted (same "made") goes out; anything takes the place of one that can't be published
+    promoted = put(old_dir, signed({**a_map(status="verified-static"), "made": 2000, "checks": {"static": "again"}}))
+    assert mappublish.publish([old_dir], tree, pubkey=PUB) == ([name], []) and in_tree() == open(promoted, "rb").read()
+    put(tree, {**a_map(), "made": 9000})                                   # unsigned, dropped in
+    assert mappublish.publish([new_dir], tree, pubkey=PUB) == ([name], []) and in_tree() == open(new, "rb").read()
+
+
+def test_stale_maps_are_listed(tmp_path, capsys):
+    import cinder_symbols
+    names = cinder_symbols.declared("w")
+    tree = str(tmp_path / "tree")
+    put(tree, {**a_map(), "missing": names})                               # looked for all, found none
+    put(tree, {**a_map(build="2.0.9"), "missing": names[2:], "symbols": {names[0]: {"rva": "0x1", "head": "00"}}, "made": 7})
+    put(tree, {"format": 1, "maps": []}, "index.json")
+    want = [{"name": "stable-win-x64-2.0.9.json", "made": 7, "not_looked_for": [names[1]]}]
+    assert mp.stale_maps(tree) == want
+    assert mp.main(["stale", tree]) == 0
+    assert capsys.readouterr().out == f"stable-win-x64-2.0.9.json: never looked for {names[1]}\n1 stale map(s) in {tree}\n"
+    assert mp.main(["stale", tree, "--json"]) == 0 and json.loads(capsys.readouterr().out) == want
 
 
 def published_tree(tmp_path):
@@ -180,7 +210,7 @@ def test_upload_refuses_a_tree_whose_index_does_not_check(tmp_path):
 
 
 def test_upload_checks_the_bytes_it_sends(tmp_path, monkeypatch):
-    # The reviewer, #200: the tree was checked, then copied; a publish rewriting a map in between got its new
+    # the tree was checked, then copied; a publish rewriting a map in between got its new
     # bytes sent unchecked. Now the staged copy is what gets checked.
     import shutil
     tree = published_tree(tmp_path)

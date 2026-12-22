@@ -96,7 +96,7 @@ check("sliced: the same handler calls", got, wholeGot);
 ok(`sliced: ${pieces.length} pieces, the stores fed over ${run.calls} fluxStep calls`, pieces.length > 50 && run.calls >= 8, `${pieces.length} ${run.calls}`);
 const growing = run.seen.filter((x, i) => i > 0 && (x.users > run.seen[i - 1].users || x.guilds > run.seen[i - 1].guilds)).length;
 ok("sliced: between two calls the stores are part fed (users and guilds grow step by step)", growing >= 5 && run.seen[0].guilds < 30, JSON.stringify(run.seen.slice(0, 4)));
-ok("each run logged READY once", logs.filter(l => l.includes("stores: READY as user1: 1500 users, 30 guilds")).length === 2, logs.join("\n"));
+ok("each run logged READY once", logs.filter(l => l.includes("stores: READY: 1500 users, 30 guilds")).length === 2, logs.join("\n"));
 
 // The pieces are put back as JSON.parse reads the text: a key again keeps its first place and takes
 // the later value, __proto__ is an own key, escaped keys are read.

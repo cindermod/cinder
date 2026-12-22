@@ -36,7 +36,9 @@ def verify(ipa, path, *, channel="stable", development_key=None):
             raise ValueError("missing app version or build number")
         if development_key is not None and not development_key.strip():
             raise ValueError("missing development public key")
-        mapapply.check_map(m, target, pubkey=development_key)
+        # An experimental map is only for a development key, which is never the default.
+        statuses = mapapply.APPROVED if development_key is None else (*mapapply.APPROVED, "experimental")
+        mapapply.check_map(m, target, pubkey=development_key, statuses=statuses)
         if development_key is not None:
             if m.get("status") != "experimental":
                 raise ValueError("development keys are only for experimental maps")

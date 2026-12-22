@@ -26,7 +26,8 @@ const settings = definePluginSettings({
     },
     contextMenu: {
         type: OptionType.BOOLEAN,
-        description: "Add option to toggle the functionality in the chat input context menu (not available on Phoenix: its message box has no context menu Cinder can extend)",
+        description: "Add option to toggle the functionality in the chat input context menu",
+        unavailable: "Not on Cinder: Discord's message box has no menu that plugins can add to.",
         default: true
     },
     isEnabled: {

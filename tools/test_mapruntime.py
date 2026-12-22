@@ -14,9 +14,14 @@ import mappublish
 import mapruntime
 import stage_runtime
 from runtime_samples import headers
-from test_mappublish import a_map, put, signed, PUB, SEED
+from test_mappublish import a_map as plain_map, put, signed, PUB, SEED
 
 pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+
+
+def a_map(**over):
+    """test_mappublish's map, with the runtime for its target."""
+    return {**plain_map(**over), "runtime": pm.runtime_for("win", "x64")}
 
 
 @pytest.mark.parametrize("platform,arch,name,data", list(headers()))
@@ -87,28 +92,21 @@ def test_signer_requires_exact_release_and_room_for_signature(tmp_path, monkeypa
         pm.sign_map(a_map(), SEED)
 
 
-def test_migration_preserves_index_until_all_replacements_exist(tmp_path):
+def test_maps_with_and_without_a_runtime_live_together(tmp_path):
     tree, src, out = tmp_path / "tree", tmp_path / "src", tmp_path / "out"
-    old = a_map()
-    del old["runtime"]
-    legacy = signed(old)
-    path = Path(put(tree, legacy))
-    with pytest.raises(mapapply.MapError, match="missing bundled runtime"):
-        mapapply.check_map(legacy, old["discord"], PUB)
+    without = signed(plain_map())
+    mapapply.check_map(without, without["discord"], PUB)
+    put(src, without)
+    put(src, signed(a_map(build="2.0.102000")))
+    done, refused = mappublish.publish([src], tree, PUB)
+    assert len(done) == 2 and not refused
     index = tree / "index.json"
-    old_index = json.dumps({"format": 1, "maps": [{"name": path.name}]})
-    index.write_text(old_index)
-    put(src, signed(a_map(build="2.0.2")))
-    with pytest.raises(mappublish.UploadError, match="missing bundled runtime"):
-        mappublish.publish([src], tree, PUB)
-    assert index.read_text() == old_index
-    assert json.loads(path.read_text()) == legacy
-    put(src, signed(a_map()))
-    mappublish.publish([src], tree, PUB)
     current = json.loads(index.read_text())
-    assert len(current["maps"]) == 2
-    summary = current["maps"][0]["runtime"]
-    assert "base64" not in summary
+    first, second = sorted(current["maps"], key=lambda e: e["discord"]["build"])
+    assert "runtime" not in first
+    summary = second["runtime"]
+    assert summary["name"] == "vpcore.dll" and "base64" not in summary
+    mappublish.stage(tree, tmp_path / "good", PUB)
     summary["sha256"] = "00" * 32
     index.write_text(json.dumps(current))
     with pytest.raises(mappublish.UploadError, match="runtime"):
@@ -117,6 +115,16 @@ def test_migration_preserves_index_until_all_replacements_exist(tmp_path):
     index.write_text('{"format": 1, "maps": []}')
     with pytest.raises(mappublish.UploadError, match="empty"):
         mappublish.stage(tree, out, PUB)
+
+
+def test_the_checked_signer_refuses_a_runtime(tmp_path):
+    """tools/mapshape.py knows no such part: only --unchecked, by hand, signs one."""
+    path = put(tmp_path, a_map())
+    with pytest.raises(PermissionError, match="other parts"):
+        mappipeline.sign_with_seed(path, SEED, PUB)
+    mappipeline.sign_with_seed(path, SEED, PUB, unchecked=True)
+    m = json.loads(Path(path).read_text())
+    mapapply.check_map(m, m["discord"], PUB)
 
 
 def test_ios_reference_ipa(tmp_path):

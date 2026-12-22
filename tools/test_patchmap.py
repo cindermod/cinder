@@ -1,13 +1,13 @@
 """Tests for tools/patchmap.py on small made-up files: python -m pytest tools/test_patchmap.py"""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
 import hashlib
 import json
 import os
 import struct
 import sys
-import pytest
 import tempfile
-
-pytestmark = pytest.mark.usefixtures("runtime_artifacts")
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import patchmap as pm  # noqa: E402
@@ -115,6 +115,7 @@ def test_build_map():
         assert m["symbols"] == {"gateway_peek": {"rva": "0x1040", "head": HEAD.hex()}}
         assert m["fields"] == {"row_message_id": 2040}
         assert m["missing"] == ["menu_user_kind_build"]
+        assert abs(m["made"] - time.time()) < 60
         assert m["checks"] == {}
         m = pm.build_map(d, "win", "x64", "canary", "0.36.0", "supported", {"scans": "65/65"})
         assert m["status"] == "supported" and m["checks"] == {"scans": "65/65"}
@@ -241,13 +242,15 @@ def test_sign_and_verify_signature():
         write(key, __import__("base64").b64encode(seed))
         path = os.path.join(d, "map.json")
         write(path, json.dumps(m).encode())
-        assert pm.main(["sign", path, "--key", key, "-o", path + ".signed"]) == 0
+        assert pm.main(["sign", path, "--key", key, "-o", path + ".signed"]) == 1      # not a map Cinder's tools make
+        assert not os.path.exists(path + ".signed")
+        assert pm.main(["sign", path, "--key", key, "-o", path + ".signed", "--unchecked"]) == 0
         assert pm.main(["verify-signature", path + ".signed", "--pubkey", pub]) == 0
         assert pm.main(["verify-signature", path, "--pubkey", pub]) == 1
         old = os.environ.get(pm.KEY_ENV)
         os.environ[pm.KEY_ENV] = open(key).read()
         try:
-            assert pm.main(["sign", path]) == 0
+            assert pm.main(["sign", path, "--unchecked"]) == 0
         finally:
             if old is None:
                 del os.environ[pm.KEY_ENV]
@@ -313,7 +316,7 @@ def test_debug_copy():
         key = os.path.join(d, "key")
         with open(key, "w") as f:
             f.write(__import__("base64").b64encode(b"\1" * 32).decode())
-        assert pm.main(["sign", out, "--key", key]) == 0
+        assert pm.main(["sign", out, "--key", key, "--unchecked"]) == 0
         assert open(dbg, "rb").read() == before
 
 
@@ -340,4 +343,7 @@ def test_debug_cli_and_notes():
 
 
 if __name__ == "__main__":
-    raise SystemExit(pytest.main([__file__]))
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print(f"ok    {name}")

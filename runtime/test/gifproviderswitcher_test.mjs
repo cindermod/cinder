@@ -1,8 +1,9 @@
 // Node test: GifProviderSwitcher. Phoenix's /gifs responses (search, suggestions, trending, trending
 // GIFs) are answered from Tenor or Giphy in Discord's shapes, with Phoenix's media format and locale;
-// Klipy (or a failing or slow provider) keeps Discord's; picking a GIF is reported to Tenor.
+// Klipy (or a failing or slow provider) keeps Discord's; picking a GIF is reported to Tenor. /tenor
+// opens a window with the provider's results, and only a click sends one.
 // Run: node runtime/test/gifproviderswitcher_test.mjs (needs npm install in runtime/tools).
-import { bootCinder, bundle, check, done } from "./harness.mjs";
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
 let now = 1000, waits = 0;
@@ -10,8 +11,18 @@ const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     waitIO: ms => { waits++; now += ms; },
+    toast: msg => { toasts.push(msg); return true; }, uiSet: (slot, json) => uiSlots.set(slot, json),
+    imageMarker: src => `[img:${src}]`,
+    modalOpen: () => windows, modalClose: key => C.modalClosed(key),
+    rest: (id, method, url, body) => {
+        sent.push([method, url, JSON.parse(body).content]);
+        queueMicrotask(() => globalThis.__cinderRestDone(id, String(restStatus), "{}", restStatus === 200 ? "" : `HTTP ${restStatus}`));
+        return true;
+    },
 });
-const { default: Plugin, replacement, describe } = await bundle("plugins/gifProviderSwitcher/index.ts");
+const toasts = [], sent = [], uiSlots = new Map();
+let windows = true, restStatus = 200;
+const [{ default: Plugin, replacement }, { fit }, { renderAll }] = await bundle(["plugins/gifProviderSwitcher/index.ts", "plugins/gifProviderSwitcher/command.tsx", "cinder/ui"], { imports: BOOT_IMPORTS });
 C.sync();
 const s = Plugin.settings.store;
 
@@ -135,10 +146,46 @@ globalThis.fetch = async url => { requests.push(String(url)); return { ok: true,
 check("select: Discord's request left as is", C.http("req:POST /gifs/select", "/gifs/select", 0, JSON.stringify({ id: "123", q: "cat" })), "");
 await new Promise(r => setImmediate(r));
 check("select: Tenor's registershare told", [new URL(requests[0]).pathname, q(requests[0]).id, q(requests[0]).q], ["/v1/registershare", "123", "cat"]);
-check("the log's shape of an array answer", describe([{ id: "1", src: "a.gif", gif_src: "b.gif", preview: "c.png", width: 2, height: 3 }]),
-    'array(1) first {id, src, gif_src, preview, width, height} src="a.gif" gif_src="b.gif" preview="c.png" width=2 height=3');
-check("the log's shape of an object answer: its keys and its list's first item", describe({ categories: [], gifs: [{ src: "x" }], total: 1 }),
-    'object {categories, gifs, total} gifs[1] first {src} src="x" gif_src=undefined preview=undefined width=undefined height=undefined');
-check("the log's shape of nothing", [describe(undefined), describe([]), describe("")], ["undefined", "array(0)", '""']);
+
+// ---- /tenor ----
+const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
+const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
+const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); now += 300; C.tick?.(); renderAll(); };
+const tree = () => JSON.parse([...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([, v]) => v).pop() ?? "null");
+const tiles = () => nodes(tree()).filter(x => x.click && text(x).startsWith("[img:"));
+const run = async line => { const ran = C.runCommand(line, "77"); await settle(); return ran; };
+
+reset(); s.provider = "tenor";
+globalThis.fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => url.includes("/search?") ? { results: [tenorItem("1"), tenorItem("2")] } : {} }; };
+check("/tenor: a command of Cinder's", await run("/tenor happy cat"), true);
+check("/tenor: the whole line is the search", [q(requests[0]).q, q(requests[0]).limit], ["happy cat", "12"]);
+check("/tenor: the results as pictures, nothing sent yet", [tiles().length, text(tree()).includes("Tenor: happy cat"), sent], [2, true, []]);
+restStatus = 500;
+C.uiClick(tiles()[1].click, 0); await settle();
+check("/tenor: not sent: says so, the window stays, Tenor isn't told", [toasts.at(-1), tiles().length, requests.length], ["The GIF could not be sent", 2, 1]);
+restStatus = 200; sent.length = 0;
+C.uiClick(tiles()[1].click, 0); C.uiClick(tiles()[1].click, 0); await settle(); await settle();
+check("/tenor: a click sends that GIF once, to that channel, and closes", [sent, tree()], [[["POST", "/channels/77/messages", "https://tenor.com/view/2"]], null]);
+check("/tenor: Tenor is told", [new URL(requests.at(-1)).pathname, q(requests.at(-1)).id], ["/v1/registershare", "2"]);
+s.provider = "giphy"; reset();
+globalThis.fetch = async url => { requests.push(String(url)); return { ok: true, status: 200, json: async () => ({ data: [] }) }; };
+await run("/tenor cat");
+check("/tenor: follows the provider; no results", [new URL(requests[0]).hostname, toasts.at(-1), tree()], ["api.giphy.com", "Giphy found no GIFs", null]);
+globalThis.fetch = async () => ({ ok: false, status: 503 });
+await run("/tenor cat");
+check("/tenor: the provider fails", [toasts.at(-1), tree()], ["Giphy did not answer", null]);
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, users: [{ id: "5", username: "eve", global_name: "Eve" }],
+    private_channels: [{ id: "500", type: 1, recipient_ids: ["5"] }, { id: "501", type: 3, recipient_ids: ["5"] }, { id: "502", type: 3, name: "Friends", recipient_ids: ["5"] }],
+    guilds: [{ id: "70", name: "Home", owner_id: "9", roles: [], channels: [{ id: "77", type: 0, name: "general" }] }] } }));
+s.provider = "tenor";
+globalThis.fetch = async url => ({ ok: true, status: 200, json: async () => url.includes("/search?") ? { results: [tenorItem("1")] } : {} });
+const said = [];
+for (const ch of ["77", "500", "501", "502", "999"]) {
+    C.runCommand("/tenor cat", ch); await settle();
+    said.push(/send it to (.*?)(\[img|✕|$)/.exec(text(tree()))?.[1]);
+    for (const [k, v] of uiSlots) if (k.startsWith("modal:") && v) C.modalClosed(k.slice(6));
+}
+check("/tenor: says where the GIF goes", said, ["#general", "Eve", "the group", "Friends", "the channel you typed it in"]);
+check("/tenor: pictures keep their shape", [fit(498, 280), fit(100, 400), fit(0, 0)], [{ width: 170, height: 96 }, { width: 30, height: 120 }, { width: 170, height: 120 }]);
 
 done();

@@ -132,7 +132,7 @@ export async function runtime(only) {
     // What the settings show for a plugin comes from the plugin itself, once, here: a phone then
     // reads the list without running any plugin.
     const nothing = () => undefined;
-    globalThis.__link = { info: {}, system: [], send: nothing, log: (level, text) => { if (level === "error") throw new Error(text); }, source: n => modules[n],
+    globalThis.__link = { info: { platform: "ios" }, system: [], send: nothing, log: (level, text) => { if (level === "error") throw new Error(text); }, source: n => modules[n],
         native: { now: Date.now, log: nothing, wake: nothing, settingsGen: () => 0, pluginEnabled: () => false, settingSet: () => true } };
     const phone = start({ boot, plugins: [] });
     const made = wanted.map(folder => {

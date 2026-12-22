@@ -408,7 +408,9 @@
    "id": "menu.guild",
    "name": "the menu of a server",
    "what": "Entries in the menu of a server.",
-   "functions": [],
+   "functions": [
+    "serverMenus"
+   ],
    "calls": [
     "navMenu",
     "menuAction"
@@ -739,7 +741,8 @@
    "what": "A small icon or picture inside a line of text.",
    "functions": [
     "iconMarker",
-    "imageMarker"
+    "imageMarker",
+    "imageReady"
    ],
    "calls": [],
    "reactNative": "Rows take icons as data. Says ready when it can draw them; it gets them inside texts.",

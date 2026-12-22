@@ -23,8 +23,8 @@
 // provider fails or is too slow, Discord's Klipy results
 // stay. The media format and locale come from Phoenix's request (a format asked for is the one
 // handed back; Phoenix asks for mp4 and plays search tiles as video, the preview too). Not on
-// Cinder: the provider selector in the picker (only in the plugin's settings) and the /tenor
-// command.
+// Cinder: the provider selector in the picker (only in the plugin's settings). The /tenor command
+// is in command.tsx.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
@@ -32,6 +32,7 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { hostHas } from "cinder/host";
 
+import { tenorCommand } from "./command";
 import * as GiphyProvider from "./giphy";
 import * as TenorProvider from "./tenor";
 
@@ -60,7 +61,7 @@ let cachedCategories: TrendingCategoriesData | null = null;
 const settings = definePluginSettings({
     provider: {
         type: OptionType.SELECT,
-        description: "The provider to use. You can also change this directly in the GIF picker",
+        description: "The provider to use, in the GIF picker and for /tenor",
         options: [
             { label: "Tenor", value: "tenor", default: true },
             { label: "Giphy", value: "giphy" },
@@ -73,9 +74,12 @@ const settings = definePluginSettings({
 const providers = { tenor: TenorProvider, giphy: GiphyProvider };
 const provider = () => settings.store.provider === "klipy" ? null : providers[settings.store.provider as "tenor" | "giphy"];
 
+let locale = "en-US";   // the last one Phoenix asked with
+
 function params(path: string) {
     const q = path.indexOf("?");
     const p = new URLSearchParams(q < 0 ? "" : path.slice(q + 1));
+    locale = p.get("locale") || locale;
     return {
         get: (k: string) => p.get(k) ?? "",
         mediaFormat: p.get("media_format") ?? "",
@@ -129,7 +133,7 @@ export async function replacement(route: string, path: string, body: any): Promi
 // runs Cinder's network callbacks). Undefined when it fails or takes longer than `ms`.
 function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     let out: T | undefined, done = false;
-    promise.then(r => { out = r; done = true; }, e => { done = true; logger.warn("provider request failed", e); });
+    promise.then(r => { out = r; done = true; }, () => { done = true; logger.warn("the provider can't be reached, or its answer makes no sense: Discord's results stay"); });
     N.runJobs?.();
     const clock = () => N.now?.() ?? Date.now();
     const until = clock() + ms;
@@ -138,38 +142,23 @@ function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     return out;
 }
 
-// The shape of an answer, for the log: its type and keys, and the first GIF's keys and links.
-export function describe(v: any): string {
-    const cut = (x: any) => JSON.stringify(x)?.slice(0, 160);
-    const item = (g: any) => g && typeof g === "object"
-        ? `first {${Object.keys(g).join(", ")}} src=${cut(g.src)} gif_src=${cut(g.gif_src)} preview=${cut(g.preview)} width=${cut(g.width)} height=${cut(g.height)}`
-        : `first ${cut(g)}`;
-    if (Array.isArray(v)) return `array(${v.length})${v.length ? " " + item(v[0]) : ""}`;
-    if (v && typeof v === "object") {
-        const list = Object.keys(v).find(k => Array.isArray(v[k]) && v[k].length && typeof v[k][0] === "object");
-        return `object {${Object.keys(v).join(", ")}}${list ? ` ${list}[${v[list].length}] ${item(v[list][0])}` : ""}`;
-    }
-    return cut(v) ?? "undefined";
-}
-
-const described = new Set<string>();
+// Only the kind of search goes into the log, once: never what was searched for or found.
+const logged = new Set<string>();
 
 // Where the host can't wait inside the request (a phone), the answer comes later: the promise goes
 // to Cinder (js/cinder.js httpBody), which answers when it is done, Discord's results after 4.5 s.
 function handle(body: any, req: { route: string, path: string, method: string; }) {
     const route = `${req.method} ${req.route}`;
     const told = (out: any) => {
-        if (!described.has(route)) {
-            described.add(route);
-            logger.info(`${route} path: ${req.path}`);
-            logger.info(`${route} Discord's: ${describe(body)}`);
-            if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
+        if (!logged.has(route)) {
+            logged.add(route);
+            logger.info(`${route}: ${out === undefined ? "Discord's results" : settings.store.provider}`);
         }
         return out;
     };
     const asked = replacement(route, req.path, body);
     if (hostHas("wait")) return told(wait(asked));
-    return asked.then(told, e => { logger.warn("provider request failed", e); return undefined; });
+    return asked.then(told, () => { logger.warn("provider request failed"); return undefined; });
 }
 
 export default definePlugin({
@@ -177,6 +166,11 @@ export default definePlugin({
     description: "Allows you to use Tenor or Giphy GIF search instead of Klipy",
     authors: [Devs.Lunascape, Devs.Ven],
     settings,
+
+    // Klipy is Discord's own and has no search a plugin can ask for a command, so that is Tenor's.
+    commands: [tenorCommand(() => settings.store.provider === "giphy"
+        ? { provider: GiphyProvider, name: "Giphy", locale }
+        : { provider: TenorProvider, name: "Tenor", locale })],
 
     httpResponse: {
         "GET /gifs/search": handle,

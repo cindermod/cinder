@@ -37,6 +37,14 @@ class SiteTests(unittest.TestCase):
         self.assertIn('Zerebos', build.plugin_authors(plugins)['authors'])
         self.assertIn('mailto:contact@inimi.dev', build.team())
 
+    def test_plugin_name_differs_from_folder(self):
+        # secretRingTone ships under its longer display name in the progress table.
+        plugins = build.catalog()
+        names = [name for name, *_ in plugins]
+        self.assertEqual(names.count('SecretRingToneEnabler'), 1)
+        self.assertNotIn('secretRingTone', names)
+        self.assertIn('href="/library#SecretRingToneEnabler"', build.plugin_authors(plugins)['authors'])
+
     def test_guide_examples(self):
         # Listings must show exactly what check_examples.py compiles, even after highlighting.
         examples = build.HERE / 'examples'

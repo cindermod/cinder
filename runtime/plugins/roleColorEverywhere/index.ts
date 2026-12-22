@@ -69,24 +69,28 @@ const settings = definePluginSettings({
     reactorsList: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show role colors in the reactors list (not on Cinder yet)",
+        description: "Show role colors in the reactors list",
+        unavailable: "Not on Cinder yet: names in that window keep Discord's color.",
         restartNeeded: true
     },
     pollResults: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show role colors in the poll results (not on Cinder yet)",
+        description: "Show role colors in the poll results",
+        unavailable: "Not on Cinder yet: names in that window keep Discord's color.",
         restartNeeded: true
     },
     colorChatMessages: {
         type: OptionType.BOOLEAN,
         default: false,
-        description: "Color chat messages based on the author's role color (not on Cinder yet)",
+        description: "Color chat messages based on the author's role color",
+        unavailable: "Not on Cinder yet: messages keep their color.",
         restartNeeded: true
     },
     messageSaturation: {
         type: OptionType.SLIDER,
-        description: "Intensity of message coloring. (not on Cinder yet)",
+        description: "Intensity of message coloring.",
+        unavailable: "Not on Cinder yet: messages keep their color.",
         markers: makeRange(0, 100, 10),
         default: 30
     },

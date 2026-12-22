@@ -3,7 +3,8 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
-import glob, hashlib, os, re, subprocess, sys, tempfile
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import glob, hashlib, os, re, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -28,8 +29,11 @@ def stub_path(t, pm):
 def install_sh(path, script):
     """install.sh's functions (its last line, the call of main, left out), then script, under PATH."""
     with open(os.path.join(REPO, "install", "install.sh")) as f:
-        lib = f.read().rstrip("\n").rsplit("\n", 1)[0]
-    return subprocess.run(["/bin/sh", "-c", lib + "\n" + script], capture_output=True, text=True,
+        lib, entry = f.read().rstrip("\n").rsplit("\n", 1)
+    if entry != 'main "$@"':
+        raise AssertionError("install.sh must end with the call of main")
+    # The installer can exceed Linux's limit for a single argument to sh -c.
+    return subprocess.run(["/bin/sh", "-s"], input=lib + "\n" + script + "\n", capture_output=True, text=True,
                           env={"PATH": path}).stdout
 
 
@@ -78,7 +82,13 @@ def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
     for tool in ("mkdir", "cat", "rm", "printf", "tar", "chmod", "grep", "cut", "head", "sed", "tr"):
         real = subprocess.run(["sh", "-c", f"command -v {tool}"], capture_output=True, text=True).stdout.strip()
         if real.startswith("/"):
-            os.symlink(real, os.path.join(d, tool))
+            try:
+                os.symlink(real, os.path.join(d, tool))
+            except OSError as e:
+                if getattr(e, "winerror", None) != 1314:   # anything but Windows' missing privilege
+                    raise
+                # Windows without Developer Mode: no symlinks for this user
+                raise unittest.SkipTest(f"this system cannot make symlinks for the stand-in tools ({e.strerror})")
     if python:
         with open(os.path.join(d, "python3"), "w") as f:
             f.write(f"""#!/bin/sh
@@ -139,7 +149,7 @@ def test_a_late_discord_download_checks_for_venv_first():
 def test_the_brotli_venv_is_not_in_the_temp_folder():
     """brotli_python's venv is <data>/.brotli-venv, not in $work: on a /tmp mounted noexec its brotli
     module (a C extension) cannot load. Never <data>/venv either: that path is only ever the old
-    scanner's, which linux.py --install removes. A dry run keeps it in $work."""
+    scanner's, which linux.py --install removes. A dry run would have it in $work, and makes none."""
     with tempfile.TemporaryDirectory() as t:
         path = fake_tools(t, py_brotli=False, py_venv=True)
         work, state = os.path.join(t, "work"), os.path.join(t, "state")
@@ -149,6 +159,10 @@ def test_the_brotli_venv_is_not_in_the_temp_folder():
         assert not os.path.exists(os.path.join(state, "venv")) and not os.path.exists(os.path.join(work, "brotli-venv"))
         got = install_sh(path, f"work={work}; state_dir={state}; dry_run=1; brotli_venv")
         assert got == os.path.join(work, "brotli-venv"), got
+        marker = os.path.join(state, ".brotli-venv", "marker")      # (a real install's, from above)
+        open(marker, "w").close()
+        got = install_sh(path, f"work={work}; state_dir={state}; dry_run=1; brotli_python || echo refused; cleanup")
+        assert got == "refused\n" and os.path.isfile(marker) and not os.path.exists(os.path.join(work, "brotli-venv")), got
     with tempfile.TemporaryDirectory() as t:
         assert install_sh(fake_tools(t, py_brotli=True), "brotli_python") == "python3"
 
@@ -186,12 +200,15 @@ def test_patcher_hashes_keep_their_values():
         linux.scanner_binary = lambda: None
         assert linux.patcher_hash() == h.hexdigest()
         # with a scanner its hash joins in: a new cinder-scan rescans
-        with tempfile.NamedTemporaryFile() as f:
+        # delete=False: Windows cannot open a NamedTemporaryFile a second time while it is open
+        with tempfile.NamedTemporaryFile(delete=False) as f:
             f.write(b"\x7fELF scanner")
-            f.flush()
+        try:
             linux.scanner_binary = lambda: f.name
             joined = hashlib.sha256(f"{h.hexdigest()}\0{buildinfo.sha256_file(f.name)}".encode()).hexdigest()
             assert linux.patcher_hash() == joined
+        finally:
+            os.unlink(f.name)
     finally:
         linux.scanner_binary = saved
     h = hashlib.sha256()
@@ -205,5 +222,9 @@ def test_patcher_hashes_keep_their_values():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
+                continue
             print("ok", name)
