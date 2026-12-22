@@ -9,7 +9,7 @@ const C = bootCinder({
     now: () => 1000, pluginEnabled: name => enabled.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     toast: text => { toasts.push(text); return true; },
-}, { allowErrors: /boom/ });
+}, { allowErrors: /(gateway send:3|IgnoreActivities start\w*).*Error/ }   /* (the log has no text of an error) */);
 const [{ default: Toggle }, { default: Ignore }] = await bundle(["plugins/gameActivityToggle", "plugins/ignoreActivities"]);
 const Ordinary = C.definePlugin({ name: "Ordinary", description: "d", authors: [], gatewaySend: {} });
 
@@ -55,6 +55,10 @@ check("started: not held", hold("send:3").startsWith?.("{"), true);
 const real = Ignore.gatewaySend.PRESENCE_UPDATE;
 Ignore.gatewaySend.PRESENCE_UPDATE = () => { throw new Error("boom"); };
 check("one fails: held", hold("send:3")[0], "HOLD");
+Ignore.gatewaySend.PRESENCE_UPDATE = d => ({ ...d, n: 1n });
+check("one makes something that can't be sent: held", hold("send:3")[0], "HOLD");
+Ignore.gatewaySend.PRESENCE_UPDATE = () => () => { };
+check("or no presence at all: held", hold("send:3")[0], "HOLD");
 Ignore.gatewaySend.PRESENCE_UPDATE = real;
 only(null);
 Ignore.start = () => { throw new Error("boom"); };
@@ -68,7 +72,14 @@ only("GameActivityToggle");
 check("a plugin that is off doesn't count", hold("send:3").startsWith?.("{"), true);
 Ordinary.gatewaySend = { PRESENCE_UPDATE() { throw new Error("boom"); } };
 enabled.add("Ordinary"); C.sync();
-check("nor one that protects nothing", hold("send:3").startsWith?.("{"), true);
+const after = () => { const r = C.intercept("send:3", JSON.stringify({ op: 3, d: presence })); return r && !r.startsWith("HOLD") ? names(JSON.parse(r).d) : r.slice(0, 4); };
+check("nor one that protects nothing: what was hidden before it stays hidden", after(), ["Custom Status"]);
+Ordinary.gatewaySend = { PRESENCE_UPDATE: d => ({ ...d, n: 1n }) };
+check("the same when its answer can't be sent", after(), ["Custom Status"]);
+Ordinary.gatewaySend = { PRESENCE_UPDATE() { throw new Error("boom"); } };
+presence.fill = "x".repeat(1 << 19);
+check("a very big one, where a failure takes back what was hidden too: held", after(), "HOLD");
+delete presence.fill;
 check("other commands are never held", C.intercept("send:4", JSON.stringify({ op: 4, d: {} })), "");
 // core/js.cpp has their names for a login that comes before the plugins are loaded.
 const here = new URL("..", import.meta.url);

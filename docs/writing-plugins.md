@@ -46,6 +46,11 @@ These are the steps behind those commands and how to try the result in Discord.
    before relying on context menus, slash commands or toasts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
+   People share that file when they ask for help: never log what somebody typed or received, names or ids.
+   An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
+   piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
+   undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
+   text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
 
 A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
 (see the table below).
@@ -492,6 +497,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   disabled at the ends). Each click closes the menu, as Phoenix's items do: no dragging. `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
+- Taking one of Phoenix's stock items out of `children` hides it. Report, Copy ID, and items about safety
+  or blocked users always stay. Name the ids in `hidesMenuItems: ["edit", "reply"]` as well: on a phone the
+  plugin's settings then say "This plugin hides: edit, reply", and it can hide nothing else there.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
   (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
