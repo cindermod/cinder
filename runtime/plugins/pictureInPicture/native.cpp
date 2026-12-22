@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // PictureInPicture: Phoenix's own floating media player (the `2026-11-media-picture-in-picture`
 // experiment) while the plugin is on. The override itself is core's (core/experiments.cpp, the
 // fixed list in core/experiment_override.h has this plugin's experiment); this file puts the

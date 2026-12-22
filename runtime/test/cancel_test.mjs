@@ -1,4 +1,4 @@
-// Node test: cancelling a message (docs/host-contract.md "Cancelling"). A pre-send or pre-edit
+// Node test: cancelling a message. A pre-send or pre-edit
 // listener that returns { cancel: true } stops the message where the host can stop a request: the
 // answer is CANCEL and the listeners after it aren't asked. The desktop core can't stop one
 // (core/http.cpp only replaces the body): there the message is sent exactly as typed, without any

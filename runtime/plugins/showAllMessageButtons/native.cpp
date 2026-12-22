@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // ShowAllMessageButtons: always show the message hover bar's extra buttons, as if Shift were held.
 //
 // Phoenix (2.0.101321): HoverBar::render (0xa11fd35)(props, window, ...) draws the bar. Its extra

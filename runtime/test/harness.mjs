@@ -11,7 +11,7 @@
 // __native.log goes to impl.log, if given. An error-level line (console.error; report() in
 // cinder.js: a plugin's start, stop or handler threw) also fails the test when it exits, unless
 // opts.allowErrors is set: true, or a RegExp every expected error line matches.
-// A host other than the desktop core (docs/host-contract.md): opts.without lists core/js.cpp
+// A host other than the desktop core: opts.without lists core/js.cpp
 // functions it doesn't have (they are not there at all), and impl may also give HOST_ONLY ones.
 //
 // bootCinder(impl, opts): fakeNative(impl, opts) as globalThis.__native, then js/cinder.js run;
