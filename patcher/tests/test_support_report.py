@@ -94,6 +94,10 @@ def test_health_link_is_not_read(tmp_path):
 
 @pytest.mark.parametrize("error,expected", [
     ("could not read the release manifest: <urlopen error [Errno 101] Network is unreachable>", "Update check: failed (offline)"),
+    ("Cinder could not check for updates.\n<urlopen error [Errno 101] Network is unreachable>", "Update check: failed (offline)"),
+    ("Cinder could not check for updates.\n" + report.net.UNTRUSTED, "Update check: failed (certificate not trusted)"),
+    ("download failed: " + report.net.UNTRUSTED, "Update download: failed (certificate not trusted)"),
+    ("Cinder could not check for updates.\n" + NOTE, "Update check: failed"),
     ("download failed: offline", "Update download: failed (offline)"),
     ("offline", "Update: failed (offline)"),
     ("could not read the release manifest: HTTP Error 404: " + NOTE, "Update check: failed (HTTP 404)"),

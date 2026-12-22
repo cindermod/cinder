@@ -177,7 +177,7 @@ a message with `flags: 64` from a `BUILT_IN` command does not create an ephemera
 Check whether your checkout includes `runtime/test/phone.mjs`. If it does not, use a separate
 checkout of `runtime/ios-plugins` with its own tools dependencies. Copy just the plugin folder
 and test into that checkout. Keep the same plugin source on both hosts. Read the phone checkout's
-`docs/host-contract.md` for the features it provides. Run `node runtime/host/table.mjs --check`
+`runtime/host/contract.json` for the features it provides. Run `node runtime/host/table.mjs --check`
 before adding a plugin to distinguish existing host problems from your changes.
 
 For the generated ShowMeTheTime example, save this as `runtime/test/phone_signature_test.mjs`

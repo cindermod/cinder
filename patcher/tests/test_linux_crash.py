@@ -113,7 +113,7 @@ def test_a_scan_that_fails_in_itself_twice_is_remembered():
         assert list(state(h.root)["failed"]) == ["another"]
 
 
-def test_a_start_with_cinder_forgets_a_failed_scan():
+def test_a_start_with_cinder_clears_a_failed_scan():
     with temp_root() as h:
         linux.scan_failed(h.root, KEY, "the scan failed (cinder-scan exited with 3)")
         assert linux.exited(h.root, KEY, 0, 200, told()[1]) == 0
@@ -237,7 +237,10 @@ def test_launcher_text():
         text = open(linux.write_launcher(conf, t)).read()
     assert "--retry) shift; rm -f \"$rt/stock\" \"$rt/told\" \"$data/launcher-state.json\" ;;" in text
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
-    assert f'--exited "$want" "$rc" "$secs"' in text and f"[ $? = {linux.EXIT_STOCK} ] && stock" in text
+    # Keep the crash handler's status before logging, then use it to decide whether to restart stock.
+    exited = text[text.index('--exited "$want" "$rc" "$secs"'):].splitlines()
+    assert [line.strip() for line in exited[1:3]] == ["told=$?", 'say "$said"']
+    assert exited[3].strip().startswith(f'[ $told = {linux.EXIT_STOCK} ] && stock "$@"')
     assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
     assert text.count('exec "$bin" "$@"') == 2   # stock(), and Cinder uninstalled from the question
 

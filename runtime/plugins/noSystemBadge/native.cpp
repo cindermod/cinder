@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoSystemBadge: no unread badge on the taskbar button, and the plain tray icon instead of the
 // unread one, as Vencord's stubs out Discord's setBadge and setSystemTrayIcon (the tray: unread only;
 // the in-call, muted and deafened icons stay).

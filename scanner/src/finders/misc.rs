@@ -164,7 +164,8 @@ pub fn viewport(s: &Scan) -> R<Fields> {
 /// `_lx_scroll_handle`: Interactivity's tracked_scroll_handle, from gpui's div prepaint.
 pub fn scroll_handle(s: &Scan) -> R<Fields> {
     let mut offs = BTreeSet::new();
-    for &f in s.lx_scan(r"\xc6[\x40-\x47]\x6a\x00", None, Some(0x100)).keys() {
+    // `[r + 0x6a]`; r12, which canary 2.0.102113 uses, takes one byte more (0x24)
+    for &f in s.lx_scan(r"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", None, Some(0x100)).keys() {
         let mut loads: HashMap<String, i64> = HashMap::new();
         let (mut bounds, mut clear): (Option<String>, Option<String>) = (None, None);
         for x in s.lx_body(f, Some(0x100))? {
