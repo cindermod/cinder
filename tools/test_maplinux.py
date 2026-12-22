@@ -333,45 +333,6 @@ def test_stock_folder_must_name_the_build():
             mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
 
 
-# --- the map in linux.py
-
-def test_linux_py_accepts_the_signed_map():
-    """A map the adapter made, signed with a made-up key, is the one linux.py's map path takes
-    for that binary (and only that binary)."""
-    sys.path.insert(0, os.path.join(os.path.dirname(HERE), "patcher"))
-    import linux
-    import map_pubkey
-    password = "made-up test password, not Cinder's key"
-    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
-    saved = (map_pubkey.PUBLIC_KEY, platform.machine, os.environ.get("CINDER_MAP_URL"))
-    with tempfile.TemporaryDirectory() as d, scanners(d):
-        stock = stock_folder(d)
-        path, _ = mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
-        signed = mp.sign_file(path, password, pub)
-        root = os.path.join(d, "data")
-        write(os.path.join(root, "maps", NAME), open(path, "rb").read())
-        binary = os.path.join(stock, "bin", "discord-phoenix")
-        try:
-            map_pubkey.PUBLIC_KEY = pub
-            platform.machine = lambda: "x86_64"
-            os.environ.pop("CINDER_MAP_URL", None)
-            got = linux.map_symbols(binary, linux.sha256_file(binary), root)
-            assert got == {"version": "linux-" + linux.sha256_file(binary)[:12],
-                           "symbols": {n: {"rva": int(s["rva"], 16), "head": s["head"]}
-                                       for n, s in signed["symbols"].items()},
-                           "fields": signed["fields"]}
-            assert linux.PATCH_SOURCE[0].startswith("Cinder used the signed patch map")
-            other = stock_folder(os.path.join(d, "other"), make_elf(code=CODE[:-1] + b"\xcc"))
-            other_bin = os.path.join(other, "bin", "discord-phoenix")
-            assert linux.map_symbols(other_bin, linux.sha256_file(other_bin), root) is None
-            map_pubkey.PUBLIC_KEY = base64.b64encode(ed25519.public_key(b"\1" * 32)).decode()
-            assert linux.map_symbols(binary, linux.sha256_file(binary), root) is None   # not our key
-        finally:
-            map_pubkey.PUBLIC_KEY, platform.machine = saved[:2]
-            if saved[2] is not None:
-                os.environ["CINDER_MAP_URL"] = saved[2]
-
-
 # --- fetch
 
 def test_fetch_makes_the_linux_map():

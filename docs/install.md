@@ -42,10 +42,11 @@ once when they first run a build that includes the welcome.
 
 ## After a Discord update
 
-Setup can take longer the first time you open a new Discord build. Windows and Linux can
-use a matching [signed patch map](patch-maps.md) to save time. If no map fits, Cinder can
-check the build on your computer. The Mac launcher checks new builds locally.
-You can leave setup running without downloading a map yourself.
+Setup can take longer the first time you open a new Discord build. On Linux and Mac, Cinder
+checks the build on your computer; on Linux that takes a second or two. If something in that
+build needs correcting, Linux gets a small [signed fix](build-fixes.md) by itself, also later,
+without a new Cinder version. Windows can use a matching [signed patch map](patch-maps.md) to
+save time, and checks the build itself when no map fits. You don't have to download anything.
 
 If the compatibility check offers **Pause Cinder**, **Skip update** or **Uninstall Cinder**,
 choose **Pause Cinder** to keep using regular Discord while you wait for support. **Skip update**

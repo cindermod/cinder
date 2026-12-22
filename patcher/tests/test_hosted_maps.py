@@ -220,25 +220,8 @@ def linux_map(binary, build):
     return sign(m)
 
 
-def test_linux_picks_the_map_by_the_binarys_hash(tmp_path, monkeypatch):
-    """linux.py doesn't know the build or channel: the index's stock hashes pick the map, and the
-    map is cached in <root>/maps."""
-    import linux
-    import platform
-    phoenix = tmp_path / "discord-phoenix"
-    phoenix.write_bytes(STOCK)
-    mine, other = linux_map(STOCK, "2.0.101989"), linux_map(b"another binary", "2.0.102000")
-    tree(str(tmp_path / "srv"), [mine, other])
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    root = tmp_path / "data"
-    with serve(str(tmp_path / "srv")) as (base, hits):
-        monkeypatch.setenv("CINDER_MAP_URL", base)
-        got = linux.map_symbols(str(phoenix), sha(STOCK), str(root))
-        assert hits == ["/maps/index.json", "/maps/stable-linux-x64-2.0.101989.json"]   # not the other build's
-    assert got["symbols"] == {"gateway_peek": {"rva": 0x1040, "head": "4157"}}
-    assert "signed patch map" in linux.PATCH_SOURCE[0]
-    assert (root / "maps" / "stable-linux-x64-2.0.101989.json").is_file()
+def test_a_binarys_hash_picks_the_map_when_the_build_is_not_known(tmp_path):
+    tree(str(tmp_path / "srv"), [linux_map(STOCK, "2.0.101989"), linux_map(b"another binary", "2.0.102000")])
     names = mapapply._hosted_names(json.load(open(tmp_path / "srv" / "maps" / "index.json")), LINUX,
                                    {"discord-phoenix": sha(b"another binary")})
     assert [n for n, _ in names] == ["stable-linux-x64-2.0.102000.json"]

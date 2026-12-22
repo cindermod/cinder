@@ -486,34 +486,6 @@ def test_installer_build_step_refuses_a_bad_map(tmp_path, monkeypatch):
     assert found is None                           # a stable map for a canary install
 
 
-def test_linux_symbols_from_a_map(tmp_path, monkeypatch):
-    """linux.py takes a map's symbols for a binary whose sha256 is the map's stock_sha256 (Linux
-    maps have no edits: the binary isn't patched), and refuses maps for other binaries."""
-    import linux
-    phoenix = tmp_path / "Discord"
-    phoenix.write_bytes(STOCK)
-    m = {"format": 1, "status": "verified-static", "discord": {"build": BUILD, "platform": "linux", "arch": "x64",
-                                                            "channel": "stable"},
-         "cinder_min": "0.36.0", "files": {"Discord": {"stock_sha256": sha(STOCK), "patched_sha256": sha(STOCK)}},
-         "edits": [], "symbols": {"gateway_peek": {"rva": "0x1040", "head": "4157"}}, "fields": {"x": 1},
-         "missing": [], "checks": {}, "signature": None}
-    path = tmp_path / "map.json"
-    path.write_text(json.dumps(sign(m)))
-    monkeypatch.setenv("CINDER_MAP_URL", str(path))
-    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
-    import platform
-    monkeypatch.setattr(platform, "machine", lambda: "x86_64")
-    got = linux.map_symbols(str(phoenix), sha(STOCK), str(tmp_path))
-    assert got == {"version": f"linux-{sha(STOCK)[:12]}", "symbols": {"gateway_peek": {"rva": 0x1040, "head": "4157"}},
-                   "fields": {"x": 1}}
-    assert "signed patch map" in linux.PATCH_SOURCE[0]
-    assert linux.map_symbols(str(phoenix), "0" * 64, str(tmp_path)) is None          # another binary
-    assert "experimental" in linux.PATCH_SOURCE[0]
-    path.write_text(json.dumps(sign({**m, "edits": [{"file": "Discord", "patch": "x", "offset": "0x0", "old": "00",
-                                                       "new": "01"}]})))
-    assert linux.map_symbols(str(phoenix), sha(STOCK), str(tmp_path)) is None        # a Linux map never patches
-
-
 @pytest.mark.parametrize("path", ["../x", "/x", "C:/file", "x\\..\\y", "x//file", "./file", "CON", "a:stream"])
 def test_signed_paths_must_be_relative(path):
     m, _ = make_map(files={path: {}})

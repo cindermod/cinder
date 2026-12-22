@@ -1858,12 +1858,11 @@ linux_install() {
    scan_replay
 }
 
-# How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
-# ($CINDER_MAP_URL, the bundle's maps folder, or cinder.inimi.dev/maps) when one matches the binary, else the local scan
-# (experimental). linux.py writes the line to runtime/patch-source.txt.
+# How linux.py got this Discord build's symbols (docs/build-fixes.md): its own scan, and the signed
+# fixes for the build if there are any. linux.py writes the line to runtime/patch-source.txt.
 patch_source() {
    if [ -n "$dry_run" ]; then
-      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
+      vlog "would scan this Discord build, and use its signed fixes from ${CINDER_FIXES:-cinder.inimi.dev/fixes} if it has any"
       return 0
    fi
    [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
