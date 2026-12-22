@@ -1797,8 +1797,9 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             std::string list;
             for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
             if (list.empty()) list = "(the one starting then)";
-            vp_log("js: READY waited %u ms for the plugins to start and went on without: %s (they see the next "
-                   "READY: a reconnect or a restart)", kReadyStartupWaitMs, list.c_str());
+            // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
+            vp_log("js: READY waited %llu ms for the plugins to start and went on without: %s (they see the next "
+                   "READY: a reconnect or a restart)", (unsigned long long)(plat::now_ms() - t0), list.c_str());
             cinder_health("startup", "READY", false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};
