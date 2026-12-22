@@ -3,6 +3,7 @@
 #include "core/seh.h"
 #include "core/wpath.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cmath>
 #include <cstring>
@@ -49,7 +50,7 @@ constexpr size_t kTableOff = 0x60;     // ThemeDef: colour table
 size_t g_id_off = 0xc24;
 const char* const kBaseNames[kBases] = {"dark", "light", "midnight", "darker"};
 
-bool g_ready = false;
+std::atomic<bool> g_ready{false};
 std::mutex g_mu;
 std::vector<std::string> g_tokens;                 // index -> name
 std::unordered_map<std::string, int> g_token_idx;  // name -> index
@@ -64,6 +65,9 @@ std::vector<ThemeInfo> g_themes;
 int g_mention = -1;              // index of the colour of user mentions, -1: not found
 std::vector<int> g_header;       // the colours that role headers can have, by what was painted
 uint32_t* g_screen = nullptr;    // the table resolved last, if it is one we may keep
+// Discord may have made its theme before the resolver was hooked: themes_first_frame looks once.
+enum Start { S_LOOK, S_REPAINT, S_DONE };
+std::atomic<int> g_start{S_LOOK};
 
 // Every colour table we have written: its base and the values it had before.
 struct Patched { int base; std::vector<std::pair<int, uint32_t>> old; };
@@ -688,8 +692,54 @@ void themes_reload() {
     if (g_ready) load_all();
 }
 
+void themes_first_frame(void* app) {
+    if (g_start.load(std::memory_order_relaxed) == S_DONE || !g_ready || !app) return;
+    static ULONGLONG next = 0;   // UI thread only, as all of this
+    if (g_start == S_LOOK) {
+        next = 0;
+        std::lock_guard<std::mutex> lk(g_mu);
+        uint64_t tag = 0;
+        uint8_t* p = nullptr;
+        uint8_t* theme = current_handle(app, tag, p);
+        uint32_t* t = theme ? table_of(tag, p) : nullptr;
+        if (!t) {
+            g_start = S_DONE;
+            vp_log("themes: start: the current theme can't be read");
+            return;
+        }
+        int base = base_of_theme(theme);
+        if (g_tables.count(t)) {
+            g_start = S_DONE;
+            vp_log("themes: start: hooked before Discord made its theme (%zu overrides)", g_over[base].size());
+            return;
+        }
+        // Now, so that what is drawn from here on has the colours already. What was drawn before, and the colours Discord
+        // keeps outside the table, need the repaint; that can't run inside a frame.
+        g_builtins_done = true;
+        patch_builtins();
+        g_last_base = base;
+        g_screen = live_table(tag, p);
+        patch_table(g_screen, base);
+        tell_colors(g_screen ? g_screen : t);
+        g_start = g_over[base].empty() ? S_DONE : S_REPAINT;
+        vp_log("themes: start: Discord made its theme before the hook, %zu overrides written now", g_over[base].size());
+        if (g_start == S_DONE) return;
+    }
+    ULONGLONG now = GetTickCount64();
+    if (now < next) return;
+    // A request is dropped when no window can take it within 2 s: then the next frame after that asks again.
+    bool asked = modal_run_ui([](const void*, void* ui, void*) {
+        if (g_start.exchange(S_DONE) != S_REPAINT) return;
+        bool ok = repaint(ui);
+        native_page_request_redraw();
+        vp_log("themes: start: %s", ok ? "repainted" : "repaint faulted");
+    });
+    if (asked) next = now + 2500;
+}
+
 void themes_apply(void* app) {
     if (!g_ready || !app) return;
+    g_start = S_DONE;
     {
         std::lock_guard<std::mutex> lk(g_mu);
         g_builtins_done = true;

@@ -1,0 +1,9 @@
+@echo off
+rem Builds and runs test\theme_start_test.cpp (ui\themes.cpp: an enabled theme at a start). MSVC.
+setlocal
+cd /d "%~dp0.."
+call "C:\Program Files\Microsoft Visual Studio\18\Community\VC\Auxiliary\Build\vcvars64.bat" >nul 2>&1 || exit /b 1
+if not exist out mkdir out
+if not defined MINHOOK set MINHOOK=third_party\minhook\include
+cl /nologo /O1 /MT /EHsc /std:c++20 /W3 /I. /Ithird_party\json /I%MINHOOK% test\theme_start_test.cpp /Fo:out\theme_start_test.obj /Fe:out\theme_start_test.exe >out\theme_start_test.log 2>&1 || (type out\theme_start_test.log & exit /b 1)
+out\theme_start_test.exe

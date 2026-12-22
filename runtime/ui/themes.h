@@ -34,6 +34,10 @@ void themes_reload();
 // a frame (a click or switch callback), with Phoenix's App*.
 void themes_apply(void* app);
 
+// From the hooks that draw, on the UI thread: at the first frame after themes_init, uses the enabled themes and the plugins'
+// colours if Discord made its theme before the hook was in. Does nothing after that.
+void themes_first_frame(void* app);
+
 std::vector<ThemeInfo> themes_list();
 void themes_set_enabled(const std::string& file, bool on);
 std::wstring themes_dir();
