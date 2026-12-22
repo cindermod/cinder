@@ -76,6 +76,31 @@ const start = async (plugins = [], { discord, system } = {}) => {
     d.select(undefined);
     await p.settle();
     check("none", SelectedChannelStore.getChannelId() ?? null, null);
+    // Discord's engine starts again: nothing is left of the old choice, also when the new one has none yet.
+    d.select("20");
+    await p.settle();
+    p.host.disconnect(p.discord.session);
+    check("gone with the client", [SelectedChannelStore.getChannelId() ?? null, SelectedGuildStore.getGuildId() ?? null, selects.at(-1)], [null, null, null]);
+    d.selected = undefined;
+    const { session } = p.startDiscord(d.files);
+    p.C.paneChannel("20");   // as if something had been left behind
+    await p.settle();
+    check("a new client that shows none says so", SelectedChannelStore.getChannelId() ?? null, null);
+    d.select("20");
+    await p.settle();
+    check("and it goes on", SelectedChannelStore.getChannelId(), "20");
+    // The same client, gone for a while: it says again what is open.
+    p.host.state(session, "navigate", "missing");
+    check("gone for a while", SelectedChannelStore.getChannelId() ?? null, null);
+    p.host.state(session, "navigate", "yes");
+    await p.settle();
+    check("there again, with the channel that is open", SelectedChannelStore.getChannelId(), "20");
+    // Discord without that part: still "none", never the old one.
+    const { "stores/SelectedChannelStore.tsx": _, ...files } = d.files;
+    p.startDiscord(files);
+    p.C.paneChannel("20");
+    await p.settle();
+    check("a client that can't tell yet", SelectedChannelStore.getChannelId() ?? null, null);
 }
 {   // ---- the clipboard ----
     const { d, p } = await start();

@@ -16,7 +16,7 @@ export default host => {
                     if (!told.has(t)) { told.add(t); host.log("info", `plugins can't make up ${t} on phones`); }
                     return false;
                 }
-                if (!d?.id || !d.channel_id) return false;
+                if (!d?.id || !d.channel_id || !host.mayUse()) return false;
                 const { id, channel_id } = d;
                 if (t === "MESSAGE_CREATE") return host.send("show", { id, channel_id, ...allowed("inject", t, d), content: text(d.content) });
                 // Plugins hand over the whole message. What is as Discord has it stays out of it.
