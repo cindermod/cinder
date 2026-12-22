@@ -123,9 +123,11 @@ const problems = [], known = new Set();
 const report = (id, text) => { if (id in KNOWN) known.add(id); else problems.push(`${id}: ${text}`); };
 let count = 0;
 const settings = new Set();
-for (const entry of entries) {
-    await bundle([entry]);
-    const p = C.plugins.at(-1), def = p.settings?.def ?? {};
+const before = C.plugins.length;
+await bundle(entries);
+check("each defines one plugin", C.plugins.length - before, entries.length);
+for (const [i, entry] of entries.entries()) {
+    const p = C.plugins[before + i], def = p.settings?.def ?? {};
     const { outputFiles: [{ text: code }] } = await build({ ...pluginBuildOptions(R, path.join(R, entry), path.join(R, "out/unused.js")), write: false });
     const native = cpp.filter(t => t.includes(`"${p.name}"`)).join("\n"), u = usage(code);
     const setNatively = k => new RegExp(String.raw`cinder_setting_set\w*\([^;]*"${k}"`).test(native);

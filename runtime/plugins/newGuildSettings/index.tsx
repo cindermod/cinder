@@ -62,7 +62,7 @@ const settings = definePluginSettings({
     },
     showAllChannels: {
         description: "Show all channels automatically",
-        unavailable: "Not on Cinder yet. You can pick channels yourself in Browse Channels.",
+        unavailable: "Not on Cinder yet: a new server shows the channels that Discord picks.",
         type: OptionType.BOOLEAN,
         default: true
     }
