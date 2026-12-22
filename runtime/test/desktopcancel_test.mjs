@@ -10,15 +10,18 @@ const logs = [], toasts = [];
 let now = 1000;
 const off = new Set();   // plugins switched off
 const settled = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+// The core's waitIO: the thread waits (here really, for ms), and the time goes on meanwhile.
+const sleeper = new Int32Array(new SharedArrayBuffer(4));
+const waitIO = ms => { const t = Date.now(); Atomics.wait(sleeper, 0, 0, ms); now += Date.now() - t; return false; };
 const C = bootCinder({
     now: () => now, pluginEnabled: n => !off.has(n), log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
-    composerAtEnter: () => true, runJobs: () => globalThis.dc?.jobs?.(), toast: m => { toasts.push(String(m)); return true; },
+    composerAtEnter: () => true, runJobs: () => globalThis.dc?.jobs?.(), waitIO, toast: m => { toasts.push(String(m)); return true; },
 }, { allowErrors: /Listener encountered|boom/ });
 check("windows core with its Enter hook: message.cancel", [C.host.has("message.cancel"), C.host.full()], [true, false]);
 
 const calls = [], gates = {};
-globalThis.dc = { calls, xlate: 0, files: 0, phase: "enter", fguard: { calls: 0, saw: [], gate: true }, late: { calls: 0, thens: 0, saw: [], reject: false, answer: null }, jobs: () => { const D = globalThis.dc; if (D.phase === "request" && D.late.answer) { const a = D.late.answer; D.late.answer = null; a(); } }, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
+globalThis.dc = { calls, seen: [], timer: { other: 0, inner: null }, xlate: 0, files: 0, phase: "enter", fguard: { calls: 0, saw: [], gate: true }, late: { calls: 0, thens: 0, saw: [], reject: false, answer: null }, jobs: () => { const D = globalThis.dc; if (D.phase === "request" && D.late.answer) { const a = D.late.answer; D.late.answer = null; a(); } }, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
 await bundle({ ts: `
     import definePlugin from "@utils/types";
     const D = globalThis.dc;
@@ -104,6 +107,33 @@ await bundle({ ts: `
             if (m.content.includes("keyfail")) return { then(_, no) { no(new Error("boom")); } };
             return { then(ok) { m.content = m.content.replace("key", "***"); ok(); } };
         } });
+    // (one that only looks: what a listener is given, text and flags)
+    export const SeeSilent = definePlugin({ name: "SeeSilent", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o) { if (m.content.includes("seesil")) D.seen.push([m.content, o.flags & (1 << 12)]); } });
+    // (one that makes a message silent the Vencord way: "@silent " in front)
+    export const MkSilent = definePlugin({ name: "MkSilent", description: "d", authors: [],
+        onBeforeMessageSend(_, m) { if (m.content.includes("mksilent")) m.content = "@silent " + m.content; } });
+    // (a protecting check that waits for a timer of its own, or of a shared module, or never answers;
+    // one whose timer sends a request itself)
+    export const TimerGuard = definePlugin({ name: "TimerGuard", description: "d", authors: [], protects: "timed checks",
+        onBeforeMessageSend(_, m) {
+            const C = globalThis.__cinder;
+            if (m.content.includes("thang")) return { then() { } };
+            const set = m.content.includes("tshared") ? C.timers.setTimeout : setTimeout;
+            if (!/tguard|tshared|tnest/.test(m.content)) return;
+            return { then(ok) {
+                set(() => {
+                    if (m.content.includes("tnest")) {
+                        const t = Date.now();
+                        D.timer.inner = [C.http("req:POST /channels/:id/messages", "/channels/1/messages", 0, JSON.stringify({ content: "tguard inner", nonce: "2" })), Date.now() - t];
+                    }
+                    m.content += " (checked)"; ok();
+                }, 300);
+            } };
+        } });
+    // (a protecting edit listener)
+    export const EditGuard = definePlugin({ name: "EditGuard", description: "d", authors: [], protects: "edits",
+        onBeforeMessageEdit(_, __, m) { if (m.content.includes("edbreak")) throw new Error("boom"); } });
 ` }, { imports: BOOT_IMPORTS });
 C.sync();
 const body = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1", ...extra });
@@ -114,7 +144,8 @@ const reset = () => { calls.length = 0; logs.length = 0; toasts.length = 0; };
 reset();
 check("a listener cancels at Enter: CANCEL (the core keeps the box: text, attachments, reply bar)", C.preSend("please veto this", "1"), "CANCEL");
 check("... the protecting one ran first, the ones after the canceller weren't asked", calls, ["Guard", "Replace", "Veto"]);
-check("... nothing is left over for a request", rest("please veto this").content, "please veto this");
+calls.length = 0;
+check("... nothing is left over for a request: it asks them all again, and the cancel refuses it", [C.http(SEND, "/channels/1/messages", 0, body("please veto this")), calls], ["{}", ["Guard", "Replace", "Veto"]]);
 // (no Enter run matched: that request ran all of them, as one that never passed Enter would)
 
 // ---- not cancelled: one run, the request gets what Enter changed ----------------------------------
@@ -364,6 +395,90 @@ dc.phase = "enter"; dc.late.reject = false;
     process.off("unhandledRejection", count);
     check("one that sets the reply target or the stickers and answers with a promise that fails: no unhandled rejection", unhandled, 0);
 }
+
+// ---- "@silent ": plugins never see it, at Enter or on the request; the check at Enter holds ----------
+// (Phoenix's Enter hook has the text as typed; its request has it without "@silent " and flag 1 << 12)
+const SILENT = 1 << 12;
+reset();
+check("@silent and a slow protecting check: kept in the box, held", C.preSend("@silent keylate s", "11"), "HOLD");
+gates.late.ok(); await settled();
+check("... through: the note asks for Enter", toasts.some(t => /press Enter/.test(t)), true);
+calls.length = 0;
+check("... Enter again (the box still has \"@silent \"): sent", C.preSend("@silent keylate s", "11"), "");
+{
+    const b = body("keylate s", { flags: SILENT }), r = C.http(SEND, "/channels/11/messages", 0, b);
+    const a = JSON.parse(r === "" ? b : r);
+    check("... the request as Phoenix sends it: the check counts, nobody asked again, silent", [a.content, a.flags, calls], ["***late s", SILENT, []]);
+}
+reset(); dc.seen.length = 0;
+C.preSend("@silent seesil a", "11");
+check("a listener at Enter gets the text without \"@silent \", and the flag", dc.seen, [["seesil a", SILENT]]);
+dc.seen.length = 0;
+rest("seesil b", { flags: SILENT }, "11");
+check("... on the request the same", dc.seen, [["seesil b", SILENT]]);
+C.preSend("@silent seesil r", "11");
+{
+    // (should Phoenix keep the prefix after all: it goes back, without a flag Phoenix didn't set)
+    const a = rest("@silent seesil r", undefined, "11");
+    check("Phoenix kept \"@silent \": the run still counts, the text as typed, no flag added", [a.content, a.flags], ["@silent seesil r", undefined]);
+}
+C.preSend("mksilent x", "11");
+{
+    const a = rest("mksilent x", undefined, "11");
+    check("a listener that puts \"@silent \" in front at Enter: the flag, not the text", [a.content, a.flags], ["mksilent x", SILENT]);
+    const b = rest("mksilent y", undefined, "11");
+    check("... on the request the same", [b.content, b.flags], ["mksilent y", SILENT]);
+}
+
+// ---- a check that waits for a timer finishes inside the request ---------------------------------
+// (the request waits on Phoenix's HTTP thread, holding the JS lock: the JS thread's timers can't run)
+reset();
+{
+    let t = Date.now();
+    C.runAs("Replace", () => setTimeout(() => { dc.timer.other++; }, 0));   // another plugin's timer, due
+    const a = rest("tguard x");
+    check("a protecting check with a 300 ms timer, on the request: done, with its change", a.content, "tguard x (checked)");
+    check("... well within the time limit", Date.now() - t < 2000, true);
+    check("... another plugin's timer didn't run meanwhile (only the JS thread runs it)", dc.timer.other, 0);
+    t = Date.now();
+    check("... a timer of a shared module it set: the same", rest("tshared x").content, "tshared x (checked)");
+    check("... (quick too)", Date.now() - t < 2000, true);
+    C.tick();
+    check("the other plugin's timer runs on the JS thread's next tick", dc.timer.other, 1);
+    toasts.length = 0;
+    const b = rest("tnest x");
+    check("a timer of it that sends a request: the outer check finishes", b.content, "tnest x (checked)");
+    check("... the inner request doesn't open a second wait: refused at once", [dc.timer.inner?.[0], dc.timer.inner?.[1] < 1000], ["{}", true]);
+}
+
+// ---- the request refuses what must not go: "{}", which Discord turns down -----------------------
+// (the desktop core can't stop a request, but replaces its body before it is sent)
+reset();
+check("a protecting listener fails on the request: refused", C.http(SEND, "/channels/1/messages", 0, body("break it")), "{}");
+check("... the note says why, as at Enter", toasts, ["Not sent: Guard (protects secrets) failed. Try again."]);
+reset();
+{
+    const t = Date.now();
+    check("a protecting listener never answers on the request: refused after its time", C.http(SEND, "/channels/1/messages", 0, body("thang x")), "{}");
+    check("... after the 5 s limit, not before", Date.now() - t >= 4900, true);
+    check("... the note", toasts, ["Not sent: TimerGuard (protects timed checks) took too long. Try again."]);
+}
+reset(); dc.fguard.gate = false;
+check("a protecting listener cancels on the request (it saw the files): refused", C.http(SEND, "/channels/1/messages", 0, body("fguard pic", { attachments: [{ id: "0", filename: "a.png" }] })), "{}");
+check("... the note names it", toasts, ["Not sent: FileGuard cancelled it. Try again."]);
+dc.fguard.gate = true;
+reset();
+check("an ordinary listener cancels on the request: refused, as in Vencord", C.http(SEND, "/channels/1/messages", 0, body("please veto")), "{}");
+check("... the note names it", toasts, ["Not sent: Veto cancelled it. Try again."]);
+reset();
+check("a protecting edit listener fails: the edit refused", C.http("req:PATCH /channels/:id/messages/:id", "/channels/1/messages/2", 0, JSON.stringify({ content: "edbreak" })), "{}");
+check("... the note says the edit wasn't saved (Discord answers 200 to {})", toasts, ["Edit not saved: EditGuard (protects edits) failed. Try again."]);
+reset();
+check("two messages in quick succession, the first refused", C.http(SEND, "/channels/1/messages", 0, body("break one")), "{}");
+check("... the second goes, changed as usual", rest("teh second").content, "the second");
+check("... one note, for the first", toasts.length, 1);
+reset();
+check("an ordinary listener that fails on the request: the message goes, without its change", rest("rejects x").content, "rejects x");
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
 reset();

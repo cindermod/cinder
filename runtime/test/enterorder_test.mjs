@@ -34,24 +34,30 @@ const C = bootCinder({
     toast: m => {
         toasts.push(String(m));
         const n = /Not sent: (\w+)/.exec(String(m))?.[1];
-        if (n && !(GUARDS.has(n) && on(n))) badToast ??= `a not-sent toast names ${n}, which is off or protects nothing`;
+        // (any plugin that is on may be named for its own cancel on the request: refused, as in Vencord)
+        const cancelled = /Not sent: \w+ cancelled it/.test(String(m)) && G.phase === "request" && G.cancelledAny.has(n);
+        if (n && !cancelled && !(GUARDS.has(n) && on(n))) badToast ??= `a not-sent toast names ${n}, which is off or protects nothing`;
         return true;
     },
 }, { allowErrors: /Listener encountered|listener failed|boom/ });
 
 // G.phase: "enter" (preSend) or "request"; at Enter a call may answer later, on the request at once.
-const G = { starts: {}, legit: {}, cancelled: false, cancelledBy: new Set(), phase: "enter", pending: [] };
+const G = { starts: {}, legit: {}, cancelled: false, cancelledBy: new Set(), cancelledAny: new Set(), phase: "enter", pending: [] };
 globalThis.eo = G;
 const ends = (name, st, cancel) => {
     const live = G.starts[name] === st && on(name);
     if (live && !cancel) (G.legit[name] ??= new Set()).add(st);
-    if (live && cancel) { G.cancelled = true; G.cancelledBy.add(name); if (G.inPreSend && GUARDS.has(name)) G.enterCancel ??= name; }
+    // (cancelledAny: for this message, at Enter too: an ordinary answer from Enter is carried to the request)
+    if (live && cancel) { G.cancelled = true; G.cancelledBy.add(name); G.cancelledAny.add(name); if (G.inPreSend && GUARDS.has(name)) G.enterCancel ??= name; }
 };
 G.call = (name, st, apply) => {
     if (G.phase === "enter") G.asked.add(name);   // (at an Enter or in its run in the background)
     const r = rnd(), cancel = rnd() < 0.06;
-    if (r < 0.08) throw new Error("boom");
-    if (G.phase === "request" || r < 0.4) { ends(name, st, cancel); return apply(cancel); }
+    if (r < 0.08) { if (G.phase === "request" && GUARDS.has(name) && on(name) && G.starts[name] === st) G.guardFailed = true; throw new Error("boom"); }
+    if (G.phase === "request" || r < 0.4) {
+        if (G.phase === "request" && cancel && G.starts[name] === st && on(name)) G.reqCancel = name;   // (called on the request itself)
+        ends(name, st, cancel); return apply(cancel);
+    }
     // Answers as thenables that call back at once once settled (Node can't run promise jobs inside the
     // core's synchronous waits; the core's runJobs does): within the wait at Enter, or later (pending)
     const t = thenable();
@@ -85,14 +91,14 @@ await bundle({ ts: `
 const set = (n, v) => { enabled.set(n, v); C.syncOne(n); };
 const marks = (content, n) => [...content.matchAll(new RegExp(` ${MARK[n]}(\\d+)`, "g"))].map(m => +m[1]);
 
-let failures = 0, sent = 0, kept = 0;
+let failures = 0, sent = 0, kept = 0, refused = 0;
 const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${log.join(", ")}`, false, true); };
 for (let run = 0; run < RUNS; run++) {
     for (const n of ALL) set(n, false);
     const atStart = ALL.filter(() => rnd() < 0.65);
     for (let i = atStart.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [atStart[i], atStart[j]] = [atStart[j], atStart[i]]; }   // any order in the row
     for (const n of atStart) set(n, true);
-    G.legit = {}; G.asked = new Set(); G.toggled = new Set(); G.pending.length = 0; toasts.length = 0; warns.length = 0; badToast = null;
+    G.legit = {}; G.cancelledAny = new Set(); G.asked = new Set(); G.toggled = new Set(); G.pending.length = 0; toasts.length = 0; warns.length = 0; badToast = null;
     const ch = String(run);   // a channel of its own each run: no run left over from the last
     const text = "m";
     const log = [`on: ${atStart.join("+") || "none"}`];
@@ -117,12 +123,20 @@ for (let run = 0; run < RUNS; run++) {
         // let go: its request follows
         // (the answers still to come of ordinary listeners asked at Enter: here by now, as the request
         // waits for them; one that never comes would hold it up to 5 s)
-        G.phase = "request"; G.cancelled = false; G.cancelledBy.clear(); warns.length = 0;
+        G.phase = "request"; G.cancelled = false; G.guardFailed = false; G.reqCancel = null; G.cancelledBy.clear(); warns.length = 0;
         for (const p of G.pending) if (!p.done && !GUARDS.has(p.name)) { p.done = true; p.ok(); }
         const files = rnd() < 0.3;   // (with files: the ones that looked at them are asked again)
         if (files) log.push("with files");
         const a = C.http(SEND, `/channels/${ch}/messages`, 0, JSON.stringify({ content: text, nonce: "1", ...(files ? { attachments: [{ id: "0", filename: "a.png" }] } : {}) }));
         if (a === "CANCEL") { fail("the request was cancelled on a core that can't cancel", log); return true; }
+        // refused ("{}": Discord turns it down) only for a cancel there or a protecting plugin that failed there
+        if (a === "{}") {
+            refused++;
+            log.push("refused");
+            if (!G.cancelledAny.size && !G.guardFailed) fail("refused, though nothing cancelled and no protecting plugin failed on the request", log);
+            return true;
+        }
+        if (G.reqCancel) fail(`${G.reqCancel} cancelled on the request, and it went out`, log);
         sent++;
         const content = a === "" ? text : JSON.parse(a).content;
         log.push(`sent: ${content}`);
@@ -152,5 +166,5 @@ for (let run = 0; run < RUNS; run++) {
     for (const p of G.pending) if (!p.done) { p.done = true; p.no(new Error("boom")); }
     now += 20000; C.tick(); await settled();
 }
-check(`${RUNS} random orders of events at Enter (seed ${SEED}): the rule holds (${sent} sent, ${kept} times kept in the box)`, failures, 0);
+check(`${RUNS} random orders of events at Enter (seed ${SEED}): the rule holds (${sent} sent, ${refused} refused, ${kept} times kept in the box)`, failures, 0);
 done();

@@ -12,16 +12,19 @@
 // elsewhere (a phone) the answer comes later (js/cinder.js httpBody): the listeners after an async
 // one run when it is done, and one whose plugin was switched off meanwhile is left out, its changes
 // undone. A listener that returns { cancel: true } stops the message: the listeners after it aren't
-// asked (docs/host-contract.md "Cancelling"), and where the host can stop a request
-// (__cinder.host.full()) it isn't sent. The desktop core can't stop one yet: there the message goes
-// out exactly as the user typed it, without any listener's changes, and that is logged (never half
-// changed).
+// asked (docs/host-contract.md "Cancelling"), and it isn't sent. Where the host can stop a request
+// (__cinder.host.full()) it stops it; the desktop core can't, so there js/cinder.js refuses it: the
+// body becomes "{}", which Discord turns down, so Phoenix shows the message as failed and nothing of
+// it leaves (C.protectFailed, httpStep). At Enter the desktop core keeps it in the box (preSend).
 // A listener that fails or runs out of time only loses its own changes: what the listeners before it
 // changed stays (on a phone, the body after each finished listener is handed to js/cinder.js
 // through info.progress, which is what a timeout sends). Listeners of plugins that protect
 // something (definePlugin({ protects })) run first; when one of them fails or runs out of time, the
-// message isn't sent where the host can stop it (C.protectFailed), and goes out as before elsewhere.
+// message isn't sent (C.protectFailed: stopped, or refused as above).
 // Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
+// "@silent " in front of a message: Discord takes it off and sends the silent flag instead. Listeners
+// never see it, at Enter or on the request: the text is without it and options.flags has 1 << 12.
+// One that a listener puts in front goes the same way (unsilence).
 import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
 
@@ -30,16 +33,23 @@ const C = globalThis.__cinder;
 const sendListeners = new Set();
 const editListeners = new Set();
 
-// { value, ok }: ok false when it failed or did not finish within 5 s (its changes are undone).
-function settle(v) {
-    if (!v || typeof v.then !== "function") return { value: v, ok: true };
-    let out, done = false, ok = false;
-    v.then(r => { out = r; done = ok = true; }, e => { done = true; console.error("[MessageEvents] listener failed", e); });
-    N.runJobs();
-    const until = Date.now() + 5000;
-    while (!done && Date.now() < until) N.waitIO(50);
-    if (!done) console.warn("[MessageEvents] async listener did not finish within 5 s; sent without its changes");
-    return { value: out, ok };
+// { value, ok, done }: ok false when it failed or did not finish within 5 s (done false; its changes
+// are undone).
+// o: the listener's plugin; its timers run during the wait (C.waitHere), no other plugin's.
+function settle(v, o) {
+    if (!v || typeof v.then !== "function") return { value: v, ok: true, done: true };
+    const got = C.waitHere(v, 5000, [o]);
+    if (got.done && !got.ok) console.error("[MessageEvents] listener failed", got.error);
+    if (!got.done) console.warn("[MessageEvents] async listener did not finish within 5 s; sent without its changes");
+    return { value: got.value, ok: got.ok, done: got.done };
+}
+
+const SILENT = 1 << 12, SILENT_RE = /^@silent\s+/;
+// A leading "@silent " in m's text becomes the silent flag in o (plugins never see it).
+function unsilence(m, o) {
+    if (typeof m?.content !== "string" || !SILENT_RE.test(m.content)) return;
+    m.content = m.content.replace(SILENT_RE, "");
+    o.flags = (o.flags ?? 0) | SILENT;
 }
 
 const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
@@ -64,7 +74,7 @@ const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 // reuse(l, st): the answer this listener gave at Enter for this message ({ r, c, fits }), used once
 // instead of calling it again; fits() false (it read what the message turned out to have) asks it
 // again.
-function run(listeners, what, fresh, keep, over, done, running, key, pick, left, finished, reuse) {
+function run(listeners, what, fresh, keep, over, done, running, key, pick, left, finished, reuse, cancelledBy) {
     const owner = l => C.ownerOf(l);
     const list = [...listeners].filter(pick);
     const waits = C.host.has("wait");
@@ -115,17 +125,17 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
                 running(owner(l));
                 let r = pre ? pre.r : C.callOwned(l, undefined, ...c.args);   // under the owner that added it
                 if (waits) {
-                    const got = settle(r);
+                    const got = settle(r, owner(l));
                     if (!live(l, st)) { if (once(i)) i--; continue; }   // switched off meanwhile (on again: once more)
                     if (pre && !pre.fits()) { i--; continue; }   // it read a reply or files it couldn't see at Enter: asked again
-                    if (!got.ok) { if (lost(l, st, "failed or took too long")) return true; continue; }
+                    if (!got.ok) { if (lost(l, st, got.done ? "failed" : "took too long")) return true; continue; }
                     r = got.value;
                 } else if (r && typeof r.then === "function") {
                     const after = v => {
                         if (over()) return false;
                         if (!live(l, st)) return from(once(i) ? i : i + 1);   // switched off meanwhile: left out (on again: once more)
                         if (pre && !pre.fits()) return from(i);
-                        if (cancelled(v)) return true;
+                        if (cancelled(v)) { cancelledBy?.(owner(l)); return true; }
                         keep(c); finished?.(owner(l)); done();
                         return from(i + 1);
                     };
@@ -137,7 +147,7 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
                         return from(i + 1);
                     });
                 }
-                if (cancelled(r)) return true;
+                if (cancelled(r)) { cancelledBy?.(owner(l)); return true; }
                 keep(c); finished?.(owner(l)); done();
             } catch (e) {
                 console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
@@ -158,7 +168,7 @@ const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 const guarding = l => !!C.protects(C.ownerOf(l));
 const ordinary = l => !guarding(l);
 const onSend = base => (body, info) => {
-    const { path, isAnswered, progress, running, guardsLeft, finished } = info;
+    const { path, isAnswered, progress, running, guardsLeft, finished, cancelledBy } = info;
     // the listeners that ran at Enter (preSend below), in the start they ran in: never twice
     const ran = ranAtEnter.get(info);
     const pick = ran ? l => base(l) && !ran.has(l) : base;
@@ -189,7 +199,7 @@ const onSend = base => (body, info) => {
         };
         return { m, o, args: [channelId, m, o, props] };
     };
-    const keep = c => { state.m = c.m; state.o = c.o; };
+    const keep = c => { unsilence(c.m, c.o); state.m = c.m; state.o = c.o; };
     const done = () => progress?.(sendBody(body, state.m, state.o));
     // The answers given at Enter by listeners that run here all the same (after one that is asked
     // again, as it read what the message turned out to have, or a promise still to come): each its
@@ -214,7 +224,7 @@ const onSend = base => (body, info) => {
         return { r: k.r, c, fits: () => fits(k.c.rd, body) };
     });
     return thenDo(run(sendListeners, "MessageSendHandler", fresh, keep, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:POST /channels/:id/messages", pick, guardsLeft, finished, reuse),
+        done, o => running?.(o), "req:POST /channels/:id/messages", pick, guardsLeft, finished, reuse, cancelledBy),
     cancelled => cancelled ? C.CANCEL : sendBody(body, state.m, state.o));
 };
 
@@ -229,7 +239,7 @@ function sendBody(body, messageObj, options) {
     return out;
 }
 
-const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft, finished }) => {
+const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft, finished, cancelledBy }) => {
     if (![...editListeners].some(pick) || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
     const state = { m: { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] } };
@@ -237,7 +247,7 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
     const keep = c => { state.m = c.m; };
     const done = () => progress?.({ ...body, content: state.m.content });
     return thenDo(run(editListeners, "MessageEditHandler", fresh, keep, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick, guardsLeft, finished),
+        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick, guardsLeft, finished, undefined, cancelledBy),
     cancelled => cancelled ? C.CANCEL : { ...body, content: state.m.content });
 };
 
@@ -259,7 +269,7 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
 // only from inside Phoenix's own Enter. Failed, or not through PROTECT_MS after Enter: the toast
 // that it wasn't sent, and the text stays.
 const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000;
-const prepared = [];   // { channelId, typed, state, steps, ran, carry, at }: for enterSend
+const prepared = [];   // { channelId, typed, plain, silent, state, steps, ran, carry, at }: for enterSend
 const waiting = new Map();   // channelId -> a run still at work in the background, or through ("ready")
 const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
 const DEFAULT_MENTIONS = () => ({ parse: ["users", "roles", "everyone"], repliedUser: true });
@@ -272,15 +282,9 @@ function notSent(o, why) {
     return "CANCEL";
 }
 
-// A promise's answer if it comes within ms (the core's runJobs / waitIO run its jobs meanwhile).
-function settleFor(v, ms) {
-    const got = { done: false, ok: false, value: undefined };
-    v.then(r => { got.value = r; got.done = got.ok = true; }, () => { got.done = true; });
-    N.runJobs();
-    const until = Date.now() + ms;
-    while (!got.done && Date.now() < until) N.waitIO(10);
-    return got;
-}
+// A promise's answer if it comes within ms (the core's runJobs / waitIO run its jobs meanwhile, and
+// the timers of o, the listener's plugin: C.waitHere).
+const settleFor = (v, ms, o) => C.waitHere(v, ms, [o], 10);
 
 // A run at Enter: the listeners in order, each on copies of its own (fresh), which become the message
 // once it finished (keep), as on the request (run above). A listener counts only in the start of
@@ -288,8 +292,12 @@ function settleFor(v, ms) {
 // switched on again meanwhile, it runs once more (once). run.ran: listener -> the start it ran in.
 function newRun(text, channelId) {
     const run = { channelId, typed: text, ran: new Map(), steps: [], rerun: new Set(), carry: null, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
+    // (the listeners get it as the request will have it: "@silent " off, the silent flag on)
     run.m = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     run.o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0 };
+    unsilence(run.m, run.o);
+    run.plain = run.m.content;
+    run.silent = run.plain !== text;
     run.channel = ChannelStore.getChannel(channelId);
     run.list = [...[...sendListeners].filter(guarding), ...[...sendListeners].filter(ordinary)];
     return run;
@@ -359,6 +367,7 @@ function ended(run, l, st, c, v, before) {
 const keepAt = (run, c) => {
     run.m = { content: c.m.content, tts: !!c.m.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
     run.o = { allowedMentions: clone(c.o.allowedMentions), flags: c.o.flags };
+    unsilence(run.m, run.o);
 };
 const startOf = l => C.startOf(C.ownerOf(l));
 const liveAt = (l, st) => sendListeners.has(l) && startOf(l) === st;
@@ -398,7 +407,7 @@ function step(run, i, atEnter) {
             continue;
         }
         const later_ = r && typeof r.then === "function";
-        if (later_) r = once(r);
+        if (later_) r = C.runAs(o, once, undefined, r);   // (its then() is its plugin's code)
         if (c.rd.set) {   // it sets the reply or the stickers: asked again on the request (its answer, a promise too, isn't waited for)
             if (!later_ && r?.cancel) return "CANCEL";
             ended(run, l, st, c, undefined, before);
@@ -409,7 +418,7 @@ function step(run, i, atEnter) {
                 run.carry = { l, st, r, c, base: c.base, pending: true };
                 break;
             }
-            const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
+            const got = atEnter ? settleFor(r, ENTER_WAIT_MS, o) : { done: false };
             if (!got.done) { later(run, i, r, c, o, st, before); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
             if (!got.ok) return notSent(o, "failed");
@@ -419,7 +428,7 @@ function step(run, i, atEnter) {
         ended(run, l, st, c, r, before);
     }
     run.entry = run.ran.size || run.carry ? {
-        channelId: run.channelId, typed: run.typed, state: snap(run), steps: run.steps, ran: run.ran, carry: run.carry, at: nowMs(),
+        channelId: run.channelId, typed: run.typed, plain: run.plain, silent: run.silent, state: snap(run), steps: run.steps, ran: run.ran, carry: run.carry, at: nowMs(),
     } : null;
     return "DONE";
 }
@@ -524,7 +533,11 @@ const carriedAtEnter = new WeakMap();   // a request's info -> listener -> its a
 function enterSend(body, info) {
     if (!prepared.length || typeof body?.content !== "string") return;
     const channelId = info.path.split("/")[2], t = body.content.trim();
-    const i = prepared.findIndex(e => e.channelId === channelId && e.typed.trim() === t && nowMs() - e.at <= PREPARED_MS);
+    // The text as the listeners got it ("@silent " off, as Phoenix sends it), or as typed: then
+    // Phoenix kept the prefix after all, and it goes back in front, without the flag (raw).
+    const ok = e => e.channelId === channelId && nowMs() - e.at <= PREPARED_MS;
+    let i = prepared.findIndex(e => ok(e) && e.plain.trim() === t), raw = false;
+    if (i === -1) { i = prepared.findIndex(e => ok(e) && e.silent && e.typed.trim() === t); raw = i !== -1; }
     if (i === -1) return;
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed
@@ -543,7 +556,8 @@ function enterSend(body, info) {
     // Enter knew neither tts nor the flags (it saw them as off): the request's own stay, with what the
     // listeners there turned on ("@silent", a TTS message held or cancelled and sent again).
     const out = { ...body, content: state.m.content, tts: !!state.m.tts || !!body.tts };
-    const flags = (body.flags ?? 0) | (state.o.flags ?? 0);
+    let flags = (body.flags ?? 0) | (state.o.flags ?? 0);
+    if (raw) { out.content = "@silent " + out.content; if (!((body.flags ?? 0) & SILENT)) flags &= ~SILENT; }
     if (flags) out.flags = flags; else delete out.flags;
     if (!sameMentions(state.o.allowedMentions, DEFAULT_MENTIONS())) {
         const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
