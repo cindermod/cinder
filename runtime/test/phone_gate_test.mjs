@@ -224,7 +224,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
 {   // ---- nothing is put into a name, so nothing can get out: whoever reads it, and however a request is made ----
     const { endPass, hasPass, pass, settle, uploaded } = await import("../host/react-native/lib/filenames.js");
     const PLAIN = /^[ -~]*$/, names = ["holiday-anna.png", "letter.pdf"];
-    const open = () => { const files = names.map((filename, i) => ({ filename, currentSize: i + 1 })); pass(files); return files; };
+    const open = () => { endPass(); const files = names.map((filename, i) => ({ filename, currentSize: i + 1 })); pass(files); return files; };
     const moment = async n => { for (let i = 0; i < n; i++) await null; };
     // Every way to look at a file while its pass is open: the uploader, Discord's events, a draft that is saved, a label.
     const readers = {
@@ -249,7 +249,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("the same as text", hasPass(JSON.stringify(asks(f))), true);
     // Its place is remembered too, or the message would ask a second time.
     uploaded(JSON.stringify(asks(open())), { attachments: names.map((n, i) => ({ id: String(i), upload_filename: `text/${n}` })) });
-    check("and its message knows the files", settle({ attachments: names.map((n, i) => ({ id: String(i), filename: "x", uploaded_filename: `text/${n}` })) }).body?.attachments.map(a => a.filename), names);
+    check("and its message knows the files", settle({ body: { attachments: names.map((n, i) => ({ id: String(i), filename: "x", uploaded_filename: `text/${n}` })) } }).body?.attachments.map(a => a.filename), names);
     f = open();
     check("one after the other", f.map(x => hasPass(asks([x]))), [true, true]);
     f = open();
@@ -270,9 +270,19 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     f = open();
     check("with a file that has no pass", hasPass({ files: [...asks(f).files, { filename: "other.png" }] }), false);
     f = open();
-    const body = asks(f);
-    pass([]);
-    check("over with the next answer", hasPass(body), false);
+    const other = [{ filename: "b.png", currentSize: 9 }], mine = pass(f), two = pass(other);
+    check("another message's pass leaves this one alone", [hasPass(asks([f[0]])), hasPass(asks(other)), hasPass(asks([f[1]]))], [true, true, true]);
+    f = open();
+    const first = pass(f, "1"), second = pass(other, "2");
+    check("only in its own chat", [hasPass(asks([f[0]]), "2"), hasPass(asks(other), "1"), hasPass(asks([f[0]]), "1"), hasPass(asks(other), "2")], [false, false, true, true]);
+    f = open();
+    const over = pass(f, "1"), open2 = pass(other, "2");
+    endPass(over);
+    check("over with its own message, and only that", [hasPass(asks(f), "1"), hasPass(asks(other), "2")], [false, true]);
+    f = open();
+    pass([f[0]]); pass([f[1]]);
+    check("two messages' files in one request: no pass", hasPass(asks(f)), false);
+    for (const status of ["CANCELED", "REMOVED_FROM_MSG_DRAFT"]) { f = open(); f[0].status = status; check(`an upload that is ${status}`, hasPass(asks([f[0]])), false); }
     let threw = false;
     f = open();
     try { hasPass({ get files() { throw Error("x"); } }); } catch (e) { threw = true; }
@@ -280,6 +290,96 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     f = open();
     endPass();
     check("afterwards each file is as it was", f.map(x => Object.getOwnPropertyDescriptor(x, "filename").value), names);
+}
+{   // ---- whatever a request carries is looked at to its end, or it waits ----
+    const file = more => ({ id: "0", filename: MINE, ...more }), deep = n => { let v = { attachments: [file()] }; for (let i = 0; i < n; i++) v = { x: v }; return v; };
+    const known = async b => { let place; await b.end(http(b.p).post({ url: "/channels/1/attachments", body: { files: [{ id: "0", filename: MINE, file_size: 1 }] } }).then(r => { place = r.body.attachments[0].upload_filename; })); b.server.sent.length = 0; return place; };
+    const waits = {
+        "files beside the body": { body: { content: "x" }, attachments: [{ name: "files[0]", file: { uri: "file:///x" }, filename: MINE }] },
+        "files without a body": { attachments: [{ name: "file", file: {}, filename: MINE }] },
+        "a field with a message": { fields: [{ name: "payload_json", value: JSON.stringify({ attachments: [file()] }) }] },
+        "a file somewhere else in the request": { body: { content: "x" }, extra: { list: [file()] } },
+        "a form with only a text": { body: { _parts: [["payload_json", JSON.stringify({ attachments: [file()] })]] } },
+        "JSON in JSON": { body: { payload_json: JSON.stringify({ attachments: [file()] }) } },
+        "a hundred levels deep": { body: deep(100) },
+        "deeper than anybody can look": { body: deep(100000) },
+        "bytes": { body: new TextEncoder().encode(JSON.stringify({ attachments: [file()] })) },
+        "bytes that are no JSON": { body: new Uint8Array([8, 1, 18, 4]) },
+        "a mark in front": { body: `\ufeff${JSON.stringify({ attachments: [file()] })}` },
+        "a text object": { body: new String(JSON.stringify({ attachments: [file()] })) },
+        "JSON that is cut off": { body: `{"attachments":[{"filename":"${MINE}"` },
+        "toJSON": { body: { toJSON: () => ({ attachments: [file()] }) } },
+        "a new file with a long id": { body: { attachments: [file({ id: "123456789012345678" })] } },
+        "a system's form": { body: { append() { }, getAll() { } } },
+        "a map": { body: { attachments: new Map([["0", file()]]) } },
+        "a circle": (() => { const body = { content: "x" }; body.me = body; return { body }; })(),
+        "a link to a file nobody knows": { body: { embeds: [{ image: { url: `attachment://${MINE}` } }] } },
+    };
+    for (const [what, more] of Object.entries(waits)) {
+        const b = await begin();
+        check(`${what}: waits`, [await b.end(http(b.p).post({ url: "/channels/1/messages", ...more })), b.server.sent.length, b.d.alerts.length], ["waits", 0, 1]);
+    }
+    // The same forms with a file that has its name: they go.
+    for (const [what, make] of Object.entries({
+        "an ordinary message": f => ({ body: { content: "x", attachments: [f] } }), "a hundred levels deep": f => { let v = { attachments: [f] }; for (let i = 0; i < 100; i++) v = { x: v }; return { body: v }; },
+        "JSON in JSON": f => ({ body: { payload_json: JSON.stringify({ attachments: [f] }) } }), "toJSON": f => ({ body: { toJSON: () => ({ attachments: [f] }) } }), "text": f => ({ body: JSON.stringify({ attachments: [f] }) }),
+    })) {
+        const b = await begin(), place = await known(b);
+        check(`${what}, with a file that has its name: goes`, [await b.end(http(b.p).post({ url: "/channels/1/messages", ...make({ id: "0", filename: MINE, uploaded_filename: place }) })), LEAK.test(JSON.stringify(b.server.sent[0]?.body)), b.d.alerts.length], [200, false, 0]);
+    }
+    // What the user writes is no request, whatever it looks like, and nothing else that is ordinary waits.
+    const text = JSON.stringify({ attachments: [file()] });
+    for (const [what, more] of Object.entries({ "a message about JSON": { body: { content: text } }, "a command's text": { body: { data: { options: [{ name: "x", value: text }] } } }, "no body": {}, "a plain text": { body: "attachments are nice" },
+        "a date, a number": { body: { at: new Date(0), n: new Number(5) } }, "Discord's other options": { body: { content: "x" }, headers: { a: "b" }, signal: new AbortController().signal, retries: 3, onRequestCreated() { } } })) {
+        const b = await begin();
+        check(`${what}: goes`, [await b.end(http(b.p).post({ url: "/channels/1/messages", ...more })), b.server.sent.length, b.d.alerts.length], [200, 1, 0]);
+        if (more.body?.content === text) check("and isn't changed", b.server.sent[0].body.content, text);
+    }
+    const u = await begin();
+    check("an upload with a file beside it: waits", [await u.end(http(u.p).post({ url: "/channels/1/attachments", body: { files: [] }, attachments: [{ file: {}, filename: MINE }] })), u.server.sent.length], ["waits", 0]);
+}
+{   // ---- a question is about one message ----
+    const b = await begin({ crashed: NAMES }), up = filename => { const r = http(b.p).post({ url: "/channels/1/attachments", body: { files: [{ filename, id: "0" }] } }); r.catch(() => { }); return r; };
+    up(MINE); await spin(b.p); b.p.discord.fire(60000); up("Anna passport 2.png"); await spin(b.p);
+    check("two uploads of one chat: two questions", [b.d.alerts.length, b.server.sent.length], [2, 0]);
+    await b.answer("Send anyway");
+    check("one answer sends one", b.server.sent.map(s => s.body.files[0].filename), ["Anna passport 2.png"]);
+    // Of one message with several files there is one.
+    const c = await begin({ crashed: NAMES }), files = [1, 2, 3].map(i => c.up.file(`Anna passport ${i}.png`));
+    c.p.discord.r(ACTIONS).default.sendMessage("1", { content: "three" }, true, { attachmentsToUpload: files }); await spin(c.p);
+    await c.answer("Send anyway"); await spin(c.p, 40);
+    check("a message with three files: one question, and all go", [c.d.alerts.length, c.names()], [1, files.map(f => f.device)]);
+}
+{   // ---- what was allowed ends with its message, and with nothing else ----
+    // Later, by the clock of Discord's engine.
+    const hours = (n, b) => { const { Date: clock } = b.x.p.discord.ctx, now = clock.now.bind(clock); clock.now = () => now() + n * 3600000; return b.up(); };
+    // How Discord's own function for a message goes on after the user's answer.
+    const begun = async (how, more) => { const x = await begin({ crashed: NAMES, files: { [ACTIONS]: () => ({ default: { sendMessage: how, editMessage() { }, _sendMessage() { }, getSendMessageOptions() { } } }) }, ...more }), f = { filename: MINE, currentSize: 5 };
+        x.p.discord.r(ACTIONS).default.sendMessage("1", { content: "x" }, true, { attachmentsToUpload: [f] })?.catch?.(() => { }); await spin(x.p); await x.answer("Send anyway"); return { x, f, up: (channel = "1") => { const r = http(x.p).post({ url: `/channels/${channel}/attachments`, body: { files: [{ filename: f.filename, file_size: 5, id: "0" }] } }); r.catch(() => { }); return x.end(r); } }; };
+    const never = () => new Promise(() => { });
+    let b = await begun(never);
+    check("while it is on its way: goes", await b.up(), 200);
+    b = await begun(never);
+    check("a video that takes an hour to convert: goes", await hours(1, b), 200);
+    b = await begun(never);
+    check("nobody hears of it again: not for ever", await hours(3, b), "waits");
+    b = await begun(never);
+    check("the same file in another chat: waits", await b.up("9"), "waits");
+    b = await begun(() => Promise.reject(Object.assign(Error("failed"), { status: 500 })));
+    check("it has failed: waits", await b.up(), "waits");
+    b = await begun(never); b.f.status = "CANCELED";
+    check("it was cancelled: waits", await b.up(), "waits");
+    b = await begun(async () => { });
+    check("Discord calls it sent and still uploads: goes", await b.up(), 200);
+    b = await begun(async () => { });
+    check("but not an hour later", await hours(1, b), "waits");
+    b = await begun(never);
+    b.x.p.discord.r(ACTIONS).default.sendMessage("1", { content: "again" }, true, { attachmentsToUpload: [b.f] }); await spin(b.x.p);
+    check("sent anew: that is another message, with its own question", [b.x.d.alerts.length, await b.up()], [2, "waits"]);
+    b = await begun(never);
+    await b.x.end(http(b.x.p).post({ url: "/channels/2/messages", body: { content: "another chat" } }));
+    b.x.p.discord.r(ACTIONS).default.sendMessage("2", { content: "photo" }, true, { attachmentsToUpload: [{ filename: "Anna passport 3.png" }] }); await spin(b.x.p); await b.x.answer("Send anyway");
+    check("another chat's message and answer in between: goes", await b.up(), 200);
 }
 {   // ---- the same with the whole phone: a request that can't be read, while a pass is open ----
     const b = await begin({ crashed: NAMES }), file = b.up.file(MINE);
@@ -344,10 +444,10 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     for (const [what, make] of Object.entries(ways)) for (const own of [false, true]) {
         const b = await begin({ upload: { own } }), f = b.up.file(MINE);
         await b.end(b.up.upload("1", f));
-        const [url, body] = make(b.up.payload([f]));
-        check(`${what}${own ? ", named from another field" : ""}: sent, under the name it was uploaded under`, [await b.post(url, body), b.leaks(), b.names().filter(n => n !== "there already.png").every(n => n === b.server.sent[0].body.files[0].filename)], [200, [], true]);
+        const [url, body] = make(b.up.payload([f])), post = (u, x) => /messages\/5$/.test(u) ? b.end(http(b.p).patch({ url: u, body: x })) : b.post(u, x);
+        check(`${what}${own ? ", named from another field" : ""}: sent, under the name it was uploaded under`, [await post(url, body), b.leaks(), b.names().filter(n => n !== "there already.png").every(n => n === b.server.sent[0].body.files[0].filename)], [200, [], true]);
         const [url2, body2] = make([{ id: "0", filename: MINE, uploaded_filename: "0c5e/never_seen.png" }]);
-        check(`${what}: an upload that Cinder didn't see isn't sent`, [await b.post(url2, body2), b.leaks(), b.d.alerts.map(a => [a.title, a.buttons.map(x => x.text)])], ["waits", [], [["Not sent yet", ["Send anyway", "Not now"]]]]);
+        check(`${what}: an upload that Cinder didn't see isn't sent`, [await post(url2, body2), b.leaks(), b.d.alerts.map(a => [a.title, a.buttons.map(x => x.text)])], ["waits", [], [["Not sent yet", ["Send anyway", "Not now"]]]]);
         await b.answer("Not now");
         check(`${what}: nor after "Not now"`, [b.server.sent.length, b.leaks()], [2, []]);
     }
@@ -355,7 +455,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("a form with a file", [await b.post("/channels/1/messages", { _parts: [["files[0]", { uri: "file:///x", name: MINE, type: "image/png" }]] }), b.leaks()], ["waits", []]);
     check("a body that is text already", [await b.post("/channels/1/messages", JSON.stringify({ attachments: [{ id: "0", filename: MINE }] })), b.leaks()], ["waits", []]);
     b.d.alerts.length = 0;
-    check("an old file, no file, no JSON", [await b.post("/channels/1/messages", { attachments: [{ id: "123456789012345678", filename: "old.png" }] }), await b.post("/guilds/1/roles", { name: "attachments" }), await b.post("/x", "plain text"), b.d.alerts], [200, 200, 200, []]);
+    check("an old file in an edit, no file, no JSON", [await b.end(http(b.p).patch({ url: "/channels/1/messages/5", body: { attachments: [{ id: "123456789012345678", filename: "old.png" }] } })), await b.post("/guilds/1/roles", { name: "attachments" }), await b.post("/x", "plain text"), b.d.alerts], [200, 200, 200, []]);
     // Discord's answer to an upload, in another order.
     const c = await begin();
     await c.post("/channels/1/attachments", { files: [{ id: "7", filename: "Anna passport.png" }, { id: "8", filename: "Anna passport.pdf" }] });
