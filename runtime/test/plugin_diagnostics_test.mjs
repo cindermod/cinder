@@ -9,13 +9,13 @@ assert.deepEqual(diagnose(readFileSync(new URL("../../docs/portable-plugin/index
 assert.deepEqual(codes(plugin('patches: [{ find: "menu", replacement: { match: /a[,}]/, replace: "$self.run()" } }]')), ["webpack-patch"]);
 assert.deepEqual(codes('import { findByCodeLazy as lookup } from "@webpack"; const module = lookup("prefix");'), ["webpack-patch"]);
 assert.deepEqual(codes('import * as W from "@webpack"; W.findByCode("hello");'), ["webpack-patch"]);
-assert.deepEqual(codes(`
+assert.deepEqual(codes(String.raw`
     import type { findByCode } from "@webpack";
     import { findStore, findByProps } from "@webpack";
     type Example = { patches: [{ find: string }], start(): void };
     // definePlugin({ patches: [{}] })
     const hint = "findByCode()";
-    const pattern = /definePlugin\u005c\u005c({patches:\u005c\u005c[1\u005c\u005c]}/;
+    const pattern = /definePlugin\(\{patches:\[1\]\}\)/;
     findStore("GuildStore"); findByProps("getGuild");
     export default definePlugin({ patches: [], start(){ return "abc".replace(/a/, "b"); } });
 `), []);
@@ -42,6 +42,7 @@ for (const read of [
     'return [prefs.store["first"], prefs.use(["second"]).second]',
     'const { first, second } = prefs.store',
     'return prefs.store[name]',
+    'return [prefs?.store.first, prefs.store?.second]',
     'return build(prefs.plain)',
 ]) assert.deepEqual(codes(settings + plugin(`settings: prefs, start() { ${read}; }`)), []);
 assert.deepEqual(codes(plugin("options: { forgotten: { type: OptionType.STRING } }")), ["unused-setting"]);
