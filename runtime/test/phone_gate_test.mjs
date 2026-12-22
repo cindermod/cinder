@@ -551,7 +551,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         for (const [what, make] of Object.entries(others)) {
             b.server.sent.length = 0;
             const status = await b.post(...make([{ id: "0", filename: MINE, uploaded_filename: f.uploadedFilename }])), text = JSON.stringify(b.server.sent.at(-1)?.body);
-            check(`${what}${without.length ? `, without ${without.join(" and ")}` : ""}: goes at once, under the name of the upload`, [status, text.includes(under), LEAK.test(text), text.includes("b.png"), b.d.alerts.length], [200, true, false, what.includes("new"), 0]);
+            check(`${what}${without.length ? `, without ${without.join(" and ")}` : ""}: goes at once, under the name of the upload`, [status, text.includes(under), LEAK.test(text), /"b\.png"/.test(text), b.d.alerts.length], [200, true, false, what.includes("new"), 0]);
         }
     }
     // The message named the file before it was uploaded, and Discord takes the name for the message from elsewhere.
