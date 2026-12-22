@@ -86,7 +86,8 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
-/// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
+/// indent 2). "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
+/// build. --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
 /// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
 /// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
@@ -140,14 +141,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         (None, Some(t)) => t.join().map_err(|_| "hashing the binary failed")??,
         (None, None) => sha256_file(path)?,
     };
-    let mut syms = serde_json::Map::new();
-    for (n, rva, head) in &found.symbols {
-        syms.insert(n.clone(), serde_json::json!({"rva": rva, "head": head}));
-    }
-    let mut fields = serde_json::Map::new();
-    for (n, v) in &found.fields { fields.insert(n.clone(), serde_json::json!(v)); }
-    let map = serde_json::json!({"version": format!("linux-{}", &sha[..12]), "symbols": syms, "fields": fields});
-    let text = serde_json::to_string_pretty(&map)?;
+    let text = serde_json::to_string_pretty(&cinder_scan::check::map(img.system, &found.symbols, &found.fields, &sha))?;
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
@@ -172,6 +166,122 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+/// The time and peak memory of a command, on stderr.
+fn stats(what: &str, t: Instant) {
+    eprintln!("cinder-scan: {what} {:.2} s, peak RSS {} MiB", t.elapsed().as_secs_f64(), status_kib("VmHWM") / 1024);
+}
+
+/// Options and positional arguments: `flags` take no value, every other `--x` takes one.
+fn options(args: &[String], flags: &[&str], valued: &[&str]) -> Result<(Vec<String>, Vec<(String, String)>), String> {
+    let (mut pos, mut opts, mut i) = (Vec::new(), Vec::new(), 0);
+    while i < args.len() {
+        let a = &args[i];
+        if flags.contains(&a.as_str()) { opts.push((a.clone(), String::new())); i += 1; continue; }
+        if valued.contains(&a.as_str()) {
+            let v = args.get(i + 1).ok_or_else(|| format!("{a} needs a value"))?;
+            opts.push((a.clone(), v.clone()));
+            i += 2;
+            continue;
+        }
+        if a.starts_with("--") { return Err(format!("unknown option {a}")); }
+        pos.push(a.clone());
+        i += 1;
+    }
+    Ok((pos, opts))
+}
+
+fn opt<'o>(opts: &'o [(String, String)], name: &str) -> Option<&'o str> {
+    opts.iter().rev().find(|o| o.0 == name).map(|o| o.1.as_str())
+}
+
+/// `check <binary> [--json] [--baseline map.json] [--out map.json] [--threads N] [--only a,b]`:
+/// every symbol and field the scan looks for, one report (check.rs). Exit 0: every required
+/// symbol found; 1: one is missing; 2: not checked (bad arguments, binary or baseline).
+fn check(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
+    use cinder_scan::check::{Report, Scanned};
+    let (pos, opts) = options(args, &["--json"], &["--baseline", "--out", "--threads", "--only"])?;
+    let [path] = pos.as_slice() else { return Err("check takes one binary".into()) };
+    // the baseline first: a bad one fails before the scan, not after it
+    let baseline = match opt(&opts, "--baseline") {
+        Some(p) => {
+            let text = std::fs::read_to_string(p).map_err(|e| format!("{p}: {e}"))?;
+            Some((p.to_string(), serde_json::from_str::<serde_json::Value>(&text).map_err(|e| format!("{p}: {e}"))?))
+        }
+        None => None,
+    };
+    let only: Option<Vec<String>> = opt(&opts, "--only").map(|v| v.split(',').map(str::to_string).collect());
+    if let Some(o) = &only {
+        if let Some(n) = o.iter().find(|n| !cinder_scan::finders::SYMBOLS.iter().any(|s| s.0 == n.as_str())) {
+            return Err(format!("--only: no symbol {n}").into());
+        }
+    }
+    let threads = cinder_scan::finders::scan_threads(opt(&opts, "--threads"))?;
+    let t = Instant::now();
+    let hasher = (threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
+    let img = Elf::open(path, threads)?;
+    let found = cinder_scan::finders::scan(&img, only.as_deref(), false, &mut |_| {});
+    let sha = match hasher { Some(h) => h.join().map_err(|_| "hashing the binary failed")??, None => sha256_file(path)? };
+    let looked: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
+        .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
+    let mut report = Report::scanned(path, img.system, &sha, &Scanned {
+        looked: &looked, symbols: &found.symbols, errors: &found.errors, absent: &found.absent, fields: &found.fields,
+    });
+    if let Some((p, map)) = &baseline { report.diff(p, map)?; }
+    if let Some(p) = opt(&opts, "--out") {
+        std::fs::write(p, serde_json::to_string_pretty(&cinder_scan::check::map(img.system, &found.symbols, &found.fields, &sha))?)?;
+    }
+    if opt(&opts, "--json").is_some() { println!("{}", serde_json::to_string_pretty(&report.json())?); } else { print!("{}", report.human()); }
+    stats("check", t);
+    Ok(report.exit_code())
+}
+
+/// `strings|refs|callers|dis <binary> ...`: the reverse-engineering queries (query.rs).
+fn query(cmd: &str, args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
+    use cinder_scan::query::{parse_addr, Query};
+    let (pos, opts) = options(args, &["--func"], &["--len", "--depth", "--limit", "--threads"])?;
+    let Some((path, rest)) = pos.split_first() else { return Err(format!("{cmd} needs a binary").into()) };
+    let num = |name: &str, default: u64| -> Result<u64, String> { opt(&opts, name).map_or(Ok(default), parse_addr) };
+    let t = Instant::now();
+    let img = Elf::open(path, cinder_scan::finders::scan_threads(opt(&opts, "--threads"))?)?;
+    let q = Query::new(&img);
+    let one_addr = || -> Result<u64, String> {
+        match rest { [a] => parse_addr(a), _ => Err(format!("{cmd} takes one address")) }
+    };
+    let out = match cmd {
+        "strings" if !rest.is_empty() => q.strings(rest, num("--limit", 20)? as usize),
+        "strings" => return Err("strings needs the text to look for".into()),
+        "refs" => q.refs(one_addr()?)?,
+        "callers" => q.callers(one_addr()?, num("--depth", 1)?.max(1) as usize, num("--limit", 200)? as usize)?,
+        "dis" => {
+            if opts.iter().any(|o| o.0 == "--func") && opt(&opts, "--len").is_some() { return Err("dis: --len or --func, not both".into()); }
+            q.dis(one_addr()?, num("--len", 0x40)?, opts.iter().any(|o| o.0 == "--func"))?
+        }
+        _ => unreachable!(),
+    };
+    print!("{out}");
+    stats(cmd, t);
+    Ok(())
+}
+
+const USAGE: &str = "\
+usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]
+       cinder-scan check <phoenix binary> [--json] [--baseline map.json] [--out map.json] [--threads N] [--only a,b]
+       cinder-scan strings <phoenix binary> <text>... [--limit N]
+       cinder-scan refs <phoenix binary> <addr>
+       cinder-scan callers <phoenix binary> <func addr> [--depth N] [--limit N]
+       cinder-scan dis <phoenix binary> <addr> [--len N | --func]
+       cinder-scan dump-index <phoenix binary> [strings...]
+<phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice).
+scan: write the symbol map (vp-symbols.json).
+check: every symbol and field, grouped as patcher/cinder_symbols.py declares them, one report (text,
+  or --json); --baseline: what moved, appeared or vanished since an earlier map; --out: also write the
+  map. Exit 0: every required symbol found, 1: one is missing, 2: not checked. An Intel Mac build is
+  held to what Linux requires (the finders are the same), so it exits 1 today.
+strings, refs, callers, dis: where a string is and the code using it; what refers to an address (lea/mov,
+  calls, jumps, pointers); who calls a function (--depth levels up); the code at an address (--len bytes,
+  default 0x40, or --func: the whole function). Addresses: 0x-prefixed hex, or decimal.
+--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)";
+
 fn main() {
     #[cfg(all(target_os = "linux", target_env = "musl"))]
     purge_at_once();
@@ -179,8 +289,13 @@ fn main() {
     let r = match args.get(1).map(String::as_str) {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
+        Some("check") if args.len() >= 3 => match check(&args[2..]) {
+            Ok(code) => std::process::exit(code),
+            Err(e) => { eprintln!("cinder-scan: {e}"); std::process::exit(cinder_scan::check::EXIT_ERROR) }
+        },
+        Some(c @ ("strings" | "refs" | "callers" | "dis")) if args.len() >= 3 => query(c, &args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
+            eprintln!("{USAGE}");
             std::process::exit(2)
         }
     };

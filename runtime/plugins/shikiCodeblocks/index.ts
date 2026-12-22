@@ -135,7 +135,8 @@ const settings = definePluginSettings({
     },
     useDevIcon: {
         type: OptionType.SELECT,
-        description: "How to show language icons on codeblocks (not on Cinder yet)",
+        description: "How to show language icons on codeblocks",
+        unavailable: "Not on Cinder yet: only the colors of the code change.",
         options: [
             { label: "Disabled", value: DeviconSetting.Disabled },
             { label: "Colorless", value: DeviconSetting.Greyscale, default: true },
@@ -252,7 +253,7 @@ async function apply() {
         Native.setPalette(palette(t));
         if (setBackground(background(t, settings.store.bgOpacity))) bgApplied = `${key}|${settings.store.bgOpacity}`;
     } catch (e) {
-        console.error("ShikiCodeblocks: could not load the theme", url, e);
+        console.error("ShikiCodeblocks: could not load the theme", e);
         setTimeout(() => { if (applied === key) applied = ""; }, 60_000);   // try again in a minute
     }
 }

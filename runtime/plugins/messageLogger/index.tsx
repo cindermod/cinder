@@ -94,8 +94,8 @@ const settings = definePluginSettings({
     },
     logToFile: {
         type: OptionType.BOOLEAN,
-        description: "Whether to save deleted and edited messages to msglog.jsonl",
-        default: true,
+        description: "Save deleted and edited messages, including DMs, to msglog.jsonl on this device",
+        default: false,
     },
     editsInContent: {
         type: OptionType.BOOLEAN,
@@ -340,6 +340,7 @@ export default definePlugin({
     authors: [Devs.Cinder],
     enabledByDefault: true,
     settings,
+    hidesMenuItems: buttonsToRemove,
 
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
     // soon as the delete request succeeds, so tell the native side to add it back.

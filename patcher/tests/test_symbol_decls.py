@@ -9,6 +9,7 @@ Checked:
   - each platform's registry holds exactly the names declared for it (Windows: plus the pattern
     helpers gen_native_patterns.py generates, which must not be declared);
   - the optional and required sets each platform uses come from the declarations;
+  - scanner/src/decls.rs (what `cinder-scan check` reports as required) is generated from them;
   - every name the runtime looks up is declared, and no string in the runtime is one typo away from
     a declared name (the check a generated C++ name header would give, without changing the
     runtime).
@@ -39,9 +40,10 @@ def _phxpatch():
 
 
 def mac_core_names():
-    """The names mac_symbols.build_map writes itself (not through native_anchors or mac_ui_symbols)."""
+    """The names mac_symbols.build_map_image (build_map's body) writes itself (not through
+    native_anchors or mac_ui_symbols)."""
     tree = ast.parse(open(os.path.join(PATCHER, "mac_symbols.py")).read())
-    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map")
+    fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "build_map_image")
     # keys of a finder's result (rest_future(img)["poll"]) are not names
     keys = {id(n.slice) for n in ast.walk(fn) if isinstance(n, ast.Subscript) and isinstance(n.value, ast.Call)}
     out = {n.value for n in ast.walk(fn) if isinstance(n, ast.Constant) and isinstance(n.value, str)
@@ -79,6 +81,22 @@ def test_linux_registry():
         f"registered, not declared: {sorted(set(reg) - set(C.declared('l')))}; "
         f"declared, not registered: {sorted(set(C.declared('l')) - set(reg))}")
     assert P.LINUX_OPTIONAL_SYMBOLS == set(reg) - set(C.required("l"))
+
+
+def test_scanner_decls_are_current():
+    """scanner/src/decls.rs, the groups and required set `cinder-scan check` reports, is generated
+    from these declarations (scanner/gen_decls.py); a cargo test checks it against the finders."""
+    import importlib.util
+    spec = importlib.util.spec_from_file_location("gen_decls", os.path.join(REPO, "scanner", "gen_decls.py"))
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    with open(gen.OUT, encoding="utf-8", newline="") as f:
+        assert f.read() == gen.render(), "scanner/src/decls.rs is stale: run python3 scanner/gen_decls.py"
+
+
+def test_group_titles_are_unique():
+    titles = [C.group_title(h) for h, _ in C.GROUPS]
+    assert len(titles) == len(set(titles)) and all(titles), titles
 
 
 def test_mac_registry():

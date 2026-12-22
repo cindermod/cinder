@@ -94,7 +94,11 @@ export const Entries = definePlugin({
     },
     keybinds: [{ key: "k", ctrl: true }],
     onKeyDown() { setInterval(() => tick("keybind"), 100); },
-    commands: [{ name: "ownedcmd", description: "x", options: [], execute() { setInterval(() => tick("command"), 100); } }],
+    commands: [
+        { name: "ownedcmd", description: "x", options: [], execute() { setInterval(() => tick("command"), 100); } },
+        // An ATTACHMENT option: execute() runs after the Open dialog, still as the plugin.
+        { name: "filecmd", description: "x", options: [{ name: "file", type: 11 }], execute() { setInterval(() => tick("command with a file"), 100); } },
+    ],
     start() {
         addMessageClickListener(this.click = () => { setInterval(() => tick("click listener"), 100); });
         addGatewayInterceptor("X_EVENT", this.gw = () => { setInterval(() => tick("interceptor"), 100); });
@@ -117,8 +121,9 @@ const nativeBase = {
     dataLoad: () => "{}", dataSave: () => { dataSaves++; return true; },
     uiSet: (slot, json) => uiSets.set(slot, json),
     rest: (id, method, url) => { restQueue.push({ id, method, url }); return true; },
+    openFile: id => { setTimeout(() => globalThis.__cinderFileDone(id, "a.png", "", new Uint8Array([1]).buffer), 5); },
 };
-const C = bootCinder(nativeBase, { allowErrors: /^Broken start: Error: no\n/ });   // the start() that throws
+const C = bootCinder(nativeBase, { allowErrors: /^Broken start: Error\n/ });   // the start() that throws
 const M = await bundle({ ts: source });
 
 const flush = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
@@ -199,19 +204,20 @@ C.menuAction("Entries", menu.add.find(i => i.label === "Go").id);
 C.messageClick(JSON.stringify({ id: "5", channel_id: "1", author: { id: "2" } }), "1", "{}");
 C.keyDown("75", "1", false);
 C.runCommand("/ownedcmd", "1");
+C.runCommand("/filecmd file", "1");
 C.intercept("X_EVENT", JSON.stringify({ op: 0, t: "X_EVENT", d: {} }));
 await after(300);
 C.uiClick(JSON.parse(uiSets.get("timers-slot")).click, 0);
 await after(300);
-const entries = ["menu", "click listener", "keybind", "command", "interceptor", "ui click"];
-check("menu action, message click listener, keybind, command, gateway interceptor, UI click: the plugin's",
+const entries = ["menu", "click listener", "keybind", "command", "command with a file", "interceptor", "ui click"];
+check("menu action, message click listener, keybind, command (also after a file dialog), gateway interceptor, UI click: the plugin's",
     entries.map(k => M.owners[k]), entries.map(() => "Entries"));
 stop("Entries");
 await after(100);
 const counts = {};
 for (const k of entries) counts[k] = await runs(k, 200);
 check("all cleared on stop", counts, Object.fromEntries(entries.map(k => [k, 0])));
-check("logged with the count", logged("plugin Entries stopped; it left 6 timer(s) running, cleared"), true);
+check("logged with the count", logged("plugin Entries stopped; it left 7 timer(s) running, cleared"), true);
 
 // ---- start() that throws ---------------------------------------------------------------------
 check("a start() that threw: its interval is cleared with it", [M.Broken.started, await runs("broken")], [false, 0]);

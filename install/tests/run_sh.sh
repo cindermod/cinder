@@ -2,12 +2,30 @@
 # Dry runs of install.sh for Linux and macOS (also on Windows under Git Bash), each transcript saved.
 #   python install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT
 set -u
+# The runs unpack made-up packages for real. Without these tools dozens of them fail, and none of
+# the failures says why.
+command -v brotli >/dev/null 2>&1 || command -v node >/dev/null 2>&1 || need="brotli or node"
+command -v unzip >/dev/null 2>&1 || need="${need:+$need, and }unzip"
+[ -z "${need:-}" ] || { echo "run_sh.sh needs $need" >&2; exit 2; }
 out=${1:?usage: run_sh.sh FIXTURES_OUT}
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
+first3=$(head -n 1 "$out/scan-detail.txt" | cut -f3 | awk -F', ' '{ print $1 ", " $2 ", " $3 }')   # its first groups, as the headline lists them
+
+# macOS /bin/sh can keep VAR=value after a function returns. Isolate each override
+# (especially the failing tar on PATH) and count a failed run in the parent shell.
+with_env() {
+   (
+      while :; do
+         case $1 in *=*) export "$1"; shift ;; *) break ;; esac
+      done
+      fail=0
+      "$@" && [ "$fail" -eq 0 ]
+   ) || fail=$((fail + 1))
+}
 
 run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
    name=$1 os=$2 arch=$3 home=$4 want=$5
@@ -32,6 +50,8 @@ run macos-check-update    macos arm64   home-macos-installed  0 --check-update -
 run macos-uninstall       macos arm64   home-macos-installed  0 --uninstall --yes
 run macos-x86_64          macos x86_64  home-macos-empty      1 --yes
 run bad-mode              linux x86_64  home-linux-empty      1 --mode sideways
+# a patch map named in CINDER_MAP_URL: the plan says the map is used if it verifies, else the scan
+with_env CINDER_MAP_URL="$out/fixtures/patch-map.json" run linux-map linux x86_64 home-linux-phoenix 0 --yes --mode alongside --verbose
 
 # The scan's list (records from make_fixtures.py): the summary always, every line with --verbose.
 has() {   # NAME TEXT: the transcript of run NAME has TEXT
@@ -72,12 +92,12 @@ run linux-has-phoenix     linux x86_64  home-linux-phoenix    0 --yes
 has linux-has-phoenix "Discord shows \"No Access\" after you log in"
 has linux-has-phoenix "open whenever you open Discord"
 run linux-verbose         linux x86_64  home-linux-empty      0 --yes --verbose
-has linux-verbose "Looking for $total Discord functions: widgets, chat, menus"
+has linux-verbose "Looking for $total Discord functions: $first3"
 has linux-verbose "the settings sidebar (settings_sidebar) at 0x"
 has linux-verbose "the voice call status label (rtc_status_label) not found (optional)"
 has linux-verbose "found $((total - 2)) of $total Discord functions"
 has linux-verbose "optional missing: spotify_auto_pause_poll, rtc_status_label"
-CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
+with_env CINDER_TEST_SCAN="$out/scan-detail-required.txt" run linux-required linux x86_64 home-linux-empty 0 --yes
 has linux-required "Some of Cinder's features are off on this version of Discord"
 lacks linux-required "optional missing"
 
@@ -95,7 +115,7 @@ lacks linux-repair-same "Remove the copy of Discord's app Cinder no longer uses"
 
 # lrun: run, then the run's install.log (every "would run:") on the end of its transcript.
 lrun() {
-   CINDER_TEST_LOG="$out/$1.log" run "$@"
+   with_env CINDER_TEST_LOG="$out/$1.log" run "$@"
    cat "$out/$1.log" >>"$out/$1.sh.txt" 2>/dev/null
 }
 # A reinstall says the mode's desktop id every time (linux.json keeps one of its own: a failed
@@ -149,6 +169,9 @@ done
 # before it (a failed download would leave the old Cinder running unpaused on that build).
 lrun linux-paused-check   linux x86_64  home-linux-paused     0 --check-update
 has linux-paused-check "is supported by Cinder 0.9.0"
+# The update asks first (the release manifest is not signed yet); a dry run says so and goes on.
+has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
+before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
 before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
@@ -182,6 +205,40 @@ unpaused: [] file: [0]'
    else printf 'FAIL  %-26s got: %s\n' unit-paused "$pu_got"; fail=$((fail + 1)); fi
 fi
 
+# check_run_update for real (the script's functions, sourced, do_install stubbed): only a yes
+# installs. No terminal, no --gui and no --yes: no way to ask, nothing installed. --yes without
+# --gui: the user's yes. --gui with no window to ask with (no display): nothing installed. Not
+# updated while only the new release supports the build: paused for it. A manifest version that is
+# not one never reaches a window.
+sed '$d' "$script" >"$out/install-lib.sh"
+au_got=$(sh -c '
+   . "$1"
+   do_install() { echo INSTALLED; }
+   gui_note() { echo "NOTE: $1"; }
+   pause_for() { echo "PAUSED $1"; }
+   os=linux dry_run= verbose= state_dir=/x release=0.9.0 offered= target=2.0.7 DISPLAY= WAYLAND_DISPLAY=
+   installed_version=0.8.1+abc cp_cinder= paused_build=
+   tty_in= gui= yes= check_run_update; echo "--"
+   tty_in= gui= yes=1 check_run_update; echo "--"
+   tty_in= gui=1 yes=1 check_run_update; echo "--"
+   cp_cinder=0.9.0 tty_in= gui= yes= check_run_update; echo "--"
+   release="0.9.0\" & x" tty_in= gui= yes=1 check_run_update
+' sh "$out/install-lib.sh" 2>&1)
+au_want='Not updated. To update: cinder --update
+--
+Updating Cinder and preparing Discord 2.0.7...
+INSTALLED
+--
+Not updated. To update: cinder --update
+NOTE: A Cinder update for this Discord build is available but was not installed. Run the Cinder installer with --update to install it.
+--
+PAUSED 2.0.7
+Not updated. To update: cinder --update
+--
+The manifest'"'"'s version is not a version; not updated.'
+if [ "$au_got" = "$au_want" ]; then printf 'ok    %-26s an update installs only after a yes\n' unit-ask-update
+else printf 'FAIL  %-26s got: %s\n' unit-ask-update "$au_got"; fail=$((fail + 1)); fi
+
 # Installed without this script; a base from the environment is not saved; macOS asking for the OK.
 run macos-gui             macos arm64   home-macos-gui        0 --yes --verbose
 has macos-gui "0.8.0 (not installed by this script)"
@@ -189,7 +246,7 @@ run linux-gui             linux x86_64  home-linux-gui        0 --yes --verbose
 has linux-gui "0.8.0 (not installed by this script)"
 has linux-verbose "CINDER_BASE_URL, for this run only (not saved)"
 has linux-verbose "base_url  discord_build"
-CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
+with_env CINDER_TEST_WAIT=3 run macos-wait macos arm64 home-macos-empty 0 --yes
 has macos-wait "waiting for macOS permission: click Allow on the Mac (Files & Folders), up to 10 minutes"
 has macos-wait "macOS permission given"
 
@@ -208,11 +265,46 @@ if ! python3 -c 'import brotli' 2>/dev/null; then
       fi
    done
 fi
-PATH=$nd_path CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-empty 0 --yes --verbose
 PATH=$nd_path
+with_env CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-empty 0 --yes --verbose
 has linux-no-decoder "with Python's brotli module"
 has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
+# ...and without the module too: a real run fetches it, a dry run only says so and goes on.
+with_env CINDER_TEST_NO_DECODER=1 CINDER_TEST_PY_BROTLI=0 run linux-no-brotli linux x86_64 home-linux-empty 0 --yes --verbose
+has linux-no-brotli "would fetch the brotli module from PyPI into a temporary folder"
+has linux-no-brotli "Set up Discord's new app"
+lacks linux-no-brotli "setting up a Python venv"
+# ...also when python3 has the module at first and no longer later: a venv that is there is a real
+# install's, and a dry run neither runs nor deletes it.
+np_real=$(command -v python3)
+for np_n in 1 2 3; do
+   np_home=$out/home-linux-venv-$np_n np_bin=$out/npbin-$np_n
+   np_venv=$np_home/.local/share/cinder/.brotli-venv
+   mkdir -p "$np_venv/bin" "$np_bin"
+   echo 0 >"$np_bin/probes"
+   printf '#!/bin/sh\necho used >>"%s/marker"\n' "$np_venv" >"$np_venv/bin/python"
+   printf '#!/bin/sh\nif [ "$*" = "-c import brotli" ]; then\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit\nfi\nexec "%s" "$@"\n' \
+      "$np_bin" "$np_bin" "$np_n" "$np_real" >"$np_bin/python3"
+   chmod +x "$np_venv/bin/python" "$np_bin/python3"
+   echo untouched >"$np_venv/marker"
+   np_want=0; [ "$np_n" = 3 ] && np_want=1      # gone right before the unpacking: that step fails
+   with_env CINDER_TEST_NO_DECODER=1 PATH="$(cd "$np_bin" && pwd):$PATH" \
+      run linux-brotli-gone-$np_n linux x86_64 home-linux-venv-$np_n $np_want --yes --verbose
+   lacks linux-brotli-gone-$np_n "setting up a Python venv"
+   if [ "$(cat "$np_venv/marker" 2>/dev/null)" = untouched ]; then echo "ok    linux-brotli-gone-$np_n     the venv is untouched"
+   else echo "FAIL  linux-brotli-gone-$np_n     the venv was used or deleted"; fail=$((fail + 1)); fi
+done
+
+# A dry run downloads for real: it says what, and how much, before it starts.
+has linux-no-phoenix "Dry run: this downloads Cinder ("
+has linux-no-phoenix ") and Discord's app ("
+has linux-no-phoenix "into a temporary folder,"
+has linux-alongside "Dry run: this downloads Cinder ("
+lacks linux-alongside "and Discord's app ("
+has macos-no-phoenix ") and Discord's app ("
+has linux-update "Dry run: this downloads Cinder ("
+lacks linux-uninstall "Dry run: this downloads"
 
 # tar failing while it unpacks Discord's package (a full disk): the step fails, even though the
 # decoder finished. A stand-in tar fails only on the package's extract (--strip-components), after
@@ -224,9 +316,95 @@ case "\$*" in *--strip-components*) "$(command -v tar)" "\$@"; echo "tar: write 
 exec "$(command -v tar)" "\$@"
 TEOF
 chmod +x "$out/tarbin/tar"
-PATH=$(cd "$out/tarbin" && pwd):$PATH run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
+with_env PATH="$(cd "$out/tarbin" && pwd):$PATH" run linux-tar-fails linux x86_64 home-linux-empty 1 --yes
 has linux-tar-fails "Set up Discord's new app failed"
 lacks linux-tar-fails "no Phoenix binary in the package"
+
+# cinder-scan cannot run where install.sh unpacks the bundle: a /tmp mounted noexec runs nothing in
+# it, whatever the file's mode, and Git Bash gives it no x bit. The bundle is checked by its files and
+# ELF header, not by `[ -x ]`; linux.py makes the copy in <data>/app executable and runs that one.
+# Here a stand-in tar takes the x bit off what it unpacks into the bundle.
+mkdir -p "$out/nxtarbin"
+{ printf '#!/bin/sh\n'; printf 'real=%s\n' "'$(command -v tar)'"; cat <<'TEOF'
+"$real" "$@" || exit
+case " $* " in
+   *" -xzf "*) while [ $# -gt 1 ]; do [ "$1" = -C ] && find "$2" -type f -exec chmod a-x {} +; shift; done ;;
+esac
+exit 0
+TEOF
+} >"$out/nxtarbin/tar"
+chmod +x "$out/nxtarbin/tar"
+with_env PATH="$(cd "$out/nxtarbin" && pwd):$PATH" run linux-scan-no-x-bit linux x86_64 home-linux-phoenix 0 --yes --mode alongside
+lacks linux-scan-no-x-bit "bundle is incomplete"
+
+# The same for real (Linux, with a C compiler): install.sh's linux_unpack and linux_install (sourced)
+# with the real patcher, a stand-in cinder-scan (an ELF, as the real one; it finds nothing) and a
+# made-up home, in a temp folder that is noexec (a tmpfs in a user namespace, where the system
+# allows one) or whose tar takes the x bit off. Then the install's own scan runs the copy in <data>/app.
+if [ "$(uname -s)" = Linux ] && command -v cc >/dev/null 2>&1; then
+   nx="$out/noexec"; rm -rf "$nx"; mkdir -p "$nx/b/patcher" "$nx/tmp"
+   cat >"$nx/scan.c" <<'CEOF'
+#include <stdio.h>
+#include <string.h>
+int main(int c, char **v) {
+   const char *out = 0, *errs = 0, *sha = "";
+   for (int i = 1; i + 1 < c; i++) {
+      if (!strcmp(v[i], "--out")) out = v[i + 1];
+      else if (!strcmp(v[i], "--errors")) errs = v[i + 1];
+      else if (!strcmp(v[i], "--sha256")) sha = v[i + 1];
+   }
+   FILE *f;
+   if (!out || !errs || !(f = fopen(out, "w"))) return 2;
+   fprintf(f, "{\"version\": \"linux-%.12s\", \"symbols\": {}, \"fields\": {}}\n", sha);
+   fclose(f);
+   if (!(f = fopen(errs, "w"))) return 2;
+   fputs("[]\n", f);
+   fclose(f);
+   puts("{\"names\": []}");
+   return 0;
+}
+CEOF
+   cc -o "$nx/b/cinder-scan" "$nx/scan.c"
+   cp "$here/../../patcher/"*.py "$nx/b/patcher/"
+   cp "$out/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix" "$nx/b/libcinder.so"
+   printf '0.9.0+noexec\n' >"$nx/b/VERSION"
+   (cd "$nx/b" && tar -czf "$nx/bundle.tar.gz" libcinder.so cinder-scan VERSION patcher)
+   sed '$d' "$script" >"$out/install-lib.sh"
+   # nx_install NAME [PREFIX...]: a real install from the bundle in home NAME, its temp folder in
+   # $nx/tmp; PREFIX runs the shell (the user namespace)
+   nx_install() {
+      nx_n=$1; shift
+      nh="$nx/home-$nx_n"; rm -rf "$nh"; mkdir -p "$nh"; cp -R "$out/home-linux-phoenix/Applications" "$nh/"
+      env -u CINDER_DATA_DIR -u XDG_DATA_HOME -u XDG_CONFIG_HOME -u CINDER_SCAN -u DBUS_SESSION_BUS_ADDRESS \
+         -u DISPLAY -u WAYLAND_DISPLAY HOME="$nh" PATH="$nx_path" "$@" sh -c '
+         . "$1"
+         os=linux dry_run= verbose= mode=alongside main_file=$2 state_dir=$3/.local/share/cinder
+         work=$(mktemp -d "$4/cinder-install.XXXXXX") log=$work/log
+         phx=$3/Applications/discord-phoenix/bin/discord-phoenix
+         fail_step() { :; }
+         linux_unpack && { [ -x "$work/bundle/cinder-scan" ] && echo "bundle scanner: runs" || echo "bundle scanner: cannot run"; } &&
+            linux_install
+         rc=$?; cat "$log"; exit $rc' sh "$out/install-lib.sh" "$nx/bundle.tar.gz" "$nh" "$nx/tmp" >"$out/$nx_n.txt" 2>&1
+      nx_rc=$?
+      nd="$nh/.local/share/cinder"
+      if [ "$nx_rc" = 0 ] && grep -q "bundle scanner: cannot run" "$out/$nx_n.txt" && [ -x "$nd/app/cinder-scan" ] &&
+         [ -f "$nd/runtime/vp-symbols.json" ]; then
+         printf 'ok    %-26s installed and scanned from <data>/app\n' "$nx_n"
+      else printf 'FAIL  %-26s exit %s, see %s\n' "$nx_n" "$nx_rc" "$out/$nx_n.txt"; fail=$((fail + 1)); fi
+   }
+   nx_path=$(cd "$out/nxtarbin" && pwd):$PATH nx_install linux-real-scan-no-x-bit
+   # A real noexec mount: a tmpfs mounted in a user namespace (mount(8) wants root there), the install
+   # then run as this user again in a nested one. Needs unprivileged user namespaces (often off on CI).
+   printf '%s\n' 'd=$1; shift' 'mount -t tmpfs -o noexec,size=64m cinder-noexec "$d" || exit 99' \
+      'exec unshare --user --map-user="$NX_UID" --map-group="$NX_GID" "$@"' >"$nx/mount.sh"
+   export NX_UID="$(id -u)" NX_GID="$(id -g)"
+   nx_ns="unshare --user --map-root-user --mount sh $nx/mount.sh $nx/tmp"
+   if $nx_ns sh -c 'cp "$1" "$2/x" && chmod 755 "$2/x" && { "$2/x" 2>/dev/null; [ $? = 126 ]; }' sh "$nx/b/cinder-scan" "$nx/tmp" 2>/dev/null; then
+      nx_path=$PATH nx_install linux-real-scan-noexec-tmp $nx_ns
+   else
+      printf 'skip  %-26s no user namespace here to mount a noexec tmpfs\n' linux-real-scan-noexec-tmp
+   fi
+fi
 
 # A real (not dry) --uninstall in a made-up home (Linux only): a line of installer-undo that cannot
 # be undone stays in it, with its backup; the ones that worked go. linux.py is a stand-in.
@@ -378,7 +556,7 @@ mkdir -p "$out/dfbin"
 printf '#!/bin/sh\nprintf "Filesystem 1024-blocks Used Available Capacity Mounted on\\nfake 100000 98976 1024 99%% /\\n"\n' >"$out/dfbin/df"
 chmod +x "$out/dfbin/df"
 dfpath=$(cd "$out/dfbin" && pwd):$PATH
-PATH=$dfpath run linux-no-room linux x86_64 home-linux-empty 0 --yes
+with_env PATH="$dfpath" run linux-no-room linux x86_64 home-linux-empty 0 --yes
 has linux-no-room "not enough free space for Discord's app in ~/.local/opt/cinder-phoenix: it needs about 8.0 MB, 1.0 MB is free"
 has linux-no-room "(a real run would stop here)"
 nr_out=$(PATH=$dfpath sh -c '. "$1"; os=linux dry_run= verbose= log=/dev/null home=/nonexistent dir_arg=$2/opt/cinder-phoenix phx_owned= prev_owned=
@@ -547,9 +725,9 @@ ZEOF
 chmod +x "$out/zbin/zenity"
 zpath=$(cd "$out/zbin" && pwd):$PATH
 wrun() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: run with the stand-in zenity and a display
-   ZENITY_LOG="$out/$1.zenity.txt"; export ZENITY_LOG; : >"$ZENITY_LOG"
-   PATH=$zpath DISPLAY=:9 run "$@" --window
-   cat "$ZENITY_LOG" >>"$out/$1.sh.txt"
+   zlog="$out/$1.zenity.txt"; : >"$zlog"
+   with_env PATH="$zpath" DISPLAY=:9 ZENITY_LOG="$zlog" run "$@" --window
+   cat "$zlog" >>"$out/$1.sh.txt"
 }
 wrun linux-window         linux x86_64  home-linux-empty      0
 has linux-window "ZENITY --question --title=Cinder"
@@ -563,14 +741,14 @@ has linux-window "download Discord's new desktop app (2.0."
 has linux-window "PROGRESS # ▸ Download Discord's new app from Discord\n· Set up Discord's new app"
 has linux-window "PROGRESS # ✓ Download Discord's new app from Discord (2.0 MB, verified)\n▸ Set up Discord's new app"
 has linux-window "▸ Download Cinder 0.9.0\n      0 B of "
-has linux-window "▸ Get Cinder ready for your Discord (about 2 minutes)\n      Locating "
+has linux-window "▸ Get Cinder ready for your Discord (a few seconds)\n      Locating "
 has linux-window "\n· Finish"
 has linux-window "PROGRESS 100"
 has linux-window "is ready (dry run: nothing changed)"
 has linux-window "Cinder works with this version of Discord (found"
 has linux-window "--ok-label=Open Discord"
 lacks linux-window "ZENITY --error"
-ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
+with_env ZENITY_ANSWER=cancel wrun linux-window-cancel linux x86_64 home-linux-empty 1
 has linux-window-cancel " cancelled"
 lacks linux-window-cancel "ZENITY --error"
 lacks linux-window-cancel "ZENITY --progress --title=Cinder --width=520"
@@ -578,9 +756,9 @@ wrun linux-window-aarch64 linux aarch64 home-linux-empty      1
 has linux-window-aarch64 "ZENITY --error"
 has linux-window-aarch64 "has no build for linux-aarch64 yet"
 # The progress window dies at once, or is closed partway: the install still finishes and says so.
-ZENITY_PROGRESS=die wrun linux-window-nowin linux x86_64 home-linux-empty 0
+with_env ZENITY_PROGRESS=die wrun linux-window-nowin linux x86_64 home-linux-empty 0
 has linux-window-nowin "is ready (dry run: nothing changed)"
-ZENITY_PROGRESS=quit wrun linux-window-closed linux x86_64 home-linux-empty 0
+with_env ZENITY_PROGRESS=quit wrun linux-window-closed linux x86_64 home-linux-empty 0
 has linux-window-closed "is ready (dry run: nothing changed)"
 lacks linux-window-closed "▸ Finish"
 # --verbose: the terminal gets the long summary, the window still gets its result
@@ -638,4 +816,5 @@ ZENITY_LOG="$out/linux-window-nodisplay.zenity.txt"; export ZENITY_LOG
 PATH=$zpath env -u DISPLAY -u WAYLAND_DISPLAY sh -c "CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 CINDER_TEST_HOME='$out/home-linux-empty' sh '$script' --dry-run --window" >"$out/linux-window-nodisplay.sh.txt" 2>&1
 [ $? = 1 ] && printf 'ok    %-26s exit 1\n' linux-window-nodisplay || { printf 'FAIL  %-26s exit not 1\n' linux-window-nodisplay; fail=$((fail + 1)); }
 has linux-window-nodisplay "--window needs zenity and a desktop session"
+has linux-map "would use $out/fixtures/patch-map.json if it is signed and matches this Discord build, else the local scan (experimental)"
 exit $fail

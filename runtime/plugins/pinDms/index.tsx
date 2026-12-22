@@ -5,26 +5,37 @@
  */
 
 // Cinder: Vencord's PinDMs. The pins, their categories and the context menu items are Vencord's;
-// the DM list is Phoenix's own, ordered natively (native.cpp): pinned DMs sit above the others, by
-// last message or in the custom order. Phoenix's list has no section headers, so categories set
-// the order of the pins but are not shown as headers.
+// the DM list is Phoenix's own, ordered natively (native.cpp): pinned DMs sit above the others in
+// the order sent from here, category by category as Vencord shows them (within a category by last
+// message, or in the custom order). Phoenix's list has no sections: a category's header is drawn
+// above its first DM, in that DM row's slot "dm-top:<channel>" (ui/dm_row.cpp; not drawn for now:
+// Phoenix's list can't be made to leave room for it yet, see kListRoom there). Clicking a header
+// collapses it (the chevron turns) but still shows its DMs; right-clicking it opens Vencord's
+// category menu. A category with no DMs has no row to draw its header above.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, FluxDispatcher } from "@webpack/common";
+import { addSlotProvider, removeSlotProvider } from "cinder/ui";
+import { ChannelStore, ContextMenuApi, FluxDispatcher, Menu } from "@webpack/common";
 
 import { contextMenus } from "./components/contextMenu";
-import { Category, currentUserCategories, init as initData } from "./data";
+import { openCategoryModal } from "./components/CreateCategoryModal";
+import { canMoveCategory, canMoveCategoryInDirection, Category, collapseCategory, currentUserCategories, init as initData, moveCategory, removeCategory } from "./data";
 
+// Absent on phones, whose host takes the pins from dmSections below.
 const Native = VencordNative.pluginHelpers.PinDMs as {
-    setPins(pins: { ids: string[]; custom: boolean; }): void;
+    setPins?(pins: { ids: string[]; custom: boolean; }): void;
 };
 
+// Newest message first. The stores see a message before the plugins' flux handlers do, and leave
+// ephemeral ones out, as Discord does. Each channel's key is made once, not per comparison.
 export const PrivateChannelSortStore = {
     getPrivateChannelIds: () => ChannelStore.getSortedPrivateChannels()
-        .sort((a: any, b: any) => (BigInt(b.last_message_id ?? b.id) > BigInt(a.last_message_id ?? a.id) ? 1 : -1))
-        .map((c: any) => c.id),
+        .map((c: any): [bigint, string] => [BigInt(c.last_message_id ?? c.id), c.id])
+        .sort((a, b) => (a[0] === b[0] ? 0 : b[0] > a[0] ? 1 : -1))
+        .map(([, id]) => id),
 };
 
 export const enum PinOrder {
@@ -45,15 +56,9 @@ export const settings = definePluginSettings({
     canCollapseDmSection: {
         type: OptionType.BOOLEAN,
         displayName: "Can Collapse DM Section",
-        description: "Allow uncategorised DMs section to be collapsable (not on Phoenix yet)",
+        description: "Allow uncategorised DMs section to be collapsable",
+        unavailable: "Not on Cinder yet: only your own categories can be folded.",
         default: false
-    },
-    dmSectionCollapsed: {
-        type: OptionType.BOOLEAN,
-        displayName: "DM Section Collapsed",
-        description: "Collapse DM section",
-        default: false,
-        hidden: true
     },
     userBasedCategoryList: {
         type: OptionType.CUSTOM,
@@ -61,14 +66,53 @@ export const settings = definePluginSettings({
     }
 });
 
-// The pins in the order Phoenix's list should show them: category by category, collapsed ones too.
-export function syncPins() {
-    const ids = currentUserCategories.flatMap(c => [...c.channels]);
-    Native.setPins({ ids, custom: settings.store.pinOrder === PinOrder.Custom });
-    resort();
+// Each category's DMs in the order Phoenix's list should show them (collapsed categories too: the
+// list does not hide them yet), and the first of them that is an open DM: its row gets the header.
+// Closed DMs go to the native side too (after the open ones of their category, by last message),
+// so a DM is pinned again as soon as it is reopened.
+type Section = { category: Category; ids: string[]; first?: string; };
+function sections(): Section[] {
+    const open = PrivateChannelSortStore.getPrivateChannelIds();
+    const byMessage = settings.store.pinOrder === PinOrder.LastMessage;
+    const known = new Set(open);
+    return currentUserCategories.map(category => {
+        const mine = new Set(category.channels);
+        const ids = byMessage
+            ? [...open.filter(id => mine.has(id)), ...category.channels.filter(id => !known.has(id))]
+            : [...category.channels];
+        return { category, ids, first: ids.find(id => known.has(id)) };
+    });
+}
+
+// What was last sent to the native side: the headers follow it, so they sit where the pins are.
+let sent = "";
+let shown: Section[] = [];
+let sentHeaders = "";
+// Always the custom order: this order is the categories', and by last message within each one.
+// force: send (and re-sort) even when the order is the same.
+export function syncPins(force = true) {
+    const secs = sections();
+    shown = secs;
+    if (!Native.setPins) requestRedraw();   // a phone also shows whether a category is collapsed
+    const ids = secs.flatMap(s => s.ids);
+    const key = ids.join(",");
+    if (force || key !== sent) {
+        sent = key;
+        Native.setPins?.({ ids, custom: true });
+        resort();
+    }
+    (globalThis as any).__cinder?.uiSchedule?.(true);   // the headers at once, not on the next pass
+    // The list makes room for a header when it rebuilds its rows: once more after the slots are in
+    // (uiSchedule sends them in 16 ms), when the rows that have one changed.
+    const headerKey = secs.map(s => s.first ?? "").join(",");
+    if (headerKey !== sentHeaders) {
+        sentHeaders = headerKey;
+        setTimeout(() => { if (sentHeaders === headerKey) resort(); }, 100);
+    }
 }
 
 function resort() {
+    if (!Native.setPins) return;   // a phone's host asks for dmSections instead
     // Phoenix re-sorts its DM list only while handling an event; a call ending in a channel that
     // does not exist is one that changes nothing else.
     FluxDispatcher.dispatch({ type: "CALL_DELETE", d: { channel_id: "1" } });
@@ -79,20 +123,94 @@ async function init() {
     syncPins();
 }
 
+const chevron = (open: boolean) => (
+    <svg width="16" height="16" fill="none" viewBox="0 0 24 24">
+        <path fill="currentColor" d={open
+            ? "M5.3 9.3a1 1 0 0 1 1.4 0l5.3 5.29 5.3-5.3a1 1 0 1 1 1.4 1.42l-6 6a1 1 0 0 1-1.4 0l-6-6a1 1 0 0 1 0-1.42Z"
+            : "M9.3 5.3a1 1 0 0 0 0 1.4l5.29 5.3-5.3 5.3a1 1 0 1 0 1.42 1.4l6-6a1 1 0 0 0 0-1.4l-6-6a1 1 0 0 0-1.42 0Z"} />
+    </svg>
+);
+
+// After a change to the categories: re-sent only when the order changed (a collapse does not).
+function then(fn: () => void) {
+    return () => { fn(); syncPins(false); };
+}
+
+// Phoenix's DM list declares its rows' heights instead of measuring them: the native side adds a
+// slot's height to its row only when the slot's height is fixed (ui/dm_row.cpp).
+const HEADER_HEIGHT = 36;
+
+// Vencord's renderCategory: the name in the category's colour, a chevron, and its menu.
+function CategoryHeader({ category }: { category: Category; }) {
+    return (
+        <div
+            style={{ display: "flex", alignItems: "center", justifyContent: "space-between", width: "100%", height: HEADER_HEIGHT, padding: "0 8px 0 16px" }}
+            onClick={then(() => collapseCategory(category.id, !category.collapsed))}
+            onContextMenu={(e: any) => ContextMenuApi.openContextMenu(e, () => (
+                <Menu.Menu navId="vc-pindms-header-menu" onClose={() => { }} color="danger" aria-label="Pin DMs Category Menu">
+                    <Menu.MenuItem id="vc-pindms-edit-category" label="Edit Category" action={() => openCategoryModal(category.id, null)} />
+                    {canMoveCategory(category.id) && (
+                        <>
+                            {canMoveCategoryInDirection(category.id, -1) && <Menu.MenuItem id="vc-pindms-move-category-up" label="Move Up" action={then(() => moveCategory(category.id, -1))} />}
+                            {canMoveCategoryInDirection(category.id, 1) && <Menu.MenuItem id="vc-pindms-move-category-down" label="Move Down" action={then(() => moveCategory(category.id, 1))} />}
+                        </>
+                    )}
+                    <Menu.MenuSeparator />
+                    <Menu.MenuItem id="vc-pindms-delete-category" color="danger" label="Delete Category" action={then(() => removeCategory(category.id))} />
+                </Menu.Menu>
+            ))}
+        >
+            <span style={{ color: `#${category.color.toString(16).padStart(6, "0")}`, fontSize: 14, fontWeight: 500 }}>{category.name ?? "uh oh"}</span>
+            {chevron(!category.collapsed)}
+        </div>
+    );
+}
+
+// The slots: a header above each category's first open DM, as last sent to the native side.
+function headers() {
+    const out = new Map<string, () => any>();
+    for (const { category, first } of shown) {
+        if (first && currentUserCategories.includes(category)) out.set(`dm-top:${first}`, () => <CategoryHeader category={category} />);
+    }
+    return out;
+}
+
+const inCategory = (id?: string) => !!id && currentUserCategories.some(c => c.channels.includes(id));
+
 export default definePlugin({
     name: "PinDMs",
     description: "Allows you to pin private channels to the top of your DM list. To pin/unpin or re-order pins, right click DMs",
     tags: ["Friends", "Organisation"],
     authors: [Devs.Ven, Devs.Aria],
+    requires: ["hook.dmOrder"],
     settings,
     contextMenus,
 
-    start: init,
+    // For phones (runtime/host/features/hook.dmOrder.js): what is above the other chats, in this order. Each
+    // section's header is in the slot, and a collapsed one shows nothing else.
+    dmSections: () => shown.filter(s => s.first).map(({ category, ids, first }) => ({ slot: `dm-top:${first}`, ids, collapsed: !!category.collapsed })),
+
+    start() {
+        addSlotProvider(headers);
+        return init();
+    },
     stop() {
-        Native.setPins({ ids: [], custom: false });
+        removeSlotProvider(headers);
+        sent = "";
+        sentHeaders = "";
+        shown = [];
+        Native.setPins?.({ ids: [], custom: false });
         resort();
     },
     flux: {
         CONNECTION_OPEN: init,
+        // By last message, a new message can move a DM within its category.
+        MESSAGE_CREATE({ message }: any) {
+            if (settings.store.pinOrder !== PinOrder.LastMessage || ((message?.flags ?? 0) & 64)) return;   // 64: ephemeral
+            if (inCategory(message?.channel_id)) syncPins(false);
+        },
+        // A pinned DM opened again or closed: its header may move (it may be the first open one).
+        CHANNEL_CREATE(e: any) { if (inCategory((e?.channel ?? e)?.id)) syncPins(false); },
+        CHANNEL_DELETE(e: any) { if (inCategory((e?.channel ?? e)?.id)) syncPins(false); },
     },
 });

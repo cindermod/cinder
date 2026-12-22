@@ -15,16 +15,21 @@
 // Every read of Phoenix memory is guarded; a fault turns message clicks off for the session.
 #include <windows.h>
 #include "core/seh.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <cstdlib>
 #include <mutex>
 #include <set>
 #include <unordered_map>
 #include <string>
+#include <thread>
 #include "MinHook.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "json.hpp"
+#include "ui/key_settle.h"
 #include "ui/native_page.h"
 #include "ui/ui_inject.h"
 
@@ -47,12 +52,12 @@ constexpr size_t kShiftBaseline = 0x4140;          // Window: the Shift modifier
 constexpr size_t kMouseDownList = 0x198;           // Interactivity: mouse-down listeners (Vec)
 constexpr size_t kMouseMoveList = 0x1e0;           // Interactivity: mouse-move listeners (Vec)
 constexpr size_t kEvClicks = 0x08, kEvButton = 0x10, kEvPosition = 0x00;   // position: Point<Pixels> (2 x f32)
-constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0;
+constexpr uint8_t kButtonLeft = 2, kPhaseBubble = 0, kPhaseCapture = 1;
 constexpr size_t kAppPropagate = 0x5f0;            // App: propagate_event (0 = stop)
-// The two above and the mouse-down list as used: Windows' constants, or (Linux) the symbol map's
-// fields. Linux has no verified mouse-move offset, so onMouseEnter/Leave stay off there.
-size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate;
-bool g_hover_ok = true;
+// The listener Vecs and the propagate byte as used: the symbol map's fields (Windows: with the
+// constants above on 2.0.101321). The mouse-move Vec is 0 where it is not known (Linux has no
+// verified offset): onMouseEnter/Leave and keybind commands stay off there.
+size_t g_mouse_down_list = kMouseDownList, g_app_propagate = kAppPropagate, g_mouse_move_list = 0;
 
 using row_render_t = void*(__fastcall*)(void* sret, uint8_t* row, uint8_t* a2, void* a3,
                                         uint64_t s0, uint64_t s1, uint64_t s2, uint64_t s3,
@@ -210,7 +215,8 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
     }
     if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
+                 {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
     if (res.empty()) return;
@@ -254,6 +260,7 @@ const void* const kUiMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (vo
 std::mutex g_key_mu;
 std::string g_key_cmds;
 ULONGLONG g_key_cmds_at = 0;
+KeySettle g_key_settle;   // under g_key_mu
 std::atomic<bool> g_key_rows{false};   // a plugin with keybind commands is on: rows get key_move
 void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
     if (phase != kPhaseBubble || g_failed) return;
@@ -261,8 +268,12 @@ void __fastcall key_move(void* data, uint8_t* ev, uint8_t phase, void* hitbox, v
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         if (g_key_cmds.empty()) return;
+        // g_key_cmds_at is when they may run (later than queued when a jump has to settle first):
+        // a move before then (the user's own) leaves them for the posted one.
+        ULONGLONG now = GetTickCount64();
+        if (now < g_key_cmds_at) return;
         res.swap(g_key_cmds);
-        if (GetTickCount64() - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
+        if (now - g_key_cmds_at > 2000) { vp_log("clicks: keybind commands dropped (stale)"); return; }
     }
     run_commands(res, 0, window, app, true);
 }
@@ -302,7 +313,7 @@ struct WrapCtx { uint64_t id; };
 void add_listener(uint8_t* div, void* ctx) {
     uint8_t* inter = *(uint8_t**)(div + 8);
     g_push(inter + g_mouse_down_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kPressVtable);
-    if (g_key_rows && g_hover_ok) g_push(inter + kMouseMoveList, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kKeyMoveVtable);
+    if (g_key_rows && g_mouse_move_list) g_push(inter + g_mouse_move_list, (void*)(uintptr_t)((WrapCtx*)ctx)->id, kKeyMoveVtable);
 }
 bool wrap_guarded(void* sret, uint64_t id) {
     SEH_TRY {
@@ -375,7 +386,6 @@ static void plugin_clicks_linux() {
     g_fn[S_HOVERED] = hovered;
     g_mouse_down_list = (size_t)down;
     g_app_propagate = (size_t)prop;
-    g_hover_ok = false;
     g_alloc = &lx_alloc8;
     g_dealloc = &lx_free;
     g_push = &own_push;
@@ -386,9 +396,48 @@ static void plugin_clicks_linux() {
 
 bool click_actions_install() {
     uint8_t* exe = cinder_exe_base();
-    if (!exe) return false;
+    if (!exe) { vp_log("clicks: Phoenix's image not known, clicks off"); return false; }
 #ifdef __linux__
     plugin_clicks_linux();
+#endif
+#ifdef _WIN32
+    // The listener Vecs and App's propagate byte from the map (fields listeners_mouse_down,
+    // listeners_mouse_move and app_propagate: 0x198, 0x1e0 and 0x5f0 on 2.0.101321 and 2.0.101652,
+    // 0x198, 0x1e0 and 0x5f8 on 2.0.101989), and the Shift byte from the field window_modifiers.
+    bool old_layout = false;
+    {
+        int64_t down = cinder_field("listeners_mouse_down", kMouseDownList), prop = cinder_field("app_propagate", kAppPropagate);
+        if (down <= 0 || down >= 0x1000 || prop <= 0 || prop >= 0x4000) {
+            vp_log("clicks: the listener offsets are unknown on this build, plugin element and message clicks off");
+            return false;
+        }
+        g_mouse_down_list = (size_t)down;
+        g_app_propagate = (size_t)prop;
+        old_layout = down == (int64_t)kMouseDownList && prop == (int64_t)kAppPropagate;
+        // gpui keeps mouse-move 0x48 after mouse-down (down, up, pressure, move); anything else is
+        // not the Vec Cinder's move closures belong in.
+        int64_t move = cinder_field("listeners_mouse_move", kMouseMoveList);
+        g_mouse_move_list = move > 0 && move < 0x1000 && move == down + 0x48 ? (size_t)move : 0;
+        if (!g_mouse_move_list)
+            vp_log("clicks: the mouse-move listeners are unknown on this build, onMouseEnter/Leave and keybind commands off");
+        // Plugin element clicks need only Hitbox::is_hovered and a way to push a listener.
+        g_fn[S_HOVERED] = cinder_symbol_opt("click_hitbox_is_hovered");
+        if ((g_fn[S_PUSH] = cinder_symbol_opt("click_listeners_push"))) {
+            g_push = (push_t)g_fn[S_PUSH];
+        } else {
+            g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
+            if (!g_alloc && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) g_alloc = &alloc_from_rust;   // 2.0.101989
+            g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
+            if (g_alloc && g_dealloc) g_push = &own_push;
+        }
+        if (!g_fn[S_HOVERED] || !g_push) {
+            g_push = nullptr;
+            vp_log("clicks: Hitbox::is_hovered or a listener push not found, plugin elements take no clicks and message clicks off");
+            return false;
+        }
+        vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#zx, mouse-move +%#zx, propagate at App+%#zx%s)",
+               g_mouse_down_list, g_mouse_move_list, g_app_propagate, g_fn[S_PUSH] ? "" : ", Cinder pushes itself");
+    }
 #endif
     char name[sizeof kPaneName - 1];
     for (uint8_t* id : {cinder_symbol_opt("chat_pane_type_id"), exe + kPaneTypeIdRva}) {
@@ -398,40 +447,8 @@ bool click_actions_install() {
         }
     }
     if (!g_have_type) { vp_log("clicks: ChatPaneView type id not found on this build, message clicks off"); return false; }
-#ifdef _WIN32
-    // The listener Vec and App's propagate byte from the map (fields listeners_mouse_down and
-    // app_propagate: 0x198 and 0x5f0 on 2.0.101321 and 2.0.101652, 0x5f8 on 2.0.101989). The
-    // mouse-move Vec (0x1e0) and the Shift byte are only known for that older layout.
-    {
-        int64_t down = cinder_field("listeners_mouse_down", kMouseDownList), prop = cinder_field("app_propagate", kAppPropagate);
-        if (down <= 0 || down >= 0x1000 || prop <= 0 || prop >= 0x4000) {
-            vp_log("clicks: the listener offsets are unknown on this build, message clicks off");
-            return false;
-        }
-        g_mouse_down_list = (size_t)down;
-        g_app_propagate = (size_t)prop;
-        g_hover_ok = down == (int64_t)kMouseDownList && prop == (int64_t)kAppPropagate;
-        if (!g_hover_ok) {
-            // 2.0.101989: plugin element clicks only (Hitbox::is_hovered, the mouse-down Vec and the
-            // propagate byte are checked there); the message row hook and its Reply/Edit handlers
-            // are not, and neither are the mouse-move Vec and the Shift byte.
-            g_fn[S_HOVERED] = cinder_symbol_opt("click_hitbox_is_hovered");
-            g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
-            if (!g_alloc && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) g_alloc = &alloc_from_rust;
-            g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
-            if (!g_fn[S_HOVERED] || !g_alloc || !g_dealloc) {
-                vp_log("clicks: Hitbox::is_hovered or the allocator not found, plugin elements take no clicks");
-                return false;
-            }
-            g_push = &own_push;
-            vp_log("clicks: plugin element clicks on (mouse-down listeners at +%#zx, propagate at App+%#zx); "
-                   "gpui's layout moved on this build: message clicks, onMouseEnter/Leave and Shift for Reply off",
-                   g_mouse_down_list, g_app_propagate);
-            return false;
-        }
-    }
-#endif
     for (int i = 0; i < S_COUNT; i++) {
+        if (g_fn[i]) continue;   // Windows: Hitbox::is_hovered and the push, above
         char sym[64];
         snprintf(sym, sizeof sym, "click_%s", kSpecs[i]);
         uint8_t* p = cinder_symbol_opt(sym);
@@ -439,15 +456,13 @@ bool click_actions_install() {
         if (!p) { vp_log("clicks: %s not found on this build, message clicks off", kSpecs[i]); return false; }
         g_fn[i] = p;
     }
-    if (g_fn[S_PUSH]) {
+    if (g_push) {
+        // Windows: chosen above; Linux: Cinder's push with malloc/free (plugin_clicks_linux)
+        if (g_fn[S_PUSH]) g_push = (push_t)g_fn[S_PUSH];
+    } else if (g_fn[S_PUSH]) {
         g_push = (push_t)g_fn[S_PUSH];
-    } else if (g_push == &own_push && g_alloc && g_dealloc) {
-        // Linux: already Cinder's push with malloc/free (plugin_clicks_linux)
     } else {
         g_alloc = (alloc_t)cinder_symbol_opt("ui_alloc_or_oom");
-#ifdef _WIN32
-        if (!g_alloc && (g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) g_alloc = &alloc_from_rust;   // 2.0.101989
-#endif
         g_dealloc = (dealloc_t)cinder_symbol_opt("rust_dealloc");
         if (!g_alloc || !g_dealloc) { vp_log("clicks: listeners_push and the allocator not found, message clicks off"); return false; }
         g_push = &own_push;
@@ -456,7 +471,17 @@ bool click_actions_install() {
     // msg_command_mods starts with `mov eax, [r9 + disp32]` (the modifier block); Shift is 2 bytes in.
     // 2.0.101652 inlines it (the block is still at window+0x413e there).
 #ifdef _WIN32
-    g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : g_hover_ok ? kShiftBaseline : 0;
+    {
+        int64_t mods = cinder_field_opt("window_modifiers", 0);   // 0x413e, 0x43c8 on 2.0.101989
+        if (old_layout && mods > 0 && (size_t)mods + 2 != kShiftBaseline) {
+            vp_log("clicks: window_modifiers %#llx disagrees with the known layout's, using %#zx", (long long)mods,
+                   kShiftBaseline - 2);
+            mods = (int64_t)(kShiftBaseline - 2);
+        }
+        g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2
+                    : mods > 0 && mods < 0x10000 ? (size_t)mods + 2 : old_layout ? kShiftBaseline : 0;
+        if (!g_shift_off) vp_log("clicks: the window's Shift byte is unknown on this build, Reply always mentions");
+    }
 #else
     g_shift_off = g_fn[S_MODS] ? *(const uint32_t*)(g_fn[S_MODS] + 12) + 2 : kShiftBaseline;
 #endif
@@ -471,29 +496,75 @@ bool click_actions_install() {
     return g_on;
 }
 
+// Whether replies and edits from a keybind can run (QuickReply takes its keys only then).
+bool click_actions_on() { return g_on && !g_failed && g_mouse_move_list; }
+
 // Reply / Edit commands a plugin's onKeyDown queued ({"cmds": [...]}, as from a message click): run
-// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor.
+// from the next mouse move Phoenix's window sees (key_move), which this posts at the cursor. With
+// "settle": N (a jump to the message was opened in the same keypress), they wait N ms, and so do the
+// commands of later presses until then (ui/key_settle.h), so the reply or edit starts in the view
+// the jump opened rather than racing it.
 void click_actions_run_later(const std::string& res) {
-    if (!g_on || g_failed) return;
+    if (!g_on || g_failed || !g_mouse_move_list) {
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true))
+            vp_log("clicks: keybind commands dropped: %s", g_failed ? "message clicks hit a fault this session"
+                   : !g_on ? "message clicks are off on this build" : "the mouse-move listeners are unknown");
+        return;
+    }
+    unsigned settle = 0;
+    {
+        auto j = nlohmann::json::parse(res, nullptr, false);
+        if (j.is_object() && j.contains("settle") && j["settle"].is_number_unsigned())
+            settle = (unsigned)std::min<uint64_t>(2000, j["settle"].get<uint64_t>());
+    }
+    uint64_t post_in = 0, at = 0;
     {
         std::lock_guard<std::mutex> lk(g_key_mu);
         g_key_cmds = res;
-        g_key_cmds_at = GetTickCount64();
+        at = g_key_cmds_at = g_key_settle.queue(GetTickCount64(), settle, &post_in);
     }
 #ifdef _WIN32
-    HWND w = GetForegroundWindow();
-    DWORD pid = 0;
-    GetWindowThreadProcessId(w, &pid);
-    if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
-    POINT pt{};
-    GetCursorPos(&pt);
-    ScreenToClient(w, &pt);
-    // Phoenix skips a move to where the mouse already is, so one pixel over and back.
-    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
-    PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+    auto post = [] {
+        HWND w = GetForegroundWindow();
+        DWORD pid = 0;
+        GetWindowThreadProcessId(w, &pid);
+        if (!w || pid != GetCurrentProcessId()) { vp_log("clicks: keybind commands but Phoenix isn't in front"); return; }
+        POINT pt{};
+        GetCursorPos(&pt);
+        ScreenToClient(w, &pt);
+        // Phoenix skips a move to where the mouse already is, so one pixel over and back.
+        PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)(pt.x + 1), (short)pt.y));
+        PostMessageW(w, WM_MOUSEMOVE, 0, MAKELPARAM((short)pt.x, (short)pt.y));
+    };
+    if (post_in == KeySettle::kNone) return;   // the move already on its way finds them
+    if (!post_in) return post();
+    try {
+        // Until key_move's clock reads `at`: Sleep alone can return a tick early, and the move would
+        // be skipped with nothing to post another (the 1-in-4 stuck settle).
+        std::thread([post, at] {
+            if (!key_settle_wait(at, [] { return (uint64_t)GetTickCount64(); }, [](uint64_t n) { Sleep((DWORD)n); }))
+                vp_log("clicks: the tick clock didn't reach the settle deadline, posting the move anyway");
+            post();
+        }).detach();
+    } catch (const std::exception& e) {
+        // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
+        static std::atomic<bool> told{false};
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
+    }
 #else
+    (void)post_in; (void)at;
     vp_log("clicks: keybind commands are not run on this platform yet");
 #endif
+}
+
+// Drops keybind commands that haven't run yet (the channel changed or their plugin stopped while a
+// jump settled). Whether any were waiting.
+bool click_actions_drop_key_commands() {
+    std::lock_guard<std::mutex> lk(g_key_mu);
+    bool had = !g_key_cmds.empty();
+    g_key_cmds.clear();
+    return had;
 }
 
 // A mouse-down listener on a Div (its boxed Interactivity at div+8), for plugin elements.
@@ -511,11 +582,41 @@ bool click_actions_add_press(uint8_t* div, uint64_t id, void (*handler)(uint64_t
 
 // A mouse-move listener on a Div for onMouseEnter / onMouseLeave (see ui_move).
 bool click_actions_add_hover(uint8_t* div, uint64_t id, void (*handler)(uint64_t id, bool on)) {
-    if (!g_push || !g_fn[S_HOVERED] || !g_hover_ok) return false;
+    if (!g_push || !g_fn[S_HOVERED] || !g_mouse_move_list) return false;
     g_ui_hover = handler;
     SEH_TRY {
         uint8_t* inter = *(uint8_t**)(div + 8);
-        g_push(inter + kMouseMoveList, (void*)(uintptr_t)id, kUiMoveVtable);
+        g_push(inter + g_mouse_move_list, (void*)(uintptr_t)id, kUiMoveVtable);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+// A mouse-move listener for hover tooltips (ui/tooltip.cpp): it sees every move in the window and
+// passes on the event, its Div's hitbox and whether that hitbox is hovered. It takes the capture
+// phase: gpui calls every listener then, before any element can stop the move (an element that
+// blocks the mouse stops it in the bubble phase, and the host is drawn before the lists it serves). The closure holds no
+// Cinder state (its data is a constant, its code is in this DLL, never unloaded); the handler is a
+// function of tooltip.cpp's, which checks what it reads.
+namespace {
+void (*g_tip_move)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app) = nullptr;
+void __fastcall tip_move(void*, uint8_t* ev, uint8_t phase, void* hitbox, void* window, void* app) {
+    if (!g_tip_move || phase != kPhaseCapture || !ev || !hitbox) return;
+    int h = hovered_guarded(hitbox, window);
+    if (h < 0) return;
+    g_tip_move(ev, (const uint8_t*)hitbox, h, window, app);
+}
+const void* const kTipMoveVtable[6] = {(void*)&noop_drop, (void*)0, (void*)1, (void*)&tip_move, (void*)&tip_move, (void*)&tip_move};
+}  // namespace
+
+bool click_actions_add_move(uint8_t* div, void (*handler)(const uint8_t* ev, const uint8_t* hitbox, int hovered, void* window, void* app)) {
+    if (!g_push || !g_fn[S_HOVERED] || !g_mouse_move_list || !div) return false;
+    g_tip_move = handler;
+    SEH_TRY {
+        uint8_t* inter = *(uint8_t**)(div + 8);
+        if (!inter) return false;
+        g_push(inter + g_mouse_move_list, (void*)(uintptr_t)1, kTipMoveVtable);
         return true;
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         return false;

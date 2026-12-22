@@ -9,6 +9,7 @@
 //                      fallback (off by default, other people's messages only) still writes it;
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+#include "core/session_marker.h"
 #include "core/deferred.h"
 #include <memory>
 #include "plugins/messageLogger/logger.h"
@@ -19,6 +20,10 @@
 #include <ctime>
 #ifdef _WIN32
 #include <share.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include <deque>
 #include <list>
@@ -28,6 +33,8 @@
 #include <cctype>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
+#include <vector>
 #include "json.hpp"
 
 using json = nlohmann::json;
@@ -46,7 +53,7 @@ struct Cached {
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
 std::list<std::string> g_order;             // front = newest
-FILE* g_out = nullptr;
+std::filesystem::path g_log_path;
 MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
@@ -110,7 +117,7 @@ json trim(const json& d) {
     if (d.contains("attachments") && d["attachments"].is_array()) {
         json at = json::array();
         for (const json& x : d["attachments"])
-            at.push_back({{"filename", str(x, "filename")}, {"url", str(x, "url")}, {"size", x.value("size", 0)}});
+            at.push_back({{"filename", str(x, "filename")}, {"url", str(x, "url")}, {"size", x.contains("size") && x["size"].is_number_unsigned() ? x["size"] : json(0)}});
         if (!at.empty()) m["attachments"] = at;
     }
     return m;
@@ -144,14 +151,27 @@ void put(const std::string& id, json full) {
 }
 
 void emit(const json& rec) {
-    if (!g_out || !cinder_setting_bool("MessageLogger", "logToFile", true)) return;
+    if (g_log_path.empty() || !opt("logToFile", false)) return;
     // The write happens on Cinder's background thread: emit can run on Phoenix's gateway thread.
     auto line = std::make_shared<std::string>(rec.dump(-1, ' ', false, json::error_handler_t::replace));
-    FILE* out = g_out;
-    cinder_defer([out, line] {
+    cinder_defer([path = g_log_path, line] {
+#ifdef _WIN32
+        FILE* out = _wfsopen(path.c_str(), L"ab", _SH_DENYNO);
+#else
+        int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+        if (fd < 0) return;
+        struct stat st{};
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 || fchmod(fd, 0600)) {
+            close(fd);
+            return;
+        }
+        FILE* out = fdopen(fd, "a");
+        if (!out) close(fd);
+#endif
+        if (!out) return;
         fwrite(line->data(), 1, line->size(), out);
         fputc('\n', out);
-        fflush(out);
+        fclose(out);
     });
 }
 
@@ -198,7 +218,7 @@ bool ignored(const json& msg) {
     if (listed("ignoreChannels", channel) || listed("ignoreChannels", parent_of(channel)) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
-    if (opt("ignoreBots", true) && a->value("bot", false)) return true;
+    if (opt("ignoreBots", true) && a->contains("bot") && (*a)["bot"] == true) return true;
     if (opt("ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
     return listed("ignoreUsers", str(*a, "id"));
 }
@@ -213,10 +233,7 @@ std::string one_line(std::string s, size_t max) {
 // span by span (often word by word), so every word of a marked line carries its own marker, right
 // after the word. Both survive Phoenix's text pipeline with zero width (U+200B/U+2060/U+034F/U+FEFF
 // are dropped, U+200D gets a visible advance, a marker in front of a word is split off).
-//   old edit version: "word" ZWNJ (U+200C)
-//   deleted:          "word" VS15 (U+FE0E)
-const char kZwnj[] = "\xE2\x80\x8C";
-const char kVs15[] = "\xEF\xB8\x8E";
+// Process-local tags come from core/session_marker.h.
 enum Mark { kMarkOld, kMarkDeleted };
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
@@ -252,7 +269,7 @@ bool markable(const std::string& w) {
 // Appends the marker for one word (no spaces) to out.
 void mark_word(std::string& out, const std::string& w, Mark mark) {
     if (w.empty() || !markable(w) || w[0] == '<') { out += w; return; }   // <@mention>, <:emoji:id>, <t:...>
-    out += w + (mark == kMarkDeleted ? kVs15 : kZwnj);
+    out += w + session_marker::tag(mark == kMarkDeleted ? session_marker::Deleted : session_marker::Edited);
 }
 
 bool is_fence(const std::string& line) {
@@ -404,17 +421,82 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
+// The user id and the channels' parents in a READY or GUILD_CREATE frame, read without building the
+// JSON tree: READY is megabytes (12.8 MB with 99 servers), and what is needed of it is a few hundred
+// KB. In READY the servers are in d.guilds; in GUILD_CREATE d is the server.
+struct ServerScan : json::json_sax_t {
+    enum At : uint8_t { Skip, Frame, D, User, Guilds, Guild, Channels, Channel };
+    const bool ready;
+    bool saw_d = false, saw_user = false;
+    std::string self_id;
+    std::vector<std::pair<std::string, std::string>> channels;   // id, parent id (empty: none)
+
+    explicit ServerScan(bool is_ready) : ready(is_ready) {}
+
+    bool start_object(std::size_t) override {
+        At a = Skip;
+        if (path_.empty()) a = Frame;
+        else if (path_.back() == Frame && key_ == "d") { a = ready ? D : Guild; saw_d = true; }
+        else if (path_.back() == D && key_ == "user") { a = User; saw_user = true; }
+        else if (path_.back() == Guilds) a = Guild;
+        else if (path_.back() == Channels) { a = Channel; id_.clear(); parent_.clear(); }
+        path_.push_back(a);
+        return true;
+    }
+    bool end_object() override {
+        if (path_.back() == Channel && !id_.empty()) channels.emplace_back(std::move(id_), std::move(parent_));
+        path_.pop_back();
+        return true;
+    }
+    bool start_array(std::size_t) override {
+        At a = Skip;
+        if (!path_.empty() && path_.back() == D && key_ == "guilds") a = Guilds;
+        else if (!path_.empty() && path_.back() == Guild && (key_ == "channels" || key_ == "threads")) a = Channels;
+        path_.push_back(a);
+        return true;
+    }
+    bool end_array() override { path_.pop_back(); return true; }
+    bool key(string_t& k) override {
+        if (path_.back() != Skip) key_ = k;
+        return true;
+    }
+    bool string(string_t& v) override {
+        if (path_.empty()) return true;
+        if (path_.back() == User && key_ == "id") self_id = v;
+        else if (path_.back() == Channel && key_ == "id") id_ = v;
+        else if (path_.back() == Channel && key_ == "parent_id") parent_ = v;
+        return true;
+    }
+    bool null() override { return true; }
+    bool boolean(bool) override { return true; }
+    bool number_integer(number_integer_t) override { return true; }
+    bool number_unsigned(number_unsigned_t) override { return true; }
+    bool number_float(number_float_t, const string_t&) override { return true; }
+    bool binary(binary_t&) override { return true; }
+    bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
+
+private:
+    std::vector<At> path_;                // what each open object or array is
+    std::string key_, id_, parent_;       // the last key in an object that is read; the open channel
+};
+
+void read_servers(const std::string& t, const std::string& frame) {
+    ServerScan scan(t == "READY");
+    bool ok = json::sax_parse(frame, &scan) && scan.saw_d;
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!ok) { g_stats.parse_errors++; return; }
+    if (scan.ready) {
+        if (scan.saw_user) g_self_id = std::move(scan.self_id);
+        g_parent.clear();
+    }
+    for (auto& [id, parent] : scan.channels) {
+        if (parent.empty()) g_parent.erase(id);
+        else g_parent[id] = std::move(parent);
+    }
+}
+
 std::string process(const std::string& t, const json& frame) {
     const json& d = frame["d"];
-    if (t == "READY") {
-        if (d.contains("user") && d["user"].is_object()) g_self_id = str(d["user"], "id");
-        g_parent.clear();
-        auto gs = d.find("guilds");
-        if (gs != d.end() && gs->is_array())
-            for (const json& g : *gs) if (g.is_object()) { note_channels(g, "channels"); note_channels(g, "threads"); }
-        return {};
-    }
-    if (t == "GUILD_CREATE") { note_channels(d, "channels"); note_channels(d, "threads"); return {}; }
     if (t == "THREAD_LIST_SYNC") { note_channels(d, "threads"); return {}; }
     if (t == "CHANNEL_CREATE" || t == "CHANNEL_UPDATE" || t == "THREAD_CREATE" || t == "THREAD_UPDATE") { note_channel(d); return {}; }
     if (t == "CHANNEL_DELETE" || t == "THREAD_DELETE") { g_parent.erase(str(d, "id")); return {}; }
@@ -491,11 +573,7 @@ std::string process(const std::string& t, const json& frame) {
 
 void msglog_open(const std::filesystem::path& path) {
     std::lock_guard<std::mutex> lk(g_mu);
-#ifdef _WIN32
-    if (!g_out) g_out = _wfsopen(path.c_str(), L"ab", _SH_DENYNO);
-#else
-    if (!g_out) g_out = fopen(path.c_str(), "ab");
-#endif
+    g_log_path = path;
 }
 
 // Channel events: only read, for the parents (never change the frame).
@@ -509,20 +587,83 @@ bool msglog_wants(const std::string& t) {
            channel_event(t);
 }
 
-static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
-    json frame = json::parse(p, p + n, nullptr, false);
+static std::string handle(const std::string& t, json frame) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (frame.is_discarded() || !frame.contains("d") || !frame["d"].is_object()) {
         g_stats.parse_errors++;
         return {};
     }
-    return process(t, frame);
+    // Gateway fields cannot set private cache flags or seed edit history.
+    if (t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE") {
+        auto& d = frame["d"];
+        for (auto it = d.begin(); it != d.end();)
+            if (it.key().starts_with("_cinder_")) it = d.erase(it);
+            else ++it;
+    }
+    try { return process(t, frame); }
+    catch (const json::exception&) { g_stats.parse_errors++; return {}; }
+}
+
+// Whether ignoreChannels lists anything: the channels' parents matter only then.
+static bool ignores_channels() {
+    json v = cinder_setting("MessageLogger", "ignoreChannels");
+    return v.is_string() && v.get<std::string>().find_first_not_of(" ,") != std::string::npos;
+}
+
+// The frames waiting for Cinder's background thread, oldest first.
+enum class Kind : uint8_t { Login, Message, Channel };   // READY; message frames; servers and channels
+struct Queued { Kind kind; std::string frame; };
+static std::mutex g_queued_mu;
+static std::deque<std::shared_ptr<const Queued>> g_queued;
+
+static void queue_frame(const std::string& t, const uint8_t* p, size_t n) {
+    auto q = std::make_shared<const Queued>(Queued{t == "READY" ? Kind::Login : channel_event(t) ? Kind::Channel : Kind::Message, std::string((const char*)p, n)});
+    {
+        std::lock_guard<std::mutex> lk(g_queued_mu);
+        g_queued.push_back(q);
+    }
+    cinder_defer([t, q] {
+        // Out of the queue once handled, however that ends (jobs run in order, so it is the first).
+        struct Done { ~Done() { std::lock_guard<std::mutex> lk(g_queued_mu); g_queued.pop_front(); } } done;
+        if (t == "READY" || t == "GUILD_CREATE") read_servers(t, q->frame);
+        else handle(t, json::parse(q->frame, nullptr, false));
+    });
+}
+
+// Whether JSON text has a digit written as an escape (\u0030 to \u0039): an id with one would not
+// be found by its digits.
+static bool has_escaped_digit(const std::string& s) {
+    for (size_t i = 0; (i = s.find("\\u003", i)) != std::string::npos; i++)
+        if (i + 5 < s.size() && isdigit((unsigned char)s[i + 5])) return true;
+    return false;
+}
+
+// Whether a queued frame can change what an edit or delete of this message does: a frame about the
+// message itself, or, for a cached message, READY (the user's id decides whose message it is) and,
+// while ignoreChannels lists something, a channel event (the parent of the message's channel). Other
+// messages and channel updates do not count: in a busy server one is nearly always queued, and
+// waiting for it held up Discord's events for up to 0.2 s. The text search can only find too many.
+static bool needs_queue(const std::string& id) {
+    bool login = false, channels = false;
+    {
+        std::lock_guard<std::mutex> lk(g_queued_mu);
+        for (const auto& q : g_queued) {
+            if (q->kind == Kind::Login) login = true;
+            else if (q->kind == Kind::Channel) channels = true;
+            else if (q->frame.find(id) != std::string::npos || has_escaped_digit(q->frame)) return true;
+        }
+    }
+    if (!login && !(channels && ignores_channels())) return false;
+    std::lock_guard<std::mutex> lk(g_mu);
+    return find(id) != nullptr;
 }
 
 // Runs on Phoenix's gateway thread, so only what can change the frame stays there. READY (Cinder
-// reads the user id and channels from megabytes of JSON), MESSAGE_CREATE (cached) and the channel
-// events never change it: they are copied and parsed on Cinder's background thread. An edit or delete may be rewritten, so it is
-// handled here, after the queued messages are in the cache.
+// reads the user id and channels from megabytes of JSON), MESSAGE_CREATE (cached), the channel
+// events and MESSAGE_DELETE_BULK (logged only) never change it: they are copied and read on
+// Cinder's background thread. An edit or delete may be rewritten, so it is handled here. It waits
+// for the queued frames only if they matter to it: right after login READY is still being read, and
+// waiting for that on every edit held up all of Discord's events.
 std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     if (!msglog_wants(t)) return {};
     // READY and the channel events are read even while the plugin is off: the user's id decides
@@ -531,17 +672,14 @@ std::string msglog_on_event(const std::string& t, const uint8_t* p, size_t n) {
     if (t != "READY" && !channel_event(t) && !cinder_plugin_enabled("MessageLogger", true)) return {};
     // GUILD_CREATE can be megabytes (copying 1.6 MB costs ~0.5 ms here): only while ignoreChannels
     // lists something. Servers in READY and the small channel events are always read.
-    if (t == "GUILD_CREATE") {
-        json v = cinder_setting("MessageLogger", "ignoreChannels");
-        if (!v.is_string() || v.get<std::string>().find_first_not_of(" ,") == std::string::npos) return {};
-    }
-    if (t == "READY" || t == "MESSAGE_CREATE" || channel_event(t)) {
-        auto copy = std::make_shared<std::string>((const char*)p, n);
-        cinder_defer([t, copy] { handle(t, (const uint8_t*)copy->data(), copy->size()); });
+    if (t == "GUILD_CREATE" && !ignores_channels()) return {};
+    if (t == "READY" || t == "MESSAGE_CREATE" || t == "MESSAGE_DELETE_BULK" || channel_event(t)) {
+        queue_frame(t, p, n);
         return {};
     }
-    cinder_defer_drain();
-    return handle(t, p, n);
+    json frame = json::parse(p, p + n, nullptr, false);
+    if (frame.is_object() && frame.contains("d") && frame["d"].is_object() && needs_queue(str(frame["d"], "id"))) cinder_defer_drain();
+    return handle(t, std::move(frame));
 }
 
 MsgLogStats msglog_stats() {
@@ -715,8 +853,8 @@ std::string msglog_guard_outgoing(const std::string& method, const std::string& 
         if (content == was) return {};
         g_stats.outgoing_stripped++;
     }
-    vp_log("MessageLogger: took %zu bytes of Cinder's edit history out of an outgoing %s %s (message %s)",
-           was.size() - content.size(), method.c_str(), patch ? "edit" : "message", patch ? message.c_str() : "new");
+    vp_log("MessageLogger: took %zu bytes of Cinder's edit history out of an outgoing %s %s",
+           was.size() - content.size(), method.c_str(), patch ? "edit" : "message");
     j["content"] = content;
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }

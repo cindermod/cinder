@@ -7,6 +7,7 @@
 // Vencord: src/webpack/common. Phoenix has no webpack; these are Cinder's native equivalents.
 const C = globalThis.__cinder;
 const N = globalThis.__native;
+let jumpUnplaced = 0;   // jumps to a channel no store could place (logged once)
 
 export const Menu = C.Menu;
 // Vencord's ContextMenuApi: openContextMenu(event, render) opens the rendered Menu as a Phoenix menu
@@ -66,7 +67,7 @@ export const Toasts = {
         const message = String(data?.message ?? data?.text ?? data ?? "");
         const type = data?.type ?? data?.variant;
         const kind = type === "success" ? 1 : type === "failure" || type === "critical" || type === "error" ? 2 : 0;
-        if (!N.toast?.(message, kind)) console.info(`toast: ${message}`);
+        if (!N.toast?.(message, kind)) console.info("a toast can't be shown here");
     },
     pop() {},
     create: (message, type, options) => ({ message, type, id: Toasts.genId(), options }),
@@ -77,6 +78,7 @@ export function showToast(message, type) {
     Toasts.show(message && typeof message === "object" ? message : { message, type });
 }
 
+export { Parser } from "cinder/markdown";
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
 // Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
@@ -94,7 +96,7 @@ export const NavigationRouter = {
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
-    VoiceStateStore, DraftStore, DraftType, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore,
+    VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
@@ -150,6 +152,9 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         onContextMenu: () => setShown(false),
         onFocus() {}, onBlur() {},
         "aria-label": typeof text === "string" ? text : undefined,
+        // An icon drawn in text (cinder.js iconOf) shows this when hovered (ui/tooltip.cpp).
+        // Strings and numbers, as the tipSink below.
+        "data-cinder-tip": shouldShow && (typeof text === "string" || typeof text === "number") && String(text).trim() ? String(text) : undefined,
     };
     // Text-only places (message decorations) gather the tooltips of what they show, for Phoenix's
     // own tooltip there (cinder.js messageDecoration).
@@ -157,7 +162,11 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         const tip = typeof text === "string" || typeof text === "number" ? String(text).trim() : "";
         if (tip && !C.tipSink.includes(tip)) C.tipSink.push(tip);
     }
-    const child = typeof children === "function" ? children(tipProps) : children ?? null;
+    let child = typeof children === "function" ? children(tipProps) : children ?? null;
+    // An icon given as it is (not through the props function) gets the text too.
+    if (child && typeof child === "object" && (child.type === "svg" || child.type === "phoenix-icon") && tipProps["data-cinder-tip"]
+        && child.props?.["data-cinder-tip"] === undefined)
+        child = { ...child, props: { ...child.props, "data-cinder-tip": tipProps["data-cinder-tip"] } };
     if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
     const below = position === "bottom";
     const bubble = C.h("div", {
@@ -193,16 +202,43 @@ export const MessageActions = {
     jumpToMessage({ channelId, messageId }) {
         if (!channelId) return;
         const guildId = C.channelGuild?.(channelId);
+        // A guild channel the stores can't place goes to the DM route, which may not open it.
+        if (!guildId && !C.channelById?.(channelId) && !jumpUnplaced++) N.log("info", "jumpToMessage: a channel isn't known, opening it as a DM");
+        C.noteNavigate?.();
         N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
     },
     deleteMessage(channelId, messageId) {
         return RestAPI_.del({ url: `/channels/${channelId}/messages/${messageId}` });
     },
+    // Discord's "Wave to say hi!" (POST /channels/:id/greet), with the options of
+    // getSendMessageOptionsForReply below (reply to that message, mention or not).
+    sendGreetMessage(channelId, stickerId, options = {}) {
+        const body = { sticker_ids: [stickerId] };
+        if (options.messageReference) body.message_reference = options.messageReference;
+        if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
+        return RestAPI_.post({ url: `/channels/${channelId}/greet`, body });
+    },
+    // Discord's internal send, for messages without files: `message` as Discord's composer gives it
+    // ({ content, tts }), `options` as getSendMessageOptionsForReply's plus stickerIds, flags and
+    // poll. Other options (attachments, ...) are not sent: files go through @api/Upload's sendFiles.
+    // Sent through Phoenix's client as a plain API request (Phoenix's composer is not involved).
+    _sendMessage(channelId, message = {}, options = {}) {
+        const body = { content: message.content ?? "", tts: !!message.tts, flags: options.flags ?? 0, nonce: String((BigInt(Date.now() - 1420070400000) << 22n)) };
+        if (options.stickerIds?.length) body.sticker_ids = options.stickerIds;
+        if (options.messageReference) body.message_reference = options.messageReference;
+        if (options.allowedMentions) body.allowed_mentions = options.allowedMentions;
+        if (options.poll) body.poll = options.poll;
+        return RestAPI_.post({ url: `/channels/${channelId}/messages`, body });
+    },
     // Reply options for sendMessage from a PendingReplyStore entry (Vencord's shape).
     getSendMessageOptionsForReply(reply) {
         if (!reply?.message) return {};
         return {
-            messageReference: { channel_id: reply.channel?.id ?? reply.message.channel_id, message_id: reply.message.id },
+            messageReference: {
+                guild_id: reply.channel?.guild_id ?? reply.message.guild_id ?? C.channelGuild?.(reply.channel?.id ?? reply.message.channel_id) ?? undefined,
+                channel_id: reply.channel?.id ?? reply.message.channel_id,
+                message_id: reply.message.id,
+            },
             allowedMentions: reply.shouldMention === false ? { parse: ["users", "roles", "everyone"], replied_user: false } : undefined,
         };
     },

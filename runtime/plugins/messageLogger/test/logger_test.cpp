@@ -1,12 +1,15 @@
 // Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
 // the history kept for drawing, the outgoing guard and the settings' defaults.
+#include "core/session_marker.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
+#include "core/deferred.h"
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
 #include <cstdio>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <string>
 #include "core/log.h"
@@ -67,12 +70,14 @@ int main() {
     msglog_open(L"msglog_test.jsonl");
     feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
 
+    check(!std::filesystem::exists("msglog_test.jsonl"), "no log created on startup");
     // ---- Defaults (empty settings file): Vencord's -------------------------------------------
     {
         std::ifstream in("..\\index.tsx");
         std::stringstream ss;
         ss << in.rdbuf();
         std::string tsx = ss.str();
+        check(tsx_default(tsx, "logToFile") == "false", "local file logging requires opt-in");
         check(tsx_default(tsx, "logDeletes") == "true" && tsx_default(tsx, "logEdits") == "true" &&
               tsx_default(tsx, "inlineEdits") == "true" && tsx_default(tsx, "ignoreBots") == "true" &&
               tsx_default(tsx, "ignoreSelf") == "false" && tsx_default(tsx, "ignoreUsers") == "\"\"" &&
@@ -181,7 +186,15 @@ int main() {
     // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
     settings("");
     msglog_set_styled(true);
-    const std::string M = "\xE2\x80\x8C", D = "\xEF\xB8\x8E";   // after each word: ZWNJ = old version, VS15 = deleted
+    const auto& M = session_marker::tag(session_marker::Edited);
+    const auto& D = session_marker::tag(session_marker::Deleted);
+    const std::string legacy = "(edited)\xe2\x80\x8c\xef\xb8\x8e";
+    check(!session_marker::matches((const uint8_t*)legacy.data(), legacy.size(), 8, session_marker::Edited),
+          "ordinary Unicode cannot request history styling");
+    check(session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Edited) &&
+          !session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Deleted) &&
+          !session_marker::matches((const uint8_t*)M.data(), M.size()-1, 0, session_marker::Edited),
+          "only complete, matching session tags are accepted");
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     create("120", "45", "line one\nline two");
     check(edit("120", "45", "new").empty(), "styled: edit passes through");
@@ -215,6 +228,8 @@ int main() {
     edit("140", "46", "y");
     check(entry("900", "140").is_null(), "ignoreUsers");
 
+    cinder_defer_drain();
+    check(!std::filesystem::exists("msglog_test.jsonl"), "no disk history by default");
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
@@ -246,6 +261,99 @@ int main() {
     msg_in("MESSAGE_UPDATE", "910", "15920", "b");
     check(!entry("910", "15920").is_null(), "ignoreChannels: moved out of the category (CHANNEL_UPDATE), logged");
 
+    // ---- An edit or delete waits for the queued frames only if they matter to it ---------------
+    {
+        settings("");
+        create("2001", "44", "cached");
+        cinder_defer_drain();
+        std::promise<void> gate;
+        std::shared_future<void> open = gate.get_future().share();
+        cinder_defer([open] { open.wait(); });   // the background thread is busy, as while it reads READY
+        event("READY", {{"user", {{"id", "44"}}}, {"guilds", json::array()}});
+        create("2002", "45", "queued");
+        auto returns = [](std::future<std::string>& f) { return f.wait_for(std::chrono::milliseconds(300)) == std::future_status::ready; };
+        auto unknown_edit = std::async(std::launch::async, [] { return edit("2003", "45", "never seen"); });
+        auto unknown_del = std::async(std::launch::async, [] { return del("2004"); });
+        bool edit_now = returns(unknown_edit), del_now = returns(unknown_del);
+        auto queued_del = std::async(std::launch::async, [] { return del("2002"); });
+        auto cached_del = std::async(std::launch::async, [] { return del("2001"); });
+        // the same id with a digit written as a JSON escape (seen in no real frame, but valid)
+        feed("MESSAGE_CREATE", R"J({"t":"MESSAGE_CREATE","op":0,"d":{"id":"20\u00305","channel_id":"900","content":"escaped","author":{"id":"45"}}})J");
+        auto escaped_del = std::async(std::launch::async, [] { return del("2005"); });
+        bool escaped_waits = !returns(escaped_del);
+        bool queued_waits = !returns(queued_del), cached_waits = !returns(cached_del);
+        gate.set_value();
+        check(edit_now && unknown_edit.get().empty(), "an edit of an unknown message does not wait for the queue");
+        check(del_now && unknown_del.get().empty(), "a delete of an unknown message does not wait for the queue");
+        check(queued_waits && content_of(queued_del.get()).find("queued") == 0, "a delete of a queued message waits for it and keeps it");
+        check(escaped_waits && content_of(escaped_del.get()).find("escaped") == 0, "... also when its id has an escaped digit");
+        check(cached_waits && content_of(cached_del.get()).find("cached") == 0, "a delete of a cached message waits for READY and keeps it");
+    }
+    // A busy server: other messages and channel updates are queued nearly all the time.
+    for (bool ignoring : {false, true}) {
+        settings(ignoring ? R"("ignoreChannels":"777")" : "");
+        create("2011", "45", "first");
+        create("2012", "45", "second");
+        cinder_defer_drain();
+        std::promise<void> gate;
+        std::shared_future<void> open = gate.get_future().share();
+        cinder_defer([open] { open.wait(); });
+        create("2013", "45", "someone else's");
+        auto returns = [](std::future<std::string>& f) { return f.wait_for(std::chrono::milliseconds(300)) == std::future_status::ready; };
+        auto other = std::async(std::launch::async, [] { return del("2011"); });
+        bool other_now = returns(other);
+        // the cached message's channel moves into the ignored category
+        event("CHANNEL_UPDATE", {{"id", "900"}, {"parent_id", "777"}});
+        auto moved = std::async(std::launch::async, [] { return del("2012"); });
+        bool moved_now = returns(moved);
+        gate.set_value();
+        check(other_now && content_of(other.get()).find("first") == 0, "a delete of a cached message does not wait for other messages, and keeps it");
+        std::string kept = moved.get();
+        if (ignoring) check(!moved_now && kept.empty(), "with ignoreChannels it waits for a channel event, and ignores the message");
+        else check(moved_now && content_of(kept).find("second") == 0, "without ignoreChannels it does not wait for a channel event");
+        event("CHANNEL_UPDATE", {{"id", "900"}, {"parent_id", nullptr}});
+        cinder_defer_drain();
+    }
+    // ---- READY and GUILD_CREATE: only the user's id and the servers' channels are read ---------
+    {
+        settings(R"("ignoreChannels":"777","ignoreSelf":true)");
+        // the same keys elsewhere, and channels without a parent, must not count
+        json user = {{"username", "x"}, {"nested", {{"id", "9"}}}, {"id", "51"}};
+        json channels = {{{"id", "920"}, {"parent_id", "777"}, {"recipients", {{{"id", "921"}, {"parent_id", "777"}}}}, {"tags", {{"id", "0"}}}},
+                         {{"id", "922"}, {"parent_id", nullptr}}, {{"parent_id", "777"}}};
+        json guild = {{"id", "g3"}, {"roles", {{{"id", "923"}, {"parent_id", "777"}}}}, {"channels", channels},
+                      {"threads", {{{"id", "924"}, {"parent_id", "777"}}}}};
+        event("READY", {{"sessions", {{{"id", "8"}}}}, {"user", user}, {"guilds", {guild}},
+                        {"private_channels", {{{"id", "925"}, {"parent_id", "777"}}}}, {"users", {{{"id", "52"}}}}});
+        int n = 0;
+        auto logged = [&](const char* channel, const char* author) {
+            std::string id = "30" + std::to_string(n++);
+            for (const char* t : {"MESSAGE_CREATE", "MESSAGE_UPDATE"})
+                feed(t, json({{"t", t}, {"op", 0}, {"d", {{"id", id}, {"channel_id", channel}, {"content", t}, {"author", {{"id", author}}}}}}).dump());
+            return !entry(channel, id.c_str()).is_null();
+        };
+        check(!logged("920", "45") && !logged("924", "45"), "READY: a server's channels and threads get their parents");
+        check(logged("921", "45") && logged("922", "45") && logged("923", "45") && logged("925", "45"), "READY: nothing else does");
+        check(!logged("922", "51") && logged("922", "9") && logged("922", "52"), "READY: the user's id is d.user.id");
+        size_t errors = msglog_stats().parse_errors;
+        feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"60"},"guilds":[)J");
+        feed("READY", R"J({"t":"READY","op":0,"d":null})J");
+        cinder_defer_drain();
+        check(msglog_stats().parse_errors == errors + 2 && !logged("920", "45") && !logged("922", "51"), "READY: a broken frame changes nothing");
+        // an id that is no string, and a server moved out of the category by a later GUILD_CREATE
+        event("GUILD_CREATE", {{"id", "g3"}, {"channels", {{{"id", "920"}, {"parent_id", nullptr}}, {{"id", 924}, {"parent_id", "777"}}}}});
+        check(logged("920", "45") && !logged("924", "45"), "GUILD_CREATE: updates the parents of its own channels");
+        // an id that is only the user's
+        event("READY", {{"user", {{"id", "61"}}}});
+        check(logged("924", "45") && logged("922", "51") && !logged("922", "61"), "READY: replaces what the one before set");
+    }
+
+    settings(R"("logToFile":true)");
+    create("995", "44", "before");
+    edit("995", "44", "after");
+    cinder_defer_drain();
+    check(std::filesystem::exists("msglog_test.jsonl") && std::filesystem::file_size("msglog_test.jsonl") > 0,
+          "opt-in saves history");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }

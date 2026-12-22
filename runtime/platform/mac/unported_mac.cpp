@@ -16,6 +16,7 @@
 
 // core/inline_icons.cpp (icons: platform/mac/decor_mac.cpp; images are not ported)
 std::string inline_image_marker(const std::string&, float, float, float, bool) { return {}; }
+bool inline_image_ready(const std::string&, float, float, float) { return false; }
 // core/links.cpp
 void cinder_open_url_direct(const std::string& url) { plat::open_url(url); }
 bool cinder_key_pressed_within(int, unsigned) { return false; }
@@ -50,6 +51,8 @@ int themes_set_plugin_colors(const std::string&, const std::vector<std::pair<std
 // ui/click_actions.cpp
 bool click_actions_last_press(float*, float*) { return false; }
 void click_actions_run_later(const std::string&) {}
+bool click_actions_on() { return false; }
+bool click_actions_drop_key_commands() { return false; }
 // ui/nav_menus.cpp
 bool nav_menu_open(const std::string&, float, float) { return false; }
 bool nav_user_profile_ready() { return false; }

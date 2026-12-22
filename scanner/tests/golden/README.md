@@ -1,13 +1,24 @@
 # Reference symbol maps
 
-For each Phoenix build listed, the `vp-symbols.json` that patcher/linux.py's Python scan wrote,
-byte for byte. `cinder-scan` has to write exactly these files. Each is named by its `version` (the
+For each Linux build listed, the `vp-symbols.json` that patcher/linux.py's Python scan wrote, byte
+for byte. `cinder-scan` has to write exactly these files. Each is named by its `version` (the
 first 12 hex digits of the binary's sha256).
 
 | File | Phoenix | Binary sha256 | Python patcher |
 |---|---|---|---|
 | linux-3eca16cabb13.json | stable 2.0.101686 (DiscordPhoenixPatcher build) | 3eca16cabb136b755d6d1ccbb3e312e0aa5070b6d3418a464cc1ac312970fa6e | 0.16.0+8c0e837 |
 | linux-e2779f8468c8.json | stable 2.0.101989 (DiscordPhoenixPatcher build) | e2779f8468c803d68079e3d3eab37e5bf5f9c99a1d798cc6db587c1039d63a91 | 0.16.0+8c0e837 |
+| osx-x64-5514f334428d.json | stable 2.0.101989 (Discord's Intel Mac build) | 5514f334428d9c0abd88d1f89b5b00f452cf4ad736265136fe54f6bf6079f9df | see below |
+
+The Intel Mac map is `cinder-scan`'s own. The Python finders wrote the same one from #247's
+`MachOX64Image` with its `base` set to 0. Since then `click_hitbox_is_hovered` has moved to the
+function main's corrected finder picks: the same code as on Linux. It has 22 of the Linux map's 87 symbols: the finders know
+the Linux build's code, and the Mac build is compiled differently.
+
+One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
+picked the constructor's twin that takes the label as a SharedString, because it is called most often
+on that build; the runtime calls the one that takes text (its head is the same as in
+linux-3eca16cabb13.json, where the right one was picked).
 
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
@@ -17,6 +28,9 @@ count also depends on timing (threads share one budget), so the unit tests (`car
 every split that can occur against one thread. Check the release binary too
 (`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc. While the
 Python Linux finders still exist, `tests/oracle.py` also compares against a live Python run.
+`CINDER_GOLDEN_BINS="<phoenix binary>..." cargo test --release --test check_golden` runs
+`cinder-scan check` on them: exit 0, the `--out` map equal to the reference here, nothing moved
+against it; and a copy with the gateway's anchor string broken exits 1 naming the miss.
 
 To add a build:
 1. Make sure the Python scan (or, once it is gone, a reviewed Rust scan) finds every symbol that

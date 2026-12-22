@@ -1,6 +1,9 @@
 """Fake release, fake Discord packages and a fake Discord API for the installers' --dry-run tests.
 
-  python install/tests/make_fixtures.py OUT
+  python install/tests/make_fixtures.py [OUT]
+
+OUT must be new or empty: nothing is ever deleted here, so a folder with anything in it is refused.
+Without OUT a new temporary folder is made; the last line says where.
 
 OUT/release        a release made by make_manifest.py from fake assets (CINDER_BASE_URL for the test)
 OUT/fixtures       stand-ins for Discord's servers (CINDER_FIXTURES): <host>/<path> per URL, and
@@ -19,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import io, json, os, shutil, subprocess, sys, tarfile, zipfile
+import io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -95,9 +98,22 @@ def write(path, data, mode=None):
     return path
 
 
-def main(out):
+def new_folder(out=None):
+    """The folder to fill: OUT, made here or empty, or a new temporary one."""
+    if out is None:
+        return tempfile.mkdtemp(prefix="cinder-fixtures-")
     out = os.path.abspath(out)
-    shutil.rmtree(out, ignore_errors=True)
+    if os.path.lexists(out):
+        if not os.path.isdir(out):
+            sys.exit(f"{out} is not a folder. Name a new or an empty one.")
+        if os.listdir(out):
+            sys.exit(f"{out} is not empty, and this script deletes nothing. Name a new or an empty folder.")
+    os.makedirs(out, exist_ok=True)
+    return out
+
+
+def main(out=None):
+    out = new_folder(out)
     fix, dist = os.path.join(out, "fixtures"), os.path.join(out, "dist")
     compat = {"_doc": ["fake compat for the dry-run tests"]}
     for osarch, (plat, cdn) in PLATFORMS.items():
@@ -142,10 +158,11 @@ def main(out):
     write(os.path.join(dist, "vpcore-windows-x86_64.dll"), b"MZ fake vpcore")
     t = io.BytesIO()
     with tarfile.open(fileobj=t, mode="w:gz") as tf:
-        for name, data in (("libcinder.so", ELF_X64), ("patcher/linux.py", b"# fake linux.py\n"),
-                           ("VERSION", b"0.9.0+fake\n")):
+        for name, data in (("libcinder.so", ELF_X64), ("cinder-scan", ELF_X64),
+                           ("patcher/linux.py", b"# fake linux.py\n"), ("VERSION", b"0.9.0+fake\n")):
             info = tarfile.TarInfo(name)
             info.size = len(data)
+            info.mode = 0o755
             tf.addfile(info, io.BytesIO(data))
     write(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), t.getvalue())
     z = io.BytesIO()
@@ -177,6 +194,13 @@ def main(out):
           json.dumps({"version": "0.8.0", "phoenix": "/opt/discord-phoenix/discord-phoenix"}, indent=2))
     write(os.path.join(out, "home-windows-gui", "AppData", "Local", "Cinder", "app", "version.txt"), "0.8.0\n")
     os.makedirs(os.path.join(out, "home-windows-gui", "AppData", "Roaming"), exist_ok=True)
+    # a patch map (CINDER_MAP_URL) for the map runs: format 1, unsigned (a real run would refuse it
+    # and scan; a dry run only says which way it would go)
+    write(os.path.join(fix, "patch-map.json"), json.dumps({
+        "format": 1, "status": "supported", "discord": {"build": "2.0.101989", "platform": "win", "arch": "x64",
+                                                        "channel": "stable"},
+        "cinder_min": "0.36.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {},
+        "signature": None}, indent=1))
     print(f"fixtures in {out}")
 
 
@@ -374,4 +398,4 @@ def installed_homes(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("TMPDIR", "/tmp"), "cinder-fixtures"))
+    main(sys.argv[1] if len(sys.argv) > 1 else None)
