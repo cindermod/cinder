@@ -23,8 +23,9 @@ export default cinder => ({
             const show = own => h(React.Fragment, null, h(Counter, Object.assign({}, props, { key: "theirs", ref: inner })), own);
             const limitOf = cinder.value(cinder.find("modules/messages/useMessageMaxLength.tsx"), "getMaxMessageLength"), Text = part("Text");
             if (choice("composer.counter") !== "always" || !length || !limitOf || !Text) return show(null);
-            const limit = limitOf();
-            if (length >= limit - limit / 10) return show(null);
+            let limit;
+            try { limit = limitOf(); } catch (e) { cinder.report("counter"); }
+            if (!limit || length >= limit - limit / 10) return show(null);
             return show(h(Text, { key: "CINDER", variant: "footnote/semibold", color: "text-muted", lineClamp: 1, style: props.style }, `${length}/${limit}`));
         });
         cinder.ready();

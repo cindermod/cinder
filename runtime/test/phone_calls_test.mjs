@@ -232,6 +232,9 @@ const bad = p => [p.failed, p.reports.filter(r => r !== "running" && r !== "mess
     check("the slider ends where the account ends", p.draw(P.profile, "default", { user: "5" }).all("Slider")[0].props.max, 200);
     const q = (await start(["volumeBooster"], { files: { [P.console]: lazy(() => ({})) } })).p;
     check("the same without the console's place", [q.state("hook.volume"), q.draw(P.profile, "default", { user: "5" }).all("Slider")[0].props.max], ["missing", 200]);
+    const { p: moved } = await start(["volumeBooster"], { later: true });
+    moved.discord.r(P.pending);
+    check("and where that place never shows up", moved.draw(P.profile, "default", { user: "5" }).all("Slider")[0].props.max, 200);
     const { p: r } = await start(["noPendingCount", "volumeBooster"], { files: { [P.requests]: lazy(() => ({ default: () => jsx("Else", { children: "kept" }) })), [P.friends]: lazy(() => ({ default: () => "kept" })), [P.profile]: lazy(() => ({ default: () => null })) } });
     check("other trees are drawn as they are", [r.draw(P.requests).text(), r.draw(P.friends).text(), r.draw(P.profile).text(), bad(r)[1]], ["kept", "kept", "", []]);
 }

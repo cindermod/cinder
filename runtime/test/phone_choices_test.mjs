@@ -179,6 +179,11 @@ const HOOKS = ["emojiAutocomplete", "linkTrust", "relativeTime", "imageLink", "t
     check("nothing typed: nothing", type(0), [[], []]);
     check("always, in Discord's place", [type(123), root.all("Text")[0].props.style], [[["123/2000"], []], "place"]);
     check("close to the limit it is Discord's", [type(1799), type(1800), type(2100)], [[["1799/2000"], []], [[], ["200"]], [[], ["-100"]]]);
+    const { p: q } = await start(["characterCounter"], { files: { [P.max]: () => ({ default: () => 2000, getMaxMessageLength() { throw Error("no"); } }) } });
+    const other = { current: null }, box = mount(jsx(q.discord.r(P.counter).default, { ref: other }));
+    box.tree();
+    other.current.onMessageLengthChanged(1900);
+    check("Discord's limit can't be read: its own counter stays", [box.all("Text").length, box.all("Left").length], [0, 1]);
 }
 {   // ---- BetterGifPicker, GifPaste ----
     const { x, p, box } = await start(["betterGifPicker", "gifPaste"]);
@@ -261,7 +266,7 @@ const HOOKS = ["emojiAutocomplete", "linkTrust", "relativeTime", "imageLink", "t
     check("the page of the one that lost", [p.status("OverrideForumDefaults").notes, p.status("GifPaste").notes], [["AForumPlugin decides here: the layout of forums"], []]);
 }
 {   // ---- a Discord that is different: only that plugin is off ----
-    const odd = { [P.emoji]: () => ({ default: {} }), [P.links]: () => ({ default: { isTrustedDomain: 5 } }), [P.markup]: () => ({}), [P.dots]: () => ({}), [P.forum]: () => ({ useForumChannelStoreApi: () => ({}) }), [P.counter]: () => ({}), [P.picker]: () => ({}) };
+    const odd = { [P.emoji]: () => ({ default: {} }), [P.links]: () => ({ default: { isTrustedDomain: 5 } }), [P.markup]: () => ({}), [P.dots]: () => ({}), [P.forum]: () => ({ useForumChannelStoreApi: () => ({ getState: () => ({ getChannelState() { } }) }) }), [P.counter]: () => ({}), [P.picker]: () => ({}) };
     for (const [path, make] of Object.entries(odd)) {
         const { p } = await start(["favoriteEmojiFirst", "alwaysTrust", "imageLink", "noTypingAnimation", "overrideForumDefaults", "characterCounter", "gifPaste", "dontRoundMyTimestamps"], { files: { [path]: make } });
         const off = p.info.plugins.filter(d => p.status(d.name).state === "no").map(d => d.name);

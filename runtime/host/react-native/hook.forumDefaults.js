@@ -12,7 +12,7 @@ export default cinder => ({
         const api = cinder.value(exports, "useForumChannelStoreApi"), store = typeof api === "function" ? api() : undefined;   // no hook, it only returns the store
         const state = store && typeof store.getState === "function" ? store.getState() : undefined;
         const get = cinder.value(state, "getChannelState");
-        if (typeof get !== "function") return cinder.missing();
+        if (typeof get !== "function" || !cinder.value(state, "channelStates")) return cinder.missing();
         const constant = (file, name) => cinder.value(cinder.value(cinder.find(`${SHARED}${file}.tsx`), file), name);
         // Every later state of the store is a copy of this one, with this function in it.
         state.getChannelState = function (id) {
