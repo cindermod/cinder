@@ -6,11 +6,14 @@
 #include <windows.h>
 #include <winhttp.h>
 #include <atomic>
+#include <cstdarg>
 #include <cstdio>
 #include <future>
 #include <map>
+#include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 static std::map<DWORD, DWORD> g_set;                        // option -> the value WinHTTP has now
 static bool g_no_tls13, g_no_tls, g_no_policy, g_no_disable;  // what this "Windows" refuses
@@ -24,6 +27,17 @@ static BOOL test_set_option(HINTERNET h, DWORD option, void* value, DWORD size) 
     if (!WinHttpSetOption(h, option, value, size)) return FALSE;
     g_set[option] = v;
     return TRUE;
+}
+static std::mutex g_log_lock;
+static std::vector<std::string> g_log;
+void vp_log(const char* fmt, ...) {     // core/vpcore.cpp's
+    char line[512];
+    va_list a;
+    va_start(a, fmt);
+    vsnprintf(line, sizeof(line), fmt, a);
+    va_end(a);
+    std::lock_guard<std::mutex> l(g_log_lock);
+    g_log.push_back(line);
 }
 #define WinHttpSetOption test_set_option
 #include "../core/fetch.cpp"
@@ -68,6 +82,18 @@ static FetchResult get(const std::string& url, bool follow = true, const char* m
     std::promise<FetchResult> p;
     (follow ? cinder_fetch : cinder_fetch_no_redirect)(method, url, {}, "", [&](FetchResult r) { p.set_value(std::move(r)); });
     return p.get_future().get();
+}
+
+// The same request twice more, then: this refusal is in the log once, without the address.
+static bool logged_once(const std::string& url, const char* what) {
+    get(url);
+    get(url);
+    std::lock_guard<std::mutex> l(g_log_lock);
+    bool ok = g_log.size() == 1 && g_log[0].find(what) != std::string::npos && g_log[0].find("127.0.0.1") == std::string::npos &&
+              g_log[0].find("http:") == std::string::npos;
+    if (!ok) for (auto& s : g_log) printf("logged: %s\n", s.c_str());
+    g_log.clear();
+    return ok;
 }
 
 int main(int argc, char** argv) {
@@ -115,16 +141,20 @@ int main(int argc, char** argv) {
     r = get(tls);
     CHECK(r.status == 0 && g_hello == 1);
     g_no_tls13 = false;
+    CHECK(g_log.empty());   // (nothing was refused for good so far)
     g_no_tls = true;        // not sent at all
     r = get(base + "/final");
     CHECK(r.status == 0 && !r.error.empty() && g_hits == 0);
+    CHECK(logged_once(base + "/final", "TLS 1.2"));
     g_no_tls = false;
     g_no_policy = true;     // no redirect is followed
     r = get(base + "/redirect");
     CHECK(r.status == 302 && g_hits == 1);
+    CHECK(logged_once(base + "/redirect", "limit redirects"));
     g_no_disable = true;    // nor sent where that can't be switched off
     r = get(base + "/redirect");
     CHECK(r.status == 0 && !r.error.empty() && g_hits == 0);
+    CHECK(logged_once(base + "/redirect", "switch redirects off"));
 
     printf("fetch_win_test: %d/%d passed\n", g_checks - g_failed, g_checks);
     fflush(stdout);
