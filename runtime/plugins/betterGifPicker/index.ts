@@ -22,4 +22,7 @@ export default definePlugin({
     description: "Makes the gif picker open the favourite category by default",
     authors: [Devs.Samwich],
     tags: ["Emotes", "Customisation"],
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "gifs.startPage": "favorites" },
 });
