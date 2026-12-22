@@ -454,6 +454,23 @@ def _tree(root):
     return sorted(out)
 
 
+def test_the_same_released_time_gives_the_same_files(tmp_path):
+    """The draft has to match the tree that was tested and signed."""
+    root = str(tmp_path)
+    dist, compat = fake_dist(root)
+    same = ("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD)
+    got = []
+    for n, when in enumerate((RELEASED, RELEASED, "2026-12-19T00:00:00Z")):
+        dl = os.path.join(root, f"dl{n}")
+        r = run_release(*same, "--out", os.path.join(root, f"out{n}"), "--dl-out", dl, "--released", when)
+        assert r.returncode == 0, r.stdout + r.stderr
+        got.append({n: open(os.path.join(dl, n), "rb").read() for n in _tree(dl)})
+    assert got[0] == got[1] and got[0]["manifest.json"] != got[2]["manifest.json"]
+    for bad in (RELEASED + "\r", "", "2026-12-18", "now"):     # \r: $(python -c ...) on Windows
+        r = run_release(*same, "--out", os.path.join(root, "bad"), "--released", bad)
+        assert r.returncode == 2 and "must be a UTC time" in r.stderr, (bad, r.stderr)
+
+
 def test_dry_run_and_dl_out(tmp_path):
     root = str(tmp_path)
     dist, compat = fake_dist(root)
