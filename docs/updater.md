@@ -153,13 +153,14 @@ notice and the Updater page, and by `cinder --status` on Linux:
 - `checked_at`: the last check as a Unix time (the interval and the page's "stale" test use it).
 - `wanted`: the user asked for this release (the Updater page, or the watcher's question while
   Cinder is paused); in `notify` mode nothing is downloaded or installed without it.
-- `wanted_for`: what a yes to the watcher's question was for: `{"version", "build", "discord"}`.
-  While Cinder is paused for the installed Discord build (notify mode), `wanted` counts only when
-  this matches the release found and the Discord build; a wish without it (left by an older
-  Cinder) or for another release or build is dropped and the user is asked again. A scoped wish
-  is checked the same way in notify mode after the pause no longer matches (Discord moved on to
-  another build while the question was open); the Updater page's unscoped wish outside a pause is
-  unchanged. A stage counts only for the exact build `latest_build` names (at the check, the
+- `wanted_for`: what a yes was for: `{"version", "build"}` from the Updater page and its notices
+  (the release they showed), `{"version", "build", "discord"}` from the watcher's question. In
+  notify mode `wanted` counts only while this matches the release `update.json` names, exactly
+  its build (and the Discord build when it names one; while Cinder is paused for the installed
+  Discord build, a yes must name it). It is tested after every check, and a yes from this round's
+  request after that round's check (the first one, too). A wish without it (left by an older
+  Cinder) or for another release or build is dropped: the page shows the new offer and the user
+  asks again (or is asked again, while paused). A stage counts only for the exact build `latest_build` names (at the check, the
   ready test and the hand-off); a stage of another build of the same version is staged again.
 - `asked`: what the watcher last asked about while paused, in the same shape (one question per
   release, build and Discord build, also when the answer was no).
@@ -210,8 +211,11 @@ request from the page is still answered, `install` and `restart` are ignored; `-
 works).
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
-page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`),
-which the watcher reads within a few seconds. `restart` means: install now, Discord is about to
+page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`,
+with `"version"` and `"build"` of the release shown for install and restart), which the watcher
+reads within a few seconds: it renames the file to a name of its own first (atomic), so a request
+written meanwhile is kept for the next round. In notify mode an install or restart that names no
+release installs nothing and only starts a check. `restart` means: install now, Discord is about to
 close; the runtime then closes Discord, and the launcher starts it again when the update is done.
 A `restart` or `install` left over when nothing newer is available or staged is dropped at the
 next check, so it cannot keep the watcher busy.
@@ -440,7 +444,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   rolled back. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
-  `__native.updateRequest(action)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
+  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
   rest is a JS plugin.
 
 ## Work plan (one PR each)
