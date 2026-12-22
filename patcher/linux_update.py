@@ -175,12 +175,13 @@ def _intact(folder, version):
         return False
 
 
-def staged(paths, version, build=None):
-    """Return the verified stage or None. Old stages without a receipt must be downloaded again."""
+def staged(paths, version, build=None, st=None):
+    """Return the verified stage or None. Old stages without a receipt must be downloaded again. The receipt is
+    the one in st, what the caller read of update.json (read here without it: U.StateUnreadable, not None)."""
+    expected = (U.load_state(paths) if st is None else st).get("stage_sha256")
     try:
         folder = paths.stage(version)
         record = os.path.join(folder, "staged.json")
-        expected = U.load_state(paths).get("stage_sha256")
         if not expected or os.path.islink(folder) or os.path.islink(record) or not os.path.isfile(record):
             return None
         if buildinfo.sha256_file(record) != expected:
@@ -199,7 +200,7 @@ def staged(paths, version, build=None):
 def staged_latest(paths, st):
     """The stage of the release update.json names, exactly its build (latest_build), or None."""
     v = st.get("latest")
-    return staged(paths, v, st.get("latest_build") or v) if v else None
+    return staged(paths, v, st.get("latest_build") or v, st) if v else None
 
 
 def wish_of(st):
@@ -374,7 +375,11 @@ def _stage_files(dest, m, files, fbase, opener):
 
 def tick(root, lx, opener=None, now=None, tell=None):
     """--update-check: check and stage, including requests queued while busy. Never install here."""
-    _drain(root, lx, opener or U.open_url, now, tell or lx.notify)
+    try:
+        _drain(root, lx, opener or U.open_url, now, tell or lx.notify)
+    except U.StateUnreadable as e:   # nothing is deleted or written over: the next check reads it again
+        _log(f"{e}; trying again later")
+        return 1
     return 0
 
 
@@ -414,7 +419,12 @@ def _drain(root, lx, opener, now, tell):
             if previous is not None and not request[0]:
                 return result
             if request != previous:   # coalesce repeated clicks for the same action and offer
-                _tick(root, lx, paths, opener, checked_at, tell, request)
+                try:
+                    _tick(root, lx, paths, opener, checked_at, tell, request)
+                except U.StateUnreadable:   # nothing was done for it
+                    action, scope, newest = request
+                    U.give_back_request(paths, action and dict(scope or {}, action=action, newest=newest))
+                    raise
                 if request == ("install", None, True):
                     result = U.load_state(paths)
                 previous = request
@@ -505,7 +515,11 @@ def want(root, lx, opener=None, tell=None):
     if not release_install(root, lx):
         raise SystemExit("cinder: this install is not from a release; `cinder --update` updates it")
     U.write_json(paths.request, {"action": "install", "at": U.now_iso(), "newest": True})
-    st = _drain(root, lx, opener or U.open_url, None, tell or lx.notify)
+    try:
+        st = _drain(root, lx, opener or U.open_url, None, tell or lx.notify)
+    except U.StateUnreadable as e:   # (the request waits for the next check)
+        print(f"Cinder: {e}. Try again later.")
+        return 1
     if st is None:
         print("Cinder: update request queued. Another updater is busy. Check again later.")
         return 1
@@ -585,13 +599,17 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None, restar
     with _update_lock(paths, timeout=10 if after_pid else 0) as acquired:
         if not acquired:
             return 0
-        _recover(paths, root, lx, now)
-        if not release_install(root, lx):
+        try:
+            _recover(paths, root, lx, now)
+            if not release_install(root, lx):
+                return 0
+            conf = lx.load_conf(root)
+            if conf.get("phoenix") and lx.discord_running(conf["phoenix"]):
+                return 0   # this start only hands a link to the running Discord
+            s = _due(paths, now, restart_for)
+        except U.StateUnreadable as e:   # Discord starts as it is, and the next start looks again
+            _log(f"{e}; nothing is installed at this start")
             return 0
-        conf = lx.load_conf(root)
-        if conf.get("phoenix") and lx.discord_running(conf["phoenix"]):
-            return 0   # this start only hands a link to the running Discord
-        s = _due(paths, now, restart_for)
         return _apply(paths, root, lx, s, run, now, tell) if s else 0
 
 
@@ -657,7 +675,10 @@ def _apply(paths, root, lx, s, run, now, tell):
         st.update(state="applying", attempts={"version": version, "count": n},
                   applying={"version": version, "build": build, "from": cur, "at": U.now_iso(now), "swapped": False})
         return n
-    tries = U.update_state(paths, begin) or 1
+    tries = U.update_state(paths, begin)
+    if not tries:   # without the record nobody could put the old one back
+        _log(f"could not record the install of Cinder {build}: nothing was changed; trying again at the next start")
+        return 0
     _log(f"installing Cinder {build} (from {cur}), try {tries} of {APPLY_TRIES}")
     shutil.copy2(os.path.join(root, "linux.json"), _backup(root))
     shutil.rmtree(prev, ignore_errors=True)
@@ -683,15 +704,20 @@ def _apply(paths, root, lx, s, run, now, tell):
         shutil.copyfile(os.path.join(paths.stage(version), "install.sh"), os.path.join(root, "install.sh.new"))
         os.replace(os.path.join(root, "install.sh.new"), os.path.join(root, "install.sh"))
         _unpause(root, s)
-        with contextlib.suppress(OSError):
-            os.remove(_backup(root))
 
         def done(st):
             for k in ("applying", "stage_sha256", "attempts", "wanted", "wanted_for", "restart", "retry_after", "retry_for", "error"):
                 st.pop(k, None)
             st.update(state="idle", current=installed_build(root) or build,
                       last={"version": version, "discord": discord, "result": "ok", "at": U.now_iso(now)})
-        U.update_state(paths, done)
+            return True
+        if not U.update_state(paths, done):
+            # The record still says "applying", so the next start puts the old one back and tries again: for that
+            # its linux.json and the download stay.
+            _log(f"could not record that Cinder {build} is installed: the next start puts Cinder {cur} back and tries again")
+            return EXIT_RELAUNCH
+        with contextlib.suppress(OSError):
+            os.remove(_backup(root))
         shutil.rmtree(paths.stage(version), ignore_errors=True)
         _log(f"Cinder {build} is installed (the previous one stays in {prev} until the next update)")
         tell(f"Cinder {version} is installed", s.get("notes") or "Discord starts with it now.")
@@ -732,7 +758,10 @@ def finish_interrupted(root, lx, now=None):
     update.lock: the old release goes back, and the attempt counts as a failed one."""
     paths = U.Paths(root)
     with _update_lock(paths) as acquired:
-        return acquired and _recover(paths, root, lx, now)
+        try:
+            return acquired and _recover(paths, root, lx, now)
+        except U.StateUnreadable:   # the next start tries again
+            return False
 
 
 def _recover(paths, root, lx, now):

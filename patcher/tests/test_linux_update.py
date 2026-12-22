@@ -954,7 +954,7 @@ def test_a_record_that_fails_leaves_one_download_that_is_ready():
             try:
                 LU.stage(h.paths, w.manifest, BASE, w.open)
             except OSError as e:
-                assert "could not record the download" in str(e), where
+                assert "could not record the download" in str(e) or "could not read update.json" in str(e), where
             finally:
                 U.write_json = write_json
                 del U.open
@@ -1127,6 +1127,123 @@ def test_interrupted_check_keeps_only_the_complete_current_build():
             assert LU.staged_latest(h.paths, h.state())
             h.tick(w, now=2001 + LU.CHECK_EVERY)
             assert h.state()["state"] == "staged" and w.asked == [BASE + "/manifest.json"]
+
+
+@contextlib.contextmanager
+def unreadable(h, nth):
+    """Only the nth open of update.json fails, as after a moment of wrong permissions. Yields the count of opens."""
+    seen = [0]
+
+    def locked(path, *args, **kwargs):
+        if path == h.paths.state:
+            seen[0] += 1
+            if seen[0] == nth:
+                raise PermissionError(13, "Permission denied", path)
+        return open(path, *args, **kwargs)
+    U.open = locked
+    try:
+        yield seen
+    finally:
+        del U.open
+
+
+def _yes(h):
+    U.write_json(h.paths.config, {"updates": "notify"})
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+
+
+def _cut_short(h):
+    """An install that was killed right after the new release was in."""
+    def killed(cmd, env):
+        h.install(cmd, env)
+        raise SystemExit("killed")
+    try:
+        LU.apply_staged(h.root, h.lx(), run=killed, now=1500, tell=lambda *a: None)
+    except SystemExit:
+        pass
+    assert h.state()["state"] == "applying"
+
+
+def _fails(h):
+    h.install_rc = 1
+
+
+READERS = {   # name: (what comes before, the run whose opens fail one after the other)
+    "check not due": (None, lambda h: h.tick(Web(), now=2000)),
+    "check": (None, lambda h: h.tick(Web(), now=1000 + LU.CHECK_EVERY)),
+    "yes": (_yes, lambda h: h.tick(Web(), now=2000)),
+    "other build": (None, lambda h: h.tick(Web(build=REPLACEMENT), now=1000 + LU.CHECK_EVERY)),
+    "start": (None, lambda h: h.apply(now=2000)),
+    "failed install": (_fails, lambda h: h.apply(now=2000)),
+    "start after a cut": (_cut_short, lambda h: h.apply(now=2000)),
+    "check after a cut": (_cut_short, lambda h: h.tick(Web(), now=2000)),
+}
+
+
+def _ready(h):
+    """Whether the download is complete, and what is installed."""
+    return [n for n in _updates(h) if LU._intact(os.path.join(h.paths.updates, n), n)] == ["0.15.0"], LU.installed_build(h.root)
+
+
+def test_an_update_record_that_cannot_be_read_never_costs_the_download():
+    for name, (before, run) in READERS.items():
+        for nth in range(1, 60):
+            h = staged_home()
+            if before:
+                before(h)
+            with unreadable(h, nth) as seen:
+                run(h)
+            if seen[0] < nth:   # it needs no more opens than that
+                break
+            where = (name, nth, h.state(), _updates(h))
+            whole, have = _ready(h)
+            recorded = h.state()["state"] == "idle" and have == NEW
+            assert whole or recorded, where   # (also after an install whose end is not recorded)
+            assert h.state().get("latest") and h.state().get("checked_at"), where   # not written over with an empty one
+            assert os.path.isdir(h.app), where
+            if name in ("check not due", "check", "yes"):
+                assert LU.staged(h.paths, "0.15.0", NEW), where
+            if name == "yes":   # the user's yes counts in this round or in the next one
+                assert h.state().get("wanted") or os.path.exists(h.paths.request), where
+            # the next starts and checks: nothing is lost, and it goes in
+            h.install_rc = 0
+            U.write_json(h.paths.config, {"updates": "auto"})
+            for i in range(2, 6):
+                if h.state()["state"] == "idle" and LU.installed_build(h.root) in (NEW, REPLACEMENT):
+                    break
+                assert h.state()["state"] != "idle" and os.path.isdir(h.app), (where, h.state())
+                h.tick(Web(build=REPLACEMENT if name == "other build" else NEW), now=1000 + i * LU.CHECK_EVERY)
+                h.apply(now=1001 + i * LU.CHECK_EVERY)
+            else:
+                raise AssertionError((where, h.state()))
+            assert U.read_json(os.path.join(h.root, "linux.json"))["version"] == LU.installed_build(h.root), where
+        else:
+            raise AssertionError(f"{name} opens update.json again and again")
+        assert nth > 1, name
+
+
+def test_a_record_that_stays_unreadable_changes_nothing():
+    for name, (before, run) in READERS.items():
+        h = staged_home()
+        if before:
+            before(h)
+        with open(h.paths.state, "rb") as f:
+            record = f.read()
+        stage, runs = _ready(h), len(h.runs)
+
+        def denied(path, *args, **kwargs):
+            if path == h.paths.state:
+                raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        U.open = denied
+        try:
+            assert run(h) != LU.EXIT_RELAUNCH, name
+        finally:
+            del U.open
+        with open(h.paths.state, "rb") as f:
+            assert f.read() == record, name
+        assert _ready(h) == stage and len(h.runs) == runs, name
+        assert os.path.exists(h.paths.request) == (name == "yes"), name
 
 
 def test_another_check_leaves_an_active_download_alone():
