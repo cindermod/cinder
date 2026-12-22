@@ -13,8 +13,12 @@ What keeps Discord startable whenever this stops, a power cut included:
   sha256, before the first rename;
 - Discord's exe, the only file that loads Cinder, is patched last and restored first;
 - a file that is neither stock nor patched is never touched: NeedsReinstall.
+"Stock" is only ever claimed against checksums from outside the record (Discord's installer.db, or
+the signed map): the record sits in a folder anyone can write to, so restore() needs them.
+A file under one of Cinder's names is only replaced or deleted when a readable record has its sha256;
+otherwise it stays, and the caller is told.
 The sha256s say how far a run got, so running patch() or restore() again finishes it. One run at a
-time per folder (_only_one).
+time per folder (_Run).
 
 Files are streamed (Discord.exe is over 500 MB). Pure stdlib.
 """
@@ -23,7 +27,10 @@ import contextlib
 import hashlib
 import json
 import os
+import re
+import secrets
 import shutil
+import stat
 import tempfile
 
 import mapapply
@@ -31,15 +38,33 @@ import mapapply
 FORMAT = 1
 RECORD_NAME = "cinder-unpatch.json"
 MAX_RECORD_BYTES = 16 << 20
+ADDED = ("vpcore.dll", "vp-symbols.json")       # the only files Cinder ever adds or deletes
 TMP_SUFFIX = ".cinder-new"
+LOCK_BYTE = 1 << 30         # past anything the lock file holds: a locked byte can't be read on Windows
 CHUNK = 1 << 20
 SPARE_BYTES = 64 << 20      # free space to leave on top of the new files
+
+_SHA = re.compile(r"[0-9a-f]{64}\Z")
+_TOKEN = re.compile(r"[0-9a-f]{32}\Z")
 
 STOCK, PATCHED, OTHER, MISSING = "stock", "patched", "other", "missing"
 
 
 class InPlaceError(Exception):
     """Not done, and Discord's files are as they were unless the message says otherwise."""
+
+
+class NotOurs(InPlaceError):
+    """Files under Cinder's names that aren't known to be Cinder's (names) are in the way. They stay;
+    set_aside() moves them, when the user wants that."""
+
+    def __init__(self, names, why):
+        super().__init__(why)
+        self.names = list(names)
+
+
+class WrongBytes(InPlaceError):
+    """A file, or what the record or map makes of it, isn't what it should be."""
 
 
 class NeedsReinstall(InPlaceError):
@@ -71,14 +96,14 @@ def _transform(src, edits, cut, tail, out=None):
                 size = max(size, off + len(old) - pos)
             data = f.read(size)
             if len(data) != size:
-                raise InPlaceError(f"{os.path.basename(src)}: the file is too short")
+                raise WrongBytes(f"{os.path.basename(src)}: the file is too short")
             h_in.update(data)
             data = bytearray(data)
             while todo and todo[0][0] < pos + size:
                 off, old, new = todo.pop(0)
                 i = off - pos
                 if data[i:i + len(old)] != old:
-                    raise InPlaceError(f"{os.path.basename(src)}: unexpected bytes at {off:#x}")
+                    raise WrongBytes(f"{os.path.basename(src)}: unexpected bytes at {off:#x}")
                 data[i:i + len(old)] = new
             emit(data)
             pos += size
@@ -131,7 +156,7 @@ def _backward(rel, r):
     try:
         cut, tail = r["cut"], base64.b64decode(r["stock_tail"], validate=True)
         edits = [(e["offset"], bytes.fromhex(e["patched"]), bytes.fromhex(e["stock"])) for e in r["edits"]]
-        if not isinstance(cut, int) or cut < 0 or not all(isinstance(e[0], int) and e[0] >= 0 for e in edits):
+        if type(cut) is not int or cut < 0 or not all(type(e[0]) is int and e[0] >= 0 for e in edits):
             raise ValueError("bad offset")
     except (KeyError, TypeError, ValueError) as e:
         raise InPlaceError(f"{rel}: malformed unpatch record ({type(e).__name__}: {e})") from e
@@ -161,36 +186,6 @@ def _io(what):
         raise InPlaceError(f"{what}: {e}") from e
 
 
-def _write_new(path, write):
-    """Write path + TMP_SUFFIX through write(f), flushed to the disk; removed again on failure."""
-    tmp = path + TMP_SUFFIX
-    try:
-        with open(tmp, "wb") as f:
-            result = write(f)
-            f.flush()
-            os.fsync(f.fileno())
-        return result
-    except BaseException:
-        with contextlib.suppress(OSError):
-            _drop(tmp)
-        raise
-
-
-def _put(path):
-    """The finished path + TMP_SUFFIX becomes path (one rename)."""
-    os.replace(path + TMP_SUFFIX, path)
-
-
-def _write_bytes(path, data):
-    _write_new(path, lambda f: f.write(data))
-    try:
-        _put(path)
-    except OSError:
-        with contextlib.suppress(OSError):
-            _drop(path + TMP_SUFFIX)
-        raise
-
-
 def _sha_or_none(path):
     """The file's sha256, or None when there is no file."""
     try:
@@ -201,47 +196,147 @@ def _sha_or_none(path):
         raise InPlaceError(f"{os.path.basename(path)}: {e}") from e
 
 
-@contextlib.contextmanager
-def _only_one(folder):
-    """Two runs on one folder (the watcher and an uninstall) must not mix. The lock file is in the
-    temp folder, not Discord's; the system lets go of it when the process ends, however it ends."""
-    key = hashlib.sha256(os.path.normcase(os.path.realpath(folder)).encode("utf-8", "surrogatepass")).hexdigest()[:24]
-    with _io("lock"):
-        f = open(os.path.join(tempfile.gettempdir(), f"cinder-inplace-{key}.lock"), "a+b")
-    with f:
+def _read(path, limit=None):
+    try:
+        with open(path, "rb") as f:
+            return f.read() if limit is None else f.read(limit)
+    except FileNotFoundError:
+        return None
+
+
+class _Run:
+    """One run on one folder, with the unfinished files it makes.
+
+    Two runs on one folder (the watcher and an uninstall) must not mix: the lock file is in the temp
+    folder, not Discord's, and the system lets go of it when the process ends, however it ends.
+    Unfinished files get a random name of this run and are created new, so a file that is already
+    there is never written to. The lock file lists them before the first one is made: the next run
+    removes exactly those if this one is cut short, and nothing else."""
+
+    def __init__(self, folder):
+        self.folder = os.path.realpath(folder)
+        self.token = secrets.token_hex(16)
+        self.made = set()
+
+    def __enter__(self):
+        key = hashlib.sha256(os.path.normcase(self.folder).encode("utf-8", "surrogatepass")).hexdigest()[:24]
+        path = os.path.join(tempfile.gettempdir(), f"cinder-inplace-{key}.lock")
+        with _io("lock"):
+            # the temp folder may be everyone's (not on Windows): no links, and only our own file
+            fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)
+            self.f = os.fdopen(fd, "r+b")
+            st = os.fstat(fd)
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+                self.f.close()
+                raise InPlaceError(f"{path} is not Cinder's lock file")
         try:
             if os.name == "nt":
                 import msvcrt
-                f.seek(0)
-                msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                self.f.seek(LOCK_BYTE)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_NBLCK, 1)
             else:
                 import fcntl
-                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
+            self.f.close()
             raise InPlaceError("Cinder is already changing this Discord build") from e
-        yield
+        try:
+            self._remove_leftovers()
+        except BaseException:
+            self.__exit__()
+            raise
+        return self
+
+    def __exit__(self, *exc):
+        if os.name == "nt":
+            import msvcrt
+            with contextlib.suppress(OSError):
+                self.f.seek(LOCK_BYTE)
+                msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
+        self.f.close()
+
+    def _note(self, what):
+        with _io("lock"):
+            self.f.seek(0)
+            self.f.truncate()
+            self.f.write(json.dumps(what).encode() if what else b"")
+            self.f.flush()
+            os.fsync(self.f.fileno())
+
+    def _remove_leftovers(self):
+        """What a run that was cut short wrote down and didn't get to remove."""
+        try:
+            self.f.seek(0)
+            note = json.loads(self.f.read(1 << 20))
+            token, names = note["token"], note["names"]
+            if note["folder"] != self.folder or not _TOKEN.match(token):
+                return
+            left = [_path(self.folder, n) + f".{token}{TMP_SUFFIX}" for n in names]
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, InPlaceError):
+            return
+        for p in left:
+            with contextlib.suppress(OSError):
+                if stat.S_ISREG(os.lstat(p).st_mode):
+                    os.remove(p)
+
+    def plan(self, names):
+        """The files (relative) this run may make an unfinished version of."""
+        self._note({"folder": self.folder, "token": self.token, "names": list(names)})
+
+    def new(self, path):
+        return f"{path}.{self.token}{TMP_SUFFIX}"
+
+    def write(self, path, write):
+        """Make the new version of path through write(f), flushed to the disk."""
+        with open(self.new(path), "xb") as f:
+            self.made.add(path)
+            result = write(f)
+            f.flush()
+            os.fsync(f.fileno())
+        return result
+
+    def put(self, path, replace=True):
+        """The finished new version becomes path, in one rename. replace=False: only when there is no
+        file at path."""
+        if replace:
+            os.replace(self.new(path), path)
+        elif os.name == "nt":
+            os.rename(self.new(path), path)     # refuses an existing file
+        else:
+            os.link(self.new(path), path)       # refuses an existing file
+            os.remove(self.new(path))
+        self.made.discard(path)
+
+    def write_bytes(self, path, data, replace=True):
+        self.write(path, lambda f: f.write(data))
+        self.put(path, replace)
+
+    def clean_one(self, path):
+        with contextlib.suppress(OSError):
+            _drop(self.new(path))
+            self.made.discard(path)
+
+    def clean(self):
+        for path in list(self.made):
+            self.clean_one(path)
+
+    def prepare(self, path, change, want_in, want_out):
+        """Write the changed copy of path. Both sha256s must be the expected ones."""
+        def write(f):
+            got_in, got_out = _transform(path, *change, out=f)
+            if got_in != want_in:
+                raise WrongBytes(f"{os.path.basename(path)}: changed while it was read")
+            if got_out != want_out:
+                raise WrongBytes(f"{os.path.basename(path)}: the result has the wrong sha256")
+        self.write(path, write)
+        # not its times: a stock file that comes back must never look like the patched one
+        shutil.copymode(path, self.new(path))
 
 
 def clean(folder):
-    """Remove the unfinished files a stopped run left behind (they are never in use by Discord)."""
-    for root, dirs, names in os.walk(folder):
-        dirs[:] = [d for d in dirs if not getattr(os.path, "isjunction", os.path.islink)(os.path.join(root, d))]
-        for n in names:
-            if n.endswith(TMP_SUFFIX):
-                with contextlib.suppress(OSError):
-                    os.remove(os.path.join(root, n))
-
-
-def _prepare(path, change, want_in, want_out):
-    """Write the changed copy of path beside it. Both sha256s must be the expected ones."""
-    def write(f):
-        got_in, got_out = _transform(path, *change, out=f)
-        if got_in != want_in:
-            raise InPlaceError(f"{os.path.basename(path)}: changed while it was read")
-        if got_out != want_out:
-            raise InPlaceError(f"{os.path.basename(path)}: the result has the wrong sha256")
-    _write_new(path, write)
-    shutil.copystat(path, path + TMP_SUFFIX)
+    """Remove the unfinished files of a run that was cut short. patch() and restore() do it too."""
+    with _Run(folder):
+        pass
 
 
 def _need_room(folder, sizes):
@@ -267,32 +362,43 @@ def _need_unlocked(paths):
 def load_record(folder):
     """The build folder's unpatch record, or None when there is none. NeedsReinstall when it is
     damaged or of a format this Cinder doesn't know."""
-    path = os.path.join(folder, RECORD_NAME)
     try:
-        with open(path, "rb") as f:
-            raw = f.read(MAX_RECORD_BYTES + 1)
-    except FileNotFoundError:
-        return None
+        raw = _read(os.path.join(folder, RECORD_NAME), MAX_RECORD_BYTES + 1)
     except OSError as e:
         raise InPlaceError(f"{RECORD_NAME}: {e}") from e
+    return None if raw is None else _parse_record(raw)
+
+
+def _parse_record(raw):
+    def sha(x):
+        if not isinstance(x, str) or not _SHA.match(x):
+            raise ValueError(f"bad sha256 {x!r}")
     try:
         if len(raw) > MAX_RECORD_BYTES:
             raise ValueError("too big")
         rec = json.loads(raw.decode("utf-8"))
         if rec["format"] != FORMAT:
             raise ValueError(f"unknown format {rec['format']!r}")
-        if not isinstance(rec["discord"], dict) or not rec["files"]:
+        if not isinstance(rec["discord"], dict) or not isinstance(rec["files"], dict) or not isinstance(rec["added"], dict):
+            raise ValueError("malformed")
+        if not rec["files"]:
             raise ValueError("no files")
+        seen = {RECORD_NAME.casefold()}
         for rel, r in rec["files"].items():
             mapapply._parts(rel)
-            if not all(isinstance(r[k], str) for k in ("stock_sha256", "patched_sha256")):
-                raise ValueError("no sha256")
+            sha(r["stock_sha256"])
+            sha(r["patched_sha256"])
             _backward(rel, r)
-        theirs = {rel.casefold() for rel in rec["files"]}
         for n, shas in rec["added"].items():
-            if len(mapapply._parts(n)) != 1 or n.casefold() in theirs or not shas or not all(isinstance(x, str) for x in shas):
+            if n not in ADDED or not isinstance(shas, list) or not shas:
                 raise ValueError(f"bad added file {n!r}")
-    except (KeyError, TypeError, AttributeError, ValueError, RecursionError, mapapply.MapError) as e:
+            for x in shas:
+                sha(x)
+        for n in (*rec["files"], *rec["added"]):
+            if n.casefold() in seen:
+                raise ValueError(f"{n!r} is listed twice")
+            seen.add(n.casefold())
+    except (KeyError, TypeError, AttributeError, ValueError, RecursionError, InPlaceError, mapapply.MapError) as e:
         raise NeedsReinstall(f"{RECORD_NAME} is not a usable unpatch record ({type(e).__name__}: {e})") from e
     return rec
 
@@ -303,7 +409,9 @@ def _state_of(path, stock, patched):
 
 
 def check(folder, record=None):
-    """{"state", "files": {rel: "stock" | "patched" | "other" | "missing"}} for a build folder.
+    """{"state", "files": {rel: "stock" | "patched" | "other" | "missing"}} for a build folder, by its
+    record: enough to decide what to do next, but no proof. Whoever tells the user that Discord is
+    stock compares the files with Discord's own checksums.
     state: "no record" (never patched, or Discord put a fresh copy there); "stock" (also after
     Discord's own repair put its files back: an unpatched install, not an error); "patched"
     (Cinder's added files are there too); "mixed" (a run was cut short, or Discord repaired some
@@ -350,9 +458,9 @@ def _checked_edits(m, expect, add, pubkey):
             raise InPlaceError(f"{rel}: no sha256 in the map")
         if (rel in edits) == (h["stock_sha256"] == h["patched_sha256"]):
             raise InPlaceError(f"{rel}: the map's sha256s and edits disagree")
-    names = {RECORD_NAME.casefold()} | {rel.casefold() for rel in listed}
+    names = {rel.casefold() for rel in listed}
     for n in add:
-        if "/" in n or n.casefold() in names:
+        if n not in ADDED or n.casefold() in names:
             raise InPlaceError(f"{n}: not a name for a file of Cinder's")
     return edits
 
@@ -366,23 +474,21 @@ def patch(folder, m, expect, add=None, pubkey=None):
     so when even that failed. A folder that an earlier run left half patched is finished."""
     add = dict(add or {})
     edits = _checked_edits(m, expect, add, pubkey)
-    for n in add:
-        _path(folder, n)
-    with _only_one(folder):
-        return _patch(folder, m, edits, add)
+    with _Run(folder) as run:
+        return _patch(run, folder, m, edits, add)
 
 
-def _patch(folder, m, edits, add):
+def _patch(run, folder, m, edits, add):
     listed = m["files"]
     # Discord's exe last: it gets the section that loads Cinder
     files = {rel: listed[rel] for rel in sorted(edits, key=lambda r: any(e.get("kind") == "append_section" for e in edits[r]))}
     state = {rel: _state_of(_path(folder, rel), h["stock_sha256"], h["patched_sha256"]) for rel, h in listed.items()}
     try:
-        old, unusable = load_record(folder), False
+        old, damaged = load_record(folder), False
     except NeedsReinstall:
         if set(state.values()) != {STOCK}:
             raise
-        old, unusable = None, True      # Discord put its files back beside it: nothing left to undo
+        old, damaged = None, True       # Discord put its files back beside it: nothing left to undo
     if old is None or not _same_files(old, files):
         # patched by another map (another Cinder), or by this one without its record
         if old is not None and check(folder, old)["state"] != "stock":
@@ -395,78 +501,96 @@ def _patch(folder, m, edits, add):
 
     # Cinder's own files: what is there now must be ours (by sha256) to be replaced
     known = dict(old["added"]) if old else {}
-    added, new = dict(known), {}
+    added, new, strangers = dict(known), {}, []
     for n, data in add.items():
         want, have = hashlib.sha256(data).hexdigest(), _sha_or_none(_path(folder, n))
-        if have not in (None, want) and have not in known.get(n, ()) and not unusable:
-            raise InPlaceError(f"{n}: a file that isn't Cinder's is already there")
+        if have not in (None, want) and have not in known.get(n, ()):
+            strangers.append(n)
         added[n] = [want] + ([have] if have not in (None, want) else [])
         if have != want:
             new[n] = data
+    if strangers:
+        raise NotOurs(strangers, f"{', '.join(strangers)}: Cinder can't tell whether this is its own file, because the unpatch "
+                                 "record is damaged" if damaged else
+                                 f"{', '.join(strangers)}: a file that isn't Cinder's is already there")
     todo = [rel for rel in files if state[rel] == STOCK]
-    clean(folder)
     if not todo and not new:
         return {rel: "already patched" for rel in files}
 
     paths = {rel: _path(folder, rel) for rel in files}
     own = {n: _path(folder, n) for n in new}
     in_use = [*paths.values(), *own.values()]
-    rec, before = None, {}
+    record = os.path.join(folder, RECORD_NAME)
+    started, moved, before, old_record = False, None, {}, None
     try:
         with _io("patching"):
             _need_unlocked(in_use)
             _need_room(folder, [os.path.getsize(paths[rel]) for rel in todo] + [len(b) for b in new.values()])
+            run.plan([*todo, *new, RECORD_NAME])
             entries = {rel: old["files"][rel] for rel in files if rel not in todo}
             for rel in todo:
                 h, size = files[rel], os.path.getsize(paths[rel])
                 change = _forward(rel, edits[rel], size)
-                _prepare(paths[rel], change, h["stock_sha256"], h["patched_sha256"])
+                run.prepare(paths[rel], change, h["stock_sha256"], h["patched_sha256"])
                 entries[rel] = entry = _entry(paths[rel], change, h)
                 # the proof: the record gives back the stock file from the patched one
-                if _transform(paths[rel] + TMP_SUFFIX, *_backward(rel, entry)) != (h["patched_sha256"], h["stock_sha256"]):
+                if _transform(run.new(paths[rel]), *_backward(rel, entry)) != (h["patched_sha256"], h["stock_sha256"]):
                     raise InPlaceError(f"{rel}: the unpatch record doesn't give back the stock file")
+            for rel in files if todo else ():       # done by an earlier run: is its record still good?
+                if rel not in todo:
+                    h = files[rel]
+                    try:
+                        good = _transform(paths[rel], *_backward(rel, entries[rel])) == (h["patched_sha256"], h["stock_sha256"])
+                    except WrongBytes:
+                        good = False
+                    if not good:
+                        raise NeedsReinstall(f"{rel}: the unpatch record doesn't give back the stock file")
             for n, data in new.items():
-                _write_new(own[n], lambda f, data=data: f.write(data))
+                run.write(own[n], lambda f, data=data: f.write(data))
+            rec = {"format": FORMAT, "discord": m["discord"],
+                   "map_sha256": hashlib.sha256(mapapply.signing_bytes(m)).hexdigest(),
+                   "files": {rel: entries[rel] for rel in files}, "added": dict(sorted(added.items()))}
+            raw = json.dumps(rec, indent=1).encode()
+            _parse_record(raw)          # never one that couldn't be read back
+            old_record = _read(record)
             _need_unlocked(in_use)      # again: preparing takes a while, and Discord may have started
-            for n in new:
-                if _sha_or_none(own[n]) not in (None, *added[n]) and not unusable:
-                    raise InPlaceError(f"{n}: a file that isn't Cinder's is already there")
-            todo_rec = {"format": FORMAT, "discord": m["discord"],
-                        "map_sha256": hashlib.sha256(mapapply.signing_bytes(m)).hexdigest(),
-                        "files": {rel: entries[rel] for rel in files}, "added": dict(sorted(added.items()))}
-            _write_bytes(os.path.join(folder, RECORD_NAME), json.dumps(todo_rec, indent=1).encode())
-            rec = todo_rec
+            if damaged:                 # kept, in case it says something to somebody
+                moved = f"{record}.damaged-{run.token[:8]}"
+                os.rename(record, moved)
+            run.write_bytes(record, raw, replace=not damaged)
+            started = True
             for n in new:
                 was = _read(own[n])
-                _put(own[n])
+                if was is not None and hashlib.sha256(was).hexdigest() not in added[n]:
+                    raise NotOurs([n], f"{n}: a file that isn't Cinder's is already there")
+                run.put(own[n], replace=was is not None)
                 before[n] = was
             for rel in todo:
-                _put(paths[rel])
+                run.put(paths[rel])
     except InPlaceError as e:
-        clean(folder)
-        if rec is None:
-            raise
+        run.clean()
         try:
-            if todo:
-                _restore(folder, rec)
-            else:       # Discord was patched all along: only Cinder's own files go back
+            if started and todo:
+                _restore(run, folder, rec, {rel: h["stock_sha256"] for rel, h in listed.items()})
+            elif started:       # Discord was patched all along: Cinder's own files go back, then their record
                 with _io("putting Cinder's files back"):
                     for n, data in before.items():
-                        _drop(own[n]) if data is None else _write_bytes(own[n], data)
+                        if _sha_or_none(own[n]) != added[n][0]:
+                            continue        # not the one put there just now
+                        _drop(own[n]) if data is None else run.write_bytes(own[n], data)
+                    run.write_bytes(record, old_record)
+            if moved:
+                with _io(f"putting {RECORD_NAME} back"):
+                    if not os.path.lexists(record):
+                        os.rename(moved, record)
         except NeedsReinstall:
             raise
         except InPlaceError as e2:
             raise InPlaceError(f"{e}; putting the files back failed too ({e2}): run it again") from e
+        finally:
+            run.clean()
         raise
     return {rel: "patched" if rel in todo else "already patched" for rel in files}
-
-
-def _read(path):
-    try:
-        with open(path, "rb") as f:
-            return f.read()
-    except FileNotFoundError:
-        return None
 
 
 def _entry(path, change, h):
@@ -480,25 +604,27 @@ def _entry(path, change, h):
             "edits": [{"offset": off, "stock": old.hex(), "patched": new.hex()} for off, old, new in edits]}
 
 
-def restore(folder, stock=None):
+def restore(folder, stock):
     """Put the stock files back, then remove Cinder's added files and the record.
 
-    stock: {rel: sha256} from another source (Discord's installer.db), which the record must agree
-    with. Returns {rel: "restored" | "already stock"}. A file that is neither stock nor patched is
-    left alone: the others are restored all the same, so Discord no longer loads Cinder, and then
+    stock: {rel: sha256} of this build's stock files from outside the record: Discord's installer.db,
+    or the signed map. Without a checksum for each file the record names, nothing is done. Returns
+    {rel: "restored" | "already stock"}, and {name: "kept: not Cinder's"} for a file under one of
+    Cinder's names that isn't what the record says Cinder put there. A file that can't be made stock
+    is left alone: the others are restored all the same, so Discord no longer loads Cinder, and then
     NeedsReinstall names it."""
-    with _only_one(folder):
+    with _Run(folder) as run:
         rec = load_record(folder)
         if rec is None:
             raise InPlaceError(f"no {RECORD_NAME} in {folder}")
-        for rel, r in rec["files"].items():
-            want = (stock or {}).get(rel)
-            if want is not None and want.lower() != r["stock_sha256"]:
-                raise NeedsReinstall(f"{rel}: the unpatch record is for another build")
-        return _restore(folder, rec)
+        return _restore(run, folder, rec, stock or {})
 
 
-def _restore(folder, rec):
+def _restore(run, folder, rec, stock):
+    for rel, r in rec["files"].items():
+        if str(stock.get(rel)).lower() != r["stock_sha256"]:
+            raise NeedsReinstall(f"{rel}: the unpatch record doesn't have this build's stock checksum"
+                                 if rel in stock else f"{rel}: no checksum from Discord to compare the unpatch record with")
     state = check(folder, rec)["files"]
     bad = [rel for rel, s in state.items() if s in (OTHER, MISSING)]
     # the other way round: Discord's exe first, so nothing loads Cinder while the rest goes back
@@ -506,30 +632,65 @@ def _restore(folder, rec):
     paths = {rel: _path(folder, rel) for rel in rec["files"]}
     own = {n: _path(folder, n) for n in rec["added"]}
     in_use = [*paths.values(), *own.values()]
-    clean(folder)
-    moved = 0
+    moved, kept = 0, []
     try:
         with _io("restoring"):
             _need_unlocked(in_use)
             _need_room(folder, [os.path.getsize(paths[rel]) for rel in todo])
-            for rel in todo:
+            run.plan([*rec["files"], *rec["added"], RECORD_NAME])
+            for rel in list(todo):
                 r = rec["files"][rel]
-                _prepare(paths[rel], _backward(rel, r), r["patched_sha256"], r["stock_sha256"])
+                try:
+                    run.prepare(paths[rel], _backward(rel, r), r["patched_sha256"], r["stock_sha256"])
+                except WrongBytes:      # a damaged record: this file stays as it is
+                    run.clean_one(paths[rel])
+                    todo.remove(rel)
+                    bad.append(rel)
             _need_unlocked(in_use)
             for rel in todo:
-                _put(paths[rel])
+                run.put(paths[rel])
                 moved += 1
             for n, shas in rec["added"].items():
-                if _sha_or_none(own[n]) in shas:        # another program's file under this name stays
+                have = _sha_or_none(own[n])
+                if have in shas:
                     _drop(own[n])
                     moved += 1
+                elif have is not None:
+                    kept.append(n)
             if not bad:
                 _drop(os.path.join(folder, RECORD_NAME))
     except InPlaceError as e:
-        clean(folder)
+        run.clean()
         if moved:
             raise InPlaceError(f"{e} (only partly restored: run it again)") from e
         raise
     if bad:
-        raise NeedsReinstall(f"neither stock nor patched by Cinder: {', '.join(bad)} (the other files are stock again)")
-    return {rel: "restored" if state[rel] == PATCHED else "already stock" for rel in rec["files"]}
+        raise NeedsReinstall(f"these files can't be made stock again: {', '.join(bad)} (the other files are stock)")
+    return {**{rel: "restored" if rel in todo else "already stock" for rel in rec["files"]},
+            **{n: "kept: not Cinder's" for n in kept}}
+
+
+def unload(folder):
+    """The last resort when restore() can't be done, for example on a full disk: take only Cinder's
+    own files out, which needs no space. Discord's patched exe then starts without Cinder. True when
+    nothing under Cinder's names is left; the record stays, so restore() can finish later."""
+    with _Run(folder):
+        rec = load_record(folder)
+        with _io("removing Cinder's files"):
+            for n, shas in (rec or {"added": {}})["added"].items():
+                if _sha_or_none(_path(folder, n)) in shas:
+                    _need_unlocked([_path(folder, n)])
+                    _drop(_path(folder, n))
+        return not any(os.path.lexists(_path(folder, n)) for n in ADDED)
+
+
+def set_aside(folder, names):
+    """Rename files under Cinder's own names (NotOurs.names) so that Cinder can put its own there:
+    only when the user said so. {name: its new name}; the content is never touched."""
+    out = {}
+    with _Run(folder) as run, _io("moving a file"):
+        for n in names:
+            if n in ADDED and os.path.lexists(_path(folder, n)):
+                out[n] = f"{n}.not-cinder-{run.token[:8]}"
+                os.rename(_path(folder, n), _path(folder, n) + f".not-cinder-{run.token[:8]}")
+    return out

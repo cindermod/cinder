@@ -26,35 +26,40 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 - A stock file is the patched file up to `cut`, with each edit's `stock` bytes put back, followed by `stock_tail`. For `Discord.exe` the tail is the Authenticode certificate that patching removes; the patch map only has its hash.
 - The PE header changes are ordinary edits.
 - `files` is in patch order.
-- `added` lists the files Cinder put there, with their sha256 (and the previous one after a Cinder update). Cinder only replaces or deletes a file that matches, so another program's file under the same name is kept.
+- `added` lists the files Cinder put there, with their sha256 (and the previous one after a Cinder update). Cinder only replaces or deletes a file that matches, so another program's file under the same name is kept, and the caller is told.
 
 ## `patcher/inplace.py`
 
 | Function | What it does |
 |---|---|
 | `patch(folder, map, expect, add)` | Patches a build folder from a signed map (every check in `mapapply.check_map`) and adds Cinder's own files |
-| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` can hold Discord's own checksums (`installer.db`), which the record must match |
+| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db` or from the signed map. Without one for every file in the record, nothing is done |
+| `unload(folder)` | When `restore` can't run, for example on a full disk: takes only Cinder's own files out, so Discord starts without Cinder |
+| `set_aside(folder, names)` | Renames another program's file that is in the way of Cinder's, when the user wants that |
 | `check(folder)` | Hashes the files and says what the folder is |
-| `clean(folder)` | Removes unfinished files a stopped run left behind |
+| `clean(folder)` | Removes unfinished files a stopped run left behind; `patch` and `restore` do it too |
 
-`check` answers one of:
+The record alone never proves that Discord is stock, because anything running as the user can edit it. That is why `restore` compares with checksums from outside, and why Cinder only ever adds or deletes `vpcore.dll` and `vp-symbols.json`.
+
+`check` goes by the record and answers one of:
 
 - `no record`: never patched, or Discord put a fresh copy there.
 - `stock`: Discord's files are stock. After a repair by Discord's updater this is the normal answer, not an error.
 - `patched`
 - `mixed`: a run was cut short, or Discord repaired some of the files. Run `patch` or `restore` again.
-- `broken`: a file is neither stock nor patched. `restore` leaves that file alone, puts all the others back so that Discord no longer loads Cinder, and then says that stock Discord must be reinstalled (`NeedsReinstall`). `patch` refuses.
+- `broken`: a file is neither stock nor patched. `restore` leaves that file alone, puts all the others back so that Discord no longer loads Cinder, and then says that stock Discord must be reinstalled (`NeedsReinstall`). `patch` refuses. The same goes for a file that the record can't turn back into the stock one.
 
-A record that is damaged, or written by a newer Cinder, also means `NeedsReinstall`, unless every file is stock already. Then `patch` replaces the record.
+A record that is damaged, or written by a newer Cinder, also means `NeedsReinstall`, unless every file is stock already. Then `patch` moves the old record aside (`cinder-unpatch.json.damaged-…`) and writes a new one. Without a readable record Cinder can't know whether a file under one of its names is its own. If one is there that differs from the file it wants to add, `patch` stops and names it (`NotOurs`).
 
 ### Why Discord always stays startable
 
 1. A file is never changed where it is. The new version is written beside it, flushed to the disk, checked by sha256 and renamed over it, so each file is always all stock or all patched.
 2. Before the first rename, every new file is ready, and the record is on disk and has been shown to give back the stock sha256.
 3. `Discord.exe` is the only file that loads Cinder. It is patched last and restored first.
-4. If a rename fails halfway through a patch, the stock files go back. If it fails while only Cinder's own files are being updated, the old ones go back and Discord stays patched.
+4. If a rename fails halfway through a patch, the stock files go back. If it fails while only Cinder's own files are being updated, the old ones and their record go back and Discord stays patched.
 5. The sha256s show how far a run got, so running the same step again finishes it. The tests stop a run at every rename and delete.
 6. Only one run at a time can work on a folder. The lock file is in the temp folder.
+7. Unfinished files get a random name and are always created new, so Cinder never writes to a file that is already there. The lock file lists them, and the next run removes exactly those if a run was cut short.
 
 A running `Discord.exe` can't be opened for writing on Windows, so both steps stop before any change and say to close Discord. They look again just before the first rename. If Discord starts in the moment after that, the failed rename undoes the run; what can't be undone yet is finished by the next one. Discord is never closed for this.
 
