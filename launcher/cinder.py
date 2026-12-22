@@ -497,7 +497,8 @@ def run_patcher(source, out, name, runtime, app_access, no_runtime=False):
         for line in buf.getvalue().splitlines():
             log.info("patcher: %s", line)
     if rc != 0:
-        failed = [l for l in buf.getvalue().splitlines() if "FAILED" in l or l.startswith("no ")]
+        said = [l for l in buf.getvalue().splitlines() if not l.startswith("no signed patch map")]   # (that only means a scan)
+        failed = [l for l in said if "FAILED" in l] or [l for l in said if l.startswith("no ")]
         return False, "\n".join(failed[:6]) or f"patcher exited with {rc}"
     return True, ""
 
@@ -900,6 +901,7 @@ def watch(a):
         return 0
     log.info("watch: started, every %d s", a.interval)
     failed = {}   # build name -> (patcher hash, runtime mtime) it failed with
+    waits = None   # the build that waits for Discord to close
     asked = set()  # builds install.ps1 -CheckUpdate already ran for
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
@@ -937,7 +939,13 @@ def watch(a):
                 phash = buildinfo.patcher_hash()
                 key = (phash, os.path.getmtime(a.runtime) if os.path.isfile(a.runtime) else 0)
                 reason = check_build(dst, src, runtime=a.runtime, app_access=config_app_access(cfg), patcher_hash=phash)
-                if reason and failed.get(name) != key:
+                running = reason and failed.get(name) != key and buildinfo.running_from(dst)
+                if running:   # not a failure: a later round builds it
+                    if waits != name:
+                        log.info("watch: %s needs a build (%s), but %s runs from the old one: waiting until it is closed", name, reason, running)
+                    waits = name
+                elif reason and failed.get(name) != key:
+                    waits = None
                     log.info("watch: %s needs a build (%s)", name, reason)
                     args = ["--build-only", "--source", a.source, "--out", a.out, "--runtime", a.runtime]
                     BELOW_NORMAL = 0x00004000

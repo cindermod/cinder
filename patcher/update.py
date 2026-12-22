@@ -287,6 +287,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         info = json.load(open(manifest))
         print(f"{name} already built ({info['status']})")
         return 0 if info["status"] == "ok" else 1
+    running = buildinfo.running_from(dst)     # (swap_in asks again: a scan takes minutes)
+    if running:
+        print(f"[swap] FAILED: {dst} can't be replaced, {running} runs from it: close Discord first")
+        return 1
 
     if use_maps and not app_access and not no_runtime and os.path.isfile(runtime):
         m, where = try_map(source, out, name, src)

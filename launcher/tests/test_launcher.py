@@ -809,6 +809,26 @@ def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
 
 # ---------------------------------------------------------------- launcher.json (install.ps1)
 
+def test_watch_waits_for_discord_and_then_builds(tmp_path):
+    """Discord runs from the build that is out of date: that isn't a failure to remember."""
+    answers = ["Discord.exe", "Discord.exe", None]
+    with mock.patch.object(cinder.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0)):
+        calls = _watch(tmp_path, [0], 3)
+    assert len(calls) == 1 and "--build-only" in calls[0] and answers == []
+
+
+def test_the_reason_of_a_failed_build_is_the_real_one():
+    no_map = "no signed patch map applies to phoenix-2.0.7: scanning Discord locally (experimental)"
+    held = "[swap] FAILED: the previous build X could not be moved aside, Discord.exe runs from it: close Discord first"
+    for lines, want in (([no_map, "[scan] found a", held], held), ([held], held), ([no_map, "[a] FAILED: 1", "[b] FAILED: 2"], "[a] FAILED: 1\n[b] FAILED: 2"),
+                        (["no phoenix-* install under Y"], "no phoenix-* install under Y"), ([no_map], "patcher exited with 1")):
+        def build(**k):
+            print("\n".join(lines))
+            return 1
+        with mock.patch.dict(sys.modules, {"update": mock.Mock(build=build)}), mock.patch.object(cinder, "report_progress", lambda *a: None):
+            assert cinder.run_patcher("s", "o", "phoenix-2.0.7", "r", False) == (False, want)
+
+
 def test_config_missing_means_old_behaviour(tmp_path):
     e = Env(tmp_path)
     a = e.args()

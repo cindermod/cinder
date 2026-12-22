@@ -361,8 +361,8 @@ def _map_build(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(os.name != "nt", reason="a real Windows sharing violation")
 def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
-    """A file of the previous build held open with Windows' default sharing (as a running Discord
-    holds its exe): the folder can't move, and the log says to close Discord."""
+    """A file of the previous build held open with Windows' default sharing, not an exe (that one is
+    seen before any work): the folder can't move, and the log says to close Discord."""
     pytest.importorskip("pefile")
     import msvcrt, ctypes
     from ctypes import wintypes
@@ -370,7 +370,8 @@ def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
     source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateFileW.restype = wintypes.HANDLE
-    h = k32.CreateFileW(str(dst / "Discord.exe"), 0x80000000, 0x1, None, 3, 0x80, None)   # read, share read only
+    (dst / "data.bin").write_bytes(b"x")
+    h = k32.CreateFileW(str(dst / "data.bin"), 0x80000000, 0x1, None, 3, 0x80, None)   # read, share read only
     assert h not in (None, wintypes.HANDLE(-1).value)
     try:
         rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
@@ -412,6 +413,38 @@ def test_a_build_a_program_runs_from_stays_where_it_is(tmp_path, monkeypatch, ca
         assert sorted(p.name for p in out.iterdir() if p.name != "maps") == [f"phoenix-{BUILD}"]
     assert build() == 0
     assert read(dst / "vpcore.dll") == b"runtime" and not (dst / "Helper.exe").exists()
+
+
+def test_a_running_build_is_refused_before_any_work(tmp_path, monkeypatch, capsys):
+    """No map is looked for, nothing is scanned or copied, with a map and without one."""
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    steps = []
+
+    def no_work(*a, **k):
+        raise AssertionError("worked although Discord runs")
+    monkeypatch.setattr(update, "try_map", no_work)
+    monkeypatch.setattr(update.shutil, "copytree", no_work)
+    monkeypatch.setattr(update.buildinfo, "running_from", lambda d, unsure=False: "Discord.exe" if d == str(dst) else None)
+    for use_maps in (True, False):
+        assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime), use_maps=use_maps,
+                            progress=lambda *a: steps.append(a)) == 1
+        said = capsys.readouterr().out.splitlines()
+        assert len(said) == 1 and said[0].startswith("[swap] FAILED: ") and said[0].endswith("Discord.exe runs from it: close Discord first"), said
+    assert steps == [] and [p.name for p in dst.iterdir()] == ["Discord.exe"]
+
+
+def test_discord_started_during_the_work_still_stops_the_swap(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    answers = [None, "Discord.exe"]
+    monkeypatch.setattr(update.buildinfo, "running_from", lambda d, unsure=False: answers.pop(0))
+    assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime)) == 1
+    said = capsys.readouterr().out
+    assert answers == [] and "could not be moved aside, Discord.exe runs from it: close Discord first" in said, said
+    assert read(dst / "Discord.exe") == b"the previous build" and not (out / f"phoenix-{BUILD}.partial").exists()
 
 
 def test_a_program_started_right_before_the_move_keeps_its_files(tmp_path, monkeypatch, capsys):
