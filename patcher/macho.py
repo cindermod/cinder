@@ -39,11 +39,6 @@ class MachOError(Exception):
     pass
 
 
-def is_macho(path):
-    with open(path, "rb") as f:
-        return f.read(4) == b"\xcf\xfa\xed\xfe"
-
-
 class MachOImage:
     def __init__(self, path):
         self.path = path
@@ -208,7 +203,7 @@ class MachOImage:
             raise MachOError("no LC_FUNCTION_STARTS")
         do, ds = self.fstarts
         raw = bytes(self.data[do:do + ds])
-        starts, addr, i, cur, shift = [], 0, 0, 0, 0
+        starts, addr, cur, shift = [], 0, 0, 0
         for byte in raw:
             cur |= (byte & 0x7F) << shift
             if byte & 0x80:
