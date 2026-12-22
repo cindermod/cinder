@@ -51,6 +51,9 @@ struct Cached {
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
 std::list<std::string> g_order;             // front = newest
+// The few cached messages that are deleted or have an edit history: they are asked for several times a
+// second to be drawn, all others are not looked at for that. May hold some that lost it (with_history).
+std::unordered_set<std::string> g_with_history;
 std::filesystem::path g_log_path;
 MsgLogStats g_stats;
 std::string g_self_id;
@@ -100,6 +103,19 @@ std::string str(const json& j, const char* k) {
     return (it != j.end() && it->is_string()) ? it->get<std::string>() : std::string();
 }
 
+// fn(id, message, deleted, history) for every cached message of the channel that is deleted or was edited.
+template <class F>
+void with_history(const std::string& channel_id, F fn) {
+    for (auto it = g_with_history.begin(); it != g_with_history.end();) {
+        auto at = g_cache.find(*it);
+        const bool deleted = at != g_cache.end() && at->second.full.value("_cinder_deleted", false);
+        const json hist = at != g_cache.end() ? at->second.full.value("_cinder_history", json::array()) : json::array();
+        if (!deleted && hist.empty()) { it = g_with_history.erase(it); continue; }
+        if (str(at->second.full, "channel_id") == channel_id) fn(at->first, at->second, deleted, hist);
+        ++it;
+    }
+}
+
 // Small copy for the log file.
 json trim(const json& d) {
     json m = json::object();
@@ -143,6 +159,7 @@ void put(const std::string& id, json full) {
     std::string original = str(full, "content");
     g_cache.emplace(id, Cached{std::move(full), std::move(original), g_order.begin()});
     while (g_cache.size() > kMaxCached) {
+        g_with_history.erase(g_order.back());
         g_cache.erase(g_order.back());
         g_order.pop_back();
     }
@@ -410,6 +427,7 @@ std::string on_delete(const json& frame, const std::string& id, const std::strin
     // The fallback's history stays in a deleted message only where it was already in its content.
     if (!history_in_content(c->full)) c->full.erase("_cinder_in_content");
     c->full["_cinder_deleted"] = true;
+    g_with_history.insert(id);
     c->full["_cinder_marked"] = g_styled;   // the red is in the content (else: index.tsx's label)
     json d = clean(c->full);
     d["content"] = content_for(id, c, true);
@@ -473,6 +491,7 @@ std::string process(const std::string& t, const json& frame) {
         json at = d.value("edited_timestamp", json());
         hist.push_back({{"content", before}, {"timestamp", at.is_string() ? at : json(now_iso())}});
         c->full["_cinder_history"] = hist;
+        g_with_history.insert(id);
         // The history is drawn under the message (index.tsx), never written into its text: Phoenix's
         // edit box starts from the stored content, so history there would be sent to Discord with
         // the next edit. The editsInContent fallback (off by default) writes it into other people's
@@ -609,11 +628,7 @@ MsgLogMenuState msglog_menu_state(const std::string& id) {
 std::vector<std::string> msglog_history_ids(const std::string& channel_id) {
     std::lock_guard<std::mutex> lk(g_mu);
     std::vector<std::string> ids;
-    for (const auto& [id, c] : g_cache) {
-        if (str(c.full, "channel_id") != channel_id) continue;
-        if (c.full.value("_cinder_deleted", false) || !c.full.value("_cinder_history", json::array()).empty())
-            ids.push_back(id);
-    }
+    with_history(channel_id, [&](const std::string& id, const Cached&, bool, const json&) { ids.push_back(id); });
     return ids;
 }
 
@@ -668,11 +683,7 @@ std::string msglog_update_frame(const std::string& id, const std::string& conten
 std::string msglog_entries_json(const std::string& channel_id) {
     std::lock_guard<std::mutex> lk(g_mu);
     json out = json::object();
-    for (const auto& [id, c] : g_cache) {
-        bool deleted = c.full.value("_cinder_deleted", false);
-        json hist = c.full.value("_cinder_history", json::array());
-        if (!deleted && hist.empty()) continue;
-        if (str(c.full, "channel_id") != channel_id) continue;
+    with_history(channel_id, [&](const std::string& id, const Cached& c, bool deleted, const json& hist) {
         json e = json::object();
         json edits = json::array();
         if (!c.full.value("_cinder_in_content", false))   // else the fallback already shows it
@@ -685,7 +696,7 @@ std::string msglog_entries_json(const std::string& channel_id) {
         e["deleted"] = deleted;
         e["label"] = deleted && !c.full.value("_cinder_hl_off", false) && !c.full.value("_cinder_marked", false);
         out[id] = e;
-    }
+    });
     return out.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 

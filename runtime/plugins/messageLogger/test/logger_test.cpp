@@ -7,6 +7,7 @@
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <sstream>
@@ -259,6 +260,35 @@ int main() {
     msg_in("MESSAGE_CREATE", "910", "15920", "a");
     msg_in("MESSAGE_UPDATE", "910", "15920", "b");
     check(!entry("910", "15920").is_null(), "ignoreChannels: moved out of the category (CHANNEL_UPDATE), logged");
+
+    // ---- The histories are asked for several times a second to be drawn. That must cost what the few
+    // messages with one cost, not what all cached messages do.
+    {
+        settings("");
+        create("3000", "45", "old");
+        edit("3000", "45", "new");
+        auto took = [] {
+            const auto t0 = std::chrono::steady_clock::now();
+            for (int i = 0; i < 200; i++) msglog_entries_json("900"), msglog_history_ids("900");
+            return std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 200;
+        };
+        cinder_defer_drain();
+        const double few = took();
+        for (int i = 0; i < 4800; i++) create(std::to_string(400000 + i).c_str(), "45", "nothing special");
+        cinder_defer_drain();
+        const double many = took();
+        printf("     asked for the histories: %.1f us with %zu cached messages fewer, %.1f us now\n", few, (size_t)4800, many);
+        check(!entry("900", "3000").is_null() && many < few * 10, "4,800 more cached messages don't make asking for the histories slower");
+        for (int i = 0; i < 300; i++) create(std::to_string(500000 + i).c_str(), "45", "newer");
+        cinder_defer_drain();
+        check(entry("900", "3000").is_null() && msglog_history_ids("900").empty(), "a message that fell out of the cache has no history any more");
+        create("3001", "45", "old");
+        edit("3001", "45", "new");
+        msglog_clear_history("3001", false);
+        check(msglog_history_ids("900").empty(), "nor has one whose history was cleared");
+        edit("3001", "45", "newer");
+        check(msglog_history_ids("900") == std::vector<std::string>{"3001"}, "until it is edited again");
+    }
 
     settings(R"("logToFile":true)");
     create("995", "44", "before");
