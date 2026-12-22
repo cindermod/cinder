@@ -332,6 +332,12 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     vp_log("js %s: %s", level.c_str(), text.c_str());
     return JS_UNDEFINED;
 }
+// __native.httpFallback(body): see cinder_js_http. Outside one, nothing.
+std::string* g_http_fallback = nullptr;
+JSValue n_http_fallback(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (g_http_fallback && argc > 0) *g_http_fallback = arg_str(ctx, argv[0]);
+    return JS_UNDEFINED;
+}
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
 JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(false); return JS_UNDEFINED; }
 // __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
@@ -930,7 +936,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
@@ -1726,7 +1732,20 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
                            const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
-    return call_cinder("http", {key, path, std::to_string(status), body, asked});
+    // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
+    // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
+    // never the body as it came once a protecting plugin changed it. Under the JS lock.
+    std::string fallback;
+    std::string* outer = g_http_fallback;
+    g_http_fallback = &fallback;
+    bool threw = false;
+    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked}, &threw);
+    g_http_fallback = outer;
+    if (threw && !fallback.empty()) {
+        vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", key.c_str());
+        return fallback;
+    }
+    return out;
 }
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.

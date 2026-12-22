@@ -17,7 +17,8 @@ const describe = C => Object.fromEntries(JSON.parse(C.describe()).map(p => [p.na
 {
     const C = bootCinder(base);
     const listed = C.host.features().flatMap(f => C.host.functions(f));
-    const own = new Set(["hostInfo"]);   // asked by the runtime itself, in no feature
+    // asked by the runtime itself, in no feature (httpFallback: the desktop core's own, for a call cut off)
+    const own = new Set(["hostInfo", "httpFallback"]);
     const notListed = [...NATIVE_NAMES].filter(n => !listed.includes(n) && !own.has(n));
     // core/js.cpp's updater functions are named cinder_n_*, which the harness's table reader skips.
     check("every core/js.cpp function is in one feature", notListed, []);

@@ -1729,6 +1729,8 @@
         fns = protectFirst(fns);
         const queued = laterQueues.get(queueOf(key))?.length > 0;
         if (!fns.length && !queued) return "";
+        // (cut off before any handler ran: never the body as it came while a protecting one is due)
+        if (fns.some(guards)) fallback(refusable(key) ? REFUSED : "");
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
@@ -1820,6 +1822,7 @@
     function runHttp(job) {
         for (; job.i < job.fns.length; job.i++) {
             if (job.over) return sofar(job);
+            holdFallback(job);
             const f = job.fns[job.i];
             const [who, fn, self, o] = f;
             if (o && !startOf(o)) continue;   // switched off meanwhile
@@ -1900,6 +1903,19 @@
         }
         commit(job, r, work);
         return undefined;
+    }
+
+    // What the desktop core sends when this call is cut off (its time budget: JavaScript was busy) or
+    // Cinder fails in it, instead of the body as it came (__native.httpFallback; core/js.cpp
+    // cinder_js_http). While a protecting plugin is still to finish on it: refused, where the route
+    // can be (else the body as it came: nothing better is known). Once they are all through: what
+    // they left, so a body a protecting plugin changed never goes back to the original (the handlers
+    // after them only lose their own changes, as when one fails). Set before each handler.
+    const fallback = t => { if (!hostFull() && realFn("httpFallback")) N.httpFallback(t); };
+    function holdFallback(job) {
+        if (hostFull() || !realFn("httpFallback")) return;
+        const due = job.fns.slice(job.i).some(f => !(f[3] && !startOf(f[3])) && guards(f)) || !!owed(job);
+        fallback(due ? (refusable(job.key) ? REFUSED : "") : sofar(job));
     }
 
     // A promise waited for inside the request (the desktop core): its jobs, network callbacks and
@@ -2142,8 +2158,10 @@
         // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
         // request: the handlers after it aren't asked (docs/host-contract.md "Cancelling"), and to a
         // host that can stop a request (host.full()) the answer is "CANCEL". The desktop core can't
-        // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
-        // came, without any handler's changes (never half changed), and that is logged.
+        // (core/http.cpp only replaces the body): there a message or an edit is refused ("{}",
+        // httpStep), and any other request goes with the changes made
+        // before the cancel, which is logged. Never the body as it came once a protecting plugin
+        // changed it, also when the call is cut off (holdFallback).
         // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
