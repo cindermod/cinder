@@ -98,10 +98,6 @@ export default function About() {
               <dd>Showed how to patch Phoenix. The app-access patch follows its approach.</dd>
             </div>
             <div>
-              <dt>Sunbird</dt>
-              <dd>Another mod for Phoenix that taught us a lot about how it works.</dd>
-            </div>
-            <div>
               <dt>@vencord/discord-types</dt>
               <dd>
                 Provides shared definitions for channel types, message flags and other Discord values.
