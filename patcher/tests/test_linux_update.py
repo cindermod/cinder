@@ -156,8 +156,32 @@ def test_only_a_release_install_is_updated():
     h = Home(source="/src/cinder")
     w = Web()
     assert h.tick(w) == 0 and not w.asked
-    assert "cinder --update" in h.state()["error"]
+    assert " --update updates it" in h.state()["error"]
     assert h.apply() == 0 and not h.runs
+
+
+def test_the_texts_name_a_command_that_works():
+    which, env = shutil.which, {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
+    try:
+        h = Home("notify")
+        launcher = h.conf["launcher"]
+        # the user's home folder: somewhere else, and one the launcher is in (~/bin/cinder)
+        for home in (os.path.join(h.t, "elsewhere"), h.t):
+            os.environ.update(HOME=home, USERPROFILE=home)
+            path = "~/bin/cinder" if home == h.t and os.name == "posix" else linux.shlex.quote(launcher)
+            for found, want in ((None, path), ("/other/cinder", path), (launcher, "cinder")):
+                shutil.which = lambda name, found=found: found
+                n = Home("notify")
+                n.conf["launcher"] = launcher
+                linux.save_conf(n.root, n.conf)
+                n.tick(Web())
+                assert f"`{want} --update-now`" in n.told[0][1] and f"`{want} --updates auto`" in n.told[0][1], n.told
+        shutil.which = lambda name: None
+        assert linux.cinder_command() == "~/.local/bin/cinder"
+    finally:
+        shutil.which = which
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
 
 
 # ---------------------------------------------------------------- check and stage
