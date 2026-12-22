@@ -116,6 +116,11 @@ class Platform:
         """The main executable (the one the symbols are in), relative to the stock folder."""
         raise NotImplementedError
 
+    def channel_of(self, stock):
+        """The channel the stock folder's files belong to, or None when they don't say. make_map
+        refuses a map for another channel."""
+        return None
+
     def read_sections(self, path):
         """The executable's section table for patchmap.rva_to_offset (default: PE or ELF)."""
         import patchmap
@@ -528,9 +533,10 @@ class Arm64Symbols(Platform):
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be named phoenix-<build>")
-        binary = os.path.join(stock, *self.EXE.split("/"))
+        rel = self.exe(stock)
+        binary = os.path.join(stock, *rel.split("/"))
         if not os.path.isfile(binary):
-            raise ValueError(f"{stock}: no {self.EXE}")
+            raise ValueError(f"{stock}: no {rel}")
         sha = patchmap.sha256_file(binary)
         img = self.image(binary)
         syms, fields, problems, names = self.find(img)
@@ -550,7 +556,7 @@ class Arm64Symbols(Platform):
         patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
         info = {"version": name, "status": "failed" if hard else "ok",
                 "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
-                "sources": {self.EXE: sha}, "edits": [], "errors": hard, "warnings": warnings}
+                "sources": {rel: sha}, "edits": [], "errors": hard, "warnings": warnings}
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
         heads = {}
@@ -577,11 +583,25 @@ class Osx(MachOSymbols):
     a map is the executable's symbols and fields only."""
     name = "osx"
     not_scannable = {"x64": "osx x64: patcher/macho.py and the runtime are arm64-only"}
+    APPS = {"stable": "Discord", "ptb": "Discord PTB", "canary": "Discord Canary"}   # the app and its executable
     EXE = "Discord.app/Contents/MacOS/Discord"
     REQUIRED_KEY = "m"
 
     def wants(self, rel):
-        return rel in (self.EXE, "Discord.app/Contents/Info.plist")
+        return any(rel in (f"{a}.app/Contents/MacOS/{a}", f"{a}.app/Contents/Info.plist") for a in self.APPS.values())
+
+    def exe(self, stock):
+        found = [rel for rel in (f"{a}.app/Contents/MacOS/{a}" for a in self.APPS.values())
+                 if os.path.isfile(os.path.join(stock, *rel.split("/")))]
+        if len(found) > 1:
+            raise ValueError(f"{stock}: more than one Discord app: {', '.join(found)}")
+        return found[0] if found else self.EXE
+
+    def channel_of(self, stock):
+        rel = self.exe(stock)
+        if not os.path.isfile(os.path.join(stock, *rel.split("/"))):
+            return None
+        return next(c for c, a in self.APPS.items() if rel == f"{a}.app/Contents/MacOS/{a}")
 
 
 class Ios(MachOSymbols):

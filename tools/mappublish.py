@@ -9,8 +9,8 @@ published), whose name is its map_name and whose status is at least --min-status
 supported one only with a passing live launch in checks.live: mapverify.live_ok); and TREE/index.json
 listing them, each with its sha256 and the stock sha256 of its files (Linux clients pick their map
 by the binary's hash). The bytes of each map are copied as they are. Maps already in TREE stay (old
-builds keep their maps) unless a DIR has a newer copy. index.json is written last, so a client
-never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
+builds keep their maps) unless a DIR has another copy that isn't older (its signed "made").
+index.json is written last, so a client never sees an index naming a map that isn't there; --to uploads the maps first and index.json last
 the same way (rsync when the host has it, else scp), and only index.json and the maps it lists, checked
 again into a staging folder (stage()). Pure stdlib.
 """
@@ -24,7 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
-from mapapply import _TOKEN, map_name  # noqa: E402
+from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
 
 INDEX = "index.json"
@@ -78,6 +78,9 @@ def publishable(path, pubkey, min_status="verified-static"):
     return m, None
 
 
+OLDER = "older than the map in the tree"     # publish()'s refusal of a map a refreshed one replaced
+
+
 def publish(dirs, tree, pubkey=None, min_status="verified-static"):
     """Copy every publishable map in dirs into tree and rewrite tree/index.json. Returns
     (published names, [(path, why not)])."""
@@ -98,6 +101,10 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
                 continue
             dst = os.path.join(tree, fn)
             if os.path.abspath(dst) != os.path.abspath(path):
+                there, _ = publishable(dst, pubkey, min_status)
+                if there is not None and made(m) < made(there):
+                    refused.append((path, OLDER))
+                    continue
                 shutil.copyfile(path, dst + ".part")
                 os.replace(dst + ".part", dst)
             done.append(fn)

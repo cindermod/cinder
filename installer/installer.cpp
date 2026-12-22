@@ -914,6 +914,8 @@ LRESULT CALLBACK wnd_proc(HWND w, UINT m, WPARAM wp, LPARAM lp) {
 }  // namespace
 
 int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
+    // The linker restricts startup imports. Apply the same rule to delay loads before using any UI.
+    if (!SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32)) return 1;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     // One installer at a time.
     HANDLE mutex = CreateMutexW(nullptr, TRUE, L"Local\\CinderInstaller");

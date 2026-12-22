@@ -13,6 +13,57 @@ irm https://cinder.inimi.dev/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## Which shortcut should I use?
+
+Both modes keep your original Discord installation. Pick the one that matches how you want to open it.
+
+| Mode | Open Discord with Cinder | Open regular Discord |
+|---|---|---|
+| **Alongside** | Open **Cinder**. | Quit Cinder and use your usual Discord shortcut. |
+| **Replace** | Use your usual Discord shortcut. | On Mac, hold **Option** while starting Cinder. To switch back permanently, choose Alongside in the installer or uninstall Cinder. |
+
+The Windows graphical installer creates a separate Cinder shortcut. In PowerShell, a first
+Stable install defaults to Replace. Choose `-Mode Alongside` to keep your usual shortcut.
+PTB and Canary always install alongside Stable.
+
+On Mac, **Open Cinder when Discord opens** is checked by default. Clear it for Alongside.
+On Linux, check the install summary for the launcher to use. The installer chooses a mode
+based on the Discord app it finds. See [Modes](#modes) to override that choice.
+
+## First launch
+
+Start Discord through Cinder and sign in. After Discord connects, look for **Welcome to Cinder**.
+Open **User Settings → Cinder Settings → Plugins** to choose your plugins. If the build cannot
+show a dialog, look for a banner or a desktop notification instead.
+
+Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
+or updating Cinder while keeping those settings won’t show it again. Existing installations see it
+once when they first run a build that includes the welcome.
+
+## After a Discord update
+
+Setup can take longer the first time you open a new Discord build. Windows and Linux can
+use a matching [signed patch map](patch-maps.md) to save time. If no map fits, Cinder can
+check the build on your computer. The Mac launcher checks new builds locally.
+You can leave setup running without downloading a map yourself.
+
+If the compatibility check offers **Pause Cinder**, **Skip update** or **Uninstall Cinder**,
+choose **Pause Cinder** to keep using regular Discord while you wait for support. **Skip update**
+can keep a copy managed by the installer on its current build. Discord can still update its
+own installation. **Uninstall Cinder** removes Cinder.
+
+When a compatible Cinder release becomes available, the question changes.
+
+- **Windows** in the default notification mode asks **Install Cinder [version] now?** while
+  paused. **Yes** approves the release and build shown for that Discord build. **No** is the
+  default and leaves Cinder paused. Run the installer to update later.
+- **Linux and macOS shell installs** may ask **Update Cinder to [release] for Discord [build]?**
+  Choose **Update** to proceed or **Not now** to wait. In a terminal, press Enter to wait.
+  If Discord needs the newer release, it opens without Cinder until you update.
+
+See [Cinder updates](updater.md) for automatic update settings and
+[the compatibility check](#discord-update-gate---check-update) for details.
+
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
@@ -89,8 +140,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 
 | install.sh | install.ps1 | |
 |---|---|---|
-| (none) | (none) | install. install.sh asks one question ("Install Cinder?"), plus an offer to install missing prerequisites on Linux; it picks the tested Phoenix build (a menu only with `--channel` or `--verbose`) and, on Linux, the mode (see Modes). install.ps1 asks one question too: it takes the tested (pinned) Phoenix build if the release supports it, else the newest supported one (a menu only with `-Channel` or `-Detailed`)
- and Replace mode (or the last install's mode; a menu only with `-Detailed`) |
+| (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build (install.sh), or to the pinned build when that is newer than it (install.ps1: never to a build the release was not tested with) |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
 
@@ -165,7 +215,7 @@ Discord the user has keeps opening as before (it may be the only one Discord let
 access gate); **replace** otherwise, and always when the user already runs a Phoenix the script did not
 download. macOS still asks ("Open Cinder when you open Discord?").
 
-- **Replace Discord** (default): opening Discord opens Cinder.
+- **Replace Discord** opens Cinder from Discord’s usual shortcut.
   - Windows: every `Discord.lnk` in the Start Menu (also `Discord Inc\`), on the desktop and pinned to
     the taskbar that starts stock Discord is backed up to `%LOCALAPPDATA%\Cinder\takeover\` and
     pointed at `Cinder.exe` (keeping Discord's icon); `HKCU\Software\Classes\discord\shell\open\command`
@@ -294,10 +344,15 @@ Runs from the launchers when a new Discord build appears (Windows: the sign-in w
 runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a new build), or by
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
-- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`):
-  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. On Linux/macOS, when
-  Cinder needs that update, the pause is cleared only once the update is installed, so a failed
-  download leaves it paused.
+- Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`).
+  If the build requires a newer Cinder release, the pause stays in place until the update succeeds.
+  On Linux and macOS, `install.sh` asks for confirmation with `[y/N]` in a terminal or **Update**
+  and **Not now** in a window. With no way to ask, the check leaves the installation alone.
+  Passing `--yes` without `--gui` confirms the update in advance.
+  On Windows, `-Gui` asks the watcher to check. The watcher follows the
+  [Windows update setting](updater.md). In the default notification mode, it asks in a
+  window while Cinder is paused. Automatic mode installs when Discord with Cinder closes.
+  With updates off, use the installer to update manually.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
      `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
@@ -306,7 +361,7 @@ hand. It looks at the installed build, or for a Phoenix the script installed, at
      the only record also wrote a `paused=` line to `install.conf`. That line is ignored (without
      the file the launcher never paused) and dropped at the next write. Entry points stay with
      Cinder; the launchers start stock Discord for the paused build. The next check after a release
-     supports it clears the pause and patches.
+     supports it clears the pause once the required Cinder release is installed.
   2. **Skip this Discord update for now**: a Phoenix the script installed stays where it is. For
      Discord-managed installs on Windows `launcher.json` `"pin"` keeps the last built folder while
      Discord keeps it; on Linux/macOS it is only remembered (`skipped`), see below.
@@ -433,7 +488,7 @@ the draft and the `/dl` upload are published by hand.
    GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
    ```
 
-   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
    before anything is created when:
@@ -442,7 +497,7 @@ the draft and the `/dl` upload are published by hand.
    - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
-     github.com/InimicalPart/cinder;
+     github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.

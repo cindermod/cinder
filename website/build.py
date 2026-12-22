@@ -1,0 +1,189 @@
+"""Extract site data from Cinder sources for Next.js."""
+from html import escape
+import json
+from pathlib import Path
+import re
+import shutil
+
+import build_coverage
+import handbook
+from descriptions import NOTES
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent
+OUTPUT = HERE / 'public'
+PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
+SOURCE = REPO / 'runtime' / 'plugins'
+UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
+SYSTEMS = ('Windows', 'macOS', 'Linux')
+
+
+def table(title):
+    body = PROGRESS.split(f'\n## {title}\n', 1)[1].split('\n## ', 1)[0]
+    for line in body.splitlines():
+        if line.startswith('| ') and not line.startswith(('| Plugin |', '| Platform |')):
+            yield [v.strip() for v in re.split(r'(?<!\\)\|', line)[1:-1]]
+
+
+def clean(text):
+    return text.replace(chr(8212), ', ').replace('\\|', '|').replace('`', '')
+
+
+def ratings(mark, note):
+    # The progress legend describes Windows. Only publish explicit exceptions elsewhere.
+    win = {'✅': 'Ported', '⚠️': 'Partial', '🧩': 'Built in', '🚧': 'In progress',
+           '⌛': 'Blocked', '➖': 'Unrated', '❌': 'Unavailable'}.get(mark, 'Unrated')
+    if mark == '✅' and re.search(r'not (?:checked|tested) live|not live|untested', note, re.I):
+        win = 'Untested'
+    mac = linux = 'Unconfirmed'
+    if 'windows only' in note.lower():
+        mac = linux = 'Unavailable'
+    if re.search('not on macOS|no macOS', note, re.I):
+        mac = 'Unavailable'
+    if 'only colours on macOS' in note:
+        mac = 'Partial'
+    if 'spd-say on Linux' in note:
+        linux = 'Untested'
+    return win, mac, linux
+
+
+def catalog():
+    rows = {r[0].lower(): r for r in table('Plugins')}
+    records = []
+    for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
+        if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
+            continue
+        row = rows.get(folder.name.lower())
+        if row:
+            name, mark, _, description, note = row
+        elif folder.name == 'updater':
+            name, mark = 'Updater', '➖'
+            description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'
+        else:
+            raise ValueError(f'No progress entry for {folder.name}')
+        records.append((name, NOTES.get(name, description), ratings(mark, note)))
+    if not records:
+        raise ValueError('Empty plugin list')
+    return records
+
+
+def systems():
+    platforms = {name: mark for name, mark, note in table('Platforms')}
+    details = [
+        ('Windows (x64)', 'The reference build for plugin ratings. Theme files and settings backups work here.'),
+        ('macOS (arm64)', 'Apple silicon. Settings and message menus work. Themes and editing a draft through a plugin are still missing.'),
+        ('Linux (x86-64)', 'Settings and themes work. Plugin context menus, slash commands and message decorations are still missing.')
+    ]
+    labels = {'✅': 'Primary', '⚠️': 'Partial', '➖': 'Planned'}
+    return ''.join(f'<li><h3>{name}</h3><span>{labels[platforms[name]]}</span><p>{desc}</p></li>'
+                   for name, desc in details)
+
+
+GITHUB = (
+    '<svg width="21" height="21" viewBox="0 0 16 16" aria-hidden="true" focusable="false">'
+    '<path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59'
+    '.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94'
+    '-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82'
+    '.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95'
+    ' 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82'
+    '.64-.18 1.32-.27 2-.27s1.36.09 2 .27c1.53-1.04 2.2-.82 2.2-.82'
+    '.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95'
+    '.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38'
+    'A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8Z"/></svg>'
+)
+GLOBE = (
+    '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
+    'fill="none" stroke="currentColor" stroke-width="1.8">'
+    '<circle cx="12" cy="12" r="10"/><ellipse cx="12" cy="12" rx="4.25" ry="10"/>'
+    '<path d="M2 12h20"/></svg>'
+)
+EMAIL = (
+    '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true" focusable="false" '
+    'fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round">'
+    '<rect x="2" y="4.5" width="20" height="15" rx="3"/><path d="m3 6 9 7 9-7"/></svg>'
+)
+
+
+def profile_link(url, label, icon):
+    text = escape(label)
+    return f'<a href="{escape(url)}" aria-label="{text}" title="{text}">{icon}</a>'
+
+
+def team():
+    source = (REPO / 'runtime/ui/native_page.cpp').read_text(encoding='utf-8')
+    block = source.split('const Credit kCredits[] = {', 1)[1].split('};', 1)[0]
+    people = re.findall(r'\{"([^"]+)",\s*\d+ull,\s*"([^"]+)",\s*"([\w-]+)",\s*(?:"([^"]+)"|nullptr)', block)
+    if not people or len(people) != block.count('ull,'):
+        raise ValueError('Check contributor metadata')
+    cards = []
+    for name, role, handle, site in people:
+        photo = name.lower() + '.png'
+        if not (HERE / 'static' / photo).is_file():
+            raise ValueError(f'Missing local portrait for {name}')
+        links = profile_link(f'https://github.com/{handle}', f'{name} on GitHub', GITHUB)
+        if site:
+            links += profile_link(site, f"{name}'s website", GLOBE)
+        if handle == 'InimicalPart':
+            links += profile_link('mailto:contact@inimi.dev', 'Email Inimi at contact@inimi.dev', EMAIL)
+        cards.append(f'<li><img width="92" height="92" src="/static/{escape(photo)}" alt="">'
+                     f'<h3>{escape(name)}</h3><span>{escape(role)}</span><div>{links}</div></li>')
+    return ''.join(cards)
+
+
+def plugin_authors(records):
+    # The runtime's Devs proxy uses each key as the display name. Fail on
+    # unfamiliar credit syntax instead of silently dropping a contributor.
+    names = {name.lower(): name for name, _, _ in records}
+    authors = {}
+    seen = set()
+    for path in sorted(SOURCE.glob('*/index.*')):
+        if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
+            continue
+        plugin = names[path.parent.name.lower()]
+        seen.add(plugin)
+        source = path.read_text(encoding='utf-8')
+        match = re.search(r'^\s*authors:\s*\[(.*?)\]', source, re.M | re.S)
+        if not match:
+            raise ValueError(f'No author list in {path.name} for {plugin}')
+        items = match[1].strip().rstrip(',')
+        pattern = r'(?:Equicord)?Devs\.(\w+)|\{\s*name:\s*"([^"]+)",\s*id:\s*\d+n\s*\}'
+        credits = re.findall(pattern, items)
+        if not credits or re.sub(pattern, '', items).replace(',', '').strip():
+            raise ValueError(f'Check plugin authors for {plugin}')
+        for key, literal in credits:
+            authors.setdefault(key or literal, set()).add(plugin)
+    if seen != set(names.values()):
+        raise ValueError('Some plugins are missing credits')
+    cards = []
+    for author in sorted(authors, key=str.casefold):
+        plugins = sorted(authors[author], key=str.casefold)
+        links = ''.join(f'<a href="/library#{escape(p)}">{escape(p)}</a>' for p in plugins)
+        cards.append(f'<details><summary>{escape(author)} <span>({len(plugins)})</span></summary>{links}</details>')
+    return {'author_count': str(len(cards)), 'authors': '\n'.join(cards)}
+
+
+
+def build():
+    if OUTPUT.exists():
+        shutil.rmtree(OUTPUT)
+    shutil.copytree(HERE / 'static', OUTPUT / 'static')
+    for file in ('LICENSE', 'THIRD_PARTY_NOTICES.md'):
+        shutil.copyfile(REPO / file, OUTPUT / 'static' / (file.split('.')[0] + '.txt'))
+    build_coverage.export_ratings(OUTPUT)
+    plugins = catalog()
+    dest = HERE / 'generated'
+    dest.mkdir(exist_ok=True)
+    data = {
+        'date': UPDATED, 'count': len(plugins), 'team': team(), 'platforms': systems(),
+        'chapters': handbook.index(), 'wave': handbook.source('plugins/wave/index.ts'),
+        **plugin_authors(plugins),
+    }
+    docs = {'dev-' + key: dict(title=entry[0], html=handbook.chapter(key))
+            for key, entry in handbook.LESSONS.items()}
+    for key, obj in [('content', data), ('plugins', [(name, clean(desc), states) for name, desc, states in plugins]), ('chapters', docs)]:
+        (dest / f'{key}.json').write_text(json.dumps(obj, ensure_ascii=False) + '\n', encoding='utf-8')
+    print(f'{len(plugins)} plugins, progress dated {UPDATED}')
+
+
+if __name__ == '__main__':
+    build()

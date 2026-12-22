@@ -3,6 +3,7 @@
 #include "core/session_marker.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
+#include "core/deferred.h"
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
@@ -68,12 +69,14 @@ int main() {
     msglog_open(L"msglog_test.jsonl");
     feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
 
+    check(!std::filesystem::exists("msglog_test.jsonl"), "no log created on startup");
     // ---- Defaults (empty settings file): Vencord's -------------------------------------------
     {
         std::ifstream in("..\\index.tsx");
         std::stringstream ss;
         ss << in.rdbuf();
         std::string tsx = ss.str();
+        check(tsx_default(tsx, "logToFile") == "false", "local file logging requires opt-in");
         check(tsx_default(tsx, "logDeletes") == "true" && tsx_default(tsx, "logEdits") == "true" &&
               tsx_default(tsx, "inlineEdits") == "true" && tsx_default(tsx, "ignoreBots") == "true" &&
               tsx_default(tsx, "ignoreSelf") == "false" && tsx_default(tsx, "ignoreUsers") == "\"\"" &&
@@ -224,6 +227,8 @@ int main() {
     edit("140", "46", "y");
     check(entry("900", "140").is_null(), "ignoreUsers");
 
+    cinder_defer_drain();
+    check(!std::filesystem::exists("msglog_test.jsonl"), "no disk history by default");
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
@@ -255,6 +260,12 @@ int main() {
     msg_in("MESSAGE_UPDATE", "910", "15920", "b");
     check(!entry("910", "15920").is_null(), "ignoreChannels: moved out of the category (CHANNEL_UPDATE), logged");
 
+    settings(R"("logToFile":true)");
+    create("995", "44", "before");
+    edit("995", "44", "after");
+    cinder_defer_drain();
+    check(std::filesystem::exists("msglog_test.jsonl") && std::filesystem::file_size("msglog_test.jsonl") > 0,
+          "opt-in saves history");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }
