@@ -77,10 +77,14 @@ def map_dirs(out):
             os.path.join(out, "maps")]
 
 
+SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one is in use (Discord is open)
+
+
 def build_from_map(m, where, src, dst, name, runtime, step):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
     the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
-    Returns 0, or 1 (nothing swapped in) when the map can't be applied here."""
+    Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE when the
+    map applied but the build there now is in use: a scan would fail the same swap."""
     import mapapply
     tmp = dst + ".partial"
     if os.path.exists(tmp):
@@ -126,7 +130,7 @@ def build_from_map(m, where, src, dst, name, runtime, step):
         except OSError as e:
             shutil.rmtree(tmp, ignore_errors=True)
             print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
-            return 1
+            return SWAP_IN_USE
     os.replace(tmp, dst)
     if old:
         shutil.rmtree(old, ignore_errors=True)
@@ -187,8 +191,13 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         m, where = try_map(source, out, name, src)
         if m is not None:
             print(f"using the signed patch map {where} for {name} (no scan)")
-            if build_from_map(m, where, src, dst, name, runtime, step) == 0:
+            rc = build_from_map(m, where, src, dst, name, runtime, step)
+            if rc == 0:
                 return 0
+            if rc == SWAP_IN_USE:
+                # The map fits; only the swap failed. A local scan would end at the same swap.
+                print(f"{name} not built: Discord is still open with the current build; close Discord first")
+                return 1
         print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
 
     # Binaries we patch: main exe (Discord.exe, DiscordPTB.exe or DiscordCanary.exe), media engine
