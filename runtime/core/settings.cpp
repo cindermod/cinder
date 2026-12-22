@@ -1,6 +1,7 @@
 #include "core/settings.h"
 #include "core/plugins.h"
 #include "core/platform.h"
+#include "core/log.h"
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
@@ -10,8 +11,6 @@
 #include <thread>
 
 using json = nlohmann::json;
-
-void vp_log(const char* fmt, ...);
 
 namespace {
 std::mutex g_mu;   // guards the cache; readers run on Phoenix's threads, so no disk writes under it

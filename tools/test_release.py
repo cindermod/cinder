@@ -9,6 +9,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "install", "tests"))
+import installer_runtime  # noqa: E402
 import release  # noqa: E402
 import make_manifest  # noqa: E402  (release.py put install/ on the path)
 import make_fixtures  # noqa: E402
@@ -25,18 +26,19 @@ def sha(data):
     return hashlib.sha256(data).hexdigest()
 
 
-def fake_pe(rcdata2):
-    """A minimal PE32+ file whose only resource is RT_RCDATA 2 (installer/build.py's version.txt)."""
-    data = rcdata2
-    rsrc = bytearray(0x58)
-    struct.pack_into("<HH", rsrc, 12, 0, 1)                         # root: one id entry
-    struct.pack_into("<II", rsrc, 16, 10, 0x80000000 | 0x18)        # RT_RCDATA -> type dir
-    struct.pack_into("<HH", rsrc, 0x18 + 12, 0, 1)
-    struct.pack_into("<II", rsrc, 0x18 + 16, 2, 0x80000000 | 0x30)  # id 2 -> language dir
-    struct.pack_into("<HH", rsrc, 0x30 + 12, 0, 1)
-    struct.pack_into("<II", rsrc, 0x30 + 16, 0x409, 0x48)           # en-US -> data entry
-    struct.pack_into("<II", rsrc, 0x48, 0x1000 + 0x58, len(data))
-    rsrc += data
+def fake_pe(rcdata2, payload=None, stamp=None):
+    """Minimal PE32+ with the installer's RT_RCDATA entries."""
+    items = [(i, data) for i, data in enumerate((payload, rcdata2, stamp), 1) if data is not None]
+    rsrc = bytearray(0x28 + 48 * len(items))
+    struct.pack_into("<HH", rsrc, 12, 0, 1)
+    struct.pack_into("<II", rsrc, 16, 10, 0x80000018)
+    struct.pack_into("<HH", rsrc, 0x18 + 12, 0, len(items))
+    for j, (rid, data) in enumerate(items):
+        lang = 0x28 + 8 * len(items) + 40 * j
+        struct.pack_into("<II", rsrc, 0x28 + 8 * j, rid, 0x80000000 | lang)
+        struct.pack_into("<HHII", rsrc, lang + 12, 0, 1, 0x409, lang + 24)
+        struct.pack_into("<II", rsrc, lang + 24, 0x1000 + len(rsrc), len(data))
+        rsrc += data
     head = bytearray(0x200)
     head[:2] = b"MZ"
     struct.pack_into("<I", head, 0x3C, 0x40)
@@ -50,9 +52,71 @@ def fake_pe(rcdata2):
     return bytes(head + rsrc)
 
 
-def fake_dist(root, names=NAMES, built=None):
+QJS = release.submodule_quickjs() or "6ec23107805f2bec02cd06d70eceee037c6095b9"
+
+
+def qjs_mark(commit):
+    return b"" if commit is None else b"\0CINDER-QUICKJS-COMMIT:" + commit.encode() + b"\0"
+
+
+def installer_fixture(commit):
+    # A launcher containing another mark must not be mistaken for the runtime.
+    raw = bytearray(b"CNDRPAK1")
+    for name, data in [(b"Cinder.exe", qjs_mark(QJS)), (b"vpcore.dll", b"MZ" + qjs_mark(commit))]:
+        raw += struct.pack("<I", len(name)) + name + struct.pack("<Q", len(data)) + data
+    raw += bytes(4)
+    if os.name == "nt":
+        import runpy
+        compressed = runpy.run_path(os.path.join(REPO, "installer", "build.py"))["lzms"](bytes(raw))
+    else:
+        compressed = b"fixture" + hashlib.sha256(raw).digest()
+    payload = b"CNDRLZMS" + struct.pack("<Q", len(raw)) + compressed
+    return bytes(raw), payload, hashlib.sha256(payload).digest() + qjs_mark(commit).strip(b"\0")
+
+
+def test_runtime_stamp_reads_the_real_packer_output(tmp_path):
+    import runpy
+    pack = runpy.run_path(os.path.join(REPO, "installer", "build.py"))["pack"]
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "Cinder.exe").write_bytes(qjs_mark(QJS))
+    dll = qjs_mark("deadbeef" * 5)
+    (app / "vpcore.dll").write_bytes(dll)
+    archive = tmp_path / "payload.bin"
+    assert pack(app, archive) == 2
+    raw = archive.read_bytes()
+    assert installer_runtime.packed_dll(raw) == dll
+    assert installer_runtime.runtime_stamp(raw, b"compressed")[32:] == dll.strip(b"\0")
+    for broken in (raw[:-1], raw + b"x", raw.replace(b"vpcore.dll", b"vpcore.tmp"), raw[:-4] + raw[8:]):
+        try:
+            installer_runtime.packed_dll(broken)
+        except (ValueError, struct.error):
+            continue
+        raise AssertionError("incorrectly accepted an incomplete or ambiguous installer archive")
+
+
+def test_installer_runtime_is_checked_separately(tmp_path):
+    dist, _ = fake_dist(str(tmp_path))
+    assets = {name: os.path.join(dist, name) for name in NAMES}
+    name = "CinderInstaller-windows-x86_64.exe"
+    raw, payload, stamp = installer_fixture("deadbeef" * 5)
+    assert installer_runtime.runtime_stamp(raw, payload) == stamp
+    assert installer_runtime.packed_dll(raw) == b"MZ" + qjs_mark("deadbeef" * 5)
+    with open(assets[name], "wb") as f:
+        f.write(fake_pe(BUILT.encode(), payload, stamp))
+    w = release.quickjs_warnings(assets, QJS)
+    assert len(w) == 1 and name in w[0] and "deadbeefdead" in w[0], w
+    for broken in (fake_pe(BUILT.encode()), fake_pe(BUILT.encode(), payload, stamp[:-1]),
+                   fake_pe(BUILT.encode(), payload[:-1], stamp), b"MZ"):
+        with open(assets[name], "wb") as f:
+            f.write(broken)
+        assert release.quickjs_warnings(assets, QJS)
+
+
+def fake_dist(root, names=NAMES, built=None, qjs=QJS):
     """Release assets like make_fixtures.py writes them (smaller, no Phoenix packages), each saying
-    it is `built` (default: this release from this commit)."""
+    it is `built` (default: this release from this commit), the runtimes built with QuickJS `qjs`
+    (default: the submodule's commit; None: no QuickJS commit at all)."""
     built = BUILT if built is None else built
     dist = os.path.join(root, "dist")
     os.makedirs(dist, exist_ok=True)
@@ -65,7 +129,7 @@ def fake_dist(root, names=NAMES, built=None):
                 z.writestr("VERSION", built + "\n")
         elif name == "cinder-linux-x86_64.tar.gz":
             with tarfile.open(fileobj=buf, mode="w:gz") as t:
-                for n, data in (("libcinder.so", make_fixtures.ELF_X64), ("patcher/linux.py", b"# fake\n"),
+                for n, data in (("libcinder.so", make_fixtures.ELF_X64 + qjs_mark(qjs)), ("patcher/linux.py", b"# fake\n"),
                                 ("VERSION", f"{built}\n".encode())):
                     info = tarfile.TarInfo(n)
                     info.size = len(data)
@@ -74,10 +138,13 @@ def fake_dist(root, names=NAMES, built=None):
             with zipfile.ZipFile(buf, "w") as z:
                 z.writestr("Cinder Installer.app/Contents/MacOS/CinderInstaller", b"fake installer")
                 z.writestr("Cinder Installer.app/Contents/Info.plist", make_fixtures.PLIST.format(v=built))
+                z.writestr("Cinder Installer.app/Contents/Resources/Cinder.app/Contents/Resources/libcinder.dylib",
+                           b"\xcf\xfa\xed\xfe fake dylib" + qjs_mark(qjs))
         elif name == "CinderInstaller-windows-x86_64.exe":
-            buf.write(fake_pe(built.encode()))
+            _, payload, stamp = installer_fixture(qjs)
+            buf.write(fake_pe(built.encode(), payload, stamp))
         else:
-            buf.write(b"MZ fake " + name.encode())
+            buf.write(b"MZ fake " + name.encode() + (qjs_mark(qjs) if name.startswith("vpcore-") else b""))
         with open(os.path.join(dist, name), "wb") as f:
             f.write(buf.getvalue())
     compat = os.path.join(root, "compat.json")
@@ -139,6 +206,18 @@ def test_group_commits():
     assert "https://cinder.inimi.dev/dl/install.sh" in notes and "\u2014" not in notes
 
 
+def test_update_notes():
+    msgs = ["feat(installer): one-line installers", "plugin(NoTrack): block science", "fix: keep the map", "docs: x"]
+    assert release.update_notes(msgs) == ("New:\n- One-line installers (installer)\n\nPlugins:\n- NoTrack: Block science"
+                                          "\n\nFixed:\n- Keep the map")
+    assert release.update_notes(["docs: only docs", "chore: tidy"]) is None
+    long = release.update_notes([f"fix: change number {i} with a fairly long subject line" for i in range(500)])
+    assert len(long) <= make_manifest.NOTES_MAX and long.endswith("(the full list is on the release page)")
+    assert "\n- Change number 0 " in long and "**" not in long
+    # what make_manifest.py accepts (it refuses more than NOTES_MAX)
+    assert len(release.update_notes(["fix: " + "x" * 5000])) <= make_manifest.NOTES_MAX
+
+
 def _tree(root):
     out = []
     for d, _, fs in os.walk(root):
@@ -175,7 +254,11 @@ def test_dry_run_and_dl_out(tmp_path):
     want = ["SHA256SUMS", "install.ps1", "install.sh", "manifest.json", "manifest.txt", f"cinder-setup_{VERSION}_all.deb"] + [f"{VERSION}/{n}" for n in NAMES]
     assert _tree(dl_out) == sorted(want), _tree(dl_out)
     ref = os.path.join(root, "ref")
-    make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED)
+    # release.py adds the changelog the updater shows (from the commits since the last tag)
+    got = json.load(open(os.path.join(dl_out, "manifest.json"), encoding="utf-8"))
+    assert got["notes_url"] == f"https://github.com/cindermod/cinder/releases/tag/v{VERSION}"
+    make_manifest.make(dist, ref, compat, version=VERSION, build=BUILD, now=RELEASED, notes=got.get("notes"),
+                       notes_url=got["notes_url"])
     for rel in want:
         assert filecmp.cmp(os.path.join(ref, rel), os.path.join(dl_out, rel), shallow=False), rel
         assert filecmp.cmp(os.path.join(out, "dl", rel), os.path.join(dl_out, rel), shallow=False), rel
@@ -243,6 +326,32 @@ def test_embedded_versions(tmp_path):
         z.writestr("Cinder.exe", b"MZ")
     w = release.version_warnings({NAMES[0]: os.path.join(d, NAMES[0])}, VERSION, HEAD)
     assert len(w) == 1 and "does not say which Cinder build" in w[0], w
+
+
+def test_quickjs_commits(tmp_path):
+    root = str(tmp_path)
+
+    def warns(qjs, expected=QJS):
+        d, _ = fake_dist(os.path.join(root, re.sub(r"\W", "_", str(qjs))), qjs=qjs)
+        return release.quickjs_warnings({n: os.path.join(d, n) for n in NAMES}, expected)
+
+    assert release.quickjs_commit(qjs_mark(QJS)) == QJS
+    assert warns(QJS) == []
+    # Windows standalone and bundled DLLs, Linux library and macOS library
+    w = warns("deadbeef" * 5)
+    assert len(w) == 4 and all("was built with QuickJS deadbeefdead, the submodule is " + QJS[:12] in x for x in w), w
+    assert any(x.startswith("vpcore-windows-x86_64.dll ") for x in w)
+    assert any("libcinder.so" in x for x in w) and any("libcinder.dylib" in x for x in w)
+    w = warns(QJS + "-dirty")
+    assert len(w) == 4 and all("local changes in QuickJS" in x for x in w), w
+    w = warns(None)
+    assert len(w) == 4 and all("does not say which QuickJS" in x for x in w), w
+    w = warns("unknown")
+    assert len(w) == 4 and all("does not say which QuickJS" in x for x in w), w
+    w = warns(QJS, expected=None)
+    assert len(w) == 4 and all("submodule's commit could not be read" in x for x in w), w
+    # the submodule's gitlink of this checkout
+    assert re.fullmatch(r"[0-9a-f]{40}", release.submodule_quickjs() or ""), "no QuickJS gitlink at HEAD"
 
 
 def test_draft_needs_token(tmp_path):
@@ -348,6 +457,20 @@ def _plan(root, names=NAMES):
     args = types.SimpleNamespace(dist=dist, asset=None, out=os.path.join(root, "out"), compat=compat, version=VERSION,
                                  build=BUILD, released=RELEASED, repo="o/r", allow_missing=False, draft=True, dl_out=None)
     return release.build(args), args
+
+
+def test_runtime_check_follows_staged_copy(tmp_path):
+    from unittest.mock import patch
+    original = release.release_notes
+
+    def replace_inputs(*args):
+        # A concurrent rebuild changed the installer in dist after staging it.
+        (tmp_path / "dist" / NAMES[2]).write_bytes(b"unfinished rebuild")
+        return original(*args)
+
+    with patch.object(release, "release_notes", replace_inputs):
+        plan, _ = _plan(str(tmp_path))
+    assert not plan["warnings"], plan["warnings"]
 
 
 def test_draft_against_fake_github(tmp_path):
@@ -543,16 +666,16 @@ def test_collect_stamps_the_windows_zip(tmp_path):
 
 
 def test_origin_must_be_the_repo():
-    for url in ("git@github.com:InimicalPart/cinder.git", "git@github.com:InimicalPart/cinder",
-                "https://github.com/InimicalPart/cinder.git", "https://github.com/inimicalpart/Cinder",
-                "ssh://git@github.com/InimicalPart/cinder.git", "ssh://git@github.com:22/InimicalPart/cinder.git\n"):
-        assert release.origin_is(url, "InimicalPart/cinder"), url
-    for url in ("git@github.com:InimicalPart/cinder-old.git", "git@github.com:Someone/InimicalPart/cinder.git",
-                "https://github.com/Someone/cinder.git", "https://github.com.evil/InimicalPart/cinder.git",
-                "https://evil.example/github.com/InimicalPart/cinder.git", "git@gitlab.com:InimicalPart/cinder.git",
-                "http://github.com/InimicalPart/cinder.git", "file:///github.com/InimicalPart/cinder.git",
-                "C:/src/InimicalPart/cinder.git", "/github.com/InimicalPart/cinder", ""):
-        assert not release.origin_is(url, "InimicalPart/cinder"), url
+    for url in ("git@github.com:cindermod/cinder.git", "git@github.com:cindermod/cinder",
+                "https://github.com/cindermod/cinder.git", "https://github.com/cindermod/Cinder",
+                "ssh://git@github.com/cindermod/cinder.git", "ssh://git@github.com:22/cindermod/cinder.git\n"):
+        assert release.origin_is(url, "cindermod/cinder"), url
+    for url in ("git@github.com:cindermod/cinder-old.git", "git@github.com:Someone/cindermod/cinder.git",
+                "https://github.com/Someone/cinder.git", "https://github.com.evil/cindermod/cinder.git",
+                "https://evil.example/github.com/cindermod/cinder.git", "git@gitlab.com:cindermod/cinder.git",
+                "http://github.com/cindermod/cinder.git", "file:///github.com/cindermod/cinder.git",
+                "C:/src/cindermod/cinder.git", "/github.com/cindermod/cinder", ""):
+        assert not release.origin_is(url, "cindermod/cinder"), url
 
 
 def test_token_never_in_errors(tmp_path):
