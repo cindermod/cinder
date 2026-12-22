@@ -36,6 +36,7 @@ export default definePlugin({
     description: "Do not hide messages from 'likely spammers'",
     tags: ["Utility", "Chat"],
     authors: [Devs.botato, Devs.Nyako],
+    readsMessages: true,
     requires: ["gateway.rewrite"],
 
     gateway: {

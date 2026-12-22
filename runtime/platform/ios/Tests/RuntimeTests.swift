@@ -284,6 +284,8 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform. Stands in for paid features."])
         XCTAssertEqual(find("MessageLogger").hidesLine, "This plugin hides: edit, reply, forward, thread, pin, delete, mark unread, apps, bookmark, reminder")
         XCTAssertNil(find("TextReplace").hidesLine)
+        XCTAssertEqual(find("TextReplace").reads, true)
+        XCTAssertNil(find("NoTrack").reads)
         XCTAssertEqual(chosen(runtime.active), ["MessageLogger"], "only what is on by default")
         XCTAssertFalse(runtime.isAvailable(find("SpotifyControls")))
         XCTAssertEqual(runtime.notes(find("SpotifyControls")).first, "Not available on this platform: sign-in data")

@@ -110,16 +110,17 @@ export function start(bridge, features, guards = [], always = []) {
     const asked = new Map();       // number of a question -> { resolve, timer }
     let questions = 0;
     const searching = new Set();   // the features that still want to see modules
+    let contents;                  // whether a plugin that is on reads messages (host/kernel.mjs)
 
     // Whether this part can't work here: left out after a crash, or not in this Discord. The system's features aren't known here.
     const lacks = id => (bridge.without || []).includes(id) || running.has(id) && running.get(id).state === "missing";
     // The user's own switches. What can't be read is as it was the last time, and else on: a plugin that protects
     // something must not go off because its switch can't be found.
-    const known = new Map();
+    const switches = new Map();
     const userHas = name => {
         const now = tell("isOn", name);
-        if (typeof now === "boolean") known.set(name, now);
-        return known.has(name) ? known.get(name) : true;
+        if (typeof now === "boolean") switches.set(name, now);
+        return switches.has(name) ? switches.get(name) : true;
     };
     // The plugins that protect something on this route, or anywhere, and that the user has on: { name, what, files, names, messages, on }.
     // names: the names of files. files: that, and nothing else in a message. messages: something in messages, which nobody
@@ -183,6 +184,8 @@ export function start(bridge, features, guards = [], always = []) {
                 });
             },
             report: word => tell("report", word),
+            // Whether what is in messages may go to the runtime. undefined: it hasn't said yet (lib/message.js).
+            contents: () => contents,
             // See above.
             protectors, whyNot, isOn: userHas, overdue: shared.overdue, decide: shared.decide,
         };
@@ -212,11 +215,15 @@ export function start(bridge, features, guards = [], always = []) {
                 } else if (list[1] && list[1].pending !== undefined) tell("post", session, id, "gaveUp", JSON.stringify([list[1].pending]));
                 return;
             }
+            if (id === ":host") { if (name === "contents") contents = list[0] === true; return; }
             const f = running.get(id);
             const fn = f && f.feature.on && f.feature.on[name];
             if (fn) fn(...list);
         } catch (e) { failed(id, e, name); }
     });
+
+    const known = tell("from", session, ":host", "contents", "[]");
+    if (contents === undefined && typeof known === "string") contents = known === "true";
 
     // ---- Discord's modules ---------------------------------------------------------------------
     // Each says its source path while it loads: require(tracker).fileFinishedImporting("modules/...tsx").

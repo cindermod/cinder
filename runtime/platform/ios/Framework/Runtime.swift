@@ -126,6 +126,8 @@ import Combine
 
     /// How many plugins run.
     public var active: [String] { status.filter(\.value.started).keys.sorted() }
+    /// The plugins that read what is in messages and that the user has on, also one that hasn't started (yet).
+    var reading: [String] { Bundled.info.plugins.filter { $0.reads == true && isAvailable($0) && isOn($0) }.map(\.name).sorted() }
 
     /// A plugin's own elements are made only while its page is open.
     func open(_ plugin: String, _ open: Bool) { tell("expanded", [plugin, open]) }
@@ -179,7 +181,8 @@ extension CinderHost {
     /// A message with only a text, for a client that has no more: what to send instead, or that a plugin
     /// has cancelled it. nil: leave it as it is.
     func message(_ session: Int, text: String, channel: String) -> (text: String?, cancelled: Bool)? {
-        guard !text.isEmpty, let args = JSON.text([["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]]),
+        // While no plugin that is on reads messages, their text stays here (docs/host-contract.md).
+        guard !text.isEmpty, ask(session, ":host", "contents", "[]") == "true", let args = JSON.text([["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]]),
               let out = ask(session, "message.send", "message", args).flatMap(JSON.value) as? [String: Any] else { return nil }
         if out["cancel"] as? Bool == true { return (nil, true) }
         return ((out["body"] as? [String: Any])?["content"] as? String).map { ($0, false) }

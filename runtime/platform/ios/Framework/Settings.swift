@@ -47,7 +47,12 @@ public struct CinderSettings: View {
                 }
             }
             if search.isEmpty {
-                Section { LabeledContent("Running plugins", value: String(runtime.active.count)).accessibilityIdentifier("running") }
+                Section {
+                    LabeledContent("Running plugins", value: String(runtime.active.count)).accessibilityIdentifier("running")
+                    LabeledContent("Reading messages", value: runtime.reading.isEmpty ? "None" : runtime.reading.joined(separator: ", ")).accessibilityIdentifier("reading")
+                } footer: {
+                    Text(runtime.reading.isEmpty ? "No plugin that is on reads messages, so what is in them doesn’t reach Cinder." : "These plugins see what is in your messages while they are on. A plugin’s page says whether it does.")
+                }
             }
             section("Plugins", found.filter(runtime.isAvailable))
             section("Not available on this platform", found.filter { !runtime.isAvailable($0) })
@@ -125,6 +130,7 @@ struct PluginPage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
+                    if plugin.reads == true { Text("This plugin reads messages.").accessibilityIdentifier("reads") }
                     if let line = runtime.protectionLine(plugin) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("protection") }
                     if !runtime.host.protectsNothing(plugin), let line = plugin.protectsLine { Text(line).accessibilityIdentifier("protects") }
                     if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }

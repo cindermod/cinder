@@ -103,6 +103,7 @@ export function rewriteSearch(url: string): string | undefined {
 export default definePlugin({
     name: "BetterSearch",
     authors: [Devs.theo],
+    readsMessages: true,
     description: "Allows you to use channel message search options that aren't normally available",
 
     // Server search and DM / channel search (Phoenix sends both as GETs with the query).

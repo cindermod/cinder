@@ -547,7 +547,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 
 There is nothing to add for phones and no list to put the plugin on. The build finds out from the file what the
 plugin needs (`docs/mobile-plugins.md`). Where a phone lacks something, the settings page of the plugin says so, and a
-plugin that nothing can start there can't be switched on. Three fields help:
+plugin that nothing can start there can't be switched on. Four fields help:
 
 - `requires: ["message.send"]`: what the plugin makes no sense without. Write it when the plugin has a `start()`:
   that counts as a way to start it, whatever is missing. The names are in `docs/host-contract.md`, "All features".
@@ -555,6 +555,10 @@ plugin that nothing can start there can't be switched on. Three fields help:
   protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `typing`, `tracking`
   (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build. So does `message text`,
   until phones can hold texts in every case.
+- `readsMessages: true`: the plugin looks at what is in messages (text, files, embeds, stickers, reactions, the message
+  box). Without it, a phone gives the plugin messages with only their id, channel, author and time, and the contents
+  empty. The build stops when it sees that a plugin reads them and doesn't say so. Write `readsMessages: false` when
+  what it found is something else, for example the `.content` of a review. The settings show the plugins that say true.
 - `choices: { "gifs.tap": "insert" }`: Discord decides one thing differently while the plugin is on, without any code
   for a system. `docs/host-contract.md`, "Choices", has the list. So far only phones read it. (The values of a
   select setting are something else: its `options`, as in Vencord.)

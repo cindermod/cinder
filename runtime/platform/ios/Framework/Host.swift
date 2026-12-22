@@ -17,6 +17,8 @@ enum Bundled {
         let leftOut: String?
         let options: [Option]
         let hides: [String]?
+        /// It says that it reads what is in messages. While none does that is on, nothing of it comes to Cinder.
+        let reads: Bool?
         let secrets: [String]?   // the options that are
         let keeps: Bool?         // saves lists or data of its own
         let protects: [String]?
