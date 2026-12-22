@@ -80,12 +80,16 @@ export const messageCache = new Map<string, any>();
 
 // Cinder prepares the previews of the newest 80 messages of the open chat at once, not only of those on
 // screen. So the messages are asked for one at a time with a pause in between, the newest first, and only
-// while the chat with the links is open. When Discord says to slow down, or doesn't answer, the pause grows.
+// while a chat with a link to them is open. When Discord says to slow down, or doesn't answer, the pause
+// grows. Switching the plugin off and on changes nothing about that: a request that is under way still
+// counts, and so does the time Discord asked for.
 const PAUSE = 1500, LONGEST = 5 * 60_000;   // ms
-interface Wanted { key: string, channelId: string, messageId: string, from: string; }
+interface Wanted { key: string, channelId: string, messageId: string, sources: Map<string, any>; }   // sources: the messages with the link
 let queue: Wanted[] = [];
-let asking: Wanted | undefined, pause = PAUSE;
-let timer: any;   // set while it waits, also when nothing is wanted right after a request
+let asking: string | undefined;             // the key of the request that is under way
+let pause = PAUSE, next = 0;                // next: when the next request may go out
+let timer: any, running = false;
+const now = (): number => (globalThis as any).__native.now();   // the clock of Cinder's timers: it never jumps
 
 const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
 
@@ -95,42 +99,58 @@ function remember(key: string, message: any) {
     while (messageCache.size > LIMIT) messageCache.delete(messageCache.keys().next().value!);
 }
 
-function wait(ms: number) {
-    timer = setTimeout(() => { timer = undefined; ask(); }, ms);
+// Whether one of its messages still wants it: the settings, the permissions or the message may have changed.
+const links = (w: Wanted, sources = [...w.sources.values()]) =>
+    sources.some(m => linksIn(MessageStore.getMessage(m.channel_id, m.id) ?? m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
+
+// What is known without asking: a preview that is there, or the message itself, which Discord sent meanwhile.
+function known(key: string, channelId: string, messageId: string) {
+    const stored = !messageCache.get(key) && MessageStore.getMessage(channelId, messageId);
+    if (stored) remember(key, stored);
+    return messageCache.get(key);
+}
+
+function schedule() {
+    if (asking || timer !== undefined || !queue.length) return;
+    timer = setTimeout(() => { timer = undefined; ask(); }, Math.max(0, next - now()));
 }
 
 async function ask() {
-    // The user left that chat: its links are wanted again when it is next open.
-    queue = queue.filter(w => w.from === SelectedChannelStore.getChannelId());
-    const w = asking = queue.shift();
+    // In a chat that the user has left, its links are wanted again when it is next open.
+    const chat = SelectedChannelStore.getChannelId();
+    let w: Wanted | undefined;
+    while ((w = queue.shift())) {
+        if (known(w.key, w.channelId, w.messageId)) { redraw(); continue; }
+        if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => m.channel_id === chat))) break;
+    }
     if (!w) return;
+    asking = w.key;
     let message: any = null, failed: any;
     try { message = await fetchMessage(w.channelId, w.messageId); } catch (e) { failed = e; }
-    if (asking !== w) return;   // switched off meanwhile
     asking = undefined;
     // A rate limit, an error of Discord's own or no answer at all (0) say nothing about the message.
     // Everything else, like 404, is an answer.
-    if (failed?.status === 0 || failed?.status === 429 || failed?.status >= 500) {
-        queue.push(w);
-        pause = Math.min(pause * 2, LONGEST);
-        return wait(Math.max(pause, (failed.body?.retry_after ?? 0) * 1000));
+    const again = failed?.status === 0 || failed?.status === 429 || failed?.status >= 500;
+    pause = again ? Math.min(pause * 2, LONGEST) : PAUSE;
+    next = now() + Math.max(pause, (again && failed.body?.retry_after || 0) * 1000);
+    if (again) {
+        if (running) queue.push(w);
+    } else if (known(w.key, w.channelId, w.messageId)) redraw();
+    else if (links(w)) {
+        remember(w.key, message);
+        if (message) redraw();
     }
-    remember(w.key, message);
-    if (message) redraw();
-    pause = PAUSE;
-    wait(pause);
+    schedule();
 }
 
-function linkedMessage(channelId: string, messageId: string, from: string) {
+function linkedMessage(channelId: string, messageId: string, source: any) {
     const key = `${channelId}:${messageId}`;
-    if (messageCache.has(key)) return messageCache.get(key);
-    const stored = MessageStore.getMessage(channelId, messageId);
-    if (stored) {
-        remember(key, stored);
-        return stored;
-    }
-    if (asking?.key !== key && !queue.some(w => w.key === key)) queue.unshift({ key, channelId, messageId, from });
-    if (!asking && timer === undefined) wait(0);
+    const message = known(key, channelId, messageId);
+    if (message || messageCache.has(key)) return message;
+    const w = queue.find(w => w.key === key);
+    if (w) w.sources.set(source.id, source);
+    else if (asking !== key) queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
+    schedule();
     return null;
 }
 
@@ -289,7 +309,7 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
 function Accessory({ message }: { message: any; }) {
     const cards = [] as any[];
     for (const { channelId, messageId, channel } of linksIn(message)) {
-        const linked = linkedMessage(channelId, messageId, message.channel_id);
+        const linked = linkedMessage(channelId, messageId, message);
         if (linked) cards.push(useAutomod(linked)
             ? <AutomodMessage message={linked} channel={channel} />
             : <LinkedMessage message={linked} channel={channel} />);
@@ -305,10 +325,14 @@ export default definePlugin({
 
     renderMessageAccessory: props => props.isMessageSnapshot ? null : <Accessory message={props.message} />,
 
+    start() {
+        running = true;
+    },
+
     stop() {
+        running = false;
         queue = [];
         clearTimeout(timer);
-        timer = asking = undefined;
-        pause = PAUSE;
+        timer = undefined;
     },
 });

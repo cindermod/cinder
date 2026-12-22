@@ -155,7 +155,7 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
 {
     const ids = Array.from({ length: 50 }, (_, i) => `4100000000000000${10 + i}`);
     const links = ids.map((id, i) => msg(`4200000000000000${10 + i}`, GEN, link(GEN, id)));
-    const asked = () => requests.filter(r => r.includes("around=")).map(r => /around=(\d+)/.exec(r)[1]), fresh = async () => { requests.length = 0; messageCache.clear(); for (let i = 0; i < 400; i++) await wait(1000); requests.length = 0; };
+    const asked = () => requests.filter(r => r.includes("around=")).map(r => /around=(\d+)/.exec(r)[1]), fresh = async () => { for (let i = 0; i < 400; i++) await wait(1000); messageCache.clear(); requests.length = 0; };   // what still waits comes first
     const draw = () => links.map(view).filter(Boolean).length;   // as Cinder does: all of them, once a second
     const pass = async s => { for (let i = 0; i < s; i++) { draw(); await wait(1000); } };
     let status = 200, extra = {};
@@ -228,5 +228,103 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     Plugin.stop();
     for (let i = 0; i < 60; i++) await wait(1000);
     check("switched off: nothing more is asked for", asked().length, 1);
+    Plugin.start();
+
+    // ---- off and on again changes nothing about the waiting ----
+    const offOn = async ms => { Plugin.stop(); await wait(ms); Plugin.start(); draw(); await wait(0); };
+    await fresh();
+    status = 429; extra = { retry_after: 100 };
+    draw(); await wait(0);
+    status = 200;
+    await offOn(500);
+    await pass(98);
+    check("off and on during a rate limit: it still waits as long as Discord said", asked().length, 1);
+    await pass(3);
+    check("and then goes on", asked().length, 2);
+    await fresh();
+    draw(); await wait(0);
+    await offOn(100);
+    check("the pause between two requests as well", asked().length, 1);
+    await wait(1500);
+    check("and no longer than that", asked().length, 2);
+    await fresh();
+    let answers = [], hold = true;   // hold: Discord's answers come when the test says so
+    globalThis.__native.rest = (id, method, url) => { requests.push(`${method} ${url}`); answers.push(() => { const [code, body] = answer(url); globalThis.__cinderRestDone(id, code, body, code < 300 ? "" : `HTTP ${code}`); }); if (!hold || !url.includes("around=")) setImmediate(answers.pop()); return true; };
+    const reply = async () => { answers.shift()(); await wait(0); };
+    draw(); await wait(0);
+    for (let i = 0; i < 5; i++) await offOn(1000);
+    await pass(10);
+    check("off and on while a request is under way: never a second one", asked().length, 1);
+    Plugin.stop();
+    status = 429; extra = { retry_after: 50 };
+    await reply();
+    for (let i = 0; i < 10; i++) await wait(1000);
+    Plugin.start();
+    await pass(38);
+    check("its answer comes while it is off, a rate limit: that counts too", asked().length, 1);
+    await pass(4);
+    check("then the next one", asked().length, 2);
+    status = 200;
+    await reply();
+    check("and its answer is shown", draw(), 1);
+
+    hold = false; while (answers.length) await reply();
+    await fresh();
+    hold = true;
+    draw(); await wait(0);
+    Plugin.stop();
+    status = 500; extra = {};
+    await reply();
+    for (let i = 0; i < 600; i++) await wait(1000);
+    check("an error comes while it is off: nothing is asked for until it is on", asked().length, 1);
+    status = 200;
+    Plugin.start();
+
+    // ---- what changed between wanting and asking, and between asking and the answer ----
+    const again = async () => { hold = false; while (answers.length) await reply(); await fresh(); hold = true; };
+    let [a, b, c] = links;
+    await again();
+    const idOf = m => /(\d+)$/.exec(m.content)[1];
+    [a, b, c].map(view); await wait(0);      // c is asked for, b and a wait
+    gw("MESSAGE_CREATE", msg(idOf(b), GEN, "came by itself"));
+    await reply();
+    await wait(1500);
+    check("Discord sent it meanwhile: not asked for, and its preview is there", [asked(), view(b).text.includes("came by itself")], [[idOf(c), idOf(a)], true]);
+    messageCache.set(`${GEN}:${idOf(a)}`, msg(idOf(a), GEN, "also by itself"));   // the preview works,
+    const nothing = answer;
+    answer = () => [200, "[]"];              // and the request that is under way finds nothing
+    await reply();
+    check("an answer never takes away a preview that is there", view(a)?.text.includes("also by itself"), true);
+    answer = nothing;
+
+    [, , , a, b, c] = links;
+    await again();
+    [a, b, c].map(view); await wait(0);
+    Plugin.settings.store.idList = ALICE;    // who wrote the messages with the links
+    await reply();
+    for (let i = 0; i < 20; i++) await wait(1000);
+    check("excluded while it waited: not asked for", asked(), [idOf(c)]);
+    Plugin.settings.store.idList = "";
+    [a, b, c].map(view); await wait(0);
+    check("no longer excluded: asked for, also the one whose answer came while it was", [asked(), answers.length], [[idOf(c), idOf(c)], 1]);
+
+    // ---- the same link in two chats ----
+    await again();
+    globalThis.__native.rest = rest;
+    const here = links[7], there = msg("430000000000000001", DM, here.content);
+    view(here);
+    C.setSelected(DM);                       // before the first request goes out
+    view(there);
+    await wait(0);
+    check("the other chat's link is asked for at once, once", asked(), [idOf(here)]);
+    check("and has its preview", view(there)?.text.includes("linked"), true);
+    C.setSelected(GEN);
+    await fresh();
+    status = 500; extra = {};
+    view(here); await wait(0);
+    status = 200;
+    C.setSelected(DM); view(there); C.setSelected(GEN);
+    await wait(3000);
+    check("wanted by both, back in the first: asked for", [asked().length, view(here)?.text.includes("linked")], [2, true]);
 }
 done();
