@@ -97,6 +97,11 @@ globalThis.fetch = async (url, init = {}) => {
             review(9, sender("11", "carol"), "**long** " + "z".repeat(250) + " ||late||"),
         ];
         count = 3;
+    } else if (id === "45") {
+        // Two pages: the same places hold other reviews.
+        reviews = offset ? [review(400, sender("901", "dave"), "page two ||still hidden|| " + "w".repeat(250))]
+            : [review(300, sender("900", "erin"), "a".repeat(190) + " ||the murderer is the gardener|| the end")];
+        count = 51;
     } else if (id === "50") { reviews = many.slice(offset, offset + limit); count = many.length; }
     return { ok: status === 200, status, json: async () => ({ message: "", reviews, updated: false, hasNextPage: false, reviewCount: count, hasOptedOut: id === "66" }) };
 };
@@ -476,6 +481,27 @@ await click(modal, "Show spoilers");
 check("Show spoilers: that review as written", [t().includes("||everyone leaves||"), t().includes("late")], [true, false]);
 await click(modal, "Read more");
 check("Read more: the rest, its spoiler hidden too", [t().includes("[spoiler]"), t().includes("late")], [true, false]);
+
+close(modal);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "45")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+check("a spoiler across the cut: hidden, not shown up to it", [t().includes("murder"), t().includes("[spoiler]..."), t().includes("Show spoilers")], [false, true, true]);
+await click(modal, "Show spoilers");
+check("... Show spoilers: all of the review", [t().includes("||the murderer is the gardener|| the end"), t().includes("Read more")], [true, false]);
+await click(modal, "Next");
+check("the next page: another review in that place, hidden and cut again", [t().includes("page two"), t().includes("still hidden"), t().includes("w".repeat(250))], [true, false, false]);
+await DataStore.set("rdb-auth", { 1: { token: "tok-one" } });
+await loadToken();
+close(modal);
+C.menuAction("ReviewDB", `user-context|${menu("user-context", "45")[0].id}`);
+await settle();
+modal = slotOf("modal:");
+await click(modal, "Report");
+check("a question asked on page one", t().includes("Report this review?"), true);
+await click(modal, "Next");
+check("... isn't asked about the review on page two", [t().includes("page two"), t().includes("Report this review?")], [true, false]);
+close(modal);
 
 // ---- one login per Discord account, read again on an account switch (CONNECTION_OPEN after READY)
 await DataStore.set("rdb-auth", { 1: { token: "tok-one" }, 2: { token: "tok-two" } });

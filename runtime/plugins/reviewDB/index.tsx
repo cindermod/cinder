@@ -42,6 +42,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
+import { cutText } from "cinder/markdown";
 import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
@@ -558,12 +559,20 @@ function AccountSettings() {
 }
 
 
+// useState for one review. Cinder keeps a component's state by its place in the list, not by `key`: after
+// "Next" the review in that place is another one, and must not find a spoiler opened or a question asked.
+function useStateOf<T>(id: number | string, init: T): [T, (v: T | ((old: T) => T)) => void] {
+    const [kept, keep] = useState<{ id: number | string; value: T; }>({ id, value: init });
+    const of = (k: { id: number | string; value: T; }) => k.id === id ? k.value : init;
+    return [of(kept), v => keep(k => ({ id, value: typeof v === "function" ? (v as (old: T) => T)(of(k)) : v }))];
+}
+
 // An action that asks first, inline: "Delete" becomes "Delete this review? Yes / No".
 // One run at a time: a second click on Yes before the first answer is ignored (state changes only
 // show on the next render, so the ref guards it).
-function ConfirmAction({ label, question, run }: { label: string; question: string; run: () => Promise<unknown>; }) {
-    const [asking, setAsking] = useState(false);
-    const [busy, setBusy] = useState(false);
+function ConfirmAction({ id, label, question, run }: { id: number; label: string; question: string; run: () => Promise<unknown>; }) {
+    const [asking, setAsking] = useStateOf(id + label, false);
+    const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
     const yes = async () => {
         if (running.current) return;
@@ -586,8 +595,8 @@ function ConfirmAction({ label, question, run }: { label: string; question: stri
 // As Vencord's: one vote request at a time (a fast double click counts once), and the shown vote and
 // score follow the review again when it is fetched anew.
 // An action without a confirm (Unblock), also once per click burst.
-function OnceAction({ label, run }: { label: string; run: () => Promise<unknown>; }) {
-    const [busy, setBusy] = useState(false);
+function OnceAction({ id, label, run }: { id: number; label: string; run: () => Promise<unknown>; }) {
+    const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
     const go = async () => {
         if (running.current) return;
@@ -599,13 +608,13 @@ function OnceAction({ label, run }: { label: string; run: () => Promise<unknown>
 }
 
 function Votes({ review }: { review: Review; }) {
-    const [vote, setVote] = useState<boolean | null>(review.userVote ?? null);
-    const [score, setScore] = useState(review.score ?? 0);
+    const [vote, setVote] = useStateOf<boolean | null>(review.id, review.userVote ?? null);
+    const [score, setScore] = useStateOf(review.id, review.score ?? 0);
     const voting = useRef(false);
     useEffect(() => {
         setVote(review.userVote ?? null);
         setScore(review.score ?? 0);
-    }, [review.score, review.userVote]);
+    }, [review.id, review.score, review.userVote]);
     async function submit(isUpvote: boolean) {
         if (voting.current) return;
         if (review.sender.discordID === myId()) return showToast("You cannot vote on your own review.", Toasts.Type.FAILURE);
@@ -635,12 +644,12 @@ function Votes({ review }: { review: Review; }) {
 const SPOILER = /\|\|[\s\S]+?\|\|/;
 
 // A review's text, cut at 200 characters until "Read more". The dots go in before parsing: after it
-// they would be a line of their own.
-function ReviewText({ comment }: { comment: string; }) {
-    const [showAll, setShowAll] = useState(false);
-    const [showSpoilers, setShowSpoilers] = useState(false);
-    const long = comment.length > 200 && !showAll;
-    const text = long ? comment.substring(0, 200) + "..." : comment;
+// they would be a line of their own. "Show spoilers" shows all of it.
+function ReviewText({ id, comment }: { id: number; comment: string; }) {
+    const [showAll, setShowAll] = useStateOf(id, false);
+    const [showSpoilers, setShowSpoilers] = useStateOf(id, false);
+    const long = comment.length > 200 && !showAll && !showSpoilers;
+    const text = long ? cutText(comment, 200) + "..." : comment;
     return (
         <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14 }}>
             {showSpoilers ? <span>{text}</span> : Parser.parseGuildEventDescription(text)}
@@ -676,16 +685,16 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                         <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{new Date(review.timestamp * 1000).toLocaleDateString()}</span>
                     )}
                 </div>
-                <ReviewText comment={review.comment} />
+                <ReviewText id={review.id} comment={review.comment} />
                 {signedIn && (
                     <div style={{ display: "flex", gap: 12 }}>
                         {canDeleteReview(profileId, review) && (
-                            <ConfirmAction label="Delete" question="Delete this review?" run={async () => { if (await deleteReview(review.id)) refetch(); }} />
+                            <ConfirmAction id={review.id} label="Delete" question="Delete this review?" run={async () => { if (await deleteReview(review.id)) refetch(); }} />
                         )}
-                        {canReportReview(review) && <ConfirmAction label="Report" question="Report this review?" run={() => reportReview(review.id)} />}
+                        {canReportReview(review) && <ConfirmAction id={review.id} label="Report" question="Report this review?" run={() => reportReview(review.id)} />}
                         {canBlockReviewAuthor(profileId, review) && (blocked
-                            ? <OnceAction label="Unblock" run={async () => { if (await unblockUser(review.sender.discordID)) setTick(t => t + 1); }} />
-                            : <ConfirmAction label="Block" question="Block this user? They won't be able to review you again."
+                            ? <OnceAction id={review.id} label="Unblock" run={async () => { if (await unblockUser(review.sender.discordID)) setTick(t => t + 1); }} />
+                            : <ConfirmAction id={review.id} label="Block" question="Block this user? They won't be able to review you again."
                                 run={async () => { if (await blockUser(review.sender.discordID)) setTick(t => t + 1); }} />)}
                     </div>
                 )}
