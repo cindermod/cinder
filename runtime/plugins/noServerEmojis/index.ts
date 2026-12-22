@@ -58,9 +58,9 @@ export function allGuilds(): Guilds {
 }
 
 const send = (g: Guilds) => Native?.setGuilds?.(g);
-const sync = () => send(allGuilds());
+const sync = () => { if (Native?.setGuilds) send(allGuilds()); };
 // One server changed (joined, its emoji or channels): only that one is sent again.
-const syncGuild = (id: string | undefined | null) => { if (id) send({ guilds: { [id]: guildEntry(id) } }); };
+const syncGuild = (id: string | undefined | null) => { if (id && Native?.setGuilds) send({ guilds: { [id]: guildEntry(id) } }); };
 type Ev = { id?: string; guildId?: string; guild_id?: string; guild?: { id?: string; unavailable?: boolean; }; channel?: { guild_id?: string; }; };
 
 export default definePlugin({
@@ -69,6 +69,9 @@ export default definePlugin({
     description: "Do not show server emojis in the autocomplete menu.",
     tags: ["Emotes", "Servers"],
     settings,
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "emojis.shown": () => ({ onlyUnicode: "unicode", currentServer: "currentServer" })[settings.store.shownEmojis as string] },
 
     start: sync,
     stop() {
