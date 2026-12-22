@@ -59,15 +59,16 @@ export const SEE = {
 };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
-// An address of Discord's API as "/channels/1/typing?x=1", however it is written: with the host and the version, with a
-// slash too many, with something after a "#". One at another host stays as it is, and is no route of ours.
+// An address of Discord's API as "/channels/1/typing?x=1", however it is written: with one of Discord's hosts, a port or a
+// version, a slash too many, a detour ("/./", "/x/../"), a space around it, or something after a "#". It is read as
+// whoever sends it would. One at another host stays as it is, and is no route of ours.
+const HOST = /^(?:https?:)?\/\/(?:[^/?#@]*@)?(?:[a-z0-9-]+\.)*discord(?:app)?\.com\.?(?::\d*)?(?=[/?#]|$)/i;
 export function pathOf(url) {
-    const own = /^https?:\/\/(?:[a-z0-9-]+\.)*discord\.com(?=[/?#]|$)/i, rest = url.replace(own, "");
-    if (/^[a-z][a-z0-9+.-]*:/i.test(rest)) return url;
-    const [, path, query] = /^([^?#]*)(\?[^#]*)?/.exec(rest);
-    const plain = `/${path}`.replace(/%[0-9a-f]{2}/gi, x => { const c = String.fromCharCode(parseInt(x.slice(1), 16)); return /[A-Za-z0-9._~-]/.test(c) ? c : x; })
-        .replace(/\/{2,}/g, "/").replace(/^\/api(?:\/v\d+)?(?=\/|$)/i, "").replace(/\/$/, "");
-    return (plain || "/") + (query || "");
+    const [, address, query] = /^([^?#]*)(\?[^#]*)?/.exec(`${url}`.replace(/^[\0- ]+|[\0- ]+$|[\t\n\r]/g, "")), straight = address.replace(/\\/g, "/"), rest = straight.replace(HOST, "");
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rest)) return `${url}`;
+    const plain = rest.replace(/%[0-9a-f]{2}/gi, x => { const c = String.fromCharCode(parseInt(x.slice(1), 16)); return /[A-Za-z0-9._~ -]/.test(c) ? c : x; }), out = [];
+    for (const part of plain.split("/").map(p => p.trim())) if (part === "..") out.pop(); else if (part && part !== ".") out.push(part);
+    return `/${out.join("/")}`.replace(/^(?:\/api(?:\/v\d+)?(?=\/|$))+/i, "").replace(/^$/, "/") + (query || "");
 }
 export function routeOf(path) {
     return path.split("?")[0].split("/").map((s, i, all) => /^\d+$/.test(s) ? ":id" : s && all[i - 1] === "invites" ? ":code" : s).join("/");

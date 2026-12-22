@@ -128,11 +128,12 @@ export function start(bridge, features, guards = [], always = []) {
         if (typeof now === "boolean") known.set(name, now);
         return known.has(name) ? known.get(name) : true;
     };
-    // The plugins that protect something on this route, or anywhere, and that the user has on: { name, what, files, on }.
-    // files: only the files in it, which nobody changes while "Change my messages" is off. on: { feature: routes }.
+    // The plugins that protect something on this route, or anywhere, and that the user has on: { name, what, files, names, messages, on }.
+    // names: the names of files. files: that, and nothing else in a message. messages: something in messages, which nobody
+    // changes while "Change my messages" is off. on: { feature: routes }.
     // Whether they run, and whether this client has what they need, is another question: see whyNot.
     const protectors = route => guards.filter(g => (route === undefined || Object.keys(g.on).some(f => g.on[f].includes(route)))
-        && userHas(g.name) && (!g.files || userHas("Cinder")));
+        && userHas(g.name) && (!g.messages || userHas("Cinder")));
     // Why a protector can't do its work: "off" after a crash, "part" when something it needs isn't there. undefined: nothing
     // speaks against it. That it really runs is for the runtime to say. A file in a message gets its name in lib/http.js
     // too, so what protects files can do without message.send.
