@@ -3,7 +3,7 @@
 import { readFileSync } from "node:fs";
 import { startPhone } from "./phone.mjs";
 import { click, CHANNEL, GATEWAY, makeChat, ME, message, others, READY, user } from "./phone_messages.mjs";
-import { plugins } from "../host/build.mjs";
+import { runtime } from "../host/build.mjs";
 import { MEDIA, media, rewritten, SENT, SHOWN, snapshots } from "../host/changes.mjs";
 import { check, done, ok } from "./harness.mjs";
 
@@ -343,8 +343,11 @@ const video = more => ({ type: "video", url: "https://youtu.be/x", title: "SHOCK
 }
 {   // ---- each entry of the list is for a plugin that needs it ----
     const list = JSON.parse(readFileSync(new URL("../host/changes.json", import.meta.url), "utf8")), wrong = [];
-    for (const [kind, events] of Object.entries(list)) for (const [type, fields] of Object.entries(events)) for (const [field, names] of Object.entries(fields)) for (const n of names)
-        if (![...plugins[n]?.needs ?? [], ...plugins[n]?.also ?? []].includes(`gateway.${kind}`)) wrong.push(`${kind} ${type} ${field}: ${n}`);
-    check("plugins.json agrees", wrong, []);
+    const { info } = await runtime([...new Set(Object.values(list).flatMap(events => Object.values(events).flatMap(fields => Object.values(fields).flat())))]);
+    for (const [kind, events] of Object.entries(list)) for (const [type, fields] of Object.entries(events)) for (const [field, names] of Object.entries(fields)) for (const n of names) {
+        const p = info.plugins.find(p => p.folder === n);
+        if (!p || p.leftOut || ![...p.needs.flat(), ...p.also].includes(`gateway.${kind}`)) wrong.push(`${kind} ${type} ${field}: ${n}`);
+    }
+    check("the plugins' files agree", wrong, []);
 }
 done();

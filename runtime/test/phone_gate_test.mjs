@@ -13,7 +13,7 @@ const spin = async (p, n = 16) => { for (let i = 0; i < n; i++) { await p.settle
 
 async function begin({ upload = {}, plugins = PROTECTORS, settings, files = {}, ...options } = {}) {
     const server = api(s => { const r = placed(s); return server.reply && /attachments$/.test(s.url) ? server.reply(r) : r; }), up = uploader(upload), d = makeDiscord();
-    const p = await startPhone({ plugins, settings: { SilentTyping: { isEnabled: true }, ...settings }, ...options,
+    const p = await startPhone({ plugins, known: PROTECTORS, settings: { SilentTyping: { isEnabled: true }, ...settings }, ...options,
         discord: { ...d.files, ...server.modules, ...up.modules, [CHAT]: [() => ({ chatInputHandleSendText() { } }), [ACTIONS]], ...files } });
     // Whatever is asked for: until it is over. ms: the time that passes for what waits.
     const end = async (promise, ms = 5000) => {
