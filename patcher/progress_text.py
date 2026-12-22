@@ -294,8 +294,8 @@ DESCRIPTIONS = {
     "spotify_auto_pause_poll": "the Spotify auto-pause check",
     "forum_default_layout": "the forum default layout",
     "forum_default_sort": "the forum default sort order",
-    # Detections
-    "client_mods_false": "the client mods flag",
+    # Checks only
+    "client_mods_false": "a request setting",
 }
 
 # The binary patches (phxpatch.PATCHES and OPTIONAL_PATCHES), plus the loader update.py adds.
