@@ -583,11 +583,31 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None):
         return _apply(paths, root, lx, s, run, now, tell) if s else 0
 
 
+def _superseded(paths, version, *, recovering=False):
+    """A manual install can overtake a download or a stale recovery record. Only a
+    failed install of the target itself may roll that version back to app.prev."""
+    current = installed_build(paths.home)
+    have, target = U.parse_version(current), U.parse_version(version)
+    if not have or not target or have < target or (recovering and have == target):
+        return False
+
+    def clear(st):
+        for key in ("applying", "wanted", "wanted_for", "restart", "stage_sha256", "attempts",
+                    "retry_after", "retry_for", "error"):
+            st.pop(key, None)
+        st.update(state="idle", current=current)
+    U.update_state(paths, clear)
+    _log(f"keeping installed Cinder {current} instead of the pending {version}")
+    return True
+
+
 def _due(paths, now):
     """The staged.json of the release to install now, or None: update.json says "staged", the stage
     is of exactly the build it names, and the mode or the user's yes for that build lets it in."""
     st = U.load_state(paths)
-    if st.get("state") != "staged":
+    if st.get("state") != "staged" or _superseded(paths, st.get("latest")):
+        return None
+    if not U.parse_version(installed_build(paths.home)):
         return None
     s = staged_latest(paths, st)
     if not s:
@@ -657,6 +677,8 @@ def _apply(paths, root, lx, s, run, now, tell):
         _log(f"Cinder {build} is installed (the previous one stays in {prev} until the next update)")
         tell(f"Cinder {version} is installed", s.get("notes") or "Discord starts with it now.")
         return EXIT_RELAUNCH
+    if _superseded(paths, version, recovering=True):
+        return 0
     _log(f"the install of Cinder {build} failed (exit {rc}): putting Cinder {cur} back")
     _put_back(root, lx)
     rolled_back(paths, version, discord, tries, f"its install exited with {rc}", now)
@@ -704,6 +726,8 @@ def _recover(paths, root, lx, now):
     if conf.get("source") or conf.get("dev") or not os.path.isfile(os.path.join(root, "install.sh")):
         return False
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
+    if _superseded(paths, a.get("version"), recovering=True):
+        return True
     if os.path.isdir(prev) and (not os.path.isdir(app) or installed_build(root) != a.get("from")):
         _log("an install of Cinder was cut short: putting the previous release back")
         _put_back(root, lx)
