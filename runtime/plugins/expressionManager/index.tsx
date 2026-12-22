@@ -97,7 +97,7 @@ async function cloneEmoji(id: string, name: string, animated: boolean, guild) {
         const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name: emojiName(name), image, roles: [] } });
         showToast(`Cloned :${res.body?.name ?? emojiName(name)}: to ${guild.name}`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to clone emoji", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        logger.error("Failed to clone emoji", e);
         showToast(`Could not clone the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
     }
 }
@@ -115,7 +115,7 @@ async function deleteEmoji(emoji, guild) {
         await RestAPI.del({ url: `/guilds/${guild.id}/emojis/${emoji.id}` });
         showToast("Emoji deleted successfully.", Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to delete emoji", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        logger.error("Failed to delete emoji", e);
         showToast("Failed to delete Emoji", Toasts.Type.FAILURE);
     }
 }
@@ -200,7 +200,7 @@ export async function doClone(guildId: string, sticker: any) {
         try {
             message = JSON.parse(e.text).message;
         } catch { }
-        logger.error("Failed to clone a sticker", e?.status ?? "", e?.message ?? e);
+        logger.error("Failed to clone a sticker", e);
         showToast(`Failed to clone: ${message}`, Toasts.Type.FAILURE);
     }
 }
@@ -315,7 +315,7 @@ async function uploadAsEmoji(attachment: any, guild) {
         const res = await RestAPI.post({ url: `/guilds/${guild.id}/emojis`, body: { name, image, roles: [] } });
         showToast(`Uploaded :${res.body?.name ?? name}: to ${guild.name}`, Toasts.Type.SUCCESS);
     } catch (e: any) {
-        logger.error("Failed to upload emoji", e?.status ?? "", e?.body?.code ?? "", e?.message ?? e);
+        logger.error("Failed to upload emoji", e);
         showToast(`Could not upload the emoji: ${e?.body?.message ?? e?.message ?? e}`, Toasts.Type.FAILURE);
     }
 }

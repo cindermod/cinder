@@ -129,7 +129,7 @@ export async function replacement(route: string, path: string, body: any): Promi
 // runs Cinder's network callbacks). Undefined when it fails or takes longer than `ms`.
 function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     let out: T | undefined, done = false;
-    promise.then(r => { out = r; done = true; }, e => { done = true; logger.warn("provider request failed", e); });
+    promise.then(r => { out = r; done = true; }, () => { done = true; logger.warn("the provider can't be reached, or its answer makes no sense: Discord's results stay"); });
     N.runJobs?.();
     const clock = () => N.now?.() ?? Date.now();
     const until = clock() + ms;
