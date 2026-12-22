@@ -427,18 +427,22 @@ func firstBuildOutcome(dock: Bool) -> String {
 
 /// What the launcher and this installer make in Cinder's folder, and with "purge" what the runtime keeps
 /// there (as linux.py's DATA_NAMES). Nothing else is deleted: a file Cinder does not know is somebody's.
-let ourNames = ["builds", "progress.txt", "progress-detail.txt", "install.tmp", "install.old", "stock-allowed", "takeover.json",
+let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes"]
+let ourNames = ["progress.txt", "progress-detail.txt", "stock-allowed", "takeover.json",
                 "takeover.json.*", "build-result.txt", "wait-cancel", "launcher.lock"]
 let dataNames = ["settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
                  "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
                  "import-vencord.imported.json", "vpcore.log", "vpcore.log.*", "launcher.log", "launcher.log.*", "install.log",
-                 "install.log.*", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "userplugins", "themes",
+                 "install.log.*", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page",
                  "cinder.log", "cinder.log.*", "redirect.log", "redirect.log.*", "debug-cmd.txt"]
 
-/// Removes the entries of Cinder's folder with these names. A link goes itself, never what it points at.
-func removeNamed(_ patterns: [String], _ failed: inout [String]) {
+/// Removes the files of Cinder's folder with these names, and these folders. A folder with the name of a file (or the
+/// other way round) is not Cinder's and stays. A link goes itself, never what it points at.
+func removeNamed(_ patterns: [String], folders: [String], _ failed: inout [String]) {
     for name in ((try? fm.contentsOfDirectory(atPath: cinderHome)) ?? []).sorted()
-        where patterns.contains(where: { fnmatch($0, name, 0) == 0 }) {
+        where folders.contains(name) || patterns.contains(where: { fnmatch($0, name, 0) == 0 }) {
+        let kind = (try? fm.attributesOfItem(atPath: cinderHome + "/" + name))?[.type] as? FileAttributeType
+        if kind != .typeSymbolicLink && (kind == .typeDirectory) != folders.contains(name) { continue }
         do { try fm.removeItem(atPath: cinderHome + "/" + name) } catch { failed.append(cinderHome + "/" + name) }
     }
 }
@@ -470,9 +474,9 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     if exists(linkApp) { runTool(lsregisterPath, ["-u", linkApp]) }
     r.status("Removing Cinder...")
     removeFromDock()
-    removeNamed(ourNames, &failed)
+    removeNamed(ourNames, folders: ourFolders, &failed)
     rmdir(backups)   // only when empty: a backup that is still there was not given back
-    if purge { removeNamed(dataNames, &failed) }
+    if purge { removeNamed(dataNames, folders: dataFolders, &failed) }
     // The app last: a second try starts from it.
     if failed.isEmpty && exists(installedApp) {
         // Another program can be called Cinder too.

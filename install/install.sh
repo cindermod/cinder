@@ -1970,8 +1970,10 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 write_file() {
    if [ -n "$dry_run" ]; then vlog "would write $1 (mode $2)"; return 0; fi
    mkdir -p "$(dirname "$1")"
-   printf '%s\n' "$3" >"$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1" && return 0
-   rm -f "$1.new"
+   # (beside it, under a name nobody has yet)
+   wf=$(mktemp "$(dirname "$1")/.$(basename "$1").XXXXXX") || return 1
+   printf '%s\n' "$3" >"$wf" && chmod "$2" "$wf" && mv "$wf" "$1" && return 0
+   rm -f "$wf"
    return 1
 }
 
@@ -2283,7 +2285,7 @@ linux_uninstall() {
    # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
    # (linux.py APP_LAST), and a venv under a name only Cinder uses.
    if [ -z "$dry_run" ] && [ ! -L "$state_dir/app" ] && [ ! -L "$state_dir/app/patcher" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
-      for lu in patcher/keep.py patcher/buildinfo.py libcinder.so; do
+      for lu in patcher/keep.py patcher/buildinfo.py libcinder.so cinder-modules.txt; do
          if [ -f "$state_dir/app/$lu" ]; then act rm -f "$state_dir/app/$lu" || { fail_step; return 1; }; fi
       done
       rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null
@@ -2345,7 +2347,8 @@ remove_installer_files() {
    # (this script last: a second try starts from it)
    for f in paused install.log progress-detail.txt install.conf install.sh; do
       case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
-      if [ -e "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
+      # (a folder of that name is not the installer's)
+      if [ -f "$state_dir/$f" ] || [ -L "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
    done
    act rm -f "$state_dir/backup/bin/discord.part"   # (keep_once, cut short: never a backup)
    # a second try, after the first one removed the app: only empty folders are left

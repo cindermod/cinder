@@ -501,6 +501,15 @@ def test_every_step_fails_once(tmp_path, monkeypatch, what, mode):
     assert tried >= 2, tried
 
 
+def test_a_file_beside_a_login_item_is_never_written_over(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    beside = m.plist + ".cinder-new"
+    with open(beside, "wb") as f:
+        f.write(b"mine")
+    m.finish()
+    assert open(beside, "rb").read() == b"mine" and sorted(os.listdir(m.agents)) == sorted(map(os.path.basename, (m.plist, beside)))
+
+
 def test_names_in_the_record_are_never_paths(tmp_path, monkeypatch):
     m = Mac(tmp_path, monkeypatch)
     victim = str(tmp_path / "com.discord.launcher.victim.plist")

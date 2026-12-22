@@ -35,7 +35,7 @@ own processes, LaunchAgents in ~/Library/LaunchAgents, the Dock's preferences or
 shows a "Background Items Added" notice for the LaunchAgent (and lists it, switchable, under
 Login Items & Extensions).
 """
-import ctypes, ctypes.util, hashlib, json, logging, os, plistlib, re, signal, subprocess, time
+import contextlib, ctypes, ctypes.util, hashlib, json, logging, os, plistlib, re, signal, subprocess, tempfile, time
 import posixpath, sys, urllib.parse
 
 if not getattr(sys, "frozen", False):
@@ -650,16 +650,18 @@ def _remove_quietly(path):
 
 def _write_plist_file(path, data):
     """data at path: a new file renamed over it, or, in a folder that takes no new files, the file itself."""
-    tmp = path + ".cinder-new"
+    tmp = None
     try:
-        with open(tmp, "wb") as f:
+        # (a name nobody has yet; launchd only looks at *.plist)
+        fd, tmp = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".cinder-new", dir=os.path.dirname(path))
+        with os.fdopen(fd, "wb") as f:
             f.write(data)
+        os.chmod(tmp, os.stat(path).st_mode & 0o777 if os.path.isfile(path) else 0o644)
         os.replace(tmp, path)
     except OSError:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
+        if tmp:
+            with contextlib.suppress(OSError):
+                os.remove(tmp)
         old = None
         if os.path.isfile(path):
             with open(path, "rb") as f:

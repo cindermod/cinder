@@ -147,6 +147,10 @@ SHIM
    uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log)" = ./app/notes.txt ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place"
    says "Cinder did not put it there: app/notes.txt"
 
+   case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
+   rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
+mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
+
    case="nothing wrong"; home_with fine; uninstall "$script"
    [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: back, and the script is gone"
 fi

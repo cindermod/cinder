@@ -53,7 +53,7 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
+import argparse, contextlib, errno, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, tempfile, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1137,13 +1137,17 @@ def copy_app(root, runtime, scanner):
     new = app + ".new"
     shutil.rmtree(new, ignore_errors=True)
     os.makedirs(os.path.join(new, "patcher"))
-    for path in glob.glob(os.path.join(HERE, "*.py")):
+    modules = sorted(glob.glob(os.path.join(HERE, "*.py")))
+    for path in modules:
         shutil.copy2(path, os.path.join(new, "patcher"))
     # linux_update.py's shared half: next to it in a bundle, in launcher/ of a checkout (where
     # linux_update.py finds it)
     shared = os.path.join(os.path.dirname(HERE), "launcher", "updater.py")
     if not os.path.isfile(os.path.join(HERE, "updater.py")) and os.path.isfile(shared):
         shutil.copy2(shared, os.path.join(new, "patcher"))
+        modules.append(shared)
+    with open(os.path.join(new, MODULE_LIST), "w") as f:   # what an uninstall may delete there (our_modules)
+        f.write("".join(os.path.basename(p) + "\n" for p in modules))
     shutil.copy2(runtime, os.path.join(new, "libcinder.so"))
     # The source may have no x bit (a bundle unpacked on a noexec /tmp, or by a tar that drops it):
     # the copy gets one, and must run where it is, or the app is not swapped in.
@@ -1188,14 +1192,13 @@ def write_launcher(conf, root):
     return launcher
 
 
-def put_file(path, text, mode=None):
-    """The whole file, or what was there before."""
-    new = path + ".new"
+def put_file(path, text, mode=0o644):
+    """The whole file, or what was there before. Written beside it under a name nobody has yet."""
+    fd, new = tempfile.mkstemp(prefix=f".{os.path.basename(path)}.", suffix=".cinder-new", dir=os.path.dirname(path))
     try:
-        with open(new, "w") as f:
+        with os.fdopen(fd, "w") as f:
             f.write(text)
-        if mode:
-            os.chmod(new, mode)
+        os.chmod(new, mode)
         os.replace(new, path)
     except OSError:
         with contextlib.suppress(OSError):
@@ -1223,16 +1226,13 @@ def give_back(saved, path, what):
     except OSError as e:
         if e.errno != errno.EXDEV:
             raise
-        new = path + ".new"   # (another disk: whole there before the backup goes)
-        try:
+        # (another disk: whole there, in a new folder of its own, before the backup goes)
+        with tempfile.TemporaryDirectory(prefix=".cinder-", dir=os.path.dirname(path)) as t:
+            new = os.path.join(t, os.path.basename(path))
             shutil.copy2(saved, new, follow_symlinks=False)
             if not same_file(saved, new):
                 raise OSError(f"{new} does not read back as it was written")
             os.rename(new, path)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.remove(new)
-            raise
         os.remove(saved)
     log(f"restored {path}")
 
@@ -1525,13 +1525,15 @@ def undo_lines(root, path):
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
-              "install.sh.new", "install.conf.new", "launcher.json.*.tmp", "update.json.*.tmp", "update-request.json.*"}
+              "install.sh.new", "install.conf.new", "launcher.json.*.tmp", "update.json.*.tmp", "update-request.json.*.tmp",
+              "update-request.json.*.taking"}
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
               "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
               "import-vencord.imported.json", "vpcore.log", "vpcore.log.*", "launcher.log.*", "install.log", "install.log.*",
-              "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt", "userplugins", "themes")
+              "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
+DATA_FOLDERS = ("userplugins", "themes")
 
 
 def saved_entries(root):
@@ -1553,15 +1555,16 @@ def shared_folder(root):
     return None
 
 
-def remove_ours(root, names, left):
-    """Deletes these entries of root. A link goes itself, never what it points at. left gets what stayed."""
+def remove_ours(root, names, left, folders=False):
+    """Deletes these files of root, or with folders these folders. What is the other kind is not Cinder's and stays.
+    A link goes itself, never what it points at. left gets what stayed of Cinder's."""
     for name in sorted(names):
         path = os.path.join(root, name)
         try:
-            if os.path.isdir(path) and not os.path.islink(path):
-                shutil.rmtree(path)
-            elif os.path.lexists(path):
+            if os.path.islink(path) or (not folders and os.path.isfile(path)):
                 os.remove(path)
+            elif folders and os.path.isdir(path):
+                shutil.rmtree(path)
         except OSError as e:
             log(f"could not remove {path}: {e}")
             left.append(name)
@@ -1569,7 +1572,12 @@ def remove_ours(root, names, left):
 
 # What Cinder itself makes in app (copy_app) and runtime (prepare, write_stock, the launcher). In the order an
 # uninstall deletes them: the ones a folder is known by last, so what is left after a failure is still known.
-APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so")
+MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patcher/
+APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so", MODULE_LIST)   # (the list last: a second try needs it)
+# For an app without that list: every module a release had until then (test_linux_steps.py compares it).
+MODULES = frozenset("""anchor_rules buildinfo cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
+    linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
+    pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
 
@@ -1599,16 +1607,27 @@ def our_folders(root):
         ({"venv" + REMOVING} if os.path.isdir(os.path.join(root, "venv" + REMOVING)) else set())
 
 
+def our_modules(app):
+    """The names (without .py) of the modules Cinder put into <app>/patcher: by its list, else those it ever had."""
+    try:
+        with open(os.path.join(app, MODULE_LIST), encoding="ascii") as f:
+            listed = {line[:-3] for line in f.read().splitlines() if re.fullmatch(r"\w+\.py", line, re.A)}
+    except (OSError, ValueError):
+        listed = set()
+    return listed or MODULES
+
+
 def our_files(folder):
     """What Cinder put into its app (or a copy of it) or runtime folder. Whatever else is in there is somebody's."""
     if os.path.basename(folder) == "runtime":
         names = list(RUNTIME_FILES)
     else:
         names = [SCANNER, "VERSION"]
-        for sub, pattern in (("patcher", "*.py"), ("patcher/__pycache__", "*.pyc")):
-            d = os.path.join(folder, *sub.split("/"))
-            if not os.path.islink(d) and not os.path.islink(os.path.dirname(d)):
-                names += [f"{sub}/{n}" for n in sorted(fnmatch.filter(os.listdir(d) if os.path.isdir(d) else [], pattern))]
+        modules, cache = our_modules(folder), os.path.join(folder, "patcher", "__pycache__")
+        names += [f"patcher/{m}.py" for m in sorted(modules)]
+        if os.path.isdir(cache) and not os.path.islink(cache):
+            names += [f"patcher/__pycache__/{n}" for n in sorted(os.listdir(cache))
+                      if re.fullmatch(r"(\w+)\.cpython-\w+(\.opt-\d)?\.pyc", n, re.A) and n.split(".")[0] in modules]
         if os.path.islink(os.path.join(folder, "patcher")):
             names = [n for n in names if "/" not in n]
         names = [n for n in names if n not in APP_LAST] + \
@@ -1649,7 +1668,7 @@ def remove_folder(root, name, left):
             left.append(name)
             return
         name += REMOVING
-    remove_ours(root, {name}, left)
+    remove_ours(root, {name}, left, folders=True)
 
 
 def remove_empty(path):
@@ -1697,6 +1716,7 @@ def uninstall(root, purge, force):
     remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in OURS_FILES)} - keep - SECOND_TRY, left)
     if purge:
         remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
+        remove_ours(root, set(DATA_FOLDERS), left, folders=True)
     if not left and "app" in ours:
         remove_folder(root, "app", left)
     # (without this program in app the `cinder` command cannot try again: then the rest goes too, and it says what stayed)
@@ -1723,7 +1743,9 @@ def uninstall(root, purge, force):
             os.remove(part)
     for name in ("backup", "runtime", "updates", *APP_FOLDERS):   # what is still in them is the user's
         remove_empty(os.path.join(root, name))
-    theirs = not_ours(root) if not left else []
+    # (also a folder with the name of one of Cinder's files: it isn't one)
+    theirs = not_ours(root) + sorted(n for n in here if os.path.isdir(os.path.join(root, n)) and
+                                     any(fnmatch.fnmatchcase(n, p) for p in (*OURS_FILES, *DATA_NAMES))) if not left else []
     if theirs:
         log(f"left where they are, as they are not Cinder's (in {root}): {', '.join(theirs[:10])}"
             + (f" and {len(theirs) - 10} more" if len(theirs) > 10 else ""))

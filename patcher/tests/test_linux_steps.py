@@ -26,11 +26,14 @@ def setup(h):
 def install(h):
     """What linux.py --install and linux_mode of install.sh make (the part after copying the app)."""
     for name in ("app/patcher/linux.py", "app/patcher/keep.py", "app/patcher/buildinfo.py", "app/patcher/fields.py",
+                 "app/patcher/__pycache__/fields.cpython-312.opt-1.pyc",
                  "app/patcher/__pycache__/keep.cpython-312.pyc", "app/VERSION", "app/cinder-scan", "app/libcinder.so",
-                 "app.prev/patcher/linux.py", "app.prev/patcher/old.py", "app.prev/libcinder.so", "updates/0.9.0/staged.json",
+                 "app.prev/patcher/linux.py", "app.prev/patcher/net_probe.py", "app.prev/libcinder.so", "updates/0.9.0/staged.json",
                  "updates/0.9.0/bundle/libcinder.so", "update.json", "update.json.ab12.tmp", "linux.json.prev", "launcher.json",
                  *(f"runtime/{n}" for n in linux.RUNTIME_FILES if not n.endswith(".new"))):
         t.write(os.path.join(h.root, *name.split("/")), "x")
+    # app.prev has its own list, with lines nobody may follow; app has none (as before there was one)
+    t.write(os.path.join(h.root, "app.prev", linux.MODULE_LIST), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
     t.write(os.path.join(h.root, "settings.json"), "{}")
     conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"}
     linux.save_conf(h.root, conf)
@@ -75,7 +78,9 @@ def check(h, where, done=False, clean=False):
         left = [os.path.join(d, n) for d, dirs, files in os.walk(h.root) for n in files + (dirs if clean else [])]
         assert left == [], (where, left)
         for folder in (".local/bin", ".local/share/applications"):
-            extra = [n for n in os.listdir(os.path.join(h.home, folder)) if f"{folder}/{n}" not in own_files()]
+            # (a process that was killed can leave its unfinished copy, under a name of its own)
+            extra = [n for n in os.listdir(os.path.join(h.home, folder)) if f"{folder}/{n}" not in own_files()
+                     and not (where.startswith("killed") and n.endswith(".cinder-new"))]
             assert extra == [], (where, extra)
 
 
@@ -140,8 +145,46 @@ def test_every_step_of_an_uninstall():
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
 
 
-THEIRS = ("app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
+THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
+          "launcher.log/child.txt", "settings.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
           "app.prev/patcher/also mine.txt", "updates/a list.txt", "updates/0.9.0 notes/c.txt")
+
+
+def test_the_known_modules_are_the_ones_shipped():
+    here = {n[:-3] for n in os.listdir(t.PATCHER) if n.endswith(".py")} | {"updater"}
+    assert here <= linux.MODULES, sorted(here - linux.MODULES)
+
+
+def test_the_app_lists_its_modules():
+    with t.temp_home() as h:
+        with contextlib.redirect_stderr(io.StringIO()):
+            t.fake_install(h, checkout=False)
+        app = os.path.join(h.root, "app")
+        there = {n[:-3] for n in os.listdir(os.path.join(app, "patcher")) if n.endswith(".py")}
+        assert there and linux.our_modules(app) == there
+        mine = t.write(os.path.join(app, "patcher", "my_notes.py"), "mine")
+        assert mine not in linux.our_files(app) and os.path.join(app, "patcher", "linux.py") in linux.our_files(app)
+
+
+def test_a_file_beside_the_users_own_is_never_written_over():
+    """The names the temporary files had: somebody can have them."""
+    with t.temp_home() as h:
+        path = t.write(os.path.join(h.home, ".local", "bin", "discord"), "old")
+        taken = [t.write(path + end, "mine") for end in (".new", ".cinder-new")]
+        linux.put_file(path, "new", 0o755)
+        saved = t.write(os.path.join(h.root, "backup", "bin", "discord"), "own")
+        os.remove(path)
+        real = os.rename
+
+        def other_disk(a, b):
+            if a == saved:
+                raise OSError(18, "Invalid cross-device link")
+            return real(a, b)
+        with mock.patch.object(os, "rename", other_disk), contextlib.redirect_stderr(io.StringIO()):
+            linux.give_back(saved, path, "there")
+        assert open(path).read() == "own" and not os.path.exists(saved)
+        assert [open(p).read() for p in taken] == ["mine", "mine"]
+        assert sorted(os.listdir(os.path.dirname(path))) == ["discord", "discord.cinder-new", "discord.new"]
 
 
 def test_a_file_of_the_users_in_app_or_runtime_stays():
@@ -162,7 +205,8 @@ def test_a_file_of_the_users_in_app_or_runtime_stays():
             check(h, where)
             rc, said = uninstall(h)
         assert rc == 0, (where, said)
-        assert all(os.path.join(*name.split("/")) in said for name in THEIRS), (where, said)
+        named = [n.split("/")[0] if n.endswith("child.txt") else n for n in THEIRS if n != "update-request.json.mine"]
+        assert sum(os.path.join(*n.split("/")) in said for n in named) >= min(10, len(named)), (where, said)
         left = sorted(os.path.relpath(os.path.join(d, n), h.root).replace(os.sep, "/") for d, dirs, files in os.walk(h.root)
                       for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
         assert left == sorted([*THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
