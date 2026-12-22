@@ -723,10 +723,12 @@ class WinArm64(Arm64Symbols):
         return pe_arm64.PeArm64Image(path)
 
     def find(self, img):
-        """The mac finders, then patcher/winarm64_symbols' locators for what they missed."""
+        """The mac finders, then patcher/winarm64_symbols' locators for what they missed and its
+        fields (rest_opts_size)."""
         import winarm64_symbols
         syms, fields, problems, names = super().find(img)
         winarm64_symbols.find(img, syms, problems)
+        fields.update(winarm64_symbols.fields(img, syms, problems))
         return syms, fields, problems, names + [n for n in winarm64_symbols.LOCATORS if n not in names]
 
     def patch(self, img, syms, names, stock, folder, exe):

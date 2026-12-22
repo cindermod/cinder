@@ -207,3 +207,44 @@ def test_find_adds_and_reorders_problems(monkeypatch):
     W.find(None, syms, problems)
     assert syms == {"gateway_ws_next": 7, "text_paint": 0x100}
     assert problems == ["tokio_enter: win arm64: no TEB", "tokio_enter: mac: no TLV"]
+
+
+# --- fields: rest_opts_size from rest_encode_body's reads of its opts argument
+
+def encode_body(late):
+    """rest_encode_body as on 2.0.101989 (late = the 0x2b8 layout's +0x270) or before (+0x258)."""
+    return [("stp", "x19, x20, [sp, #-0x50]!"), ("mov", "x21, x1"), ("mov", "x20, x8"),
+            ("ldr", "x9, [x1, #0x1b0]"), ("cmn", "x9, #1"), ("ldp", "x0, x1, [x21, #0x1b8]"),
+            ("bl", "#0x900"), ("ldr", "x8, [x21, #0x178]"), ("ldp", "x0, x1, [x21, #0x180]"),
+            ("ldr", f"x22, [x21, #{0x270 if late else 0x258:#x}]"), ("ldp", "x8, x1, [x21, #0x190]"), ("ret", "")]
+
+
+def test_rest_opts_size():
+    assert W.rest_opts_size(Fake({0x100: (0x30, encode_body(True))}), 0x100) == 0x2b8
+    assert W.rest_opts_size(Fake({0x100: (0x30, encode_body(False))}), 0x100) == 0x2a0
+    both = encode_body(True)[:-1] + [("ldr", "x9, [x21, #0x258]"), ("ret", "")]
+    with pytest.raises(M.MachOError, match="layouts matching"):
+        W.rest_opts_size(Fake({0x100: (0x30, both)}), 0x100)
+    neither = [x for x in encode_body(True) if "#0x270" not in x[1]]
+    with pytest.raises(M.MachOError, match="layouts matching"):
+        W.rest_opts_size(Fake({0x100: (0x30, neither)}), 0x100)
+    other = [(m, o.replace("x21, #0x1", "x22, #0x1")) for m, o in encode_body(True)]   # not the opts register
+    with pytest.raises(M.MachOError, match="does not read"):
+        W.rest_opts_size(Fake({0x100: (0x30, other)}), 0x100)
+    # x1 is the opts argument only until the first call or its first write
+    late_x1 = [("bl", "#0x900"), ("ldr", "x9, [x1, #0x1b0]"), ("ldr", "x8, [x1, #0x178]"), ("ldr", "x22, [x1, #0x270]"), ("ret", "")]
+    with pytest.raises(M.MachOError, match="does not read"):
+        W.rest_opts_size(Fake({0x100: (0x20, late_x1)}), 0x100)
+    clobbered = [("ldp", "x0, x1, [x2, #0x10]"), ("ldr", "x9, [x1, #0x1b0]"), ("ldr", "x8, [x1, #0x178]"), ("ldr", "x22, [x1, #0x270]"), ("ret", "")]
+    with pytest.raises(M.MachOError, match="does not read"):
+        W.rest_opts_size(Fake({0x100: (0x20, clobbered)}), 0x100)
+
+
+def test_fields(monkeypatch):
+    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True))}))
+    problems = []
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {"rest_opts_size": 0x2b8} and problems == []
+    assert W.fields(None, {}, problems) == {}
+    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True)[:3] + [("ret", "")])}))
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {}
+    assert problems and problems[0].startswith("fields: win arm64: rest_opts_size")
