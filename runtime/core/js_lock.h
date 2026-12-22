@@ -18,7 +18,9 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <vector>
 
 class JsLock {
 public:
@@ -254,33 +256,65 @@ unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms =
 
 // How long a gateway rewrite on Phoenix's gateway thread waits for the JS lock. READY comes once per
 // connection and carries what fakeNitro, Experiments and ShowHiddenChannels change for the whole
-// session: it waits without a bound, and for the plugins' startup sync first (JsStartup). A type a
-// plugin may drop or rewrite waits as long as its rewrite may run (a frame that goes on unchanged
-// shows a blocked message, or a change that stays wrong until reconnect); a type that is only watched
-// (the stores' typing interceptors) waits briefly.
+// session: it waits for the plugins' startup first (JsStartup), and for the lock, all within
+// kReadyStartupWaitMs. A type a plugin may drop or rewrite waits as long as its rewrite may run (a
+// frame that goes on unchanged shows a blocked message, or a change that stays wrong until
+// reconnect); a type that is only watched (the stores' typing interceptors) waits briefly.
+//
+// How long READY waits for the plugins to start (js_lock_after_startup), from when it came. Discord's
+// gateway asks for a heartbeat about every 41 s (HELLO's heartbeat_interval) and closes the
+// connection when none comes, and READY is parsed on the task that would send it: so READY never
+// waits near that long. 10 s covers a slow machine's whole startup (Cinder's hooks, then every
+// plugin's start, each with a budget of 3 s), and a plugin that hangs costs at most this once.
+constexpr uint32_t kReadyStartupWaitMs = 10000;
+// The dispatches that carry what is there at sign-in, once per connection: they wait for the plugins'
+// startup. Since 2.0.101989 the server that is open at start comes as INITIAL_GUILD, ahead of a READY
+// without it: rewritten before ShowHiddenChannels had started, it kept its hidden channels out until
+// the next start. Both come on the same task, one after the other. When the first gives up on the
+// startup, the second doesn't wait for it again (JsStartup::give_up), so together they stay far below
+// the heartbeat's 41 s.
+inline bool js_carries_session(const std::string& type) { return type == "READY" || type == "INITIAL_GUILD"; }
+// After that, the lock between two plugins: at most one plugin's start (its 3 s budget), and a bit.
+constexpr uint32_t kReadyLateLockMs = 3500;
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
 constexpr uint32_t kGatewayRewriteBudgetMs = 100;   // the other rewrites' run budget
 constexpr uint32_t kGatewayWatchWaitMs = 5;
+// (READY: js_lock_after_startup, within kReadyStartupWaitMs)
 inline uint32_t js_gateway_wait_ms(bool ready, bool rewrites) {
-    return ready ? JsLock::kNoLimit : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
+    return ready ? kReadyStartupWaitMs : rewrites ? kGatewayRewriteBudgetMs : kGatewayWatchWaitMs;
 }
 
-// The plugins' startup sync (core/js.cpp cinder_js_start). It takes the JS lock once per plugin, so a
-// click, a menu, a REST body or a gateway rewrite waiting for the lock gets in between two plugins
-// rather than after all of them (the rewrite then runs the plugins started so far). READY alone must
-// see every plugin started: fakeNitro, Experiments and ShowHiddenChannels change it for the whole
-// session. Its flux job is ordered already (the JS thread starts after the sync); its rewrite waits
-// here (js_lock_after_startup).
+// The plugins' startup (core/js.cpp): held from when they are loaded (cinder_js_init, before any
+// gateway hook is in on Windows, Linux and macOS) until every plugin that is on has started
+// (cinder_js_start's sync). The sync takes the JS lock once per plugin, so a click, a menu, a REST
+// body or a gateway rewrite waiting for the lock gets in between two plugins rather than after all
+// of them (the rewrite then runs the plugins started so far). READY alone must see every plugin
+// started: fakeNitro, Experiments and ShowHiddenChannels change it for the whole session. Its flux
+// job is ordered already (the JS thread starts after the sync); its rewrite waits here
+// (js_lock_after_startup), at most kReadyStartupWaitMs.
 class JsStartup {
 public:
+    // The plugins are loaded; names: those that are to start (on). From here a READY waits.
+    void hold(std::vector<std::string> names) {
+        std::lock_guard<std::mutex> lk(mu_);
+        running_ = true;
+        pending_ = std::move(names);
+    }
     void begin() {
         std::lock_guard<std::mutex> lk(mu_);
         running_ = true;
+    }
+    // One of them has started (or failed to: it had its turn).
+    void started(const std::string& name) {
+        std::lock_guard<std::mutex> lk(mu_);
+        for (size_t i = 0; i < pending_.size(); i++)
+            if (pending_[i] == name) { pending_.erase(pending_.begin() + i); break; }
     }
     void end() {
         {
             std::lock_guard<std::mutex> lk(mu_);
             running_ = false;
+            pending_.clear();
         }
         cv_.notify_all();
     }
@@ -288,25 +322,56 @@ public:
         std::lock_guard<std::mutex> lk(mu_);
         return running_;
     }
+    // Waits until the startup is over, at most until t. False: it still runs (or a READY gave up on
+    // it already: then none waits again).
+    bool wait_until(std::chrono::steady_clock::time_point t) {
+        std::unique_lock<std::mutex> lk(mu_);
+        if (late_) return !running_;
+        return cv_.wait_until(lk, t, [this] { return !running_; });
+    }
     void wait() {
         std::unique_lock<std::mutex> lk(mu_);
         cv_.wait(lk, [this] { return !running_; });
+    }
+    // The plugins that have not started yet.
+    std::vector<std::string> pending() {
+        std::lock_guard<std::mutex> lk(mu_);
+        return pending_;
+    }
+    // A READY went on without some of them: later ones don't wait for this startup either.
+    void give_up() {
+        std::lock_guard<std::mutex> lk(mu_);
+        late_ = true;
     }
 
 private:
     std::mutex mu_;
     std::condition_variable cv_;
-    bool running_ = false;
+    bool running_ = false, late_ = false;
+    std::vector<std::string> pending_;
 };
 
-// READY's lock: take(), which takes the JS lock (true) or gives up (false), once no startup sync
-// runs. A sync that began between the wait and the lock (it then waits for the lock before its first
-// plugin) is let go first and waited for again.
-template <class Take>
-bool js_lock_after_startup(JsStartup& startup, JsLock& lock, Take&& take) {
+// READY's lock: take(wait_ms), which takes the JS lock within wait_ms (true) or gives up (false),
+// once the startup is over, all within limit_ms of READY's coming. A sync that began between the
+// wait and the lock (it then waits for the lock before its first plugin) is let go first and waited
+// for again. Not over by then: READY takes the lock between two plugins (take(late_lock_ms)) and goes
+// on with those started so far; missed(the plugins not started yet) is told once it has the lock (or
+// gave up on it), so a plugin that started while READY waited for the lock isn't named (a plugin
+// starts under the lock), and not at all when the startup ended meanwhile. False: READY goes to Phoenix without the plugins' rewrite (JS stayed busy).
+template <class Take, class Missed>
+bool js_lock_after_startup(JsStartup& startup, JsLock& lock, uint32_t limit_ms, Take&& take, Missed&& missed,
+                           uint32_t late_lock_ms = kReadyLateLockMs) {
+    using Clock = std::chrono::steady_clock;
+    const Clock::time_point deadline = Clock::now() + std::chrono::milliseconds(limit_ms);
     for (;;) {
-        startup.wait();
-        if (!take()) return false;
+        if (!startup.wait_until(deadline)) {
+            startup.give_up();
+            const bool got = take(late_lock_ms);
+            if (!got || startup.running()) missed(startup.pending());   // (over by then: none missed)
+            return got;
+        }
+        auto left = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now()).count();
+        if (!take(left > 1 ? (uint32_t)left : 1u)) return false;
         if (!startup.running()) return true;
         lock.unlock();
     }

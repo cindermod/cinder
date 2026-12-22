@@ -1,11 +1,13 @@
 // core/js_lock.h: the JS thread runs a burst of jobs while Phoenix's gateway thread waits for the
 // JS lock to rewrite a frame. The gateway must get the lock within the wait it is given (a dropped
 // or rewritten type: its 100 ms run budget), not after the whole burst; a wait that runs out must
-// end close to its limit and report the time it waited; READY waits without a bound. Built and run by test/js_lock_test.sh.
+// end close to its limit and report the time it waited; READY waits for the plugins' startup and the
+// lock, within its limit, wherever it comes. Built and run by test/js_lock_test.sh.
 #include <atomic>
 #include <chrono>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <thread>
 #include <vector>
 #include "core/js_lock.h"
@@ -15,6 +17,21 @@ static int g_checks = 0, g_failed = 0;
 
 using Clock = std::chrono::steady_clock;
 static double ms_since(Clock::time_point t) { return std::chrono::duration<double, std::milli>(Clock::now() - t).count(); }
+
+// How late a timed wait may end. Under a sanitizer a held 100 ms wait has ended 110.01 ms after it
+// began (ThreadSanitizer): room there; a normal build keeps 10 ms, which a ~16 ms retry exceeds.
+#if defined(__SANITIZE_THREAD__) || defined(__SANITIZE_ADDRESS__)
+#define CINDER_TEST_SANITIZED 1
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer) || __has_feature(address_sanitizer)
+#define CINDER_TEST_SANITIZED 1
+#endif
+#endif
+#ifdef CINDER_TEST_SANITIZED
+static constexpr double kLateMs = 50.0;
+#else
+static constexpr double kLateMs = 10.0;
+#endif
 
 static void post(JsQueue& q, std::function<void()> fn) { js_post(q, std::move(fn)); }
 static size_t queued(JsQueue& q) { std::lock_guard<std::mutex> lk(q.mu); return q.jobs.size(); }
@@ -87,7 +104,7 @@ int main() {
             double ms = ms_since(t0);
             printf("held elsewhere: a %u ms wait gave up after %.2f ms (reported %.2f ms)\n", limit, ms, waited / 1000.0);
             CHECK(!ok);
-            CHECK(ms >= limit && ms < limit + 10.0);
+            CHECK(ms >= limit && ms < limit + kLateMs);
             CHECK(waited >= limit * 1000u && waited / 1000.0 <= ms + 0.5);
         }
         CHECK(lock.waiting() == 0);
@@ -95,8 +112,7 @@ int main() {
         holder.join();
     }
 
-    // READY waits for the lock however long JS holds it (the plugins starting one by one at startup,
-    // longer than READY's 2 s run budget): it is never passed on without its rewrite.
+    // READY waits for the lock longer than its 2 s run budget (JS busy that long), within its limit.
     {
         JsLock lock;
         std::atomic<bool> held{false};
@@ -314,7 +330,8 @@ int main() {
         double click_worst = 0;
         std::vector<int> click_saw;
         std::thread ready([&] {
-            bool ok = js_lock_after_startup(startup, lock, [&] { return lock.lock_for(JsLock::kNoLimit); });
+            bool ok = js_lock_after_startup(startup, lock, kReadyStartupWaitMs, [&](uint32_t w) { return lock.lock_for(w); },
+                                            [](const std::vector<std::string>&) {});
             ready_saw = started.load();
             if (ok) lock.unlock();
         });
@@ -352,7 +369,8 @@ int main() {
         while (!holding) std::this_thread::yield();
         std::atomic<int> ready_saw{-1}, takes{0};
         std::thread ready([&] {
-            bool ok = js_lock_after_startup(startup, lock, [&] { takes++; return lock.lock_for(JsLock::kNoLimit); });
+            bool ok = js_lock_after_startup(startup, lock, kReadyStartupWaitMs, [&](uint32_t w) { takes++; return lock.lock_for(w); },
+                                            [](const std::vector<std::string>&) {});
             ready_saw = started.load();
             if (ok) lock.unlock();
         });
@@ -374,6 +392,164 @@ int main() {
         printf("L2: a sync that began while READY waited: READY saw %d of 4 plugins started (took the lock %d times)\n",
                ready_saw.load(), takes.load());
         CHECK(ready_saw == 4);
+    }
+
+    // READY at any moment of the startup (core/js.cpp): the plugins are loaded (hold, before any
+    // gateway hook is in), Cinder's hooks go in, then each plugin that is on starts in turn under the
+    // lock (sync_plugins). READY must see every plugin started, wherever it comes, and never wait past
+    // its limit: a plugin that hangs costs one wait, not Discord's connection.
+    {
+        struct Startup {
+            JsLock lock;
+            JsStartup startup;
+            std::vector<std::string> names{"A", "B", "C", "D", "E"};
+            std::atomic<int> started{0}, in_start{-1};
+            std::atomic<bool> loaded{false}, release{false};
+            int installs_ms = 20, start_ms = 8, hang = -1;   // hang: that plugin's start never ends (until release)
+            void run() {
+                startup.hold(names);
+                loaded = true;
+                std::this_thread::sleep_for(std::chrono::milliseconds(installs_ms));   // Cinder's hooks go in
+                startup.begin();
+                for (int i = 0; i < (int)names.size(); i++) {
+                    lock.yield();
+                    std::lock_guard<JsLock> lk(lock);
+                    in_start = i;
+                    if (i == hang) while (!release) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+                    else std::this_thread::sleep_for(std::chrono::milliseconds(start_ms));
+                    started++;
+                    startup.started(names[i]);
+                    in_start = -1;
+                }
+                startup.end();
+            }
+        };
+        struct Ready { bool ok = false; int saw = -1; double ms = 0; std::vector<std::string> missed; bool late = false; };
+        auto ready = [](Startup& s, uint32_t limit_ms, uint32_t late_ms = kReadyLateLockMs) {
+            Ready r;
+            auto t0 = Clock::now();
+            r.ok = js_lock_after_startup(s.startup, s.lock, limit_ms, [&](uint32_t w) { return s.lock.lock_for(w); },
+                                         [&](const std::vector<std::string>& m) { r.late = true; r.missed = m; }, late_ms);
+            r.saw = s.started.load();
+            r.ms = ms_since(t0);
+            if (r.ok) s.lock.unlock();
+            return r;
+        };
+        const int all = 5;
+        // between loading and starting (Cinder's hooks still going in)
+        {
+            Startup s;
+            s.installs_ms = 40;
+            std::thread t([&] { s.run(); });
+            while (!s.loaded) std::this_thread::yield();
+            Ready r = ready(s, kReadyStartupWaitMs);
+            t.join();
+            printf("R: READY between loading and starting: saw %d of %d plugins started (waited %.0f ms)\n", r.saw, all, r.ms);
+            CHECK(r.ok && r.saw == all && !r.late);
+        }
+        // in the middle of a plugin's start
+        {
+            Startup s;
+            s.start_ms = 25;
+            std::thread t([&] { s.run(); });
+            while (s.in_start != 2) std::this_thread::yield();
+            Ready r = ready(s, kReadyStartupWaitMs);
+            t.join();
+            printf("R: READY during plugin 3's start: saw %d of %d\n", r.saw, all);
+            CHECK(r.ok && r.saw == all && !r.late);
+        }
+        // twice (a reconnect): the second, after the startup, at once
+        {
+            Startup s;
+            std::thread t([&] { s.run(); });
+            while (!s.loaded) std::this_thread::yield();
+            Ready first = ready(s, kReadyStartupWaitMs);
+            t.join();
+            Ready second = ready(s, kReadyStartupWaitMs);
+            printf("R: READY twice: saw %d, then %d of %d (the second waited %.1f ms)\n", first.saw, second.saw, all, second.ms);
+            CHECK(first.ok && first.saw == all && second.ok && second.saw == all && second.ms < 20.0);
+        }
+        // The open server's INITIAL_GUILD comes ahead of READY on the same task: both see every plugin,
+        // and READY, coming second, doesn't wait anymore.
+        CHECK(js_carries_session("READY") && js_carries_session("INITIAL_GUILD"));
+        CHECK(!js_carries_session("GUILD_CREATE") && !js_carries_session("MESSAGE_CREATE") && !js_carries_session(""));
+        {
+            Startup s;
+            s.installs_ms = 40;
+            std::thread t([&] { s.run(); });
+            while (!s.loaded) std::this_thread::yield();
+            Ready guild = ready(s, kReadyStartupWaitMs), after = ready(s, kReadyStartupWaitMs);
+            t.join();
+            printf("R: INITIAL_GUILD, then READY: saw %d, then %d of %d (READY waited %.1f ms)\n", guild.saw, after.saw, all, after.ms);
+            CHECK(guild.ok && guild.saw == all && after.ok && after.saw == all && after.ms < 20.0);
+        }
+        // A plugin hangs: INITIAL_GUILD gives up on the startup, and READY behind it doesn't wait for it again.
+        {
+            Startup s;
+            s.hang = 2;
+            std::thread t([&] { s.run(); });
+            while (s.in_start != 2) std::this_thread::yield();
+            Ready guild = ready(s, 200, 50), after = ready(s, 5000, 50);
+            s.release = true;
+            t.join();
+            printf("R: a hanging plugin: INITIAL_GUILD waited %.0f ms, READY %.0f ms\n", guild.ms, after.ms);
+            CHECK(guild.late && after.late && guild.ms < 1000.0 && after.ms < 1000.0);
+        }
+        // before loading (no startup held: nothing to wait for; why the hold comes before the hooks)
+        {
+            Startup s;
+            Ready r = ready(s, kReadyStartupWaitMs);
+            printf("R: READY before loading: went on at once (%.1f ms), with %d started\n", r.ms, r.saw);
+            CHECK(r.ok && r.saw == 0 && r.ms < 20.0 && !r.late);
+        }
+        // a plugin whose start never ends (holding the lock): READY waits its limit, is told which
+        // plugins it goes on without, and passes unchanged (the lock never came); a reconnect READY
+        // meanwhile doesn't wait for the startup again
+        {
+            Startup s;
+            s.hang = 2;
+            std::thread t([&] { s.run(); });
+            while (s.in_start != 2) std::this_thread::yield();
+            const uint32_t limit = 150, late = 60;
+            Ready r = ready(s, limit, late);
+            Ready again = ready(s, limit, late);
+            s.release = true;
+            t.join();
+            std::string m;
+            for (auto& n : r.missed) m += n;
+            printf("R: a plugin that hangs: READY went on after %.0f ms (limit %u + %u), without %s, %s; a reconnect "
+                   "READY after %.0f ms\n", r.ms, limit, late, m.c_str(), r.ok ? "rewritten" : "unchanged", again.ms);
+            CHECK(r.late && !r.ok && m == "CDE");
+            CHECK(r.ms >= limit && r.ms < limit + late + 40.0);
+            CHECK(again.late && !again.ok && again.ms < late + 40.0);
+        }
+        // the limit comes during a slow plugin's start: READY takes the lock after it, and names only
+        // the plugins that still haven't started then (not the one it waited for)
+        {
+            Startup s;
+            s.start_ms = 40;
+            std::thread t([&] { s.run(); });
+            while (!s.loaded) std::this_thread::yield();
+            Ready r = ready(s, 50, 200);
+            t.join();
+            std::string m;
+            for (auto& n : r.missed) m += n;
+            printf("R: the limit during a slow start: READY saw %d of %d started, went on without %s\n", r.saw, all, m.c_str());
+            CHECK(r.late && r.ok && r.saw >= 1 && r.missed.size() == (size_t)(all - r.saw));
+            CHECK(m.find(s.names[r.saw - 1]) == std::string::npos);
+        }
+        // the startup never comes (the plugins' start never called): READY goes on after its limit,
+        // with the lock, without all of them
+        {
+            Startup s;
+            s.startup.hold(s.names);
+            Ready r = ready(s, 100, 60);
+            printf("R: the plugins never start: READY went on after %.0f ms without %zu plugin(s), %s\n", r.ms,
+                   r.missed.size(), r.ok ? "with the lock" : "without the lock");
+            CHECK(r.late && r.ok && r.missed.size() == 5 && r.ms >= 100 && r.ms < 150.0);
+        }
+        // READY's limit stays well under the gateway's heartbeat interval (about 41 s), all waits included
+        CHECK(kReadyStartupWaitMs + kReadyLateLockMs + kGatewayReadyBudgetMs < 20000);
     }
 
     // JS off (cinder.js failed): the queue is closed. What was queued is dropped and freed, and
