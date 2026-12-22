@@ -549,10 +549,8 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
             continue
         os.makedirs(backups, exist_ok=True)
         backup = os.path.join(backups, name)
-        with open(backup, "wb") as f:   # Discord's latest version of it: what uninstall puts back
-            f.write(raw)
-        with open(path, "wb") as f:
-            plistlib.dump(new, f)
+        _write_plist_file(backup, raw)   # Discord's latest version of it: what uninstall puts back
+        _write_plist_file(path, plistlib.dumps(new))
         rec[name] = {"backup": backup}
         changed.append(name)
     return changed
@@ -560,10 +558,10 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
 
 def login_items_taken(app, agents=LAUNCH_AGENTS, unreadable=False):
     """Discord's login items that point at Cinder now, whatever the record says; unreadable: those that
-    cannot be read too."""
+    cannot be read too. OSError when the folder is there but cannot be looked into: then it is not known."""
     try:
         names = sorted(os.listdir(agents))
-    except OSError:
+    except FileNotFoundError:
         return []
     found = [(n, _read_plist(os.path.join(agents, n))) for n in names
              if n.startswith(DISCORD_AGENT_PREFIX) and n.endswith(".plist")]
@@ -574,27 +572,35 @@ def login_items_restore(state, app, agents=LAUNCH_AGENTS, backups=BACKUP_DIR, ho
     """Put Discord's login items back, only where they still point at Cinder (if Discord removed
     or rewrote one meanwhile, that stays): those in the record and any other that points there.
     Without its backup an item is pointed at Discord again, or removed when Discord is not installed.
+    A backup is used only when it is whole and that very login item of Discord's; one that was used, or
+    that the record names but nobody needs any more, goes. Any other file in the folder stays.
     Returns (names restored, what could not be done); an item that could not be restored stays in
     state, for the next try."""
     restored, problems, left = [], [], {}
     rec = state.get("login_items")
-    rec = {n: r for n, r in rec.items() if isinstance(r, dict)} if isinstance(rec, dict) else {}
-    for name in login_items_taken(app, agents, unreadable=bool(state.get("lost"))):
-        rec.setdefault(name, {"backup": os.path.join(backups, name)})
-    for name, r in rec.items():
-        path, backup = os.path.join(agents, name), r.get("backup") or ""
-        if not os.path.lexists(path):
-            continue
-        d = _read_plist(path)
+    known = {n for n in rec if _login_item_name(n)} if isinstance(rec, dict) else set()   # (names from a file: never a path)
+    names = set(known)
+    try:
+        names |= set(login_items_taken(app, agents, unreadable=bool(state.get("lost"))))
+    except OSError as e:
+        problems.append(f"login items: cannot look into {agents} ({e}): allow it, then try again")
+    for name in sorted(names):
+        path, backup = os.path.join(agents, name), os.path.join(backups, name)
+        r = {"backup": backup}
+        d = _read_plist(path) if os.path.lexists(path) else {}
+        old = None if os.path.islink(backup) else _read_plist(backup)
+        good = _login_item_backup(old, d, app, hosts)
         if d is not None and not points_at(d, app):
+            if name in known and _login_item_backup(old, old, app, hosts):
+                _remove_quietly(backup)
             continue
         try:
             if d is None:
                 raise OSError(f"{path} cannot be read or is something else: move it away")
-            old = _read_plist(backup)
-            if old is not None and not points_at(old, app):
+            if good:
                 with open(backup, "rb") as f:
                     _write_plist_file(path, f.read())
+                _remove_quietly(backup)
             else:
                 host = next((h for h in hosts if os.path.isdir(h)), None)
                 if host is None:
@@ -612,6 +618,26 @@ def login_items_restore(state, app, agents=LAUNCH_AGENTS, backups=BACKUP_DIR, ho
     else:
         state.pop("login_items", None)
     return restored, problems
+
+
+def _login_item_name(name):
+    return isinstance(name, str) and name.startswith(DISCORD_AGENT_PREFIX) and name.endswith(".plist") and \
+        not any(c in name for c in "/\\\0")
+
+
+def _login_item_backup(old, now, app, hosts):
+    """old is the original of the login item now: whole, Discord's own, the same Label, not Cinder's."""
+    return is_discord_login_item(old, hosts) and all(isinstance(a, str) for a in old["ProgramArguments"]) and \
+        isinstance(now, dict) and old.get("Label") == now.get("Label") and not points_at(old, app)
+
+
+def _remove_quietly(path):
+    """A backup that did its work, and its folder when that is empty now."""
+    try:
+        os.remove(path)
+        os.rmdir(os.path.dirname(path))
+    except OSError:
+        pass
 
 
 def _write_plist_file(path, data):
@@ -729,12 +755,21 @@ def takeover_off(app=None):
     # default). What is left to undo is kept only if something could not be undone.
     state["enabled"] = False
     if state.get("lost") and not load_state() and os.path.isfile(STATE_PATH):
-        try:
-            os.replace(STATE_PATH, STATE_PATH + ".broken")
-        except OSError:
-            pass
+        _set_aside(STATE_PATH)
     save_state(state if bad else {"enabled": False})
     return not bad, lines + ["! " + b for b in bad]
+
+
+def _set_aside(path):
+    """A file that cannot be read keeps its content under a name of its own, never over an earlier one."""
+    for n in range(100):
+        to = f"{path}.broken" + (f"-{n}" if n else "")
+        if not os.path.lexists(to):
+            try:
+                os.rename(path, to)
+            except OSError:
+                pass
+            return
 
 
 def record_lost(state, app):
@@ -747,13 +782,17 @@ def record_lost(state, app):
         return False
     if not state and os.path.lexists(STATE_PATH):
         return True
+    try:
+        taken = login_items_taken(app)
+    except OSError:
+        return True
     if state.get("enabled") is False:
-        return bool(login_items_taken(app))
+        return bool(taken)
     try:
         linked = (url_handler() or "").lower() == LINK_ID
     except OSError:
         linked = False
-    return bool(linked or os.path.lexists(AGENT_PATH) or os.path.isdir(BACKUP_DIR) or login_items_taken(app))
+    return bool(linked or os.path.lexists(AGENT_PATH) or os.path.isdir(BACKUP_DIR) or taken)
 
 
 def _links_restore(state, lines, bad):

@@ -1946,6 +1946,19 @@ undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
 # ours), restore a backup. A line that fails stays in the list (its backup with it: linux.py
 # --uninstall keeps backup/ then); the rest go. In an uninstall (undo_all) that includes a restore
 # whose backup is gone or whose place is taken; an install goes on with what is there.
+# undo_line_ok WHAT A B: the installer writes only these: remove of a file with one of its two marks,
+# restore of something in its own backup folder. A damaged or foreign line touches nothing.
+undo_line_ok() {
+   case $2 in /*) ;; *) return 1 ;; esac
+   case $1 in
+      remove) [ "$3" = cinder-install ] || [ "$3" = "X-Cinder=true" ] ;;
+      restore)
+         case $3 in /*) ;; *) return 1 ;; esac
+         case $2 in */../* | */..) return 1 ;; "$state_dir/backup/"?*) return 0 ;; *) return 1 ;; esac ;;
+      *) return 1 ;;
+   esac
+}
+
 undo_extras() {
    undo=$state_dir/installer-undo
    undo_lines >"$work/undo.lines"
@@ -1958,10 +1971,17 @@ undo_extras() {
    # A remove that fails fails the restores of its path too (linux_mode writes the restore of the
    # user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
    # would otherwise only be left in backup/ with no line pointing at it.
+   ue_t=$(printf '\t')
    not_removed=$work/undo.not-removed
    : >"$not_removed"
-   sed -n '1!G;h;$p' "$work/undo.lines" | while IFS='	' read -r what a b; do
+   sed -n '1!G;h;$p' "$work/undo.lines" | while IFS= read -r line; do
+      what=${line%%"$ue_t"*} a=${line#*"$ue_t"} b=
+      case $a in *"$ue_t"*) b=${a#*"$ue_t"} a=${a%%"$ue_t"*} ;; esac
       ue_rc=0
+      if ! undo_line_ok "$what" "$a" "$b"; then
+         ue_rc=1; undo_why "a line in $undo is not one the installer writes, so nothing was done for it: look at it, then delete it"
+         what=skip
+      fi
       case $what in
          remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
          restore)
@@ -1974,7 +1994,8 @@ undo_extras() {
                ue_rc=1; undo_why "$b was yours before Cinder, but its backup is gone ($a): put it back yourself"
             fi ;;
       esac
-      [ "$ue_rc" = 0 ] || printf '%s\t%s\t%s\n' "$what" "$a" "$b" >>"$left"
+      # (word for word: a line that is not understood stays as it is)
+      [ "$ue_rc" = 0 ] || printf '%s\n' "$line" >>"$left"
    done
    if [ -s "$left" ]; then
       echo "could not put back everything the installer changed; what is left stays in $undo"
@@ -1996,8 +2017,7 @@ undo_lines() {
    ul=$work/undo.whole ul_t=$(printf '\t')
    : >"$ul"
    if [ -f "$undo" ]; then
-      if [ -n "$(tail -c 1 "$undo")" ]; then sed '$d' "$undo"; else cat "$undo"; fi |
-         grep -E "^(remove|restore)$ul_t[^$ul_t]+$ul_t[^$ul_t]+\$" >"$ul" || :
+      if [ -n "$(tail -c 1 "$undo")" ]; then sed '$d' "$undo"; else cat "$undo"; fi | grep -v '^[[:space:]]*$' >"$ul" || :
    fi
    ul_cmd=$bindir/discord ul_bak=$state_dir/backup/bin/discord ul_entry=$data_home/applications/dev.inimi.Cinder.desktop
    if [ -n "${undo_all:-}" ] && there "$ul_bak" && ! grep -qF "restore$ul_t$ul_bak$ul_t" "$ul"; then
@@ -2181,9 +2201,16 @@ linux_uninstall() {
 # Something of Discord's is still Cinder's: by its record, or, as that can be broken (cut off) or
 # missing, by a login item that opens Cinder. A record that is not whole counts as something left.
 mac_takeover_left() {
-   tl=$state_dir/takeover.json
-   grep -lF "$home/Applications/Cinder.app" "$home"/Library/LaunchAgents/com.discord.launcher*.plist >/dev/null 2>&1 && return 0
-   [ -e "$tl" ] || return 1
+   tl=$state_dir/takeover.json tl_a=$home/Library/LaunchAgents
+   there "$tl_a/dev.inimi.cinder.redirect.plist" && return 0
+   # (a plist can be binary: its text is still in it, here and there with NUL bytes between)
+   for tl_i in "$tl_a"/com.discord.launcher*.plist; do
+      [ -f "$tl_i" ] && LC_ALL=C tr -d '\000' <"$tl_i" | LC_ALL=C grep -aqF 'Applications/Cinder.app' && return 0
+   done
+   if ! there "$tl"; then
+      for tl_i in "$state_dir"/takeover/*; do there "$tl_i" && return 0; done
+      return 1
+   fi
    grep -qE '"(url_prev|dock|login_items)":|"enabled": *true' "$tl" 2>/dev/null && return 0
    case $(tr -d ' \n\r\t' <"$tl" 2>/dev/null) in '{'*'}') return 1 ;; *) return 0 ;; esac
 }

@@ -219,7 +219,7 @@ def test_login_items_apply_and_restore(tmp_path):
     assert not tk.points_at(plistlib.load(open(other, "rb")), CINDER)
     assert tk.login_items_apply(state, CINDER, HOSTS, agents, backups) == []   # again: nothing new
 
-    assert tk.login_items_restore(state, CINDER, agents) == (["com.discord.launcher.stable.plist"], [])
+    assert tk.login_items_restore(state, CINDER, agents, backups, HOSTS) == (["com.discord.launcher.stable.plist"], [])
     assert open(path, "rb").read() == original
     assert "login_items" not in state
 
@@ -233,7 +233,7 @@ def test_login_items_restore_leaves_what_discord_changed(tmp_path):
     state = {}
     tk.login_items_apply(state, CINDER, HOSTS, agents, backups)
     os.remove(path)   # the user turned "Open Discord on startup" off in stock Discord
-    assert tk.login_items_restore(state, CINDER, agents) == ([], [])
+    assert tk.login_items_restore(state, CINDER, agents, backups, HOSTS) == ([], [])
     assert not os.path.exists(path)
 
 
@@ -371,6 +371,75 @@ def test_a_login_item_without_its_backup_starts_discord_again(tmp_path, monkeypa
     os.rmdir(m.discord)
     m.off()
     assert not os.path.exists(m.plist)
+
+
+def test_a_backup_that_is_not_that_login_item_is_not_used(tmp_path, monkeypatch):
+    # an empty dictionary is a whole plist too, and was written over the live item as "restored"
+    app = str(tmp_path / "x" / "Cinder.app")
+    for n, bad in enumerate((plistlib.dumps({}), plistlib.dumps([]), b"", plistlib.dumps(login_plist("/Other.app")),
+                             plistlib.dumps(login_plist(label="com.discord.launcher.other")), b"bplist00 cut")):
+        m = Mac(tmp_path / str(n), monkeypatch)
+        with open(m.backup, "wb") as f:
+            f.write(bad)
+        m.off()                                             # Discord's item again, from Cinder's own copy of it
+        assert plistlib.load(open(m.plist, "rb")) == plistlib.loads(m.original), n
+        assert open(m.backup, "rb").read() == bad, n        # and the file nobody understands stays
+    assert app
+
+
+def test_a_used_backup_goes_and_a_strangers_file_stays(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    other = os.path.join(m.backups, "notes.txt")
+    with open(other, "w") as f:
+        f.write("mine")
+    m.finish()
+    assert os.listdir(m.backups) == ["notes.txt"]
+    m = Mac(tmp_path / "2", monkeypatch)
+    m.finish()
+    assert not os.path.exists(m.backups)
+
+
+def test_names_in_the_record_are_never_paths(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    victim = str(tmp_path / "com.discord.launcher.victim.plist")
+    with open(victim, "wb") as f:
+        plistlib.dump(login_plist(m.app), f)                # it even points at Cinder
+    state = tk.load_state()
+    state["login_items"]["../com.discord.launcher.victim.plist"] = {"backup": m.backup}
+    tk.save_state(state)
+    before = open(victim, "rb").read()
+    m.finish()
+    assert open(victim, "rb").read() == before
+
+
+def test_login_items_that_cannot_be_listed_are_not_nothing(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    real = os.listdir
+
+    def listdir(path="."):
+        if path == m.agents:
+            raise PermissionError(13, "Permission denied", path)
+        return real(path)
+    for lost in (False, True):
+        if lost:
+            os.remove(tk.STATE_PATH)
+        monkeypatch.setattr(os, "listdir", listdir)
+        ok, lines = tk.takeover_off()
+        monkeypatch.setattr(os, "listdir", real)
+        assert not ok and any("cannot look into" in line for line in lines), lines
+    with open(m.plist, "rb") as f:
+        restored = f.read()
+    assert restored == m.original                           # what the record knew was still given back
+
+
+def test_a_second_broken_record_does_not_replace_the_first(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    for text in ('{"first', '{"second'):
+        with open(tk.STATE_PATH, "w") as f:
+            f.write(text)
+        tk.takeover_off()
+    kept = sorted(n for n in os.listdir(tmp_path) if n.startswith("takeover.json.broken"))
+    assert [open(tmp_path / n).read() for n in kept] == ['{"first', '{"second']
 
 
 def test_something_in_the_way_of_the_login_item(tmp_path, monkeypatch):

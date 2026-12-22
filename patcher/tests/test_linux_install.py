@@ -346,7 +346,7 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
             os.remove = saved
         assert sorted(os.listdir(h.root)) == ["backup", "installer-undo", "settings.json"]
         assert f"could not remove {os.path.join(h.root, 'settings.json')}" in err.getvalue()
-        assert "except backup, installer-undo, settings.json" in err.getvalue()
+        assert "or still needed: backup, installer-undo, settings.json" in err.getvalue()
 
 
 def test_undo_links():
@@ -409,7 +409,8 @@ def test_uninstall_keeps_what_a_second_try_needs():
                         linux.uninstall(h.root, purge=purge, force=True)
                 finally:
                     os.environ.pop("CINDER_INSTALLER") if old is None else os.environ.__setitem__("CINDER_INSTALLER", old)
-                assert sorted(os.listdir(h.root)) == ["backup", "install.conf", "install.sh", "installer-undo"], (how, purge)
+                assert sorted(os.listdir(h.root)) == (["backup"] if how == "in the way" else []) + \
+                    ["install.conf", "install.sh", "installer-undo"], (how, purge)
                 assert open(os.path.join(h.root, "installer-undo")).read() == line
                 assert os.path.isfile(backup) == (how == "in the way") and says in err.getvalue()
 
@@ -433,6 +434,75 @@ def test_a_lost_record_is_not_nothing_to_do():
             assert open(cmd).read() == "# the user's own\n" and not os.path.exists(entry)
             assert open(os.path.join(apps, "my.discord.desktop")).read() == "Name=Mine\n"
             assert not os.path.exists(backup) and not os.path.exists(saved)
+
+
+def quiet_uninstall(h, purge):
+    """(exit message or None, what it logged)"""
+    err, code = io.StringIO(), None
+    with contextlib.redirect_stderr(err):
+        try:
+            linux.uninstall(h.root, purge=purge, force=True)
+        except SystemExit as e:
+            code = str(e.code)
+    return code, err.getvalue()
+
+
+def test_the_backup_of_an_older_desktop_id_survives():
+    """The id was changed while something of the user's was in the old entry's place: the backup of the old
+    id is still in backup/ and linux.json only knows the new one."""
+    for purge in (False, True):
+        with temp_home() as h:
+            write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": "new.id"}))
+            write(os.path.join(linux.apps_dir(), "new.id.desktop"), linux.MARK + "\n")
+            personal = write(os.path.join(linux.apps_dir(), "old.id.desktop"), "Name=Newer\n")
+            saved = write(os.path.join(h.root, "backup", "applications", "old.id.desktop"), "Name=Mine\n")
+            code, _ = quiet_uninstall(h, purge)
+            assert "not uninstalled yet" in code and open(saved).read() == "Name=Mine\n" and open(personal).read() == "Name=Newer\n"
+            os.remove(personal)
+            assert quiet_uninstall(h, purge)[0] is None
+            assert open(personal).read() == "Name=Mine\n"
+
+
+def test_only_what_cinder_makes_is_deleted():
+    """In a folder shared with other things, also with --purge; links go themselves, not what they point at."""
+    with temp_home() as h:
+        for f in ("app/patcher/linux.py", "runtime/patch-source.txt", "settings.json", "userplugins/a/index.js", "vpcore.log",
+                  "linux.json", "notes.txt", "keys/secret", "venv/mine.txt", "backup/unknown/x"):
+            write(os.path.join(h.root, *f.split("/")), "x" if f != "linux.json" else "{}")
+        outside = write(os.path.join(h.home, "themes-elsewhere", "a.css"), "x")
+        if os.name != "nt":
+            os.symlink(os.path.dirname(outside), os.path.join(h.root, "themes"))
+        code, said = quiet_uninstall(h, purge=True)
+        assert code is None and sorted(os.listdir(h.root)) == ["backup", "keys", "notes.txt", "venv"]
+        assert "backup, keys, notes.txt, venv" in said
+        assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
+
+
+def test_a_data_folder_that_cannot_be_cinders_is_refused():
+    with temp_home() as h:
+        mine = write(os.path.join(h.home, "app", "patcher", "linux.py"), "mine")
+        for root in (h.home, os.path.dirname(h.home), os.path.abspath(os.sep), "", "relative"):
+            try:
+                linux.uninstall(root, purge=True, force=True)
+                raise AssertionError(root)
+            except SystemExit as e:
+                assert "nothing was deleted" in str(e.code), (root, e.code)
+        assert os.path.isfile(mine)
+
+
+def test_a_line_the_installer_does_not_write_does_nothing():
+    with temp_home() as h:
+        doc = write(os.path.join(h.home, "doc.txt"), "a line with cinder-install and e\n")
+        victim = write(os.path.join(h.home, "x.txt"), "mine\n")
+        lines = [f"remove\t{doc}\te", f"restore\t{victim}\t{h.home}/moved", f"restore\t{h.root}/backup/../../x\t{h.home}/y",
+                 "remove\trelative\tcinder-install", "nonsense"]
+        write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
+        write(os.path.join(h.root, "install.sh"), "x")
+        os.environ["CINDER_INSTALLER"] = "1"
+        code, said = quiet_uninstall(h, purge=True)
+        assert code is None and os.path.isfile(doc) and os.path.isfile(victim)
+        assert open(os.path.join(h.root, "installer-undo")).read().splitlines() == lines
+        assert os.path.isfile(os.path.join(h.root, "install.sh")) and "not a line the installer writes" in said
 
 
 def test_a_menu_entry_in_the_way_stops_the_uninstall():

@@ -425,6 +425,24 @@ func firstBuildOutcome(dock: Bool) -> String {
     return "+Cinder is installed. Start \"Cinder\" from your Applications folder" + (dock ? " or the Dock." : ".")
 }
 
+/// What the launcher and this installer make in Cinder's folder, and with "purge" what the runtime keeps
+/// there (as linux.py's DATA_NAMES). Nothing else is deleted: a file Cinder does not know is somebody's.
+let ourNames = ["builds", "progress.txt", "progress-detail.txt", "install.tmp", "install.old", "stock-allowed", "takeover.json",
+                "takeover.json.*", "build-result.txt", "wait-cancel", "launcher.lock"]
+let dataNames = ["settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
+                 "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
+                 "import-vencord.imported.json", "vpcore.log", "vpcore.log.*", "launcher.log", "launcher.log.*", "install.log",
+                 "install.log.*", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "userplugins", "themes",
+                 "cinder.log", "cinder.log.*", "redirect.log", "redirect.log.*", "debug-cmd.txt"]
+
+/// Removes the entries of Cinder's folder with these names. A link goes itself, never what it points at.
+func removeNamed(_ patterns: [String], _ failed: inout [String]) {
+    for name in ((try? fm.contentsOfDirectory(atPath: cinderHome)) ?? []).sorted()
+        where patterns.contains(where: { fnmatch($0, name, 0) == 0 }) {
+        do { try fm.removeItem(atPath: cinderHome + "/" + name) } catch { failed.append(cinderHome + "/" + name) }
+    }
+}
+
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Giving Discord back its Dock tile, links and login item...")
     var failed: [String] = []
@@ -452,17 +470,25 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     if exists(linkApp) { runTool(lsregisterPath, ["-u", linkApp]) }
     r.status("Removing Cinder...")
     removeFromDock()
-    for p in [installedApp, buildsDir, progressPath, cinderHome + "/install.tmp", cinderHome + "/install.old",
-              backups, cinderHome + "/stock-allowed", takeoverState, takeoverState + ".broken"]
-        where exists(p) {
-        do { try fm.removeItem(atPath: p) } catch { failed.append(p) }
+    if exists(installedApp) {
+        // Another program can be called Cinder too.
+        if Bundle(path: installedApp)?.bundleIdentifier == "dev.inimi.cinder" {
+            do { try fm.removeItem(atPath: installedApp) } catch { failed.append(installedApp) }
+        } else {
+            failed.append(installedApp + " (not known to be this Cinder: look at it, then delete it yourself)")
+        }
     }
-    if purge && exists(cinderHome) {
-        // Settings, plugin data, themes and logs: everything under Cinder.
-        do { try fm.removeItem(atPath: cinderHome) } catch { failed.append(cinderHome) }
+    removeNamed(ourNames, &failed)
+    rmdir(backups)   // only when empty: a backup that is still there was not given back
+    var note = ""
+    if purge {
+        removeNamed(dataNames, &failed)
+        rmdir(cinderHome)
+        let left = ((try? fm.contentsOfDirectory(atPath: cinderHome)) ?? []).filter { $0 != ".DS_Store" }.sorted()
+        if !left.isEmpty { note = " Left in \(cinderHome), as they are not Cinder's or still needed: " + left.joined(separator: ", ") + "." }
     }
-    if !failed.isEmpty { return "!Some files could not be removed: " + failed.joined(separator: ", ") }
-    return "+Cinder is uninstalled. Discord opens by itself again."
+    if !failed.isEmpty { return "!Some files could not be removed: " + failed.joined(separator: ", ") + "." + note }
+    return "+Cinder is uninstalled. Discord opens by itself again." + note
 }
 
 func launchCinder() -> Bool {

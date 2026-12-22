@@ -56,6 +56,14 @@ if [ "$(uname -s)" = Linux ]; then
       [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak" ] && [ ! -e "$h/.local/bi" ] && [ ! -e "$h/.local/share/applications/dev.inimi.Cinder.desktop" ] && [ ! -e "$d/installer-undo" ]
       ok $? "$case: everything is back"
    done
+   case="foreign lines in the record"; home_with foreign
+   printf 'x cinder-install e\n' >"$h/doc"; printf 'mine\n' >"$h/x"
+   printf 'remove\t%s\te\nrestore\t%s\t%s\nrestore\t%s\t%s\nnonsense\n' "$h/doc" "$h/x" "$h/moved" "$d/backup/../../../x" "$h/y" >"$d/installer-undo"
+   cp "$d/installer-undo" "$tmp/lines"
+   uninstall "$script"; [ -f "$h/doc" ] && [ -f "$h/x" ] && [ ! -e "$h/moved" ] && [ ! -e "$h/y" ] && cmp -s "$tmp/lines" "$d/installer-undo" && [ -f "$d/install.sh" ]
+   ok $? "$case: nothing is touched, the lines stay as they were"; says "is not one the installer writes"
+   [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: the user's own discord is back all the same"
+
    case="the whole record of the install is gone"; home_with conf; rm -rf "$d/install.conf" "$d/installer-undo" "$d/app"
    uninstall "$script"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: still something to do, and done"
    case="never installed"; h=$tmp/never; d=$h/.local/share/cinder; mkdir -p "$h/.local/bin"; printf '#!/bin/sh\n# mine\n' >"$h/.local/bin/discord"

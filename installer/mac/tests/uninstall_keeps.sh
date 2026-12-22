@@ -14,6 +14,7 @@ echo '{"enabled": true, "url_prev": "com.hnc.Discord", "login_items": {"a.plist"
 echo original >"$c/takeover/a.plist"; echo '{}' >"$c/settings.json"
 /usr/bin/plutil -create xml1 "$app/Contents/Info.plist"
 /usr/bin/plutil -insert CFBundleShortVersionString -string test-home "$app/Contents/Info.plist"
+/usr/bin/plutil -insert CFBundleIdentifier -string dev.inimi.cinder "$app/Contents/Info.plist"
 printf '#!/bin/sh\necho "Dock: Discord'"'"'s tile is back"\necho "! login item a.plist: its backup is gone"\nexit 1\n' >"$app/Contents/MacOS/Cinder"
 chmod +x "$app/Contents/MacOS/Cinder"
 run() { CFFIXED_USER_HOME=$h HOME=$h "$ui" "$@"; }
