@@ -29,7 +29,7 @@ import { Devs } from "@utils/constants";
 import { openImageModal } from "@utils/discord";
 import definePlugin, { OptionType } from "@utils/types";
 import type { Channel, Guild, User } from "@vencord/discord-types";
-import { GuildMemberStore, Menu } from "@webpack/common";
+import { GuildMemberStore, Menu, UserStore } from "@webpack/common";
 
 interface UserContextProps {
     channel: Channel;
@@ -231,25 +231,32 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
 interface Banners { user: string | null; servers: Map<string, string | null>; }
 const MAX_PROFILES = 200;
 const banners = new Map<string, Banners>();
+let account: string | undefined;   // whose Discord loaded them: another account may not see the same profiles
+
+function kept() {
+    const me = UserStore.getCurrentUser()?.id;
+    if (me !== account) { banners.clear(); account = me; }
+    return banners;
+}
 
 function keepBanners(body: any) {
     const id = body?.user?.id;
     if (!id) return;
-    const kept: Banners = { user: body.user.banner ?? null, servers: banners.get(id)?.servers ?? new Map() };
+    const now: Banners = { user: body.user.banner ?? null, servers: kept().get(id)?.servers ?? new Map() };
     const member = body.guild_member_profile;
-    if (member?.guild_id) kept.servers.set(member.guild_id, member.banner ?? null);
+    if (member?.guild_id) now.servers.set(member.guild_id, member.banner ?? null);
     banners.delete(id);
-    banners.set(id, kept);
+    banners.set(id, now);
     if (banners.size > MAX_PROFILES) banners.delete(banners.keys().next().value!);
 }
 
 const ProfileContext: NavContextMenuPatchCallback = (children, props: UserContextProps) => {
     UserContext(children, props);
     const { user, guildId } = props;
-    const kept = user && banners.get(user.id);
-    if (!kept) return;
-    const banner = IconUtils.getUserBannerURL({ id: user.id, banner: kept.user }, true);
-    const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: kept.servers.get(guildId) }, true);
+    const known = user && kept().get(user.id);
+    if (!known) return;
+    const banner = IconUtils.getUserBannerURL({ id: user.id, banner: known.user }, true);
+    const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: known.servers.get(guildId) }, true);
     if (banner) children.push(
         <Menu.MenuItem id="view-user-banner" label="View Banner" action={() => openUserBanner(banner)} icon="Image" />
     );
@@ -325,8 +332,10 @@ export default definePlugin({
     openBanner,
 
     httpResponse: {
-        "GET /users/:id/profile"(body: any, { status }: { status: number; }) {
+        "GET /users/:id/profile"(body: any, { status, path }: { status: number; path: string; }) {
             if (status === 200) keepBanners(body);
+            // Not to be seen any more: its old banner isn't offered either.
+            else if (status === 403 || status === 404) kept().delete(path.split("/")[2]);
         },
     },
 
