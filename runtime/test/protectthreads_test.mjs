@@ -30,6 +30,7 @@ const [, { default: Anon }] = await bundle([{ ts: `
     import definePlugin from "@utils/types";
     const P = globalThis.pt;
     export const Guard = definePlugin({ name: "Guard", description: "d", authors: [], protects: "secrets",
+        onBeforeMessageEdit(channelId, messageId, m) { if (m.content.includes("veto")) return { cancel: true }; },
         onBeforeMessageSend(channelId, m, o, p) {
             P.seen.push({ channelId, content: m.content, command: o.command ?? null, files: p.hasAttachments });
             if (m.content.includes("break")) throw new Error("boom");
@@ -195,5 +196,35 @@ check("... switched off: they go (checked by the plugins that are running)", [ou
 reset();
 check("an ordinary message: the protecting and the ordinary listeners, as before",
     [out(C.http(SEND, "/channels/1/messages", 0, JSON.stringify({ content: "a secret teh", tts: false, nonce: "5" }))).content, pt.ordinary], ["a ***** the", 1]);
+
+// ---- a message or an edit in a shape Cinder doesn't know: held as a post or a command is ----------
+reset();
+{
+    const send = raw => C.http(SEND, "/channels/1/messages", 0, raw), edit = raw => C.http(EDIT, "/channels/1/messages/2", 0, raw);
+    check("a message that isn't a JSON object: held (not JSON, null, a list)", [send("--x\r\nmy secret"), send("null"), send("[1]")], ["{}", "{}", "{}"]);
+    check("... with a note", toasts[0], "Not sent: Guard (protects secrets) couldn't check it (a shape Cinder doesn't know). Try again.");
+    check("an edit whose text isn't text: held", [edit(JSON.stringify({ content: 7 })), toasts.at(-1)],
+        ["{}", "Edit not saved: Guard (protects secrets) couldn't check it (a shape Cinder doesn't know). Try again."]);
+    check("... logged by kind, never what was typed", [warned(/a message in a shape Cinder doesn't know \(not plain JSON\)/),
+        warned(/an edit in a shape Cinder doesn't know \(a text that isn't text\)/), [...logs.map(([, t]) => t), ...toasts].filter(t => /my secret|--x/.test(t))], [true, true, []]);
+    reset();
+    check("an edit without text (only hiding embeds, content missing or null) and a stream message: they go",
+        [edit(JSON.stringify({ flags: 4 })), edit(JSON.stringify({ content: null, flags: 4 })), send(""), toasts], ["", "", "", []]);
+    reset();
+    // Phoenix's own messages, as its encoder makes them: never odd.
+    const normal = [
+        { content: "a reply", nonce: "1", tts: false, flags: 0, message_reference: { message_id: "9", channel_id: "1", fail_if_not_exists: false }, allowed_mentions: { parse: ["users"], replied_user: true } },
+        { content: "", nonce: "2", tts: false, flags: 0, attachments: [{ id: "0", filename: "a.png", uploaded_filename: "x/a.png" }] },
+        { content: "", nonce: "3", tts: false, flags: 0, sticker_ids: ["5"] },
+        { content: "", nonce: "4", tts: false, flags: 0, poll: { question: { text: "q" }, answers: [{ poll_media: { text: "a" } }], duration: 24, allow_multiselect: false, layout_type: 1 } },
+        { content: "", nonce: "5", tts: false, flags: 0, message_reference: { type: 1, message_id: "9", channel_id: "3", guild_id: "4" } },
+        { content: "", nonce: "6", tts: false, flags: 8192, attachments: [{ id: "0", filename: "voice-message.ogg", uploaded_filename: "x/v.ogg", duration_secs: 2.5, waveform: "AAAA" }] },
+    ];
+    const r = normal.map(b => send(JSON.stringify(b)));
+    check("Phoenix's own messages (a reply, a file, a sticker, a poll, a forward, a voice message): never held as odd",
+        [r.filter(x => x === "{}").length, toasts, warned(/shape Cinder doesn't know/), pt.seen.length], [0, [], false, 6]);
+    reset();
+    check("... nor an edit of one", [edit(JSON.stringify({ content: "fixed" })), edit(JSON.stringify({ content: "x", attachments: [] })), toasts], ["", "", []]);
+}
 
 done();

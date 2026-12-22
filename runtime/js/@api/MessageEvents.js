@@ -570,7 +570,17 @@ function enterSend(body, info) {
 }
 enterSend.cinderFirst = true;
 
-const guardSend = onSend(guarding), guardEdit = onEdit(guarding);
+// A message or an edit in a shape Cinder can't read is held as a post or a command is (hold, below).
+// Both hosts hand over what Phoenix's JSON encoder made, or "" (no body, or a stream: not held), so
+// Phoenix's own messages (replies, files, stickers, polls, forwards, voice messages) are objects.
+// An edit without text (content missing or null: one that only hides embeds) isn't odd.
+const EDIT_KEY = "req:PATCH /channels/:id/messages/:id";
+const bodyOdd = body => body === "" ? "" : typeof body === "string" ? "not plain JSON"
+    : !body || typeof body !== "object" || Array.isArray(body) ? "not a JSON object" : "";
+const editOdd = body => bodyOdd(body) || (body && body.content != null && typeof body.content !== "string" ? "a text that isn't text" : "");
+const sendChecked = onSend(guarding), editChecked = onEdit(guarding);
+const guardSend = (body, info) => { const odd = bodyOdd(body); return odd ? hold(SEND_KEY, "a message", odd, body) : sendChecked(body, info); };
+const guardEdit = (body, info) => { const odd = editOdd(body); return odd ? hold(EDIT_KEY, "an edit", odd, body, editListeners) : editChecked(body, info); };
 // (the name of the first protecting plugin with a listener, or "")
 const firstGuard = set => { for (const l of set) if (guarding(l)) return C.ownerOf(l); return ""; };
 guardSend.cinderProtects = () => firstGuard(sendListeners);
@@ -637,14 +647,14 @@ guardThread.cinderGuards = body => threadMessage(body) || threadOdd(body) ? guar
 // that is on but not running holds back only these)
 guardThread.cinderChecks = body => body === null || !!(threadMessage(body) || threadOdd(body));
 
-// A post or a command that may hold what a protecting listener checks, in a shape Cinder can't read:
-// held (stopped, or refused on the desktop) while a protecting listener is on, never sent unchecked.
-// Logged once per kind of problem, with the kind only.
+// A message, an edit, a post or a command that may hold what a protecting listener checks, in a
+// shape Cinder can't read: held (stopped, or refused on the desktop) while a protecting listener
+// is on, never sent unchecked. Logged once per kind of problem, with the kind only.
 const oddTold = new Set();
 // An empty body is one the core can't see (sent as a stream): it can't be held there either, so it
 // is only logged.
-function hold(key, what, kind, body) {
-    const o = firstGuard(sendListeners);
+function hold(key, what, kind, body, set = sendListeners) {
+    const o = firstGuard(set);
     if (!o) return undefined;
     const unseen = body === "";
     if (!oddTold.has(`${key} ${unseen ? "unseen" : kind}`)) {
@@ -735,7 +745,7 @@ guardCommand.cinderChecks = body => { if (body === null) return true; const c = 
 // (a protecting plugin that is down holds these back: every message; an edit unless it has no text
 // at all, as one that only hides embeds)
 guardSend.cinderChecks = () => true;
-guardEdit.cinderChecks = body => !(body && typeof body === "object" && body.content === undefined);
+guardEdit.cinderChecks = body => !(body && typeof body === "object" && !Array.isArray(body) && body.content == null);
 addHttpInterceptor("request", "POST /channels/:id/messages", enterSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
