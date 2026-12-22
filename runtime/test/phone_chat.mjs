@@ -45,6 +45,11 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
 
     const COLORS = ["textColor", "linkColor", "timestampColor", "embedProviderColor", "embedBorderLeftColor", "embedBodyTextColor", "embedHeaderTextColor", "embedBackgroundColor"];
     const markup = new WeakMap();   // Discord keeps the parsed text of a message
+    // What is drawn of files, stickers and buttons. Cinder doesn't touch these fields, so their names are made up here.
+    const media = m => ({
+        ...(m.attachments?.length && { files: m.attachments.map(a => ({ url: a.url, spoiler: ((a.flags ?? 0) & 8) !== 0 || a.filename.startsWith("SPOILER_"), says: a.description ?? a.filename })) }),
+        ...(m.stickerItems?.length && { stickers: m.stickerItems.map(x => x.name) }), ...(m.components?.length && { buttons: m.components.length }),
+    });
     const all = {
         [`${R}RowGeneratorConstants.tsx`]: () => ({ Changeset: { NOOP, INSERT, UPDATE, REMOVE, 0: "NOOP" }, RowType: { SEPARATOR, MESSAGE, 1: "MESSAGE" } }),
         [`${R}resolveMessageContentColors.tsx`]: () => ({ default: (theme, alternate = false) => Object.fromEntries(COLORS.map(c => [c, `${theme} ${c}${alternate ? " 2" : ""}`])) }),
@@ -61,7 +66,9 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
                         username: head ? m.author.globalName : undefined, timestamp: head ? "Today at 1:00" : undefined, timestampAccessibilityLabel: head ? "Today, 1 o'clock" : undefined,
                         content: markup.get(m).length ? markup.get(m) : undefined, textColor: `${theme} textColor`,
                         referencedMessage: m.answers ? { state: 0, message: Object.freeze({ id: m.answers.id, channelId: m.channel_id, authorId: m.answers.author.id, username: m.answers.author.globalName, content: "short" }) } : m.gone ? { state: 1, content: "deleted" } : undefined,
-                        embeds: m.embeds.length ? m.embeds.map(e => ({ id: e.id ?? "", type: e.type, spoiler: "", fields: [], url: e.url })) : undefined,
+                        embeds: m.embeds.length ? m.embeds.map(e => ({ id: e.id ?? "", type: e.type, spoiler: "", fields: [], url: e.url, ...(e.rawTitle && { title: e.rawTitle }), ...(e.thumbnail && { picture: e.thumbnail.proxyURL }) })) : undefined,
+                        ...media(m),
+                        ...(m.messageSnapshots?.length && { forwarded: m.messageSnapshots.map(s => media(s.message)) }),
                     },
                 };
             },

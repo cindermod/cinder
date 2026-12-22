@@ -551,6 +551,19 @@
    "android": "same"
   },
   {
+   "id": "message.look",
+   "name": "changing how messages look",
+   "what": "Draw a message differently on this device: without its pictures, blurred, with another title for a link. The message itself stays as Discord has it.",
+   "functions": [],
+   "phone": [
+    "messageLook"
+   ],
+   "calls": [],
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx (rows, as slot.message). Discord makes the row from another record.",
+   "size": "M",
+   "android": "same"
+  },
+  {
    "id": "slot.serverList",
    "name": "additions to the server list",
    "what": "Elements in the server list.",
@@ -918,6 +931,18 @@
    "on": {
     "http.block": ["POST /science"],
     "http.request": ["POST /science", "POST /metrics/v2"]
+   }
+  },
+  "pictures": {
+   "holds": "Every picture and file in a chat is blurred until you tap it. Link previews, stickers and buttons are behind a link.",
+   "on": {
+    "message.look": ["pictures"]
+   }
+  },
+  "NSFW pictures": {
+   "holds": "Every picture and file in an NSFW channel is blurred until you tap it.",
+   "on": {
+    "message.look": ["nsfw pictures"]
    }
   },
   "activities": {

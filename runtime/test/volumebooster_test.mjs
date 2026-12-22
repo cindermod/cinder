@@ -212,9 +212,9 @@ const sent = patch(1, both);
 check("Phoenix syncs 250% and 400.5%: Discord gets 200 for both", volumes(sent), [`u:${U1}=200@${T1}`, `u:${U2}=150@${T1}`, `s:${ST}=200@${T2}`]);
 await flush();
 check("kept for this account", stored(), { [SELF]: { [`u:${U1}`]: { volume: 250, modifiedAt: String(T1) }, [`s:${ST}`]: { volume: 400.5, modifiedAt: String(T2) } } });
-ok("logged what was sent", logs.some(l => /sent u:111111111111111111 250% as 200%, s:333333333333333333 400.5% as 200%, kept here/.test(l)));
+ok("logged what was sent", logs.some(l => /sent 250% as 200%, 400.5% as 200%, kept here/.test(l)));
 patch(1, plain);
-ok("and a volume Phoenix sent at 200% itself (it capped a boost, or the user chose 200)", logs.some(l => /sent at 200% as Phoenix had them: s:333333333333333333/.test(l)));
+ok("and a volume Phoenix sent at 200% itself (it capped a boost, or the user chose 200)", logs.some(l => /sent at 200% as Phoenix had them: 1$/.test(l)));
 check("other settings protos (2: frecency) untouched", patch(2, both), both);
 check("Discord's answer to the PATCH: our values back", answer("PATCH", 1, sent), both);
 check("a GET answer with no request seen (Phoenix's GETs may skip the request hook): left", answer("GET", 1, sent), sent);
@@ -298,7 +298,7 @@ answer("PATCH", 1, b64(sv)); answer("PATCH", 1, b64(sv2));
 // Without a modified_at a capped volume is sent as 200 but not kept (it could never be matched).
 patch(1, around(entry(1, "444444444444444444", setting(300, null))));
 await flush();
-ok("no modified_at: not kept", !("u:444444444444444444" in stored()[SELF]) && logs.some(l => /444 300% as 200% \(no modified_at: not kept\)/.test(l)));
+ok("no modified_at: not kept", !("u:444444444444444444" in stored()[SELF]) && logs.some(l => /sent 300% as 200% \(no modified_at: not kept\)/.test(l)));
 
 // A proto that doesn't parse: sent as it is, one warning.
 const before = logs.length;

@@ -54,9 +54,12 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | Plugin | Note |
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
+| `blurNsfw` | On phones, a tap shows a picture. While Cinder starts or doesn’t answer, every picture in an NSFW channel is blurred. |
 | `customRPC` | Everyone who can see your profile sees this. It shows what you type here and nothing else from your phone. Each account on this phone has its own. Discord’s “Share your activity” has to be on. There are no pictures on phones. |
 | `gameActivityToggle` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
+| `hideMedia` | On phones, it is in the menu of a message. While Cinder starts or doesn’t answer, every picture is blurred, and what can’t be is behind a link. |
 | `ignoreActivities` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
+| `messageClickActions` | On phones, you double tap a message. Deleting one needs a held Backspace key, so that isn’t there. |
 | `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
 | `reviewDB` | On phones, you can read reviews but not write them. When you open the reviews of a person or a server, ReviewDB’s own server is asked for them, so it learns whose you opened. It isn’t asked before that. |
 | `spotifyShareCommands` | It shares what your account shows as “Listening to Spotify”, so that has to be on in Discord. |
@@ -79,6 +82,8 @@ That is so in Discord’s React Native client. In its Phoenix client on iOS none
 | `message text` | Every message and every edit. |
 | `typing` | The sign that you are typing. |
 | `tracking` | What Discord reports about its use. |
+| `pictures` | Every picture and file in a chat is blurred until you tap it. Link previews, stickers and buttons are behind a link. |
+| `NSFW pictures` | Every picture and file in an NSFW channel is blurred until you tap it. |
 | `activities` | Games, music and other activities. Your status and your custom status go out. |
 
 <!-- /protects -->
@@ -91,14 +96,14 @@ That is so in Discord’s React Native client. In its Phoenix client on iOS none
 | AlwaysTrust | Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing. |
 | BetterFormatting | The right click on its button becomes a long press. |
 | BetterRoleContext | Long press on a role in a profile. |
-| BlurNSFW | Shown on tap, like a spoiler, instead of on hover. |
+| BlurNSFW | Shown on tap, like a spoiler, instead of on hover. Blurred from the first moment, also while Cinder doesn’t answer. |
 | CallTimer | Behind the title of the voice panel and of the small bar. The time comes from Discord’s connection, so it starts anew after a move to another channel. |
 | CharacterCounter | “123/2000” while there is text. Close to the limit, Discord’s own counter shows what is left. |
 | CopyEmojiMarkdown | Long press on an emoji. |
 | DisableCallIdle | Only the timer is stopped. The experiment that Discord reads isn’t touched. |
 | GifPaste | Only in chats. |
 | GifProviderSwitcher | Its answers come later ([host-contract.md](host-contract.md)). |
-| HideMedia | The hover button becomes the menu entry it already has. |
+| HideMedia | The hover button becomes the menu entry it already has. While Cinder doesn’t answer, every picture is blurred. |
 | MessageClickActions | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. |
 | MessageLatency | The delay is written after the time (“delay of 3 seconds”), without an icon. |
 | NoMaskedUrlPaste | Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off. |
@@ -198,6 +203,7 @@ Size is a guess: S small, M medium, L large. "Android" says whether the same con
 | `composer.refuse` | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. | same |
 | `slot.chatbar` | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. | same |
 | `slot.message` | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. | same |
+| `message.look` | M | modules/messages/native/renderer/MessageWithContent.tsx (rows, as slot.message). Discord makes the row from another record. | same |
 | `slot.serverList` | M | modules/guilds_bar/native/hooks/useGuildsBarProps.tsx: the list’s header, and below the line in front of the servers. | same |
 | `slot.account` | M | Phones have no such panel. The own profile that the bar at the bottom opens: YouScreenUserProfileContent. | same |
 | `slot.settingsFooter` | S | createList: the text below the section with Log Out. | same |

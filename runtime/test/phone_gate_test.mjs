@@ -539,7 +539,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         "a forum post": f => ["/channels/1/threads", { name: "post", message: { content: "x", attachments: f } }],
         "a command": f => ["/interactions", { type: 2, data: { attachments: f } }],
         "JSON text": f => ["/channels/1/messages", JSON.stringify({ content: "x", attachments: f })],
-        "a message with another file that is new": f => ["/channels/1/messages", { attachments: [...f, { id: "1", filename: "b.png", uploaded_filename: "0c5e/b.png" }] }],
+        "a message with another file that is new": f => ["/channels/1/messages", { attachments: [...f, { id: "1", filename: "b (2).png", uploaded_filename: "0c5e/b (2).png" }] }],
     };
     for (const without of [[], ["message.send"], ["http.request", "message.send"]]) {
         const b = await begin({ upload: { early: true } }), f = b.up.file(MINE);
@@ -551,7 +551,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         for (const [what, make] of Object.entries(others)) {
             b.server.sent.length = 0;
             const status = await b.post(...make([{ id: "0", filename: MINE, uploaded_filename: f.uploadedFilename }])), text = JSON.stringify(b.server.sent.at(-1)?.body);
-            check(`${what}${without.length ? `, without ${without.join(" and ")}` : ""}: goes at once, under the name of the upload`, [status, text.includes(under), LEAK.test(text), text.includes("b.png"), b.d.alerts.length], [200, true, false, what.includes("new"), 0]);
+            check(`${what}${without.length ? `, without ${without.join(" and ")}` : ""}: goes at once, under the name of the upload`, [status, text.includes(under), LEAK.test(text), text.includes("b (2).png"), b.d.alerts.length], [200, true, false, what.includes("new"), 0]);
         }
     }
     // What was uploaded as it is stays as it is, and a new name from the user counts.

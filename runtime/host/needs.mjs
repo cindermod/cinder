@@ -42,6 +42,7 @@ export const IMPORTS = {
     "@api/MessageAccessories": { "addMessageAccessory": "slot.message" },
     "@api/MessageDecorations": { "addMessageDecoration": "text.messageHeader" },
     "@api/MessageEvents": { "addMessagePreSendListener addMessagePreEditListener": "message.send", "addMessageClickListener": "message.click" },
+    "@api/MessageLooks": { "messageLooks": "message.look" },
     "@api/MessageUpdater": { "updateMessage": "gateway.inject" },
     "@api/Notices": { "showNotice": "notice" },
     "@api/Notifications": { "showNotification": "notify" },
@@ -73,6 +74,8 @@ export function needsOf(plugin, code, { fields, menus, startsItself, guarding = 
     if (/(?<![.\w])fetch\(/.test(plain)) uses.add("fetch");
     if (/(?<![.\w])(?:window\.|globalThis\.)?open\(/.test(plain)) uses.add("links");
     for (const f of features) if (f.id !== "core" && f.functions.some(n => new RegExp(`(?:\\bN|__native)\\)?\\??\\.${n}\\b`).test(plain))) uses.add(f.id);
+    // One that draws a message differently hands Discord a changed one only where it can't.
+    if (uses.has("message.look")) for (const f of ["gateway.inject", "gateway.rewrite"]) uses.delete(f);
     // What it asks about itself, it has another way for.
     const asks = new Set([...code.matchAll(/\bhost(?:Has|State)\)?\("([^"]+)"\)/g)].map(m => m[1]));
     if (Object.values(plugin.settings?.def ?? {}).some(d => d?.type === COMPONENT)) uses.add("settings.component");

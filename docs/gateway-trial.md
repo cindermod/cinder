@@ -41,7 +41,6 @@ The app counts fixed words, in its defaults under `Cinder.iOS.messages`. They ho
 | Word | Meaning | |
 | --- | --- | --- |
 | `inject-shown-1`, `-10`, `-100` | So many messages were shown | expected |
-| `inject-changed-1`, `-10`, `-100` | So many messages on screen were changed | expected with plugins that change some, not with PreviewMessage |
 | `inject-stopped` | A request that would have done something with a made-up message was stopped | expected when you try it |
 | `inject-lost` | A message couldn't be shown: the channel isn't loaded | once when it really isn't, else a fault |
 | `inject-open` | Requests can't be stopped here | a fault: stop the run |

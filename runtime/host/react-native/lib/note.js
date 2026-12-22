@@ -50,7 +50,7 @@ export function question(cinder, { name, what }, why, key = "", kept = false) {
 }
 
 // Requests can't be held in this Discord, so nothing is protected. Said once, in each start.
-export function missing(cinder, names) {
-    const text = `${names.join(", ")} can't protect anything in this version of Discord: Cinder can't see what it sends. Update Cinder, or don't send what must stay private.`;
+export function missing(cinder, names, why = "Cinder can't see what it sends. Update Cinder, or don't send what must stay private.") {
+    const text = `${names.join(", ")} can't protect anything in this version of Discord: ${why}`;
     try { ui(cinder).RN.Alert.alert("Not protected", text, [{ text: "OK" }]); } catch (e) { cinder.report("note"); toast(cinder, text); }
 }

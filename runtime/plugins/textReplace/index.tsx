@@ -339,7 +339,7 @@ export function applyRules(content: string): string {
             const regex = stringToRegex(rule.find);
             content = content.replace(regex, rule.replace.replaceAll("\\n", "\n"));
         } catch (e) {
-            new Logger("TextReplace").error(`Invalid regex: ${rule.find}`);
+            new Logger("TextReplace").error("Invalid regex in a rule");
         }
     }
 

@@ -49,13 +49,14 @@ const MESSAGES = contract.protects["message text"].on["message.send"];
 // What a plugin protects, in words of contract.json (definePlugin({ protects })), and what of it the plugin does where:
 // { words, on: { feature: routes } }. Exactly that waits when it can't do its work, also before any plugin runs, or
 // when none can, so a client has to know it. A word that isn't there, or a plugin that does nothing for a word, never ships.
-export function protects(p) {
+export function protects(p, code = "") {
     if (p.protects === undefined) return undefined;
     const words = p.protects, wrong = text => { throw new Error(`${p.name}: protects ${text}`); };
     if (!Array.isArray(words) || !words.length) wrong(`must be a list with some of: ${Object.keys(contract.protects).join(", ")}`);
     const routes = Object.keys(p.httpRequest ?? {}), does = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
         "activity.hide": p.hidesActivity ? ["activities"] : [],
+        "message.look": code.includes('"@api/MessageLooks"') ? ["pictures", "nsfw pictures"] : [],
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
     const on = {};
@@ -109,7 +110,7 @@ export async function runtime(only) {
     // First: it can take half a minute, and esbuild ends when nothing answers it for that long.
     const modules = {}, number = only ? "0.0.0" : version();
     modules.host = await bundleFolder("features", `import { createHost } from "./kernel.mjs";`,
-        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions }) => ({ id, functions })), hooks: contract.hooks })});`,
+        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions, phone }) => ({ id, functions, phone })), hooks: contract.hooks })});`,
         { target: "safari16" });
     modules.cinder = readFileSync(join(root, "js/cinder.js"), "utf8");
     await Promise.all(readdirSync(join(root, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js")
@@ -149,7 +150,7 @@ export async function runtime(only) {
         for (const c of Object.keys(p.choices ?? {})) if (!contract.choices[c]) wrong(`there is no choice "${c}" (docs/host-contract.md, "Choices")`);
         for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
         const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
-        const guard = protects(p);
+        const guard = protects(p, code[folder]);
         // A file gets its name in its upload, whatever message.send does.
         const guarding = Object.keys(guard?.on ?? {}).filter(f => f !== "message.send" || !onlyFiles(guard.words));
         const needs = needsOf(p, code[folder], { fields, menus, startsItself, guarding, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
