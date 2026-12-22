@@ -13,6 +13,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapkey  # noqa: E402
 import mappipeline as mp  # noqa: E402
 import mapapply  # noqa: E402
+import test_mapshape as shapes  # noqa: E402
 
 PASSWORD = "made-up test password"
 SEED = mapkey.seed_from_password(PASSWORD)
@@ -149,10 +150,7 @@ def test_dpapi_round_trip(tmp_path):
 
 
 def a_map(build, status):
-    return {"format": 1, "status": status,
-            "discord": {"build": build, "platform": "win", "arch": "x64", "channel": "stable"},
-            "cinder_min": "0.39.0", "files": {}, "edits": [], "symbols": {}, "fields": {}, "missing": [],
-            "checks": {}, "signature": None}
+    return shapes.a_map(shapes.WIN, build=build, status=status)
 
 
 def maps_folder(tmp_path):
@@ -178,7 +176,7 @@ def test_a_verified_claim_without_live_evidence_is_never_signed(tmp_path, status
     m = a_map("2.0.4", status)
     path = d / mapapply.map_name(m["discord"])
     for live in (None, {**LIVE, "result": "fail: no gateway event"}, {k: v for k, v in LIVE.items() if k != "attestation_sha256"}):
-        m["checks"] = {"live": live} if live else {}
+        m["checks"] = {**a_map("2.0.4", status)["checks"], **({"live": live} if live else {})}
         path.write_text(json.dumps(m))
         for statuses in (mp.SIGNABLE, None):                     # the stored key, and Inimi's own `sign MAP`
             with pytest.raises(PermissionError, match="checks.live"):
@@ -186,7 +184,7 @@ def test_a_verified_claim_without_live_evidence_is_never_signed(tmp_path, status
         done = dict(mp.sign_all(str(d), SEED, PUB))
         assert "checks.live" in done[str(path)]
         assert json.loads(path.read_text())["signature"] is None
-    m["checks"] = {"live": LIVE}
+    m["checks"]["live"] = LIVE
     path.write_text(json.dumps(m))
     assert mp.sign_all(str(d), SEED, PUB) == [(str(path), "signed")]
 
@@ -254,6 +252,36 @@ def test_cli_sign_all_fails_on_a_verified_map_without_live_evidence(tmp_path, mo
     assert mp.main(["sign", "--all", str(d)]) == 1
     assert mp.main(["sign", str(path)]) == 1
     assert json.loads(path.read_text())["signature"] is None
+
+
+def test_only_maps_like_the_ones_cinders_tools_make_are_signed(tmp_path, monkeypatch, capsys):
+    """One refused map, or one in a strange form, and the others are signed all the same."""
+    import map_pubkey
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: PASSWORD)
+    d = tmp_path / "maps"
+    d.mkdir()
+    more = a_map("2.0.1", "verified-static")
+    more["edits"].append({**more["edits"][4], "rva": "0x3000", "offset": "0x2400"})
+    listed, odd = a_map("2.0.2", ["verified-static"]), {**a_map("2.0.3", "verified-static"), "files": ["x"]}
+    channel = a_map("2.0.4", "verified-static")
+    for name, m in (("stable-win-x64-2.0.1.json", more), ("stable-win-x64-2.0.2.json", listed), ("stable-win-x64-2.0.3.json", odd),
+                    ("stable-win-x64-2.0.4.json", {**channel, "discord": {**channel["discord"], "channel": ["stable"]}}),
+                    ("stable-win-x64-2.0.5.json", {**channel, "checks": ["live"], "status": "verified"}),
+                    ("stable-win-x64-2.0.9.json", a_map("2.0.9", "verified-static"))):
+        (d / name).write_text(json.dumps(m))
+    (d / "deep.json").write_text("[" * 100000)
+    assert mp.main(["sign", "--all", str(d)]) == 1
+    out = capsys.readouterr().out
+    assert "krisp-host-check isn't what the patcher does" in out and out.count(": signed") == 1
+    signed = [n for n in range(1, 10) if (p := d / f"stable-win-x64-2.0.{n}.json").exists() and json.loads(p.read_text())["signature"]]
+    assert signed == [9]
+    one = str(d / "stable-win-x64-2.0.1.json")
+    assert mp.main(["sign", one]) == 1 and "krisp" in capsys.readouterr().err and json.loads(open(one).read())["signature"] is None
+    for more_args in (["--all", str(d)], [one, "--key-store"]):                          # never without looking at the one map
+        with pytest.raises(SystemExit):
+            mp.main(["sign", "--unchecked", *more_args])
+    assert mp.main(["sign", one, "--unchecked"]) == 0 and json.loads(open(one).read())["signature"]
 
 
 def test_cli_sign_all_asks_once(tmp_path, monkeypatch, capsys):
