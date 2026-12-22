@@ -21,6 +21,7 @@ const readStates = new Map();    // channelId -> last acked message id
 const lastMessageIds = new Map(); // channelId -> newest message id seen
 const sessions = new Map();      // sessionId -> Session (this account's logged-in clients)
 const voiceStates = new Map();   // guildId | "@me" -> Map(userId -> VoiceState)
+const voiceGuild = new Map();    // userId -> the one list of voiceStates that has them (or had: ask the list)
 const onlineCounts = new Map();  // guildId -> online members, from the member list Phoenix subscribes to
 let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
@@ -143,8 +144,10 @@ function putVoiceState(v, guildId) {
     trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
     if (v.member) putMember(gid, v.member);
-    for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
-    if (!v.channel_id) { voiceStates.get(gid)?.delete(uid); return; }
+    const before = voiceGuild.get(uid);
+    if (before !== gid) voiceStates.get(before)?.delete(uid);
+    if (!v.channel_id) { dropVoiceState(gid, uid); return; }
+    voiceGuild.set(uid, gid);
     if (!voiceStates.has(gid)) voiceStates.set(gid, new Map());
     voiceStates.get(gid).set(uid, {
         userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId: v.session_id,
@@ -152,6 +155,12 @@ function putVoiceState(v, guildId) {
         selfVideo: !!v.self_video, selfStream: !!v.self_stream, suppress: !!v.suppress,
         requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null,
     });
+}
+
+const voiceStateOf = uid => voiceStates.get(voiceGuild.get(uid))?.get(uid);
+function dropVoiceState(gid, uid) {
+    voiceStates.get(gid)?.delete(uid);
+    if (!voiceStateOf(uid)) voiceGuild.delete(uid);
 }
 
 // The loops over a big payload (READY, a big server's GUILD_CREATE) yield every STEP records:
@@ -180,7 +189,7 @@ function* putGuildSteps(g) {
     for (const p of g.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     if (Array.isArray(g.voice_states)) {
         voiceStates.delete(g.id);
-        for (const v of g.voice_states) putVoiceState(v, g.id);
+        for (const v of g.voice_states) { putVoiceState(v, g.id); if (++k % STEP === 0) yield; }
     }
 }
 
@@ -617,7 +626,7 @@ const handlers = {
         for (const v of d.updated_voice_states ?? []) putVoiceState(v, gid);
         for (const r of d.removed_voice_states ?? []) {
             const uid = typeof r === "string" ? r : r?.user_id;
-            voiceStates.get(gid)?.delete(uid);
+            dropVoiceState(gid, uid);
             trackMyVoice(uid, null);
         }
     },
@@ -799,18 +808,17 @@ export const VoiceStateStore = {
     getVoiceStates: gid => Object.fromEntries(voiceStates.get(gid ?? "@me") ?? []),
     getVoiceState: (gid, uid) => voiceStates.get(gid ?? "@me")?.get(uid),
     getVoiceStatesForChannel: cid => {
-        const out = {};
-        for (const m of voiceStates.values()) for (const [uid, v] of m) if (v.channelId === cid) out[uid] = v;
+        const out = {}, channel = channels.get(cid);
+        // Its server's list, or the calls'; all of them only for a channel the stores don't have.
+        for (const m of channel ? [voiceStates.get(channel.guild_id ?? "@me") ?? []] : voiceStates.values())
+            for (const [uid, v] of m) if (v.channelId === cid) out[uid] = v;
         return out;
     },
     getVoiceStateForChannel: (cid, uid = me?.id) => {
-        for (const m of voiceStates.values()) { const v = m.get(uid); if (v?.channelId === cid) return v; }
-        return undefined;
+        const v = voiceStateOf(uid);
+        return v?.channelId === cid ? v : undefined;
     },
-    getVoiceStateForUser: uid => {
-        for (const m of voiceStates.values()) { const v = m.get(uid); if (v) return v; }
-        return undefined;
-    },
+    getVoiceStateForUser: voiceStateOf,
     getUserVoiceChannelId: (gid, uid) => voiceStates.get(gid ?? "@me")?.get(uid)?.channelId,
     isInChannel: (cid, uid = me?.id) => VoiceStateStore.getVoiceStateForChannel(cid, uid) != null,
 };
@@ -822,10 +830,7 @@ const streamOf = (gid, uid, v) => v?.selfStream && v.channelId ? {
 } : null;
 export const ApplicationStreamingStore = {
     ...listeners(),
-    getAnyStreamForUser(uid) {
-        for (const [gid, m] of voiceStates) { const s = streamOf(gid, uid, m.get(uid)); if (s) return s; }
-        return null;
-    },
+    getAnyStreamForUser: uid => streamOf(voiceGuild.get(uid), uid, voiceStateOf(uid)),
     getStreamForUser(uid, gid) { return streamOf(gid ?? "@me", uid, voiceStates.get(gid ?? "@me")?.get(uid)); },
     getAllApplicationStreams() {
         const out = [];
@@ -1086,11 +1091,8 @@ export function addUpload(channelId, name, draftType, upload) {
 // client of the account, say the phone, can be in voice too); any session before READY says which.
 function myVoiceChannelId() {
     if (!me) return undefined;
-    for (const m of voiceStates.values()) {
-        const v = m.get(me.id);
-        if (v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId)) return v.channelId;
-    }
-    return undefined;
+    const v = voiceStateOf(me.id);
+    return v && (!mySessionId || !v.sessionId || v.sessionId === mySessionId) ? v.channelId : undefined;
 }
 export const SelectedChannelStore = { ...listeners(), getChannelId: () => selectedChannelId, getVoiceChannelId: myVoiceChannelId, getLastSelectedChannelId: () => selectedChannelId };
 export const getSessionId = () => mySessionId ?? undefined;
@@ -1325,7 +1327,7 @@ function switchAccount(id) {
     accountId = id;
     accountGen++;
     for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
-        sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+        sessions, voiceStates, voiceGuild, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
     readStatesPartial = true;
     mySessionId = null;
     selectedChannelId = selectedGuildId = undefined;
