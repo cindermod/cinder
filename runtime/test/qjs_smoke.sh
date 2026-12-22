@@ -21,6 +21,9 @@ fi
 # report the whole heap: leak checks off here (ASAN_OPTIONS given after this still win).
 [ -n "$SAN_FLAGS" ] && export ASAN_OPTIONS="detect_leaks=0${ASAN_OPTIONS:+:$ASAN_OPTIONS}"
 [ -f "$qjs/quickjs.o" ] || { echo "run the runtime build first ($qjs/quickjs.o is missing)" >&2; exit 2; }
+# macOS reuses its objects by stamp: they must be from the QuickJS checked out now (Linux's build.sh
+# rebuilds them itself when the sources change).
+[ "$qjs" = out/mac/qjs ] && { python3 tools/qjs_stamp.py current "$qjs" --ext .o || exit 2; }
 # shellcheck disable=SC2086
 $cxx -O1 -std=c++20 -w $SAN_FLAGS -I. -Ithird_party/quickjs test/qjs_smoke.cpp \
   "$qjs/quickjs.o" "$qjs/libregexp.o" "$qjs/libunicode.o" "$qjs/dtoa.o" $libs -o out/qjs_smoke
