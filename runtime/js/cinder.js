@@ -891,7 +891,7 @@
         if (out) { console.warn(`[${out}] http ${key}: blocked, as ${out} isn't running and protects ${protects(out)}`); return true; }
         fns = protectFirst(fns);
         // (cut off while a protecting one is still to answer: blocked, see dueFallback)
-        let held = guardedKeys.has(key) ? true : false;   // (the core starts as noteGuarded told it)
+        let held;   // (said once at the start in any case: the core's default may differ)
         const hold = i => { const h = fns.slice(i).some(guards); if (h !== held) { held = h; fallback(h ? "BLOCK" : ""); } };
         for (let i = 0; i < fns.length; i++) {   // (MessageEvents adds no block)
             const [who, fn, self, o] = fns[i];

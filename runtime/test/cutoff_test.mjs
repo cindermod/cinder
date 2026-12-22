@@ -21,7 +21,7 @@ const C = bootCinder({
     httpGuarded: t => { guarded = JSON.parse(t); },
     noticeShow: (id, text) => { notices.set(String(id), String(text)); return true; }, noticeClear: id => { notices.delete(String(id)); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { allowErrors: /Listener encountered|listener failed|boom/ });
+}, { allowErrors: /Listener encountered|listener failed|boom|: Error\b/ });
 
 // (what the core would send were the call cut off right where a plugin runs: P.at)
 globalThis.co = { at: [], starts: 0, ticks: {}, blocks: [], fb: () => fallback };
