@@ -1475,7 +1475,9 @@ bool cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return false;
     bool threw = false;
     {
-        JsScope js(250);   // (waitIO extends it while a protecting listener's promise settles, up to 5 s)
+        // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
+        // the budget), then the run goes on in the background with the message kept in the box.
+        JsScope js(100);
         if (call_cinder("preSend", {text, std::to_string(channel_id)}, &threw) == "CANCEL") return true;
     }
     if (!threw) return false;

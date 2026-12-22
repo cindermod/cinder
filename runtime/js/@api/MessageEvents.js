@@ -176,80 +176,157 @@ const onEdit = pick => (body, { path, isAnswered, progress, running }) => {
 // the message box and shows the pending message: at Enter, __cinder.preSend(text, channelId) runs
 // the pre-send listeners on what was typed, and "CANCEL" keeps everything as it is (Phoenix's own
 // "nothing" that doesn't clear the box: the text, attachments and reply bar stay).
-// One run, never two: the listeners run at Enter in their order (protecting ones first) until one
-// needs what only the request knows (the reply target options.messageReference, the stickers
-// options.stickerIds, props.hasAttachments / hasStickers): that one and the rest run on the request,
-// as everywhere else, with what the ones at Enter changed already in the body (enterSend, the first
-// handler of all). An ordinary listener that answers later (a promise: Translate) ends the run at
-// Enter: what it did there is dropped, and all of them run on the request as before (a cancel
-// there can't stop the message any more: sent as typed, logged). A protecting one that answers
-// later is waited for at Enter (up to 5 s): failed or not done, the message stays in the box.
-const PREPARED_MS = 15000;
-const prepared = [];   // { channelId, typed, content, tts, flags, mentions, ran, at }
+// One run: the listeners run at Enter in their order (protecting ones first) until one needs what
+// only the request knows (the reply target options.messageReference, the stickers
+// options.stickerIds, props.hasAttachments / hasStickers) or is an ordinary one that answers later
+// (a promise: Translate): that one and the rest run on the request, as everywhere else, with what
+// the ones at Enter changed already in the body (enterSend, the first handler of all).
+// This runs on Phoenix's UI thread, so it never waits long: a protecting listener that answers
+// later gets ENTER_WAIT_MS. Not there by then, the message stays in the box and the run goes on in
+// the background (one per channel); when it is through, a toast asks to press Enter again, and that
+// Enter (the same text in the same channel) sends it with what the run did. It doesn't send by
+// itself: the hook sees only the text, not the attachments or the reply target, and it can send
+// only from inside Phoenix's own Enter. Failed, or not through PROTECT_MS after Enter: the toast
+// that it wasn't sent, and the text stays.
+const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000;
+const prepared = [];   // { channelId, typed, content, tts, flags, mentions, ran, at }: for enterSend
+const waiting = new Map();   // channelId -> a run still at work in the background, or through ("ready")
 const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
 const DEFAULT_MENTIONS = () => ({ parse: ["users", "roles", "everyone"], repliedUser: true });
 const sameMentions = (a, b) => !!a && !!b && a.repliedUser === b.repliedUser && JSON.stringify(a.parse ?? []) === JSON.stringify(b.parse ?? []);
+const toast = (m, kind) => { try { N.toast?.(m, kind); } catch { } };
 
 function notSent(o, why) {
     console.warn(`[MessageEvents] ${o} ${why} at Enter; not sent, as ${o} protects ${C.protects(o)}`);
-    try { N.toast?.(`Not sent: ${o} (protects ${C.protects(o)}) ${why}. Try again.`, "failure"); } catch { }
+    toast(`Not sent: ${o} (protects ${C.protects(o)}) ${why}. Try again.`, "failure");
     return "CANCEL";
 }
 
-function preSend(text, channelId) {
-    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
-    if (!sendListeners.size || typeof text !== "string") return "";
-    let wanted = false;   // a listener asked for what only the request knows
-    const want = v => { wanted = true; return v; };
-    const messageObj = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
-    const options = {
+// A promise's answer if it comes within ms (the core's runJobs / waitIO run its jobs meanwhile).
+function settleFor(v, ms) {
+    const got = { done: false, ok: false, value: undefined };
+    v.then(r => { got.value = r; got.done = got.ok = true; }, () => { got.done = true; });
+    N.runJobs();
+    const until = Date.now() + ms;
+    while (!got.done && Date.now() < until) N.waitIO(10);
+    return got;
+}
+
+function newRun(text, channelId) {
+    const run = { channelId, typed: text, ran: new Set(), wanted: false, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
+    const want = v => { run.wanted = true; return v; };
+    run.messageObj = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
+    run.options = {
         get messageReference() { return want(undefined); }, get stickerIds() { return want(undefined); },
         allowedMentions: DEFAULT_MENTIONS(), location: "chat_input", flags: 0,
     };
-    const props = {
+    run.props = {
         content: text, channel: ChannelStore.getChannel(channelId),
         get hasStickers() { return want(false); }, get hasAttachments() { return want(false); },
         openWarningPopout() { },
     };
-    const save = () => {
-        const { content, tts } = messageObj, { flags, allowedMentions } = options;
-        const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
-        return () => {
-            Object.assign(messageObj, { content, tts });
-            Object.assign(options, { flags, allowedMentions: mentions });
-        };
+    run.list = [...[...sendListeners].filter(guarding), ...[...sendListeners].filter(ordinary)];
+    return run;
+}
+
+function snapshot(run) {
+    const { messageObj, options } = run, { content, tts } = messageObj, { flags, allowedMentions } = options;
+    const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
+    return () => {
+        Object.assign(messageObj, { content, tts });
+        Object.assign(options, { flags, allowedMentions: mentions });
     };
-    const owner = l => C.ownerOf(l);
-    const list = [...[...sendListeners].filter(guarding), ...[...sendListeners].filter(ordinary)];
-    const ran = new Set();
-    for (const l of list) {
+}
+
+// The run's listeners from i on: "DONE" (run.entry: what the ones that ran changed, or null),
+// "CANCEL", or "WAIT" (a protecting one answers later: the run goes on in the background).
+function step(run, i, atEnter) {
+    const { list, channelId, messageObj, options, props } = run;
+    for (; i < list.length; i++) {
+        const l = list[i];
         if (!sendListeners.has(l)) continue;
-        const undo = save(), o = owner(l), guard = !!C.protects(o);
-        wanted = false;
+        const undo = snapshot(run), o = C.ownerOf(l), guard = !!C.protects(o);
+        run.wanted = false;
         let r;
         try {
             r = C.callOwned(l, undefined, channelId, messageObj, options, props);
         } catch (e) {
             undo();
-            if (wanted) break;   // (it failed on what it couldn't know yet): on the request
+            if (run.wanted) break;   // (it failed on what it couldn't know yet): on the request
             console.error("[MessageEvents] MessageSendHandler: Listener encountered an unknown error\n", e);
             if (guard) return notSent(o, "failed");
-            ran.add(l);   // its changes undone, done with
+            run.ran.add(l);   // its changes undone, done with
             continue;
         }
-        if (wanted) { undo(); break; }   // on the request, with the reply and the attachments
+        if (run.wanted) { undo(); break; }   // on the request, with the reply and the attachments
         if (r && typeof r.then === "function") {
-            if (!guard) return "";   // all of them on the request, as before (nothing prepared)
-            const got = settle(r);
-            if (!got.ok) { undo(); return notSent(o, "failed or took too long"); }
+            if (!guard) { undo(); break; }   // ordinary, answers later: it and the rest on the request
+            const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
+            if (!got.done) { later(run, i, r, undo, o); return "WAIT"; }
+            if (!got.ok) { undo(); return notSent(o, "failed"); }
             r = got.value;
         }
         if (r?.cancel) return "CANCEL";
-        ran.add(l);
+        run.ran.add(l);
     }
-    if (!ran.size) return "";
-    prepared.push({ channelId, typed: text, content: messageObj.content, tts: messageObj.tts, flags: options.flags,
-        mentions: sameMentions(options.allowedMentions, DEFAULT_MENTIONS()) ? null : options.allowedMentions, ran, at: nowMs() });
+    run.entry = run.ran.size ? {
+        channelId, typed: run.typed, content: messageObj.content, tts: messageObj.tts, flags: options.flags,
+        mentions: sameMentions(options.allowedMentions, DEFAULT_MENTIONS()) ? null : options.allowedMentions,
+        ran: run.ran, at: nowMs(),
+    } : null;
+    return "DONE";
+}
+
+const drop = run => { if (waiting.get(run.channelId) === run) waiting.delete(run.channelId); };
+
+// list[i], a protecting listener, answers later: the run waits for it in the background, at most
+// until run.deadline, then goes on from i + 1.
+function later(run, i, r, undo, o) {
+    run.state = "pending";
+    waiting.set(run.channelId, run);
+    let over = false;
+    const timer = setTimeout(() => {
+        if (over) return;
+        over = true;
+        if (waiting.get(run.channelId) !== run) return;
+        undo(); drop(run); notSent(o, "took too long");
+    }, Math.max(0, run.deadline - nowMs()));
+    const end = () => { over = true; clearTimeout(timer); return waiting.get(run.channelId) === run; };
+    r.then(v => {
+        if (over || !end()) return;
+        if (v?.cancel) { drop(run); return; }
+        run.ran.add(run.list[i]);
+        const out = step(run, i + 1, false);
+        if (out === "WAIT") return;
+        if (out === "CANCEL") { drop(run); return; }
+        run.state = "ready";
+        run.at = nowMs();
+        toast("Checked: press Enter to send", "success");
+    }, e => {
+        if (over || !end()) return;
+        console.error("[MessageEvents] MessageSendHandler: listener failed\n", e);
+        undo(); drop(run); notSent(o, "failed");
+    });
+}
+
+function preSend(text, channelId) {
+    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
+    if (!sendListeners.size || typeof text !== "string") return "";
+    const w = waiting.get(channelId);
+    if (w) {
+        if (w.typed.trim() === text.trim()) {
+            if (w.state === "pending") return "CANCEL";   // still at work: one waiting send per channel
+            waiting.delete(channelId);
+            if (nowMs() - w.at <= PREPARED_MS) {   // through: this Enter sends it
+                if (w.entry) prepared.push(w.entry);
+                return "";
+            }
+        } else waiting.delete(channelId);   // other text: what was checked doesn't count (a late answer is dropped)
+    }
+    const run = newRun(text, channelId);
+    const out = step(run, 0, true);
+    if (out === "WAIT" || out === "CANCEL") return "CANCEL";
+    if (run.entry) prepared.push(run.entry);
     return "";
 }
 C.preSendAtEnter = preSend;
