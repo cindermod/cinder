@@ -151,3 +151,34 @@ def test_recovery_does_not_replace_a_checkout():
     write(os.path.join(h.app, "VERSION"), NEW)
     assert h.apply(now=1001) == 0 and not h.runs
     assert h.read("app", "VERSION").strip() == NEW and os.path.isdir(h.app + ".prev")
+
+
+def test_manual_install_cannot_be_replaced_by_an_older_or_equal_stage():
+    for version in ("0.16.0+manual", "0.15.0+manual", NEW):
+        h = staged_home()
+        write(os.path.join(h.app, "VERSION"), version)
+        assert h.apply() == 0 and not h.runs
+        assert h.read("app", "VERSION") == version
+        assert h.state()["state"] == "idle" and h.state()["current"] == version
+
+
+def test_recovery_never_restores_a_backup_over_a_newer_manual_install():
+    h = interrupted()
+    write(os.path.join(h.app, "VERSION"), "0.16.0+manual")
+    write(os.path.join(h.app, "manual"), "keep")
+    assert h.apply() == 0 and not h.runs
+    assert h.read("app", "VERSION") == "0.16.0+manual" and h.read("app", "manual") == "keep"
+    assert h.state()["state"] == "idle" and not h.state().get("applying")
+    assert not LU.finish_interrupted(h.root, h.lx())
+
+
+def test_failed_installer_cannot_roll_back_a_newer_manual_install():
+    h = staged_home()
+
+    def newer(cmd, env):
+        h.install(cmd, env)
+        write(os.path.join(h.app, "VERSION"), "0.16.0+manual")
+        return 1
+
+    assert LU.apply_staged(h.root, h.lx(), run=newer) == 0
+    assert h.read("app", "VERSION") == "0.16.0+manual" and h.state()["state"] == "idle"
