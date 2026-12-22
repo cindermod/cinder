@@ -11,7 +11,8 @@ foreach ($name in 'Local-Ok', 'Url-Ok', 'Limit-Tls', 'Open-Url', 'Resolve-Source
     if (-not $f) { "FAIL: install.ps1 has no function $name"; exit 1 }
     . ([scriptblock]::Create($f.Extent.Text))
 }
-function Log([string]$Text) { }
+$logged = New-Object Collections.Generic.List[string]
+function Log([string]$Text) { $logged.Add($Text) }
 $DryRun = $false
 $fail = 0
 function Check([string]$Name, [bool]$Ok) { if ($Ok) { "PASS: $Name" } else { "FAIL: $Name"; $script:fail++ } }
@@ -26,6 +27,9 @@ Check 'also when a later one leads back' ((Refused { Get-Text "$Base/through" })
 Check 'no size from there either' ((Head-Size "$Base/away") -eq 0)
 Check 'a redirect to a file is refused' ((Refused { Get-Text "$Base/file" }) -like '*not https*')
 Check 'a circle ends' ((Refused { Get-Text "$Base/circle" }) -like '*too many*')
+$said = @($logged) + (Refused { Get-Text "$Base/away" }) + (Refused { Get-Text "$Base/file" }) -join "`n"
+Check 'the log has where a redirect leads' ($said -like "*redirected to http://localhost:*")
+Check 'and nothing else a server said' ($said -notlike '*SECRET*')
 Check 'http elsewhere is refused at once' ((Refused { Get-Text "$Other/text" }) -like '*not https*')
 Remove-Item Env:CINDER_ALLOW_LOCAL
 Check 'without CINDER_ALLOW_LOCAL http is refused on this computer too' ((Refused { Get-Text "$Base/text" }) -like '*not https*')

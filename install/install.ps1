@@ -835,7 +835,9 @@ function Open-Url([string]$Url, [string]$Method = 'GET') {
     $u = [Uri]$Url
     if ($u.IsFile) { $r = [Net.WebRequest]::Create($u); $r.Method = $Method; return $r.GetResponse() }   # (CINDER_TEST_WEB)
     for ($hop = 0; $hop -lt 10; $hop++) {
-        if (-not (Url-Ok $u)) { throw "redirected to $u (not https)" }
+        $site = "$($u.Scheme)://$($u.Authority)"   # (people share the log: no path, query or name of a redirect)
+        if (-not (Url-Ok $u)) { throw "redirected to $site (not https)" }
+        if ($hop) { Log "redirected to $site" }
         $r = [Net.WebRequest]::Create($u)
         $r.Method = $Method; $r.UserAgent = 'cinder-install'; $r.AllowAutoRedirect = $false
         $r.ConnectionGroupName = 'cinder-install'   # never a connection this session opened before Limit-Tls
@@ -843,9 +845,8 @@ function Open-Url([string]$Url, [string]$Method = 'GET') {
         if (@(301, 302, 303, 307, 308) -notcontains [int]$resp.StatusCode) { return $resp }
         $to = $resp.Headers['Location']
         $resp.Close()
-        if (-not $to) { throw "$u redirects to nowhere" }
-        $u = [Uri]::new($u, $to)
-        Log "GET $u"
+        if (-not $to) { throw "$site redirects to nowhere" }
+        try { $u = [Uri]::new($u, $to) } catch { throw "$site redirects to something that is no address" }
     }
     throw "too many redirects from $Url"
 }

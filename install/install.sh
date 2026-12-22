@@ -910,6 +910,7 @@ fetch() {
 # at a time (--max-redirect=0) and says with -S where the next one is: its --https-only doesn't count for redirects.
 # In wget2 (Fedora's wget) it does, and -S says nothing about a redirect without a text, so wget2 follows them itself.
 # TLSv1_2 means 1.2 or newer in both (a wget built with OpenSSL before 1.1.0 uses exactly 1.2).
+# People share the log, so only the status and the site a redirect leads to go into it.
 wget_https() {
    wh_url=$1 wh_n=0 wh_steps="-S --max-redirect=0"
    case $(wget --version 2>/dev/null) in *"GNU Wget2"*) wh_steps="--max-redirect=10 --no-metalink" ;; esac
@@ -922,25 +923,29 @@ wget_https() {
          by_deadline wget -q --https-only --secure-protocol=TLSv1_2 $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
       else wget -q --https-only --secure-protocol=TLSv1_2 $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
-      cat "$work/wget.txt" >>"$log"
+      LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
+      wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
+      rm -f "$work/wget.txt"
       if [ "$wh_rc" = 0 ]; then
          [ -s "$2" ] && return 0
          vlog "nothing came: an empty file, too many redirects or one that isn't https"   # (no error for wget2)
          return 1
       fi
-      wh_to=$(tr -d '\r' <"$work/wget.txt" | sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
       case $wh_to in
-         '') return "$wh_rc" ;;
+         '') vlog "wget ended with $wh_rc"; return "$wh_rc" ;;
          https://*) wh_url=$wh_to ;;
          //*) wh_url=https:$wh_to ;;
          /*) wh_host=${wh_url#https://} wh_url=https://${wh_host%%/*}$wh_to ;;
-         *) vlog "redirected to $wh_to (not https)"; return 1 ;;
+         *) wh_to=$(web_site "$wh_to"); vlog "redirected to ${wh_to:-another address} (not https)"; return 1 ;;
       esac
-      vlog "GET $wh_url"
+      vlog "redirected to $(web_site "$wh_url")"
    done
    vlog "too many redirects"
    return 1
 }
+
+# web_site URL: only its scheme, name and port. Nothing for an address without a site.
+web_site() { printf '%s\n' "$1" | LC_ALL=C sed -n 's!^\([A-Za-z]*://\)\([^/?#]*@\)\{0,1\}\([A-Za-z0-9.-]*\(:[0-9]*\)\{0,1\}\).*!\1\3!p'; }
 
 # wget_fits: does this wget know the options of wget_https? An old or small one doesn't, and says so before --version.
 wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --version >/dev/null 2>&1; }

@@ -38,10 +38,10 @@ def servers(cert):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             count[0] += 1
-            path, body = self.path, b""
+            path, body = self.path.split("?")[0], b""
             if self.server is made[2]:
                 asked.append(path)
-            to = {"/full": f"{second}/deep/text", "/host": second[6:] + "/text", "/path": "/text", "/away": f"{plain}/text",
+            to = {"/full": f"{second}/deep/text?key=SECRET", "/host": second[6:] + "/text", "/path": "/text", "/away": f"{plain}/text?key=SECRET",
                   "/relative": "text", "/circle": "/circle", "/far": f"{second}/away",
                   "/bare": "/text"}.get(path)
             if path == "/stall":
@@ -58,6 +58,8 @@ def servers(cert):
                 self.send_response(200)
             else:
                 self.send_response(404)
+            self.send_header("Set-Cookie", "session=SECRET; Path=/")    # (must not get into the log)
+            self.send_header("X-Made-Up", "SECRET")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()
             self.wfile.write(body)
@@ -149,6 +151,7 @@ def run(tmp_path, program, trust, body):
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
     functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "by_deadline"))
+    functions += "\n" + re.search(r"^web_site\(\) .*$", text, re.M).group(0)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "wget").write_text(f'#!/bin/sh\nexec "{found}" "$@"\n', newline="\n")
     os.chmod(tmp_path / "bin" / "wget", 0o755)
@@ -180,10 +183,11 @@ def test_redirects(servers, cert, tmp_path, program, deadline):
                        "relative failed" if program == "wget" else "relative 0 text", "circle failed", "missing failed",
                        "bare 0 text"], all_
     if program == "wget":
-        assert sum(bool(re.fullmatch(r"redirected to http://localhost:\d+/text \(not https\)", ln)) for ln in out) == 2, all_
-        assert "too many redirects" in out, all_
+        assert sum(bool(re.fullmatch(r"redirected to http://localhost:\d+ \(not https\)", ln)) for ln in out) == 2, all_
+        assert "too many redirects" in out and "HTTP/1.0 302" in out and "HTTP/1.0 200" in out, all_
     else:
         assert sum(ln.startswith("nothing came: ") for ln in out) == 3, all_
+    assert "SECRET" not in all_ and "Cookie" not in all_, all_
     assert asked == [], all_
 
 
