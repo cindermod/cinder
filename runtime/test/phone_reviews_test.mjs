@@ -122,6 +122,7 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     await p.next();
     check("in another chat by then: only that it is done", toasts(d), ["/t is done"]);
     const y = await start([], { inject: true }), shown = [];
+    y.p.host.state(y.p.discord.session, "gateway.inject", "yes");   // found: before that a message would be lost
     y.p.C.flux = (flux => (type, ...a) => { if (type === "MESSAGE_CREATE") shown.push(JSON.parse(a[0]).d.content); return flux(type, ...a); })(y.p.C.flux);
     y.p.shim("@api/Commands").sendBotMessage("1", { content: "hello" });
     await y.p.next();
