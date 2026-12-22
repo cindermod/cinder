@@ -280,6 +280,8 @@ inline LONG_PTR GetWindowLongPtrW(HWND, int) { return 0; }
 #define VK_SHIFT 0x10
 #define VK_CONTROL 0x11
 #define VK_MENU 0x12
+#define VK_LWIN 0x5B
+#define VK_RWIN 0x5C
 // Held or not (the high bit), for Backspace and the modifier keys: platform/linux/keys.cpp.
 short cinder_key_state(int vk);
 inline short GetKeyState(int vk) { return cinder_key_state(vk); }
