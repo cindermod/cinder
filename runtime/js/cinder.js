@@ -1043,6 +1043,12 @@
     // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
     const BIG_FRAME = 1 << 19;   // characters
+    // A payload as text. Throws for one that has none: a circle, a BigInt, a function.
+    function sendable(d) {
+        const text = JSON.stringify(d);
+        if (text === undefined) throw new TypeError("the payload can't be sent");
+        return text;
+    }
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -2094,7 +2100,7 @@
             // What a handler that fails had changed so far goes: the next one gets the payload as it was before.
             // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
             // changes of the ones before go too, and Discord's own frame is what is left.
-            let changed = false, good = null;
+            let changed = false, good = null, by;   // by: whose answer it is now
             const keeps = frameText.length <= BIG_FRAME;
             const undo = (who, e) => {
                 report(`${who} gateway ${type}`, e);
@@ -2106,13 +2112,20 @@
                 try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, e); continue; }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r === undefined) continue;
-                if (keeps && i < fns.length - 1) try { good = JSON.stringify(r) ?? good; } catch (e) { undo(who, e); continue; }   // nothing that can be sent
+                if (/^(function|symbol|bigint)$/.test(typeof r)) { undo(who, new TypeError("no payload")); continue; }
+                if (keeps && i < fns.length - 1) try { good = sendable(r); } catch (e) { undo(who, e); continue; }
                 frame.d = r;
                 changed = true;
+                by = who;
             }
             if (!changed) return "";   // native sends the frame it had, byte for byte
-            if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
-            return JSON.stringify(frame);
+            // The last one's answer, or what one after it changed in place, may be nothing that can be sent.
+            const whole = () => {
+                const d = sendable(token !== undefined && frame.d && typeof frame.d === "object" ? { ...frame.d, token } : frame.d);
+                return `{${Object.keys(frame).map(k => `${JSON.stringify(k)}:${k === "d" ? d : JSON.stringify(frame[k])}`).join(",")}}`;
+            };
+            try { return whole(); } catch (e) { undo(by, e); }
+            return changed ? whole() : "";
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).
