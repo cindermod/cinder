@@ -482,6 +482,10 @@ if [ "$(uname -s)" = Linux ]; then
    has linux-real-undo "could not put back everything the installer changed"
 fi
 
+# ... with the script that can try again, and what is left to do
+if sh "$here/test_uninstall_keeps.sh" >"$out/uninstall-keeps.txt" 2>&1; then printf 'ok    %-26s nothing goes before it is put back\n' uninstall-keeps
+else printf 'FAIL  %-26s see %s\n' uninstall-keeps "$out/uninstall-keeps.txt"; fail=$((fail + 1)); fi
+
 # A remove that fails keeps the restore that goes with it, in linux_mode's real order (the restore of
 # the user's own `discord` first, then the remove of Cinder's; undone last line first). Here the
 # remove fails (a read-only bin folder): the restore must not count as done because "something is
@@ -504,33 +508,36 @@ if [ "$(uname -s)" = Linux ] && [ "$(id -u)" != 0 ]; then
    else printf 'FAIL  %-26s installer-undo now: %s\n' linux-real-undo-order "$(cat "$od/installer-undo" 2>/dev/null | tr '\t\n' ' |')"; fail=$((fail + 1)); fi
 fi
 
-# The undo rules for links, the same cases as patcher/tests/test_linux_install.py
-# (test_undo_links): a link whose own text carries the marker is the installer's and goes (also
-# dangling); a link to a file with the marker is not (the installer writes files, never such a
-# link) and stays, as does a file without it. A restore treats a link, dangling or not, as there.
+# The undo rules for links, the same cases as patcher/tests/test_linux_install.py (test_undo_links): the installer
+# writes files, never links, so a link in the place of its `discord` is somebody's and stays, whatever its text or
+# its target holds, as does a file without the marker. A restore treats a link, dangling or not, as there.
 if [ "$(uname -s)" = Linux ]; then
-   lh="$out/home-real-undo-links"; ld="$lh/.local/share/cinder"
-   mkdir -p "$lh/bin" "$ld/app/patcher" "$ld/backup"
-   printf 'version=0.8.1+old\nmode=replace\n' >"$ld/install.conf"
-   : >"$ld/app/patcher/linux.py"
-   printf '# cinder-install\n' >"$lh/ours-file"
-   ln -s "$lh/gone/cinder-install-wrapper" "$lh/bin/ours-link"
-   printf '# cinder-install\n' >"$lh/their-copy"; ln -s "$lh/their-copy" "$lh/bin/their-link"
-   printf '# the user own\n' >"$lh/bin/their-file"
-   ln -s "$lh/gone/original" "$ld/backup/dangling"
-   ln -s "$lh/gone/theirs" "$lh/bin/taken"; printf 'x\n' >"$ld/backup/taken"
-   {
-      for f in ours-file bin/ours-link bin/their-link bin/their-file; do printf 'remove\t%s\tcinder-install\n' "$lh/$f"; done
-      printf 'restore\t%s\t%s\n' "$ld/backup/dangling" "$lh/bin/restored" "$ld/backup/taken" "$lh/bin/taken"
-   } >"$ld/installer-undo"
-   env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$lh" CINDER_TEST_HOME="$lh" sh "$script" --uninstall --yes >"$out/linux-real-undo-links.sh.txt" 2>&1
    ul_bad=
-   [ -e "$lh/ours-file" ] && ul_bad="$ul_bad ours-file"
-   [ -L "$lh/bin/ours-link" ] && ul_bad="$ul_bad ours-link"
-   [ -L "$lh/bin/their-link" ] || ul_bad="$ul_bad their-link"
-   [ -f "$lh/bin/their-file" ] || ul_bad="$ul_bad their-file"
-   [ "$(readlink "$lh/bin/restored" 2>/dev/null)" = "$lh/gone/original" ] || ul_bad="$ul_bad restored"
-   [ "$(readlink "$lh/bin/taken" 2>/dev/null)" = "$lh/gone/theirs" ] || ul_bad="$ul_bad taken"
+   for ul_there in ours marker-in-text to-marker their-file; do
+      for ul_saved in link file; do
+         lh="$out/home-real-undo-links-$ul_there-$ul_saved"; ld="$lh/.local/share/cinder"; lc="$lh/.local/bin/discord"; lb="$ld/backup/bin/discord"
+         mkdir -p "$lh/.local/bin" "$ld/app/patcher" "$ld/backup/bin"
+         printf 'version=0.8.1+old\nmode=replace\n' >"$ld/install.conf"
+         : >"$ld/app/patcher/linux.py"
+         if [ "$ul_saved" = link ]; then ln -s "$lh/gone/original" "$lb"; else printf '# the user own\n' >"$lb"; fi
+         case $ul_there in
+            ours) printf '# cinder-install\n' >"$lc" ;;
+            marker-in-text) ln -s "$lh/gone/cinder-install-wrapper" "$lc" ;;
+            to-marker) printf '# cinder-install\n' >"$lh/their-copy"; ln -s "$lh/their-copy" "$lc" ;;
+            their-file) printf '# newer\n' >"$lc" ;;
+         esac
+         ul_was=$(readlink "$lc" || cat "$lc")
+         printf 'restore\t%s\t%s\nremove\t%s\tcinder-install\n' "$lb" "$lc" "$lc" >"$ld/installer-undo"
+         env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$lh" CINDER_TEST_HOME="$lh" sh "$script" --uninstall --yes >"$out/linux-real-undo-links.sh.txt" 2>&1
+         if [ "$ul_there" = ours ]; then
+            if [ "$ul_saved" = link ]; then ul_want=$lh/gone/original; else ul_want='# the user own'; fi
+            [ ! -e "$ld/installer-undo" ] && [ ! -L "$lb" ] && [ ! -e "$lb" ]
+         else
+            ul_want=$ul_was
+            [ -e "$ld/installer-undo" ] && { [ -L "$lb" ] || [ -f "$lb" ]; }
+         fi && [ "$(readlink "$lc" || cat "$lc")" = "$ul_want" ] || ul_bad="$ul_bad $ul_there-$ul_saved"
+      done
+   done
    if [ -z "$ul_bad" ]; then printf 'ok    %-26s links undone by the same rules as linux.py\n' linux-real-undo-links
    else printf 'FAIL  %-26s wrong:%s, see %s\n' linux-real-undo-links "$ul_bad" "$out/linux-real-undo-links.sh.txt"; fail=$((fail + 1)); fi
 fi
