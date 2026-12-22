@@ -34,6 +34,7 @@
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["activity.hide", "", "Leave activities out of what your account shows"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
@@ -200,7 +201,7 @@
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
-        choices: "choices",
+        choices: "choices", hidesActivity: "activity.hide",
     };
     // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
     // leaves them out.
@@ -216,6 +217,8 @@
         if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
         if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        // The same two ways: a host needs one of them.
+        if (out.has("activity.hide") && hostHas("gateway.send") !== hostHas("activity.hide")) out.delete(hostHas("gateway.send") ? "activity.hide" : "gateway.send");
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.

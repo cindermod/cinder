@@ -54,6 +54,8 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | Plugin | Note |
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
+| `gameActivityToggle` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
+| `ignoreActivities` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
 | `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
 | `reviewDB` | On phones, you can read reviews but not write them. When you open the reviews of a person or a server, ReviewDB’s own server is asked for them, so it learns whose you opened. It isn’t asked before that. |
 | `spotifyShareCommands` | It shares what your account shows as “Listening to Spotify”, so that has to be on in Discord. |
@@ -74,6 +76,7 @@ A plugin that keeps something private says so in its file with one or more of th
 | `message text` | Every message and every edit. |
 | `typing` | The sign that you are typing. |
 | `tracking` | What Discord reports about its use. |
+| `activities` | Games, music and other activities. Your status and your custom status go out. |
 
 <!-- /protects -->
 
@@ -162,6 +165,7 @@ Size is a guess: S small, M medium, L large. "Android" says whether the same con
 | `fetch` | S | No hook. The system’s HTTP client. | same |
 | `gateway.events` | M | modules/gateway: where the socket hands over a decoded dispatch. | same |
 | `gateway.rewrite` | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. | same |
+| `activity.hide` | S | stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows. | same |
 | `gateway.inject` | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. | same |
 | `rest` | S | Discord’s HTTP module. | same |
 | `http.request` | M | Discord’s HTTP module. | same |
