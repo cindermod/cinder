@@ -945,7 +945,7 @@ Own discord_own() {
     if (!file(ico)) ico.clear();
     if (file(dir + L"\\" + exe)) return {dir + L"\\" + exe, L"", dir, ico};
     if (file(dir + L"\\Update.exe")) return {dir + L"\\Update.exe", L"--processStart " + exe, dir, ico};
-    std::wstring v = find_phoenix(S.channel), build = dir + L"\\phoenix-" + v;
+    std::wstring v = newest_phoenix(dir, S.channel, L""), build = dir + L"\\phoenix-" + v;
     return !v.empty() && file(build + L"\\" + exe) ? Own{build + L"\\" + exe, L"", build, ico} : Own{};
 }
 
