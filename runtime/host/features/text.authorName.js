@@ -3,4 +3,6 @@
 import { drawn } from "./lib/drawn.js";
 import { parts } from "./lib/text.js";
 
-export default host => drawn(host, (message, name) => parts(host.cinder("messageAuthorName", JSON.stringify(message), name)));
+const names = C => C.plugins.some(p => p.started && typeof p.messageAuthorName === "function");
+
+export default host => drawn(host, (message, name) => parts(host.cinder("messageAuthorName", JSON.stringify(message), name)), () => names(globalThis.__cinder));
