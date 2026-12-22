@@ -6,9 +6,11 @@
 // colour). Only texts that are the name of a role shown there are asked about; the colour tells the header from a message or
 // a channel with the same words. The same for all systems: plugins/messageLogger/render.cpp and platform/mac/colors_mac.cpp.
 //
-// Discord paints a header as two texts of one colour, "Admins" and " — 3". The second is known by its form, so it says
-// what colour headers have on screen, whatever the theme. ui/themes.cpp then looks up which of the theme's colours that is
-// and tells the new value with every change of theme. Until a header was seen in such a colour, any quiet grey counts.
+// Discord paints a header as two texts of one colour, "Admins" and " — 3", side by side. Such a pair says what colour
+// headers have on screen, whatever the theme (class Row). The words alone don't: anybody can write them in a message.
+// ui/themes.cpp then looks up which of the theme's colours that is and tells the new value with every change of theme.
+// Until a header was seen in such a colour, any quiet grey counts.
+#include <cmath>
 #include <cstring>
 #include "core/mention_color.h"
 
@@ -18,7 +20,7 @@ constexpr int kKept = 4;   // texts laid out before a change of theme are still 
 inline std::atomic<uint32_t> g_known[kKept];   // 0xRRGGBBAA, the newest first; 0: none
 inline std::atomic<bool> g_seen{false};        // a role's name had one of them, so they are right
 
-// " — 3", " — 1,234": the number of members after a header's name.
+// " — 3", " — 1,234": the form of the number of members after a header's name.
 inline bool count(const char* t, size_t n) {
     size_t i = n && t[0] == ' ' ? 1 : 0;
     if (n < i + 5 || n > 16 || memcmp(t + i, "\xE2\x80\x94 ", 4)) return false;
@@ -72,5 +74,43 @@ inline bool is(const float* c) {
     return c[1] <= 0.15f || (c[1] <= 0.25f && c[2] > 0.35f && c[2] < 0.75f);
 }
 inline void confirm(const float* c) { if (known(c)) g_seen.store(true, std::memory_order_relaxed); }
+
+// Where a text is: its top left corner and the height of its lines.
+struct Place { float x, y, line; };
+
+// Finds the headers among the texts, in the order they are painted in: the name of a role, and as the very next text a
+// count in the same colour, to its right in the same row. Two messages are never in one row. The parts of one message
+// can be ("**Admins** — 3"), so for them, and where a text's place isn't known, there is no place to give.
+class Row {
+public:
+    // A text that can be neither.
+    void other() { n_ = 0; }
+    // One text of 1 to 100 bytes, with the colour Discord gave it. True if it completes a header in a colour that is news.
+    // is_role(name, length) is only asked about a text that has a count next to it.
+    template <class IsRole>
+    bool painted(const char* t, size_t n, const float* c, const Place* at, IsRole&& is_role) {
+        const size_t named = n_;
+        n_ = 0;
+        if (!at || !n || n > sizeof name_) return false;
+        if (!count(t, n)) {
+            memcpy(name_, t, n);
+            n_ = n;
+            color_ = rgba_of(c);
+            at_ = *at;
+            return false;
+        }
+        if (!named || rgba_of(c) != color_ || !(at->x > at_.x) || !(std::fabs(at->y - at_.y) < at_.line / 2)) return false;
+        if (!is_role(name_, named)) return false;
+        const bool news = learn(color_);
+        confirm(c);
+        return news;
+    }
+
+private:
+    char name_[100];
+    size_t n_ = 0;
+    uint32_t color_ = 0;
+    Place at_{};
+};
 
 }  // namespace header_color

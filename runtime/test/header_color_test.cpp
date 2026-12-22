@@ -24,12 +24,18 @@ static Hsl hsl(uint32_t rgb) {
 static bool is(uint32_t rgb) { return header_color::is(hsl(rgb).c); }
 static bool count(const std::string& s) { return header_color::count(s.data(), s.size()); }
 static void reset() { for (auto& k : header_color::g_known) k = 0; header_color::g_seen = false; }
+static header_color::Row g_row;
+static bool paint(const std::string& s, uint32_t rgb, float x, float y) {
+    header_color::Place at{x, y, 16};
+    return g_row.painted(s.data(), s.size(), hsl(rgb).c, &at, [](const char* t, size_t n) { return std::string(t, n) == "Admins"; });
+}
 // A header is painted: its name, then its count.
 static bool header(uint32_t rgb) {
     Hsl c = hsl(rgb);
     bool yes = header_color::is(c.c);
     if (yes) header_color::confirm(c.c);
-    header_color::learn(header_color::rgba_of(c.c));
+    paint("Admins", rgb, 900, 100);
+    paint(" \xE2\x80\x94 3", rgb, 948, 100);
     return yes;
 }
 
@@ -62,12 +68,12 @@ int main() {
         header(0x767780);
         check(header(0x767780) && is(own) && (own == 0xabacb2 || !is(0xabacb2)), "until its colour is known; a header from before it stays one");
     }
-    // Somebody writes the count's text in a message: headers go on.
+    // Somebody writes the count's text in a message.
     reset();
     header(0x8989aa);
-    header(0x8989aa);
-    learn(0xf3f3f4ff);
-    check(is(0x8989aa) && header(0x8989aa) && !is(0xabacb2), "a message with a count's form takes nothing away");
+    paint("Admins", 0xf3f3f4, 300, 100);
+    check(!paint(" \xE2\x80\x94 3", 0xf3f3f4, 300, 122) && !paint(" \xE2\x80\x94 3", 0xf3f3f4, 300, 144), "a message with a count's form teaches nothing");
+    check(is(0x8989aa) && header(0x8989aa) && !is(0xabacb2) && !is(0xf3f3f4), "and takes nothing away");
     reset();
     learn(0xf3f3f4ff);
     header_color::confirm(hsl(0x8989aa).c);

@@ -663,8 +663,10 @@ bool span_text(const uint8_t* layout, const uint8_t** t, size_t* n) {
 const uint8_t* line_runs(const uint8_t* a) {
     const uint8_t* t = *(const uint8_t* const*)(a + 0x48);
     size_t n = *(const size_t*)(a + 0x50);
+    const float* line = *(const float* const*)(a + 0x00);
+    const float* origin = n && line && !g_span ? *(const float* const*)(a + 0x30) : nullptr;
     if (n == 0 && (!g_span || !span_text(*(const uint8_t* const*)(a + 0x08), &t, &n))) return nullptr;
-    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18));
+    return render_line_runs(t, n, *(const uint8_t* const*)(a + 0x10), *(const size_t*)(a + 0x18), origin, line ? *line : 0);
 }
 
 bool g_line_icons = false;   // what drawing icons in a line needs was found

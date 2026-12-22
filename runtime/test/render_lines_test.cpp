@@ -51,8 +51,9 @@ struct Runs {
         return *this;
     }
 };
-static const uint8_t* draw(const std::string& t, const Runs& r) {
-    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n);
+static const uint8_t* draw(const std::string& t, const Runs& r, float x = 0, float y = 0) {
+    const float origin[2] = {x, y};
+    return render_line_runs((const uint8_t*)t.data(), t.size(), r.b.data(), r.n, origin, 16);
 }
 static const float* color(const uint8_t* runs, size_t i, size_t at = kRunColor) { return (const float*)(runs + i * kRunSize + at); }
 static bool red(const float* c) { return c[0] == kRedH && c[1] == kRedS && c[2] == kRedL && c[3] == 1.0f; }
@@ -104,7 +105,7 @@ int main() {
         }
         check(!draw("hello" + mark(Deleted), plain), "one not drawn for long is let go");
     }
-    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0), "no text, no runs");
+    check(!draw("", plain) && !render_line_runs((const uint8_t*)"a", 1, nullptr, 0, nullptr, 0), "no text, no runs");
 
     {   // names: only asked for while a plugin colours names
         const Runs mention = Runs().add(4, 0.632f, 1.0f, 0.831f);
@@ -129,9 +130,12 @@ int main() {
         check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "and one in the colour of the current theme");
         check(!draw("@Bob", Runs().add(4, 0.0793f, 0.7257f, 0.5569f)) && !draw("Members", header), "a name without a colour changes nothing");
         const Runs tinted = Runs().add(6, 0.6667f, 0.1626f, 0.6020f);   // #8989aa
-        r = draw("Admins", tinted);
+        const Runs chat = Runs().add(6, 0.6667f, 0.04f, 0.95f);
+        check(!draw("Admins", chat, 300, 100) && !draw("\xE2\x80\x94 3", chat, 300, 122) && !draw("Admins", chat, 300, 144),
+              "a message that looks like a count teaches no colour");
+        r = draw("Admins", tinted, 900, 100);
         check(r && color(r, 0)[1] == 1.0f, "so does a header in a theme's tinted grey");
-        check(!draw(" \xE2\x80\x94 3", tinted), "its count keeps the grey");
+        check(!draw(" \xE2\x80\x94 3", tinted, 948, 100), "its count keeps the grey");
         r = draw("Admins", tinted);
         check(r && color(r, 0)[1] == 1.0f, "the header after it");
         check(!draw("Admins", header) && !draw("Admins", Runs().add(6, 0.6429f, 0.0435f, 0.6843f)) && !draw("Admins", Runs().add(6, 0.6458f, 0.0412f, 0.6157f)) &&

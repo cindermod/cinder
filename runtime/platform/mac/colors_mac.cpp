@@ -258,22 +258,24 @@ void recolor_typing(const char* t, size_t n, uint64_t runs, size_t nruns) {
 }
 
 // A member list group header ("Name", or "Name — N" in one text) in the headers' colour (core/header_color.h).
-void recolor_header(const char* t, size_t n, uint64_t runs, size_t nruns) {
-    if (nruns == 0 || nruns > 4) return;
+// at: where the text is, null for a part of a message or if that isn't known.
+thread_local header_color::Row t_row;
+void recolor_header(const char* t, size_t n, uint64_t runs, size_t nruns, const header_color::Place* at) {
     float first[4];
-    if (header_color::count(t, n)) {
-        if (!run_color(runs, 0, first)) return;
-        uint32_t rgba = header_color::rgba_of(first);
-        if (header_color::learn(rgba) && g_header_colors.fetch_add(1) < 6) vp_log("colors: role headers have the colour #%06x", rgba >> 8);
-        return;
-    }
+    if (nruns == 0 || nruns > 4 || !run_color(runs, 0, first)) { t_row.other(); return; }
+    if (t_row.painted(t, n, first, at, [](const char* name, size_t len) { return name_color("roleHeader", name, len) > 0; }) &&
+        g_header_colors.fetch_add(1) < 6)
+        vp_log("colors: role headers have the colour #%06x", header_color::rgba_of(first) >> 8);
+    if (header_color::count(t, n)) return;
+    // A header was found by its place, so a text without one (a message) is none.
+    if (!at && header_color::g_seen.load(std::memory_order_relaxed)) return;
     const uint8_t* u = (const uint8_t*)t;
     size_t dash = n;
     for (size_t i = 1; i + 5 <= n; i++)
         if (u[i] == ' ' && u[i + 1] == 0xE2 && u[i + 2] == 0x80 && u[i + 3] == 0x94 && u[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (u[i] < '0' || u[i] > '9') return;
     if (u[0] == ' ' || memchr(t, '\n', dash)) return;
-    if (!run_color(runs, 0, first) || !header_color::is(first)) return;
+    if (!header_color::is(first)) return;
     int32_t rgb = name_color("roleHeader", t, dash);
     if (rgb <= 0) return;
     header_color::confirm(first);
@@ -281,21 +283,23 @@ void recolor_header(const char* t, size_t n, uint64_t runs, size_t nruns) {
     if (g_headers.fetch_add(1) < 2) vp_log("colors: role header coloured (%06x, %s)", rgb, kKindName[t_kind]);
 }
 
-void recolor(uint64_t text, uint64_t runs, size_t nruns) {
+void recolor(uint64_t text, uint64_t runs, size_t nruns, const header_color::Place* at = nullptr) {
     if (g_off[t_kind].load(std::memory_order_relaxed) || runs < 0x10000 || nruns == 0 || nruns > 4096) return;
     char t[401];
     size_t n = 0;
-    if (!smol(text, t, 400, &n) || n == 0) return;
+    if (!smol(text, t, 400, &n)) { t_row.other(); return; }   // also a text of more than 400 bytes
+    if (n == 0) return;
+    if (n > 100 || t[0] == '@') t_row.other();
     if (n >= 12 && !memcmp(t + n - 9, "typing...", 9)) recolor_typing(t, n, runs, nruns);
     else if (n >= 2 && n <= 100 && t[0] == '@') recolor_mention(t, n, runs, nruns);
-    else if (n <= 100) recolor_header(t, n, runs, nruns);
+    else if (n <= 100) recolor_header(t, n, runs, nruns, at);
 }
 
 // Line entry (text_paint's lines, wrapped_line_paint's self): +0x08 runs, +0x10 len, +0x18 text.
-void recolor_line(uint64_t line) {
+void recolor_line(uint64_t line, const header_color::Place* at = nullptr) {
     uint64_t h[2];
     if (!rd(h, line + 0x08, sizeof h)) return;
-    recolor(line + 0x18, h[0], (size_t)h[1]);
+    recolor(line + 0x18, h[0], (size_t)h[1], at);
 }
 
 void count(int kind) {
@@ -394,7 +398,15 @@ void colors_mac_text_state(uint64_t st) {
         if (!rd(h, st + 0x30, sizeof h)) return;
         uint64_t lines = h[0] < 2 ? st + 0x38 : h[1], n = h[0] < 2 ? h[0] : h[2];
         if (n > 1000) return;
-        for (uint64_t i = 0; i < n; i++) recolor_line(lines + i * 0x38);
+        // The bounds, as decor_mac.cpp reads them: +0x7c valid, +0x80 x, +0x84 y, +0x90 line height.
+        uint8_t b[0x18];
+        if (!rd(b, st + 0x7c, sizeof b)) return;
+        header_color::Place at;
+        memcpy(&at.x, b + 0x04, 4);
+        memcpy(&at.y, b + 0x08, 4);
+        memcpy(&at.line, b + 0x14, 4);
+        const bool placed = n == 1 && (b[0] & 1);
+        for (uint64_t i = 0; i < n; i++) recolor_line(lines + i * 0x38, placed ? &at : nullptr);
     });
 }
 
