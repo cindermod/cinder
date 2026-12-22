@@ -144,7 +144,7 @@ const total = d => Object.entries(d).reduce((n, [, v]) => n + v, 0);
 {   // ---- icons in rows, with PlatformIndicators' own file ----
     const lists = makeLists({ users: people(5), groups: [group("Online", ["2", "3", "4"])], dms: [{ id: "d2", users: ["2"], name: "u2" }, { id: "d9", users: ["2", "4"], name: "a group" }] });
     const p = await start(lists, { plugins: ["platformIndicators"], system: OTHERS });
-    check("it runs", p.status("PlatformIndicators"), { state: "yes", missing: [], without: [], started: true });
+    check("it runs", p.status("PlatformIndicators"), { state: "yes", missing: [], without: [], started: true, overruled: [] });
     const here = (id, status) => p.event("PRESENCE_UPDATE", { user: { id }, guild_id: "g1", status: Object.values(status)[0], client_status: status, activities: [] });
     here("2", { mobile: "online" });
     here("3", { desktop: "dnd", web: "idle" });
