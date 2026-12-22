@@ -703,7 +703,8 @@ std::wstring do_uninstall(bool purge) {
     std::wstring left = script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
     if (!left.empty()) {
-        if (last != app && exists(app)) MoveFileExW(last.c_str(), self.c_str(), 0);
+        // (the uninstall entry in Windows' settings names it there)
+        if (last != app && exists(app) && !MoveFileExW(last.c_str(), self.c_str(), 0)) CopyFileW(last.c_str(), self.c_str(), TRUE);
         return L"!" + lnk_name() + L" is not uninstalled yet: Discord's own shortcuts or links could not be given back." +
                (exists(app + L"\\Cinder.exe") ? L" Cinder is still installed." : L"") + left + L"\nThen uninstall again.";
     }
