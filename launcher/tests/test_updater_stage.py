@@ -460,6 +460,43 @@ def test_a_folder_in_use_or_an_unreadable_record_deletes_nothing():
     assert _whole(h.dir, "later") == "0.15.0+def"
 
 
+@pytest.mark.parametrize("what", ["receipt", "staged"])
+@pytest.mark.parametrize("how", ["full disk", "lost", "unreadable"])
+def test_a_record_that_fails_leaves_one_download_that_is_ready(what, how):
+    """The write of the new receipt or of "staged" fails, is lost, or update.json can't be opened from then on."""
+    from unittest.mock import patch
+    h = Home()
+    staged_015(h)
+    _found(h, "0.15.0", "0.15.0+other")
+    before, write_json, hit = h.state(), updater.write_json, []
+
+    def write(path, obj):
+        if path == h.paths.state and not hit and (obj["state"] == "staged" if what == "staged" else
+                                                  obj["stage_sha256"] != before["stage_sha256"]):
+            hit.append(how)
+            if how == "full disk":
+                raise OSError(28, "No space left on device")
+            if how == "lost":
+                return None
+        return write_json(path, obj)
+
+    def opened(path, *a, **k):
+        if hit and how == "unreadable" and path == h.paths.state:
+            raise PermissionError("in use")
+        return open(path, *a, **k)
+    w = Web(build="0.15.0+other")
+    with patch.object(updater, "write_json", write), patch.object(updater, "open", opened, create=True):
+        with contextlib.suppress(OSError):
+            updater.stage(h.paths, w.manifest, TAG, w.open)
+    assert hit
+    updater.clean_stages(h.paths)
+    assert _whole(h.dir, (what, how)) == "0.15.0+" + ("other" if what == "staged" else "def")
+    assert h.state()["latest_build"] == "0.15.0+other" and h.state()["wanted"]      # nothing else in it is lost
+    for now in (1001, 1e9):
+        h.tick(w, now=now)
+    assert h.started and updater._verified_stage(h.paths, h.state())["build"] == "0.15.0+other"
+
+
 def test_a_changed_receipt_outside_a_download_is_not_made_valid():
     h, _ = _staged_home()
     receipt = Path(h.paths.stage("0.15.0"), "staged.json")

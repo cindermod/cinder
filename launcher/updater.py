@@ -406,6 +406,8 @@ def update_state(paths, fn):
     """load, fn(state), save, all under update.json.lock (the launcher and the watcher both write)."""
     try:
         with file_lock(paths.state + ".lock", timeout=10):
+            with contextlib.suppress(FileNotFoundError):   # load_state takes one it can't open for an empty one,
+                open(paths.state, "rb").close()            # and writing that back would lose everything in it
             st = load_state(paths)
             r = fn(st)
             st["schema"] = SCHEMA
@@ -747,7 +749,10 @@ def new_stage(paths, version, *, receipt=False, intact=_intact):
         try:
             yield work
             if receipt:
-                record(stage_sha256=_digest(os.path.join(work, "staged.json")))
+                sha = _digest(os.path.join(work, "staged.json"))
+                record(stage_sha256=sha)
+                if read_json(paths.state).get("stage_sha256") != sha:   # what is on the disk decides
+                    raise OSError("could not record the download in update.json")
             if os.path.isdir(dest):
                 shutil.rmtree(old, ignore_errors=True)
                 _rename(dest, old)
