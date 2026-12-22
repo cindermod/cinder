@@ -9,6 +9,9 @@ const N = globalThis.__native;
 const users = new Map();         // id -> User
 const guilds = new Map();        // id -> Guild
 const channels = new Map();      // id -> Channel
+// The same channels by server (guildId -> Map(id -> Channel)), and the DMs and group DMs: an account
+// in many servers has tens of thousands of channels, too many to go through for one server's.
+const guildChannels = new Map(), privateChannels = new Map();
 const members = new Map();       // guildId -> Map(userId -> Member)
 const relationships = new Map(); // userId -> type (1 friend, 2 blocked, 3 incoming, 4 outgoing, 5 implicit)
 const ignored = new Set();       // userIds with user_ignored
@@ -57,6 +60,7 @@ function putChannel(c, guildId) {
     if (!c?.id) return undefined;
     const old = channels.get(c.id);
     if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    const oldGuild = old?.guild_id;
     const ch = Object.assign(old ?? {}, c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
@@ -80,7 +84,25 @@ function putChannel(c, guildId) {
             enumerable: false, configurable: true
         });
     channels.set(c.id, ch);
+    if (oldGuild && oldGuild !== ch.guild_id) dropFromGuild(oldGuild, c.id);
+    if (ch.guild_id) {
+        const own = guildChannels.get(ch.guild_id);
+        if (own) own.set(c.id, ch); else guildChannels.set(ch.guild_id, new Map([[c.id, ch]]));
+    }
+    if (ch.type === 1 || ch.type === 3) privateChannels.set(c.id, ch); else privateChannels.delete(c.id);
     return ch;
+}
+function dropFromGuild(guildId, id) {
+    const own = guildChannels.get(guildId);
+    if (own?.delete(id) && !own.size) guildChannels.delete(guildId);
+}
+function dropChannel({ id }) {
+    const ch = channels.get(id);
+    if (!ch) return;
+    channels.delete(id);
+    privateChannels.delete(id);
+    dropFromGuild(ch.guild_id, id);
+    namesVersion++;
 }
 
 function putMember(guildId, m) {
@@ -571,7 +593,7 @@ const handlers = {
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
-    CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
+    CHANNEL_DELETE: dropChannel, THREAD_DELETE: dropChannel,
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
         const g = guilds.get(d.guild_id);
@@ -740,14 +762,18 @@ export const UserStore = {
     findByTag: (username, discrim) => [...users.values()].find(u => u.username === username && (!discrim || u.discriminator === discrim)),
 };
 
+const dmWith = uid => {
+    for (const c of privateChannels.values()) if (c.type === 1 && c.recipients?.includes(uid)) return c;
+    return undefined;
+};
 export const ChannelStore = {
     ...listeners(),
     getChannel: id => channels.get(id),
     hasChannel: id => channels.has(id),
-    getDMFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid))?.id,
-    getDMChannelFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid)),
-    getSortedPrivateChannels: () => [...channels.values()].filter(c => c.type === 1 || c.type === 3),
-    getMutableGuildChannelsForGuild: gid => Object.fromEntries([...channels.values()].filter(c => c.guild_id === gid).map(c => [c.id, c])),
+    getDMFromUserId: uid => dmWith(uid)?.id,
+    getDMChannelFromUserId: dmWith,
+    getSortedPrivateChannels: () => [...privateChannels.values()],
+    getMutableGuildChannelsForGuild: gid => Object.fromEntries(guildChannels.get(gid) ?? []),
     // Every server channel (Discord's getMutableGuildChannels): one pass, for a scan of all servers.
     getMutableGuildChannels: () => Object.fromEntries([...channels.values()].filter(c => c.guild_id).map(c => [c.id, c])),
 };
@@ -1324,7 +1350,7 @@ function switchAccount(id) {
     switchedFrom = accountId;
     accountId = id;
     accountGen++;
-    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+    for (const m of [guilds, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
         sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
     readStatesPartial = true;
     mySessionId = null;
