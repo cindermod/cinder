@@ -332,8 +332,9 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     vp_log("js %s: %s", level.c_str(), text.c_str());
     return JS_UNDEFINED;
 }
-// __native.httpFallback(body): see cinder_js_http. Outside one, nothing.
-std::string* g_http_fallback = nullptr;
+// __native.httpFallback(body): see cinder_js_http. Outside one, nothing. Per thread (JS runs on the
+// thread that holds the JS lock): each request's call has its own.
+thread_local std::string* g_http_fallback = nullptr;
 JSValue n_http_fallback(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (g_http_fallback && argc > 0) *g_http_fallback = arg_str(ctx, argv[0]);
     return JS_UNDEFINED;
@@ -1743,6 +1744,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     g_http_fallback = outer;
     if (threw && !fallback.empty()) {
         vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", key.c_str());
+        // (a refused message says why, from the JS thread, once this call is through)
+        if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;
     }
     return out;

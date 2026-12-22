@@ -1730,7 +1730,8 @@
         const queued = laterQueues.get(queueOf(key))?.length > 0;
         if (!fns.length && !queued) return "";
         // (cut off before any handler ran: never the body as it came while a protecting one is due)
-        if (fns.some(guards)) fallback(refusable(key) ? REFUSED : "");
+        const guardedRoute = fns.some(guards), fb = guardedRoute ? dueFallback(key, text) : null;
+        if (fb !== null) fallback(fb);
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
@@ -1744,7 +1745,7 @@
             // (the guard says whose listeners are due for this body: none when it leaves it alone)
             for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
         }
-        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null,
+        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null, guardedRoute, fb,
             guardsLeft: null, guarded, doneBy: new Map(), i: 0, resumed: false, wait: null, over: false };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
@@ -1911,11 +1912,28 @@
     // can be (else the body as it came: nothing better is known). Once they are all through: what
     // they left, so a body a protecting plugin changed never goes back to the original (the handlers
     // after them only lose their own changes, as when one fails). Set before each handler.
+    // An upload slot request (the files' names, before their message) is never refused: there the
+    // names go neutral, "file" and the ending (and the spoiler mark), so the upload goes on and no
+    // name gets out. A route with no protecting handler sets none.
     const fallback = t => { if (!hostFull() && realFn("httpFallback")) N.httpFallback(t); };
+    const SLOT_KEY = "req:POST /channels/:id/attachments";
+    const ENDING = /(\.tar)?\.[a-z0-9]{1,5}$/i;
+    const neutral = n => (n.startsWith("SPOILER_") ? "SPOILER_" : "") + "file" + (n.replace(/^SPOILER_/, "").match(ENDING)?.[0] ?? "");
+    function dueFallback(key, text) {
+        if (refusable(key)) return REFUSED;
+        if (key !== SLOT_KEY) return "";
+        try {
+            const b = JSON.parse(text);
+            if (!Array.isArray(b?.files)) return "";
+            return JSON.stringify({ ...b, files: b.files.map(f => typeof f?.filename === "string" ? { ...f, filename: neutral(f.filename) } : f) });
+        } catch { return ""; }
+    }
     function holdFallback(job) {
-        if (hostFull() || !realFn("httpFallback")) return;
+        if (!job.guardedRoute || hostFull() || !realFn("httpFallback")) return;
         const due = job.fns.slice(job.i).some(f => !(f[3] && !startOf(f[3])) && guards(f)) || !!owed(job);
-        fallback(due ? (refusable(job.key) ? REFUSED : "") : sofar(job));
+        // (while due, on the body as it came: what a protecting handler did is still unchecked)
+        const t = due ? dueFallback(job.key, job.first) : sofar(job);
+        if (t !== job.fb) { job.fb = t; fallback(t); }
     }
 
     // A promise waited for inside the request (the desktop core): its jobs, network callbacks and
@@ -2163,6 +2181,14 @@
         // before the cancel, which is logged. Never the body as it came once a protecting plugin
         // changed it, also when the call is cut off (holdFallback).
         // A handler may also return a promise (an answer from the network): see httpBody.
+        // The core refused a request whose call was cut off (its time budget) while a protecting plugin
+        // was still due (holdFallback): the note says why.
+        httpCutOff(key) {
+            if (!refusable(key)) return "";
+            console.warn(`http ${key}: the plugins took too long to check it; refused (an empty body, which Discord turns down)`);
+            stopToast(key, "the plugins took too long to check it");
+            return "";
+        },
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);

@@ -7,7 +7,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const SEND = "req:POST /channels/:id/messages", SLOT = "req:POST /channels/:id/attachments";
 const logs = [], toasts = [];
-let now = 1000, fallback = null;
+let now = 1000, fallback = null, fallbacks = 0;
 const off = new Set();
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const waitIO = ms => { const t = Date.now(); Atomics.wait(sleeper, 0, 0, ms); now += Date.now() - t; return false; };
@@ -16,7 +16,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: n => !off.has(n), log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, runJobs: () => { }, waitIO, toast: m => { toasts.push(String(m)); return true; },
-    httpFallback: t => { fallback = String(t); },
+    httpFallback: t => { fallback = String(t); fallbacks++; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 }, { allowErrors: /Listener encountered|listener failed|boom/ });
 
@@ -28,7 +28,10 @@ const [, { default: Anon }] = await bundle([{ ts: `
     const mark = (who, m) => { if (m.includes("cut")) P.at.push([who, P.read()]); };
     // (listed before AnonymiseFileNames: its handler runs first)
     export const Early = definePlugin({ name: "Early", description: "d", authors: [], protects: "early",
-        httpRequest: { "POST /channels/:id/messages"(body) { if (body.content.includes("early")) return "CANCEL"; } } });
+        httpRequest: {
+            "POST /channels/:id/messages"(body) { if (body.content.includes("early")) return globalThis.__cinder.CANCEL; },
+            "POST /channels/:id/attachments"() { if (P.slot) P.at.push(["Early", P.raw()]); },
+        } });
     export const Guard = definePlugin({ name: "Guard", description: "d", authors: [], protects: "secrets",
         onBeforeMessageSend(_, m) {
             mark("Guard", m.content);
@@ -45,8 +48,13 @@ const [, { default: Anon }] = await bundle([{ ts: `
             m.content += " [o]";
         } });
     export const Last = definePlugin({ name: "Last", description: "d", authors: [],
-        httpRequest: { "POST /channels/:id/messages"(body) { mark("Last", body.content); } } });
+        httpRequest: {
+            "POST /channels/:id/messages"(body) { mark("Last", body.content); },
+            "POST /channels/:id/attachments"() { if (P.slot) P.at.push(["Last", P.raw()]); },
+            "GET /users/@me"() { P.at.push(["Plain", P.raw()]); },
+        } });
 ` }, "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
+co.raw = () => fallback === null ? null : fallback === "" ? "(as it came)" : JSON.parse(fallback).files?.map(f => f.filename);
 co.read = () => fallback === null ? null : fallback === "" ? "(as it came)" : fallback === "{}" ? "{}" : JSON.parse(fallback).attachments?.[0]?.filename ?? "(no files)";
 C.sync();
 Anon.settings.store.anonymiseByDefault = true;
@@ -82,12 +90,29 @@ check("at Enter an ordinary plugin cancels: kept in the box, no request at all",
 // What the core has to send at each point, were the call cut off there.
 send("cut");
 check("cut off while a protecting plugin is still due: refused; after them: the made-up name, never the original",
-    co.at, [["Guard", "{}"], ["Ordinary", "made.png"], ["Last", "made.png"]]);
+    co.at, [["Guard", "{}"], ["Last", "made.png"], ["Ordinary", "made.png"]]);
 check("... before any handler ran: refused", (() => { fallback = null; C.http(SEND, "/channels/1/messages", 0, "{\"content\":\"x\"}"); return fallback !== null; })(), true);
 off.add("Guard"); off.add("Early"); C.syncOne("Guard"); C.syncOne("Early");
 send("cut");
-check("only AnonymiseFileNames protecting: cut off after it, the made-up name", co.at, [["Ordinary", "made.png"], ["Last", "made.png"]]);
+check("only AnonymiseFileNames protecting: cut off after it, the made-up name", co.at, [["Last", "made.png"], ["Ordinary", "made.png"]]);
 off.delete("Guard"); off.delete("Early"); C.syncOne("Guard"); C.syncOne("Early");
+
+// The upload slot: never refused, never the original name: neutral names while a protecting handler
+// is due, then AnonymiseFileNames' made-up ones.
+co.at.length = 0; fallback = null; co.slot = true;
+C.http(SLOT, "/channels/1/attachments", 0, JSON.stringify({ files: [{ filename: "cut me.png", id: "0" }, { filename: "SPOILER_cut.tar.gz", id: "1" }, { filename: "cut", id: "2" }] }));
+check("cut off on the upload slot while a protecting handler is due: neutral names (the spoiler kept); after them, the made-up ones",
+    co.at, [["Early", ["file.png", "SPOILER_file.tar.gz", "file"]], ["Last", ["made.png", "SPOILER_made.tar.gz", "made"]]]);
+co.slot = false; co.at.length = 0; fallback = null; fallbacks = 0;
+C.http("req:GET /users/@me", "/users/@me", 0, "");
+check("a route without a protecting handler sets none", [co.at, fallbacks], [[["Plain", null]], 0]);
+fallbacks = 0; send("hello there");
+check("a send sets it only when it changes (slot: neutral, made-up; message: refused, made-up)", fallbacks, 4);
+
+reset();
+check("the core refused a call cut off while a protecting plugin was due: the note says why",
+    [C.httpCutOff(SEND), C.httpCutOff("req:PATCH /channels/:id/messages/:id"), C.httpCutOff(SLOT), toasts],
+    ["", "", "", ["Not sent: the plugins took too long to check it. Try again.", "Edit not saved: the plugins took too long to check it. Try again."]]);
 
 // ---- 3. tried again ----------------------------------------------------------------------------------
 reset();
