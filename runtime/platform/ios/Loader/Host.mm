@@ -74,13 +74,17 @@ void install(jsi::Runtime &rt, id instance) {
     method(rt, bridge, "connect", 1, [weak, host](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         NSArray *features = [NSJSONSerialization JSONObjectWithData:[string(rt, args, n, 0) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         NSInteger session = [CinderHost.shared connect:@"react-native" features:features ?: @[] receive:^(NSString *feature, NSString *name, NSString *text) {
-            std::function<void(jsi::Runtime &)> work = [weak, feature, name, text](jsi::Runtime &rt) {
+            // This runs inside the plugin's call. What it asked for is done later, on Discord's thread.
+            uint32_t plugin = CinderHost.shared.pluginNow;
+            std::function<void(jsi::Runtime &)> work = [weak, plugin, feature, name, text](jsi::Runtime &rt) {
                 auto engine = weak.lock();
                 if (!engine || !engine->receive) return;
+                [CinderHost.shared note:plugin feature:feature phoenix:NO];
                 try {
                     engine->receive->call(rt, jsi::String::createFromUtf8(rt, feature.UTF8String), jsi::String::createFromUtf8(rt, name.UTF8String),
                                           jsi::String::createFromUtf8(rt, text.UTF8String));
                 } catch (const std::exception &) { g_count(@"receive-failed"); }
+                [CinderHost.shared note:0 feature:@"" phoenix:NO];
             };
             std::lock_guard<std::mutex> guard(g_lock);
             id instance = host;
@@ -111,6 +115,10 @@ void install(jsi::Runtime &rt, id instance) {
     method(rt, bridge, "receive", 1, [weak](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         if (auto engine = weak.lock(); engine && n && args[0].isObject() && args[0].getObject(rt).isFunction(rt))
             engine->receive = new jsi::Function(args[0].getObject(rt).getFunction(rt));
+        return jsi::Value::undefined();
+    });
+    method(rt, bridge, "note", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        [CinderHost.shared note:0 feature:string(rt, args, n, 0) phoenix:NO];
         return jsi::Value::undefined();
     });
     method(rt, bridge, "report", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {

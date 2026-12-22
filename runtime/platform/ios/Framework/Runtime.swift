@@ -57,8 +57,25 @@ import Combine
         host.status { status in Task { @MainActor [weak self] in self?.status = status } }
     }
 
-    func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
-    func setOn(_ plugin: String, _ on: Bool) { set(plugin, "enabled", on) }
+    func isOn(_ plugin: Bundled.Plugin) -> Bool {
+        !host.crashes.isOff(plugin: plugin.name) && (plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault))
+    }
+    func setOn(_ plugin: String, _ on: Bool) {
+        host.crashes.switched(plugin, on: on)
+        set(plugin, "enabled", on)
+    }
+
+    /// What is off because Discord closed, and why.
+    var crashLines: [Crashes.Line] { host.crashes.lines }
+    func crashLine(_ plugin: String) -> String? { crashLines.first { $0.isPlugin && $0.name == plugin }?.text }
+    /// Features come back with the next start of Discord, plugins at once.
+    func tryAgain() {
+        objectWillChange.send()
+        host.crashes.tryAgain()
+        host.changed("", "enabled")
+        refresh()
+    }
+    func title(ofFeature id: String) -> String { (Bundled.info.names[id] ?? "A change inside Discord").capitalizedFirst }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
     func set(_ plugin: String, _ key: String, _ value: Any) {
@@ -71,7 +88,9 @@ import Combine
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
         if status.state == "never" { return ["Not available on this platform"] }
+        let crashed = Set(host.crashes.offFeatures)
         return (status.missing + status.without).map { id in
+            crashed.contains(id) ? "Off after a crash: " + (Bundled.info.names[id] ?? "a change inside Discord") :
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         }
     }
@@ -122,6 +141,10 @@ import Combine
         }
         return host.message(drafts, text: draft, channel: "0")?.text ?? draft
     }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 extension CinderHost {
