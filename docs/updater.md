@@ -292,6 +292,14 @@ runtime, patcher and settings) is remembered, so the next start does not rescan 
 fail the same way. Files in use, an exception (out of memory, disk full, antivirus locks),
 missing dependencies or an unfinished run leave no record and are simply retried.
 
+**The previous build** (Windows). When Cinder changed, Discord didn't and the new build fails, the build
+made before is usually still there, with the runtime it was made for. The question then has three answers:
+Discord with that build, Discord without Cinder, or nothing. It is offered only when it is whole, was made
+from exactly this Discord and with the same access setting, and did not crash at start twice. If it is only
+left in a `phoenix-<ver>.old-*` backup, it gets its name back first. For a recorded failure the answer is
+kept (`failed`, `previous` or `stock`) until Discord or Cinder changes. A start with it says nothing about
+the installed release: `app.prev` stays.
+
 **"No Access"** (Windows). Discord's new app shows it to accounts that Discord hasn't let in, and Cinder may
 be what opens it for them. The launcher can't see that. It knows only whether its builds left the access gate
 as Discord has it (`gate_open: false` in all of them): then the new app works for this account without Cinder
