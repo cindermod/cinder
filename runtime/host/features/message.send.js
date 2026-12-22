@@ -15,9 +15,10 @@
 // Nothing of a message comes here while nobody wants to see it: the client also hears listening([kinds]), "send"
 // and "edit", and only asks about those. While no plugin that is on reads messages (host.contents), it gives the body
 // without what the user wrote and without the names of files ({ bare: true }), and takes only the other fields back.
+// renamed([[channel, name, uploaded as]]) comes when a plugin goes off: files of messages that are still to be sent.
 import { guardBodies, problem } from "./lib/checks.js";
 import { read } from "./lib/http.js";
-import { forget, message as names } from "./lib/names.js";
+import { forget, message as names, waiting } from "./lib/names.js";
 
 const ROUTES = {
     send: { route: "POST /channels/:id/messages", path: m => `/channels/${m.channelId}/messages` },
@@ -66,11 +67,13 @@ export default host => {
     const isGuarded = () => { const C = globalThis.__cinder; return (C?.plugins ?? []).some(p => p.started && C.protects?.(p.name) &&
         (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route]))); };
     let told, heard, watching;
+    // Once nobody looks at messages any more, the client itself keeps the names of what is uploaded already.
+    function renamed() { const list = waiting(); if (list.length && host.state() === "yes") host.send("renamed", list); }
     function tell() {
         const cinder = globalThis.__cinder;
         if (cinder && watching !== cinder) {
             watching = cinder;
-            cinder.pluginHooks.add({ start: tell, stop() { forget(); tell(); } });
+            cinder.pluginHooks.add({ start: tell, stop() { forget(); renamed(); tell(); } });
             cinder.sendingChanged = tell;
         }
         if (host.state() !== "yes") return;

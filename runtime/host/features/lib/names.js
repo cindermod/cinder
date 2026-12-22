@@ -19,6 +19,8 @@ export function kept(path, body) {
 export function forget() {
     for (const [key, { used }] of uploaded) if (used) uploaded.delete(key);
 }
+// Files that were uploaded under another name, and whose message is still to come: [channel, name, the other name].
+export const waiting = () => [...uploaded].filter(([key, u]) => !u.used && !key.endsWith(`/${u.name}`)).map(([key, u]) => { const at = key.indexOf("/"); return [key.slice(0, at), key.slice(at + 1), u.name]; });
 // The files of an upload that still need a name. named(answer) keeps what they got.
 export function upload(path, body) {
     const channel = channelOf(path), files = Array.isArray(body?.files) ? body.files : [];
