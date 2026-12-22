@@ -1081,6 +1081,37 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
     return rc
 
 
+def refresh_map(a, name, now=None):
+    """A build made from a signed patch map older than this Cinder lacks the functions its finders
+    didn't know, so the features that need them are off. Every few hours, look for a refreshed map and
+    put it into the build for Discord's next start (mapapply.refresh_build). Quick when there is
+    nothing to do; never raises."""
+    try:
+        import mapapply
+        if in_place_on(a.source):
+            in_place_build(os.path.join(a.source, name), a).refresh(now)
+            return
+        dst, now = os.path.join(a.out, name), time.time() if now is None else now
+        with open(os.path.join(dst, "build.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        if not (info.get("patch_map") or {}).get("not_looked_for") or info.get("patcher_sha256") != buildinfo.patcher_hash():
+            return   # (a build by another patcher is about to be made anew)
+        last = load_state().get("map_checked")
+        if isinstance(last, (int, float)) and 0 <= now - last < mapapply.REFRESH_EVERY:
+            return
+        update_state(lambda st: st.__setitem__("map_checked", int(now)))
+        gained, why = mapapply.refresh_build(
+            dst, os.path.join(a.out, "maps"),
+            lock=lambda: single_instance(os.path.join(CINDER_HOME, "launcher.lock"), timeout=30))
+        if why:
+            log.info("%s was built from a patch map older than this Cinder, and stays as it is: %s", name, why)
+        elif gained is not None:
+            log.info("%s has a refreshed patch map now; from Discord's next start Cinder also has: %s", name,
+                     ", ".join(gained) or "nothing new")
+    except Exception as e:
+        log.warning("refreshing the patch map of %s: %s: %s", name, type(e).__name__, e)
+
+
 WATCH_INTERVAL = 120   # seconds between looks at the Discord folder
 
 
@@ -1162,6 +1193,8 @@ def watch(a):
                     else:
                         log.error("watch: build of %s failed (exit %d)", name, rc)
                         failed[name] = key
+                elif not reason:
+                    refresh_map(a, name)
             if buildinfo.FROZEN and update_round(a, cfg, current) == "exit":
                 log.info("watch: the update runs from its own copy; this watcher stops")
                 return 0
@@ -1562,6 +1595,7 @@ def main(argv=None):
         show_notes(a)
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
+            refresh_map(a, os.path.basename(a.started[2]))
         return rc
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())

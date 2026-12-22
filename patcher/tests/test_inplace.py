@@ -118,7 +118,7 @@ def test_patch_then_restore_gives_the_same_files(app):
     assert without_record(tree(app)) == PATCHED_TREE
     assert inplace.check(app) == {"state": "patched", "files": {r: "patched" for r in STOCK}}
     assert patch(app) == {r: "already patched" for r in STOCK}
-    assert inplace.restore(app, HASHES) == {r: "restored" for r in STOCK}
+    assert inplace.restore(app, HASHES) == {**{r: "restored" for r in STOCK}, "app.ico": "already stock"}
     assert tree(app) == STOCK_TREE
     assert inplace.check(app)["state"] == "no record"
 
@@ -300,7 +300,7 @@ def test_unknown_files_are_left_alone(app):
 def test_patched_without_its_record(app):
     patch(app)
     os.remove(os.path.join(app, inplace.RECORD_NAME))
-    with pytest.raises(inplace.NeedsReinstall, match="record is missing"):
+    with pytest.raises(inplace.NeedsReinstall, match="is missing"):
         patch(app)
 
 
@@ -697,24 +697,22 @@ def test_leftovers_of_a_cut_run_are_removed_and_nothing_else(app, monkeypatch):
     inplace.clean(app)
     assert tree(app) == {**STOCK_TREE, **STRANGERS}
     token = "0" * 32
-    here = os.path.realpath(app)
+    here, lock = os.path.realpath(app), lock_path(app)
     files = [os.path.join(app, EXE + f".{t}.cinder-new") for t in ("mine", token)]
     for path in files:
         write(path, b"x")
     mine, other = ([os.stat(p).st_dev, os.stat(p).st_ino] for p in files)
-    for note in ({"folder": here, "token": "mine", "names": {EXE: mine}}, {"token": token}, {"names": [EXE]},
-                 {"folder": here + "-other", "token": token, "names": {EXE: other}},
-                 {"folder": here, "token": token, "names": {"../outside": other, EXE: other}},
-                 {"folder": here, "token": token, "names": {EXE: mine}}, {"folder": here, "token": token, "names": {EXE: None}}):
-        with inplace._Run(app) as run:
-            assert run
-        lock = lock_path(app)
-        write(lock, inplace.LOCK_HEAD + b"1, " + json.dumps(note)[1:].encode())
+
+    def note(**kw):
+        return json.dumps({"cinder-inplace": 1, "folder": here, "token": token, "file": EXE, "id": other, **kw}).encode()
+    for bad in (note(token="mine", id=mine), note(folder=here + "-other"), note(file="../outside"), note(id=mine), note(id=None),
+                note(file=[EXE]), note()[:-9], b'{"cinder-inplace": 1, "file": "Discord.exe"}'):
+        write(lock, bad + b"\n")
         inplace.clean(app)
-        assert all(read(path) == b"x" for path in files), note
-    write(lock, inplace.LOCK_HEAD + b"1, " + json.dumps({"folder": here, "token": token, "names": {EXE: other}})[1:].encode())
+        assert all(read(path) == b"x" for path in files), bad
+    write(lock, note(id=mine) + b"\n" + note() + b"\n" + note()[:40])       # the middle one fits in every way
     inplace.clean(app)
-    assert os.path.exists(files[0]) and not os.path.exists(files[1])        # that one fits in every way
+    assert os.path.exists(files[0]) and not os.path.exists(files[1])
 
 
 def lock_path(app):
@@ -770,7 +768,7 @@ def test_a_file_under_the_lock_files_name_is_never_written_to(app, tmp_path, mon
             with pytest.raises(inplace.InPlaceError, match="lock file"):
                 use()
         assert read(lock) == content and tree(app) == STOCK_TREE
-    for torn in (b"", b"\0" * 300, inplace.LOCK_HEAD[:5], inplace.LOCK_HEAD + b'1, "names": {"Disc',      # after a power cut
+    for torn in (b"", b"\0" * 300, inplace.LOCK_HEAD[:5], b"\n" + inplace.LOCK_HEAD + b'1, "fold',      # after a power cut
                  inplace.LOCK_HEAD + b'2, "other": true}'):                             # or from a later Cinder
         write(lock, torn)
         inplace.clean(app)
@@ -870,6 +868,225 @@ def test_a_readable_record_that_gives_wrong_bytes(app, rel, how):
     assert not any(n in t for n in ADD)
 
 
+@pytest.mark.parametrize("left_out", [EXE, DLL, CLIPS])
+def test_success_only_after_comparing_every_file(app, left_out):
+    """A record that no longer names a patched file: the others go back, but that isn't success, and
+    the record stays."""
+    patch(app)
+    change_record(app, lambda r: r["files"].pop(left_out))
+    for _ in range(2):
+        with pytest.raises(inplace.NeedsReinstall, match=left_out):
+            inplace.restore(app, HASHES)
+        t = tree(app)
+        assert t[left_out] == patched(left_out) and inplace.RECORD_NAME in t
+        assert all(t[r] == STOCK[r] for r in STOCK if r != left_out) and not any(n in t for n in ADD)
+    write(os.path.join(app, "app.ico"), b"changed")         # a file no record or map names counts too
+    write(os.path.join(app, *left_out.split("/")), STOCK[left_out])
+    with pytest.raises(inplace.NeedsReinstall, match="app.ico"):
+        inplace.restore(app, HASHES)
+
+
+def test_restore_without_a_record(app):
+    """Nothing to undo when Discord is stock by its own checksums; else it says so."""
+    assert inplace.restore(app, HASHES) == {rel: "already stock" for rel in HASHES}
+    patch(app)
+    os.remove(os.path.join(app, inplace.RECORD_NAME))
+    before = tree(app)
+    with pytest.raises(inplace.NeedsReinstall, match="is missing"):
+        inplace.restore(app, HASHES)
+    with pytest.raises(inplace.NeedsReinstall, match="checksum"):
+        inplace.restore(app, {})
+    assert tree(app) == before
+
+
+@pytest.mark.parametrize("record", ["missing", "unreadable"])
+@pytest.mark.parametrize("exe", ["there", "gone", "changed"])
+def test_the_message_says_what_is_wrong_and_what_to_do(app, record, exe):
+    patch(app)
+    path = os.path.join(app, inplace.RECORD_NAME)
+    os.remove(path) if record == "missing" else write(path, b"garbage")
+    if exe == "gone":
+        os.remove(os.path.join(app, EXE))
+    elif exe == "changed":
+        write(os.path.join(app, EXE), b"something else")
+    ways = {"patch": lambda: patch(app), "restore": lambda: inplace.restore(app, HASHES), "unload": lambda: inplace.unload(app)}
+    for name, use in ways.items():
+        with pytest.raises(inplace.InPlaceError) as e:
+            use()
+        text = str(e.value)
+        if name != "unload":
+            assert isinstance(e.value, inplace.NeedsReinstall)
+        # patch() has the map's checksums of the patched Discord.exe; the others can't know that much
+        unsure = "can't tell whether Discord still starts"
+        assert {"there": "should still start" if name == "patch" else unsure, "gone": "Discord can't start", "changed": unsure}[exe] in text, (name, text)
+        assert "reinstall Discord" in text, (name, text)
+        assert ("missing" if record == "missing" else "can't be read") in text or (name == "patch" and exe != "there"), (name, text)
+        assert "Error" not in text and "{" not in text and "None" not in text, (name, text)      # for people
+
+
+def test_the_signed_map_in_the_record_is_enough_to_restore_offline(app):
+    """Its checksums are Cinder's signature's word, not the record's."""
+    patch(app)
+    assert inplace.restore(app, pubkey=PUB) == {r: "restored" for r in STOCK}
+    assert tree(app) == STOCK_TREE
+
+
+@pytest.mark.parametrize("change", [
+    lambda r: r["map"]["files"][DLL].update(stock_sha256=sha(b"evil")),                 # not what was signed
+    lambda r: r["map"].update(signature=None), lambda r: r.pop("map"), lambda r: r.update(map=[1]),
+    lambda r: r.update(map=make_map(discord={**EXPECT, "build": "2.0.1"}))])            # signed, for another build
+def test_an_unsigned_word_is_no_checksum(app, change):
+    patch(app)
+    change_record(app, change)
+    before = tree(app)
+    with pytest.raises(inplace.NeedsReinstall):
+        inplace.restore(app, pubkey=PUB)
+    assert tree(app) == before
+
+
+@pytest.mark.parametrize("lost", ["gone", "garbage", "newer"])
+def test_a_second_copy_of_the_record_is_the_way_back_offline(app, lost):
+    patch(app)
+    path = os.path.join(app, inplace.RECORD_NAME)
+    copy = read(path)
+    if lost == "gone":
+        os.remove(path)
+    elif lost == "garbage":
+        write(path, b"garbage")
+    else:
+        change_record(app, lambda r: r.update(format=2))
+    was = tree(app).get(inplace.RECORD_NAME)
+    assert inplace.recover_record(app, copy) is True and inplace.recover_record(app, copy) is False
+    kept = [v for k, v in tree(app).items() if ".damaged-" in k]
+    assert kept == ([was] if was else [])
+    inplace.restore(app, pubkey=PUB)
+    assert without_damaged(tree(app)) == STOCK_TREE
+
+
+def test_a_copy_of_the_record_that_does_not_fit_is_not_used(app):
+    patch(app)
+    path = os.path.join(app, inplace.RECORD_NAME)
+    copy = read(path)
+    os.remove(path)
+    other = json.loads(copy)            # of another patch: none of the files is as it says
+    for r in other["files"].values():
+        r["patched_sha256"] = "0" * 64
+    for bad in (b"", b"garbage", json.dumps(other).encode(), None):
+        assert inplace.recover_record(app, bad) is False and not os.path.exists(path)
+    write(os.path.join(app, EXE), b"something else")        # one file is neither: still the way back for the rest
+    assert inplace.recover_record(app, copy) is True
+    os.remove(path)
+    for rel in STOCK:
+        write(os.path.join(app, *rel.split("/")), STOCK[rel])
+    assert inplace.recover_record(app, copy) is False       # all stock: nothing to undo
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' read-only attribute")
+def test_a_read_only_file_is_called_that(app):
+    patch(app)
+    dll = os.path.join(app, DLL)
+    os.chmod(dll, 0o400)
+    try:
+        before = tree(app)
+        for use in (lambda: inplace.restore(app, HASHES), lambda: patch(app, add=NEWER)):
+            with pytest.raises(inplace.InPlaceError, match="read-only") as e:
+                use()
+            assert DLL in str(e.value) and "close Discord" not in str(e.value)
+        assert tree(app) == before
+    finally:
+        os.chmod(dll, 0o600)
+
+
+def test_the_list_of_unfinished_files_survives_a_cut_while_it_is_written(app, monkeypatch):
+    """Whatever of the last write to the lock file reached the disk, what was noted before counts."""
+    with monkeypatch.context() as mp:
+        stop_after(mp, 0)
+        with pytest.raises(PowerCut):
+            patch(app)
+    lock, left = lock_path(app), {n for n in tree(app) if n.endswith(".cinder-new")}
+    lines = [n for n in read(lock).split(b"\n") if n]
+    assert len(left) == len(lines) == len(STOCK) + len(ADD) + 1
+    last = json.loads(lines[-1])
+    write(lock, b"\n".join(lines[:-1]) + b"\n" + lines[-1][:-20] + b"\0" * 20)
+    inplace.clean(app)
+    assert {n for n in tree(app) if n.endswith(".cinder-new")} == {f"{last['file']}.{last['token']}.cinder-new"}
+
+
+def test_a_leftover_that_cannot_be_removed_yet_is_not_forgotten(app, monkeypatch):
+    with monkeypatch.context() as mp:
+        stop_after(mp, 0)
+        with pytest.raises(PowerCut):
+            patch(app)
+    with monkeypatch.context() as mp:
+        mp.setattr(inplace.os, "remove", lambda p: (_ for _ in ()).throw(PermissionError(13, "scanned")))
+        inplace.clean(app)
+    assert [n for n in tree(app) if n.endswith(".cinder-new")]
+    inplace.clean(app)
+    assert tree(app) == STOCK_TREE
+
+
+@pytest.mark.parametrize("name", ["vp-symbols.json", "VP-Symbols.JSON", "VPCORE.dll", "Cinder-Unpatch.json"])
+def test_what_discords_checksums_name_is_discords(app, name):
+    """Discord ships a file under a name Cinder uses: nothing is written or deleted, by any way."""
+    patch(app)
+    before = tree(app)
+    theirs = {**HASHES, name: sha(before.get(name, before["vp-symbols.json"]))}
+    for use in (lambda: inplace.restore(app, theirs), lambda: inplace.unload(app, theirs)):
+        with pytest.raises(inplace.InPlaceError, match="file of its own"):
+            use()
+        assert tree(app) == before
+    m = make_map()
+    m["files"][name] = {"stock_sha256": theirs[name], "patched_sha256": theirs[name]}
+    with pytest.raises(inplace.InPlaceError, match="file of its own"):
+        patch(app, sign(m))
+    change_record(app, lambda r: r.update(map=sign(m)))     # known from the signed map alone, offline
+    before = tree(app)
+    with pytest.raises(inplace.InPlaceError, match="file of its own"):
+        inplace.restore(app, pubkey=PUB)
+    assert tree(app) == before
+
+
+UNREADABLE = [EXE, DLL, CLIPS, "app.ico", "vpcore.dll", "vp-symbols.json", inplace.RECORD_NAME]
+
+
+@pytest.mark.parametrize("rel", UNREADABLE)
+def test_a_file_that_cannot_be_read_is_never_in_order(app, monkeypatch, rel):
+    """No way in may call the build patched, stock or startable, nor change anything; the file is named."""
+    patch(app)
+    path, before, real = os.path.realpath(os.path.join(app, *rel.split("/"))), tree(app), open
+
+    def no(p, *a, **kw):
+        if isinstance(p, str) and os.path.realpath(p) == path:
+            raise PermissionError(13, "Permission denied")
+        return real(p, *a, **kw)
+    ways = {"check": lambda: inplace.check(app), "patch": lambda: patch(app), "restore": lambda: inplace.restore(app, HASHES),
+            "unload": lambda: inplace.unload(app), "not_stock": lambda: inplace.not_stock(app, HASHES)}
+    not_involved = {"app.ico": {"check", "patch", "unload"}, "vpcore.dll": {"not_stock"}, "vp-symbols.json": {"not_stock"},
+                    inplace.RECORD_NAME: {"not_stock"}}.get(rel, {"unload"})
+    for name, use in ways.items():
+        if name in not_involved:
+            continue
+        for rel2, data in before.items():
+            write(os.path.join(app, *rel2.split("/")), data)
+        with monkeypatch.context() as mp:
+            mp.setattr("builtins.open", no)
+            with pytest.raises(inplace.InPlaceError) as e:
+                use()
+        assert os.path.basename(rel) in str(e.value) and "can't read" in str(e.value), (name, str(e.value))
+        assert "in order" not in str(e.value) and tree(app) == before, name
+
+
+def test_the_advice_claims_only_what_was_checked(app, monkeypatch):
+    good = sha(STOCK[EXE])
+    say = lambda *a: inplace._way_out(app, *a)
+    assert "should still start" in say([None, good]) and "itself is in order" in say([good])
+    assert "may keep Discord from starting" in say([good], True)
+    for unknown in ([None], [None, "0" * 64], []):
+        assert "can't tell" in say(unknown) and "in order" not in say(unknown)
+    monkeypatch.setattr(mapapply, "_sha256", lambda p: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    assert "can't read Discord.exe" in say([None, good]) and "in order" not in say([None, good])
+
+
 def test_a_bad_record_is_not_built_on(app):
     """Finishing a half patched folder checks what the record says about the files done before."""
     patch(app)
@@ -920,14 +1137,15 @@ def test_unload_takes_cinder_out_without_any_disk_space(app, monkeypatch):
         mp.setattr(inplace.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 10, 0))
         with pytest.raises(inplace.InPlaceError, match="disk space"):
             inplace.restore(app, HASHES)
-        assert inplace.unload(app) is True
+        inplace.unload(app)
         t = tree(app)
         assert not any(n in t for n in ADD) and t[EXE] == patched(EXE) and inplace.check(app)["state"] == "mixed"
     inplace.restore(app, HASHES)
     assert tree(app) == STOCK_TREE
     patch(app)
     write(os.path.join(app, "vpcore.dll"), b"someone else's")
-    assert inplace.unload(app) is False                     # it stays, and the caller knows
+    with pytest.raises(inplace.NotOurs, match="vpcore.dll"):    # it stays, and the caller knows
+        inplace.unload(app)
 
 
 def test_real_build(tmp_path, monkeypatch):

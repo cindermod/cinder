@@ -206,6 +206,9 @@ DESCRIPTIONS = {
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",
     "sound_play": "the app sounds player",
+    "sound_send": "the incoming call ring",
+    "voice_sound_play": "the join and leave sounds",
+    "voice_sound_loop": "the looped call sounds",
     "masked_link_paste": "pasting a link over selected text",
     "masked_link_domain_trusted": "the trusted link domains check",
     "masked_link_domain_trusted_ret": "where a link asks if it's trusted",
@@ -217,6 +220,7 @@ DESCRIPTIONS = {
     "pending_home_total": "the friend and DM requests total",
     "message_requests_count": "the message requests count",
     "tray_icon_load": "the tray icon",
+    "experiment_eval_bool": "the experiment check",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus

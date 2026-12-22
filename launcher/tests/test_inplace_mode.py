@@ -130,7 +130,7 @@ class World:
         for rel, data in T.STOCK.items():
             T.write(os.path.join(self.src, *rel.split("/")), data)
 
-    def find_map(self, expect, dirs, hosted=False, cache_dir=None):
+    def find_map(self, expect, dirs, hosted=False, cache_dir=None, deadline=None):
         self.asked += 1
         assert expect == T.EXPECT
         return (self.maps[0], "a map", []) if self.maps else (None, None, ["no map"])
@@ -139,7 +139,10 @@ class World:
         """What the Discord files are right now."""
         if not os.path.exists(os.path.join(self.src, "Discord.exe")):
             return "no exe"
-        t = {rel: T.read(os.path.join(self.src, *rel.split("/"))) for rel in T.STOCK}
+        try:
+            t = {rel: T.read(os.path.join(self.src, *rel.split("/"))) for rel in T.STOCK}
+        except PermissionError:
+            return "unreadable"
         if t == T.STOCK:
             left = [n for n in ("vpcore.dll", "vp-symbols.json", inplace.RECORD_NAME) if os.path.exists(os.path.join(self.src, n))]
             return "stock" if not left else f"stock with {left}"
@@ -180,10 +183,11 @@ def test_a_start_patches_discord_and_starts_it_from_its_own_folder(w):
 
 def test_the_next_start_reads_no_discord_file(w, monkeypatch):
     w.run()
+    asked = w.asked
     monkeypatch.setattr(mapapply, "_sha256", lambda p: pytest.fail(f"hashed {p}"))
     monkeypatch.setattr(inplace, "_transform", lambda *a, **k: pytest.fail("read a file"))
     w.run()
-    assert w.started[1] == (exe_of(w), "patched") and w.asked == 1
+    assert w.started[1] == (exe_of(w), "patched") and w.asked == asked
 
 
 def test_a_map_that_is_withdrawn_takes_the_patch_out(w):
@@ -335,6 +339,30 @@ def test_a_newer_map_for_the_same_build_replaces_the_old_patch(w):
     assert w.run("--unpatch") == 0 and w.kind() == "stock"
 
 
+def test_a_refreshed_map_goes_in_once_discord_is_closed(w):
+    """As for a copy of Discord (cinder.refresh_map): a build from an older map gets the newer one."""
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    symbols = os.path.join(w.src, "vp-symbols.json")
+    w.run()
+    was, now = T.read(symbols), 1_800_000_000
+    cinder.refresh_map(a, BUILD, now)                                   # the same map: nothing newer
+    assert cinder.needs_build(a, cinder.load_config(), BUILD) is None
+    w.maps = [T.make_map(made=5, symbols={"gateway_peek": {"rva": "0x10", "head": "41574156"}})]
+    asked = w.asked
+    cinder.refresh_map(a, BUILD, now + 3600)                            # asked an hour ago
+    assert w.asked == asked and cinder.needs_build(a, cinder.load_config(), BUILD) is None
+    w.procs = {1: exe_of(w)}
+    cinder.refresh_map(a, BUILD, now + 7 * 3600)
+    assert cinder.needs_build(a, cinder.load_config(), BUILD) and T.read(symbols) == was
+    assert w.run("--build-only") == updater.EXIT_BUSY and T.read(symbols) == was       # Discord is open
+    w.procs = {}
+    assert w.run("--build-only") == 0 and b"gateway_peek" in T.read(symbols) and w.kind() == "patched"
+    assert not w.state().get("undone")
+    w.maps = [T.make_map(made=1)]                                       # an older one offered later
+    cinder.refresh_map(a, BUILD, now + 14 * 3600)
+    assert cinder.needs_build(a, cinder.load_config(), BUILD) is None
+
+
 # --- Discord's own checksums and package
 
 def discord_server(files, latest="2.0.101989"):
@@ -388,6 +416,7 @@ def test_unpatch_without_any_checksums_claims_nothing(w):
     w.run()
     os.remove(os.path.join(w.source, "installer.db"))
     w.maps = []
+    T.change_record(w.src, lambda r: r["map"].update(signature=None))
     assert w.run("--unpatch") == 1
 
 
@@ -536,6 +565,9 @@ def test_unpacking_stops_at_the_limit():
         def can_accept_more_data(self):
             return self.d.can_accept_more_data()
 
+        def is_finished(self):
+            return self.d.is_finished()
+
         def process(self, data, **kw):
             out = self.d.process(data, **kw)
             made.append(len(out))
@@ -548,6 +580,10 @@ def test_unpacking_stops_at_the_limit():
     assert sum(made) <= 6 << 20 and max(made) <= 2 << 20
     whole = im._Unbrotli(io.BytesIO(brotli.compress(bytes(range(256)) * 20000)))
     assert b"".join(iter(lambda: whole.read(70001), b"")) == bytes(range(256)) * 20000
+    cut = im._Unbrotli(io.BytesIO(packed[:len(packed) // 2]))
+    with pytest.raises(OSError, match="ends early"):
+        while cut.read(1 << 20):
+            pass
 
 
 @pytest.mark.parametrize("where", ["feed", "package"])
@@ -636,6 +672,7 @@ def test_the_message_always_matches_what_started(w, monkeypatch, trouble):
     elif trouble == "no checksums":
         os.remove(os.path.join(w.source, "installer.db"))
         w.maps = []
+        T.change_record(w.src, lambda r: r["map"].update(signature=None))
     elif trouble != "none":
         shutil.rmtree(w.path("unpatch"))
         w.damage(trouble)

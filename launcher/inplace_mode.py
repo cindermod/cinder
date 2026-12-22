@@ -386,12 +386,12 @@ class _Unbrotli:
         out = []
         while n > 0:
             if self.pos == len(self.buf):
-                b = b""
-                if self.d.can_accept_more_data():
-                    b = self.src.read(1 << 18)
-                    if not b:
-                        break
+                b = self.src.read(1 << 18) if self.d.can_accept_more_data() and not self.d.is_finished() else b""
                 self.buf, self.pos = self.d.process(b, output_buffer_limit=min(self.PIECE, self.left + 1)), 0
+                if not b and not self.buf:
+                    if not self.d.is_finished():
+                        raise OSError("Discord's package ends early")
+                    break
                 self.left -= len(self.buf)
                 if self.left < 0:
                     raise OSError("Discord's package is larger than expected")

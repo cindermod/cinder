@@ -4,13 +4,13 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 
 ## The unpatch record
 
-`cinder-unpatch.json` sits in the build folder it belongs to, so it goes away with the folder when Discord removes an old build. For 2.0.101989 it is about 17 KB.
+`cinder-unpatch.json` sits in the build folder it belongs to, so it goes away with the folder when Discord removes an old build. For 2.0.101989 it is about 40 KB.
 
 ```json
 {
   "format": 1,
   "discord": { "build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable" },
-  "map_sha256": "…",
+  "map": { … },
   "files": {
     "Discord.exe": {
       "stock_sha256": "…", "patched_sha256": "…",
@@ -26,6 +26,8 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 - A stock file is the patched file up to `cut`, with each edit's `stock` bytes put back, followed by `stock_tail`. For `Discord.exe` the tail is the Authenticode certificate that patching removes; the patch map only has its hash.
 - The PE header changes are ordinary edits.
 - `files` is in patch order.
+- `map` is the signed patch map. Its signature vouches for the stock checksums in it, so a restore also works offline and without Discord's own records.
+- Later versions of Cinder may add fields, but keep `format` 1 as long as an older Cinder can still undo the patch with it.
 - `added` lists the files Cinder put there, with their sha256 (and the previous one after a Cinder update). Cinder only replaces or deletes a file that matches, so another program's file under the same name is kept, and the caller is told.
 
 ## `patcher/inplace.py`
@@ -33,14 +35,20 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 | Function | What it does |
 |---|---|
 | `patch(folder, map, expect, add)` | Patches a build folder from a signed map (every check in `mapapply.check_map`) and adds Cinder's own files |
-| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db` or from the signed map. Without one for every file in the record, nothing is done |
-| `unload(folder)` | When `restore` can't run, for example on a full disk: takes only Cinder's own files out, so Discord starts without Cinder |
+| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db`. If those can't be read, it uses the ones in the signed map inside the record. Without one for every file in the record, nothing is done. It says "done" only after every file it has a checksum for matches, also files the record doesn't name |
+| `recover_record(folder, copy)` | Puts a second copy of the record back when the one in the folder is gone or unreadable |
+| `unload(folder, stock)` | When `restore` can't run, for example on a full disk: takes only Cinder's own files out, so Discord starts without Cinder |
 | `set_aside(folder, names)` | Renames another program's file that is in the way of Cinder's, when the user wants that |
 | `check(folder)` | Hashes the files and says what the folder is |
 | `put_stock(folder, stock, members)` | Puts in files from Discord's own package where `restore` can't help, each checked against its stock sha256 |
 | `clean(folder)` | Removes unfinished files a stopped run left behind; `patch` and `restore` do it too |
 
 The record alone never proves that Discord is stock, because anything running as the user can edit it. That is why `restore` compares with checksums from outside, and why Cinder only ever adds or deletes `vpcore.dll` and `vp-symbols.json`.
+
+Two rules follow from that:
+
+- **What Discord's checksums name is Discord's.** If Discord ever ships a file under one of Cinder's names, every function stops before it changes anything.
+- **Unknown is never fine.** A file Cinder can't read is named, and the build is called neither patched nor stock.
 
 `check` goes by the record and answers one of:
 
@@ -49,6 +57,8 @@ The record alone never proves that Discord is stock, because anything running as
 - `patched`
 - `mixed`: a run was cut short, or Discord repaired some of the files. Run `patch` or `restore` again.
 - `broken`: a file is neither stock nor patched. `restore` leaves that file alone, puts all the others back so that Discord no longer loads Cinder, and then says that stock Discord must be reinstalled (`NeedsReinstall`). `patch` refuses. The same goes for a file that the record can't turn back into the stock one.
+
+Each `NeedsReinstall` message is written for the user: what is wrong, whether Discord still starts (as far as Cinder can tell), and that reinstalling Discord brings its own files back.
 
 A record that is damaged, or written by a newer Cinder, also means `NeedsReinstall`, unless every file is stock already. Then `patch` moves the old record aside (`cinder-unpatch.json.damaged-…`) and writes a new one. Without a readable record Cinder can't know whether a file under one of its names is its own. If one is there that differs from the file it wants to add, `patch` stops and names it (`NotOurs`).
 
@@ -68,26 +78,34 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 
 ## The Windows launcher
 
-`launcher/inplace_mode.py` decides, `launcher/cinder.py` calls it. Before every start, and in the sign-in watcher, it makes sure that the installed build is patched, or stock when it can't be. Discord starts either way.
+`Build` in `launcher/inplace_mode.py` decides, and `launcher/cinder.py` calls it before every start and in the sign-in watcher. Two rules run through all of it:
+
+- **A build is called stock only after its files were compared** with Discord's own checksums (`installer.db`, or a signed map), never on the word of Cinder's record.
+- **What the user is told is what starts.** If the stock files can't be put back, Cinder takes at least its own files out, and the message says that some of Discord's files are still changed. If even that fails, it says so.
 
 | Answer | When | What happens |
 |---|---|---|
 | ready | Patched with a signed map and this Cinder's runtime | Discord starts with Cinder, from its own folder |
 | no map | No signed map for this build | The build is stock. The watcher looks again every hour |
 | held | Cinder's patch was undone twice for this build | The build stays stock and the user is told. "Cinder (try again)" starts over |
-| busy | Phoenix is running, or a file is in use | Nothing is changed. The watcher or the next start does it |
-| broken | A file is neither stock nor Cinder's | Everything else goes back to stock. Cinder asks before it downloads Discord's files again |
-| failed | Anything else, such as a full disk | Discord starts as it is, and Cinder tries again next time |
+| busy | Discord is running, or a file is in use | Nothing is changed. The watcher or the next start does it |
+| blocked | Another program's `vpcore.dll` or `vp-symbols.json` is in the way | Cinder asks whether to rename it. Without a yes, Discord starts without Cinder and the file stays |
+| broken | A file is neither stock nor Cinder's, or can't be undone | Everything else goes back to stock. Cinder asks before it downloads Discord's files again |
+| failed | Anything else, such as a full disk or a file that can't be read | Discord starts without Cinder if Cinder's own files can be taken out. The next start tries again |
 
-- **"Running" means any Phoenix build** of that Discord, not only the one to patch, because of the signature check below. The Electron app doesn't count.
-- **Starting without Cinder** (paused build, repeated crashes, `--stock`) puts the stock files back first.
-- **Unchanged builds aren't hashed again.** `launcher-state.json` keeps the size and time of each file once a build is patched.
-- **Undone twice:** the launcher also remembers that a build was fully patched. If it no longer is, something else changed it. A run of Cinder's own that was cut short doesn't count.
-- **Downloading stock files:** the checksums come from Discord's `installer.db`, or from the record. The package comes from Discord's servers, also for older builds.
-- **`Cinder.exe --unpatch`** puts every build back to stock, for the uninstaller. It exits with 0 when done, 3 when Discord is running and 1 when it failed.
-- **Cinder's own updates** wait until a Discord patched in place is closed.
+- **Where:** only for a Discord inside this Windows user's own `%LOCALAPPDATA%`. A folder anywhere else may be shared with other users, so Cinder uses a copy for it.
+- **"Running" means the app of any Phoenix build** of that Discord, because of the signature check below. It is recognised through junctions and short names too. Helper programs get ten seconds to end; the Electron app doesn't count.
+- **After two crashes at start** Cinder asks before it patches anything. "Without Cinder" holds until Discord or Cinder changes: neither a start nor the watcher patches that build again.
+- **Unchanged builds aren't hashed again.** `launcher-state.json` keeps the size, time and file ID of each file.
+- **Undone twice:** the launcher remembers that a build was fully patched. If it no longer is, something else changed it. A run of Cinder's own that was cut short doesn't count.
+- **A second copy of the unpatch record** is in `%LOCALAPPDATA%\Cinder\unpatch`. It goes back into the build folder when the one there is lost, so undoing works offline.
+- **A damaged `launcher.json`** doesn't turn in-place off for a Discord that is patched, and never turns it on.
+- **A refreshed signed map** for the same build is looked for every few hours, and goes in once Discord is closed.
+- **Downloading stock files:** only from Discord's own servers, also after a redirect, also for older builds. Each file is checked against its stock checksum.
+- **`Cinder.exe --unpatch`** turns in-place off for good and puts every build back to stock, for the uninstaller. It exits with 0 only when every build Cinder worked on is stock, with 3 when Discord is running (then nothing has changed), and with 1 when some files aren't Discord's own yet.
+- **Cinder's own updates** wait until a Discord patched in place is closed. If Discord is started in the middle of one, the update stays in and Discord is patched later.
 
-The access-gate patch is not in the signed maps, so an in-place install never has it.
+The access-gate patch is not in the signed maps, so an in-place install never has it. Today's uninstallers don't call `--unpatch` yet; that comes with the installer part, before any installer can turn in-place on.
 
 ## Testing with real files
 

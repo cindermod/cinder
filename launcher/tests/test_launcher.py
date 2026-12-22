@@ -741,6 +741,14 @@ def test_watch_builds_a_new_discord_build_in_a_child(tmp_path):
     assert len(calls) == 1 and "--build-only" in calls[0]
 
 
+def test_watch_looks_for_a_refreshed_map_only_when_the_build_is_current(tmp_path):
+    seen = []
+    with mock.patch.object(cinder, "refresh_map", lambda a, name: seen.append(name)):
+        assert len(_watch(tmp_path, [0], 1)) == 1 and seen == []               # a build to make: nothing else
+        with mock.patch.object(cinder, "check_build", lambda *a, **k: None):
+            assert _watch(tmp_path, [], 2) == [] and len(seen) == 2 and seen[0].startswith("phoenix-")
+
+
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
     calls = _watch(tmp_path, [1, 1, 1], 3)
     assert len(calls) == 1
