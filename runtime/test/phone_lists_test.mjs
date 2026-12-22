@@ -4,7 +4,8 @@ import { startPhone } from "./phone.mjs";
 import { makeLists, PATHS } from "./phone_lists.mjs";
 import { check, done, ok } from "./harness.mjs";
 
-const PICTURES = { "image.inline": {} };   // another part of the client says when it can draw them
+// Other parts of the client, which PlatformIndicators and TypingIndicator also need.
+const PICTURES = { "image.inline": {}, "text.messageHeader": { wanted() { }, answers() { } } };
 const people = n => Object.fromEntries(Array.from({ length: n }, (_, i) => [String(i + 1), { id: String(i + 1), username: `u${i + 1}` }]));
 const group = (title, ids, more = () => ({})) => ({ title, members: ids.map(id => ({ id, ...more(id) })) });
 const texts = (root, type = "Pressable") => root.all(type).map(r => root.text([r]));
@@ -125,11 +126,11 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     check("VoiceOver reads the row as one text", chats.all("Pressable").map(r => r.props.accessibilityLabel), ["u2, unread, Mobile", "a group, unread"]);
     const reads = lists.drawn["svg read"], rows = lists.drawn.UserRow;
     here("4", { mobile: "online" });
-    p.tick(400); await p.settle();
+    p.tick(400); await p.settle(); p.tick(60); await p.settle();
     check("somebody comes online: their row", icons(root).map(x => x.length), [1, 2, 1]);
     check("and nothing else is drawn or read again", [lists.drawn.UserRow, lists.drawn["svg read"]], [rows, reads]);
     here("2", {});
-    p.tick(400); await p.settle();
+    p.tick(400); await p.settle(); p.tick(60); await p.settle();
     check("and goes offline", icons(root).map(x => x.length), [0, 2, 1]);
 }
 {   // ---- channels, with TypingIndicator's and ShowHiddenChannels' own files ----

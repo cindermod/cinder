@@ -53,7 +53,7 @@ export default cinder => {
                 const { React } = ui(cinder);
                 const [, again] = React.useState(0);
                 React.useEffect(() => { redraw = () => again(n => n + 1); }, []);
-                const size = name => slot.useTree(name) ? heights.get(name) || GUESS : 0;
+                const size = name => slot.useTree(name, true) ? heights.get(name) || GUESS : 0;
                 const above = size("above"), inside = size("in");
                 // The list places everything again when it gets other props, so they only change when they must.
                 return React.useMemo(() => {

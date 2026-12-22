@@ -14,15 +14,17 @@ export function slots(cinder) {
     };
     let useStyles;
 
-    // The tree of a place, inside a component of ours or Discord's. null: empty.
-    function useTree(name) {
+    // The tree of a place, inside a component of ours or Discord's. null: empty. With filled: only whether there
+    // is one, so that what asks isn't drawn again when it changes.
+    function useTree(name, filled) {
         const { React } = ui(cinder);
         const [, redraw] = React.useState(0);
-        const shown = trees.get(name) || null;
+        const now = () => filled ? trees.has(name) : trees.get(name) || null;
+        const shown = now();
         const drawn = React.useRef();
         drawn.current = shown;
         React.useEffect(() => {
-            const look = () => { if ((trees.get(name) || null) !== drawn.current) redraw(n => n + 1); };
+            const look = () => { if (now() !== drawn.current) redraw(n => n + 1); };
             if (!watching.has(name)) watching.set(name, new Set());
             watching.get(name).add(look);
             look();
