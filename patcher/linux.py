@@ -163,7 +163,7 @@ def folder_advice(root, owned, linked=False):
 
 def unsafe_base(root):
     """Why root can never be Cinder's folder, or None. Everything Cinder writes and deletes is named from
-    it, --purge deletes all of it, and a relative one is another folder in every working directory."""
+    it, and a relative one is another folder in every working directory."""
     if not os.path.isabs(root):
         return f"CINDER_DATA_DIR has to be a full path, not {root!r}."
     real, home = os.path.realpath(root), os.path.realpath(os.path.expanduser("~"))
