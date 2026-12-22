@@ -653,6 +653,20 @@ def test_only_what_cinder_makes_is_deleted():
         assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
 
 
+def test_an_undo_list_cut_short_goes():
+    from unittest.mock import patch
+    for purge in (False, True):
+        with temp_home() as h:
+            write(os.path.join(h.root, "linux.json"), record(h.root))
+            write(os.path.join(h.root, "installer-undo.new"), "remove\t/x")
+            with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), contextlib.suppress(KeyboardInterrupt):
+                linux.put_file(os.path.join(h.root, "installer-undo"), "remove\t/x\tcinder-install\n")
+            write(os.path.join(h.root, ".installer-undo.mine.cinder-new"), "mine")
+            assert len(os.listdir(h.root)) == 4, os.listdir(h.root)
+            assert quiet_uninstall(h, purge)[0] is None
+            assert sorted(os.listdir(h.root)) == [linux.MARKER, ".installer-undo.mine.cinder-new"], (purge, os.listdir(h.root))
+
+
 def test_the_downloaded_maps_go():
     """Under the names Cinder gives them. Other files in that folder, and a link in its place, stay."""
     import mapapply

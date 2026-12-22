@@ -1926,6 +1926,7 @@ CUT_SHORT = f"linux.json.{EIGHT}.tmp"   # save_conf: the name tempfile makes, an
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
+              "installer-undo.new", f".installer-undo.{EIGHT}.cinder-new",   # (install.sh undo_extras; put_file)
               "install.sh.new", "install.sh.tmp", "install.conf.new", "install.conf.tmp", "symbols-cache.json.new", HASH_CACHE + ".new",
               STATE + ".new", "launcher.json.tmp", "update-request.json.tmp", f"launcher.json.tmp.{SIX}", f"update-request.json.tmp.{SIX}",
               CUT_SHORT, f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
