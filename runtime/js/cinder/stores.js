@@ -2,7 +2,7 @@
 // Fed by core gateway dispatches (READY, GUILD_*, CHANNEL_*, MESSAGE_*, ...) whether or not any
 // plugin is enabled; @webpack/common re-exports them under Vencord's names.
 // Timers here are the stores', not a plugin's (cinder/timers).
-import { setTimeout, setInterval, clearInterval } from "cinder/timers";
+import { setTimeout, setInterval, clearInterval, clearTimeout } from "cinder/timers";
 const C = globalThis.__cinder;
 const N = globalThis.__native;
 
@@ -34,6 +34,43 @@ let namesVersion = 0;
 C.namesVersion = () => namesVersion;
 const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
 
+// ---- drawing again on phones (docs/host-contract.md, "Drawing again") ----
+// Discord's rows there keep what plugins added until they are told to ask again. So whatever the stores learn that a
+// plugin may show says whom it is about; no id: everybody. At most once per 300 ms.
+const TOLD = 300, MANY = 200;
+const drawAbout = new Set();
+let drawEverybody = false, drawTimer = 0;
+function drawAgain(id) {
+    if (!C.host.full()) return;
+    if (!id || drawAbout.size >= MANY) drawEverybody = true; else drawAbout.add(id);
+    drawTimer ||= setTimeout(() => {
+        const ids = drawEverybody ? [] : [...drawAbout];
+        drawTimer = 0;
+        drawEverybody = false;
+        drawAbout.clear();
+        N.decorationsChanged?.(...ids);
+    }, TOLD);
+}
+
+// A timeout that runs out is no event of Discord's, but it changes what may be shown.
+const timeouts = new Map();   // "server/user" -> [user, when it is over]
+let timeoutTimer = 0;
+function drawWhenOver(guildId, id, until) {
+    if (!C.host.full() || !(until > Date.now())) return;
+    timeouts.set(`${guildId}/${id}`, [id, until]);
+    nextTimeout();
+}
+function nextTimeout() {
+    clearTimeout(timeoutTimer);
+    timeoutTimer = 0;
+    if (!timeouts.size) return;
+    const next = Math.min(...[...timeouts.values()].map(([, until]) => until));
+    timeoutTimer = setTimeout(() => {
+        for (const [key, [id, until]] of timeouts) if (until <= Date.now()) { timeouts.delete(key); drawAgain(id); }
+        nextTimeout();
+    }, Math.min(Math.max(next - Date.now(), 0) + 100, 86400000));   // a day at most: a phone's clock can be set
+}
+
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
 function putUser(u) {
     if (!u?.id) return undefined;
@@ -42,6 +79,7 @@ function putUser(u) {
     const user = Object.assign(prev, u);
     user.globalName = user.global_name ?? user.globalName ?? null;
     if (before !== null && before !== userName(user)) namesVersion++;
+    if (before !== userName(user)) drawAgain(u.id);
     user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
     user.isBot ??= () => !!user.bot;
@@ -57,7 +95,10 @@ function putChannel(c, guildId) {
     if (!c?.id) return undefined;
     const old = channels.get(c.id);
     if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    // Who may do what in it, and its name. A new one only when it is open: big servers make threads all the time.
+    const looks = o => `${o.name}\0${JSON.stringify(o.permission_overwrites ?? null)}`, before = old && C.host.full() ? looks(old) : undefined;
     const ch = Object.assign(old ?? {}, c);
+    if (before !== undefined ? before !== looks(ch) : !old && c.id === selectedChannelId) drawAgain();
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
     ch.isDM ??= () => ch.type === 1;
@@ -88,8 +129,12 @@ function putMember(guildId, m) {
     if (!guildId || !uid) return;
     if (m.user) putUser(m.user);
     if (!members.has(guildId)) members.set(guildId, new Map());
-    const mem = Object.assign(members.get(guildId).get(uid) ?? {}, m, { userId: uid, guildId });
+    const old = members.get(guildId).get(uid), looks = o => o && `${o.nick ?? ""}\0${o.roles ?? ""}\0${o.communication_disabled_until ?? ""}`, before = looks(old), rolesBefore = `${old?.roles ?? ""}`;
+    const mem = Object.assign(old ?? {}, m, { userId: uid, guildId });
     mem.nick ??= null;
+    // What you may do yourself decides what is shown about others.
+    if (before !== looks(mem)) drawAgain(uid === me?.id && rolesBefore !== `${mem.roles ?? ""}` ? undefined : uid);
+    if (mem.communication_disabled_until) drawWhenOver(guildId, uid, Date.parse(mem.communication_disabled_until));
     mem.communicationDisabledUntil = mem.communication_disabled_until ?? null;
     mem.joinedAt = mem.joined_at;
     if (!Object.hasOwn(mem, "colorString")) Object.defineProperties(mem, memberColorProps);
@@ -173,6 +218,7 @@ function* putGuildSteps(g) {
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
+    drawAgain();   // roles, the owner
     let k = 0;
     for (const c of g.channels ?? []) { putChannel(c, g.id); if (++k % STEP === 0) yield; }
     for (const t of g.threads ?? []) { putChannel(t, g.id); if (++k % STEP === 0) yield; }
@@ -194,7 +240,7 @@ function presencesChanged() {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        N.decorationsChanged?.();
+        if (!C.host.full()) N.decorationsChanged?.();   // phones: drawAgain()
     }, 300);
 }
 
@@ -203,6 +249,7 @@ function putPresence(p) {
     if (!uid) return;
     if (p.user?.username) putUser(p.user);
     presences.set(uid, { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} });
+    drawAgain(uid);
 }
 
 function putMessage(m) {
@@ -278,7 +325,12 @@ function setRelationship(d) {
     if (d.type !== undefined) relationships.set(id, d.type);
     if (d.user_ignored !== undefined) d.user_ignored ? ignored.add(id) : ignored.delete(id);
     if (d.nickname !== undefined) d.nickname ? nicknames.set(id, d.nickname) : nicknames.delete(id);
+    drawAgain();   // a blocked user can also be one of those who type
 }
+
+const redrawTyping = () => { if (C.host.full()) N.decorationsChanged?.("typing"); };
+const redrawColours = () => { if (C.host.full()) N.requestRedraw?.("color.user"); };
+const redrawChannels = () => { if (C.host.full()) N.requestRedraw?.("text.channelRow"); };
 
 const structuredCloneJson = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 
@@ -350,13 +402,15 @@ const typing = new Map();   // channelId -> Map(userId -> expires at, ms)
 const typingListeners = new Set();
 let typingEarly = null;   // the interceptors' remove functions
 let typingTimer = null;
-function typingChanged() {
+// channelId: where. On a phone the line of who types is asked again, and nothing of a message.
+function typingChanged(channelId = selectedChannelId) {
+    if (channelId === selectedChannelId) redrawTyping();
     for (const fn of typingListeners) { try { C.callOwned(fn); } catch (e) { C.report("TypingStore listener", e); } }
 }
 function stopTyping(channelId, userId) {
     if (typing.get(channelId)?.delete(userId)) {
         if (!typing.get(channelId).size) typing.delete(channelId);
-        typingChanged();
+        typingChanged(channelId);
     }
 }
 function expireTyping() {
@@ -511,7 +565,7 @@ function favorites() {
 }
 
 const handlers = {
-    USER_GUILD_SETTINGS_UPDATE(d) { putGuildSettings(d); },
+    USER_GUILD_SETTINGS_UPDATE(d) { putGuildSettings(d); redrawChannels(); },
     USER_SETTINGS_PROTO_UPDATE(d) {
         if (d?.settings?.type !== 2) return;
         const list = d.settings.proto ? favoritesFromProto(d.settings.proto) : null;
@@ -526,7 +580,7 @@ const handlers = {
         const isNew = !typing.get(d.channel_id).has(d.user_id);
         typing.get(d.channel_id).set(d.user_id, N.now() + 9000);
         typingTimer ??= setInterval(expireTyping, 1000);
-        if (isNew) typingChanged();
+        if (isNew) typingChanged(d.channel_id);
     },
 
     // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
@@ -561,6 +615,7 @@ const handlers = {
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
             if (++k % STEP === 0) yield;
         }
+        drawAgain();   // relationships and more, also without a server
         N.log("info", `stores: READY as ${me?.username}: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
     *READY_SUPPLEMENTAL(d) {
@@ -579,7 +634,7 @@ const handlers = {
     },
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
-    GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
+    GUILD_DELETE(d) { if (!d.unavailable) { drawAgain(); if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
     CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
     GUILD_MEMBER_ADD(d) {
@@ -591,16 +646,18 @@ const handlers = {
     // A guild's active threads, sent when its channel list is opened (threads made before READY
     // that READY didn't list).
     THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
-    GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
+    GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); drawAgain(); },
     GUILD_ROLE_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (!g || !d.role) return;
         if (g.roles?.[d.role.id] && g.roles[d.role.id].name !== d.role.name) namesVersion++;
         (g.roles ??= {})[d.role.id] = withRoleColor(d.role);
+        drawAgain();
     },
-    GUILD_ROLE_DELETE(d) { if (guilds.get(d.guild_id)?.roles?.[d.role_id]) namesVersion++; delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
+    GUILD_ROLE_DELETE(d) { if (guilds.get(d.guild_id)?.roles?.[d.role_id]) namesVersion++; delete guilds.get(d.guild_id)?.roles?.[d.role_id]; drawAgain(); },
     GUILD_MEMBER_REMOVE(d) {
         members.get(d.guild_id)?.delete(d.user?.id);
+        drawAgain(d.user?.id);
         const g = guilds.get(d.guild_id);
         if (g && typeof g.member_count === "number" && g.member_count > 0) g.member_count--;
     },
@@ -638,10 +695,10 @@ const handlers = {
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
-    SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
+    SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); drawAgain(me?.id); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
-    RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
+    RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); nicknames.delete(id); drawAgain(); },
     MESSAGE_CREATE(d) {
         putMessage(d);
         // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
@@ -705,7 +762,12 @@ C.paneChannel = id => {
     const first = !paneKnown;
     paneKnown = true;
     if (id === selectedChannelId && !(first && id)) return;
+    const before = selectedGuildId;
     C.setSelected(id);
+    redrawChannels();   // a plugin may mark the open one differently (TypingIndicator)
+    // A name or the title of a group without an id belongs to the server that is open.
+    if (first || before !== selectedGuildId) redrawColours();
+    redrawTyping();
     C.dispatchFlux?.("CHANNEL_SELECT", { channelId: id ?? null, guildId: selectedGuildId ?? null });
     C.uiSchedule?.();
 };
@@ -1382,5 +1444,7 @@ function accountSwitched() {
         PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
     typingChanged();
+    timeouts.clear();
+    drawAgain();
     for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
 }

@@ -320,6 +320,8 @@
     }
     const unowned = fn => claim(fn, null);
     const ownerOf = fn => fnOwners.get(fn) ?? null;
+    // An option has changed, so what plugins show may be different. Cinder asks for that, not the plugin whose code runs.
+    const redraw = () => runAs(null, () => { N.requestRedraw?.(); });
     // Calls a kept callback under the owner it was added under (null if never claimed).
     const callOwned = (fn, self, ...args) => runAs(ownerOf(fn), fn, self, ...args);
     // Promise continuations: .then/.catch/.finally callbacks added under an owner run under it, so
@@ -729,6 +731,7 @@
             entry.proxy = savingProxy(obj, () => {
                 N.settingSet(s.pluginName, key, JSON.stringify(obj));
                 entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+                if (hostFull()) redraw();
             });
             cache.set(key, entry);
             return entry.proxy;
@@ -749,10 +752,12 @@
                 },
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
+                    const text = JSON.stringify(value ?? null), before = hostFull() && JSON.stringify(read(key) ?? null);
                     cache.delete(key);
-                    N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
+                    N.settingSet(s.pluginName, key, text);
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
+                    if (hostFull() && text !== before) redraw();   // what it shows may depend on it
                     return true;
                 },
                 has: (_, key) => key in def,
@@ -2060,6 +2065,7 @@
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
             refreshHidden(s);
+            if (hostFull()) redraw();
         },
 
         // Metadata for the native plugin registry and settings page. Where the host lacks something

@@ -492,6 +492,23 @@ export default cinder => {
 - **A double tap** (`message.click`) is no drawing: there `cinder.call("click", message)` is right. Discord's own double tap, a reaction, happens unless the answer says `prevented`.
 - An empty file in `react-native/` would claim that the feature is being looked for. Add it when it finds something.
 
+**Drawing again**
+
+A row keeps its answer until something says that the answer may be another one. That says what it is about, and only those questions are asked again (`features/redraw.js`):
+
+| Changed | Asked again |
+| --- | --- |
+| the status, name, nickname, roles or timeout of somebody, also when it runs out | what is about that user |
+| who types, which channel is open, a muted channel | rows of channels, and for the open one the line of who types |
+| another server is open | colours |
+| a role, one that you get or lose yourself, a server and its owner, a blocked user or a friend’s nickname, a new connection, another account | everything |
+| an option of a plugin, a plugin that starts or stops | everything |
+
+- So somebody who types, or somebody who isn’t on screen and comes online, touches no row of a message.
+- A feature says whom a question is about with the fourth argument of `drawn` (`host/features/lib/drawn.js`): an id (or a list, in which `"typing"` stands for who types), `null` for nobody, or `undefined` when that isn’t known. An unknown one is asked with every change about a user.
+- `runtime/test/phone_rows_test.mjs` makes each of these changes with every plugin that draws in rows, also a new one, and compares the rows with what they show after everything was asked again. If your plugin shows something that depends on another event, add that change there.
+- A plugin whose answer depends on something else calls `requestRedraw()` from `@utils/misc` when that changes, or `requestRedraw("text.messageHeader")` with the features it draws in.
+
 `runtime/test/phone_drawn_test.mjs` has an example for every one of these. For React Native, `phone_lists.mjs` has Discord's lists, and counts how often each of its components is drawn. `node --jitless runtime/test/phone_lists_cost.mjs` measures what a hooked row costs.
 
 ### Rows of messages in React Native
@@ -580,7 +597,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
 | `message.authorColor` | The colour of the author’s name on a message. | - | `userColor` | - |
-| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder/stores |
+| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder, cinder/stores |
 | `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui |
 | `image.decode` | The pixels of a picture, to draw on a canvas. | `decodeImage` | - | cinder/canvas |
 | `files.pick` | Let the user choose a file. | `openFile` | `fileDone` | @api/Upload |

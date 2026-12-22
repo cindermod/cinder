@@ -23,12 +23,13 @@ import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserSto
 // Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
 // shows (server nickname, else display name, else username) among the open server's members.
 const MENTION_TTL = 5000;
-let mentionGuild: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
+let mentionGuild: string | undefined, mentionAccount: string | undefined, mentionAt = 0, mentionNames = new Map<string, string>();
 function mentionColor(name: string) {
     const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) return undefined;
-    if (guildId !== mentionGuild || Date.now() - mentionAt > MENTION_TTL) {
-        mentionGuild = guildId; mentionAt = Date.now(); mentionNames = new Map();
+    const account = UserStore.getCurrentUser()?.id;   // another account in the same server looks for itself
+    if (guildId !== mentionGuild || account !== mentionAccount || Date.now() - mentionAt > MENTION_TTL) {
+        mentionGuild = guildId; mentionAccount = account; mentionAt = Date.now(); mentionNames = new Map();
         for (const userId of GuildMemberStore.getMemberIds(guildId)) {
             const member = GuildMemberStore.getMember(guildId, userId);
             const color = member?.colorString || member?.colorStrings?.primaryColor;
@@ -39,6 +40,10 @@ function mentionColor(name: string) {
         }
     }
     return mentionNames.get(name);
+}
+// What Discord says about a role or a member of that server counts at once.
+function forgetNames({ guildId }: { guildId: string; }) {
+    if (guildId === mentionGuild) mentionGuild = undefined;
 }
 
 // Member list group headers ("Name — N"): a hoisted role of the open server with that name.
@@ -108,6 +113,14 @@ export default definePlugin({
     getColorInt(userId: string, channelOrGuildId: string) {
         const colorString = this.getMember(userId, channelOrGuildId)?.member.colorString;
         return colorString && parseInt(colorString.slice(1), 16);
+    },
+
+    flux: {
+        GUILD_ROLE_UPDATE: forgetNames,
+        GUILD_ROLE_DELETE: forgetNames,
+        GUILD_MEMBER_ADD: forgetNames,
+        GUILD_MEMBER_UPDATE: forgetNames,
+        GUILD_MEMBER_REMOVE: forgetNames,
     },
 
     // Cinder: names Phoenix draws in its theme colour.

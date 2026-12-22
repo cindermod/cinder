@@ -8,4 +8,4 @@ import { parts } from "./lib/text.js";
 
 const names = C => C.plugins.some(p => p.started && typeof p.messageReplyName === "function");
 
-export default host => drawn(host, (answered, name, reply) => parts(host.cinder("messageReplyName", JSON.stringify(answered), name, JSON.stringify(reply))), () => names(globalThis.__cinder));
+export default host => drawn(host, (answered, name, reply) => parts(host.cinder("messageReplyName", JSON.stringify(answered), name, JSON.stringify(reply))), () => names(globalThis.__cinder), answered => answered.author?.id);

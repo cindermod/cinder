@@ -29,7 +29,7 @@ export const menu = menus => host => {
     }
     let until = 0;
     return {
-        again() { if (Date.now() < until) host.send("again"); },
+        again({ all, places }, id) { if ((all || places.has(id)) && Date.now() < until) host.send("again"); },   // not for each status or typing user
         from: {
             entries(target) { until = Date.now() + OPEN; return build(target); },
             act(n, target, plugin, id) {

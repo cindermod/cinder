@@ -14,4 +14,4 @@ export default host => drawn(host, (what, guildId, userId, isOwner) => {
 }, plugins => {
     const kinds = [decorates(plugins, "guilds") && "text", crown(plugins) && "crown"].filter(Boolean);
     return kinds.length > 0 && kinds;
-});
+}, (what, guildId, userId) => userId);
