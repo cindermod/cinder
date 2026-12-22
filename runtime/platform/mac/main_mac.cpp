@@ -177,7 +177,7 @@ void open_log(const std::filesystem::path& dir) {
     if (FILE* f = fopen((dir / "log-ids.txt").c_str(), "rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
     g_log = cinder_log_open(dir, "cinder.log", g_log_ids, &refused);
-    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 bool g_start_main = false;   // constant-initialised: set by the constructor, read by init_last.cpp's

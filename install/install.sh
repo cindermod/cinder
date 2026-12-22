@@ -207,6 +207,7 @@ put_log() {
 
 # The first line of every log says what isn't in it. One that begins with another line is from before, and is started
 # again (restart_old_logs in patcher/buildinfo.py). Only in a folder of the user's own; it may be a link to one.
+# Never in the folders inside it (ptb, canary): this script writes no log there, and a link could lead anywhere.
 log_note="Cinder's log (2). "
 restart_old_logs() {
    [ -O "$1" ] || return 0

@@ -1306,7 +1306,7 @@ def print_health(root):
         print("  health     no report yet (written when Discord starts with Cinder)")
     lines = []
     try:
-        for line in buildinfo.read_log(os.path.join(root, "vpcore.log")).splitlines():
+        for line in buildinfo.read_log(root, "vpcore.log").splitlines():
             if "vpcore loaded:" in line:
                 lines = []
             elif (_OFF_LINE.search(line) and "crash reports off" not in line   # (that one is Cinder's choice)

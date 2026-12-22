@@ -55,40 +55,71 @@ LOG_FIRST = LOG_NOTE + "No names, texts, links or ids\n"
 
 
 LOGS = ("vpcore", "cinder", "launcher", "redirect", "install")
+CHANNELS = ("ptb", "canary")    # folders in Cinder's own
 
 
 class NotALog(OSError):
-    """There is something else where a log should be, or in a folder of somebody else's."""
+    """There is something else where a log should be, or in a folder that isn't the user's own."""
 
 
-def open_log(path, create=True):
-    """A log of Cinder's, open for reading and adding, as a file descriptor. Everything that reads, empties or adds to one
-    goes through this. People can put a link to another file there, or a second name of one (a hard link): what is
-    written would go into that file. So it is opened without following a link and then looked at through the open file,
-    and only a regular file with one name counts, in a folder that is the user's own. The folder may be a link: some keep
-    Cinder's data on another disk. Nothing can be swapped in between, as nothing is opened a second time.
+class NotAFolder(NotALog):
+    """The channel's folder is something else: a link, for example."""
+
+
+def open_log(home, name, create=True):
+    """A log of Cinder's in its folder home ("launcher.log", "ptb/launcher.log"), open for reading and adding, as a file
+    descriptor. Everything that reads, empties or adds to one goes through this. People can put a link to another file
+    there, or a second name of one (a hard link): what is written would go into that file. So it is opened without
+    following a link and then looked at through the open file, and only a regular file with one name counts, in a folder
+    that is the user's own. Nothing can be swapped in between, as nothing is opened a second time.
+    home itself may be a link: some keep Cinder's data on another disk. A channel's folder in it may not. Behind such a
+    link can be any folder, and names like install.log exist in many.
 
     NotALog for anything else: that stays exactly as it is, and this log isn't written. There is no other file instead.
     Nobody would look for it, and it would need the same care everywhere. The other logs say so (restart_old_logs).
     FileNotFoundError when there is none and create is False. The same in runtime/core/log_file.h."""
-    folder, name = os.path.split(os.path.abspath(path))
     try:
-        return _open_windows(folder, path, create) if os.name == "nt" else _open_posix(folder, name, create)
+        with _folder(home, name) as (at, file):
+            return _open_windows(at, file, create) if os.name == "nt" else _open_posix(at, file, create)
     except (NotALog, FileNotFoundError):
         raise
     except OSError as e:
-        raise NotALog(e.errno, f"can't be written ({e.strerror})", path) from None
+        raise NotALog(e.errno, f"can't be written ({e.strerror})", name) from None
 
 
-def _open_posix(folder, name, create):
-    at = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+@contextlib.contextmanager
+def _folder(home, name):
+    """The folder of this log, checked and held open: a descriptor, on Windows its path. With the file's name."""
+    channel, file = os.path.split(os.path.normpath(name))
+    if channel and channel not in CHANNELS:
+        raise NotALog(f"no folder of Cinder's: {channel}")
+    if os.name == "nt":
+        with _hold_windows(home, True), _hold_windows(os.path.join(home, channel), False) if channel else contextlib.nullcontext():
+            yield os.path.join(home, channel), file
+        return
+    at = os.open(home, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
     try:
         if os.fstat(at).st_uid != os.geteuid():
             raise NotALog("the folder is somebody else's")
-        # O_NONBLOCK: a pipe with nobody at its other end must not hold up the start.
-        fd = os.open(name, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | (os.O_CREAT if create else 0), 0o600, dir_fd=at)
+        if channel:
+            try:
+                into = os.open(channel, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=at)
+            except FileNotFoundError:
+                raise
+            except OSError:
+                raise NotAFolder("no plain folder") from None
+            os.close(at)
+            at = into
+            if os.fstat(at).st_uid != os.geteuid():
+                raise NotAFolder("the folder is somebody else's")
+        yield at, file
     finally:
         os.close(at)
+
+
+def _open_posix(at, file, create):
+    # O_NONBLOCK: a pipe with nobody at its other end must not hold up the start.
+    fd = os.open(file, os.O_RDWR | os.O_APPEND | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC | (os.O_CREAT if create else 0), 0o600, dir_fd=at)
     st = os.fstat(fd)
     if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or st.st_uid != os.geteuid():
         os.close(fd)
@@ -96,50 +127,71 @@ def _open_posix(folder, name, create):
     return fd
 
 
-def _open_windows(folder, path, create):
-    import ctypes, msvcrt
+def _windows():
+    """The functions of Windows that this needs, and a way to open something."""
+    import ctypes
     from ctypes import wintypes as w
     k, adv = ctypes.WinDLL("kernel32", use_last_error=True), ctypes.WinDLL("advapi32", use_last_error=True)
-    k.CreateFileW.restype, k.CreateFileW.argtypes = w.HANDLE, [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
-    k.CloseHandle.argtypes = [w.HANDLE]
-    k.LocalFree.argtypes = [w.HLOCAL]
-    share_all, backup, itself = 7, 0x02000000, 0x00200000      # FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT
 
-    def handle(name, access, how, flags):
-        h = k.CreateFileW(name, access, share_all, None, how, flags, None)
+    class Info(ctypes.Structure):       # BY_HANDLE_FILE_INFORMATION
+        _fields_ = [("attributes", w.DWORD), ("times", w.DWORD * 6), ("volume", w.DWORD), ("size", w.DWORD * 2), ("links", w.DWORD), ("index", w.DWORD * 2)]
+    ptr = ctypes.POINTER(w.LPVOID)
+    k.CreateFileW.restype, k.CreateFileW.argtypes = w.HANDLE, [w.LPCWSTR, w.DWORD, w.DWORD, w.LPVOID, w.DWORD, w.DWORD, w.HANDLE]
+    k.CloseHandle.argtypes, k.LocalFree.argtypes = [w.HANDLE], [w.HLOCAL]
+    k.GetFileInformationByHandle.argtypes = [w.HANDLE, ctypes.POINTER(Info)]
+    k.GetCurrentProcess.restype = w.HANDLE
+    adv.GetSecurityInfo.argtypes = [w.HANDLE, ctypes.c_int, w.DWORD, ptr, ptr, ptr, ptr, ptr]
+    adv.EqualSid.argtypes, adv.IsWellKnownSid.argtypes = [w.LPVOID, w.LPVOID], [w.LPVOID, ctypes.c_int]
+    adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
+    adv.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
+
+    def handle(path, access, share, how, follow):
+        # FILE_FLAG_BACKUP_SEMANTICS: folders too. FILE_FLAG_OPEN_REPARSE_POINT: a link itself, not what it points to.
+        h = k.CreateFileW(path, access, share, None, how, 0x02000000 | (0 if follow else 0x00200000), None)
         if h == w.HANDLE(-1).value:
             raise ctypes.WinError(ctypes.get_last_error())
         return h
-    at = handle(folder, 0x00020000, 3, backup)     # READ_CONTROL, OPEN_EXISTING: a link to a folder is followed
-    owner, sd = w.LPVOID(), w.LPVOID()
+    return ctypes, w, k, adv, Info, handle
+
+
+@contextlib.contextmanager
+def _hold_windows(folder, follow):
+    """Checks whose folder this is and holds it: until it is let go, nobody can rename it or put a link in its place."""
+    ctypes, w, k, adv, Info, handle = _windows()
+    owner, sd, info = w.LPVOID(), w.LPVOID(), Info()
+    wrong = NotALog if follow else NotAFolder
     try:
-        adv.GetSecurityInfo.argtypes = [w.HANDLE, ctypes.c_int, w.DWORD] + [ctypes.POINTER(w.LPVOID)] * 5
-        adv.EqualSid.argtypes = [w.LPVOID, w.LPVOID]
-        adv.IsWellKnownSid.argtypes = [w.LPVOID, ctypes.c_int]
+        at = handle(folder, 0x80000000, 7 if follow else 3, 3, follow)      # GENERIC_READ; without FILE_SHARE_DELETE
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise wrong(e.errno, f"can't be opened ({e.strerror})") from None
+    try:
+        if not k.GetFileInformationByHandle(at, ctypes.byref(info)) or info.attributes & (0x10 if follow else 0x410) != 0x10:      # a folder, and no link
+            raise wrong("no plain folder")
         if adv.GetSecurityInfo(at, 1, 1, ctypes.byref(owner), None, None, None, ctypes.byref(sd)) or not owner:
-            raise NotALog("nobody knows whose folder it is")
+            raise wrong("nobody knows whose folder it is")
         # The administrators, the system, and everybody (a disk without owners) count as well: nobody else can make those.
         if not any(adv.IsWellKnownSid(owner, kind) for kind in (26, 22, 1)):
             token, me, n = w.HANDLE(), ctypes.create_string_buffer(256), w.DWORD()
-            k.GetCurrentProcess.restype = w.HANDLE
-            adv.OpenProcessToken.argtypes = [w.HANDLE, w.DWORD, ctypes.POINTER(w.HANDLE)]
-            adv.GetTokenInformation.argtypes = [w.HANDLE, ctypes.c_int, w.LPVOID, w.DWORD, ctypes.POINTER(w.DWORD)]
             if not adv.OpenProcessToken(k.GetCurrentProcess(), 8, ctypes.byref(token)):
-                raise NotALog("nobody knows who this is")
+                raise wrong("nobody knows who this is")
             got = adv.GetTokenInformation(token, 1, me, len(me), ctypes.byref(n))      # TokenUser
             k.CloseHandle(token)
             if not got or not adv.EqualSid(owner, ctypes.cast(me, ctypes.POINTER(w.LPVOID))[0]):
-                raise NotALog("the folder is somebody else's")
+                raise wrong("the folder is somebody else's")
+        yield
     finally:
         if sd:
             k.LocalFree(sd)
         k.CloseHandle(at)
-    h = handle(path, 0xC0000000, 4 if create else 3, itself | backup)     # read and write; a link is opened itself, and a folder too
 
-    class Info(ctypes.Structure):       # BY_HANDLE_FILE_INFORMATION
-        _fields_ = [("attributes", w.DWORD), ("times", w.DWORD * 6), ("volume", w.DWORD), ("size", w.DWORD * 2), ("links", w.DWORD), ("index", w.DWORD * 2)]
+
+def _open_windows(folder, file, create):
+    import msvcrt
+    ctypes, w, k, adv, Info, handle = _windows()
+    h = handle(os.path.join(folder, file), 0xC0000000, 7, 4 if create else 3, False)     # to read and write
     info = Info()
-    k.GetFileInformationByHandle.argtypes = [w.HANDLE, ctypes.POINTER(Info)]
     if not k.GetFileInformationByHandle(h, ctypes.byref(info)) or info.attributes & 0x410 or info.links != 1:    # a link or a folder
         k.CloseHandle(h)
         raise NotALog("not a plain file with one name")
@@ -157,11 +209,11 @@ def _restart(fd, fill):
         os.write(fd, LOG_FIRST.encode())
 
 
-def is_plain(path):
-    """Whether there is nothing there, or only a plain file with one name. For renaming, which never follows a link:
-    this only keeps a link or a folder where it is."""
+def _is_plain(at, file):
+    """Whether there is nothing by this name in the folder, or only a plain file with one name. For renaming, which never
+    follows a link: this only keeps a link or a folder where it is."""
     try:
-        st = os.lstat(path)
+        st = os.lstat(os.path.join(at, file)) if os.name == "nt" else os.stat(file, dir_fd=at, follow_symlinks=False)
     except FileNotFoundError:
         return True
     except OSError:
@@ -171,47 +223,49 @@ def is_plain(path):
 
 def restart_old_logs(home):
     """Empties every log in Cinder's folder that is from before, whoever writes it, with the older half of each. Gives
-    those that nobody writes to, because something else is there (open_log)."""
+    what nobody writes to, because it is something else (open_log). A channel's folder is there once, and not its logs."""
     refused = []
-    for folder in ("", "ptb", "canary"):
-        for name in LOGS:
-            for end in (".log", ".log.1"):
-                rel = os.path.join(folder, name + end)
-                try:
-                    fd = open_log(os.path.join(home, rel), create=False)
-                except FileNotFoundError:
-                    continue
-                except OSError:
-                    refused.append(rel)
-                    continue
-                try:
-                    _restart(fd, False)
-                except OSError:
-                    refused.append(rel)
-                finally:
-                    os.close(fd)
+    for channel in ("", *CHANNELS):
+        for name in (log + end for log in LOGS for end in (".log", ".log.1")):
+            name = f"{channel}/{name}" if channel else name
+            try:
+                fd = open_log(home, name, create=False)
+            except FileNotFoundError:
+                continue
+            except NotAFolder:
+                refused.append(channel)
+                break
+            except OSError:
+                refused.append(name)
+                continue
+            try:
+                _restart(fd, False)
+            except OSError:
+                refused.append(name)
+            finally:
+                os.close(fd)
     return refused
 
 
-def log_to(log, path, home):
-    """Sends this logger's lines into the log at path, and starts old logs in home again first. When something else is at
-    path there is no log file, and that is said once."""
+def log_to(log, home, name):
+    """Sends this logger's lines into the log of that name in home, and starts old logs there again first. When something
+    else is in its place there is no log file, and that is said once."""
     refused = restart_old_logs(home)
     try:
-        log.addHandler(LogFile(path))
+        log.addHandler(LogFile(home, name))
     except OSError as e:
         log.addHandler(logging.NullHandler())
         if sys.stderr is not None:
-            print(f"cinder: {os.path.basename(path)} isn't written: {e.args[-1] if len(e.args) == 1 else e.strerror}. "
+            print(f"cinder: {name} isn't written: {e.args[-1] if len(e.args) == 1 else e.strerror}. "
                   "Move away what is there, and Cinder makes a new one.", file=sys.stderr)
-    for rel in refused:
-        if os.path.join(home, rel) != path:
-            log.warning("%s isn't a plain file of Cinder's: it is left as it is, and nothing is written to it", rel)
+    for what in refused:
+        if what != name:
+            log.warning("%s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", what)
 
 
-def read_log(path):
+def read_log(home, name):
     """The text of a log. NotALog when something else is there: that isn't shown as if it was Cinder's."""
-    with os.fdopen(open_log(path, create=False), "rb") as f:
+    with os.fdopen(open_log(home, name, create=False), "rb") as f:
         f.seek(0)
         return f.read().decode("utf-8", "replace").replace("\r\n", "\n")
 
@@ -223,12 +277,13 @@ class LogFormatter(logging.Formatter):
 
 class LogFile(logging.handlers.RotatingFileHandler):
     """A log of Cinder's: cleaned, and with its first line, also after the old half was put aside."""
-    def __init__(self, path):
-        super().__init__(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+    def __init__(self, home, name):
+        self.home, self.log = home, name
+        super().__init__(os.path.join(home, name), maxBytes=1_000_000, backupCount=1, encoding="utf-8")
         self.setFormatter(LogFormatter("%(asctime)s %(levelname)s %(message)s"))
 
     def _open(self):
-        fd = open_log(self.baseFilename)
+        fd = open_log(self.home, self.log)
         try:
             _restart(fd, True)
             return os.fdopen(fd, "a", encoding=self.encoding, errors="replace")
@@ -241,12 +296,17 @@ class LogFile(logging.handlers.RotatingFileHandler):
         if self.stream:
             self.stream.close()
             self.stream = None
-        older = self.baseFilename + ".1"
-        if is_plain(self.baseFilename) and is_plain(older):
-            with contextlib.suppress(OSError):      # another program has it open: it grows on, until it can be renamed
-                os.replace(self.baseFilename, older)
-        else:
-            fd = open_log(self.baseFilename)
+        moved = False
+        with _folder(self.home, self.log) as (at, file):
+            if _is_plain(at, file) and _is_plain(at, file + ".1"):
+                moved = True
+                with contextlib.suppress(OSError):      # another program has it open: it grows on, until it can be renamed
+                    if os.name == "nt":
+                        os.replace(os.path.join(at, file), os.path.join(at, file + ".1"))
+                    else:
+                        os.replace(file, file + ".1", src_dir_fd=at, dst_dir_fd=at)
+        if not moved:
+            fd = open_log(self.home, self.log)
             os.ftruncate(fd, 0)
             os.close(fd)
         self.stream = self._open()
@@ -368,7 +428,7 @@ if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FO
     said = clean_log(sys.stdin.read())
     restart_old_logs(home)
     try:
-        log_fd = open_log(os.path.join(home, "launcher.log"))
+        log_fd = open_log(home, "launcher.log")
         _restart(log_fd, True)
         with os.fdopen(log_fd, "ab") as out:
             out.write(said.encode("utf-8", "replace"))

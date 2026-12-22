@@ -418,7 +418,8 @@ def setup_logging(path=None):
     log.setLevel(logging.INFO)
     if sys.stderr is not None:  # None under pythonw
         log.addHandler(logging.StreamHandler(sys.stderr))
-    buildinfo.log_to(log, path, os.path.join(LOCAL, "Cinder") if path == LOG_PATH else os.path.dirname(path))
+    home = os.path.join(LOCAL, "Cinder") if path == LOG_PATH else os.path.dirname(path)
+    buildinfo.log_to(log, home, os.path.relpath(path, home).replace("\\", "/"))
 
 
 @contextlib.contextmanager

@@ -373,7 +373,7 @@ def setup_logging(path=LOG_PATH):
     log.setLevel(logging.INFO)
     if sys.stderr is not None and sys.stderr.isatty():
         log.addHandler(logging.StreamHandler(sys.stderr))
-    buildinfo.log_to(log, path, os.path.dirname(path))
+    buildinfo.log_to(log, *os.path.split(path))
 
 
 @contextlib.contextmanager

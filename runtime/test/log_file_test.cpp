@@ -84,6 +84,9 @@ int main(int argc, char** argv) {
         const fs::path made = argv[2], letter = made / "links" / "letter.txt";
         if (fs::symlink_status(made / "links" / "vpcore.log").type() != fs::file_type::not_found) check("a link made by the caller", {run(made / "links"), text(letter)}, "no log|" + MINE);
         check("a junction works", {run(made / "junction"), text(made / "disk" / "vpcore.log")}, "written|" + NOTE + "line\n");
+        // "channel" has a junction ptb to the folder "projects" in it, where an install.log of somebody's is.
+        const fs::path log = made / "projects" / "install.log";
+        check("a channel's folder that is a junction", {run(made / "channel"), text(log)}, "written ptb|" + MINE);
     }
     {   // the folder itself is a link: that is how people keep it on another disk
         fs::path real = folder(), link = root / "linked";
@@ -92,14 +95,20 @@ int main(int argc, char** argv) {
         if (ec) printf("SKIP a linked folder: %s\n", ec.message().c_str());
         else check("a linked folder works", {run(link), text(real / "vpcore.log")}, "written|" + NOTE + "line\n");
         check("a folder that isn't there", {run(root / "nowhere")}, "no log");
+        fs::path home = folder(), projects = folder();
+        put(projects / "install.log", MINE); put(projects / "launcher.log.1", MINE);
+        fs::create_directory_symlink(projects, home / "ptb", ec);
+        put(home / "canary", MINE);   // and a file where the other one should be
+        if (!ec) check("a channel's folder that is a link: left alone, and named once", {run(home), text(projects / "install.log"), text(projects / "launcher.log.1"), text(home / "canary")},
+                       "written ptb canary|" + MINE + "|" + MINE + "|" + MINE);
     }
 #ifndef _WIN32
     {   // a pipe, which would hold up the start, and somebody else's folder
         fs::path d = folder();
         mkfifo((d / "vpcore.log").c_str(), 0600);
         check("a pipe", {run(d)}, "no log");
-        bool no = false;
-        if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc/vpcore.log", true, &no)), std::to_string(no), std::to_string(fs::exists("/etc/vpcore.log"))}, "-1|1|0");
+        CinderLogGot got = CinderLogGot::none;
+        if (geteuid() != 0) check("somebody else's folder", {std::to_string(cinder_log_open_fd("/etc", "vpcore.log", true, &got)), std::to_string(got == CinderLogGot::refused), std::to_string(fs::exists("/etc/vpcore.log"))}, "-1|1|0");
     }
 #endif
     printf("%d/%d\n", total - bad, total);

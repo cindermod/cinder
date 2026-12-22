@@ -1,14 +1,16 @@
 // Opening Cinder's logs. People can put anything where a log is expected: a link to another file, a second name of one
 // (a hard link), a folder. What is written there would go into that file. So a log is opened without following a link and
 // then looked at through the open file, and everything that reads, empties or writes it uses that same handle: nothing can
-// be swapped in between. Only a regular file with one name counts, in a folder that is the user's own. The folder may be a
-// link: some keep Cinder's data on another disk.
+// be swapped in between. Only a regular file with one name counts, in a folder that is the user's own. Cinder's folder
+// itself may be a link: some keep its data on another disk. A channel's folder in it (ptb, canary) may not. Behind such a
+// link can be any folder, and names like install.log exist in many.
 // Anything else stays exactly as it is, and that log isn't written. There is no other file instead: nobody would look for
 // it, and it would need the same care everywhere. The other logs say so once. The same in patcher/buildinfo.py (open_log).
 #pragma once
 #include "core/log_clean.h"
 #include <cerrno>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <vector>
 #include <fcntl.h>
@@ -22,40 +24,62 @@
 #include <unistd.h>
 #endif
 
+enum class CinderLogGot { file, none, refused, no_folder };   // no_folder: the channel's folder is something else
+
 #ifdef _WIN32
-// Whose folder it is. A link to one is followed. The administrators, the system, and everybody (a disk without owners)
-// count as well: nobody else can make those.
-inline bool cinder_log_folder_ok(const std::filesystem::path& folder) {
-    HANDLE h = CreateFileW(folder.c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
-                           OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
-    if (h == INVALID_HANDLE_VALUE) return false;
-    PSID owner = nullptr;
-    PSECURITY_DESCRIPTOR sd = nullptr;
+// Checks whose folder this is, and holds it open: until it is let go, nobody can rename it or put a link in its place.
+// The administrators, the system, and everybody (a disk without owners) count as well: nobody else can make those.
+struct CinderLogFolder {
+    HANDLE h = INVALID_HANDLE_VALUE;
     bool ok = false;
-    if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS && owner) {
-        ok = IsWellKnownSid(owner, WinBuiltinAdministratorsSid) || IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinWorldSid);
-        HANDLE token = nullptr;
-        if (!ok && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
-            alignas(TOKEN_USER) BYTE me[256];
-            DWORD n = 0;
-            ok = GetTokenInformation(token, TokenUser, me, sizeof me, &n) && EqualSid(owner, ((TOKEN_USER*)me)->User.Sid);
-            CloseHandle(token);
+    // follow: it may be a link.
+    CinderLogFolder(const std::filesystem::path& folder, bool follow) {
+        h = CreateFileW(folder.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | (follow ? FILE_SHARE_DELETE : 0), nullptr,
+                        OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), nullptr);
+        BY_HANDLE_FILE_INFORMATION info{};
+        if (h == INVALID_HANDLE_VALUE || !GetFileInformationByHandle(h, &info) || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ||
+            (!follow && (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))) return;
+        PSID owner = nullptr;
+        PSECURITY_DESCRIPTOR sd = nullptr;
+        if (GetSecurityInfo(h, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &sd) == ERROR_SUCCESS && owner) {
+            ok = IsWellKnownSid(owner, WinBuiltinAdministratorsSid) || IsWellKnownSid(owner, WinLocalSystemSid) || IsWellKnownSid(owner, WinWorldSid);
+            HANDLE token = nullptr;
+            if (!ok && OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) {
+                alignas(TOKEN_USER) BYTE me[256];
+                DWORD n = 0;
+                ok = GetTokenInformation(token, TokenUser, me, sizeof me, &n) && EqualSid(owner, ((TOKEN_USER*)me)->User.Sid);
+                CloseHandle(token);
+            }
         }
+        if (sd) LocalFree(sd);
     }
-    if (sd) LocalFree(sd);
-    CloseHandle(h);
-    return ok;
-}
+    ~CinderLogFolder() { if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+    CinderLogFolder(const CinderLogFolder&) = delete;
+    CinderLogFolder& operator=(const CinderLogFolder&) = delete;
+};
 #endif
 
-// The log at path, open for reading and adding, or -1. create: make it when there is none. refused: something else is
-// there, or it can't be written.
-inline int cinder_log_open_fd(const std::filesystem::path& path, bool create, bool* refused) {
-    *refused = false;
+// The log of this name in Cinder's folder ("vpcore.log", "ptb/launcher.log"), open for reading and adding, or -1.
+// create: make it when there is none.
+inline int cinder_log_open_fd(const std::filesystem::path& home, const std::string& name, bool create, CinderLogGot* got) {
+    const size_t slash = name.find('/');
+    const std::string channel = slash == std::string::npos ? "" : name.substr(0, slash), file = name.substr(slash == std::string::npos ? 0 : slash + 1);
+    *got = CinderLogGot::refused;
 #ifdef _WIN32
-    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES && !create) return -1;   // none: not even a link
-    *refused = true;
-    if (!cinder_log_folder_ok(path.parent_path())) return -1;
+    auto none = [](const std::filesystem::path& p) {   // not even a link
+        if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) return false;
+        const DWORD why = GetLastError();
+        return why == ERROR_FILE_NOT_FOUND || why == ERROR_PATH_NOT_FOUND;
+    };
+    CinderLogFolder top(home, true);
+    if (!top.ok) { if (!create && none(home)) *got = CinderLogGot::none; return -1; }
+    const std::filesystem::path folder = channel.empty() ? home : home / channel, path = folder / file;
+    std::optional<CinderLogFolder> in;
+    if (!channel.empty()) {
+        in.emplace(folder, false);
+        if (!in->ok) { *got = none(folder) ? CinderLogGot::none : CinderLogGot::no_folder; return -1; }
+    }
+    if (!create && none(path)) { *got = CinderLogGot::none; return -1; }
     // FILE_FLAG_OPEN_REPARSE_POINT: a link is opened itself, not what it points to.
     HANDLE h = CreateFileW(path.c_str(), GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                            create ? OPEN_ALWAYS : OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr);
@@ -67,20 +91,27 @@ inline int cinder_log_open_fd(const std::filesystem::path& path, bool create, bo
         return -1;
     }
     int fd = _open_osfhandle((intptr_t)h, _O_APPEND | _O_NOINHERIT);
-    if (fd < 0) CloseHandle(h);
+    if (fd < 0) { CloseHandle(h); return -1; }
 #else
-    int at = open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (at < 0) { *refused = create || errno != ENOENT; return -1; }
+    int at = open(home.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (at < 0) { if (!create && errno == ENOENT) *got = CinderLogGot::none; return -1; }
     struct stat st {};
-    if (fstat(at, &st) != 0 || st.st_uid != geteuid()) { close(at); *refused = true; return -1; }
+    if (fstat(at, &st) != 0 || st.st_uid != geteuid()) { close(at); return -1; }
+    if (!channel.empty()) {
+        int in = openat(at, channel.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC), why = errno;
+        close(at);
+        if (in < 0) { *got = why == ENOENT ? CinderLogGot::none : CinderLogGot::no_folder; return -1; }
+        at = in;
+        if (fstat(at, &st) != 0 || st.st_uid != geteuid()) { close(at); *got = CinderLogGot::no_folder; return -1; }
+    }
     // O_NONBLOCK: a pipe with nobody at its other end must not hold up the start.
-    int fd = openat(at, path.filename().c_str(), O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0), 0600);
+    int fd = openat(at, file.c_str(), O_RDWR | O_APPEND | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | (create ? O_CREAT : 0), 0600);
     int why = errno;
     close(at);
-    if (fd < 0) { *refused = create || why != ENOENT; return -1; }
-    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid()) { close(fd); *refused = true; return -1; }
+    if (fd < 0) { if (!create && why == ENOENT) *got = CinderLogGot::none; return -1; }
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_nlink != 1 || st.st_uid != geteuid()) { close(fd); return -1; }
 #endif
-    *refused = fd < 0;
+    *got = CinderLogGot::file;
     return fd;
 }
 
@@ -112,13 +143,14 @@ inline void cinder_log_restart(int fd, bool show_ids, bool whole, bool fill) {
 }
 
 // Opens Cinder's own log in its folder, after starting every old one there again. nullptr: something else is in its
-// place. refused: the logs that nobody writes to, by their names under the folder.
+// place. refused: what nobody writes to, by its name under the folder. A channel's folder is there once, and not its logs.
 inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* own, bool show_ids, std::vector<std::string>* refused) {
-    bool no = false;
+    CinderLogGot got = CinderLogGot::none;
     cinder_logs([&](const std::string& name) {
         if (name == own) return;
-        int fd = cinder_log_open_fd(folder / name, false, &no);
-        if (no) refused->push_back(name);
+        int fd = cinder_log_open_fd(folder, name, false, &got);
+        const std::string what = got == CinderLogGot::no_folder ? name.substr(0, name.find('/')) : name;
+        if ((got == CinderLogGot::refused || got == CinderLogGot::no_folder) && (refused->empty() || refused->back() != what)) refused->push_back(what);
         if (fd < 0) return;
         cinder_log_restart(fd, false, false, false);
 #ifdef _WIN32
@@ -127,7 +159,7 @@ inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* ow
         close(fd);
 #endif
     });
-    int fd = cinder_log_open_fd(folder / own, true, &no);
+    int fd = cinder_log_open_fd(folder, own, true, &got);
     if (fd < 0) return nullptr;
     cinder_log_restart(fd, show_ids, true, true);
 #ifdef _WIN32

@@ -59,7 +59,7 @@ static void open_log(const std::wstring& dir) {
     std::vector<std::string> refused;
     g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, &refused);
     g_log_refused = !g_log;
-    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
 void vp_log(const char* fmt, ...) {

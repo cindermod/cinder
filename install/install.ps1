@@ -200,6 +200,15 @@ function Test-PlainLog([string]$Path) {
     if ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) { return $false }
     return (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).LinkType -ne 'HardLink'
 }
+# Cinder's folder may be a link, to another disk for example. A channel's folder in it (ptb, canary) may not: behind such a
+# link can be any folder, and names like install.log exist in many. Nothing there counts as a log.
+function Test-LogFolder([string]$Path) {
+    if ($Path -ieq (Join-Path $script:LocalAppData 'Cinder')) { return $true }
+    try { $a = [IO.File]::GetAttributes($Path) }     # of a link itself
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { return $false }
+    return ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) -eq [IO.FileAttributes]::Directory
+}
 # These lines become the log at Path.
 function Set-Log([string]$Path, [string[]]$Lines) {
     $new = Join-Path (Split-Path $Path) ('.log-' + [Guid]::NewGuid().ToString('N'))
@@ -217,6 +226,10 @@ $script:LogFirst = $script:LogNote + 'No names, texts, links or ids'
 function Restart-OldLogs {
     $root = Join-Path $script:LocalAppData 'Cinder'
     foreach ($folder in $root, (Join-Path $root 'ptb'), (Join-Path $root 'canary')) {
+        if (-not (Test-LogFolder $folder)) {
+            if ($folder -ine $script:CinderHome) { W "  $folder isn't a plain folder: the logs in it are left as they are." 'Yellow' }   # else Keep-Log says it
+            continue
+        }
         foreach ($name in 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
             foreach ($end in '.log', '.log.1') {
                 $old = Join-Path $folder ($name + $end)
@@ -237,8 +250,10 @@ function Keep-Log([string]$Result) {
         if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Log $keep (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) }
         elseif ($Uninstall -and $Result -eq 'ok') { return }   # the uninstall took install.log away with the rest
         else {
-            if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
+            $own = Test-LogFolder $script:CinderHome
+            if ($own -and -not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
             Restart-OldLogs
+            if (-not $own) { W "  This run isn't logged: $($script:CinderHome) isn't a plain folder. Only the Cinder folder itself may be a link." 'Yellow'; return }
             if (-not (Test-PlainLog $keep)) { W "  This run isn't logged: $keep isn't a plain file. Move away what is there." 'Yellow'; return }
             if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB -and (Test-PlainLog "$keep.1")) {
                 [IO.File]::Delete("$keep.1")
