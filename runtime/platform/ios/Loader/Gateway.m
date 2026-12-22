@@ -41,9 +41,13 @@ static const int64_t kSafeSeconds = 10;
     CinderBuffer _unpacked, _filtered;
 }
 
+static BOOL isMessage(NSString *type) {
+    return [@[@"READY", @"MESSAGE_CREATE", @"MESSAGE_UPDATE", @"MESSAGE_DELETE", @"MESSAGE_DELETE_BULK"] containsObject:type];
+}
+
 static bool isWanted(void *context, int event) {
     CinderGatewayReader *reader = (__bridge CinderGatewayReader *)context;
-    return !reader->_wanted || [reader->_wanted containsObject:@(CinderGatewayEventName(event))];
+    return !reader->_wanted || (reader.onMessage && isMessage(@(CinderGatewayEventName(event)))) || [reader->_wanted containsObject:@(CinderGatewayEventName(event))];
 }
 
 static void isReady(void *context, const char *id, size_t length) {
@@ -209,6 +213,7 @@ static const char *sessionName(void *context, const char *id, size_t length) {
         [frame appendBytes:"}" length:1];
         NSString *string = [[NSString alloc] initWithData:frame encoding:NSUTF8StringEncoding];
         if (!string) return [self stop:@"broken"];
+        if (isMessage(type) && self.onMessage) self.onMessage(type, string);
         if (_event) [self pass:type frame:string];
         else if ((_heldBytes += frame.length) > kMostHeld) return [self stop:@"behind"];
         else [_held addObject:@[type, string]];

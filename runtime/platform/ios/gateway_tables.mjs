@@ -27,6 +27,6 @@ export function gatewayTables() {
 ${tables.join("\n")}
 static const Shape kShapes[] = {${shapes.map((_, i) => `{kFields${i}, sizeof kFields${i} / sizeof(Field)}`).join(", ")}};
 static const Event kEvents[] = {${events.join(", ")}};
-enum { kEventCount = ${events.length} };
+enum { kEventCount = ${events.length}, kMessageShape = ${shapeNames.indexOf("message")} };
 `;
 }

@@ -35,6 +35,10 @@ typedef enum {
 /// the list, or CinderGatewayResumed when Discord continued an earlier connection, or -1.
 enum { CinderGatewayResumed = -2 };
 CinderGatewayResult CinderFilterGateway(const char *json, size_t length, const CinderGatewayAsk *ask, CinderBuffer *out, int *event);
+
+/// The same for messages as Discord's API returns them: one, or a list. `out` has the same with the fields
+/// a message has in gateway.json.
+CinderGatewayResult CinderFilterMessages(const char *json, size_t length, CinderBuffer *out);
 #ifdef __cplusplus
 }
 #endif

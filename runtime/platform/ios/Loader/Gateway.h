@@ -23,6 +23,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)start:(void (^)(NSString *type, NSString *frame))event state:(void (^)(NSString *state))state;
 /// Sizes, once each, as fixed words: "window-<n>" (the stream asks for 2^n bytes) and "ready-<n>mb".
 @property(atomic, copy, nullable) void (^onSize)(NSString *word);
+/// READY and what happens to messages (create, update, delete), whatever is wanted. On the reader's queue, before `event`.
+@property(atomic, copy, nullable) void (^onMessage)(NSString *type, NSString *frame);
 /// Which types to pass on. Until the first call, every one in gateway.json is.
 - (void)want:(NSArray<NSString *> *)types;
 

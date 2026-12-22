@@ -205,7 +205,6 @@ static bool copy(Scan *s, bool allowPlain, int shape, int depth) {
     return !s->broken;
 }
 
-
 CinderGatewayResult CinderFilterGateway(const char *json, size_t length, const CinderGatewayAsk *ask, CinderBuffer *out, int *event) {
     out->length = 0;
     *event = -1;
@@ -256,5 +255,20 @@ CinderGatewayResult CinderFilterGateway(const char *json, size_t length, const C
     Scan c = {d, dEnd, ask, out, false};
     bool copied = copy(&c, false, kEvents[found].shape, 0);
     if (c.broken) return CinderGatewayBroken;
+    return copied ? CinderGatewayPassed : CinderGatewaySkipped;
+}
+
+// A message has no sessions in it.
+static const char *noSession(void *context, const char *id, size_t length) {
+    (void)context; (void)id; (void)length;
+    return "other-device";
+}
+
+CinderGatewayResult CinderFilterMessages(const char *json, size_t length, CinderBuffer *out) {
+    static const CinderGatewayAsk ask = {.session = noSession};
+    out->length = 0;
+    Scan s = {json, json + length, &ask, out, false};
+    bool copied = copy(&s, false, kMessageShape, 0);
+    if (s.broken || peek(&s) || s.at != s.end) return CinderGatewayBroken;
     return copied ? CinderGatewayPassed : CinderGatewaySkipped;
 }
