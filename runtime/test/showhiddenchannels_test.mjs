@@ -27,7 +27,7 @@ const C = bootCinder({
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => true, modalClose: key => { closed.push(key); return true; },
 });
-const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore, FluxDispatcher, VoiceStateStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
+const [{ default: Plugin, settings, formatDuration, hidden }, { ChannelStore, FluxDispatcher, PermissionStore, VoiceStateStore }] = await bundle(["plugins/showHiddenChannels", "@webpack/common"]);
 C.sync();
 
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); C.tick?.(); };
@@ -450,6 +450,24 @@ check("durations", [formatDuration(4320, "minutes"), formatDuration(90, "seconds
     C.flux("GUILD_CREATE", JSON.stringify({ op: 0, t: "GUILD_CREATE", d: server }));
     out = intercepted("CHANNEL_UPDATE", { ...list[3], guild_id: big, name: "renamed" });
     check("a changed channel is shown, without looking at who is in voice", [!!mine(out), copies, people], [true, 0, 0]);
+
+    // 40 servers with random roles and overwrites: hidden is exactly what the stores' own permissions say you can't see.
+    let seed = 7;
+    const rnd = n => (seed = Math.imul(seed ^ seed >>> 15, 0x2c1b3c6d) + 0x9e3779b9 >>> 0, seed % n), bits = () => rnd(12) === 0 ? "8" : rnd(2) ? VIEW : "0";
+    const differ = [];
+    let total = 0;
+    for (let g = 0; g < 40; g++) {
+        const gid = `88${g}`, its = Array.from({ length: 6 }, (_, k) => ({ id: `${gid}r${k}`, permissions: bits() })), list = Array.from({ length: 25 }, (_, k) => ({
+            id: `${gid}0${k}`, type: 0, name: "c", permission_overwrites: [gid, ...its.map(r => r.id), ME, "other"].filter(() => rnd(3) === 0)
+                .map(id => { const x = rnd(3); return { id, type: id === ME || id === "other" ? 1 : 0, allow: x === 0 ? VIEW : "0", deny: x === 1 ? VIEW : "0" }; }) }));
+        const s = { id: gid, name: "r", owner_id: rnd(10) ? "9" : ME, roles: [{ id: gid, permissions: bits() }, ...its], channels: list, voice_states: [],
+            members: [{ user: { id: ME, username: "u" }, roles: its.filter(() => rnd(2)).map(r => r.id) }] };
+        C.flux("GUILD_CREATE", JSON.stringify({ op: 0, t: "GUILD_CREATE", d: s }));
+        const can = new Set(list.filter(c => PermissionStore.can(1n << 10n, ChannelStore.getChannel(c.id))).map(c => c.id));
+        C.intercept("GUILD_CREATE", JSON.stringify({ op: 0, t: "GUILD_CREATE", d: s }));
+        for (const c of list) { total++; if (hidden.has(c.id) === can.has(c.id)) differ.push(c.id); }
+    }
+    check(`${total} channels with random permissions: hidden is what you can't see`, differ, []);
 
     settings.store.channelFilter = 2;   // voice channels with users
     await drain();
