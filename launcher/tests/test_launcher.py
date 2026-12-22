@@ -703,6 +703,7 @@ def test_launcher_error_offers_discord_without_cinder(tmp_path):
     boxes, started = [], []
     with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
             mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "use_channel"), \
             mock.patch.object(cinder, "setup_logging", lambda: None), \
             mock.patch.object(cinder, "launch", lambda a: 1 / 0), \
             mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES), \
@@ -799,32 +800,37 @@ def test_the_stock_marker_goes_only_when_its_discord_is_gone(tmp_path):
 
 
 def test_the_watcher_takes_links_back_only_from_the_stock_discord_cinder_started(tmp_path):
-    """stock_started names one process. Another stock Discord is the user's own and keeps discord://."""
-    mark = {"at": "x", "pid": 4711, "born": 1}
-    for name, running, born, took, left in (
-            ("runs", [4711], 1, True, True),
-            ("runs beside another", [4711, 5], 1, True, True),
-            ("ended", [], 1, True, False),                  # once more, or stock would keep it for good
-            ("another later", [5], 1, False, False),
-            ("its id again", [4711], 2, False, False)):
+    """stock_started names one process. Another stock Discord is the user's own and keeps discord://.
+    (What reassert_url_handler does with the folder it gets has a test of its own.)"""
+    good = {"at": "x", "pid": 4711, "born": 1}
+    for name, mark, running, born, took, left in (
+            ("runs", good, [4711], 1, True, True),
+            ("runs beside another", good, [4711, 5], 1, True, True),
+            ("ended", good, [], 1, True, False),                  # once more, or stock would keep it for good
+            ("another later", good, [5], 1, False, False),
+            ("its id again", good, [4711], 2, False, False),
+            ("start time unknown now", good, [4711], None, False, False),
+            ("start time never known", {"at": "x", "pid": 4711, "born": None}, [4711], None, False, False),
+            ("no start time", {"at": "x", "pid": 4711}, [4711], None, False, False),
+            ("a list for an id", {"at": "x", "pid": [4711], "born": 1}, [4711], 1, False, False),
+            ("a text for an id", {"at": "x", "pid": "4711", "born": 1}, [4711], 1, False, False),
+            ("an older Cinder's", "2026-12-22T11:49:39Z", [4711], 1, False, False),
+            ("a list", [4711], [4711], 1, False, False)):
         d = tmp_path / name
         os.mkdir(d)
         e = Env(d)
         with open(e.state, "w") as f:
             json.dump({"stock_started": mark}, f)
-        exe, a = os.path.join(e.src_dir, "Discord.exe"), e.args()
-        reg = {"shell\\open\\command": f'"{exe}" --url -- "%1"'}
-        stock = dict(reg)
+        exe, a, asked = os.path.join(e.src_dir, "Discord.exe"), e.args(), []
         with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_procs", lambda a: dict.fromkeys(running, exe)), \
              mock.patch.object(cinder.updater, "process_born", lambda pid: born), \
-             mock.patch.object(cinder.reassert_url_handler, "__defaults__", (reg.get, reg.__setitem__, None, ())):
-            cinder.take_links_back(a, {"url_handler": "cinder"})
-            assert (reg["shell\\open\\command"] == "cinder") == took, name
+             mock.patch.object(cinder, "reassert_url_handler", lambda cfg, stock_dirs=(): asked.append(list(stock_dirs))):
+            cinder.take_links_back(a, {})
+            assert asked == [[e.source] if took else []], (name, asked)
             assert ("stock_started" in cinder.load_state()) == left, name
-            reg.update(stock)       # later the user starts Discord without Cinder
-            if not left:
-                cinder.take_links_back(a, {"url_handler": "cinder"})
-                assert reg == stock, name
+            if not left:        # later the user starts Discord without Cinder
+                cinder.take_links_back(a, {})
+                assert asked[1:] == [[]], name
 
 
 def test_a_process_is_named_by_its_id_and_start_time(tmp_path):

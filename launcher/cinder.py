@@ -806,8 +806,11 @@ def is_stock(a, exe):
 
 def marked_runs(mark, procs):
     """Whether the stock Discord that "stock_started" names is among procs (discord_procs): the same
-    process, not another one that got its id later."""
-    return isinstance(mark, dict) and mark.get("pid") in procs and mark.get("born") == updater.process_born(mark["pid"])
+    process, not another one that got its id later. A mark that doesn't say when it started names none."""
+    pid, born = (mark.get("pid"), mark.get("born")) if isinstance(mark, dict) else (None, None)
+    if type(pid) is not int or type(born) is not int:      # (launcher-state.json can hold anything)
+        return False
+    return pid in procs and updater.process_born(pid) == born
 
 
 def take_links_back(a, cfg):
