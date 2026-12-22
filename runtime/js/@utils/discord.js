@@ -35,11 +35,13 @@ export const insertTextIntoChatInputBox = text => {
     showToast("Copied to clipboard (paste it into the message box)");
 };
 export const fetchUserProfile = async () => undefined;
-// Vencord: confirmAction. Asks in a window and resolves to the answer; closing the window is a no.
+// Vencord: confirmAction. Asks in a window and resolves to the answer; closing the window is a no,
+// but not once onConfirm runs: what it does can't be called back, so the answer is how it ends.
 // Where Cinder can't open a window (macOS for now) the answer is no as well: what a plugin asks
 // about must not happen unasked.
 export function confirmAction({ variant, confirmText, title, cancelText, subtitle, onConfirm, onCancel, onCloseCallback }) {
     return new Promise((res, rej) => {
+        let confirmed = false;
         const wrap = (fn, value) => async (...args) => {
             try {
                 await fn?.(...args);
@@ -50,7 +52,9 @@ export function confirmAction({ variant, confirmText, title, cancelText, subtitl
         };
         const key = openModal(props => globalThis.__cinder.h(ConfirmModal, {
             ...props, variant, confirmText, cancelText, title, subtitle,
-            onConfirm: wrap(onConfirm, true), onCancel: wrap(onCancel, false), onCloseCallback: wrap(onCloseCallback, false),
+            onConfirm: (...args) => { confirmed = true; return wrap(onConfirm, true)(...args); },
+            onCancel: wrap(onCancel, false),
+            onCloseCallback: () => confirmed ? onCloseCallback?.() : wrap(onCloseCallback, false)(),
         }));
         if (!hasModalOpen(key)) {
             showToast("Nothing was done: Cinder can't ask in a window here yet", "failure");
