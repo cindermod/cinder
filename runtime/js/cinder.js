@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate host keys markdown rest stores timers ui url welcome",
+        "cinder": "canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -143,7 +143,7 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
-        ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
+        ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
         ["speech", "", "Speak a text aloud"],
@@ -762,14 +762,16 @@
 
     // Vencord's isSettingHidden / isSettingDisabled for settings with a hidden() or disabled()
     // function: the keys they hide or disable now go to the settings page (N.optionState). Static
-    // `hidden` options are left out in describe().
+    // `hidden` options are left out in describe(). An option with unavailable: "why", for something of
+    // Vencord's that Cinder doesn't have, is always disabled.
     function refreshHidden(s) {
         if (!s?.pluginName || !N.optionState) return;
         const keysWhere = prop => Object.entries(s.def).filter(([key, d]) => {
+            if (prop === "disabled" && d?.unavailable) return true;
             if (typeof d?.[prop] !== "function") return false;
             try { return !!runAs(settingsOwner(s.pluginName), d[prop], s); } catch (e) { report(`${s.pluginName} setting ${key} ${prop}`, e); return false; }
         }).map(([key]) => key);
-        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function")) return;
+        if (!Object.values(s.def).some(d => typeof d?.hidden === "function" || typeof d?.disabled === "function" || d?.unavailable)) return;
         N.optionState(s.pluginName, JSON.stringify({ hidden: keysWhere("hidden"), disabled: keysWhere("disabled") }));
     }
 
@@ -2217,6 +2219,9 @@
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
                             ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
+                        // Its page says why it can't be used, and shows what somebody has saved. Its default would look as if it was on.
+                        ...(d.unavailable ? { unavailable: true, description: `${String(d.description ?? "").trim().replace(/([^.!?)])$/, "$1.")} ${d.unavailable}`.trim(),
+                            ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
                     })),
             })));
         },

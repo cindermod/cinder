@@ -34,7 +34,8 @@ const settings = definePluginSettings({
     },
     hidePremiumOffersCount: {
         type: OptionType.BOOLEAN,
-        description: "Hide nitro offers count (no effect on Cinder yet)",
+        description: "Hide nitro offers count",
+        unavailable: "Not on Cinder yet: the offers still count.",
         default: true,
         restartNeeded: true
     }

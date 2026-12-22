@@ -135,7 +135,8 @@ const settings = definePluginSettings({
     },
     useDevIcon: {
         type: OptionType.SELECT,
-        description: "How to show language icons on codeblocks (not on Cinder yet)",
+        description: "How to show language icons on codeblocks",
+        unavailable: "Not on Cinder yet: only the colors of the code change.",
         options: [
             { label: "Disabled", value: DeviconSetting.Disabled },
             { label: "Colorless", value: DeviconSetting.Greyscale, default: true },

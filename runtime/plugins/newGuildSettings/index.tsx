@@ -61,7 +61,8 @@ const settings = definePluginSettings({
         default: true
     },
     showAllChannels: {
-        description: "Show all channels automatically (not available on Phoenix yet)",
+        description: "Show all channels automatically",
+        unavailable: "Not on Cinder yet: a new server shows the channels that Discord picks.",
         type: OptionType.BOOLEAN,
         default: true
     }

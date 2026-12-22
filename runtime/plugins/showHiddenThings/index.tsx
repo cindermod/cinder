@@ -25,9 +25,10 @@ import { GuildMemberStore, Menu, PermissionStore } from "@webpack/common";
 
 const MODERATE_MEMBERS = 1n << 40n;
 
-const opt = (description: string) => ({
+const opt = (description: string, unavailable?: string) => ({
     type: OptionType.BOOLEAN,
     description,
+    unavailable,
     default: true,
     restartNeeded: true
 } satisfies PluginSettingDef);
@@ -39,7 +40,7 @@ const settings = definePluginSettings({
         description: "Show when a server's invites are paused, in the server's right-click menu.",
         default: true
     },
-    showModView: opt("Show the member mod view context menu item in all servers. (not on Cinder yet)")
+    showModView: opt("Show the member mod view context menu item in all servers.", "Not on Cinder yet: Cinder can't open that view.")
 });
 
 // A clock (Material "schedule", Apache-2.0), in Discord's danger red. Where icons can't be drawn, its label.
