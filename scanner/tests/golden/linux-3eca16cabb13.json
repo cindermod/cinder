@@ -476,6 +476,10 @@
     "chat_pane_type_id": {
       "rva": 24076016,
       "head": "7be0f60259e3898ad9590c6f70bbbd26"
+    },
+    "tokio_enter": {
+      "rva": 423282183,
+      "head": "415741564154534883ec184989f64889"
     }
   },
   "fields": {
@@ -518,6 +522,8 @@
     "menu_ctx_message": 64,
     "menu_user_by_kind": 1,
     "row_message_id": 2040,
-    "window_modifiers": 17382
+    "window_modifiers": 17382,
+    "tokio_context": -5088,
+    "rest_opts_size": 672
   }
 }

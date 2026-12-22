@@ -77,9 +77,14 @@ uint8_t* cinder_exe_hi();   // platform/linux/win32.cpp: end of Phoenix's mapped
 bool cinder_exe_readable(const void* p, size_t n);   // platform/linux/win32.cpp: inside one PT_LOAD segment
 uint8_t* cinder_exe_end() { return g_exe ? cinder_exe_hi() : nullptr; }
 // Linux Phoenix allocates with glibc's malloc/aligned_alloc (no custom global allocator), so
-// __rust_dealloc(ptr, size, align) is free(ptr): Cinder provides it on every build, no finder.
+// __rust_alloc and __rust_dealloc(ptr, size, align) = free(ptr) are Cinder's own on every build, no
+// finder.
+static void* cinder_rust_alloc(size_t size, size_t align) {
+    return align <= 16 ? malloc(size) : aligned_alloc(align, (size + align - 1) & ~(align - 1));
+}
 static void cinder_rust_dealloc(void* p, size_t, size_t) { free(p); }
 static uint8_t* builtin_symbol(const char* name) {
+    if (strcmp(name, "rust_alloc") == 0) return (uint8_t*)&cinder_rust_alloc;
     if (strcmp(name, "rust_dealloc") == 0) return (uint8_t*)&cinder_rust_dealloc;
     return nullptr;
 }
