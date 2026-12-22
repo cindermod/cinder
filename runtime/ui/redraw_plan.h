@@ -26,14 +26,20 @@ public:
     void want_workspace() { workspace_ = kWorkspaceFrames; }
 
     // UI thread, once a frame. The narrow redraws go first: after a click that needs both, the
-    // switch moves in this frame and the rest of the window follows in the next ones.
+    // switch moves in this frame and the rest of the window follows in the next ones. Only one frame
+    // ahead, so a view asked for in every frame (a dragged scrollbar) doesn't hold the window back.
     RedrawFrame next() {
         RedrawFrame f;
-        f.page = take(page_);
-        f.pane = take(pane_);
-        f.workspace = take(workspace_);
+        if (narrow_last_ && take(window_)) f.window = true;
+        else {
+            f.page = take(page_);
+            f.pane = take(pane_);
+            f.workspace = take(workspace_);
+            if (!f.any() && take(window_)) f.window = true;
+        }
         // Phoenix's cached views may outlive a forced frame, so Cinder's is notified with it.
-        if (!f.any() && take(window_)) f.window = f.page = true;
+        if (f.window) { take(page_); f.page = true; }
+        narrow_last_ = f.any() && !f.window;
         return f;
     }
 
@@ -46,4 +52,5 @@ private:
         return true;
     }
     std::atomic<int> window_{0}, page_{0}, pane_{0}, workspace_{0};
+    bool narrow_last_ = false;   // UI thread: the last frame redrew views only
 };

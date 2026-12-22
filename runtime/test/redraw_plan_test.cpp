@@ -61,6 +61,19 @@ int main() {
     plan.want_window();
     CHECK(frames(plan, 3) == "W W -");
 
+    // A page asked for before every frame takes turns with a waiting window redraw, and what a
+    // window frame shows with it is not drawn again.
+    plan.want_window();
+    std::string dragged;
+    for (int i = 0; i < 6; i++) { plan.want_page(); dragged += frames(plan, 1); }
+    CHECK(dragged == "pWpWpp");
+    CHECK(frames(plan, 1) == "-");
+    // The other views keep their request through a window frame.
+    plan.want_window();
+    plan.want_workspace();
+    plan.want_pane();
+    CHECK(frames(plan, 5) == "cs W s W -");
+
     // From another thread: whatever was changed before a request is seen by a frame that redraws for it.
     std::atomic<int> value{0};
     std::atomic<bool> done{false};
