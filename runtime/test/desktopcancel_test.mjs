@@ -8,9 +8,10 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 const SEND = "req:POST /channels/:id/messages";
 const logs = [], toasts = [];
 let now = 1000;
+const off = new Set();   // plugins switched off
 const settled = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, log: (l, t) => logs.push([l, String(t)]),
+    now: () => now, pluginEnabled: n => !off.has(n), log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, toast: m => { toasts.push(String(m)); return true; },
 }, { allowErrors: /Listener encountered|boom/ });
@@ -139,6 +140,19 @@ reset();
 check("never answers: kept in the box at once", C.preSend("keyhang", "1"), "CANCEL");
 now += 5000; C.tick(); await settled();
 check("... the toast after 5 s", /GuardLate.*keys.*took too long/.test(toasts[0] ?? ""), true);
+
+// ---- a protecting listener switched off while it works in the background: left out, finished or failed
+for (const [how, end] of [["fails", g => g.no(new Error("boom"))], ["finishes", g => g.ok()]]) {
+    reset();
+    const text = `keylate off ${how}`;
+    check(`switched off while it works, then ${how}: kept in the box for now`, C.preSend(text, "3"), "CANCEL");
+    off.add("GuardLate"); C.syncOne("GuardLate");
+    end(gates.late); await settled();
+    check(`... then ${how}: no not-sent toast, the others ran, Enter asked for`,
+        [toasts.some(t => /not sent|GuardLate/.test(t)), toasts.length === 1 && /press Enter/.test(toasts[0])], [false, true]);
+    check(`... Enter again: sent, without its change`, [C.preSend(text, "3"), rest(text).content], ["", text]);
+    off.delete("GuardLate"); C.syncOne("GuardLate");
+}
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
 reset();
