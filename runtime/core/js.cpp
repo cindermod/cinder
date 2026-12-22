@@ -632,26 +632,30 @@ JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 #endif
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
+// The width, height and radius after an image's address. False when one of them can't be a number.
+bool image_size(JSContext* ctx, int argc, JSValueConst* argv, float* size) {
+    for (int i = 0; i < 3; i++) {
+        double v = 0;
+        if (i + 1 < argc && JS_ToFloat64(ctx, &v, argv[i + 1]) < 0) { JS_FreeValue(ctx, JS_GetException(ctx)); return false; }
+        if (v != v) return false;
+        size[i] = (float)(v > 1e6 ? 1e6 : v < -1e6 ? -1e6 : v);   // both are out of range (inline_icons.cpp), and fit in a float
+    }
+    return true;
+}
 // imageMarker(url, w, h, radius): marker text that draws an image (Vencord's <img>) w x h px from
 // its top-left ("" if unavailable). See core/inline_icons.cpp.
 JSValue n_image_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    if (argc < 3) return JS_NewString(ctx, "");
-    double w = 0, h = 0, r = 0;
-    JS_ToFloat64(ctx, &w, argv[1]);
-    JS_ToFloat64(ctx, &h, argv[2]);
-    if (argc > 3) JS_ToFloat64(ctx, &r, argv[3]);
+    float size[3];
+    if (argc < 3 || !image_size(ctx, argc, argv, size)) return JS_NewString(ctx, "");
     bool in_text = argc > 4 && JS_ToBool(ctx, argv[4]) > 0;
-    std::string m = inline_image_marker(arg_str(ctx, argv[0]), (float)w, (float)h, (float)r, in_text);
+    std::string m = inline_image_marker(arg_str(ctx, argv[0]), size[0], size[1], size[2], in_text);
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
 // imageReady(url, w, h, radius): whether the image of that marker is loaded and can be drawn.
 JSValue n_image_ready(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    if (argc < 4) return JS_FALSE;
-    double w = 0, h = 0, r = 0;
-    JS_ToFloat64(ctx, &w, argv[1]);
-    JS_ToFloat64(ctx, &h, argv[2]);
-    JS_ToFloat64(ctx, &r, argv[3]);
-    return JS_NewBool(ctx, inline_image_ready(arg_str(ctx, argv[0]), (float)w, (float)h, (float)r));
+    float size[3];
+    if (argc < 3 || !image_size(ctx, argc, argv, size)) return JS_FALSE;
+    return JS_NewBool(ctx, inline_image_ready(arg_str(ctx, argv[0]), size[0], size[1], size[2]));
 }
 JSValue n_inject(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || !gateway_can_inject()) return JS_FALSE;
@@ -1154,6 +1158,7 @@ void register_plugins() {
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
+            opt.unavailable = o.value("unavailable", false);
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);

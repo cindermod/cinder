@@ -76,7 +76,7 @@
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
         ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
-        ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
+        ["image.inline", "iconMarker imageMarker imageReady", "A small icon or picture inside a line of text"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
         ["files.pick", "openFile", "Let the user choose a file"],
         ["speech", "", "Speak a text aloud"],
@@ -1608,8 +1608,8 @@
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
                             ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
-                        // Its page says why it is disabled, and doesn't say that it is on.
-                        ...(d.unavailable ? { description: `${String(d.description ?? "").trim().replace(/([^.!?)])$/, "$1.")} ${d.unavailable}`.trim(),
+                        // Its page says why it can't be used, and shows what somebody has saved. Its default would look as if it was on.
+                        ...(d.unavailable ? { unavailable: true, description: `${String(d.description ?? "").trim().replace(/([^.!?)])$/, "$1.")} ${d.unavailable}`.trim(),
                             ...(d.type === OptionType.BOOLEAN ? { default: false } : {}) } : {}),
                     })),
             })));

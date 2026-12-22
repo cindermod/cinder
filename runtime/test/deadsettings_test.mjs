@@ -108,9 +108,9 @@ await bundle({ ts: `
 ` }, { imports: BOOT_IMPORTS });
 {
     const o = Object.fromEntries(JSON.parse(C.describe()).find(p => p.name === "TestUnavailable").options.map(o => [o.key, o]));
-    check("its page says why, and not that it is on", [o.gone.description, o.gone.default], ["Shows a thing. Not on Cinder yet: no thing.", false]);
+    check("its page says why, and that it can't be used, not that it is on", [o.gone.description, o.gone.default, o.gone.unavailable], ["Shows a thing. Not on Cinder yet: no thing.", false, true]);
     check("a select keeps its value", [o.size.description, o.size.default], ["How big? Not on Cinder.", 1]);
-    check("another setting stays as it is", [o.there.description, o.there.default], ["Works", true]);
+    check("another setting stays as it is, also one that a plugin disables", [o.there.description, o.there.default, o.there.unavailable, o.locked.unavailable], ["Works", true, undefined, undefined]);
     check("it is disabled, with the ones a plugin disables itself", states.get("TestUnavailable"), { hidden: [], disabled: ["gone", "size", "locked"] });
 }
 
