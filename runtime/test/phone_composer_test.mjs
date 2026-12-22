@@ -195,6 +195,39 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
         check(`the name, and an unknown user as they were${loaded ? "" : ", also before Discord's own function has loaded"}`, chat.text(), "@ann and <@!21> ");
     }
 }
+{   // ---- held for a protecting plugin: all of it is in the box again, and there is a way out ----
+    const faults = {
+        "the plugin fails": p => { p.C.plugins.find(x => x.name === "AnonymiseFileNames").httpRequest["POST /channels/:id/messages"] = () => { throw Error("broken"); }; },
+        "Cinder doesn't answer": p => { p.host.from = (from => (s, id, name, args) => id === "message.send" ? undefined : from(s, id, name, args))(p.host.from); },
+        "an answer without a text": p => { p.host.from = (from => (s, id, name, args) => id === "message.send" ? '{"body":{"attachments":[]}}' : from(s, id, name, args))(p.host.from); },
+        "an answer that Discord wouldn't take": p => { p.C.http = (http => (key, ...a) => key.startsWith("req:POST /channels/:id/messages") ? JSON.stringify({ content: "x".repeat(2001), attachments: [] }) : http(key, ...a))(p.C.http); },
+    };
+    const outs = { "the plugin is switched off": p => p.setPlugin("AnonymiseFileNames", false), "message changes are switched off": p => p.saved.set("Cinder.changeMessages", "false") };
+    for (const [what, fault] of Object.entries(faults)) for (const [out, act] of Object.entries(outs)) {
+        const { box, p } = await start({ plugins: ["anonymiseFileNames"] });
+        const chat = box.open(p, "1"), file = { filename: "my name.png" };
+        const whole = () => [box.sent.length, chat.text(), box.drafts.get("1"), box.uploads.get("1")?.map(f => f.filename), box.replies.get("1")?.message.id];
+        fault(p);
+        box.uploads.set("1", [file]); box.replies.set("1", { channel: { id: "1" }, message: { id: "9" }, shouldMention: false });
+        chat.type("look"); chat.send();
+        await round(p);
+        check(`${what}: held, with text, draft, file and reply`, whole(), [0, "look", "look", ["my name.png"], "9"]);
+        chat.send();
+        await round(p);
+        check(`${what}: once more, the same`, whole(), [0, "look", "look", ["my name.png"], "9"]);
+        // One that Discord sends once more, after an error, isn't lost either.
+        chat.type(""); box.uploads.clear(); box.replies.clear();
+        p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "look" }, undefined, { location: "explicit_retry", attachmentsToUpload: [file] });
+        await round(p);
+        check(`${what}: sent once more by Discord, it is in the box too`, whole().slice(0, 4), [0, "look", "look", ["my name.png"]]);
+        box.replies.set("1", { channel: { id: "1" }, message: { id: "9" }, shouldMention: false });
+        act(p);
+        chat.send();
+        await round(p);
+        check(`${what}: ${out}, it goes out as it is, once`, [box.sent.map(([id, m, o]) => [id, m.content, o.attachmentsToUpload.map(f => f.filename), o.messageReference.message_id]), chat.text(), box.uploads.has("1")], [[["1", "look", ["my name.png"], "9"]], "", false]);
+        check(`${what}: nothing failed`, p.failed, []);
+    }
+}
 {   // ---- a protecting plugin is off after a crash: files wait for the user's word ----
     const file = () => ({ filename: "my name.png", resetState() { } });
     for (const again of [true, false]) {

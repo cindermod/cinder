@@ -112,8 +112,10 @@ function round() {
             const out = await ask(name, ...args(seen ? seen.text : ""));
             if (!out) return { none: true };
             if (out && out.cancel) return out;
-            return seen && out && isData(out.body) && Array.isArray(out.body) === Array.isArray(data)
-                ? { body: Array.isArray(data) ? out.body : Object.assign({}, out.body, seen.kept) } : {};
+            if (out.body === undefined) return {};
+            // An answer that makes no sense is none: nobody knows what a plugin protected in it.
+            return seen && isData(out.body) && Array.isArray(out.body) === Array.isArray(data)
+                ? { body: Array.isArray(data) ? out.body : Object.assign({}, out.body, seen.kept) } : { none: true };
         },
     };
 }
@@ -190,8 +192,10 @@ async function decide({ method, given, route, asked }) {
         }
     }
     if (wants("request", route)) {
-        const { body } = send;
-        const out = await askBody("request", body, text => [route, path, text, path === asked ? "" : asked], isData(body) ? split(body) : undefined);
+        const { body } = send, seen = isData(body) ? split(body) : undefined;
+        // The plugins can't see what is in it, so none can protect it.
+        if (body !== undefined && body !== null && !seen && guards("request", route)) return held();
+        const out = await askBody("request", body, text => [route, path, text, path === asked ? "" : asked], seen);
         if (out.cancel) return { stop: out.cancel };
         if (out.none && guards("request", route)) return held();
         if (out.body) send = Object.assign({}, send, { body: out.body });
