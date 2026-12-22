@@ -33,10 +33,21 @@ LONG CALLBACK on_exception(EXCEPTION_POINTERS* e) {
     char at[300];
     where((uint64_t)e->ExceptionRecord->ExceptionAddress, at, sizeof at);
     uint64_t info = e->ExceptionRecord->NumberParameters > 1 ? e->ExceptionRecord->ExceptionInformation[1] : 0;
+#if defined(_M_ARM64)
+    // ARM64: the first four argument registers, the link register (the caller, for a leaf), and
+    // the stack's return addresses below.
+    const CONTEXT* r = e->ContextRecord;
+    vp_log("crash? exception %08lx at %s (addr %llx) tid=%lu x0=%llx x1=%llx x2=%llx x3=%llx x8=%llx", code, at, (unsigned long long)info,
+           GetCurrentThreadId(), r->X0, r->X1, r->X2, r->X3, r->X8);
+    where(r->Lr, at, sizeof at);
+    vp_log("crash?   lr %s", at);
+    const uint64_t* sp = (const uint64_t*)r->Sp;
+#else
     vp_log("crash? exception %08lx at %s (addr %llx) tid=%lu rcx=%llx rdx=%llx r8=%llx r9=%llx", code, at, (unsigned long long)info, GetCurrentThreadId(),
            e->ContextRecord->Rcx, e->ContextRecord->Rdx, e->ContextRecord->R8, e->ContextRecord->R9);
     // return addresses on the stack that point into code
     const uint64_t* sp = (const uint64_t*)e->ContextRecord->Rsp;
+#endif
     int shown = 0;
     for (int i = 0; i < 64 && shown < 8; i++) {
         uint64_t v;

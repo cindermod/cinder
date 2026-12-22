@@ -67,5 +67,8 @@ export default definePlugin({
             const time = formatDuration(Math.round(Date.now() - connectedAt * 1000), settings.store.format === "human");
             children.push(Menu.MenuItem({ id: "vc-call-timer", label: `In voice for ${time}`, icon: "Clock", disabled: true }));
         }
-    }
+    },
+
+    // For hosts that read choices (phones).
+    choices: { "calls.timer": () => settings.store.format },
 });

@@ -168,7 +168,7 @@ function trackMyVoice(uid, channelId, sessionId) {
 // (READY, a server sent again, a passive update) doesn't say who left and came back meanwhile, so it
 // makes the time unknown: null.
 const otherSession = (a, b) => !!a && !!b && a !== b;
-let initialGuildId = null;   // the INITIAL_GUILD of the connection that is starting, until its READY
+let initialGuildId = null;   // the INITIAL_GUILD of the connection that is starting, if it said who is in voice; until its READY
 function* forgetJoinTimes() {
     let k = 0;
     for (const [gid, list] of voiceStates) {
@@ -180,11 +180,14 @@ function* forgetJoinTimes() {
 function putVoiceState(v, guildId, live = false) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
-    trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
-    if (v.member) putMember(gid, v.member);
     const old = voiceStates.get(gid)?.get(uid);
-    const stayed = old?.channelId === v.channel_id && !otherSession(old?.sessionId, v.session_id);
+    const sameChannel = !!old && old.channelId === v.channel_id;
+    // An event can leave the session out: in the same channel it is still the one before.
+    const sessionId = v.session_id ?? (sameChannel ? old.sessionId : undefined);
+    trackMyVoice(uid, v.channel_id, sessionId);
+    if (v.member) putMember(gid, v.member);
+    const stayed = sameChannel && !otherSession(old.sessionId, sessionId);
     const connectedAt = Number(v.connected_at) || (!live ? null : stayed ? old.connectedAt : Date.now() / 1000) || null;
     const before = voiceGuild.get(uid);
     if (before !== gid) voiceStates.get(before)?.delete(uid);
@@ -192,7 +195,7 @@ function putVoiceState(v, guildId, live = false) {
     voiceGuild.set(uid, gid);
     if (!voiceStates.has(gid)) voiceStates.set(gid, new Map());
     voiceStates.get(gid).set(uid, {
-        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId: v.session_id,
+        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId,
         mute: !!v.mute, deaf: !!v.deaf, selfMute: !!v.self_mute, selfDeaf: !!v.self_deaf,
         selfVideo: !!v.self_video, selfStream: !!v.self_stream, suppress: !!v.suppress,
         requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null, connectedAt,
@@ -639,7 +642,7 @@ const handlers = {
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
             if (++k % STEP === 0) yield;
         }
-        N.log("info", `stores: READY as ${me?.username}: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
+        N.log("info", `stores: READY: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
     *READY_SUPPLEMENTAL(d) {
         let k = 0;
@@ -647,7 +650,7 @@ const handlers = {
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = g?.id ?? null; yield* putGuildSteps(g); },
+    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },
     GUILD_EMOJIS_UPDATE(d) {
         const g = guilds.get(d.guild_id);
         if (g) fileItems(emojis, g, g.emojis, g.emojis = d.emojis ?? []);
@@ -827,7 +830,7 @@ const listeners = () => {
     const set = new Set();
     return {
         addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
-        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error(e); } },
+        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); } },
     };
 };
 
@@ -1239,7 +1242,7 @@ C.navMenuProps = (navId, a, b) => {
         case "expression-picker": {   // the emoji picker's menu; a = custom emoji id ("0": a standard one), b = animated
             const id = a && a !== "0" ? String(a) : "";
             const e = id ? C.emojiById(id) : undefined;
-            if (id && !e) N.log("info", `stores: emoji ${id} not in any server's emoji list`);
+            if (id && !e) N.log("info", "stores: an emoji that is in no server's emoji list");
             const animated = !!e?.animated || (b && b !== "0");
             const src = id ? `https://cdn.discordapp.com/emojis/${id}.${animated ? "gif" : "webp"}?size=48&animated=${animated}` : "";
             return { target: { dataset: { type: "emoji", id, name: e?.name ?? (id ? "emoji" : ""), animated: String(animated) }, firstChild: { src } } };
@@ -1409,10 +1412,8 @@ export const accountGeneration = () => accountGen;
 C.accountGeneration = accountGeneration;
 // Clears the old account's state; whether it switched. accountSwitched() tells the listeners once
 // READY has set the new identity (UserStore.getCurrentUser(), the session).
-let switchedFrom = null;
 function switchAccount(id) {
     if (accountId === null || accountId === id) { accountId = id; return false; }
-    switchedFrom = accountId;
     accountId = id;
     accountGen++;
     for (const m of [guilds, emojis, stickers, channels, guildChannels, privateChannels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
@@ -1432,10 +1433,10 @@ function switchAccount(id) {
     return true;
 }
 function accountSwitched() {
-    N.log("info", `stores: account switched (${switchedFrom} -> ${accountId}), per-account stores cleared`);
+    N.log("info", "stores: account switched, per-account stores cleared");
     for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
         PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
     typingChanged();
-    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); }
 }

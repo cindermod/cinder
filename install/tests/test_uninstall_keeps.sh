@@ -1,0 +1,256 @@
+#!/bin/sh
+# --uninstall when something of the user's or of Discord's cannot be put back: the record, the backups
+# and the script stay, the message says what is left to do, and a second try finishes. For real, in
+# made-up homes, a few seconds. run_sh.sh runs it; alone:  sh install/tests/test_uninstall_keeps.sh
+set -u
+script=$(cd "$(dirname "$0")/.." && pwd)/install.sh
+tmp=$(mktemp -d) && tmp=$(cd "$tmp" && pwd -P) || exit 2
+trap 'chmod -R u+w "$tmp"; rm -rf "$tmp"' EXIT
+fail=0
+ok() { if [ "$1" = 0 ]; then printf 'ok    %s\n' "$2"; else printf 'FAIL  %s\n' "$2"; fail=$((fail + 1)); fi; }
+says() { tr -s ' \n' ' ' <"$tmp/out" | grep -qF -- "$1"; ok $? "$case: says \"$1\""; }
+
+if [ "$(uname -s)" = Linux ]; then
+   # a Replace install whose own `discord` was the user's; linux.py is a stand-in that does nothing
+   home_with() {
+      h=$tmp/$1; d=$h/.local/share/cinder; cmd=$h/.local/bin/discord; bak=$d/backup/bin/discord
+      mkdir -p "$h/.local/bin" "$d/app/patcher" "$d/backup/bin"
+      printf 'version=0.8.1+old\nmode=replace\n' >"$d/install.conf"
+      cp "$script" "$d/install.sh"
+      : >"$d/app/patcher/linux.py"
+      printf '#!/bin/sh\n# cinder-install\n' >"$cmd"
+      printf "#!/bin/sh\n# the user's own\n" >"$bak"
+      printf 'restore\t%s\t%s\nremove\t%s\tcinder-install\n' "$bak" "$cmd" "$cmd" >"$d/installer-undo"
+   }
+   uninstall() { env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$1" --uninstall --yes >"$tmp/out" 2>&1; }
+   kept() { [ -s "$d/installer-undo" ] && [ -f "$d/install.sh" ] && [ -f "$d/install.conf" ]; ok $? "$case: the record and the script stay"; }
+   finished() { rm -rf "$d/app"; uninstall "$d/install.sh"; [ ! -e "$d" ] && [ "$(sed -n 2p "$cmd" 2>/dev/null)" = "$1" ]; ok $? "$case: the second try finishes, nothing is left"; }
+
+   if [ "$(id -u)" != 0 ]; then
+      case="read-only folder"; home_with ro; chmod a-w "$h/.local/bin"
+      uninstall "$script"; kept; [ -f "$bak" ]; ok $? "$case: the backup stays"
+      says "could not remove $cmd: check that its folder is writable"; says 'Then run this again: sh ~/".local/share/cinder/install.sh" --uninstall'
+      chmod u+w "$h/.local/bin"; finished "# the user's own"
+   fi
+   case="a file in the way"; home_with way; printf '#!/bin/sh\n# newer\n' >"$cmd"
+   uninstall "$script"; kept; [ -f "$bak" ] && [ "$(sed -n 2p "$cmd")" = "# newer" ]; ok $? "$case: both files stay"
+   says "something else is at $cmd now: move it away to get your own back, or delete $bak to keep it"
+   rm "$bak"; finished "# newer"
+
+   case="a missing backup"; home_with gone; rm "$bak"
+   uninstall "$script"; kept
+   says "$cmd was yours before Cinder, but its backup is gone ($bak): put it back yourself"
+   printf '#!/bin/sh\n# put back\n' >"$cmd"; finished "# put back"
+
+   # the record itself is missing, or cut off: what is really there counts
+   for how in missing cut empty; do
+      case="the record is $how"; home_with "rec-$how"
+      printf '[Desktop Entry]\nX-Cinder=true\n' >"$tmp/entry"; mkdir -p "$h/.local/share/applications"
+      cp "$tmp/entry" "$h/.local/share/applications/dev.inimi.Cinder.desktop"
+      case $how in
+         missing) rm "$d/installer-undo" ;;
+         cut) printf 'remove\t%s\tcinder-install\nrestore\t%s\t%s' "$cmd" "$bak" "$h/.local/bi" >"$d/installer-undo" ;;
+         empty) : >"$d/installer-undo" ;;
+      esac
+      uninstall "$script"
+      [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak" ] && [ ! -e "$h/.local/bi" ] && [ ! -e "$h/.local/share/applications/dev.inimi.Cinder.desktop" ] && [ ! -e "$d/installer-undo" ]
+      ok $? "$case: everything is back"
+   done
+   case="foreign lines in the record"; home_with foreign
+   printf 'x cinder-install e\n' >"$h/doc"; printf 'mine\n' >"$h/x"
+   printf 'X-Cinder=true\n' >"$h/other.desktop"; printf 'mine\n' >"$d/backup/notes"
+   printf 'remove\t%s\te\nrestore\t%s\t%s\nrestore\t%s\t%s\nnonsense\n' "$h/doc" "$h/x" "$h/moved" "$d/backup/../../../x" "$h/y" >"$d/installer-undo"
+   # the installer's marks and folder, but not what it writes with them
+   printf 'remove\t%s\tcinder-install\nremove\t%s\tX-Cinder=true\nrestore\t%s\t%s\n' "$h/doc" "$h/other.desktop" "$d/backup/notes" "$h/discord" >>"$d/installer-undo"
+   cp "$d/installer-undo" "$tmp/lines"
+   uninstall "$script"; [ -f "$h/doc" ] && [ -f "$h/x" ] && [ -f "$h/other.desktop" ] && [ -f "$d/backup/notes" ] && [ ! -e "$h/discord" ] && [ ! -e "$h/moved" ] && [ ! -e "$h/y" ] && cmp -s "$tmp/lines" "$d/installer-undo" && [ -f "$d/install.sh" ]
+   ok $? "$case: nothing is touched, the lines stay as they were"; says "is not one the installer writes"
+   [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: the user's own discord is back all the same"
+
+   case="the whole record of the install is gone"; home_with conf; rm -rf "$d/install.conf" "$d/installer-undo" "$d/app"
+   uninstall "$script"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: still something to do, and done"
+   case="never installed"; h=$tmp/never; d=$h/.local/share/cinder; mkdir -p "$h/.local/bin"; printf '#!/bin/sh\n# mine\n' >"$h/.local/bin/discord"
+   uninstall "$script"; says "Nothing to do"; [ -f "$h/.local/bin/discord" ]; ok $? "$case: nothing is touched"
+
+   # a second repair in Replace mode: what is in backup/ is never written over. linux_mode alone, sourced
+   sed '$d' "$script" >"$tmp/lib0.sh"
+   mkdir -p "$tmp/w"
+   repair() {
+      sh -c '. "$1"; os=linux mode=replace dry_run= verbose= log=$3/log work=$3 home=$2 bindir=$2/.local/bin data_home=$2/.local/share state_dir=$2/.local/share/cinder; linux_mode' \
+         sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
+   }
+   for how in intact missing cut; do
+      case="repair again, record $how"; home_with "again-$how"
+      printf '#!/bin/sh\n# newer\n' >"$cmd"   # the user put another one there
+      [ "$how" = missing ] && rm "$d/installer-undo"
+      [ "$how" = cut ] && printf 'restore\t%s\t%s/.loc' "$bak" "$h" >"$d/installer-undo"
+      repair; [ $? = 0 ] && [ "$(sed -n 2p "$bak")" = "# the user's own" ] && [ "$(sed -n 2p "$bak.kept-1")" = "# newer" ] && [ "$(sed -n 2p "$cmd")" = "# cinder-install: \`discord\` starts Discord with Cinder (install.sh --mode replace)" ]
+      ok $? "$case: the original stays, the newer one is beside it"
+      uninstall "$script"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ "$(sed -n 2p "$bak.kept-1")" = "# newer" ]; ok $? "$case: the original goes back, the newer one stays"
+   done
+   if [ "$(id -u)" != 0 ]; then
+      case="repair, backup not writable"; home_with nospace; rm "$bak" "$d/installer-undo"; printf '#!/bin/sh\n# mine\n' >"$cmd"; chmod a-w "$d/backup/bin"
+      repair; [ $? != 0 ] && [ "$(sed -n 2p "$cmd")" = "# mine" ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: nothing is changed"; says "could not save your own"
+      chmod u+w "$d/backup/bin"
+   fi
+
+   # Every step that changes something in the home fails once: alone, with all later ones, or the script is
+   # killed there. The user's own file is always there whole, "done" is only said when it is, and the next
+   # uninstall finishes.
+   mkdir -p "$tmp/shim"
+   for c in rm mv cp chmod mkdir find; do
+      real=$(command -v "$c")
+      cat >"$tmp/shim/$c" <<SHIM
+#!/bin/sh
+case " \$* " in *"\$STEP_HOME/"*)
+   n=\$((\$(cat "\$STEP_COUNT") + 1)); echo "\$n" >"\$STEP_COUNT"; echo "\$n $c \$*" >>"\$STEP_COUNT.names"
+   if [ "\$n" = "\$STEP_FAIL" ] || { [ "\$STEP_FAIL" -gt 0 ] && [ "\$n" -gt "\$STEP_FAIL" ] && [ "\$STEP_MODE" = rest ]; }; then
+      [ "\$STEP_MODE" != killed ] || kill -9 "\$PPID"
+      exit 1
+   fi ;;
+esac
+exec $real "\$@"
+SHIM
+      chmod 755 "$tmp/shim/$c"
+   done
+   own() { [ "$(cat "$1" 2>/dev/null)" = "#!/bin/sh
+# the user's own" ] && [ "$(stat -c %a "$1")" = 700 ]; }
+   with_steps() {   # FAIL MODE COMMAND...
+      STEP_FAIL=$1 STEP_MODE=$2 STEP_HOME=$h STEP_COUNT=$tmp/count; export STEP_FAIL STEP_MODE STEP_HOME STEP_COUNT
+      shift 2; echo 0 >"$tmp/count"; : >"$tmp/count.names"
+      sp=$PATH; PATH=$tmp/shim:$PATH; "$@"; ws_rc=$?; PATH=$sp
+      return "$ws_rc"
+   }
+   for what in repair uninstall; do
+      for mode in once rest killed; do
+         n=0 bad='' tried=0
+         while :; do
+            n=$((n + 1)); home_with "s-$what-$mode-$n"; chmod 700 "$bak"
+            if [ "$what" = repair ]; then with_steps "$n" "$mode" repair; else with_steps "$n" "$mode" uninstall "$script"; fi
+            rc=$?
+            [ "$(cat "$tmp/count")" -ge "$n" ] || break
+            tried=$n
+            own "$cmd" || own "$bak" || bad="$bad $n:lost"
+            if [ "$rc" = 0 ] && [ "$what" = uninstall ]; then own "$cmd" && [ ! -e "$bak" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ] || bad="$bad
+         $(sed -n "${n}p" "$tmp/count.names" | sed "s|$h|~|g"): says done; left: $(cd "$h" && find . -type f | tr '\n' ' ')"; fi
+            if [ "$rc" = 0 ] && [ "$what" = repair ]; then own "$bak" && grep -q cinder-install "$cmd" && grep -qF "$bak" "$d/installer-undo" || bad="$bad $n:not-in"; fi
+            uninstall "$script"; own "$cmd" && [ ! -e "$bak" ] && [ ! -e "$d/installer-undo" ] || bad="$bad $n:afterwards"
+            [ "$n" -lt 60 ] || break
+         done
+         [ -z "$bad" ] && [ "$tried" -gt 3 ]; ok $? "$what, each of its $tried steps fails ($mode)${bad:+:$bad}"
+      done
+   done
+
+   case="linux.py could not remove everything"; home_with stuck; echo 'import sys; sys.exit(1)' >"$d/app/patcher/linux.py"
+   uninstall "$script"; [ $? != 0 ] && [ -f "$d/install.sh" ] && [ -f "$d/install.conf" ]; ok $? "$case: the script stays for a second try"
+   : >"$d/app/patcher/linux.py"; uninstall "$d/install.sh"; [ $? = 0 ] && [ ! -e "$d/install.sh" ]; ok $? "$case: the second try finishes"
+
+   case="the rest of an app, and a file of the user's in it"; home_with rest; rm "$d/app/patcher/linux.py"
+   : >"$d/app/patcher/keep.py"; : >"$d/app/libcinder.so"; printf 'mine\n' >"$d/app/notes.txt"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log)" = ./app/notes.txt ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place"
+   says "Cinder did not put it there: app/notes.txt"
+
+   # linux.py is gone already: `cinder` is only started when it is the one Cinder wrote, for this folder. Each
+   # made-up program writes down how it was called.
+   program() { printf '#!/bin/sh\n%s\necho "$*" >>"%s"\n' "$1" "$h/calls" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/program"; }
+   for how in --uninstall --purge; do
+      for whose in user linked other-folder no-folder ours quoted; do
+         case="$whose \`cinder\`, $how"; home_with "prog-$whose$how"
+         [ "$whose" != quoted ] || { mv "$h" "$tmp/it's $how"; h="$tmp/it's $how" d=$h/.local/share/cinder cmd=$h/.local/bin/discord bak=$d/backup/bin/discord; rm "$d/installer-undo"; }
+         rm "$d/app/patcher/linux.py"; mkdir -p "$tmp/another"
+         mark='# Written by `linux.py --install`; `cinder --help`.' calls=''
+         case $whose in
+            user) program "# a render tool" ;;
+            linked) program "$mark
+data=$d"; mv "$h/.local/bin/cinder" "$h/tool"; ln -s "$h/tool" "$h/.local/bin/cinder" ;;
+            other-folder) program "$mark
+data=$tmp/another" ;;
+            no-folder) program "$mark" ;;
+            ours) program "$mark
+data=$d"; calls=$how ;;
+            quoted) program "$mark
+data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
+         esac
+         if [ "$how" = --purge ]; then
+            env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --purge --yes >"$tmp/out" 2>&1
+         else uninstall "$script"; fi
+         rc=$?
+         [ "$rc" = 0 ] && [ "$(cat "$h/calls" 2>/dev/null)" = "$calls" ] && cmp -s "$h/.local/bin/cinder" "$tmp/program"
+         ok $? "$case: $([ -n "$calls" ] && echo "called once with $calls" || echo "not called, and still there")"
+         [ ! -e "$d/install.sh" ] && [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: the rest is done"
+      done
+   done
+
+   # backup, or bin in it, is a link to somebody else's folder: what is in there stays, whatever its name. It can also be
+   # the user's own from before Cinder, so the record stays, and a second try finishes with the folder itself there.
+   for sub in backup backup/bin; do
+      for record in listed lost; do
+         case="$sub is a link, record $record"; home_with "link-$(basename $sub)-$record"
+         away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"
+         printf 'mine\n' >"$bak.part"; mkdir "$d/$sub/empty"
+         [ "$record" = listed ] || rm "$d/installer-undo"
+         (cd "$away" && find . | sort) >"$tmp/before"
+         uninstall "$script"; kept; says "is a link, and Cinder only uses a folder of its own there"
+         (cd "$away" && find . | sort) | cmp -s - "$tmp/before" && [ -L "$d/$sub" ] && [ "$(sed -n 2p "$bak")" = "# the user's own" ]; ok $? "$case: nothing in it is touched"
+         rm "$d/$sub"; cp -R "$away" "$d/$sub"; rm -rf "$d/app"
+         uninstall "$d/install.sh"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak.part" ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: the second try finishes"
+         (cd "$away" && find . | sort) | cmp -s - "$tmp/before"; ok $? "$case: and that folder is as it was"
+      done
+      # nothing there to give back: Cinder's names in it are still not Cinder's
+      case="$sub is a link, nothing saved"; home_with "link-none-$(basename $sub)"; rm "$bak" "$d/installer-undo"; printf '#!/bin/sh\n# mine\n' >"$cmd"
+      away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"; printf 'mine\n' >"$bak.part"; rm -rf "$d/app"
+      uninstall "$script"; [ $? = 0 ] && [ "$(cat "$bak.part")" = mine ] && [ "$(sed -n 2p "$cmd")" = "# mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: done, and nothing in it is touched"
+      if [ "$sub" = backup ]; then
+         case="$sub is a link, empty folders in it"; home_with link-empty; rm "$bak" "$d/installer-undo" "$cmd"; mv "$d/backup" "$h/elsewhere"; ln -s "$h/elsewhere" "$d/backup"; rm -rf "$d/app"
+         uninstall "$script"; [ $? = 0 ] && [ -d "$h/elsewhere/bin" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay"
+      fi
+      # the other way round: an install that would save the user's own there changes nothing
+      case="$sub is a link, repair"; home_with "link-repair-$(basename $sub)"; rm "$bak" "$d/installer-undo"; printf '#!/bin/sh\n# mine\n' >"$cmd"
+      away=$h/elsewhere; mv "$d/$sub" "$away"; ln -s "$away" "$d/$sub"; printf 'mine\n' >"$bak.part"
+      repair; [ $? != 0 ] && [ "$(sed -n 2p "$cmd")" = "# mine" ] && [ ! -e "$bak" ] && [ "$(cat "$bak.part")" = mine ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: nothing is changed"
+      says "so your own $cmd was not saved there"
+   done
+   case="a folder in place of the backup"; home_with isdir; rm "$bak"; mkdir "$bak"; echo mine >"$bak/child"
+   uninstall "$script"; kept; [ "$(cat "$bak/child")" = mine ] && [ ! -e "$cmd" ]; ok $? "$case: it is not moved"; says "is not a file, so it is not what Cinder saved"
+   # Discord's app and the brotli module's venv: only what this script made, never through a link
+   case="names that are only like Cinder's"; home_with alike; mkdir -p "$h/opt/real" "$d/.brotli-venv"
+   echo mine >"$d/.brotli-venv/notes"; : >"$h/opt/real/.cinder-phoenix"; echo mine >"$h/opt/real/x"; ln -s real "$h/opt/link"; ln -s real "$h/opt/target.old"
+   sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder dir_arg=$2/opt/target phx_owned= prev_owned= owned_default=$dir_arg
+      remove_owned_phoenix "$2/opt/link"; phoenix_leftovers; remove_brotli_venv' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
+   [ -L "$h/opt/link" ] && [ -L "$h/opt/target.old" ] && [ ! -e "$h/opt/target" ] && [ -f "$h/opt/real/x" ] && [ -f "$d/.brotli-venv/notes" ]; ok $? "$case: they stay"
+   : >"$d/.brotli-venv/pyvenv.cfg"
+   sh -c '. "$1"; os=linux dry_run= verbose= log=$3/log work=$3 state_dir=$2/.local/share/cinder; remove_brotli_venv; remove_owned_phoenix "$2/opt/real"' sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
+   [ ! -e "$d/.brotli-venv" ] && [ ! -e "$h/opt/real" ]; ok $? "$case: Cinder's own go"
+
+   case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
+   rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
+mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
+
+   case="nothing wrong"; home_with fine; uninstall "$script"
+   [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: back, and the script is gone"
+fi
+
+# macOS: Cinder.app's own uninstall does the restoring (CinderInstaller.swift, mac_takeover.py). When it
+# fails, or the app is gone with things still to give back, the step fails and nothing after it runs.
+sed '$d' "$script" >"$tmp/lib.sh"
+mac() {   # HOME: mac_uninstall alone, with the app that is (or is not) there
+   sh -c '. "$1"; os=macos home=$2 state_dir="$2/Library/Application Support/Cinder" purge=1 dry_run= verbose= log=$3; mac_uninstall' \
+      sh "$tmp/lib.sh" "$1" "$tmp/log" >"$tmp/out" 2>&1
+}
+h=$tmp/mac; s="$h/Library/Application Support/Cinder"; ui=$h/Applications/Cinder.app/Contents/MacOS/CinderUI
+mkdir -p "$s" "$(dirname "$ui")"
+printf '#!/bin/sh\necho "Cinder is still installed: ..."\nexit 1\n' >"$ui"; chmod +x "$ui"
+case="macOS, the app could not restore"; mac "$h"; [ $? != 0 ]; ok $? "$case: the uninstall stops"; says "Cinder is still installed"
+rm "$ui"; printf '{\n  "enabled": false,\n  "url_prev": null\n}' >"$s/takeover.json"
+case="macOS, the app is gone"; mac "$h"; [ $? != 0 ] && [ -f "$s/takeover.json" ]; ok $? "$case: the uninstall stops, the record stays"; says "Install Cinder again"
+printf '{\n  "enabled": false\n}' >"$s/takeover.json"
+case="macOS, nothing left to give back"; mac "$h"; ok $? "$case: it goes on"
+for how in '{"enabled": fal' ''; do
+   printf '%s' "$how" >"$s/takeover.json"
+   case="macOS, the app is gone and the record is cut off ($how)"; mac "$h"; [ $? != 0 ]; ok $? "$case: the uninstall stops"
+done
+rm "$s/takeover.json"; case="macOS, no record and nothing taken"; mac "$h"; ok $? "$case: it goes on"
+mkdir -p "$h/Library/LaunchAgents"; printf '<string>%s/Applications/Cinder.app</string>\n' "$h" >"$h/Library/LaunchAgents/com.discord.launcher.stable.plist"
+case="macOS, no record but the login item opens Cinder"; mac "$h"; [ $? != 0 ]; ok $? "$case: the uninstall stops"
+echo "$fail failed"
+[ "$fail" = 0 ]

@@ -10,7 +10,7 @@ const C = bootCinder({
     now: () => clock, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
-const [{ default: Plugin, formatDuration }, { VoiceStateStore }] = await bundle(["plugins/callTimer", "@webpack/common"], { imports: BOOT_IMPORTS });
+const [{ default: Plugin, formatDuration }, { SelectedChannelStore, VoiceStateStore }] = await bundle(["plugins/callTimer", "@webpack/common"], { imports: BOOT_IMPORTS });
 C.sync();
 
 // Vencord's formatDuration, by its own examples and at each border.
@@ -23,7 +23,7 @@ const state = (user, channel, o = {}) => ({ user_id: user, channel_id: channel, 
 const event = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
 const guild = (id, voice_states) => ({ id, name: id, owner_id: "9", roles: [], channels: [{ id: `${id}1`, type: 2, name: "v" }, { id: `${id}2`, type: 2, name: "w" }], voice_states });
 const line = id => JSON.parse(C.navMenu("user-context", id, "10")).filter(i => i.id === "vc-call-timer").map(i => [i.label, i.disabled])[0];
-event("READY", { user: { id: "1", username: "me" }, guilds: [guild("10", [state("2", "101"), state("3", "101", { connected_at: clock / 1000 - 90 })])] });
+event("READY", { user: { id: "1", username: "me" }, session_id: "s1", guilds: [guild("10", [state("2", "101"), state("3", "101", { connected_at: clock / 1000 - 90 })])] });
 
 check("not in voice: no line", line("7"), undefined);
 check("there before Discord started, time unknown: no line", line("2"), undefined);
@@ -47,6 +47,14 @@ clock += 2 * S;
 check("a new session in the same channel starts again", line("4"), ["In voice for 00:02", true]);
 event("VOICE_STATE_UPDATE", state("4", "102", { guild_id: "10", session_id: undefined, self_mute: true }));
 check("an event without a session is no new one", line("4"), ["In voice for 00:02", true]);
+event("VOICE_STATE_UPDATE", state("4", "102", { guild_id: "10", session_id: "newer" }));
+check("but another session after it is", line("4"), ["In voice for 00:00", true]);
+event("VOICE_STATE_UPDATE", state("4", "101", { guild_id: "10", session_id: undefined }));
+check("moved, and the event doesn't say the session: not the one before", VoiceStateStore.getVoiceStateForUser("4").sessionId, undefined);
+event("VOICE_STATE_UPDATE", state("1", "101", { guild_id: "10", session_id: "phone" }));
+event("VOICE_STATE_UPDATE", state("1", "101", { guild_id: "10", session_id: undefined, self_mute: true }));
+check("my phone is in voice and mutes: this client still isn't", [SelectedChannelStore.getVoiceChannelId(), C.myVoiceElapsed()], [undefined, -1]);
+event("VOICE_STATE_UPDATE", state("1", null, { guild_id: "10", session_id: "phone" }));
 
 // Lists of who is there don't say who left and came back, with the same session or another.
 for (const [what, session, send] of [
@@ -71,6 +79,16 @@ check("Discord's own time stays through a mute", line("3"), ["In voice for 01:00
 event("INITIAL_GUILD", guild("10", [state("3", "101", { connected_at: clock / 1000 - 70 })]));
 event("READY", { user: { id: "1", username: "me" }, guilds: [] });
 check("and in the server sent ahead of READY", line("3"), ["In voice for 01:10", true]);
+const { voice_states: _, ...noVoice } = guild("10");
+event("INITIAL_GUILD", noVoice);
+event("READY", { user: { id: "1", username: "me" }, guilds: [] });
+check("sent ahead without who is in voice: the time is from the connection before, so unknown", line("3"), undefined);
+event("INITIAL_GUILD", guild("10", [state("3", "101", { connected_at: clock / 1000 - 70 })]));
+event("INITIAL_GUILD", noVoice);
+event("READY", { user: { id: "1", username: "me" }, guilds: [] });
+check("also when a connection before it broke off ahead of its READY", line("3"), undefined);
+event("INITIAL_GUILD", guild("10", [state("3", "101", { connected_at: clock / 1000 - 70 })]));
+event("READY", { user: { id: "1", username: "me" }, guilds: [] });
 
 // Parts of a second count: joined at .950, looked at 100 ms later.
 clock += 950 - clock % 1000;
@@ -84,6 +102,9 @@ event("VOICE_STATE_UPDATE", state("6", null, { guild_id: "10" }));
 check("left: no line", line("6"), undefined);
 
 clock += 93 * S;
+event("VOICE_STATE_UPDATE", { user_id: "66", guild_id: "10" });
+check("an event without a channel, about somebody not known", line("66"), undefined);
+
 Plugin.settings.store.format = "human";
 check("the format setting", line("3")[0], "In voice for 2m 43s");
 Plugin.settings.store.showInHoverCard = false;

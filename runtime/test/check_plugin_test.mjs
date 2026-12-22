@@ -1,0 +1,172 @@
+// Exercise the public CLI from outside the checkout, including its exit codes and JSON output.
+import { spawnSync } from "node:child_process";
+import { copyFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { check, done, NATIVE_NAMES, ok, R, tempDir } from "./harness.mjs";
+
+const cwd = tempDir();
+const cli = join(R, "tools/check-plugin.mjs");
+const example = join(R, "../docs/portable-plugin/index.ts");
+
+let limits = {};
+function run(...args) {
+    const child = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", timeout: 600000, env: { ...process.env, ...limits } });
+    if (child.error) throw child.error;
+    return child;
+}
+
+function report(file, exit = 0, hints = []) {
+    const { status, stdout, stderr } = run("--json", file);
+    check(file + " exit", status, exit);
+    if (!stdout) throw new Error(file + " produced no report\n" + stderr);
+    const result = JSON.parse(stdout);
+    check(file + " ok", result.ok, exit === 0);
+    ok(file + " diagnostics", result.diagnostics.every(d => d.code && d.message), stdout);
+    if (!exit) check(file + " expected hints only", result.diagnostics.map(d => d.code), hints);
+    return result;
+}
+
+function fixture(name, fields, imports = "") {
+    const file = name + ".ts";
+    writeFileSync(join(cwd, file), `
+        import definePlugin from "@utils/types";
+        ${imports}
+        export default definePlugin({ name: "${name}", description: "Test", authors: [], ${fields} });
+    `);
+    return file;
+}
+
+const statuses = result => Object.fromEntries(result.profiles.map(p => [p.id, p.status]));
+const all = { windows: "starts", linux: "starts", macos: "starts", "ios-react-native": "starts", "ios-phoenix": "starts", android: "skipped" };
+check("missing path", run().status, 2);
+const copy = "Draft Prefix with spaces.ts";
+copyFileSync(example, join(cwd, copy));
+const human = run(copy);
+check("plain output exit", human.status, 0);
+ok("plain output identifies the simulation and skipped host", /simulated/i.test(human.stdout) && /Android.*No result yet/.test(human.stdout));
+for (const path of [example, copy]) {
+    const result = report(path);
+    check(path + " DraftPrefix", statuses(result), { ...all, "ios-phoenix": "limited" });
+    ok("each row is labeled", result.profiles.every(p => p.label));
+    ok("Phoenix explains the optional menu", /menu/i.test(result.profiles.find(p => p.id === "ios-phoenix")?.reason));
+    check("Android has no verdict", result.profiles.find(p => p.id === "android")?.reason, "No result yet");
+}
+
+for (const [name, specifier] of [["VencordImport", "@api/Styles"], ["NodeImport", "node:fs"]]) {
+    const result = report(fixture(name, "start() {}", `import "${specifier}";`), 1);
+    ok(name + " identifies the missing module", result.diagnostics.some(d => d.code === "import" && d.message.includes(specifier)), JSON.stringify(result));
+}
+
+const pending = report(fixture("Pending", "async onBeforeMessageSend() { await new Promise(() => {}); }"), 1);
+check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), ["unanswered"]);
+check("unsettled sends fail on every simulated host", pending.profiles.map(p => p.status),
+    ["error", "error", "error", "error", "error", "skipped"]);
+
+// A plugin that never ends is stopped and named. A host without it takes longer than this short limit on
+// a busy machine, which doesn't matter here: it is expected to run out of time.
+limits = { CINDER_CHECK_MS: "1500" };
+const endless = report(fixture("endless", "start() { for (;;) {} },"), 1);
+limits = {};
+check("a plugin that never ends is diagnosed once", endless.diagnostics.map(d => d.code), ["timeout"]);
+ok("and in every host it started in", endless.profiles.filter(p => p.status === "error").length > 0
+    && endless.profiles.every(p => ["error", "skipped"].includes(p.status)), JSON.stringify(endless.profiles));
+
+// The hook is really called, as the plugin's own: a check that found nothing to call would pass all of these.
+const sends = (name, body) => report(fixture(name, body), 1);
+const everywhere = ["error", "error", "error", "error", "error", "skipped"];
+const thrown = sends("ThrowsOnSend", 'secret: 1, onBeforeMessageSend(id, m) { if (this.secret === 1 && m.content === "Hello") throw new Error("called"); }');
+check("a send hook that fails", [thrown.diagnostics.map(d => d.code), thrown.profiles.map(p => p.status)], [["send"], everywhere]);
+const wrong = sends("NoFunction", "onBeforeMessageSend: true");
+check("a send hook that is no function", [wrong.diagnostics.map(d => d.code), wrong.profiles.map(p => p.status)], [["start"], everywhere]);   // (it can't be registered)
+check("a send hook that is fine", statuses(report(fixture("FineSend", 'onBeforeMessageSend(id, m) { m.content += "!"; }'))), all);
+
+const fails = report(fixture("Fails", 'start() { if (hostPlatform() === "linux") throw new Error("start failed"); }',
+    'import { hostPlatform } from "cinder/host";'), 1);
+check("failure identifies the start hook", fails.diagnostics.map(d => d.code), ["start"]);
+check("a start error is isolated to one host", statuses(fails), { ...all, linux: "error" });
+
+const keys = report(fixture("Shortcuts", 'requires: ["keys"], start() {}'));
+check("unsupported hosts stay off", statuses(keys), { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+
+// Older desktop cores lack the helper. Exercise the public API when it is present.
+if (NATIVE_NAMES.has("serverMenus")) {
+    const menus = report(fixture("ServerMenus", `
+        requires: ["menu.guild"],
+        start() {
+            if (hasServerMenus() !== (hostPlatform() === "windows")) throw new Error("wrong menu fallback");
+        }`, `
+        import { hasServerMenus } from "@api/ContextMenu";
+        import { hostPlatform } from "cinder/host";
+    `));
+    check("server menus on Windows, fallback on Linux and macOS", statuses(menus),
+        { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+}
+
+const unknown = report(fixture("Typo", 'requires: ["message.sent"], start() {}'), 1);
+ok("unknown feature is named", unknown.diagnostics.some(d => d.code === "invalid-requires" && d.message.includes("message.sent")));
+check("a typo is an error even on desktop", unknown.profiles.map(p => p.status),
+    ["error", "error", "error", "error", "error", "skipped"]);
+
+function select(name, definition) {
+    return fixture(name, "settings, start() { void settings.store.mode; }", `
+        import { definePluginSettings } from "@api/Settings";
+        import { OptionType } from "@utils/types";
+        const settings = definePluginSettings({
+            mode: { type: OptionType.SELECT, description: "Mode", ${definition} }
+        });
+    `);
+}
+for (const [name, definition] of [
+    ["WrongKey", 'choices: [{ label: "Quiet", value: 0 }]'],
+    ["NoOptions", "options: []"],
+    ["MissingValue", 'options: [{ label: "Quiet" }]'],
+]) {
+    const invalid = report(select(name, definition), 1);
+    ok(name + " identifies the select", invalid.diagnostics.some(d => d.code === "invalid-select" && d.message.includes("mode")));
+}
+const valid = report(select("NumericSelect", 'options: [{ label: "Quiet", value: 0, default: true }, { label: "Loud", value: 1 }]'));
+check("zero is a valid option value", statuses(valid), all);
+
+// The checker supplies a refusing fetch stand-in. A refusal is distinct from a plugin bug.
+const request = 'fetch("https://example.invalid/rules")';
+for (const [name, hook] of [
+    ["Rules", `async start() { await ${request}; }`],
+    ["BackgroundRules", `start() { ${request}.catch(e => console.error("offline", e)); }`],
+]) {
+    const offline = report(fixture(name, hook), 0, ["missing-requires"]);
+    check(name + " is limited after a refused request", offline.profiles.map(p => p.status),
+        ["limited", "limited", "limited", "limited", "limited", "skipped"]);
+    ok(name + " explains the missing network", offline.profiles.filter(p => p.status === "limited").every(p =>
+        /network/i.test(p.reason) && p.details.some(d => d.code === "offline-fetch")));
+}
+for (const [name, failure] of [["ThenThrow", 'throw new Error("other")'], ["ThenLog", 'console.error("other")']]) {
+    const result = report(fixture(name, `async start() { try { await ${request}; } catch { } ${failure}; }`), 1);
+    check(name + " cannot hide another error behind the refusal", result.diagnostics.map(d => d.code), ["start"]);
+}
+
+const patch = report(fixture("SourcePatch", 'patches: [{ find: "menu", replacement: { match: /abc/, replace: "def" } }]'), 0, ["webpack-patch"]);
+ok("a source patch alone cannot promise working behavior", patch.profiles.filter(p => p.status !== "skipped")
+    .every(p => p.status === "limited" && p.details.some(d => d.code === "webpack-patch")));
+const finder = report(fixture("Finder", 'start() { findByPropsLazy("startTyping"); }', 'import { findByPropsLazy } from "@webpack";'));
+ok("a placeholder identifies the missing lookup", finder.profiles.filter(p => p.status !== "skipped")
+    .every(p => p.status === "limited" && /findByProps.*startTyping/.test(p.reason) && p.details.some(d => d.code === "webpack-placeholder")));
+report(fixture("ReadElsewhere", 'settings', `
+    import { definePluginSettings } from "@api/Settings";
+    import { OptionType } from "@utils/types";
+    const settings = definePluginSettings({ active: { type: OptionType.BOOLEAN, description: "Active", default: true } });
+`), 0, ["unused-setting"]);
+
+const syntax = report(fixture("Truncated", "start("), 1);
+check("syntax failure, no partial simulation", [syntax.diagnostics[0].code, syntax.profiles], ["compile", []]);
+const skipped = report(fixture("NeverAvailable", 'requires: ["keys"], start() { throw Error("not supported here"); }'), 1);
+check("off hosts cannot mask a startup failure", skipped.profiles.map(p => p.status),
+    ["error", "error", "error", "off", "off", "skipped"]);
+
+const isolated = report(fixture("Isolated", `
+    start() {
+        for (const key of ["process", "require", "Buffer", "module", "__dirname", "__filename"])
+            if (typeof globalThis[key] !== "undefined") throw new Error("unexpected Node global " + key);
+    }
+`));
+check("Node globals unavailable", statuses(isolated), all);
+done();
