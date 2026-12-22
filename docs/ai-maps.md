@@ -58,4 +58,6 @@ The script waits an hour for the AI to connect or to answer (`--ai-wait MINUTES`
 
 All options of `allmaps.py` work with it, such as `--channels canary --platforms linux`.
 
+**A real run,** with what it found, where it was wrong and what a person had to decide: [ai-maps-example.md](ai-maps-example.md).
+
 The AI gets its own guide when it connects: [ai-maps-guide.md](ai-maps-guide.md). Tests: `tools/test_mapai.py`, with a made-up AI over the real connection.
