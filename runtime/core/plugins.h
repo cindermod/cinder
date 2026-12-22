@@ -23,6 +23,7 @@ struct PluginOption {
     std::vector<SelectChoice> choices = {}; // Select only
     bool multiline = false;                 // String only: edited in a multi-line box (Vencord's STRING multiline)
     std::vector<double> markers = {};       // Number from a SLIDER: -/+ step between these (sorted); empty = step 1
+    bool unavailable = false;               // of Vencord's, but not on Cinder: always disabled, and its page says so
 };
 
 struct PluginDef {

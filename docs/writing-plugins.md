@@ -400,6 +400,10 @@ that is still waiting, a `fetch` answer that arrives later, or a listener it for
 there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
 that `stop()` set runs, but it cannot set another.
 
+A setting that does nothing is worse than a missing one, and `runtime/test/deadsettings_test.mjs` fails for it. For one of
+Vencord's that Cinder can't do yet, write why: `unavailable: "Not on Cinder yet: ..."`. Its page then shows it disabled, with
+that sentence. One that has no meaning here is better left out.
+
 Settings code (`onChange`, `hidden()`, `disabled()`, a `COMPONENT` setting) also runs while the
 plugin is off. It counts as the plugin's only while the plugin is on; otherwise its timers belong to
 no plugin, and a debounced save on the settings page still happens.
