@@ -1,5 +1,5 @@
-:HL["/_next/static/css/7b80851d6436bce3.css","style"]
+:HL["/_next/static/css/0bffaf6b3ab9fe82.css","style"]
 :HL["/static/spark.svg","image"]
 2:[["children",{"s":"__PAGE__","h":160}]]
 1:[["children",{"s":{"n":"chapter","t":"d","k":"dev-platforms","s":["_not-found","_global-error","admin","builds","developers","guide","install","library","project","security"]},"h":131168,"c":"$Q2"}]]
-0:{"b":"67cbdecf5134d86bf23c","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
+0:{"b":"4eb8748c9b93b341aa11","t":{"t":{"s":"","h":262224,"c":"$Q1"}}}
