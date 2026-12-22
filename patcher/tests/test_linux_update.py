@@ -1321,6 +1321,31 @@ def test_another_check_leaves_an_active_download_alone():
     assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
+def test_a_click_given_back_without_links_never_replaces_a_newer_one():
+    older, newer = {"action": "install", "version": "0.15.0", "build": NEW}, {"action": "check"}
+    link = os.link
+    for when in ("none", "before", "at the last moment", "after"):
+        h, asked = Home(), []
+
+        def no_links(src, dst):
+            asked.append(dst)
+            if when == "at the last moment":
+                U.write_json(h.paths.request, newer)
+            raise PermissionError(1, "Operation not permitted")
+        if when == "before":
+            U.write_json(h.paths.request, newer)
+        os.link = no_links
+        try:
+            U.give_back_request(h.paths, older)
+        finally:
+            os.link = link
+        if when == "after":
+            U.write_json(h.paths.request, newer)
+        assert asked == [h.paths.request], when
+        assert U.read_json(h.paths.request) == (older if when == "none" else newer), when
+        assert not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)], when
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
     for name, fn in list(globals().items()):
