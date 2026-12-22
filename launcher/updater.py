@@ -525,9 +525,9 @@ def give_back_request(paths, body):
             os.link(mine, paths.request)
         except FileExistsError:
             pass
-        except OSError:   # a file system without links
-            if not os.path.exists(paths.request):
-                os.replace(mine, paths.request)
+        except OSError:   # a file system without links: "x" fails too when there is one
+            with contextlib.suppress(FileExistsError), open(paths.request, "x", encoding="utf-8") as f:
+                json.dump(body, f)
     except OSError as e:
         _warn("could not keep the request for the next round: %s", e)
     finally:
