@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName'
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'Is-Phoenix', 'Has-Phoenix', 'Remove-Tree'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -39,7 +39,7 @@ $never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary
 # (nothing, when the folder is gone)
 function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
 function Run([string]$Side, [bool]$All) {
-    $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }
+    $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @()
     $script:LnkName = $(if ($Side -eq 'stable') { 'Cinder' } else { 'Cinder PTB' })
     $script:CinderHome = Join-Path $top "Cinder$(if ($Side -ne 'stable') { "\$Side" })"
     $script:ProgramsDir = Join-Path $top 'programs'; $script:DesktopDir = Join-Path $top 'desktop'
@@ -66,7 +66,7 @@ function Put-Script {
         $text += "`$script:$name = '$((Get-Variable -Scope Script -Name $name -ValueOnly).Replace("'", "''"))'" }
     $text += '$script:AppDir = "$script:CinderHome\app"; $script:RecordPath = "$script:CinderHome\install.json"'
     $text += "`$script:ProtoRoot = '$reg\discord'; `$script:ProtoKey = `"`$script:ProtoRoot\shell\open\command`"; `$script:ProtoIcon = `"`$script:ProtoRoot\DefaultIcon`""
-    $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:InstalledVersion = $null'
+    $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:Phx = $null; $script:KeptPhoenix = @(); $script:InstalledVersion = $null'
     $text += '$script:StayedBehind = ""; $script:StayedInApp = ""; $script:StayedInPhoenix = ""; $script:NotBack = @(); $script:Steps = New-Object Collections.ArrayList'
     foreach ($name in $lists) { $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true).Extent.Text }
     foreach ($name in $functions + 'Do-Uninstall', 'Proto-Now', 'Into-Cinder', 'Prop', 'Get-RegValue') {
@@ -179,6 +179,26 @@ try {
     Check 'nothing is removed through a link' (Own 'own2') '.cinder-phoenix install-state phoenix-2.0.9'
     Remove-OwnedPhoenix "$top\own2"
     Check 'a file called install-state and a folder called .cinder-phoenix stay' (Own 'own2') '.cinder-phoenix install-state'
+    # -KeepPhoenix with -Dir somewhere in Cinder's folder: the copy and the way to it stay, what is Cinder's beside it goes
+    Run 'stable' $true
+    $deep = 'custom\Phoenix', 'themes\own\Phoenix', 'builds\a\b\Phoenix', 'app\Phoenix'
+    foreach ($d in $deep) { foreach ($f in 'phoenix-2.0.9\Discord.exe', 'install-state\phoenix.toml', '.cinder-phoenix', 'mine.txt') {
+        $p = Join-Path $script:CinderHome "$d\$f"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, $f) } }
+    # known by the record only, which writes it in another way: capitals and a slash at the end, a short name, through a link
+    $bare = 'updates\only in the record', 'userplugins\a long name here', 'builds\linked'
+    foreach ($d in $bare) { $p = Join-Path $script:CinderHome "$d\phoenix-2.0.9\Discord.exe"; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
+    New-Item -ItemType Junction -Path "$top\way" -Value (Join-Path $script:CinderHome 'builds') | Out-Null
+    $short = (New-Object -ComObject Scripting.FileSystemObject).GetFolder((Join-Path $script:CinderHome $bare[1])).ShortPath
+    $script:Record = @{ phoenix_owned = (Join-Path $script:CinderHome $bare[0]).ToUpper() + '\' }; $script:PhxOwned = $short; $script:Phx = "$top\way\linked"
+    foreach ($f in 'builds\a\x.dll', 'builds\phoenix-2.0.7\Discord.exe', 'themes\own\a.css', 'updates\0.15.0\staged.json', 'app\Cinder.exe') {
+        $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
+    $before = @(Get-ChildItem -LiteralPath (@($deep) + $bare | ForEach-Object { Join-Path $script:CinderHome $_ }) -Recurse -Force -File | ForEach-Object { $_.FullName } | Sort-Object)
+    foreach ($try in 1, 2) { $null = Remove-Cinder }
+    $after = @(foreach ($d in 'app', 'builds', 'updates', 'themes', 'userplugins', 'custom') { Get-ChildItem -LiteralPath (Join-Path $script:CinderHome $d) -Recurse -Force -File -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName } })
+    Check 'a kept Discord deep in Cinder''s folder stays whole, and only that' (($after | Sort-Object) -join "`n") ($before -join "`n")
+    Check 'and that was all of them' $before.Count (4 * $deep.Count + $bare.Count)
+    [IO.Directory]::Delete("$top\way"); Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
+    Run 'stable' $true
     # names of files that are folders, and the other way round: somebody else's, also with purge
     foreach ($f in 'settings.json\child.txt', 'launcher.log\child.txt', 'launcher.json\child.txt') {
         $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'mine')

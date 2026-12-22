@@ -1082,6 +1082,57 @@ std::wstring remove_entry(const std::wstring& home) {
     return stuck;
 }
 
+// install.ps1 -Dir puts Discord's app into any folder, also one deep in Cinder's own. So before a folder of Cinder's goes
+// as a whole: is a copy of Discord's app in it, at any depth? Known by what every copy has in it, so it doesn't matter how a
+// record writes its path. What can't be read counts: nobody knows then. Links are not followed. (As install.ps1's Has-Phoenix.)
+bool is_phoenix(const std::wstring& dir) {
+    for (const wchar_t* f : {L"\\.cinder-phoenix", L"\\install-state\\phoenix.toml"}) {
+        DWORD a = GetFileAttributesW((dir + f).c_str());
+        if (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) return true;
+    }
+    return false;
+}
+// what is in a folder; false when it can't be read
+bool list_folder(const std::wstring& dir, std::vector<WIN32_FIND_DATAW>* in) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    do {
+        if (wcscmp(fd.cFileName, L".") && wcscmp(fd.cFileName, L"..")) in->push_back(fd);
+    } while (FindNextFileW(h, &fd));
+    bool all = GetLastError() == ERROR_NO_MORE_FILES;
+    FindClose(h);
+    return all;
+}
+bool has_phoenix(const std::wstring& dir) {
+    DWORD a = GetFileAttributesW(dir.c_str());
+    if (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    if (is_phoenix(dir)) return true;
+    std::vector<WIN32_FIND_DATAW> in;
+    if (!list_folder(dir, &in)) return true;
+    for (const auto& e : in)
+        if ((e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(e.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) && has_phoenix(dir + L"\\" + e.cFileName)) return true;
+    return false;
+}
+// Deletes a folder of Cinder's, but not a copy of Discord's app in it, nor the folders on the way there: those are added to
+// *kept. False when something of Cinder's is still there.
+bool remove_ours(const std::wstring& dir, std::wstring* kept) {
+    if (!exists(dir)) return true;
+    if (!has_phoenix(dir)) return remove_tree(dir);
+    if (is_phoenix(dir)) { *kept += L"\n" + dir; return true; }
+    std::vector<WIN32_FIND_DATAW> in;
+    bool all = list_folder(dir, &in);
+    for (const auto& e : in) {
+        std::wstring p = dir + L"\\" + e.cFileName;
+        if (e.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) all = remove_ours(p, kept) && all;
+        else if (!DeleteFileW(p.c_str())) {
+            SetFileAttributesW(p.c_str(), FILE_ATTRIBUTE_NORMAL);   // (read-only, which remove_tree deletes too)
+            all = DeleteFileW(p.c_str()) && all;
+        }
+    }
+    return all;
+}
+
 // A build's folder: "phoenix-2.0.9", or with an ending that Cinder gives it, .partial, .old-<seconds> and .old-<seconds>-<n>
 // (patcher/update.py). No other ending: that is a folder of the user's. The same rule as install.ps1's Remove-OwnedPhoenix.
 bool is_build_name(const std::wstring& name) {
@@ -1134,8 +1185,9 @@ std::wstring do_uninstall(bool purge) {
                (exists(app + L"\\Cinder.exe") ? L" Cinder is still installed." : L"") + left + L"\nThen uninstall again.";
     }
     std::wstring stuck;   // what could not be removed, mostly as something still uses it
+    std::wstring discords;   // copies of Discord's app in a folder of Cinder's: they stay
     auto gone = [&](const std::wstring& path, bool folder) {
-        if (folder ? !remove_tree(path) : (!DeleteFileW(path.c_str()) && exists(path))) stuck += L"\n" + path;
+        if (folder ? !remove_ours(path, &discords) : (!DeleteFileW(path.c_str()) && exists(path))) stuck += L"\n" + path;
     };
     LSTATUS run = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
     if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + lnk_name() + L" (Task Manager, Startup apps)";
@@ -1182,6 +1234,7 @@ std::wstring do_uninstall(bool purge) {
             if (path_leaf(last) != name && name != L"install.json" && name != L"install.ps1" && name != L"app" && name != L"ptb" && name != L"canary") stayed += (stayed.empty() ? L"" : L", ") + name;
     }
     if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
+    if (!discords.empty()) stayed += L"\nDiscord's app stays in:" + discords;
     // Last of all what a second try needs: the record, the script and the entry in Windows' settings.
     if (stuck.empty()) stuck = remove_entry(home);
     if (!stuck.empty()) {

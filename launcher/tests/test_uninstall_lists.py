@@ -96,12 +96,25 @@ def test_nothing_is_deleted_without_a_name():
     ps = PS[PS.index("function Remove-Cinder {"):]
     ps = ps[:ps.index("\n}\n")]
     for block in ps.split("foreach ($e in ")[1:]:
-        assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", block.split("Remove-Item")[0]), block
+        assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", re.split("Remove-(?:Item|Tree)", block)[0]), block
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
     assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("gone(home")
     assert 'L"\\\\takeover").c_str())' in cpp and 'remove_tree(home + L"\\\\takeover")' not in cpp
     # the script's exit code, whatever it is, comes before anything that deletes
     assert "script ? L" in cpp[:cpp.index("RegDelete")]
+
+
+def test_no_folder_goes_as_a_whole_unseen():
+    """A Discord that stays can be anywhere in Cinder's folder (install.ps1 -Dir)."""
+    ps = PS[PS.index("function Remove-Cinder {"):]
+    ps = ps[:ps.index("\n}\n")]
+    assert "-Recurse" not in ps and ps.count("Remove-Tree $") == 2
+    tree = PS[PS.index("function Remove-Tree("):]
+    assert tree.index("if (-not (Has-Phoenix $Folder))") < tree.index("-Recurse")
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    assert "remove_tree(" not in cpp and "!remove_ours(path, &discords)" in cpp
+    ours = CPP[CPP.index("bool remove_ours("):]
+    assert "if (!has_phoenix(dir)) return remove_tree(dir);" in ours[:ours.index("\n}\n")]
 
 
 def test_the_uninstall_entry_goes_last():
@@ -120,8 +133,8 @@ def test_the_uninstall_entry_goes_last():
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
     entry = cpp.index("stuck = remove_entry(home)")
     assert cpp.rindex("gone(") < entry < cpp.index("if (!stuck.empty())")
-    assert len(re.findall(r"(?<!stuck \+= )delete_files\(|(?<!\? !)remove_tree\(", cpp)) == 0, "a delete whose failure nobody hears of"
-    assert "remove_tree(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
+    assert len(re.findall(r"(?<!stuck \+= )delete_files\(|(?<!\? !)remove_(?:tree|ours)\(", cpp)) == 0, "a delete whose failure nobody hears of"
+    assert "remove_tree(" not in cpp[entry:] and "remove_ours(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
 
 
 def gone(name, purge=False):
