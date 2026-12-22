@@ -50,12 +50,15 @@ export function start(bridge, features) {
     const library = test => { const p = packageWith(test); return p && p.module.exports; };
     // Loads a module Discord hasn't used yet, as Discord itself would. A module only says its path while it
     // loads, so it is found by what it depends on. like has one entry for each dependency: its path, a
-    // test for a package, or null for one that can be anything. Only what matches all of those that have
+    // test for a package, [path, i] for the i-th dependency of that module, or null for one that can be
+    // anything. path can be a test too, to load a package. Only what matches all of those that have
     // loaded is tried, and only when few others match. Those are of the same kind, so use this for
     // components and icons, and otherwise only for what Discord would load at this moment itself.
     function load(path, like, few = 8) {
-        if (loaded.has(path)) return find(path);
-        const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : numbers.get(p);
+        const there = () => typeof path === "function" ? library(path) : find(path);
+        if (there()) return there();
+        const dependency = (p, i) => { const d = defined.find(([id]) => id === numbers.get(p)); return d && d[1] ? d[1][i] : undefined; };
+        const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : Array.isArray(p) ? dependency(...p) : numbers.get(p);
         const want = like.map(number);
         if (!metroRequire || want.filter(n => n !== undefined).length < 3) return undefined;
         const known = new Set(numbers.values());
@@ -63,9 +66,9 @@ export function start(bridge, features) {
         if (match.length > few) return undefined;
         for (const [id] of match) {
             try { metroRequire(id); } catch (e) { tell("report", "load"); }
-            if (loaded.has(path)) break;
+            if (there()) break;
         }
-        return find(path);
+        return there();
     }
 
     const session = bridge.connect(JSON.stringify(Object.keys(features)));

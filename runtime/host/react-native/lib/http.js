@@ -3,13 +3,14 @@
 // All of them go through get, post, put, patch and del of HTTPUtils: get({ url, query, body, ... }) gives
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
-import { isOpen, mayAsk, mayHaveSecrets, routeOf, split } from "../../routes.mjs";
+import { isOpen, mayAsk, mayHaveSecrets, routeOf, split, stopped } from "../../routes.mjs";
+import { note } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
 const METHODS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE" };
 export const plain = {};   // "GET" -> Discord's own function, which plugins don't see
-const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set }
-let hooked = false, report = () => { };
+const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set, guarded: Set }
+let hooked = false, report = () => { }, any;
 
 // Finds HTTPUtils. false: this isn't it. undefined: it is, but not as we know it.
 export function find(cinder, exports, path) {
@@ -24,8 +25,9 @@ export function find(cinder, exports, path) {
 
 // One of the four features.
 export const part = name => cinder => {
-    const me = parts[name] = { cinder, wanted: new Set(), watched: new Set() };
+    const me = parts[name] = { cinder, wanted: new Set(), watched: new Set(), guarded: new Set() };
     report = cinder.report;
+    any = cinder;
     return {
         module(exports, { path }) {
             const found = find(cinder, exports, path);
@@ -42,9 +44,10 @@ export const part = name => cinder => {
             cinder.ready();
         },
         on: {
-            wanted(routes, watched) {
+            wanted(routes, watched, guarded) {
                 me.wanted = new Set(routes);
                 me.watched = new Set(watched || []);
+                me.guarded = new Set(guarded || []);
             },
         },
     };
@@ -55,6 +58,8 @@ export const part = name => cinder => {
 const LIMIT = 1000;
 const wants = (name, route) => !!parts[name] && parts[name].wanted.has(route);
 const watches = (name, route) => !!parts[name] && parts[name].watched.has(route);
+// A plugin that is on protects something here, so nothing is sent without its answer.
+const guards = (name, route) => !!parts[name] && parts[name].guarded.has(route);
 // JSON data, and not a form, a file or text.
 const isData = v => {
     if (!v || typeof v !== "object") return false;
@@ -76,9 +81,11 @@ function round() {
     }
     return {
         ask,
+        get late() { return late; },
         // About a body: gives { cancel }, { body } or {}.
         async askBody(name, data, args, seen) {
             const out = await ask(name, ...args(seen ? seen.text : ""));
+            if (!out) return { none: true };
             if (out && out.cancel) return out;
             return seen && out && isData(out.body) && Array.isArray(out.body) === Array.isArray(data)
                 ? { body: Array.isArray(data) ? out.body : Object.assign({}, out.body, seen.kept) } : {};
@@ -136,10 +143,12 @@ function hold(method, options) {
 
 // What the plugins made of a request before it is sent: { stop } or { send, path, cut }.
 async function decide({ method, given, route, asked }) {
-    const { ask, askBody } = round();
+    const now = round(), { ask, askBody } = now;
+    const held = () => { report("held"); return { stop: stopped(route), note: true }; };
     if (wants("block", route)) {
         const stop = await ask("block", route, asked);
         if (stop && typeof stop.status === "number") return { stop };
+        if (now.late && guards("block", route)) return held();
     }
     let send = given, path = asked, cut;
     if (method === "GET" && wants("url", route)) {
@@ -155,6 +164,7 @@ async function decide({ method, given, route, asked }) {
         const { body } = send;
         const out = await askBody("request", body, text => [route, path, text, path === asked ? "" : asked], isData(body) ? split(body) : undefined);
         if (out.cancel) return { stop: out.cancel };
+        if (out.none && guards("request", route)) return held();
         if (out.body) send = Object.assign({}, send, { body: out.body });
     }
     return { send, path, cut };
@@ -163,8 +173,13 @@ async function decide({ method, given, route, asked }) {
 async function through(held, original, options, callback, rest) {
     const { route, asked } = held;
     let todo;
-    try { todo = await decide(held); } catch (e) { report("http"); todo = { send: held.given, path: asked }; }
+    try { todo = await decide(held); } catch (e) {
+        report("http");
+        todo = guards("block", route) || guards("request", route) ? { stop: stopped(route), note: true } : { send: held.given, path: asked };
+    }
     if (todo.stop) {
+        // Nobody has to know about a request that Discord makes by itself, such as the one for typing.
+        if (todo.note && todo.stop.status >= 400) note(any);
         report("blocked");
         const { status, body } = todo.stop;
         const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };

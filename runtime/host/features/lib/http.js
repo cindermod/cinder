@@ -1,9 +1,11 @@
 // The runtime's half of http.block, http.url, http.request and http.response, for both of Discord's clients.
 //
-// To the client:   wanted([routes], [watched])   whenever that changes. "POST /channels/:id/typing". A request
+// To the client:   wanted([routes], [watched], [guarded])   whenever that changes. "POST /channels/:id/typing". A request
 //                  on one of the first list waits for the answers, for LIMIT ms in all before it is sent and
 //                  again after its answer. Then it goes on unchanged and is counted ("http-late"). One on the
-//                  second list is only told, and waits for nothing. Any other isn't looked at.
+//                  second list is only told, and waits for nothing. Any other isn't looked at. On one of the
+//                  third list a plugin protects something, for example the names of files: without an answer
+//                  in time it isn't sent at all, and Discord's code gets what a stopped request gets (routes.mjs).
 // From the client: see each file. path is "/channels/1/messages?limit=50", without the address of the API;
 //                  body is the JSON text without sign-in data (hide in routes.mjs), "" if it has none.
 // The client asks in this order, and only for routes that are open (routes.mjs): block, url, request, response.
