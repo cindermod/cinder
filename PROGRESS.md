@@ -182,7 +182,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | ShowAllMessageButtons | ✅ | ⭐ | Always show all message buttons no matter if you are holding the shift key or not. | Hover bar always has the Shift extras |
 | ShowConnections | ✅ | ⭐ | Show connected accounts in user popouts and the DM sidebar | Ported |
 | ShowHiddenChannels | ✅ | ⭐ | Shows hidden channels. Discord heavily limited this functionality. More info in the plugin settings. | Local overwrites, on and off without a restart; nothing sent to Discord for a hidden channel (voice join kept out, typing/sending/fetching blocked); lock icon (Windows; elsewhere a 🔒 prefix); lock screen as a modal (on open and from the channel menu), no paid tiers; not checked live yet |
-| ShowHiddenThings | ⚠️ | ⭐ | Displays various hidden & moderator-only things regardless of permissions. | Timeouts only; invites-paused tooltip and mod view need UI hooks |
+| ShowHiddenThings | ⚠️ | ⭐ | Displays various hidden & moderator-only things regardless of permissions. | Timeouts; paused invites as a greyed out row in the server menu, not a tooltip (not checked live yet). Mod view needs a UI hook |
 | ShowMeYourName | ✅ |  | Display usernames next to nicks, or no nicks at all | Header author name; the suffix is not dimmed |
 | ShowTimeoutDuration | ✅ | ⭐ | Shows how much longer a user's timeout will last, either in the timeout icon tooltip or next to it | Ported |
 | SilentMessageToggle | ✅ | ⭐ | Adds a button to the chat bar to toggle sending a silent message. | Chat bar button, sends with SUPPRESS_NOTIFICATIONS |
