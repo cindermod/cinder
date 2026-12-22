@@ -37,6 +37,8 @@ export function start(bridge, features) {
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
+    const asked = new Map();       // number of a question -> { resolve, timer }
+    let questions = 0;
     const searching = new Set();   // the features that still want to see modules
 
     function setState(id, state) {
@@ -59,6 +61,15 @@ export function start(bridge, features) {
                     return out === undefined || out === null ? undefined : JSON.parse(out);
                 } catch (e) { tell("report", "bridge"); return undefined; }
             },
+            // Asks without holding up Discord: a promise for the answer. null when it failed, undefined when
+            // none came within so many ms. Then it counts as never asked, whatever comes later.
+            ask(ms, name, ...args) {
+                return new Promise(resolve => {
+                    const n = ++questions;
+                    asked.set(n, { resolve, timer: setTimeout(() => { if (asked.delete(n)) resolve(undefined); }, ms) });
+                    cinder.post("ask", n, name, args);
+                });
+            },
             // Tells the runtime something. Use it for everything that needs no answer.
             post(name, ...args) { tell("post", session, id, name, JSON.stringify(args)); },
             // After an answer { pending }: a promise for the final answer. undefined when none came in time.
@@ -76,7 +87,7 @@ export function start(bridge, features) {
             report: word => tell("report", word),
         };
         try {
-            running.set(id, { feature: features[id](cinder), state: "starting" });
+            running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
             searching.add(id);
         } catch (e) { tell("failed", `${id}: ${e && e.message}`); }
     }
@@ -90,6 +101,15 @@ export function start(bridge, features) {
                 waiting.delete(list[0]);
                 clearTimeout(w.timer);
                 w.resolve(list[1]);
+                return;
+            }
+            if (name === "asked") {
+                const q = asked.get(list[0]);
+                if (q) {
+                    asked.delete(list[0]);
+                    clearTimeout(q.timer);
+                    q.resolve(list[1]);
+                } else if (list[1] && list[1].pending !== undefined) tell("post", session, id, "gaveUp", JSON.stringify([list[1].pending]));
                 return;
             }
             const f = running.get(id);
@@ -117,7 +137,11 @@ export function start(bridge, features) {
         for (const id of [...searching]) {
             const f = running.get(id);
             if (!f.feature.module) { setState(id, "yes"); continue; }
-            try { f.feature.module(exports, info); } catch (e) { searching.delete(id); setState(id, "missing"); tell("failed", `${id}: ${e && e.message}`); }
+            // One odd module of Discord's says nothing about the others, so the feature goes on looking.
+            try { f.feature.module(exports, info); } catch (e) {
+                if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
+                tell("failed", `${id}: ${e && e.message}`);
+            }
         }
     }
 

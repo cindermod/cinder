@@ -7,9 +7,14 @@
 // Vencord's MessageEvents API on Phoenix: pre-send / pre-edit listeners run on the REST request
 // that sends (POST /channels/:id/messages) or edits (PATCH /channels/:id/messages/:id) a message.
 // Listeners may change messageObj.content / tts and options.allowedMentions. Async listeners are
-// awaited, network included (fetch: Translate's auto-translate), for up to 5 seconds: the request
-// waits for them (__native.waitIO). { cancel: true } is not supported yet (the message is sent
-// unchanged by that listener; logged).
+// awaited, network included (fetch: Translate's auto-translate), for up to 5 seconds. Where the host
+// can wait inside the request (the desktop core), the request waits for them (__native.waitIO);
+// elsewhere (a phone) the answer comes later (js/cinder.js httpBody): the listeners after an async
+// one run when it is done, and one whose plugin was switched off meanwhile is left out, its changes
+// undone. A listener that returns { cancel: true } stops the message: it
+// isn't sent, and the listeners after it aren't asked (docs/host-contract.md "Cancelling"). Only
+// where the host can stop a request (__cinder.host.full()); the desktop core can't yet, so there the
+// message is sent, without that listener's changes, and that is logged.
 // Cinder extra: options.flags (message flags, e.g. 1 << 12 = silent) can be changed too.
 import { addHttpInterceptor } from "@api/Http";
 import { ChannelStore } from "cinder/stores";
@@ -32,16 +37,49 @@ function settle(v) {
 
 const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
 
-function run(listeners, args, what) {
-    for (const l of listeners) {
-        try {
-            const r = settle(C.callOwned(l, undefined, ...args));   // under the owner that added it
-            if (r?.cancel) console.warn(`[MessageEvents] ${what}: cancel is not supported on Cinder yet`);
-        } catch (e) {
-            console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
+// Runs the listeners in order. True when one cancelled the message and the host can stop it (the
+// ones after it aren't asked then). Where the host can't wait inside the request, an async listener
+// makes this a promise of that, and the listeners after it run when it is done. save() keeps what
+// listeners may change and returns a function that puts it back.
+function run(listeners, args, what, save) {
+    const list = [...listeners];
+    const waits = C.host.has("wait");
+    const cancelled = r => {
+        if (!r?.cancel) return false;
+        if (C.host.full()) return true;
+        console.warn(`[MessageEvents] ${what}: cancelled, but this host can't stop a message yet; it is sent`);
+        return false;
+    };
+    const from = i => {
+        for (; i < list.length; i++) {
+            const l = list[i];
+            if (!listeners.has(l)) continue;   // its plugin stopped meanwhile
+            try {
+                const undo = waits ? null : save();
+                let r = C.callOwned(l, undefined, ...args);   // under the owner that added it
+                if (waits) r = settle(r);
+                else if (r && typeof r.then === "function") {
+                    const next = i + 1;
+                    const after = v => {
+                        if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
+                        return cancelled(v) || from(next);
+                    };
+                    return Promise.resolve(r).then(after, e => {
+                        console.error("[MessageEvents] listener failed", e);
+                        undo();
+                        return from(next);
+                    });
+                }
+                if (cancelled(r)) return true;
+            } catch (e) {
+                console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
+            }
         }
-    }
+        return false;
+    };
+    return from(0);
 }
+const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 
 function onSend(body, { path }) {
     if (!sendListeners.size || typeof body !== "object" || !body) return;
@@ -62,7 +100,19 @@ function onSend(body, { path }) {
         hasStickers: !!body.sticker_ids?.length, hasAttachments: !!body.attachments?.length,
         openWarningPopout() { },
     };
-    run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler");
+    const save = () => {
+        const { content, tts } = messageObj, { flags, allowedMentions } = options;
+        const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
+        return () => {
+            Object.assign(messageObj, { content, tts });
+            Object.assign(options, { flags, allowedMentions: mentions });
+        };
+    };
+    return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save),
+        cancelled => cancelled ? C.CANCEL : sendBody(body, messageObj, options));
+}
+
+function sendBody(body, messageObj, options) {
     const out = { ...body, content: messageObj.content, tts: messageObj.tts };
     if (options.flags) out.flags = options.flags; else delete out.flags;
     const am = options.allowedMentions;
@@ -77,8 +127,9 @@ function onEdit(body, { path }) {
     if (!editListeners.size || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
     const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
-    run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler");
-    return { ...body, content: messageObj.content };
+    const save = () => { const content = messageObj.content; return () => { messageObj.content = content; }; };
+    return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save),
+        cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
 }
 
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend);

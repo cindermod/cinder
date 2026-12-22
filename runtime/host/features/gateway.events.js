@@ -10,8 +10,8 @@ export default host => {
     const types = wanted(host, plugin => Object.keys(plugin.flux ?? {}));
     return {
         native: {
-            fluxWant: types.add,
-            fluxUnwant: types.remove,
+            fluxWant: type => types.add(type),
+            fluxUnwant: type => types.remove(type),
             // The stores only read here, before Discord has the event. The same comes with event() anyway.
             gatewayWant: (type, watch) => watch === true,
             gatewayUnwant: (type, watch) => watch === true,

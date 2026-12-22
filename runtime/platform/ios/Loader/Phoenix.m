@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
+#import "PhoenixClient.h"
 #import "PhoenixDraft.h"
 #import "PhoenixMessages.h"
 #import "PhoenixSettings.h"
@@ -47,6 +48,7 @@ static void hookMessages(const void *image, CinderRecovery *notes, CinderTransfo
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
     status(hooked ? @"messages-ready" : @"messages-missing", 0);
+    [CinderPhoenixClient.shared messagesHooked:hooked];
     // The request hook stays the one that counts: without it a change that the box can't make is lost.
     if (!hooked) return;
     BOOL drafts = CinderHookDrafts(@"send", ^BOOL(UIView *box) { return CinderIsMessageBox(box); }, watched, draft);
@@ -90,6 +92,8 @@ void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings,
     // Both notes are written before either hook goes in, and stay until the app has run for a while,
     // the user leaves it or it ends by itself (Discord does that to switch clients).
     BOOL first = transform && [messages begin] && [messages arm], second = [settings begin] && [settings arm];
+    CinderRecovery *features = [CinderRecovery notesFor:@"phoenix-features"];
+    [CinderPhoenixClient.shared startWithFeatures:[features begin] && [features arm]];
     if (first) hookMessages(image, messages, transform, status, draft);
     else status(transform ? @"messages-skipped" : @"messages-off", messages.skipsLeft);
     if (second) hookSettings(settings, openSettings, status);
@@ -97,6 +101,7 @@ void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings,
     dispatch_block_t settle = ^{
         [messages settle];
         [settings settle];
+        [features settle];
     };
     after(kStartSeconds, settle);
     atexit_b(settle);

@@ -3,7 +3,7 @@
 //     modules  name -> source. Each is "(function (require, exports, module) {...})", loaded when needed:
 //              "host" (kernel.mjs and features/), "cinder" (cinder.js, a plain script), every module under
 //              js/ and every plugin, as "plugin:<name>"
-//     info     plugins (what cinder.js describe() says, and what each needs), features, boot modules
+//     info     (for phone.mjs) plugins (what cinder.js describe() says, and what each needs), features, boot modules
 //   reactNative(): the script for Discord's own engine
 import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
-import { createPhone } from "./phone.mjs";
+import { start } from "./phone.mjs";
 
 const { build, transform } = createRequire(new URL("../tools/package.json", import.meta.url))("esbuild");
 const root = fileURLToPath(new URL("../", import.meta.url));
@@ -74,7 +74,10 @@ export async function runtime(only) {
 
     // What the settings show for a plugin comes from the plugin itself, once, here: a phone then
     // reads the list without running any plugin.
-    const phone = createPhone({ modules, boot, link: {} });
+    const nothing = () => undefined;
+    globalThis.__link = { info: {}, system: [], send: nothing, log: (level, text) => { if (level === "error") throw new Error(text); }, source: n => modules[n],
+        native: { now: Date.now, log: nothing, wake: nothing, settingsGen: () => 0, pluginEnabled: () => false, settingSet: () => true } };
+    const phone = start({ boot, plugins: [] });
     const names = folders.map(folder => {
         const before = phone.C.plugins.length;
         phone.load(`plugin:${folder}`);
@@ -88,5 +91,9 @@ export async function runtime(only) {
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
         return { folder, ...described.get(names[i]), verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also };
     });
-    return { modules, info: { boot, plugins: list, names: Object.fromEntries(contract.features.map(f => [f.id, f.name])) } };
+    // Starts it all on a phone, whose engine has no import of its own.
+    const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });
+    modules.start = outputFiles[0].text;
+    return { modules, info: { boot, plugins: list, names: Object.fromEntries([...contract.features, ...contract.closed].map(f => [f.id, f.name])),
+        features: [...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)] } };
 }
