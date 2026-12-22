@@ -674,6 +674,66 @@ def test_launcher_error_offers_discord_without_cinder(tmp_path):
     assert "without Cinder" in boxes[0] and started == [os.path.join(e.src_dir, "Discord.exe")]
 
 
+def _storage_failure(e, failure, *args, start_error=None):
+    """Run main with an inaccessible log or lock and a read-only fallback to the pinned build."""
+    make_install(e.source, "2.0.8")
+    e.configure(source=e.source, pin="phoenix-2.0.7")
+    with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+            mock.patch.object(cinder, "setup_logging", side_effect=OSError(28, "disk full") if failure == "log" else None), \
+            mock.patch.object(cinder, "single_instance") as lock, \
+            mock.patch.object(cinder, "update_state") as state, mock.patch.object(cinder, "launch") as launch, \
+            mock.patch.object(cinder, "installing_now", return_value=False), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or e.answer), \
+            mock.patch.object(cinder, "start_detached", side_effect=start_error) as start:
+        lock.return_value.__enter__.side_effect = PermissionError("read only")
+        rc = cinder.main([*args, "--", "discord://test", "--channel", "ptb"])
+        state.assert_not_called()
+        launch.assert_not_called()
+        if failure == "log":
+            lock.assert_not_called()
+        if start.called:
+            start.assert_called_once_with(os.path.join(e.src_dir, "Discord.exe"), ["discord://test", "--channel", "ptb"])
+        assert all("launcher.log" not in box and "Details:" not in box for box in e.boxes)
+        return rc, start.called
+
+
+def test_stock_needs_no_writable_log_lock_or_state(tmp_path):
+    for failure in ("log", "lock"):
+        e = Env(tmp_path)
+        assert _storage_failure(e, failure, "--stock") == (0, True)
+        assert e.boxes == []
+
+
+def test_launch_offers_stock_when_log_or_lock_is_unwritable(tmp_path):
+    for failure in ("log", "lock"):
+        for answer in (cinder.IDYES, 7):
+            e = Env(tmp_path)
+            e.answer = answer
+            assert _storage_failure(e, failure) == (1, answer == cinder.IDYES)
+            assert len(e.boxes) == 1
+            assert "disk space" in e.boxes[0] and "Start Discord without Cinder?" in e.boxes[0]
+
+
+def test_storage_failure_is_silent_for_background_launches(tmp_path):
+    for args in (["--watch"], ["--build-only"], ["--apply-update", "1.2.3"], ["--install-shortcut"]):
+        e = Env(tmp_path)
+        assert _storage_failure(e, "log", *args) == (1, False)
+        assert not e.boxes
+    e = Env(tmp_path)
+    assert _storage_failure(e, "lock", "--build-only") == (1, False)
+    assert not e.boxes
+
+
+def test_storage_failure_reports_if_discord_cannot_start(tmp_path):
+    e = Env(tmp_path)
+    assert _storage_failure(e, "log", "--stock", start_error=PermissionError("denied")) == (1, True)
+    assert len(e.boxes) == 1 and "could not start Discord" in e.boxes[0]
+    e = Env(tmp_path)
+    missing = str(tmp_path / "missing")
+    assert _storage_failure(e, "log", "--stock", "--source", missing) == (1, False)
+    assert len(e.boxes) == 1 and missing in e.boxes[0]
+
+
 def test_crash_count_starts_over_for_a_new_runtime(tmp_path):
     e = Env(tmp_path)
     _built(e)

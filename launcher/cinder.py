@@ -1295,6 +1295,28 @@ def expand_brotli_cli(args):
     return 0
 
 
+def storage_failure(a, resource):
+    """Offer the official build without needing a log, lock, or launcher-state write."""
+    if a.build_only or a.watch or a.install_shortcut or (a.apply_update and not a.restart):
+        return 1
+    if not a.stock:
+        text = (f"Cinder could not open its {resource}. Check your free disk space and make sure "
+                f"Cinder can write to this folder\n{CINDER_HOME}\n\nStart Discord without Cinder?")
+        if message_box(text, MB_YESNO | MB_ICONWARNING) != IDYES:
+            return 1
+    try:
+        name = pick_build(a.source, load_config())
+        if not name:
+            message_box(f"Cinder could not find Discord under\n{a.source}\n\nCheck your Discord installation.",
+                        MB_OK | MB_ICONERROR)
+            return 1
+        start_detached(app_exe_path(os.path.join(a.source, name)), a.discord_args)
+    except (OSError, ValueError) as e:
+        message_box(f"Cinder could not start Discord.\n\n{e}", MB_OK | MB_ICONERROR)
+        return 1
+    return 0 if a.stock else 1   # the requested Cinder launch failed
+
+
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "--expand-brotli":
@@ -1302,7 +1324,10 @@ def main(argv=None):
     ch = channel_from(argv, sys.executable if buildinfo.FROZEN else None)
     use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
     a = parse_args(argv)
-    setup_logging()
+    try:
+        setup_logging()
+    except OSError:
+        return storage_failure(a, "log file")
     log.info("cinder launcher: %s", " ".join(argv))
     try:
         if a.install_shortcut:
@@ -1315,7 +1340,14 @@ def main(argv=None):
             return apply_update(a)
         if not a.build_only and installing_now(a):
             return 0
-        with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):
+        with contextlib.ExitStack() as held:
+            try:
+                held.enter_context(single_instance(os.path.join(CINDER_HOME, "launcher.lock")))
+            except TimeoutError:
+                raise   # another launcher is running, not a storage error
+            except OSError as e:
+                log.error("could not open launcher.lock: %s", e)
+                return storage_failure(a, "lock file")
             rc = launch(a)
         show_notes(a)
         if a.started and not a.build_only:
