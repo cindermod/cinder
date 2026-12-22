@@ -45,4 +45,15 @@ check("all are stopped", ["TextReplace", "SendTimestamps"].map(n => phone.status
 globalThis.__phone.sync();
 check("and stay it", phone.status("TextReplace").started, false);
 
+{   // The runtime of after a reset: a client may still wait for an answer of the one before.
+    const p = await startPhone({ plugins: ["translate"], settings: { Translate: { autoTranslate: true } }, system: { fetch: { start: () => true } },
+        client: ["menu.message", "slot.message", "toast", "gateway.events", "message.send"] });
+    for (const f of ["menu.message", "slot.message", "toast", "gateway.events", "message.send"]) p.client.state(f, "yes");
+    await p.settle();
+    const send = () => p.client.from("message.send", "message", { kind: "send", channelId: "1", body: { content: TEXT, tts: false } });
+    check("answers have numbers", send(), { pending: 1 });
+    p.C.laterFrom = 1e6;
+    check("that are never used again", send(), { pending: 1e6 + 1 });
+}
+
 done();

@@ -194,6 +194,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             self.onReport?("exception")
         }
         let link = JSValue(newObjectIn: context)!
+        link.setValue(engine, forProperty: "engine")
         link.setValue(["platform": "ios", "arch": "arm64"], forProperty: "info")
         if !Self.trial.isEmpty { link.setValue(Self.trial, forProperty: "trial") }
         let off = Set(crashes.offFeatures)
