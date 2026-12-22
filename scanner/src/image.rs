@@ -1,7 +1,8 @@
 //! A Linux Phoenix ELF, as patcher/phxpatch.py's ElfImage sees it: addressed by RVA (load base 0),
 //! with R_X86_64_RELATIVE relocations applied, functions from .eh_frame_hdr, and the indexes the
 //! finders query (rip-relative references, GOT calls). An Intel Mac Phoenix, an x86-64 Mach-O, is
-//! read into the same `Elf` (macho.rs).
+//! read into the same `Elf` (macho.rs). The scan and its finders see a build through `Image`, never
+//! as an `Elf`, so another kind of file only needs its own `Image`.
 //!
 //! Memory: the file is mapped copy-on-write instead of read into a buffer. Only the pages the
 //! relocations write become private memory; everything else stays file-backed, shared with the page
@@ -176,6 +177,79 @@ struct Load { vaddr: u64, off: u64, filesz: u64, mem: u64 }
 /// A section's (RVA, size).
 pub type Span = (u64, u64);
 
+/// What the finders ask of a Phoenix build, whatever kind of file it is. Everything is addressed by
+/// RVA (an offset from where the image starts in memory), and every RVA in the image fits in a u32.
+/// Whoever implements it checks the file when opening it: after that, a lookup of anything outside
+/// the image is None, empty or an error, never a panic.
+pub trait Image: Sync {
+    /// What the map's "version" calls the build's system ("linux", "osx-x64").
+    fn system(&self) -> &'static str;
+    /// What a pointer in the image's data counts from: it holds base + the RVA it points at. 0
+    /// where the pointers were relocated to an image at 0 (`Elf`); a file read as it is on disk
+    /// gives the address it was linked for.
+    fn base(&self) -> u64 { 0 }
+    /// The RVA the image ends at.
+    fn size_of_image(&self) -> u64;
+    /// The section called `name`, in the file's own names.
+    fn section(&self, name: &str) -> Option<Span>;
+    /// The code. All of it is file data (`text_bytes`).
+    fn text(&self) -> Span;
+    /// The read-only data `strings` searches. All of it is file data (`rodata_bytes`).
+    fn rodata(&self) -> Span;
+    /// The read-only data that can hold pointers (Locations, vtables, `&str`s): `rodata` or more.
+    fn rdata(&self) -> Span;
+    /// The table `got_calls` go through; (0, 0) in a build whose functions call each other directly.
+    fn got(&self) -> Span;
+    /// The threads this image's indexes and scan use.
+    fn pool(&self) -> &Pool;
+
+    /// `len` bytes at `rva`, if one piece of file data holds them all.
+    fn bytes(&self, rva: u64, len: u64) -> Option<&[u8]>;
+    /// `len` bytes at `rva`: zeros where no file data backs the image, cut short at its end.
+    fn read(&self, rva: u64, len: u64) -> std::borrow::Cow<'_, [u8]>;
+    /// The parts of rva..rva+len that file data backs, as (rva, bytes), in address order.
+    fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])>;
+    /// The byte at `rva`: zero where no file data backs the image, None outside it.
+    fn byte(&self, rva: u64) -> Option<u8> {
+        if rva >= self.size_of_image() { return None; }
+        Some(self.bytes(rva, 1).map_or(0, |b| b[0]))
+    }
+    // The spans are file data (see `text` and `rodata`): checked when the image was opened.
+    fn text_bytes(&self) -> &[u8] { let t = self.text(); self.bytes(t.0, t.1).expect(".text in the file") }
+    fn rodata_bytes(&self) -> &[u8] { let r = self.rodata(); self.bytes(r.0, r.1).expect(".rodata in the file") }
+
+    /// RVAs of every occurrence (overlapping too) of a literal in `rodata`, in order. A source path
+    /// is given the Windows way ("<crate>/src\\dir\\file.rs") and searched as this build writes it.
+    fn strings(&self, text: &str) -> Vec<u64>;
+    /// The functions, from the file's own function table: (starts, ends), sorted by start.
+    fn funcs(&self) -> Result<&(Vec<u32>, Vec<u32>)>;
+    /// (start, end) of the function covering `rva`.
+    fn func_of(&self, rva: u64) -> Result<(u64, u64)> {
+        let (b, e) = self.funcs()?;
+        let i = b.partition_point(|&s| s as u64 <= rva);
+        if i == 0 || !(rva < e[i - 1] as u64) { bail!("no function covers {rva:#x}"); }
+        Ok((b[i - 1] as u64, e[i - 1] as u64))
+    }
+    /// Every `lea/mov r64, [rip + disp32]` in the code, as (targets, sites) sorted by target
+    /// (`rip_refs`).
+    fn rip_index(&self) -> &(Vec<i64>, Vec<u32>);
+    /// Sites of rip-relative lea/mov referring to `rva`.
+    fn refs(&self, rva: u64) -> Vec<u64> {
+        let (t, s) = self.rip_index();
+        let lo = t.partition_point(|&x| x < rva as i64);
+        let hi = t.partition_point(|&x| x <= rva as i64);
+        s[lo..hi].iter().map(|&x| x as u64).collect()
+    }
+    /// The calls and jumps to functions of this image that go through `got`.
+    fn got_calls(&self) -> &GotCalls;
+    /// Target of the `got` call or jump at `site`.
+    fn got_target(&self, site: u64) -> Option<u64>;
+}
+
+/// The Phoenix build at `path`; its indexes, and the scan of it, use `threads` threads. A file that
+/// is not a well-formed build of a kind the scan reads is an error here, never a panic later.
+pub fn open(path: &str, threads: usize) -> Result<Box<dyn Image>> { Ok(Box::new(Elf::open(path, threads)?)) }
+
 pub struct Elf {
     /// What the map's "version" calls the build's system: "linux", or "osx-x64" for a Mach-O.
     pub system: &'static str,
@@ -329,12 +403,6 @@ impl Elf {
         va_to_off(&self.loads, rva, len).map(|o| &self.map[o..o + len as usize])
     }
 
-    /// A byte as phxpatch's `data[rva]`: zero in the image's bss, None outside it.
-    pub fn byte(&self, rva: u64) -> Option<u8> {
-        if rva >= self.size_of_image { return None; }
-        Some(self.bytes(rva, 1).map_or(0, |b| b[0]))
-    }
-
     /// The parts of rva..rva+len that file data backs, as (rva, bytes), in address order.
     pub fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])> {
         let end = rva.saturating_add(len);
@@ -364,22 +432,11 @@ impl Elf {
         std::borrow::Cow::Owned(out)
     }
 
-    // open() checked that both lie in file data.
-    pub fn text_bytes(&self) -> &[u8] { self.bytes(self.text.0, self.text.1).expect(".text in the file") }
-    pub fn rodata_bytes(&self) -> &[u8] { self.bytes(self.rodata.0, self.rodata.1).expect(".rodata in the file") }
-
     /// RVAs of every occurrence (overlapping too) of a literal in .rodata. Source paths given the
     /// Windows way ("<crate>/src\\dir\\file.rs") are searched with "/".
     pub fn strings(&self, text: &str) -> Vec<u64> {
         let t = if text.ends_with(".rs") { text.replace('\\', "/") } else { text.to_string() };
-        let (blob, needle) = (self.rodata_bytes(), t.as_bytes());
-        let finder = memchr::memmem::Finder::new(needle);
-        let (mut out, mut i) = (Vec::new(), 0);
-        while let Some(p) = finder.find(&blob[i..]) {
-            out.push(self.rodata.0 + (i + p) as u64);
-            i += p + 1;
-        }
-        out
+        find_all(self.rodata_bytes(), self.rodata.0, t.as_bytes())
     }
 
     /// Functions from .eh_frame_hdr: (starts, ends), sorted by start.
@@ -417,46 +474,9 @@ impl Elf {
         Ok(self.funcs.get().unwrap())
     }
 
-    /// (start, end) of the function covering `rva`.
-    pub fn func_of(&self, rva: u64) -> Result<(u64, u64)> {
-        let (b, e) = self.funcs()?;
-        let i = b.partition_point(|&s| s as u64 <= rva);
-        if i == 0 || !(rva < e[i - 1] as u64) { bail!("no function covers {rva:#x}"); }
-        Ok((b[i - 1] as u64, e[i - 1] as u64))
-    }
-
-    /// `lea/mov r64, [rip + disp32]` (REX.W 8d/8b, modrm rip): (targets, sites), sorted by target.
-    /// Targets stay i64: bytes that only look like such an instruction can point below 0 or past
-    /// 4 GiB, and they must sort where phxpatch sorts them.
+    /// Every rip-relative lea/mov (`rip_refs`).
     pub fn rip_index(&self) -> &(Vec<i64>, Vec<u32>) {
-        self.pool.once(&self.rip, || {
-            let b = self.text_bytes();
-            let t0 = self.text.0 as i64;
-            let v: Vec<(i64, u32)> = sweep(&self.pool, b.len().saturating_sub(7), |r| {
-                let mut v = Vec::new();
-                if r.is_empty() { return v; }   // a .text of 7 bytes or fewer
-                // memchr finds the opcode bytes in r + 1 (the byte after the REX) a vector at a time
-                for j in memchr::memchr2_iter(0x8D, 0x8B, &b[r.start + 1..r.end + 1]) {
-                    let i = r.start + j;
-                    let (rex, modrm) = (b[i], b[i + 2]);
-                    if rex & 0xF8 == 0x48 && modrm & 0xC7 == 0x05 {
-                        let site = t0 + i as i64;   // fits in u32: .text is in the image (open)
-                        v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
-                    }
-                }
-                v
-            });
-            let n = v.len();
-            sort_by_target(&self.pool, v, self.text, n)
-        })
-    }
-
-    /// Sites of rip-relative lea/mov referring to `rva`.
-    pub fn refs(&self, rva: u64) -> Vec<u64> {
-        let (t, s) = self.rip_index();
-        let lo = t.partition_point(|&x| x < rva as i64);
-        let hi = t.partition_point(|&x| x <= rva as i64);
-        s[lo..hi].iter().map(|&x| x as u64).collect()
+        self.pool.once(&self.rip, || rip_refs(&self.pool, self.text_bytes(), self.text))
     }
 
     pub fn got_calls(&self) -> &GotCalls {
@@ -497,6 +517,59 @@ impl Elf {
         let site = u32::try_from(site).ok()?;   // past 4 GiB: not in the image
         g.sites.binary_search(&site).ok().map(|i| g.targets[i] as u64)
     }
+}
+
+impl Image for Elf {
+    fn system(&self) -> &'static str { self.system }
+    fn size_of_image(&self) -> u64 { self.size_of_image }
+    fn section(&self, name: &str) -> Option<Span> { self.sections.get(name).copied() }
+    fn text(&self) -> Span { self.text }
+    fn rodata(&self) -> Span { self.rodata }
+    fn rdata(&self) -> Span { self.rdata }
+    fn got(&self) -> Span { self.got }
+    fn pool(&self) -> &Pool { &self.pool }
+    fn bytes(&self, rva: u64, len: u64) -> Option<&[u8]> { Elf::bytes(self, rva, len) }
+    fn read(&self, rva: u64, len: u64) -> std::borrow::Cow<'_, [u8]> { Elf::read(self, rva, len) }
+    fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])> { Elf::file_pieces(self, rva, len) }
+    fn strings(&self, text: &str) -> Vec<u64> { Elf::strings(self, text) }
+    fn funcs(&self) -> Result<&(Vec<u32>, Vec<u32>)> { Elf::funcs(self) }
+    fn rip_index(&self) -> &(Vec<i64>, Vec<u32>) { Elf::rip_index(self) }
+    fn got_calls(&self) -> &GotCalls { Elf::got_calls(self) }
+    fn got_target(&self, site: u64) -> Option<u64> { Elf::got_target(self, site) }
+}
+
+/// Every occurrence (overlapping too) of `needle` in `blob`, whose first byte is at `rva`.
+fn find_all(blob: &[u8], rva: u64, needle: &[u8]) -> Vec<u64> {
+    let finder = memchr::memmem::Finder::new(needle);
+    let (mut out, mut i) = (Vec::new(), 0);
+    while let Some(p) = blob.get(i..).and_then(|rest| finder.find(rest)) {
+        out.push(rva + (i + p) as u64);
+        i += p + 1;
+    }
+    out
+}
+
+/// `lea/mov r64, [rip + disp32]` (REX.W 8d/8b, modrm rip) in `b`, the code at `text`: (targets,
+/// sites), sorted by target. Targets stay i64: bytes that only look like such an instruction can
+/// point below 0 or past 4 GiB, and they must sort where phxpatch sorts them.
+fn rip_refs(pool: &Pool, b: &[u8], text: Span) -> (Vec<i64>, Vec<u32>) {
+    let t0 = text.0 as i64;
+    let v: Vec<(i64, u32)> = sweep(pool, b.len().saturating_sub(7), |r| {
+        let mut v = Vec::new();
+        if r.is_empty() { return v; }   // a .text of 7 bytes or fewer
+        // memchr finds the opcode bytes in r + 1 (the byte after the REX) a vector at a time
+        for j in memchr::memchr2_iter(0x8D, 0x8B, &b[r.start + 1..r.end + 1]) {
+            let i = r.start + j;
+            let (rex, modrm) = (b[i], b[i + 2]);
+            if rex & 0xF8 == 0x48 && modrm & 0xC7 == 0x05 {
+                let site = t0 + i as i64;   // fits in u32: .text is in the image (open)
+                v.push((site + 7 + i32le(b, i + 3) as i64, site as u32));
+            }
+        }
+        v
+    });
+    let n = v.len();
+    sort_by_target(pool, v, text, n)
 }
 
 /// The file offset of `len` bytes at `va`, if one segment's file data holds them all. (No overflow

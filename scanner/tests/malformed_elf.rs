@@ -4,7 +4,7 @@
 //! opens and indexes cleanly (`the_synthetic_elf_is_valid`), then one field broken per case.
 use cinder_scan::dis::Dis;
 use cinder_scan::finders;
-use cinder_scan::image::Elf;
+use cinder_scan::image::{Elf, Image};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
 // File layout (file offset = RVA: one PT_LOAD at offset 0, address 0).

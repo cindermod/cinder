@@ -1,4 +1,4 @@
-use cinder_scan::{dis::Dis, image::Elf};
+use cinder_scan::{dis::Dis, image};
 use sha2::{Digest, Sha256};
 use std::fmt::Write;
 use std::time::Instant;
@@ -40,7 +40,7 @@ fn hex(h: impl AsRef<[u8]>) -> String { h.as_ref().iter().map(|b| format!("{b:02
 /// patcher/tests/dump_index.py's output for the same binary.
 fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let t = Instant::now();
-    let img = Elf::open(path, cinder_scan::finders::scan_threads(None)?)?;
+    let img = image::open(path, cinder_scan::finders::scan_threads(None)?)?;
     let t_open = t.elapsed().as_secs_f64();
     let mut out = serde_json::Map::new();
     let (b, e) = img.funcs()?;
@@ -62,7 +62,7 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     let dis = Dis::new();
     let (mut h, mut n, mut text) = (Sha256::new(), 0usize, String::new());
     for i in (0..b.len()).step_by(500) {
-        for x in dis.disasm(&img, b[i] as u64, e[i] as u64)? {
+        for x in dis.disasm(&*img, b[i] as u64, e[i] as u64)? {
             text.clear();
             writeln!(text, "{:x} {} {} {}", x.address, x.size, x.mnemonic, x.op_str).unwrap();
             h.update(&text);
@@ -125,13 +125,13 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     // given, or read on a thread of its own while the finders run.
     let given_sha = given_sha.filter(|h| h.len() == 64 && h.bytes().all(|c| c.is_ascii_hexdigit()));
     let hasher = (given_sha.is_none() && threads > 1).then(|| { let p = path.clone(); std::thread::spawn(move || sha256_file(&p)) });
-    let img = Elf::open(path, threads)?;
+    let img = image::open(path, threads)?;
     let t_open = t.elapsed().as_secs_f64();
     let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
     let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
     emit(serde_json::json!({"names": names}));
-    let found = cinder_scan::finders::scan(&img, only.as_deref(), profile, &mut |p| match p {
+    let found = cinder_scan::finders::scan(&*img, only.as_deref(), profile, &mut |p| match p {
         cinder_scan::finders::Progress::Look(i, n, name) => emit(serde_json::json!({"look": [i, n, name]})),
         cinder_scan::finders::Progress::Hit(name, rva) => emit(serde_json::json!({"hit": [name, rva]})),
     });
@@ -147,7 +147,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut fields = serde_json::Map::new();
     for (n, v) in &found.fields { fields.insert(n.clone(), serde_json::json!(v)); }
-    let map = serde_json::json!({"version": format!("{}-{}", img.system, &sha[..12]), "symbols": syms, "fields": fields});
+    let map = serde_json::json!({"version": format!("{}-{}", img.system(), &sha[..12]), "symbols": syms, "fields": fields});
     let text = serde_json::to_string_pretty(&map)?;
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();

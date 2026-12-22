@@ -144,7 +144,7 @@ fn search(s: &Scan) -> R<Gateway> {
         miss!("gateway: expected one from_utf8 GOT call before each peek, found {}+{}", a.len(), b.len());
     }
     let slot = a[0].1;
-    let (g0, gn) = s.img.got;
+    let (g0, gn) = s.img.got();
     if !(g0 <= slot && slot < g0 + gn) {
         miss!("gateway: from_utf8 slot {slot:#x} is not in .got");
     }

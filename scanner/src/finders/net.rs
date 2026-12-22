@@ -37,7 +37,7 @@ fn bytes_static_clone(s: &Scan) -> R<u64> {
         let mut i = 0;
         // `t.find(pat, i + 1)`: overlapping matches too
         while let Some(p) = finder.find(&t[i..]) {
-            hits.push(s.img.text.0 + (i + p) as u64);
+            hits.push(s.img.text().0 + (i + p) as u64);
             i += p + 1;
         }
     }

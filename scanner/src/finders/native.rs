@@ -198,7 +198,7 @@ impl Out {
 fn search(s: &Scan) -> R<Native> {
     let mut o = Out { s: Vec::new(), f: Vec::new() };
     let d = s.img.text_bytes();
-    let t0 = s.img.text.0;
+    let t0 = s.img.text().0;
 
     // Div::flex / flex_col: `mov rax, [div + 8]; mov rax, [rax + box]; mov byte [rax + 0x277|0x278], 1`.
     let style_setter = |field: &str, what: &str| -> R<(u64, i64)> {
@@ -582,7 +582,7 @@ fn lx_button_style(s: &Scan, new: u64, size: i64) -> R<Vec<(&'static str, i64)>>
 /// owns the text. What it finds before a miss stays in `o`, as in Python.
 fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
     let d = s.img.text_bytes();
-    let t0 = s.img.text.0;
+    let t0 = s.img.text().0;
     let (ti_any, ti_size) = lx_type_into_any(s, "leyline::hosted::text_input::TextInput", "ui_text_input")?;
     o.field("ui_text_input_size", ti_size);
     let mut cti = Vec::new();

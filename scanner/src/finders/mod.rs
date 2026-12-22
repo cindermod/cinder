@@ -249,10 +249,10 @@ pub fn scan_threads(flag: Option<&str>) -> Result<usize, String> {
 }
 
 /// phxpatch.symbols + linux_fields. `only`: look for these symbols alone (and no fields), for
-/// checking one group. The finder chains run on the image's pool (`Elf::open`'s threads); the
+/// checking one group. The finder chains run on the image's pool (`image::open`'s threads); the
 /// result does not depend on how many (each finder's result depends only on the image). Progress
 /// comes as the scan goes: a Look as each symbol's finder starts, a Hit as one finds its symbol.
-pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
+pub fn scan(img: &dyn crate::image::Image, only: Option<&[String]>, index_first: bool, progress: &mut dyn FnMut(Progress)) -> Found {
     let threads = img.pool().threads();
     let s = Scan::new(img);
     let todo: Vec<(&str, &str, Finder)> = SYMBOLS.iter().copied()

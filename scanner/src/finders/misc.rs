@@ -100,7 +100,7 @@ pub fn element_id(s: &Scan) -> R<Fields> {
 /// `_lx_viewport`: Window's viewport_size, the f32 pair offset the most functions read.
 pub fn viewport(s: &Scan) -> R<Fields> {
     let d = s.img.text_bytes();
-    let t0 = s.img.text.0;
+    let t0 = s.img.text().0;
     let begs = &s.img.funcs()?.0;
     // (offset, function start) for every `movss xmm, [reg + off]`; deduplicated it is Python's `per`.
     let mut per: Vec<(u32, u32)> = Vec::new();
@@ -221,8 +221,8 @@ pub fn listener_fields(s: &Scan) -> R<Fields> {
         miss!("listener fields: propagate [{}]", top.join(", "));
     }
     let d = s.img.text_bytes();
-    let t0 = s.img.text.0;
-    let limit = s.img.size_of_image as i64 - 0x30;
+    let t0 = s.img.text().0;
+    let limit = s.img.size_of_image() as i64 - 0x30;
     let mut vecs = Counter::new();
     // Fixed length (14 bytes): the captures are bytes 3..7 and the last 4, sliced from plain matches.
     for m in bre(r"[\x48\x4c]\x8b[\x80-\xbf]....[\x48\x4c]\x3b[\x80-\xbf]....").find_iter(d) {

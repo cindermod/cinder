@@ -3,7 +3,7 @@
 //! a panic and never an endless loop (malformed_elf.rs does the same for ELF).
 use cinder_scan::dis::Dis;
 use cinder_scan::finders;
-use cinder_scan::image::Elf;
+use cinder_scan::image::{Elf, Image};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 

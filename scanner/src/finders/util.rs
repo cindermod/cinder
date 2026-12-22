@@ -1,7 +1,7 @@
 //! The scan context and the helpers phxpatch.py's Linux finders share, ported one to one. Each
 //! function names the Python it ports; keep them in step, since the Python scan is the oracle.
 use crate::dis::{Dis, Ins};
-use crate::image::Elf;
+use crate::image::Image;
 use regex::Regex;
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -44,7 +44,7 @@ type MemoCell = Arc<OnceLock<Arc<dyn Any + Send + Sync>>>;
 /// threads: each memo key is computed once, and a thread that needs a key another one is
 /// computing waits for it.
 pub struct Scan<'a> {
-    pub img: &'a Elf,
+    pub img: &'a dyn Image,
     memo: Mutex<HashMap<String, MemoCell>>,
     /// `note`s: errors for something a finder went on without.
     notes: Mutex<Vec<(String, String)>>,
@@ -56,7 +56,7 @@ thread_local! {
 }
 
 impl<'a> Scan<'a> {
-    pub fn new(img: &'a Elf) -> Scan<'a> {
+    pub fn new(img: &'a dyn Image) -> Scan<'a> {
         Scan { img, memo: Mutex::new(HashMap::new()), notes: Mutex::new(Vec::new()) }
     }
 
@@ -134,12 +134,12 @@ impl<'a> Scan<'a> {
             if opcode == 0xE8 {
                 // the call index without its GOT calls (their sites start with 0xFF), in its order
                 let idx = self.lx_call_index();
-                let (b, t0) = (self.img.text_bytes(), self.img.text.0);
+                let (b, t0) = (self.img.text_bytes(), self.img.text().0);
                 return Ok(idx.0.iter().zip(&idx.1).filter(|p| b[(*p.1 as u64 - t0) as usize] == 0xE8).map(|(&t, &s)| (t, s)).unzip());
             }
             let v = self.rel32_sweep(opcode, None);
             let n = v.len();
-            Ok(crate::image::sort_by_target(self.img.pool(), v, self.img.text, n))
+            Ok(crate::image::sort_by_target(self.img.pool(), v, self.img.text(), n))
         }).unwrap()
     }
 
@@ -169,10 +169,10 @@ impl<'a> Scan<'a> {
     /// the 0xE8 bytes in .text are not calls and point outside it (2.7M bytes, 1.76M kept).
     fn rel32_sweep(&self, opcode: u8, target: Option<u64>) -> Vec<(i64, u32)> {
         let b = self.img.text_bytes();
-        let t0 = self.img.text.0 as i64;
+        let t0 = self.img.text().0 as i64;
         let (lo, hi) = match target {
             Some(x) => (x as i64, x as i64 + 1),
-            None => (t0, t0 + self.img.text.1 as i64),
+            None => (t0, t0 + self.img.text().1 as i64),
         };
         crate::image::sweep(self.img.pool(), b.len().saturating_sub(5), |r| {
             let mut v = Vec::new();
@@ -189,7 +189,7 @@ impl<'a> Scan<'a> {
 
     /// Whether the rel32 indexes hold the calls to `target` (see rel32_sweep).
     fn in_text(&self, target: u64) -> bool {
-        (self.img.text.0..self.img.text.0 + self.img.text.1).contains(&target)
+        (self.img.text().0..self.img.text().0 + self.img.text().1).contains(&target)
     }
 
     /// `_call_sites(img, target)`.
@@ -210,7 +210,7 @@ impl<'a> Scan<'a> {
             let keep = match target { Some(x) => g.targets[i] as u64 == x, None => self.in_text(g.targets[i] as u64) };
             if g.ops[i] == 0x15 && keep { v.push((g.targets[i] as i64, g.sites[i])); }
         }
-        crate::image::sort_by_target(self.img.pool(), v, self.img.text, split)
+        crate::image::sort_by_target(self.img.pool(), v, self.img.text(), split)
     }
 
     /// `_lx_callers(img, target)`: call sites (rel32 and GOT) of target, in index order.
@@ -245,7 +245,7 @@ impl<'a> Scan<'a> {
     /// Rust regex syntax (see `bre`).
     pub fn lx_scan(&self, pattern: &str, max_size: Option<u64>, max_into: Option<u64>) -> BTreeMap<u64, Vec<u64>> {
         let d = self.img.text_bytes();
-        let t0 = self.img.text.0;
+        let t0 = self.img.text().0;
         let mut out: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
         let t = std::time::Instant::now();
         let ms: Vec<usize> = bre(pattern).find_iter(d).map(|m| m.start()).collect();
@@ -267,9 +267,13 @@ impl<'a> Scan<'a> {
     /// Whether qword_index holds every hit of `value`: pointers into .text or .rodata (functions
     /// and strings, what the finders look up).
     fn indexed(&self, value: u64) -> bool {
-        let (t, r) = (self.img.text, self.img.rodata);
-        (t.0..t.0 + t.1).contains(&value) || (r.0..r.0 + r.1).contains(&value)
+        let (t, r) = (self.img.text(), self.img.rodata());
+        let to = value.wrapping_sub(self.img.base());
+        (t.0..t.0 + t.1).contains(&to) || (r.0..r.0 + r.1).contains(&to)
     }
+
+    /// RVAs of the pointers to `rva` in the image's data (`qword_hits` of `img.base + rva`).
+    pub fn pointers_to(&self, rva: u64) -> Vec<u64> { self.qword_hits(self.img.base().wrapping_add(rva)) }
 
     /// Every qword of `_qwords(img)` that `indexed` covers, as (value, section index, rva), sorted:
     /// a value's hits are then in qword_hits' order (section by section, by address). A qword is
@@ -299,7 +303,7 @@ impl<'a> Scan<'a> {
     /// The sections phxpatch's `_qwords(img)` reads as qwords, in its order: ".rdata" (.rodata up
     /// to the end of .data.rel.ro and .got) and ".data", each as (rva, size rounded down to 8).
     pub fn qword_sections(&self) -> Vec<(u64, u64)> {
-        [self.img.rdata, self.img.sections.get(".data").copied().unwrap_or((0, 0))]
+        [self.img.rdata(), self.img.section(".data").unwrap_or((0, 0))]
             .into_iter().filter(|s| s.1 >= 8).map(|(a, n)| (a, n / 8 * 8)).collect()
     }
 
@@ -355,7 +359,7 @@ impl<'a> Scan<'a> {
             // strings() searches with "/" for a .rs path; the length is the same.
             let len = p.len() as u64;
             for srva in self.strings(&p) {
-                for at in self.qword_hits(srva) {
+                for at in self.pointers_to(srva) {
                     // `i + 1 < len(q)`: the length must lie in the same section
                     let (sec, size) = *secs.iter().find(|(a, n)| at >= *a && at < a + n).unwrap();
                     if at + 16 > sec + size || self.qword(at + 8) != len { continue; }
