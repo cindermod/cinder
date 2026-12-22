@@ -16,8 +16,11 @@
  * WebP supported, pixel ratio 1. Default avatars come from the CDN's embed/avatars (the web
  * client's are its own /assets files) and keep PNG, as Vencord keeps them.
  *
- * Not ported: clicking avatars, banners and DM icons to open them (Vencord patches Discord's
- * components; Cinder does not), and the profile editor's avatar menu (no such menu on Phoenix).
+ * A profile's "..." menu has the user's pictures too, with View Banner and View Server Banner, in
+ * place of clicking the avatar or the banner there (Vencord patches Discord's components; Cinder
+ * does not). The banners come from the profile Discord itself loads to show it.
+ * Not ported: clicking avatars, banners and DM icons to open them, and the profile editor's avatar
+ * menu (no such menu on Phoenix).
  */
 
 import { NavContextMenuPatchCallback } from "@api/ContextMenu";
@@ -126,6 +129,12 @@ const IconUtils = {
         const animated = canAnimate && isAnimatedHash(banner);
         return `${CDN}/banners/${id}/${banner}.webp?${query(animated ? { size: mediaSize(360), animated: true } : { size: mediaSize(360) })}`;
     },
+    getUserBannerURL({ id, banner }: { id: string; banner?: string | null; }, canAnimate = false) {
+        return cdnURL({ path: "banners", id, hash: banner, size: 480, canAnimate });
+    },
+    getGuildMemberBannerURL({ guildId, id, banner }: { guildId: string; id: string; banner?: string | null; }, canAnimate = false) {
+        return cdnURL({ path: `guilds/${guildId}/users`, id: `${id}/banners`, hash: banner, size: 480, canAnimate });
+    },
     // Discord's builder takes the app icon when given an applicationId; Vencord passes the channel
     // itself, whose field is application_id, so a group DM's own icon is always the one opened.
     getChannelIconURL(channel: any) {
@@ -138,7 +147,9 @@ const IconUtils = {
 
 // ---- Vencord's ViewIcons -------------------------------------------------------------------------
 const openAvatar = (url: string, event?: MouseEvent) => openImage({ url, width: 512, height: 512, event });
-const openBanner = (url: string, event?: MouseEvent) => openImage({ url, width: 1024, event });
+// The image window needs the height: a server's banner is 16:9, a user's 17:6.
+const openBanner = (url: string, event?: MouseEvent, height = 576) => openImage({ url, width: 1024, height, event });
+const openUserBanner = (url: string) => openBanner(url, undefined, 361);
 
 interface OpenImageProps {
     url: string;
@@ -216,6 +227,37 @@ const UserContext: NavContextMenuPatchCallback = (children, { user, guildId }: U
     ));
 };
 
+// The banners of the profiles Discord loaded, newest last: users in Cinder's stores have none.
+interface Banners { user: string | null; servers: Map<string, string | null>; }
+const MAX_PROFILES = 200;
+const banners = new Map<string, Banners>();
+
+function keepBanners(body: any) {
+    const id = body?.user?.id;
+    if (!id) return;
+    const kept: Banners = { user: body.user.banner ?? null, servers: banners.get(id)?.servers ?? new Map() };
+    const member = body.guild_member_profile;
+    if (member?.guild_id) kept.servers.set(member.guild_id, member.banner ?? null);
+    banners.delete(id);
+    banners.set(id, kept);
+    if (banners.size > MAX_PROFILES) banners.delete(banners.keys().next().value!);
+}
+
+const ProfileContext: NavContextMenuPatchCallback = (children, props: UserContextProps) => {
+    UserContext(children, props);
+    const { user, guildId } = props;
+    const kept = user && banners.get(user.id);
+    if (!kept) return;
+    const banner = IconUtils.getUserBannerURL({ id: user.id, banner: kept.user }, true);
+    const serverBanner = guildId && IconUtils.getGuildMemberBannerURL({ guildId, id: user.id, banner: kept.servers.get(guildId) }, true);
+    if (banner) children.push(
+        <Menu.MenuItem id="view-user-banner" label="View Banner" action={() => openUserBanner(banner)} icon="Image" />
+    );
+    if (serverBanner) children.push(
+        <Menu.MenuItem id="view-server-banner" label="View Server Banner" action={() => openUserBanner(serverBanner)} icon="Image" />
+    );
+};
+
 const GuildContext: NavContextMenuPatchCallback = (children, { guild }: GuildContextProps) => {
     if (!guild) return;
 
@@ -282,8 +324,17 @@ export default definePlugin({
     openAvatar,
     openBanner,
 
+    httpResponse: {
+        "GET /users/:id/profile"(body: any, { status }: { status: number; }) {
+            if (status === 200) keepBanners(body);
+        },
+    },
+
+    stop() { banners.clear(); },
+
     contextMenus: {
         "user-context": UserContext,
+        "user-profile-actions": ProfileContext,
         "guild-context": GuildContext,
         "gdm-context": GroupDMContext
     },
