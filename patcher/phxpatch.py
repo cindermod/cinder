@@ -5773,6 +5773,62 @@ def _ring_command(run):
     return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
 
 
+# The rule for a picked sticker, rule(u8 source, text, len, bool has_uploads, bool has_stickers): the
+# whole function, its three call targets left out.
+_STICKER_RULE = (rb"\x56\x57\x48\x83\xec\x38\x44\x0a\x4c\x24\x70\x40\xb6\x01\x75\x42\x84\xc9\x74\x28\x0f\xb6\xc1"
+                 rb"\x83\xf8\x01\x75\x34\x48\x8d\x7c\x24\x20\x48\x89\xf9\xe8....\x48\x83\x7f\x10\x02\x40\x0f\x93\xc6"
+                 rb"\x48\x89\xf9\xe8....\xeb\x16\x48\x89\xd1\x4c\x89\xc2\xe8....\x48\x85\xd2\x40\x0f\x95\xc6\xeb\x02"
+                 rb"\x31\xf6\x89\xf0\x48\x83\xc4\x38\x5f\x5e\xc3")
+
+
+def _composer_sticker_draft(img):
+    """StickerPaste (ui/composer_sticker.cpp): Phoenix's check whether a picked sticker goes in the
+    message box or is sent at once (web's "STICKER_PICKER: ..." helper Vencord patches),
+        bool check(core, u64 channel, u8 source, const char* text, size_t len)
+    0x79b2ccc on 2.0.101989. It looks up the channel's uploads and stickers and asks the rule
+    (_STICKER_RULE, 0xe87ed96): the box when there are any; else for source 0 when there is text,
+    for 1 when there are two words, for others never. The rule has a second caller with its
+    arguments in other places (forum posts), so the check is the one taking source in r8.
+    Its only caller (0x6074e6f) takes source in edx. The runtime changes source 0 only, so the
+    picker has to pass 0 (checked at one of its two sites, the function naming
+    expression_picker_refresh/search.rs) and the
+    message box's autocomplete 1 on this build too."""
+    import re
+    what = "composer_sticker_draft"
+    rule = _one([img.text_rva + m.start() for m in re.finditer(_STICKER_RULE, _text_bytes(img), re.S)], f"{what}: the rule")
+    if img.func_of(rule) != (rule, rule + 0x5b):
+        raise PatchError(f"{what}: {rule:#x} is not a function of its own")
+
+    def takes(site, src, dst):
+        """The function around the call at site keeps src in ebx and gives it to the call as dst."""
+        ins = list(img.disasm(*img.func_of(site)))
+        writes = [x for x in ins if x.address < site and re.match(r"(rbx|ebx|bx|bl|bh),", x.op_str + ",")
+                  and x.mnemonic not in ("push", "cmp", "test")]
+        return [(x.mnemonic, x.op_str) for x in writes] == [("mov", f"ebx, {src}")] \
+            and ("mov", f"{dst}, ebx") in [(x.mnemonic, x.op_str) for x in _last_run(img, site)]
+
+    site = _one([s for s in _call_sites(img, rule) if takes(s, "r8d", "ecx")], f"{what}: the check taking source in r8")
+    fn = img.func_of(site)[0]
+    ask = _one(_call_sites(img, fn), f"{what}: the check's caller")
+    if not takes(ask, "edx", "r8d"):
+        raise PatchError(f"{what}: the caller at {ask:#x} does not pass its own source on")
+
+    def passed(ref):
+        got = []
+        for s in _call_sites(img, img.func_of(ask)[0]):
+            if not any(ref in r for r in func_refs(img, img.func_of(s)[0])):
+                continue
+            edx = [(x.mnemonic, x.op_str) for x in _last_run(img, s) if re.match(r"(rdx|edx|dx|dl),", x.op_str)]
+            got.append(edx[-1] if edx else None)
+        return got
+
+    if passed("expression_picker_refresh\\search.rs") != [("xor", "edx, edx")]:
+        raise PatchError(f"{what}: the sticker picker does not pass 0")
+    if passed("S:autocomplete") != [("mov", "dl, 1")]:
+        raise PatchError(f"{what}: the autocomplete does not pass 1")
+    return fn
+
+
 def _sound_send(img):
     """NotificationVolume: Phoenix's send of a command to its sound thread, send(cmd*) (0x9b7cc9d on
     2.0.101989). sound_play posts its Play through it, and so does the incoming call ring (the
@@ -7086,6 +7142,8 @@ SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["mess
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
+SYMBOLS.append(("composer_sticker_draft", _composer_sticker_draft, "discord.exe"))
+
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
 SYMBOLS.append(("voice_sound_play", lambda img: _voice_sounds(img)["play"], "discord.exe"))

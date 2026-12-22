@@ -1522,6 +1522,18 @@
             return false;
         },
 
+        // A sticker picked in the sticker picker that Phoenix would send at once (ui/composer_sticker.cpp):
+        // a plugin's stickerToDraft(channelId) returning true puts it in the message box instead.
+        stickerToDraft(channelId) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.stickerToDraft !== "function") continue;
+                try {
+                    if (runAs(p.name, p.stickerToDraft, p, channelId) === true) return true;
+                } catch (e) { report(`${p.name} stickerToDraft`, e); }
+            }
+            return false;
+        },
+
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
