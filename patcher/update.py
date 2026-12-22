@@ -70,8 +70,9 @@ channel_of = buildinfo.channel_of
 
 
 def map_dirs(out):
-    """Folders a patch map is looked for in (after $CINDER_MAP_URL): the release's maps folder
-    (next to Cinder.exe, or the checkout's maps/) and <out>/maps."""
+    """Folders a patch map is looked for in (after $CINDER_MAP_URL, before the hosted map tree):
+    the release's maps folder (next to Cinder.exe, or the checkout's maps/) and <out>/maps, which
+    is also where a hosted map is cached."""
     return [os.path.join(os.path.dirname(sys.executable) if buildinfo.FROZEN else buildinfo.REPO, "maps"),
             os.path.join(out, "maps")]
 
@@ -95,13 +96,13 @@ def build_from_map(m, where, src, dst, name, runtime, step):
         print(f"patch map {where} not applied: {e}")
         return 1
     shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
-    vp = mapapply.symbol_map(m, name)
+    record = mapapply.build_record(m, where)
+    record["patch_map"]["files"] = done
     info = {
         "version": name,
         "runtime": True,
         "app_access": False,
         "gate_open": False,
-        "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in vp["symbols"].items()},
         "scan": None,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "source_dir": src,
@@ -110,9 +111,7 @@ def build_from_map(m, where, src, dst, name, runtime, step):
         "patcher_sha256": buildinfo.patcher_hash(),
         "edits": m.get("edits", []),
         "errors": [],
-        "warnings": [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in m.get("missing", [])],
-        "patch_map": {"from": where, "status": m.get("status"), "discord": m["discord"],
-                      "signature": m.get("signature", "")[:24], "files": done},
+        **record,
         "status": "ok",
     }
     write_json_atomic(os.path.join(tmp, "build.json"), info, indent=2)
@@ -131,15 +130,31 @@ def build_from_map(m, where, src, dst, name, runtime, step):
         shutil.rmtree(old, ignore_errors=True)
     print(f"built {dst} from the signed patch map {where} ({m.get('status')}): "
           + ", ".join(f"{k} {v}" for k, v in done.items()))
+    stale = record["patch_map"]["not_looked_for"]
+    if stale:
+        print(f"this patch map was made before Cinder looked for {len(stale)} Discord function(s), so what needs "
+              "them stays off, even when it is turned on in the settings. Cinder looks for a refreshed map by itself.")
+        for n in stale:
+            print(f"[{n}] feature off until then: {progress_text.describe(n)}")
     step(100, "Done")
     return 0
 
 
 def try_map(source, out, name, src):
-    """(map, where) for a signed patch map that fits this Discord, else (None, None); prints why."""
+    """(map, where) for a signed patch map that fits this Discord, else (None, None); prints why. A
+    stale map (mapapply.not_looked_for) fits too, unless its finders never looked for a symbol a
+    build can't do without: that is worth a scan, one optional feature isn't."""
+    import cinder_symbols
     import mapapply
+
+    def accept(m):
+        lacks = [n for n in mapapply.not_looked_for(m) if n in cinder_symbols.required("w")]
+        if lacks:
+            raise mapapply.MapError(f"made before Cinder needed {', '.join(lacks)}")
     expect = {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
-    m, where, why = mapapply.find_map(expect, map_dirs(out))
+    # the hosted map tree last (a few seconds at most); a map from it is cached in <out>/maps
+    m, where, why = mapapply.find_map(expect, map_dirs(out), accept=accept, hosted=True,
+                                      cache_dir=os.path.join(out, "maps"))
     for w in why:
         print(f"patch map refused: {w}")
     return m, where

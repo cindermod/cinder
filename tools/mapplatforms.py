@@ -6,7 +6,8 @@ and the patched files, as patcher/update.py writes for Windows), and how a map's
 and checked on its files. adapter(platform, arch) raises NotScannable, with the reason, for a target
 the pipeline can't make maps for yet; fetch skips those.
 
-"win" x64 and "linux" x64 are wired in. "osx" is a stub for whoever ports its scan.
+"win" x64 and "linux" x64 are wired in, and "osx", "ios" and "android" arm64 (symbols-only, with
+the mac arm64 finders; android through patcher/elf_arm64.py).
 """
 import json
 import os
@@ -64,6 +65,31 @@ def unpack_distro(distro, dest, wants=None):
     return dest
 
 
+def unpack_zip(archive, dest, wants):
+    """The files wants(rel) accepts from a zip (an IPA or APK) into dest, in Python only: regular
+    files only, never outside dest. Returns dest."""
+    import zipfile
+    tmp = dest + ".partial"
+    shutil.rmtree(tmp, ignore_errors=True)
+    os.makedirs(tmp)
+    with zipfile.ZipFile(archive) as z:
+        for zi in z.infolist():
+            rel = zi.filename.replace("\\", "/")
+            parts = rel.split("/")
+            mode = (zi.external_attr >> 16) & 0o170000
+            if zi.is_dir() or mode not in (0, 0o100000):    # links and the like
+                continue
+            if not rel or ".." in parts or "" in parts or ":" in rel or not wants(rel):
+                continue
+            path = os.path.join(tmp, *parts)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with z.open(zi) as fin, open(path, "wb") as fout:
+                shutil.copyfileobj(fin, fout, 1 << 20)
+    shutil.rmtree(dest, ignore_errors=True)
+    os.replace(tmp, dest)
+    return dest
+
+
 class Platform:
     name = ""
     arches = ()                       # the arches the pipeline can scan
@@ -89,6 +115,11 @@ class Platform:
     def exe(self, stock):
         """The main executable (the one the symbols are in), relative to the stock folder."""
         raise NotImplementedError
+
+    def channel_of(self, stock):
+        """The channel the stock folder's files belong to, or None when they don't say. make_map
+        refuses a map for another channel."""
+        return None
 
     def read_sections(self, path):
         """The executable's section table for patchmap.rva_to_offset (default: PE or ELF)."""
@@ -121,10 +152,15 @@ class Win(Platform):
     name = "win"
     arches = ("x64",)
     not_scannable = {"arm64": "win arm64: no ARM64 finders/runtime yet"}
-    FILES = ("discord.exe", "discord_media_core.dll", "discord_clips.exe")   # what update.build patches
+    # what update.build patches (the app exe is named after the channel), and the file that names it
+    FILES = ("discord.exe", "discordptb.exe", "discordcanary.exe", "discord_media_core.dll", "discord_clips.exe",
+             "discord-packaging.json")
 
     def exe(self, stock):
-        return "Discord.exe"
+        """The app exe update.build patches: Discord.exe, DiscordPTB.exe or DiscordCanary.exe
+        (buildinfo.app_exe: discord-packaging.json, else the channel of the install folder)."""
+        import buildinfo
+        return buildinfo.app_exe(stock)
 
     def available(self):
         import importlib.util
@@ -413,22 +449,199 @@ class LoadedElf:
         return [None if g is None else bytes(g) for g in got]
 
 
-class Osx(Platform):
-    """Stub: Astra ports the macOS scan (patcher/macho.py, mac_symbols.py). Its maps will be
-    symbols and fields only (no edits; the app is patched on the Mac), so it will need
-    read_sections for Mach-O (file-backed segments: vmaddr minus the __TEXT base, fileoff, filesize)."""
-    name = "osx"
-    not_scannable = {"arm64": "osx arm64: the macOS scan isn't wired into the pipeline yet",
-                     "x64": "osx x64: patcher/macho.py and the runtime are arm64-only"}
+def macho_sections(path):
+    """[(rva, vmsize, fileoff, filesize)] of a thin arm64 Mach-O's file-backed segments, rva from
+    the __TEXT segment's vmaddr (as macho.MachOImage counts), for patchmap.rva_to_offset."""
+    with open(path, "rb") as f:
+        head = f.read(32)
+        if len(head) < 32:
+            raise ValueError(f"{path}: not a Mach-O")
+        magic, cpu, _sub, _ftype, ncmds, sizeofcmds = struct.unpack_from("<6I", head, 0)
+        if magic != 0xFEEDFACF or cpu != 0x0100000C:
+            raise ValueError(f"{path}: expected a thin 64-bit arm64 Mach-O")
+        cmds = f.read(sizeofcmds)
+    segs, off = [], 0
+    for _ in range(ncmds):
+        if off + 8 > len(cmds):
+            raise ValueError(f"{path}: truncated load commands")
+        cmd, size = struct.unpack_from("<2I", cmds, off)
+        if cmd == 0x19:                                    # LC_SEGMENT_64
+            name = cmds[off + 8:off + 24].rstrip(b"\0").decode("ascii", "replace")
+            segs.append((name,) + struct.unpack_from("<4Q", cmds, off + 24))
+        if size < 8:
+            raise ValueError(f"{path}: bad load command size")
+        off += size
+    base = next((va for name, va, *_ in segs if name == "__TEXT"), None)
+    if base is None:
+        raise ValueError(f"{path}: no __TEXT segment")
+    return [(va - base, vs, fo, fs) for name, va, vs, fo, fs in segs if fs]
+
+
+class Arm64Symbols(Platform):
+    """A symbols-only arm64 target scanned by the mac finders (patcher/mac_symbols.py and
+    mac_ui_symbols.py: the shared native_anchors rules plus arm64 locators). The binary is never
+    patched by a map, so the map has no edits and the binary's patched hash is its stock one. The
+    stock folder is named phoenix-<build>; image(path) opens the binary for the finders."""
+    arches = ("arm64",)
+    EXE = ""
+    REQUIRED_KEY = None                  # cinder_symbols platform letter, or None: all optional
+    PY_MODULES = ("numpy", "capstone")
 
     def exe(self, stock):
-        return "Discord.app/Contents/MacOS/Discord"
+        return self.EXE
+
+    def wants(self, rel):
+        return rel == self.EXE
+
+    def available(self):
+        import importlib.util
+        lacking = [m for m in self.PY_MODULES if importlib.util.find_spec(m) is None]
+        if lacking:
+            return False, f"{self.name}: the arm64 finders need {', '.join(lacking)} (patcher/requirements-scan.txt)"
+        return True, ""
+
+    def image(self, path):
+        import macho
+        return macho.MachOImage(path)
+
+    def app_build(self, stock):
+        """The app's own build number, if the stock folder has it (recorded in build.json)."""
+        return None
+
+    def find(self, img):
+        """(symbols {name: rva}, fields, problems, names looked for) from both mac finders."""
+        import mac_symbols
+        import mac_ui_symbols
+        m, problems = mac_symbols.build_map_image(img, "")
+        syms = {n: s["rva"] for n, s in m["symbols"].items()}
+        fields = dict(m.get("fields") or {})
+        for n, rva in mac_ui_symbols.build(img, problems).items():
+            syms.setdefault(n, rva)
+        try:
+            fields.update(mac_ui_symbols.fields(img))
+        except Exception as e:                          # the UI's fields are all optional
+            problems.append(f"fields: {e}")
+        names = mac_symbols.symbol_names() + [n for n in mac_ui_symbols.SYMBOLS if n not in mac_symbols.symbol_names()]
+        return syms, fields, problems, names
+
+    def scan(self, stock, work):
+        """build.json (no edits; missing symbols as warnings, required ones as errors) and
+        vp-symbols.json into work/phoenix-<build>/."""
+        import patchmap
+        import buildinfo
+        import cinder_symbols
+        name = os.path.basename(os.path.normpath(stock))
+        if not name.startswith("phoenix-"):
+            raise ValueError(f"{stock}: the stock folder must be named phoenix-<build>")
+        rel = self.exe(stock)
+        binary = os.path.join(stock, *rel.split("/"))
+        if not os.path.isfile(binary):
+            raise ValueError(f"{stock}: no {rel}")
+        sha = patchmap.sha256_file(binary)
+        img = self.image(binary)
+        syms, fields, problems, names = self.find(img)
+        why = {}
+        for p in problems:
+            n, _, rest = str(p).partition(": ")
+            why.setdefault(n, rest or str(p))
+        required = set(cinder_symbols.required(self.REQUIRED_KEY)) if self.REQUIRED_KEY else set()
+        hard, warnings = [], []
+        for n in names:
+            if n not in syms and not n.startswith("crash_reports_gate_branch_"):
+                (hard if n in required else warnings).append(
+                    {"patch": f"symbol:{n}", "error": why.get(n, "not in this Discord build")})
+        hard += [{"patch": f"symbol:{n}", "error": "required, not looked for"} for n in sorted(required - set(names) - set(syms))]
+        folder = os.path.join(work, name)
+        os.makedirs(folder, exist_ok=True)
+        patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
+        info = {"version": name, "status": "failed" if hard else "ok",
+                "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
+                "sources": {rel: sha}, "edits": [], "errors": hard, "warnings": warnings}
+        if self.app_build(stock):
+            info["app_build"] = self.app_build(stock)
+        heads = {}
+        for n, rva in syms.items():
+            off = img.rva_to_off(int(rva))
+            heads[n] = {"rva": int(rva), "head": bytes(img.data[off:off + 16]).hex()}
+        with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(info, f, indent=2)
+        vp = {"version": f"{self.name}-{sha[:12]}", "symbols": heads, "fields": fields}
+        with open(os.path.join(folder, "vp-symbols.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(vp, f, indent=2)
+        if hard:
+            raise RuntimeError(f"the scan of {name} failed: " + "; ".join(f"{e['patch']}: {e['error']}" for e in hard))
+        return folder
 
 
-class Android(Platform):
-    """Read an extracted arm64 shared library. Android has no desktop .distro feed."""
+class MachOSymbols(Arm64Symbols):
+    def read_sections(self, path):
+        return macho_sections(path)
+
+
+class Osx(MachOSymbols):
+    """macOS arm64: the app is patched on the Mac itself (Info.plist and an ad-hoc signature), so
+    a map is the executable's symbols and fields only."""
+    name = "osx"
+    not_scannable = {"x64": "osx x64: patcher/macho.py and the runtime are arm64-only"}
+    APPS = {"stable": "Discord", "ptb": "Discord PTB", "canary": "Discord Canary"}   # the app and its executable
+    EXE = "Discord.app/Contents/MacOS/Discord"
+    REQUIRED_KEY = "m"
+
+    def wants(self, rel):
+        return any(rel in (f"{a}.app/Contents/MacOS/{a}", f"{a}.app/Contents/Info.plist") for a in self.APPS.values())
+
+    def exe(self, stock):
+        found = [rel for rel in (f"{a}.app/Contents/MacOS/{a}" for a in self.APPS.values())
+                 if os.path.isfile(os.path.join(stock, *rel.split("/")))]
+        if len(found) > 1:
+            raise ValueError(f"{stock}: more than one Discord app: {', '.join(found)}")
+        return found[0] if found else self.EXE
+
+    def channel_of(self, stock):
+        rel = self.exe(stock)
+        if not os.path.isfile(os.path.join(stock, *rel.split("/"))):
+            return None
+        return next(c for c, a in self.APPS.items() if rel == f"{a}.app/Contents/MacOS/{a}")
+
+
+class Ios(MachOSymbols):
+    """iOS arm64: Phoenix is the PhoenixFatClient framework inside the (decrypted) IPA, unpacked
+    with its Payload/ folder. There is no iOS runtime yet, so every symbol is optional."""
+    name = "ios"
+    EXE = "Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient"
+    PLIST = "Payload/Discord.app/Info.plist"
+
+    def wants(self, rel):
+        return rel in (self.EXE, self.PLIST)
+
+    def unpack(self, ipa, dest):
+        """A decrypted IPA (a zip) into dest: the framework binary and the app's Info.plist."""
+        return unpack_zip(ipa, dest, self.wants)
+
+    def app_build(self, stock):
+        import plistlib
+        try:
+            with open(os.path.join(stock, *self.PLIST.split("/")), "rb") as f:
+                return str(plistlib.load(f).get("CFBundleVersion") or "") or None
+        except (OSError, ValueError):
+            return None
+
+
+class Android(Arm64Symbols):
+    """Android arm64: Phoenix's Rust core is lib/arm64-v8a/libapp.so in the arm64 split APK
+    (config.arm64_v8a.apk). The mac arm64 finders run on it through patcher/elf_arm64.py; the map
+    is symbols-only, and every symbol is optional (there is no Android runtime yet). The stock
+    folder is named phoenix-<versionCode>. Android has no desktop .distro feed."""
     name = "android"
-    not_scannable = {"arm64": "android arm64: no arm64 finders yet"}
+    EXE = "lib/arm64-v8a/libapp.so"
+
+    def unpack(self, apk, dest):
+        """An APK (a zip) into dest: just libapp.so."""
+        return unpack_zip(apk, dest, self.wants)
+
+    def image(self, path):
+        import elf_arm64
+        return elf_arm64.ElfArm64Image(path)
 
     def exe(self, stock):
         rel = "lib/arm64-v8a/libapp.so"
@@ -452,11 +665,8 @@ class Android(Platform):
             raise ValueError(f"{path}: missing or invalid PT_LOAD segments")
         return sections
 
-    def scan(self, stock, work):
-        self.check("arm64")
 
-
-PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Android())}
+PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Ios(), Android())}
 
 
 def adapter(platform, arch, need_scan=True):

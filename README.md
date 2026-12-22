@@ -63,7 +63,7 @@ Cinder runs on the Linux Phoenix build too (x86-64), loaded with `LD_PRELOAD` in
 
 Install (needs gcc/g++, node/npm 18+, Python 3.9+, Rust 1.85+ with cargo, and git; the script says what is missing and how to install it on apt, pacman, dnf and zypper systems):
 ```
-git clone --recursive https://github.com/InimicalPart/cinder && cd cinder
+git clone --recursive https://github.com/cindermod/cinder && cd cinder
 ./install-linux.sh [--phoenix ~/Applications/discord-phoenix]
 ```
 It builds the runtime and the scanner (`scanner/`, Rust) and runs `python3 patcher/linux.py --install`, which:

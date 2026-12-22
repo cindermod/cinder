@@ -12,8 +12,10 @@
 // invite code, the segment after /invites/, as ":code").
 #include <windows.h>
 #include "core/seh.h"
+#include "core/json_head.h"
 #include <cctype>
 #include <cstdint>
+#include <atomic>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -41,7 +43,13 @@ Encode g_encode = nullptr;
 uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
 
 // `path` is Phoenix's path; `url` adds its query (?k=v&...) for the plugins (see read_query).
-struct Req { std::string method, path, url, route; bool blocked = false; };
+// asked: Phoenix's own `url` when a "url:" handler replaced it ("" otherwise); the response
+// handlers get it as req.askedPath, beside the URL that was sent.
+// limit_from: the `limit` Phoenix asked for when a "url:" handler raised it (0 otherwise); the
+// response is cut back to that many items here, whatever the JS response handlers did in time:
+// its first items, or with limit_tail (the request had `after`) its last, the ones next to the
+// message it's after (Discord's pages are newest first; core/json_head.h).
+struct Req { std::string method, path, url, route, asked; bool blocked = false, limit_tail = false; long limit_from = 0; };
 std::mutex g_mu;
 std::unordered_map<uint8_t*, Req> g_reqs;   // future -> request, from its first poll until it ends
 thread_local const Req* t_cur = nullptr;     // the request whose poll is running on this thread
@@ -67,7 +75,8 @@ std::string route_of(const std::string& path) {
 
 // ---- Replacement bodies are Bytes with bytes' own STATIC_VTABLE (clone and drop do nothing)
 // over a buffer that is never freed: Phoenix may keep a body (response cache, retries), so there is
-// no safe moment to free it. Only bodies a plugin actually changed cost memory this way.
+// no safe moment to free it. Only bodies Cinder replaced cost memory this way: those a plugin
+// changed, and pages cut back to the limit Phoenix asked for (a "url:" handler raised it).
 // (A refcounted vtable of our own crashed only because its drop expected &data, see BytesDrop.)
 const void* g_static_vtable = nullptr;
 
@@ -314,7 +323,7 @@ bool set_url(uint8_t* self, const char* path, size_t len, uint8_t* opts, const u
 void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     std::string url = cinder_js_http(key, r->url, 0, std::string());
     if (url.empty() || url == r->url) return;
-    static int logged = 0;
+    static std::atomic<int> logged{0};   // Phoenix's HTTP tasks run on several threads
     auto refuse = [&](const char* why) { if (logged++ < 10) vp_log("http: %s: URL not replaced (%s)", r->route.c_str(), why); };
     if (!url_ok(url)) return refuse("not an API path");
     size_t q = url.find('?');
@@ -345,6 +354,14 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
         return refuse("write failed");
     }
     if (logged++ < 10) vp_log("http: %s: URL replaced (%s%s)", r->route.c_str(), new_path ? "path" : "", new_query ? (new_path ? ", query" : "query") : "");
+    // A raised limit: the response is cut back to the old one (hook_poll).
+    long from = query_limit(old_query), to = query_limit(query);
+    std::string after;
+    if (new_query && from && to > from) {
+        r->limit_from = from;
+        r->limit_tail = query_value(old_query, "after", &after);
+    }
+    r->asked = r->url;
     r->url = url;
     r->path = path;
 }
@@ -375,14 +392,21 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
             uint8_t* opts = nullptr;
             r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route, &opts) : r.path;
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
-            static int logged = 0;
+            static std::atomic<int> logged{0};
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", r.route.c_str());
+            Req* kept = nullptr;
+            {
+                std::lock_guard<std::mutex> lk(g_mu);
+                if (g_reqs.size() < 4096)   // (unordered_map nodes stay put, so `req` survives other inserts)
+                    kept = &(g_reqs[self] = std::move(r));
+            }
+            req = kept;
 #ifndef __linux__
-            if (rewrite && !r.blocked) rewrite_url(self, &r, ukey, opts);
+            // Only a request that is kept: its response is cut back here if the URL raised its
+            // limit, so with the table full the URL stays as Phoenix built it. Only this poll uses
+            // the entry until it ends, so it is changed outside the lock.
+            if (rewrite && kept && !kept->blocked) rewrite_url(self, kept, ukey, opts);
 #endif
-            std::lock_guard<std::mutex> lk(g_mu);
-            if (g_reqs.size() < 4096)   // (unordered_map nodes stay put, so `req` survives other inserts)
-                req = &(g_reqs[self] = std::move(r));
         }
     }
     // A blocked request is never started: it stays Pending with no waker registered, so it is not
@@ -403,12 +427,22 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
 
     if (out[0] != -1) {   // Ready(Ok(response))
         std::string key = "res:" + req->route;
-        if (cinder_js_wants(key)) {
+        bool js = cinder_js_wants(key);
+        if (js || req->limit_from) {
             uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
             int status = *(uint16_t*)((uint8_t*)out + 0x60);
             std::string text;
             if (copy_bytes(body, &text)) {
-                std::string res = cinder_js_http(key, req->url, status, text);
+                std::string res = js ? cinder_js_http(key, req->url, status, text, req->asked) : std::string();
+                // A raised limit: Phoenix gets no more than it asked for, even when the handlers
+                // timed out or their plugin stopped (the first items: the page it asked for).
+                std::string cut;
+                if (req->limit_from && json_array_cut(res.empty() ? text : res, (size_t)req->limit_from, req->limit_tail, &cut)) {
+                    static std::atomic<int> clogged{0};
+                    if (clogged++ < 5)
+                        vp_log("http: %s page cut back to limit=%ld%s", req->route.c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
+                    res = std::move(cut);
+                }
                 if (!res.empty()) set_bytes(body, res);
             }
         }

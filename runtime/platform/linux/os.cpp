@@ -34,16 +34,51 @@ static std::vector<char*> child_env() {
     return env;
 }
 
-static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
+#if defined(__GLIBC__) && (__GLIBC__ > 2 || (__GLIBC__ == 2 && __GLIBC_MINOR__ >= 34))
+#define CINDER_SPAWN_CLOSEFROM 1
+// Cleared when closing them fails: glibc closes with close_range (Linux 5.9), else by listing
+// /proc/self/fd, and fails the whole spawn when it can do neither. Phoenix's distros all ship 5.9+
+// with /proc, so this is for odd sandboxes: there the program still starts, with the descriptors.
+static std::atomic<bool> g_closefrom{true};
+#endif
+
+static int spawn_once(const char* const* argv, int in_fd, int out_fd, int devnull, bool closefrom, pid_t* pid) {
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
-    int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
     posix_spawn_file_actions_adddup2(&fa, in_fd >= 0 ? in_fd : devnull, 0);
     posix_spawn_file_actions_adddup2(&fa, out_fd >= 0 ? out_fd : devnull, 1);
     posix_spawn_file_actions_adddup2(&fa, devnull, 2);
+#ifdef CINDER_SPAWN_CLOSEFROM
+    // Phoenix's own descriptors that aren't close-on-exec stay out of the child (a spawned
+    // speech-dispatcher outlives Discord holding them otherwise). glibc 2.34; Phoenix needs 2.35.
+    if (closefrom) posix_spawn_file_actions_addclosefrom_np(&fa, 3);
+#else
+    (void)closefrom;
+#endif
     std::vector<char*> env = child_env();
     int rc = posix_spawnp(pid, argv[0], &fa, nullptr, (char* const*)argv, env.data());
     posix_spawn_file_actions_destroy(&fa);
+    return rc;
+}
+
+static bool spawn(const char* const* argv, int in_fd, int out_fd, pid_t* pid) {
+    int devnull = open("/dev/null", O_RDWR | O_CLOEXEC);
+#ifdef CINDER_SPAWN_CLOSEFROM
+    bool closefrom = g_closefrom.load();
+#else
+    bool closefrom = false;
+#endif
+    int rc = spawn_once(argv, in_fd, out_fd, devnull, closefrom, pid);
+#ifdef CINDER_SPAWN_CLOSEFROM
+    // A failed spawn never ran the program (glibc reports the child's error before exec), so one
+    // more try without closing is safe. A program that isn't there fails both. Out of memory or
+    // processes (clone's own errors) is not a closing failure, so it doesn't turn closing off.
+    if (rc != 0 && rc != EAGAIN && rc != ENOMEM && closefrom && spawn_once(argv, in_fd, out_fd, devnull, false, pid) == 0) {
+        if (g_closefrom.exchange(false))
+            vp_log("spawn: could not close inherited descriptors (%s), starting programs without that", strerror(rc));
+        rc = 0;
+    }
+#endif
     if (devnull >= 0) close(devnull);
     return rc == 0;
 }
@@ -284,7 +319,7 @@ FetchResult run(const std::string& method, const std::string& url,
     c.easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
     c.easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 10L);
     c.easy_setopt(h, CURLOPT_TIMEOUT, 60L);
-    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, follow ? 1L : 0L);
+    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, follow && fetch_can_follow(method, url, headers, body) ? 1L : 0L);
     c.easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
     c.easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "https");
     c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
