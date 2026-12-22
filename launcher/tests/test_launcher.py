@@ -1134,6 +1134,464 @@ def test_expand_brotli_bad_args_never_launch(tmp_path):
     assert not os.path.exists(tmp_path / "out")
 
 
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def log_cases():
+    with open(os.path.join(REPO, "runtime", "test", "log_cases.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
+    """launcher.log is shared when somebody asks for help (buildinfo.clean_log)."""
+    cases = log_cases()
+    assert len(cases) > 30
+    for c in cases:
+        assert buildinfo.clean_log(c["in"]) == c["out"]
+    path = str(tmp_path / "launcher.log")
+    before = list(cinder.log.handlers)
+    try:
+        cinder.setup_logging(path)
+        try:
+            open("/home/SECRET/nothing/here")  # private-check: ok, made up
+        except OSError:
+            cinder.log.error("failed: %s", cinder.traceback.format_exc())
+        cinder.log.info("building %s for %s", r"C:\Users\SECRET\x", "https://site.example/SECRET?a=SECRET")  # private-check: ok, made up
+        cinder.log.info("cinder launcher: %s", " ".join(["--runtime", "C:/users/SECRET-lane/x", "HTTPS://me:SECRET@site.example/x"]))
+        for h in cinder.log.handlers:
+            if isinstance(h, buildinfo.LogFile):
+                h.doRollover()
+        cinder.log.info("a new file")
+    finally:
+        for h in [h for h in cinder.log.handlers if h not in before]:
+            cinder.log.removeHandler(h)
+            if isinstance(h, buildinfo.LogFile):
+                h.close()
+    old, new = open(path + ".1", encoding="utf-8").read(), open(path, encoding="utf-8").read()
+    assert "SECRET" not in old and "/home/~/nothing/here" in old and r"C:\Users\~\x for https://site.example" in old  # private-check: ok, made up
+    assert old.startswith(buildinfo.LOG_FIRST) and new.startswith(buildinfo.LOG_FIRST) and new.count("\n") == 2
+
+
+# How each log of Cinder's began before it had its first line.
+OLD = {"vpcore": "12:00:01.250 SECRET\nmore SECRET\n", "launcher": "2026-12-22 12:00:01,250 INFO SECRET\nmore SECRET\n",
+       "install": "\n===== 2026-12-22T12:00:01  install.sh SECRET  (ok)\nmore SECRET\n"}
+OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["launcher"]
+
+
+def test_what_a_log_begins_with(tmp_path):
+    """And what isn't Cinder's stays: it isn't emptied, not written to, and not replaced by an older half."""
+    with open(os.path.join(REPO, "runtime", "test", "log_starts.json"), encoding="utf-8") as f:
+        cases = json.load(f)
+    assert len(cases) > 25
+    for i, c in enumerate(cases):
+        assert buildinfo.log_start(c["log"], c["text"].encode()) == c["is"], c
+        home = tmp_path / str(i)
+        path = home / c["log"]
+        path.parent.mkdir(parents=True)
+        path.write_bytes(c["text"].encode())
+        refused = buildinfo.restart_old_logs(str(home))
+        kept = path.read_bytes() == c["text"].encode()
+        assert (kept, refused) == {"older": (False, []), "foreign": (True, [c["log"]])}.get(c["is"], (True, [])), c
+        if c["is"] == "foreign" and not c["log"].endswith(".1"):
+            try:
+                buildinfo.LogFile(str(home), c["log"]).close()
+                assert False, c
+            except buildinfo.NotALog:
+                pass
+            assert path.read_bytes() == c["text"].encode(), c
+    home = tmp_path / "older half"
+    home.mkdir()
+    (home / "launcher.log.1").write_text("my rocket\n")
+    h = buildinfo.LogFile(str(home), "launcher.log")
+    h.stream.write("x\n")
+    h.doRollover()
+    h.close()
+    assert (home / "launcher.log.1").read_text() == "my rocket\n" and (home / "launcher.log").read_text() == buildinfo.LOG_FIRST
+
+
+def test_every_log_from_before_is_started_again(tmp_path):
+    """Once, whichever of Cinder's programs starts first: vpcore.log and cinder.log too, the older halves, all channels."""
+    logs = [os.path.join(folder, name + end) for folder in ("", "ptb", "canary")
+            for name in ("vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
+    for d in ("ptb", "canary"):
+        os.makedirs(tmp_path / d)
+    for p in logs:
+        (tmp_path / p).write_text(OLD[os.path.basename(p).split(".")[0]])
+    (tmp_path / "settings.json").write_text("{}")
+    os.remove(tmp_path / "vpcore.log.1")
+    buildinfo.restart_old_logs(str(tmp_path))
+    assert not os.path.exists(tmp_path / "vpcore.log.1") and (tmp_path / "settings.json").read_text() == "{}"
+    logs.remove("vpcore.log.1")
+    for p in logs:
+        assert (tmp_path / p).read_bytes() == buildinfo.LOG_FIRST.encode()
+        with open(tmp_path / p, "a") as f:
+            f.write("new\n")
+    ids = tmp_path / "vpcore.log"   # with log-ids.txt
+    ids.write_text(buildinfo.LOG_NOTE + "DON'T SHARE IT\n1\n")
+    (tmp_path / "install.log").write_text("Cinder's log. No names, texts, links or ids\nSECRET\n")   # the first of its kind
+    buildinfo.restart_old_logs(str(tmp_path))
+    assert ids.read_text().endswith("\n1\n") and (tmp_path / "install.log").read_text() == buildinfo.LOG_FIRST
+    assert all((tmp_path / p).read_text() == buildinfo.LOG_FIRST + "new\n" for p in logs if p not in ("vpcore.log", "install.log"))
+    buildinfo.restart_old_logs(str(tmp_path / "nothing"))
+
+
+def not_logs(folder):
+    """Puts something else where logs should be: {name: a check that it is untouched}. All of it in this folder, which the
+    test has just made, and so is what the links point to."""
+    letter, made = os.path.join(folder, "letter.txt"), {}
+    with open(letter, "w") as f:
+        f.write("12:00 my own letter\n")
+    same = lambda: open(letter).read() == "12:00 my own letter\n"
+    os.link(letter, os.path.join(folder, "launcher.log"))
+    made["launcher.log"] = lambda: same() and os.stat(letter).st_nlink == 2
+    os.mkdir(os.path.join(folder, "redirect.log"))
+    made["redirect.log"] = lambda: os.path.isdir(os.path.join(folder, "redirect.log")) and not os.listdir(os.path.join(folder, "redirect.log"))
+    try:        # needs a privilege on Windows
+        os.symlink("letter.txt", os.path.join(folder, "install.log"))
+        os.symlink("nothing", os.path.join(folder, "cinder.log"))
+        made["install.log"] = lambda: same() and os.path.islink(os.path.join(folder, "install.log"))
+        made["cinder.log"] = lambda: os.path.islink(os.path.join(folder, "cinder.log")) and not os.path.exists(os.path.join(folder, "nothing"))
+    except OSError:
+        pass
+    if os.name == "nt" or os.geteuid() != 0:        # root can write anything
+        path = os.path.join(folder, "vpcore.log")
+        with open(path, "w") as f:
+            f.write("12:00 read only\n")
+        os.chmod(path, 0o400)
+        made["vpcore.log"] = lambda: open(path).read() == "12:00 read only\n"
+    return made
+
+
+def folder_link(target, link):
+    if os.name == "nt":
+        import _winapi
+        _winapi.CreateJunction(target, link)     # needs no privilege
+    else:
+        os.symlink(target, link)
+
+
+def test_only_a_plain_file_with_one_name_is_a_log(tmp_path):
+    """Writing through a link would change somebody's own file."""
+    home = str(tmp_path)
+    made = not_logs(home)
+    assert sorted(buildinfo.restart_old_logs(home)) == sorted(made)
+    for name, untouched in made.items():
+        for create in (True, False):
+            try:
+                os.close(buildinfo.open_log(home, name, create))
+                assert False, name
+            except buildinfo.NotALog:
+                pass
+        try:
+            buildinfo.LogFile(home, name).close()
+            assert False, name
+        except buildinfo.NotALog:
+            pass
+        assert untouched(), name
+        assert not buildinfo._is_plain(home if os.name == "nt" else None, name if os.name == "nt" else os.path.join(home, name)) or name == "vpcore.log", name
+
+
+def test_a_launcher_without_a_log_says_so_once_and_goes_on(tmp_path):
+    import contextlib as cl, io, logging
+    home = str(tmp_path)
+    made = not_logs(home)
+    log, said = logging.getLogger("cinder-test-no-log"), io.StringIO()
+    log.propagate = False
+    with cl.redirect_stderr(said):
+        buildinfo.log_to(log, home, "launcher.log")
+        for i in range(3):
+            log.warning("line %d", i)
+    log.handlers.clear()
+    assert said.getvalue().count("launcher.log isn't written") == 1 and "line" not in said.getvalue(), said.getvalue()
+    assert all(untouched() for untouched in made.values())
+    # In a folder where only the others are odd, this one has the log, and says it about them.
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "letter.txt").write_text("my own letter\n")
+    os.link(other / "letter.txt", other / "vpcore.log")
+    buildinfo.log_to(log, str(other), "launcher.log")
+    for h in log.handlers:
+        h.close()
+    log.handlers.clear()
+    text = (other / "launcher.log").read_text()
+    assert text.count("vpcore.log isn't a plain file or folder of Cinder's") == 1 and (other / "letter.txt").read_text() == "my own letter\n"
+
+
+def test_cinders_folder_may_be_a_link_to_another_disk(tmp_path):
+    disk, link = tmp_path / "disk", tmp_path / "Cinder"
+    disk.mkdir()
+    (disk / "vpcore.log").write_text(OLD["vpcore"])
+    folder_link(str(disk), str(link))
+    assert buildinfo.restart_old_logs(str(link)) == []
+    assert (disk / "vpcore.log").read_text() == buildinfo.LOG_FIRST
+    h = buildinfo.LogFile(str(link), "launcher.log")
+    h.doRollover()
+    h.close()
+    assert sorted(os.listdir(disk)) == ["launcher.log", "launcher.log.1", "vpcore.log"]
+
+
+def linked_channel(home, projects):
+    """Makes the folder home with a link ptb in it to projects, where files are that only have the names of logs."""
+    home.mkdir(parents=True)
+    projects.mkdir()
+    mine = {"install.log": "12:00 my own build\n", "launcher.log": "my rocket\n", "launcher.log.1": "", "vpcore.log.1": "x" * 2_000_000}
+    for name, text in mine.items():
+        (projects / name).write_text(text)
+    folder_link(str(projects), str(home / "ptb"))
+    return lambda: sorted(os.listdir(projects)) == sorted(mine) and all((projects / n).read_text() == t for n, t in mine.items())
+
+
+def test_a_channels_folder_may_not_be_a_link(tmp_path):
+    """Behind one can be any folder, and names like install.log exist in many. It is named once, and not each file."""
+    import contextlib as cl, io, logging
+    home = tmp_path / "Cinder"
+    untouched = linked_channel(home, tmp_path / "projects")
+    (home / "canary").write_text("a file\n")
+    assert buildinfo.restart_old_logs(str(home)) == ["ptb", "canary"]
+    for name in ("ptb/install.log", "ptb/launcher.log", "ptb/new.log", "canary/launcher.log"):
+        for create in (True, False):
+            try:
+                os.close(buildinfo.open_log(str(home), name, create))
+                assert False, name
+            except buildinfo.NotAFolder:
+                pass
+    assert untouched() and (home / "canary").read_text() == "a file\n"
+    log, said = logging.getLogger("cinder-test-channel"), io.StringIO()
+    log.propagate = False
+    try:
+        # Discord's stable version: its own log says it once.
+        buildinfo.log_to(log, str(home), "launcher.log")
+        for h in log.handlers:
+            h.close()
+        log.handlers.clear()
+        text = (home / "launcher.log").read_text()
+        assert text.count("ptb") == 1 and text.count("canary") == 1, text
+        # PTB: there is no log.
+        with cl.redirect_stderr(said):
+            buildinfo.log_to(log, str(home), "ptb/launcher.log")
+            log.warning("a line")
+        assert said.getvalue().count("ptb/launcher.log isn't written") == 1 and "a line" not in said.getvalue(), said.getvalue()
+    finally:
+        log.handlers.clear()
+    assert untouched()
+    # The same through a link to the whole folder, and a plain channel's folder works.
+    folder_link(str(home), str(tmp_path / "Cinder link"))
+    assert buildinfo.restart_old_logs(str(tmp_path / "Cinder link")) == ["ptb", "canary"] and untouched()
+    os.remove(home / "canary")
+    os.mkdir(home / "canary")
+    h = buildinfo.LogFile(str(home), "canary/launcher.log")
+    h.doRollover()
+    h.close()
+    assert sorted(os.listdir(home / "canary")) == ["launcher.log", "launcher.log.1"]
+
+
+def test_the_launcher_of_a_channel_checks_its_folder(tmp_path):
+    """Its own home is the folder that may not be a link."""
+    import contextlib as cl, io
+    untouched = linked_channel(tmp_path / "Cinder", tmp_path / "projects")
+    said, before = io.StringIO(), list(cinder.log.handlers)
+    try:
+        with mock.patch.object(cinder, "LOCAL", str(tmp_path)), mock.patch.object(cinder, "LOG_PATH", os.path.join(str(tmp_path), "Cinder", "ptb", "launcher.log")), \
+                cl.redirect_stderr(said):
+            cinder.setup_logging()
+            cinder.log.info("a line")
+    finally:
+        for h in [h for h in cinder.log.handlers if h not in before]:
+            cinder.log.removeHandler(h)
+            h.close()
+    assert untouched() and said.getvalue().count("ptb/launcher.log isn't written") == 1, said.getvalue()
+
+
+def test_the_installers_leave_a_linked_channel_alone(tmp_path):
+    import shutil
+    import subprocess as sp
+    shells = ([shutil.which("sh")] if shutil.which("sh") else []) + [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]
+    if not shells:
+        raise unittest.SkipTest("neither sh nor PowerShell")
+    for shell in shells:
+        root = tmp_path / os.path.splitext(os.path.basename(shell))[0]
+        home = root / "Cinder"
+        untouched = linked_channel(home, root / "projects")
+        (root / "said.txt").write_text("a line\n")
+        if shell == shells[0] and shutil.which("sh"):       # one folder for all channels: it never looks into that one
+            source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+            (root / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] +
+                                           'log=said.txt action=install state_dir="$PWD/Cinder"; keep_run_log 0\n').encode())
+            r = sp.run([shell, "run.sh"], cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True)
+            named = 0
+        else:
+            source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+            (root / "run.ps1").write_text("function W { Write-Output ($args -join ' ') }\n" + source[source.index("function Log-Keep-Path"):source.index("function Banner")] + """
+$script:LogPath = Join-Path $PWD 'said.txt'; $script:LocalAppData = "$PWD"
+$script:CinderHome = Join-Path $script:LocalAppData 'Cinder'; Keep-Log 'ok'; Write-Output 'NOW PTB'
+$script:CinderHome = Join-Path $script:CinderHome 'ptb'; Keep-Log 'ok'
+""", encoding="utf-8-sig")
+            r = sp.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "run.ps1"], cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True)
+            named = 1
+        said = r.stdout + r.stderr
+        assert untouched(), (shell, said)
+        stable, _, ptb = said.partition("NOW PTB")
+        assert stable.count("isn't a plain folder") == named and ptb.count("This run isn't logged") == named and ptb.count("isn't a plain folder") == named, (shell, said)
+        assert (home / "install.log").read_text(encoding="utf-8").count("a line") == 1, (shell, said)
+
+
+def test_a_full_log_never_moves_over_something_else(tmp_path):
+    letter, path = tmp_path / "letter.txt", tmp_path / "launcher.log"
+    letter.write_text("my own letter\n")
+    os.link(letter, str(path) + ".1")
+    import logging
+    h = buildinfo.LogFile(str(tmp_path), "launcher.log")
+    for i in range(3):
+        h.emit(logging.LogRecord("x", logging.INFO, "", 0, "old %d", (i,), None))
+    h.doRollover()
+    h.emit(logging.LogRecord("x", logging.INFO, "", 0, "new", (), None))
+    h.close()
+    text = path.read_text()
+    assert text.startswith(buildinfo.LOG_FIRST) and "new" in text and "old" not in text
+    assert letter.read_text() == "my own letter\n" and os.stat(letter).st_nlink == 2
+
+
+def test_two_helpers_in_a_row_both_stay_in_the_log(tmp_path):
+    """Linux: buildinfo.py FOLDER <what a helper said, the first time into no log or an empty one."""
+    import subprocess as sp
+    tool = os.path.join(REPO, "patcher", "buildinfo.py")
+    for case in ("none", "empty"):
+        home = tmp_path / case
+        home.mkdir()
+        if case == "empty":
+            (home / "launcher.log").write_text("")
+        for said in ("first /home/SECRET/x\n", "second https://site.example/SECRET\n"):  # private-check: ok, made up
+            r = sp.run([sys.executable, tool, str(home)], input=said.encode(), capture_output=True)
+            assert r.returncode == 0, r.stderr
+        assert (home / "launcher.log").read_text() == buildinfo.LOG_FIRST + "first /home/~/x\nsecond https://site.example\n"  # private-check: ok, made up
+    home = tmp_path / "link"
+    home.mkdir()
+    (home / "letter.txt").write_text("my own letter\n")
+    os.link(home / "letter.txt", home / "launcher.log")
+    r = sp.run([sys.executable, tool, str(home)], input=b"x\n", capture_output=True, text=False)
+    assert r.returncode == 1 and b"launcher.log isn't written" in r.stderr and (home / "letter.txt").read_text() == "my own letter\n"
+
+
+def test_the_installers_never_write_through_a_link(tmp_path):
+    import re, shutil
+    import subprocess as sp
+    ran = 0
+    run_sh, run_ps = shutil.which("sh"), [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]
+    for shell in ([run_sh] if run_sh else []) + run_ps:
+        root = tmp_path / os.path.splitext(os.path.basename(shell))[0]
+        odd, fine = root / "a" / "Cinder", root / "disk"
+        (root / "b").mkdir(parents=True)
+        odd.mkdir(parents=True)
+        fine.mkdir()
+        made = not_logs(str(odd))
+        (fine / "install.log").write_text(OLD["install"])
+        (fine / "launcher.log").write_text(OLD["launcher"])
+        (fine / "vpcore.log").write_text("12:00 my own letter\n")
+        folder_link(str(fine), str(root / "b" / "Cinder"))
+        (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
+        if shell == run_sh:
+            source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+            part = source[source.index("clean_log() {"):source.index("say() { printf")]
+            script = part + 'log=said.txt action=install\nfor state_dir in "$PWD/a/Cinder" "$PWD/b/Cinder" "$PWD/b/Cinder"; do keep_run_log 0; done\n' \
+                'mkdir dry; ln said.txt dry/log; dry_run=1 CINDER_TEST_LOG="$PWD/dry/log"; keep_run_log 0; CINDER_TEST_LOG="$PWD/dry/new"; keep_run_log 0\n'
+            (root / "run.sh").write_bytes(script.encode())
+            r = sp.run([shell, "run.sh"], cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True)
+        else:
+            source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+            part = source[source.index("function Log-Keep-Path"):source.index("function Banner")]
+            script = "function W { Write-Output ($args -join ' ') }\n" + part + """
+$script:LogPath = Join-Path $PWD 'said.txt'
+foreach ($h in 'a', 'b', 'b') { $script:LocalAppData = Join-Path $PWD $h; $script:CinderHome = Join-Path $script:LocalAppData 'Cinder'; Keep-Log 'ok' }
+New-Item -ItemType Directory dry | Out-Null; New-Item -ItemType HardLink -Path dry/log -Target said.txt | Out-Null
+$DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok'; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/new'; Keep-Log 'ok'
+"""
+            (root / "run.ps1").write_text(script, encoding="utf-8-sig")
+            r = sp.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "run.ps1"], cwd=root, stdin=sp.DEVNULL, capture_output=True, text=True)
+        said = r.stdout + r.stderr
+        for name, untouched in made.items():
+            assert untouched(), (shell, name, said)
+        if "install.log" in made:
+            assert "not logged" in said or "isn't logged" in said, (shell, said)
+        assert (fine / "vpcore.log").read_text() == "12:00 my own letter\n", (shell, said)
+        text = (fine / "install.log").read_text(encoding="utf-8")
+        assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)  # private-check: ok, made up
+        assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)  # private-check: ok, made up
+        assert not [n for d in (odd, fine, root / "dry") for n in os.listdir(d) if n.startswith(".log")], shell
+        ran += 1
+    if not ran:
+        raise unittest.SkipTest("neither sh nor PowerShell")
+
+
+def test_the_installers_know_their_own_logs(tmp_path):
+    """What a log begins with, and that somebody's own install.log is left alone."""
+    import shutil
+    import subprocess as sp
+    with open(os.path.join(REPO, "runtime", "test", "log_starts.json"), encoding="utf-8") as f:
+        cases = json.load(f)
+    for i, c in enumerate(cases):
+        p = tmp_path / "starts" / str(i) / os.path.basename(c["log"])
+        p.parent.mkdir(parents=True)
+        p.write_bytes(c["text"].encode())
+    names = [f"starts/{i}/{os.path.basename(c['log'])}" for i, c in enumerate(cases)]
+    ran, sh = 0, shutil.which("sh")
+    for shell in ([sh] if sh else []) + [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]:
+        home = tmp_path / f"home{ran}" / "Cinder"
+        home.mkdir(parents=True)
+        (home / "install.log").write_text("my own build of a kitchen\n")
+        (tmp_path / "said.txt").write_text("a line\n")
+        if shell == sh:
+            source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + "for f in " + " ".join(names) +
+                f'; do log_start "$f"; done\necho NOW\nlog=said.txt action=install state_dir="$PWD/home{ran}/Cinder"; keep_run_log 0\n').encode())
+            r = sp.run([shell, "run.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
+        else:
+            source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+            (tmp_path / "run.ps1").write_text("function W { Write-Output ($args -join ' ') }\n" + source[source.index("function Log-Keep-Path"):source.index("function Banner")] +
+                "\nforeach ($f in '" + "', '".join(names) + f"') {{ Get-LogStart (Join-Path $PWD $f) }}\nWrite-Output NOW\n$script:LogPath = Join-Path $PWD 'said.txt'\n"
+                f"$script:LocalAppData = Join-Path $PWD 'home{ran}'; $script:CinderHome = Join-Path $script:LocalAppData 'Cinder'; Keep-Log 'ok'\n", encoding="utf-8-sig")
+            r = sp.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "run.ps1"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
+        starts, _, rest = (r.stdout + r.stderr).partition("NOW")
+        assert starts.split() == [c["is"] for c in cases], (shell, [(c, g) for c, g in zip(cases, starts.split()) if g != c["is"]], r.stderr)
+        assert (home / "install.log").read_text() == "my own build of a kitchen\n" and "a log of Cinder" in rest, (shell, rest)
+        ran += 1
+    if not ran:
+        raise unittest.SkipTest("neither sh nor PowerShell")
+
+
+def test_the_first_line_is_the_same_everywhere():
+    """Else one program would empty the logs of another at every start."""
+    for path in ("runtime/core/log_clean.h", "install/install.sh", "install/install.ps1"):
+        text = open(os.path.join(REPO, path), encoding="utf-8").read()
+        assert '"' + buildinfo.LOG_NOTE + '"' in text and "No names, texts, links or ids" in text, path
+
+
+def test_the_installers_clean_their_logs_the_same_way(tmp_path):
+    import re, shutil
+    import subprocess as sp   # the real one
+    cases = log_cases()
+    lines = "".join(c["in"] + "\n" for c in cases)
+    (tmp_path / "in.txt").write_bytes(lines.encode())
+    ran = 0
+    sh = shutil.which("sh")
+    if sh:
+        source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+        (tmp_path / "clean.sh").write_bytes((re.search(r"^clean_log\(\) \{\n.*?^\}\n", source, re.S | re.M)[0] + "clean_log <in.txt\n").encode())
+        got = sp.run([sh, "clean.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True).stdout.decode().splitlines()
+        assert got == [c["out"] for c in cases]
+        ran += 1
+    for exe in ("powershell", "pwsh") if os.name == "nt" else ():
+        if not shutil.which(exe):
+            continue
+        source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+        (tmp_path / "clean.ps1").write_text(re.search(r"^function Clean-Log.*?^\}\n", source, re.S | re.M)[0] +
+                                            "Get-Content -LiteralPath in.txt -Encoding UTF8 | ForEach-Object { Clean-Log $_ }\n", encoding="utf-8-sig")
+        got = sp.run([exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "clean.ps1"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True).stdout.decode().splitlines()
+        assert got == [c["out"] for c in cases], exe
+        ran += 1
+    if not ran:
+        raise unittest.SkipTest("neither sh nor PowerShell")
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     import inspect, pathlib, tempfile, traceback
     failed = skipped = 0

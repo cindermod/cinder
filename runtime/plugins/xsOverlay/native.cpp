@@ -45,6 +45,7 @@ const int kSendFlags = MSG_NOSIGNAL;   // a closed XSOverlay must not SIGPIPE Ph
 #include "core/plugins.h"
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 namespace {
 
@@ -80,7 +81,7 @@ void worker() {
         try {
             job();
         } catch (const std::exception& e) {
-            vp_log("XSOverlay: %s", e.what());
+            vp_log("XSOverlay: %s", cinder_error_kind(e).c_str());
         }
     }
 }

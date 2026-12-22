@@ -52,10 +52,10 @@ void drain(void* app) {
     for (Item& it : items) {
         if (show_one(app, it)) {
             static std::atomic<int> logged{0};
-            if (logged.fetch_add(1) < 3) vp_log("toast: shown \"%.40s\"", it.text.c_str());
+            if (logged.fetch_add(1) < 3) vp_log("toast: shown (%zu bytes)", it.text.size());
             continue;
         }
-        vp_log("toast: could not show \"%.40s\", toasts off", it.text.c_str());
+        vp_log("toast: could not show one (%zu bytes), toasts off", it.text.size());
         g_off = true;   // a fault leaves Phoenix's state unknown: stop calling into it
         break;
     }
