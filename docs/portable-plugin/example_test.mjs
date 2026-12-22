@@ -43,7 +43,7 @@ for (const host of [
     const saved = new Map();
     const app = await start(host, saved);
     const test = (name, value, expected) => check(host.platform + " " + name, value, expected);
-    test("label choices", app.description.options.find(o => o.key === "label").choices,
+    test("label choices", app.description.options.find(o => o.key === "label").options,
         [{ label: "Note", value: "Note" }, { label: "Question", value: "Question" }]);
     test("off by default", [app.send("hello"), app.item().label], ["hello", "Turn on draft prefix"]);
     app.toggle();

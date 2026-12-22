@@ -33,4 +33,7 @@ export default definePlugin({
     description: "Adds a timer to vcs",
     authors: [Devs.Ven],
     settings,
+
+    // For hosts that read choices (phones).
+    choices: { "calls.timer": () => settings.store.format },
 });
