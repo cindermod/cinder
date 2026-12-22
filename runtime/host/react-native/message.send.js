@@ -15,6 +15,7 @@ export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
+    const renamed = new Map();   // "channel/name" -> the name a file was uploaded under, for a message nobody looks at any more
     let listening;   // the kinds that plugins want to see. undefined: the runtime hasn't said yet
     // Without an answer a message goes out as Discord wrote it: a broken Cinder must not keep anyone from using
     // Discord. Only when a plugin that is on protects something in messages it is held. The runtime says that too
@@ -65,8 +66,12 @@ export default cinder => {
             return new Promise(() => { });
         }
         // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing has crashed.
-        if (listening && !listening.includes(kind) && !isGuarded()) return go(message, options);
-        const before = bodyOf(message, options);
+        const unseen = listening && !listening.includes(kind) && !isGuarded(), before = unseen ? { bare: true } : bodyOf(message, options);
+        if (before.bare) for (const f of filesOf(options)) {
+            const key = `${channelId}/${f.filename}`;
+            if (renamed.has(key)) { f.filename = renamed.get(key); renamed.delete(key); }
+        }
+        if (unseen) return go(message, options);
         if (namesOnly && before.bare) return go(message, options);
         if (namesOnly) Object.assign(before, { content: "", tts: false });
         const use = answer => {
@@ -123,7 +128,10 @@ export default cinder => {
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
         late: true,   // the message box's part loads with the first message
-        on: { listening(kinds) { listening = kinds; } },
+        on: {
+            listening(kinds) { listening = kinds; },
+            renamed(list) { for (const [channel, name, now] of list) renamed.set(`${channel}/${name}`, now); },
+        },
         module(exports, { id, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {
