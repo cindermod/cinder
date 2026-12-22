@@ -58,19 +58,29 @@ const logger = new Logger("ClearURLs");
 const FIRST = 5000, LONGEST = 5 * 60_000;   // ms, between two tries
 const SOON = 5000;                          // not sooner after a try than this, whatever happens
 let running = false, loaded = false, loading = false;
-let timer: any, pause = FIRST, last = 0;
+let timer: any, pause = FIRST, last = -Infinity;   // last: when it was last tried
 const now = (): number => (globalThis as any).__native.now();
 
+// The rules that can be used. A pattern that is missing or blank would match every link, or every parameter.
 function rulesFrom(data: ClearUrlsData) {
+    const pattern = (v: unknown) => {
+        if (typeof v !== "string" || !v.trim()) throw new Error("not a pattern");
+        return new RegExp(v, "i");
+    };
+    const all = (list: unknown) => {
+        if (list != null && !Array.isArray(list)) throw new Error("not a list");
+        return (list ?? []) as unknown[];
+    };
+    const usable = (list: unknown) => all(list).flatMap(v => { try { return [pattern(v)]; } catch { return []; } });
     const made: RuleSet[] = [];
-    for (const [name, provider] of Object.entries(data.providers)) {
-        const all = (list?: string[]) => list?.map(rule => new RegExp(rule, "i"));
-        // One that this engine can't read says nothing about the others.
+    for (const [name, provider] of Object.entries(data?.providers ?? {})) {
         try {
-            made.push({ name, urlPattern: new RegExp(provider.urlPattern, "i"), rules: all(provider.rules), rawRules: all(provider.rawRules), exceptions: all(provider.exceptions) });
+            // Without one of its exceptions a provider would change links that it mustn't.
+            const set = { name, urlPattern: pattern(provider?.urlPattern), exceptions: all(provider.exceptions).map(pattern), rules: usable(provider.rules), rawRules: usable(provider.rawRules) };
+            if (set.rules.length || set.rawRules.length) made.push(set);
         } catch (e) { logger.warn(`left out the rules for ${name}:`, e); }
     }
-    if (!made.length) throw new Error("no rules in the answer");
+    if (!made.length) throw new Error("no usable rules in the answer");
     return made;
 }
 
@@ -97,7 +107,8 @@ export default definePlugin({
     start() {
         running = true;
         pause = FIRST;
-        this.load();
+        const rest = last + SOON - now();
+        if (rest > 0) timer = setTimeout(() => this.load(), rest); else this.load();
     },
 
     stop() {
@@ -161,6 +172,7 @@ export default definePlugin({
         // Cheap way to check if there are any search params
         if (url.searchParams.entries().next().done) return match;
 
+        const before = url.href;
         // Check rules for each provider that matches
         this.rules.forEach(({ urlPattern, exceptions, rawRules, rules }) => {
             if (!urlPattern.test(url.href) || exceptions?.some(ex => ex.test(url.href))) return;
@@ -187,13 +199,15 @@ export default definePlugin({
             url = new URL(cleanedUrl);
         });
 
-        return url.toString();
+        // Nothing to remove: the link stays as it was typed, in whatever form.
+        return url.href === before ? match : url.toString();
     },
 
     cleanMessage(msg: MessageObject) {
         // Only run on messages that contain URLs
         if (/http(s)?:\/\//.test(msg.content)) {
             this.loadSoon();
+            if (!loaded) return;   // exactly as typed
             msg.content = msg.content.replace(
                 /(https?:\/\/[^\s<]+[^<.,:;"'>)|\]\s])/g,
                 match => this.replacer(match)
