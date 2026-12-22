@@ -17,7 +17,7 @@
 //
 // drawn(host, answer, wanted, about): answer(...question) gives the answer, null for nothing, or undefined when it
 // isn't known yet; that is asked again with the next change. wanted(plugins) says what to tell the client; plugins:
-// the ones that run. about(...question) is the id of the user it is about, null when it is about none, and undefined when
+// the ones that run. about(...question) is the id of the user it is about (or a list: "typing" stands for who types), null when it is about none, and undefined when
 // nobody knows: when something changes about some users, only their questions and the unknown ones are asked again.
 import { inWords } from "./text.js";
 
@@ -62,7 +62,7 @@ export function drawn(host, answer, wanted = () => true, about = () => undefined
         again({ all, places, users }, id) {
             const every = all || places.has(id);
             if (!every && !users.size) return;
-            look([...asked].filter(([, { question }]) => { if (every) return true; const user = about(...question); return user === undefined || user !== null && users.has(user); }).map(([key]) => key));
+            look([...asked].filter(([, { question }]) => { if (every) return true; const user = about(...question); return user === undefined || user !== null && [].concat(user).some(u => users.has(u)); }).map(([key]) => key));
             if (all) tell();
         },
         connected: tell,

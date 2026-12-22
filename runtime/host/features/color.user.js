@@ -9,4 +9,4 @@ import { drawn } from "./lib/drawn.js";
 export default host => drawn(host, (kind, guildId, userId, name) => {
     const color = host.cinder("userColor", kind, guildId ?? "", userId ?? "", name ?? "");
     return color ? `#${Number(color).toString(16).padStart(6, "0")}` : null;
-}, plugins => plugins.some(p => typeof p.userColor === "function"), (kind, guildId, userId) => userId ?? undefined);
+}, plugins => plugins.some(p => typeof p.userColor === "function"), (kind, guildId, userId) => !userId ? undefined : kind === "typing" ? [userId, "typing"] : userId);

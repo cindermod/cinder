@@ -498,13 +498,15 @@ A row keeps its answer until something says that the answer may be another one. 
 
 | Changed | Asked again |
 | --- | --- |
-| the status, name, nickname or roles of somebody | what is about that user |
-| who types, which channel is open, a muted channel | rows of channels |
-| a role, the owner of a server, a blocked user or a friend’s nickname | everything |
+| the status, name, nickname, roles or timeout of somebody, also when it runs out | what is about that user |
+| who types, which channel is open, a muted channel | rows of channels, and for the open one the line of who types |
+| another server is open | colours |
+| a role, one that you get or lose yourself, a server and its owner, a blocked user or a friend’s nickname, a new connection, another account | everything |
 | an option of a plugin, a plugin that starts or stops | everything |
 
 - So somebody who types, or somebody who isn’t on screen and comes online, touches no row of a message.
-- A feature says whom a question is about with the fourth argument of `drawn` (`host/features/lib/drawn.js`): an id, `null` for nobody, or `undefined` when that isn’t known. An unknown one is asked with every change about a user.
+- A feature says whom a question is about with the fourth argument of `drawn` (`host/features/lib/drawn.js`): an id (or a list, in which `"typing"` stands for who types), `null` for nobody, or `undefined` when that isn’t known. An unknown one is asked with every change about a user.
+- `runtime/test/phone_rows_test.mjs` makes each of these changes with every plugin that draws in rows, also a new one, and compares the rows with what they show after everything was asked again. If your plugin shows something that depends on another event, add that change there.
 - A plugin whose answer depends on something else calls `requestRedraw()` from `@utils/misc` when that changes, or `requestRedraw("text.messageHeader")` with the features it draws in.
 
 `runtime/test/phone_drawn_test.mjs` has an example for every one of these. For React Native, `phone_lists.mjs` has Discord's lists, and counts how often each of its components is drawn. `node --jitless runtime/test/phone_lists_cost.mjs` measures what a hooked row costs.
