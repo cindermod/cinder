@@ -8,7 +8,7 @@
 //   it.timers()                { owner: number } of the runtime's timers
 //   it.cost                    { "feature name": { n, bytes, ms } } of all that crossed, to and from
 import { performance } from "node:perf_hooks";
-import { contract, plugins as list, runtime } from "../host/build.mjs";
+import { contract, decided, folders, runtime } from "../host/build.mjs";
 import { message, makeChat } from "./phone_chat.mjs";
 import { makeBox } from "./phone_composer.mjs";
 import { makeDiscord, others } from "./phone_discord.mjs";
@@ -16,7 +16,7 @@ import { api } from "./phone_http.mjs";
 import { makeLists } from "./phone_lists.mjs";
 import { startPhone } from "./phone.mjs";
 
-export const ALL = Object.entries(list).filter(([, v]) => v.verdict !== "no" && v.verdict !== "ask").map(([f]) => f);
+export const ALL = folders.filter(f => !decided.leftOut[f] && !decided.offLimits[f]);
 export const ME = "900000000000000001", GUILD = "200000000000000001", CHANNEL = "300000000000000001";
 const GATEWAY = "modules/gateway/GatewaySocketDispatcher.tsx";
 // No client half yet, or a hook of one plugin: there, and does nothing.
@@ -28,7 +28,7 @@ async function built(folders) {
 }
 const STANDS_IN = id => id.startsWith("hook.") || ["gateway.rewrite", "gateway.send", "gateway.inject", "links.hook", "speech", "theme", "assets", "voice.elapsed", "native.lists", "files.pick", "image.decode"].includes(id);
 
-export async function everything({ plugins = ALL, answer, web, standIns = true, settings, listState = {} } = {}) {
+export async function everything({ plugins = ALL, answer, web, standIns = true, settings, bridge, listState = {} } = {}) {
     const d = makeDiscord(), box = makeBox(), chat = makeChat({ guildId: GUILD }), server = api(answer ?? discordAnswers), got = [], fetched = [];
     const lists = makeLists({ guildId: GUILD, ...listState });
     const system = standIns ? Object.fromEntries(Object.entries(others()).filter(([id]) => STANDS_IN(id))) : {};
@@ -44,7 +44,7 @@ export async function everything({ plugins = ALL, answer, web, standIns = true, 
         [RN]: union(d.files[RN], lists.files[RN]), [TOKENS]: d.files[TOKENS],
         [TOKEN]: () => ({ useToken: t => t && t.token ? "#dbdee1" : typeof t === "string" && t[0] === "#" ? t : "#bbbbbb" }),
         [GATEWAY]: () => ({ default: class { receiveDispatch(data, type) { got.push(type); } } }) };
-    const p = await startPhone({ plugins, built: await built(plugins), settings, system, discord: files, patch: { cinder: text => text.replace("const timers = new Map();", "const timers = globalThis.__timers = new Map();") } });
+    const p = await startPhone({ plugins, built: await built(plugins), settings, system, bridge, discord: files, patch: { cinder: text => text.replace("const timers = new Map();", "const timers = globalThis.__timers = new Map();") } });
     const cost = {}, count = (k, bytes, ms) => { const c = cost[k] ??= { n: 0, bytes: 0, ms: 0 }; c.n++; c.bytes += bytes; c.ms += ms; };
     p.host.from = (from => (s, id, name, args) => { const t = performance.now(); const out = from(s, id, name, args); count(`${id} < ${name === ":ask" ? `ask ${JSON.parse(args)[1]}` : name}`, args.length, performance.now() - t); return out; })(p.host.from);
     const link = globalThis.__link;

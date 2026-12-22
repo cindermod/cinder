@@ -277,6 +277,8 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
         XCTAssertEqual(find("MessageLogger").hidesLine, "This plugin hides: edit, reply, forward, thread, pin, delete, mark unread, apps, bookmark, reminder")
         XCTAssertNil(find("TextReplace").hidesLine)
+        XCTAssertEqual(find("TextReplace").reads, true)
+        XCTAssertNil(find("NoTrack").reads)
         XCTAssertEqual(chosen(runtime.active), [], "nothing is on")
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
