@@ -79,7 +79,7 @@ def test_a_failed_upload_is_exit_2(tmp_path, monkeypatch):
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
 
     def boom(tree, to):
-        raise OSError("ssh: connect to host maps.example: timed out")
+        raise OSError("ssh: connect to host example.com: timed out")
     code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", key_store="", to="x:/y",
                          fetch=fake_fetch([a_map("2.0.1", "verified-static")]), load_key=lambda p: SEED, upload=boom)
     assert code == 2 and "timed out" in s["problems"][0]
