@@ -1,6 +1,7 @@
 // The runtime's half of the menus. The client asks for the entries when a menu opens, and says which one
 // was tapped:
-//   entries(target) -> { n, entries }     entries as cinder.js describes them (rowOf)
+//   entries(target) -> { n, entries, hide? }     entries as cinder.js describes them (rowOf); hide: ids of
+//                                                Discord's own rows that plugins don't want there
 //   act(n, target, plugin, id)
 // target says what was pressed, in ids or as the message itself. It comes back with the tap: the runtime
 // keeps only the actions of the menu it built last, and with two menus open that can be another one.
@@ -8,15 +9,20 @@
 const last = new Map();   // the runtime's name of a menu -> number of the one it built last
 let built = 0;
 
-// menus(target) -> [[name, host => entries], ...]. name is that of the runtime's menu ("message" or a navId).
+// menus(target) -> [[name, host => entries, or { entries, hide }], ...]. name is that of the runtime's menu ("message" or a navId).
 export const menu = menus => host => {
     function build(target) {
-        const entries = [];
+        const entries = [], hide = new Set();
         for (const [name, make] of menus(target)) {
             last.set(name, built + 1);
-            try { entries.push(...make(host)); } catch (e) { host.log("error", `${name}: ${e?.name ?? "failed"}`); }
+            try {
+                const made = make(host);
+                if (Array.isArray(made)) { entries.push(...made); continue; }
+                entries.push(...made.entries);
+                for (const id of made.hide) hide.add(id);
+            } catch (e) { host.log("error", `${name}: ${e?.name ?? "failed"}`); }
         }
-        return { n: ++built, entries };
+        return { n: ++built, entries, ...hide.size ? { hide: [...hide] } : {} };
     }
     return {
         from: {

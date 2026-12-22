@@ -79,7 +79,7 @@ function create(cinder) {
 
         openProfile({ userId, channelId }) { part("showUserProfile")({ userId, channelId }); },
 
-        // Whatever goes wrong inside stays inside: it shows nothing, and Discord's own rows stay.
+        // Whatever goes wrong inside stays inside: it shows nothing, or what is in `or`, and Discord's own rows stay.
         get Boundary() {
             return once("Boundary", () => {
                 const { Component } = self.React;
@@ -87,7 +87,7 @@ function create(cinder) {
                 Boundary.prototype = Object.create(Component.prototype, { constructor: { value: Boundary } });
                 Boundary.getDerivedStateFromError = () => ({ failed: true });
                 Boundary.prototype.componentDidCatch = () => cinder.report("draw");
-                Boundary.prototype.render = function () { return this.state.failed ? null : this.props.children; };
+                Boundary.prototype.render = function () { return this.state.failed ? this.props.or || null : this.props.children; };
                 return Boundary;
             });
         },

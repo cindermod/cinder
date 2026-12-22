@@ -5,7 +5,7 @@ import { ui } from "./ui.js";
 
 const ask = (cinder, target) => {
     const menu = cinder.call("entries", target);
-    return menu && Array.isArray(menu.entries) ? menu : { n: 0, entries: [] };
+    return menu && Array.isArray(menu.entries) ? menu : { n: 0, entries: [] };   // hide: see hiding()
 };
 
 // The flat list as a tree: a submenu is { id, text, items }.
@@ -90,11 +90,42 @@ export function group(cinder, target, { icons = true, close = () => ui(cinder).c
     return h(Boundary, { key: "CINDER" }, h(Rows, { cinder, target, close, icons }));
 }
 
-// The rows between a sheet's groups: above the last one, where Discord keeps what deletes or reports.
-export function between(cinder, sheet, element) {
+// A sheet of Discord's from which plugins may also hide rows. rows: { id: keys of Discord's translations }. A row
+// is known by its label, as Discord's own code knows which one was tapped. What isn't found stays, and if
+// nothing would be left, all of it stays.
+function Sheet({ cinder, target, sheet, rows: known, close }) {
+    const { React, h, Boundary } = ui(cinder);
+    const menu = useMenu(cinder, target, close);
+    const own = menu.items.length ? h(Boundary, { key: "CINDER" }, rows(cinder, menu, true)) : null;
+    const less = menu.menu.hide ? without(cinder, sheet, menu.menu.hide.flatMap(id => Object.prototype.hasOwnProperty.call(known, id) ? known[id] : [])) : sheet;
+    return own ? between(cinder, less, own) : less;
+}
+export function hiding(cinder, target, sheet, known) {
+    const { h, Boundary, close } = ui(cinder);
+    return h(Boundary, { key: sheet.key === null ? undefined : sheet.key, or: sheet }, h(Sheet, { cinder, target, sheet, rows: known, close: () => close() }));
+}
+function without(cinder, sheet, keys) {
+    const { React } = ui(cinder), intl = cinder.find("intl/index.native.tsx");
+    const texts = cinder.value(intl, "intl"), names = cinder.value(intl, "t");
+    const labels = new Set();
+    for (const key of keys) try { const text = texts.string(names[key]); if (typeof text === "string" && text) labels.add(text); } catch (e) { cinder.report("label"); }
+    const groups = groupsOf(sheet).map(group => {
+        if (!group.props) return group;
+        const all = [].concat(group.props.children).filter(Boolean), left = all.filter(row => !(row.props && labels.has(row.props.label)));
+        return left.length === all.length ? group : left.length ? React.cloneElement(group, { children: left }) : null;
+    }).filter(Boolean);
+    return groups.length ? React.cloneElement(sheet, { children: groups }) : sheet;
+}
+
+function groupsOf(sheet) {
     let groups = sheet.props.children;
     while (Array.isArray(groups) && groups.length === 1 && Array.isArray(groups[0])) groups = groups[0];
-    groups = [].concat(groups).filter(g => g !== undefined && g !== null && g !== false);
+    return [].concat(groups).filter(g => g !== undefined && g !== null && g !== false);
+}
+
+// The rows between a sheet's groups: above the last one, where Discord keeps what deletes or reports.
+export function between(cinder, sheet, element) {
+    const groups = groupsOf(sheet);
     const at = groups.length > 1 ? groups.length - 1 : groups.length;
     return ui(cinder).React.cloneElement(sheet, { children: groups.slice(0, at).concat([element], groups.slice(at)) });
 }
