@@ -11,6 +11,7 @@ import { note, offer } from "./lib/note.js";
 const SEND = "POST /channels/:id/messages";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
+const stem = name => name.replace(/^.*\//, "").replace(/\.[^.]*$/, "");   // "<id>/a.png" -> "a"
 // Discord converts pictures and videos while it uploads them, which can be after this, and then names the file
 // anew by what it was called on the device. What a plugin named it stays; only the ending follows.
 function rename(file, name) {
@@ -82,7 +83,9 @@ export default cinder => {
         // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing has crashed.
         const unseen = listening && !listening.includes(kind) && !isGuarded(), before = unseen ? { bare: true } : bodyOf(message, options);
         if (before.bare) for (const f of filesOf(options)) {
-            const key = `${channelId}/${f.filename}`;
+            // By what it was uploaded as, where Discord says so: a file that it converted can have another name here.
+            const up = typeof f.uploadedFilename === "string" ? stem(f.uploadedFilename) : undefined;
+            const key = up && [...renamed.keys()].find(k => k.startsWith(`${channelId}/`) && stem(renamed.get(k)) === up) || `${channelId}/${f.filename}`;
             if (renamed.has(key)) { rename(f, renamed.get(key)); renamed.delete(key); }
         }
         if (unseen) return go(message, options);

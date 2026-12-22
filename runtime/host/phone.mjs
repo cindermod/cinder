@@ -53,6 +53,8 @@ export function start({ boot, plugins, choices = {} }) {
     };
     const note = name => { trail[LANE] = name ? numberOf(name) : 0; trail[LANE + 2] = name ? STEP : 0; };
     if (trail) C.noteOwner = note;
+    // What the settings say and what runs come from the same answer, for every plugin in the list.
+    C.host.decidedBy(name => byName.has(name) ? allowed.has(name) : undefined);
     for (const name of boot) load(name);
 
     let syncing = false;
