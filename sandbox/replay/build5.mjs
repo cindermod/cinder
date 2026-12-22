@@ -68,7 +68,7 @@ export async function run(c, { starts = 10 } = {}) {
         }
     });
 
-    await c.step("9", "Refused in the box", async t => {
+    await c.step("9", "Refused, from the box (the upload window is still by hand)", async t => {
         await open(t, "lantern-hall");
         for (const word of ["guardfail", "guardcancel", "plaincancel"]) {
             await send(t, `${word} please`);
