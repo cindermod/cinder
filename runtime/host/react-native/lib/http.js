@@ -3,7 +3,7 @@
 // All of them go through get, post, put, patch and del of HTTPUtils: get({ url, query, body, ... }) gives
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
-import { isOpen, mayAsk, mayHaveSecrets, routeOf, split, stopped } from "../../routes.mjs";
+import { arrives, isOpen, kindOf, mayAsk, mayHaveSecrets, routeOf, split, splitList, stopped } from "../../routes.mjs";
 import { note, offer } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
@@ -41,6 +41,15 @@ export function answerSome(cinder, fn) {
     hook(cinder, exports);
     itself = fn;
     return true;
+}
+// The last look at a request that nobody holds: fn(route, channel, body) says whether it may go. body: undefined when
+// it can't be read.
+let last;
+export const checkLast = fn => { last = fn; };
+function mayGo(method, options) {
+    if (!last || !options || typeof options.url !== "string") return true;
+    const route = `${method} ${routeOf(options.url)}`;
+    return last(route, options.url.split("/")[2], isData(options.body) ? options.body : undefined) ? true : route;
 }
 function answered({ status, body }, callback) {
     const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };
@@ -114,8 +123,8 @@ function round() {
             if (out && out.cancel) return out;
             if (out.body === undefined) return {};
             // An answer that makes no sense is none: nobody knows what a plugin protected in it.
-            return seen && isData(out.body) && Array.isArray(out.body) === Array.isArray(data)
-                ? { body: Array.isArray(data) ? out.body : Object.assign({}, out.body, seen.kept) } : { none: true };
+            const body = seen && isData(out.body) && Array.isArray(out.body) === Array.isArray(data) ? seen.back ? seen.back(out.body) : out.body : undefined;
+            return body ? { body: Array.isArray(data) ? body : Object.assign({}, body, seen.kept) } : { none: true };
         },
     };
 }
@@ -141,6 +150,8 @@ function wrap(method) {
         let held, mine;
         if (itself) try { mine = itself(method, typeof options === "string" ? { url: options } : options); } catch (e) { report("http"); }
         if (mine) return answered(mine, callback);
+        const go = mayGo(method, options);
+        if (go !== true) { report(`held-${kindOf(go)}`); return answered(stopped(go), callback); }
         try { held = hold(method, options); } catch (e) { report("http"); }
         if (held && held.waits) return through(held, original, options, callback, rest);
         const result = original.call(this, options, callback, ...rest);
@@ -173,13 +184,14 @@ function hold(method, options) {
 // What the plugins made of a request before it is sent: { stop } or { send, path, cut }.
 async function decide({ method, given, route, asked }) {
     const off = crashed("block", route) || crashed("request", route);
-    if (off) { report("held"); return { stop: stopped(route), off }; }
+    if (off) return { stop: stopped(route), off };
     const now = round(), { ask, askBody } = now;
-    const held = () => { report("held"); return { stop: stopped(route), note: true }; };
+    // Nothing goes out without what a plugin protects in it. why, for diagnostics: no answer, or a body nobody can read.
+    const held = why => { report(`${why}-${kindOf(route)}`); return { stop: stopped(route), note: true }; };
     if (wants("block", route)) {
         const stop = await ask("block", route, asked);
         if (stop && typeof stop.status === "number") return { stop };
-        if (!stop && guards("block", route)) return held();
+        if (!stop && guards("block", route)) return held("unanswered");
     }
     let send = given, path = asked, cut;
     if (method === "GET" && wants("url", route)) {
@@ -192,12 +204,12 @@ async function decide({ method, given, route, asked }) {
         }
     }
     if (wants("request", route)) {
-        const { body } = send, seen = isData(body) ? split(body) : undefined;
+        const { body } = send, seen = isData(body) ? split(body) || splitList(body, "events") : undefined;
         // The plugins can't see what is in it, so none can protect it.
-        if (body !== undefined && body !== null && !seen && guards("request", route)) return held();
+        if (body !== undefined && body !== null && !seen && guards("request", route)) return held("unread");
         const out = await askBody("request", body, text => [route, path, text, path === asked ? "" : asked], seen);
         if (out.cancel) return { stop: out.cancel };
-        if (out.none && guards("request", route)) return held();
+        if (out.none && guards("request", route)) return held("unanswered");
         if (out.body) send = Object.assign({}, send, { body: out.body });
     }
     return { send, path, cut };
@@ -212,8 +224,9 @@ async function through(held, original, options, callback, rest) {
     }
     if (todo.stop) {
         // Nobody has to know about a request that Discord makes by itself, such as the one for typing.
-        if (todo.stop.status >= 400) { if (todo.off) offer(any, todo.off); else if (todo.note) note(any); }
-        report("blocked");
+        if (!arrives(route)) { if (todo.off) offer(any, todo.off); else if (todo.note) note(any); }
+        // Held: what the user did doesn't happen. Blocked: a plugin wants that, or nobody notices.
+        report(`${(todo.off || todo.note) && !arrives(route) ? "held" : "blocked"}-${kindOf(route)}`);
         return answered(todo.stop, callback);
     }
     const { send, path, cut } = todo;

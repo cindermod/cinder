@@ -158,6 +158,11 @@ export function start(bridge, features, guards = []) {
             // saved settings each time, so it is right before the runtime has started, when the runtime fails, and
             // as soon as the user switches that plugin off.
             guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(there) && tell("isOn", g.name) === true).map(g => g[id])),
+            // The plugin that protects something on this route of the feature, and that the user has on: { name, what }.
+            guard(route) {
+                const g = guards.find(g => g[id] && g[id].includes(route) && g.needs.every(there) && tell("isOn", g.name) === true);
+                return g && { name: g.name, what: g.what };
+            },
             isOn: name => tell("isOn", name) === true,
             // The plugin that protects something on this route of the feature, and that the user has on, but that
             // is off after a crash: { name, what }. The user never switched it off, so nothing goes out without it.
