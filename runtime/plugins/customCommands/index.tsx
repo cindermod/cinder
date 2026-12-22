@@ -248,7 +248,7 @@ export default definePlugin({
     description: "Allows you to create custom slash commands / tags",
     searchTerms: ["MessageTags"],
     authors: [Devs.Ven, Devs.Luna,],
-    requires: ["commands"],
+    requires: ["commands", "gateway.inject"],
     tags: ["Commands", "Customisation", "Utility"],
     settings,
 

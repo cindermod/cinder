@@ -76,6 +76,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | MessageClickActions | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. |
 | MessageLatency | The delay is written after the time (“delay of 3 seconds”), without an icon. |
 | NoMaskedUrlPaste | Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off. |
+| MessageLogger | Discord’s side keeps, marks and draws the messages itself, only in memory. No message text goes to the plugins, except the history a tap on “(edited)” opens. |
 | NoPendingCount | Message requests: the number on their button. Friend requests: the line “3 incoming, 1 outgoing”; phones have no badge for them. |
 | NoReplyMention | Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar. |
 | NoSystemBadge | The number on the app icon. One that comes with a push is set by the system, which Cinder can’t stop. |

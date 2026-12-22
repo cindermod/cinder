@@ -47,8 +47,6 @@ export const IMPORTS = {
     "@api/ServerList": { "addServerListElement": "slot.serverList" },
     "@api/Upload": { "openFile": "files.pick", "uploadFiles sendFiles fetchMessage addFilesToMessage": "rest" },
 };
-// Sending and editing, which on phones are message.send alone.
-export const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
 const COMPONENT = 6;   // OptionType in js/cinder.js
 
 function imported(module, name) {
@@ -56,6 +54,10 @@ function imported(module, name) {
         if (names.split(" ").some(n => n[0] === "*" ? name.endsWith(n.slice(1)) : n === name)) return features.split(" ");
     return [];
 }
+
+// The code without what stands in its texts and regular expressions: "try fetch()" isn't a call. For code that esbuild
+// has written, so with every template turned into texts and without comments.
+export const bare = code => code.replace(/(?<=^|[=(,:!&|?{};\n>[]|\breturn)(\s*)\/(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[*])(?:\\.|\[(?:\\.|[^\]\\\n])*\]|[^/\\\n[])*\/[a-z]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'/g, (m, space) => space === undefined ? '""' : `${space}/ /`);
 
 export function needsOf(plugin, code, { fields, menus, startsItself, features, choices }, cpp, instead = []) {
     const uses = new Set();
@@ -66,21 +68,18 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
         if (module === "@api/Http") for (const kind of text) uses.add(`http.${kind}`);
         if (module === "@api/ContextMenu") for (const id of text) if (menus[id]) uses.add(menus[id]);
     }
-    if (/(?<![.\w])fetch\(/.test(code)) uses.add("fetch");
-    if (/(?<![.\w])(?:window\.|globalThis\.)?open\(/.test(code)) uses.add("links");
-    for (const f of features) if (f.id !== "core" && f.functions.some(n => new RegExp(`(?:\\bN|__native)\\)?\\??\\.${n}\\b`).test(code))) uses.add(f.id);
+    const plain = bare(code);
+    if (/(?<![.\w])fetch\(/.test(plain)) uses.add("fetch");
+    if (/(?<![.\w])(?:window\.|globalThis\.)?open\(/.test(plain)) uses.add("links");
+    for (const f of features) if (f.id !== "core" && f.functions.some(n => new RegExp(`(?:\\bN|__native)\\)?\\??\\.${n}\\b`).test(plain))) uses.add(f.id);
     // What it asks about itself, it has another way for.
     const asks = new Set([...code.matchAll(/\bhost(?:Has|State)\)?\("([^"]+)"\)/g)].map(m => m[1]));
     if (Object.values(plugin.settings?.def ?? {}).some(d => d?.type === COMPONENT)) uses.add("settings.component");
 
-    // What can start it, besides its own start(). A choice works where the place in Discord is that reads it, and
-    // the requests for messages are message.send's.
+    // What can start it, besides its own start(). A choice works where the place in Discord is that reads it.
     const ways = fields(plugin), hooks = [...new Set([...instead, ...Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`)])];
     ways.delete("choices");
     for (const h of hooks) ways.add(h);
-    const routes = Object.keys(plugin.httpRequest ?? {});
-    if (routes.some(r => MESSAGES.includes(r))) ways.add("message.send");
-    if (routes.length && routes.every(r => MESSAGES.includes(r))) ways.delete("http.request");
 
     const needs = [...plugin.requires ?? []];
     const one = list => { if (list.length && !list.some(f => needs.includes(f))) needs.push(list.length > 1 ? list : list[0]); };
@@ -89,7 +88,7 @@ export function needsOf(plugin, code, { fields, menus, startsItself, features, c
     // C++ runs on desktop only, and a plugin that calls its own can't do without it, unless a feature does that here.
     // A choice takes its place too. Its start() is for the C++, so here that starts nothing.
     const own = /\b(\w+) = VencordNative\.pluginHelpers/.exec(code)?.[1];   // Native?.x() and Native.x?.() ask first
-    if (cpp && !ways.size && !needs.length || own && !instead.length && new RegExp(`\\b${own}\\.\\w+\\(`).test(code)) needs.push("cpp");
+    if (cpp && !ways.size && !needs.length || own && !instead.length && new RegExp(`\\b${own}\\.\\w+\\(`).test(plain)) needs.push("cpp");
     if (cpp) one(hooks);
     if (cpp || !startsItself(plugin)) one([...ways]);
     const known = new Set(needs.flat());

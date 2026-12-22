@@ -202,6 +202,9 @@
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
         choices: "choices",
     };
+    // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
+    // leaves them out.
+    const MESSAGE_ROUTES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
@@ -209,16 +212,27 @@
             // a field with several features (userColor: lists, and message authors) needs one of them
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
+        const routes = Object.keys(p.httpRequest ?? {});
+        if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
+        if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
-    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start));
+    // However it is written: start() {}, start: () => {}, async start() {} (which the build turns into __async).
+    const ASYNC = String.raw`__async\(\w+, null, function\s*\*\s*\(\)\s*\{\s*\}\)`;
+    const EMPTY = new RegExp(String.raw`(?:\)|=>)\s*(?:\{\s*(?:return ${ASYNC};?\s*)?\}|${ASYNC})$`);
+    const startsItself = p => typeof p.start === "function" && !EMPTY.test(String(p.start).replace(/\/\*[^]*?\*\/|\/\/.*$/gm, ""));
     const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
+    // A host whose build has found out what each plugin needs (runtime/host/phone.mjs) answers for those
+    // itself: decidedBy(name => true, false, or undefined for one it doesn't know).
+    let decided = () => undefined;
     function hostUsable(p) {
+        const answer = decided(p.name);
+        if (answer !== undefined) return answer;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
@@ -239,7 +253,8 @@
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes,
         // For runtime/host/needs.mjs, which finds what a plugin needs from its file.
-        fields: entryFeatures, menus: MENU_FEATURES, startsItself,
+        fields: entryFeatures, menus: MENU_FEATURES, startsItself, messageRoutes: MESSAGE_ROUTES,
+        decidedBy: fn => { decided = fn; },
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -738,7 +753,7 @@
     const contentsWanted = () => !hostFull() || plugins.some(p => p.started && readers.has(p.name));
     // A message without its contents (host/message.mjs): they are empty, and a plugin that reads them without having
     // said so hears about it, once.
-    const EMPTY = { content: "", embeds: [], attachments: [], sticker_items: [], stickerItems: [], stickers: [], components: [], mentions: [], mention_roles: [], reactions: [], message_snapshots: [], messageSnapshots: [] };
+    const NO_CONTENTS = { content: "", embeds: [], attachments: [], sticker_items: [], stickerItems: [], stickers: [], components: [], mentions: [], mention_roles: [], reactions: [], message_snapshots: [], messageSnapshots: [] };
     const toldReader = new Set();
     function askedFor(what) {
         if (owner === null || readers.has(owner) || toldReader.has(owner)) return;
@@ -746,7 +761,7 @@
         console.error(`[${owner}] reads message contents (${what}) without saying so, and gets nothing on a phone. Add readsMessages: true to its definePlugin({ ... }).`);
     }
     function bareMessage(m) {
-        for (const [k, empty] of Object.entries(EMPTY)) if (!Object.hasOwn(m, k)) Object.defineProperty(m, k, {
+        for (const [k, empty] of Object.entries(NO_CONTENTS)) if (!Object.hasOwn(m, k)) Object.defineProperty(m, k, {
             configurable: true, enumerable: false,
             get() { askedFor(k); return Array.isArray(empty) ? [] : empty; },
             set(value) { Object.defineProperty(m, k, { value, enumerable: true, configurable: true, writable: true }); },
@@ -1676,7 +1691,7 @@
     const LATER_MS = 4500;
     const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
     let laterSeq = 0;
-    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const MESSAGE_KEYS = new Set(MESSAGE_ROUTES.map(r => `req:${r}`));
     const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");

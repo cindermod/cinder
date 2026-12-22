@@ -138,6 +138,19 @@ const BAD = [["too long", m => { m.content = LONG; }], ["empty", m => { m.conten
     b.p.setPlugin("AnonymiseFileNames", false);
     await b.rest();
     check("switched off after the upload: the message still says what the upload said", (await b.send("hi")).names, [waiting]);
+    b = await begin();
+    const [stays] = await b.upload(MINE), late = [{ filename: MINE }];
+    b.p.setPlugin("AnonymiseFileNames", false);
+    await b.rest();
+    await b.send("hi", late);
+    late[0].filename = MINE.replace(/\.\w+$/, ".webp");   // Discord names it anew after converting it
+    check("and Discord naming the file anew afterwards changes only the ending", late[0].filename, stays.replace(/\.\w+$/, ".webp"));
+
+    b = await begin();
+    const [as] = await b.upload("IMG_1.jpg"), converted = [{ filename: "IMG_1.heic", uploadedFilename: `5d1f/${as}` }];
+    b.p.setPlugin("AnonymiseFileNames", false);
+    await b.rest();
+    check("converted before the upload, and the message has the old name: found by what it was uploaded as", (await b.send("hi", converted)).names, [as]);
 
     // What Discord sends without a text of the user: only the names, never the text.
     for (const location of ["explicit_retry", "voice_message", "activity_share"]) {
