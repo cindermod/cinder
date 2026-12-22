@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import hashlib, json, os, re, sys, time
+import hashlib, json, os, re, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
@@ -121,7 +121,7 @@ def running_from(folder, unsure=False):
     unsure=True counts it, for a caller that is about to delete."""
     if os.name != "nt":
         return None     # (elsewhere a running program keeps its files when they are moved or deleted)
-    import _winapi
+    import _winapi, time
     for root, _, files in os.walk(folder):
         for f in files:
             if not f.lower().endswith(".exe"):
