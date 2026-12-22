@@ -29,7 +29,7 @@ Quit Discord completely first, also in the tray. Else the command only brings th
 | Windows, `CinderInstaller.exe` (the window) | opens Discord without Cinder. Cinder has a shortcut of its own |
 | Windows, the PowerShell command, for normal Discord | starts Cinder (Replace), unless you chose `-Mode Alongside` |
 | Windows, the PowerShell command, for PTB or Canary | always opens Discord without Cinder |
-| Linux | starts Cinder if no other Discord was installed, else opens that Discord. `--mode` changes it |
+| Linux | starts Cinder if you already used Discord's new app (Phoenix), also when the regular Discord is installed as well. Without the new app: the regular Discord opens if there is one, else Cinder. `--mode` changes it |
 
 That is for a first install: a later one keeps what was chosen before, also from the window. If you aren't sure, use the
 command above: it works either way.
