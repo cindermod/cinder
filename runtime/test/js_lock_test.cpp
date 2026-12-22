@@ -435,6 +435,56 @@ int main() {
         CHECK(queued(q) == 0);
     }
 
+    // A fault inside JS (core/seh.h jumps out, no destructor runs): the thread still holds the lock, here
+    // three deep as in a gateway rewrite. abandon() lets it go for everybody, and marks JS as dead first.
+    {
+        JsLock lock;
+        CHECK(!lock.abandon() && !lock.dead());   // a fault with no JS below it changes nothing
+        lock.lock();
+        std::thread([&] { CHECK(!lock.abandon()); }).join();   // nor does another thread's
+        CHECK(!lock.dead());
+        lock.lock();
+        lock.lock();
+        std::atomic<int> in{0}, saw_dead{0};
+        std::vector<std::thread> waiters;
+        for (int i = 0; i < 3; i++)
+            waiters.emplace_back([&, i] {
+                bool ok = lock.lock_for(i ? JsLock::kNoLimit : 60000);   // a click, a menu, a rewrite
+                in += ok;
+                saw_dead += lock.dead();
+                if (ok) lock.unlock();
+            });
+        while (lock.waiting() < 3) std::this_thread::yield();
+        CHECK(in == 0);
+        CHECK(lock.abandon());
+        for (auto& t : waiters) t.join();
+        printf("fault: %d of 3 waiting threads got the lock, %d found JS dead\n", in.load(), saw_dead.load());
+        CHECK(in == 3 && saw_dead == 3);
+        CHECK(!lock.abandon());   // let go completely: this thread no longer holds it
+        CHECK(lock.try_lock());
+        lock.unlock();
+    }
+    // The same while the JS thread is between two slices of a big event: it gets the lock back and
+    // finds JS dead before its next slice.
+    {
+        JsLock lock;
+        std::atomic<bool> in_job{false}, dead_after{false};
+        std::thread job([&] {
+            std::lock_guard<JsLock> lk(lock);
+            in_job = true;
+            while (lock.waiting() == 0) std::this_thread::yield();
+            lock.yield_held(60000);
+            dead_after = lock.dead();
+        });
+        while (!in_job) std::this_thread::yield();
+        lock.lock();
+        CHECK(lock.abandon());
+        job.join();
+        CHECK(dead_after);
+        CHECK(lock.try_lock());
+        lock.unlock();
+    }
+
     // The lock stays recursive: a thread that holds it gets it again at once.
     {
         JsLock lock;

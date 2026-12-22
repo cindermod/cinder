@@ -18,6 +18,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <thread>
 
 class JsLock {
 public:
@@ -27,13 +28,27 @@ public:
     void lock() { lock_for(kNoLimit); }
     bool try_lock() {
         if (!mu_.try_lock()) return false;
-        depth_++;
+        taken();
         return true;
     }
     void unlock() {
-        depth_--;
+        if (--depth_ == 0) owner_.store(std::thread::id(), std::memory_order_relaxed);
         mu_.unlock();
     }
+
+    // After a fault inside a guarded block (core/seh.h) that held the lock: no destructor ran, so it
+    // is still taken, and JS was left half way through something. Called by the thread that faulted.
+    // If that one holds the lock, JS is marked dead for good and the lock let go, as often as it was
+    // taken; whoever waits for it gets it and finds dead() set. True: that was the case.
+    bool abandon() {
+        if (owner_.load(std::memory_order_relaxed) != std::this_thread::get_id()) return false;
+        dead_.store(true, std::memory_order_seq_cst);   // before the lock is free: nobody enters JS unaware
+        while (depth_ > 1) unlock();
+        unlock();   // the last one: depth_ is another thread's from here on
+        return true;
+    }
+    // JS must not run again (read under the lock).
+    bool dead() const { return dead_.load(std::memory_order_seq_cst); }
 
     // Waits at most wait_ms (kNoLimit: no bound) for the lock: a real timed wait, woken when it is
     // let go. waited_us: how long it waited (0 when the lock was free). False: not taken.
@@ -45,7 +60,7 @@ public:
         bool got = true;
         if (wait_ms == kNoLimit) mu_.lock();
         else got = mu_.try_lock_until(t0 + std::chrono::milliseconds(wait_ms));
-        if (got) depth_++;
+        if (got) taken();
         if (waiting_.fetch_sub(1, std::memory_order_seq_cst) == 1) {
             std::lock_guard<std::mutex> lk(yield_mu_);   // (pairs with the predicate check in yield)
             yield_cv_.notify_all();
@@ -73,7 +88,7 @@ public:
         unlock();
         yield(max_ms);
         mu_.lock();
-        depth_ = 1;
+        taken();
         suspended_.store(false, std::memory_order_relaxed);
         return true;
     }
@@ -85,7 +100,13 @@ public:
     int waiting() const { return waiting_.load(std::memory_order_relaxed); }
 
 private:
+    void taken() {   // by this thread, which holds mu_
+        if (depth_++ == 0) owner_.store(std::this_thread::get_id(), std::memory_order_relaxed);
+    }
+
     std::recursive_timed_mutex mu_;
+    std::atomic<std::thread::id> owner_{};   // only ever compared with the asking thread's own id
+    std::atomic<bool> dead_{false};
     int depth_ = 0;   // how many times the owner holds mu_ (only the owner touches it)
     std::atomic<bool> suspended_{false};
     std::atomic<int> waiting_{0};

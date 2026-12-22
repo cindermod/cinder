@@ -228,12 +228,15 @@ struct JsScope {
     std::lock_guard<JsLock> lk{g_mu};
     uint64_t saved;
     explicit JsScope(uint32_t budget_ms) {
+        saved = 0;
+        if (g_mu.dead()) return;   // see cinder_js_after_fault: nothing of QuickJS is touched again
         JS_UpdateStackTop(g_rt);
         saved = g_deadline;
         g_deadline = plat::now_ms() + budget_ms;
         reset_if_interrupted();
     }
     ~JsScope() {
+        if (g_mu.dead()) return;
         if (g_interrupted) {   // (with a budget of its own: this scope's has run out)
             uint64_t d = g_deadline;
             g_deadline = plat::now_ms() + 50;
@@ -251,9 +254,10 @@ struct JsScope {
 // only when the lock is held once, by the job's own JsScope. The job's deadline moves by the time
 // away, and QuickJS's stack limit is this thread's again (the other thread's JsScope moved it).
 bool js_yield_between() {
-    if (!g_mu.waiting() || js_on_stack()) return false;
+    if (!g_mu.waiting() || g_mu.dead() || js_on_stack()) return false;
     uint64_t t0 = plat::now_ms();
     if (!g_mu.yield_held()) return false;
+    if (g_mu.dead()) return true;
     JS_UpdateStackTop(g_rt);
     if (g_deadline) g_deadline = g_deadline + (plat::now_ms() - t0);
     return true;
@@ -269,6 +273,7 @@ int interrupt_handler(JSRuntime*, void*) {
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
 // undefined/null or on error).
 std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr) {
+    if (g_mu.dead()) return {};   // as a plugin error: the caller goes on as without Cinder
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
     JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
@@ -289,6 +294,7 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
 
 // call_cinder with a binary last argument (an ArrayBuffer).
 void call_cinder_bin(const char* fn, std::initializer_list<std::string> args, const std::string& bytes) {
+    if (g_mu.dead()) return;
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
     JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
@@ -1258,6 +1264,11 @@ void js_thread() {
             jsq().wake = false;
         }
         js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
+        if (g_mu.dead()) {   // refuse later jobs, and drop what is left, on this thread: the one that
+            js_queue_close(jsq());   // faulted may have held the queue's own lock
+            vp_log("js: stopped after a fault, plugins are off until Discord is restarted");
+            return;
+        }
         unsigned gen = cinder_settings_generation();
         if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
         if (!g_dev_dir.empty()) { g_mu.yield(); JsScope js(10000); dev_reload(); }
@@ -1650,6 +1661,12 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
     JsScope js(250);
     return call_cinder("messageClick", {message.dump(), std::to_string(clicks), keys});
 }
+
+// A guarded block on this thread faulted (core/seh.h). If it was inside JS, JS never runs again in
+// this session: every entry point answers as if no plugin wanted anything, and the lock is let go,
+// so nobody waits for it for good. Does nothing otherwise. Nothing of QuickJS is freed: it may have
+// been left half way through a change.
+bool cinder_js_after_fault() { return g_mu.abandon(); }
 
 void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size_t len) {
     if (!g_flux_any) return;

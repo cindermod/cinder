@@ -77,7 +77,10 @@ using gateway_parse_t = void*(__fastcall*)(void* out, const uint8_t* ptr, size_t
 static gateway_parse_t g_parse_a_orig = nullptr, g_parse_b_orig = nullptr;
 // SEH wrapper kept free of C++ objects (C2712); a fault in our code must never take Phoenix down.
 static const std::string* on_gateway_message_safe(const uint8_t* ptr, size_t len) {
-    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    SEH_TRY { return cinder_gateway_frame(ptr, len); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
+        cinder_js_after_fault();   // without it the JS lock stays taken, and the next click waits for it for good
+        return nullptr;
+    }
 }
 
 // CINDER_DIAG=1: count how often each gateway hook runs (logged every 20 s) and, on Linux, log
