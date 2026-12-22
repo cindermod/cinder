@@ -5,7 +5,7 @@
 // is sent again (it went through the plugins the first time), links, and things without text.
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
-import { putBack, takeSent } from "./lib/composer.js";
+import { putBack, takeSent, written } from "./lib/composer.js";
 import { note, offer } from "./lib/note.js";
 
 const SEND = "POST /channels/:id/messages";
@@ -51,10 +51,8 @@ export default cinder => {
         // Files would go out without what a plugin protects in them, when a crash has switched that plugin off.
         // A message that doesn't go out is in the box again. One that Discord sent by itself, for example once more after
         // an error, goes there too: it is nowhere else.
-        const back = () => {
-            const from = fromBox || namesOnly && { text: message.content, params: { channel: { id: channelId } } };
-            if (from) putBack(cinder, from, options && options.attachmentsToUpload || []);
-        };
+        const from = fromBox || namesOnly && written({ text: message.content, params: { channel: { id: channelId } } });
+        const back = () => { if (from) putBack(cinder, from, options && options.attachmentsToUpload || []); };
         const off = filesOf(options).length && cinder.isOn("Cinder") && cinder.crashed(SEND);
         if (off) {
             cinder.report("held");
