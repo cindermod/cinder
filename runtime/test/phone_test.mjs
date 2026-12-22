@@ -190,7 +190,7 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
     const p = await startPhone({ discord: { "odd.tsx": odd, ...chat([]), [TOAST]: () => ({ showToast() { } }) } });
     check("it still loads", p.discord.r("odd.tsx").works, true);
-    check("and is reported", [...new Set(p.failed)], ["message.send: no looking"]);
+    check("and is reported", [...new Set(p.failed)], ["message.send"]);
     check("the features go on looking", [p.state("message.send"), p.state("toast")], ["yes", "yes"]);
 }
 {   // ---- the row in Discord's settings; Discord's odd modules ----

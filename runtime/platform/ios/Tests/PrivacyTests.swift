@@ -172,6 +172,22 @@ final class PrivacyTests: XCTestCase {
         XCTAssertEqual(host.log.lines, [])
     }
 
+    func testAFailedPart() throws {
+        let system = Lines(), host = newHost(try newDefaults(), Secrets(), system)
+        host.failed("menu.message", "\(message) \(id)")
+        host.failed("\(message)", id)   // no part of ours
+        XCTAssertEqual(system.all, ["true error menu.message", "true error Cinder"])
+        XCTAssertEqual(host.log.lines.map(\.text), ["\(message) \(id)", id])
+    }
+
+    func testPluginDataStaysOutOfBackups() throws {
+        let folder = newFolder(), host = newHost(try newDefaults(), Secrets(), Lines(), folder: folder)
+        XCTAssertEqual(host.evaluate("String(__native.dataSave('{}'))"), "true")
+        XCTAssertEqual(try folder.resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+        _ = host.evaluate("__native.dataSave('{\"a\":1}')")   // written anew
+        XCTAssertEqual(try URL(fileURLWithPath: folder.path).resourceValues(forKeys: [.isExcludedFromBackupKey]).isExcludedFromBackup, true)
+    }
+
     func testTheLogIsSmall() {
         let log = CinderLog(names: ["Translate"]) { _, _ in }
         log.hide("key with a space")

@@ -118,7 +118,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             isOn: name => name === "Cinder" ? saved.get("Cinder.changeMessages") !== "false" : on.has(name),
             isOff: name => off.has(name),
             decide(name, again) { off.delete(name); out.setPlugin(name, again); },
-            failed: text => failed.push(text),
+            failed: (part, text) => { failed.push(part); log.push(`error [${part}]${text}`); about.push(part); },
             ...bridge,
         };
         script.runInContext(ctx);

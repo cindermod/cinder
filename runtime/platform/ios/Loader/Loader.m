@@ -136,7 +136,17 @@ static CinderLoader *loader;
     if (self.client) [self describeHost];
 }
 
+// What is saved and what the system's log gets: the fixed words of our own code. Anything longer or with other
+// signs in it isn't one, wherever it came from.
+static NSString *word(NSString *text) {
+    static NSCharacterSet *others;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ others = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-=: "].invertedSet; });
+    return text.length <= 48 && [text rangeOfCharacterFromSet:others].location == NSNotFound ? text : @"other";
+}
+
 - (void)count:(NSString *)what {
+    what = word(what);
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.counts) self.counts = [NSMutableDictionary new];
         self.counts[what] = @([self.counts[what] integerValue] + 1);
@@ -146,6 +156,7 @@ static CinderLoader *loader;
 }
 
 - (void)reactNative:(NSString *)part {
+    part = word(part);
     os_log(self.log, "react native: %{public}@", part);
     // Discord starts a new engine when it reloads itself; its parts report again.
     if ([part isEqualToString:@"started"]) {
@@ -161,6 +172,7 @@ static CinderLoader *loader;
 }
 
 - (void)phoenix:(NSString *)part skipsLeft:(NSInteger)skipsLeft {
+    part = word(part);
     os_log(self.log, "phoenix: %{public}@", part);
     self.host[@"phoenixParts"] = [self.host[@"phoenixParts"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
