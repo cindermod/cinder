@@ -22,6 +22,9 @@ menus. Each claim is marked **high** (read in the disassembly), **medium** (stro
 
 - The offsets match Cinder's: tag +0 (2 = plain, 4 = separator, -1 = none), `Rc<dyn Fn>` data at +0x10 and
   vtable at +0x18, label SmolStr +0xb0, id +0xc8, icon u16 +0x1e8 (0xffff = none), variant u8 +0x1fd.
+  On other builds Cinder learns icon and variant from the menu itself: any two stock items whose icons are
+  known by name prove the icon (`runtime/core/menu_item_style.h`), a red one the variant. The 0x220-byte item
+  of 2.0.101989 has them at +0x1f8 and +0x20e. A plugin item without an icon gets 0xffff, not its donor's.
   - Source: the default template `0x81f846f` writes these fields relative to item+0x20.
   - **Default id is `None`**: the tag byte at +0xc8 is 0xff, not an inline length. (high)
 - Id setters: `0x6aaf818(out, item, ptr, len)` (message crate) and `0x135d621(out, item, String*)` (profile crate).
