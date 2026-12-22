@@ -56,6 +56,12 @@ def why_not(name, m, statuses=("verified-static",)):
     return None
 
 
+def shown(value, keep=""):
+    """value as text for a terminal: what isn't a visible character, but for those in keep, is a "?". A map or a
+    file name that somebody else made could otherwise move the cursor and hide or rewrite what was printed."""
+    return "".join(c if c.isprintable() or c in keep else "?" for c in str(value))
+
+
 # --- the shape of a map
 
 def text(v, pattern, what):

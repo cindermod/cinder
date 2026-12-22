@@ -542,7 +542,7 @@ def main(argv=None):
     if a.cmd == "publish":
         done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)
         for path, why in refused:
-            print(f"not published: {path}: {why}")
+            print(mapshape.shown(f"not published: {path}: {why}"))
         print(f"published {len(done)} map(s) into {a.out}")
         if a.to:
             try:
@@ -619,12 +619,12 @@ def main(argv=None):
             if a.all:
                 results = sign_all(a.all, seed)
                 for path, what in results:
-                    print(f"{path}: {what}")
+                    print(mapshape.shown(f"{path}: {what}"))
                 return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None,
                            unchecked=a.unchecked)
         except PermissionError as e:
-            print(e, file=sys.stderr)
+            print(mapshape.shown(e), file=sys.stderr)
             return 1
         finally:
             del seed
