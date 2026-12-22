@@ -122,12 +122,12 @@ export async function runtime(only) {
     });
     const described = new Map(JSON.parse(phone.C.describe()).map(d => [d.name, d]));
     const list = folders.map((folder, i) => {
-        const { verdict, needs = [], also = [], hook, note } = plugins[folder];
+        const { verdict, needs = [], oneOf, also = [], hook, note } = plugins[folder];
         const guarded = JSON.stringify(protects(phone.C.plugins.find(p => p.name === names[i])));
         if (guarded !== JSON.stringify(plugins[folder].protects)) throw new Error(`plugins.json: ${folder} needs "protects": ${guarded}`);
         // What can never run here isn't shipped.
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
-        return { folder, ...described.get(names[i]), protects: plugins[folder].protects?.words, verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also, note };
+        return { folder, ...described.get(names[i]), protects: plugins[folder].protects?.words, verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, oneOf, also, note };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });

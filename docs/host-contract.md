@@ -132,7 +132,7 @@ The author writes nothing. The plugin build finds the features from what the fil
 - imports (`showToast` → `toast`, `openModal` → `modal`);
 - a hook of its own (`hook.*`), for plugins that change one view inside Discord. A C++ file next to a plugin doesn't matter by itself: if the host offers the same thing as a feature, the plugin uses that.
 
-For the built-in plugins, `runtime/host/plugins.json` holds the result, checked by hand.
+For the built-in plugins, `runtime/host/plugins.json` holds the result, checked by hand. `needs` are all needed, of `oneOf` at least one (the menus a plugin opens from), and without `also` it only loses something.
 
 The result decides three cases:
 
