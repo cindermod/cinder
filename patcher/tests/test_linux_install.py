@@ -639,6 +639,57 @@ def test_a_link_to_an_unrelated_or_missing_folder_is_refused():
             assert not os.path.exists(real)
 
 
+def installer(h, *args, **env):
+    """install.sh itself, without a release to install and without the network."""
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    os.makedirs(os.path.join(h.home, "no release"), exist_ok=True)   # (a folder without a manifest: it stops there)
+    env = {"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "CINDER_ALLOW_LOCAL": "1",
+           "CINDER_BASE_URL": os.path.join(h.home, "no release"), **env}
+    r = subprocess.run([shutil.which("sh"), script, *args], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+    return r.returncode, r.stdout + r.stderr
+
+
+def test_the_installer_leaves_a_refused_data_folder_untouched():
+    if not sys.platform.startswith("linux"):
+        return
+    with temp_home() as h:
+        shared, linked = os.path.join(h.home, "shared"), os.path.join(h.home, "linked")
+        write(os.path.join(shared, "notes.txt"), "not Cinder's")
+        os.chmod(shared, 0o755)
+        os.symlink(shared, linked)
+        before = os.stat(shared)
+        for folder in (shared, shared + "/", linked, h.home, "shared"):
+            for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--purge", "--yes"), ("--check-update",)):
+                rc, said = installer(h, *args, CINDER_DATA_DIR=folder)
+                assert rc == 1 and "CINDER_DATA_DIR" in said and "install.log" not in said, (folder, args, said)
+                assert os.listdir(shared) == ["notes.txt"], (folder, args)
+        after = os.stat(shared)
+        assert (after.st_mode, after.st_mtime_ns) == (before.st_mode, before.st_mtime_ns)
+        assert not os.path.exists(os.path.join(h.home, "install.log"))
+
+
+def test_the_installer_keeps_its_log_private():
+    if not sys.platform.startswith("linux"):
+        return
+    saved = os.umask(0o022)
+    try:
+        with temp_home() as h:      # the default folder, with a log others can read from an older installer
+            log = write(os.path.join(h.root, "install.log"), "older\n", 0o644)
+            rc, said = installer(h, "--yes")
+            assert rc == 1 and mode_of(log) == 0o600 and len(open(log).read()) > len("older\n"), said
+        with temp_home() as h:      # a new custom folder
+            root = os.path.join(h.home, "new", "cinder")
+            rc, said = installer(h, "--yes", CINDER_DATA_DIR=root)
+            assert rc == 1 and mode_of(root) == 0o700 and mode_of(os.path.join(root, "install.log")) == 0o600, said
+        with temp_home() as h:      # the default folder is a link to one others can open
+            real = linked_folder(h, 0o755)
+            write(os.path.join(real, "notes.txt"), "not Cinder's")
+            rc, said = installer(h, "--yes")
+            assert rc == 1 and "install.log" not in said and os.listdir(real) == ["notes.txt"], said
+    finally:
+        os.umask(saved)
+
+
 def test_purge_does_not_delete_through_a_link():
     if os.name != "posix":
         return

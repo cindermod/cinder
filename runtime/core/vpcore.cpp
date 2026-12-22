@@ -423,13 +423,15 @@ static DWORD WINAPI vp_main(LPVOID self) {
     }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
-    g_dir = plat::data_dir().wstring();
+    // Asked once: a second answer could be empty, and the lock would land in the working directory.
+    const std::filesystem::path data = plat::data_dir();
+    g_dir = data.wstring();
     if (!g_dir.empty() && !g_log) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
     uint8_t* exe = cinder_exe_lo();
     // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
     // arguments to the running client and exits. The lock goes with the process.
     {
-        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
+        int fd = g_dir.empty() ? -1 : open((data / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC | O_NOFOLLOW, 0600);
         if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
             vp_log("vpcore: second Phoenix process (pid=%u), staying inactive", GetCurrentProcessId());
             close(fd);

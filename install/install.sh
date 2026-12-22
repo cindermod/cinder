@@ -190,12 +190,33 @@ keep_run_log() {
    fi
    [ -n "${state_dir:-}" ] || return 0
    [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
+   keeps_log || return 0
    (umask 077 && mkdir -p "$state_dir") 2>/dev/null || return 0
    kept=$state_dir/install.log
-   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
+   [ -L "$kept" ] && return 0
+   if [ -f "$kept" ]; then
+      chmod 600 "$kept" 2>/dev/null || return 0      # (it names the user's folders and programs)
+      if [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
+   fi
+   [ -e "$kept" ] || (umask 077 && : >"$kept") 2>/dev/null || return 0
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
    { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } >>"$kept" 2>/dev/null
    return 0
+}
+
+# private_dir DIR: the user's own, a link to it included, and open to nobody else (Linux).
+private_dir() {
+   pd_me=$(id -u)
+   case "$(stat -c '%u' -- "$1" 2>/dev/null) $(stat -Lc '%u:%a' -- "$1" 2>/dev/null)" in "$pd_me $pd_me":*00) return 0 ;; esac
+   return 1
+}
+
+# May install.log go into the state folder? Not where others can read it or keep files of their own.
+# (The default folder is Cinder's own; linux.py makes it private.)
+keeps_log() {
+   [ -n "${state_dir:-}" ] || return 1
+   [ "${os:-}" = linux ] || return 0
+   if [ -L "$state_dir" ] || [ -n "${CINDER_DATA_DIR:-}" ]; then [ ! -e "$state_dir" ] || private_dir "$state_dir"; fi
 }
 
 say() { printf '%s\n' "$*"; }
@@ -208,8 +229,8 @@ die() {
    die_log=
    if [ -n "${log:-}" ] && [ -s "$log" ]; then
       if [ -n "${dry_run:-}" ]; then die_log=${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}
-      else die_log=${state_dir:-?}/install.log; fi
-      printf '  log: %s\n' "$die_log" >&2
+      elif keeps_log; then die_log=$state_dir/install.log; fi
+      [ -z "$die_log" ] || printf '  log: %s\n' "$die_log" >&2
    fi
    if [ -n "${win:-}" ]; then
       win_close
@@ -716,9 +737,16 @@ check_state_dir() {
    case $state_dir in /*) ;; *) sd_bad=1 ;; esac
    case $sd_real in / | //) sd_bad=1 ;; esac
    case "${sd_home%/}/" in "$sd_real"/*) sd_bad=1 ;; esac
-   [ -z "$sd_bad" ] && return 0
-   sd_bad=$state_dir state_dir=   # (no install.log there either)
-   die "CINDER_DATA_DIR has to be the full path of a folder of its own, not '$sd_bad'"
+   sd_was=$state_dir
+   if [ -n "$sd_bad" ]; then
+      state_dir=   # (no install.log there either)
+      die "CINDER_DATA_DIR has to be the full path of a folder of its own, not '$sd_was'"
+   fi
+   # (as linux.py's private_root, which comes too late: by then this script has written there)
+   if [ -e "$state_dir" ] && ! private_dir "$state_dir"; then
+      state_dir=
+      die "Others can open the folder CINDER_DATA_DIR names, or it is not yours: $sd_was. Nothing was changed. If only Cinder uses it, allow only yourself in it (mode 700). Otherwise choose another folder."
+   fi
 }
 
 detect_system() {
