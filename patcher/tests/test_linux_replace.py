@@ -249,9 +249,11 @@ def test_what_proves_a_folder():
     ours = ([], ["backup/bin/"], [linux.MARKER], [rec(), "themes/a"], [rec(**dev)], [rec(**dev, folder="ROOT")],
             ["app/libcinder.so", "app/VERSION"], ["app/libcinder.so", "app/patcher/"], ["app.prev/patcher/keep.py", "x"], ["app.new/" + linux.MODULE_LIST],
             ["runtime/vp-symbols.json", "x"], ["installer-undo", "x"], ["install.conf=discord_build=1", "x"], ["linux.json.ab12cd3_.tmp", "x"],
-            ["updates/1.2.3/bundle/patcher/linux.py", "x"])
+            *([f"updates/{v}/bundle/patcher/linux.py", "x"] for v in ("1.2.3", "1.2.3-rc.1", "10.0.0+build.7", ".new-1.2.3", "1.2.3.old")))
     theirs = (["settings.json"], ["themes/a"], ["app/VERSION"], ["app/patcher/x.py"], ["install.sh", "install.conf=version=1"],
               ["updates/1.2.3/x"], ["updates/1.2.3/staged.json={}"], ["updates/1.2.3/bundle/libcinder.so"], ["updates/bundle/patcher/linux.py"],
+              ["updates->real/updates"], ["updates/1.2.3->real/updates/1.2.3"], ["my updates->real/updates"],                # (a real release, through a link)
+              *([f"updates/{v}/bundle/patcher/linux.py"] for v in ("my copy", "1.2.3 copy", "1.2", "v1.2.3", "1.2.3\nx", "x\n1.2.3", "1.2.\u0663", ".old", "1.2.3-")),
               ['update.json={"schema": 1, "state": "idle", "mode": "auto", "current": "1.0.0", "checked_at": 1}'],   # (not the default folder)
               ["runtime/x"], ["linux.json/x"], ["paused"], ["link@x"], [linux.MARKER + "@x"],
               ["app/libcinder.so", "x"], ["runtime/libcinder.so"], ["linux.json.my copy.tmp"],
@@ -263,9 +265,15 @@ def test_what_proves_a_folder():
         with made_up_home() as home:
             root = os.path.join(home, "my data")
             os.mkdir(root)
+            write(os.path.join(home, "real", "updates", "1.2.3", "bundle", "patcher", "linux.py"))
             for n in names:
                 name, eq, text = n.replace("ROOT", root).partition("=")
-                if "@" in name:
+                if "->" in name:
+                    name, to = name.split("->")
+                    os.makedirs(os.path.dirname(os.path.join(root, name)), exist_ok=True)
+                    os.symlink(os.path.join(home, to), os.path.join(root, name))
+                    assert os.path.isdir(os.path.join(root, name))
+                elif "@" in name:
                     os.symlink("nowhere", os.path.join(root, name.split("@")[0]))
                 elif name.endswith("/"):
                     os.makedirs(os.path.join(root, name))
@@ -274,6 +282,20 @@ def test_what_proves_a_folder():
             assert linux.is_cinders(root) == want, names
             r = sh(home, 'cinders_folder "$1" && echo yes; :', root)
             assert (r.stdout == "yes\n") == want and not r.stderr, (names, r)
+
+
+def test_a_missing_tool_makes_no_folder_look_empty():
+    with made_up_home() as home:
+        root, tools = os.path.join(home, "my data"), os.path.join(home, "tools")
+        write(os.path.join(root, "notes.txt"))
+        os.makedirs(tools)
+        for tools_there in ((), ("find",), ("head",), ("find", "head")):
+            for n in os.listdir(tools):
+                os.remove(os.path.join(tools, n))
+            for n in tools_there:
+                os.symlink(shutil.which(n), os.path.join(tools, n))
+            r = sh(home, 'PATH=$2; cinders_folder "$1" && echo yes || echo no', root, tools)
+            assert r.stdout == "no\n", (tools_there, r)
 
 
 def test_a_folder_with_only_empty_folders_gets_no_marker():

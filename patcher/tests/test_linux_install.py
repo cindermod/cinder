@@ -439,7 +439,7 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
                 assert linux.uninstall(h.root, purge=True, force=True) == 1
         finally:
             os.remove = saved
-        assert sorted(os.listdir(h.root)) == ["app", "backup", "installer-undo", "linux.json", "settings.json"]
+        assert sorted(os.listdir(h.root)) == [linux.MARKER, "app", "backup", "installer-undo", "linux.json", "settings.json"]
         assert f"could not remove {os.path.join(h.root, 'settings.json')}" in err.getvalue()
         assert f"not completely uninstalled: settings.json in {h.root}" in err.getvalue()
         launcher = os.path.join(h.home, ".local", "bin", "cinder")
@@ -1008,6 +1008,39 @@ def test_settings_that_cinder_really_wrote():
             assert not linux.is_cinders(h.root) and "holds other files" in installer(h, "--yes")[1], text
 
 
+def test_a_purge_that_could_not_finish_still_knows_the_folder():
+    """What proved the folder goes first. The second try has to know it all the same."""
+    from unittest import mock
+    if not sys.platform.startswith("linux"):
+        return
+    checked = json.dumps({"schema": 1, "state": "idle", "mode": "notify", "current": "0.15.0", "checked_at": 1767225600.0})
+    for name, text in (("update.json", checked), ("updates/0.15.0/bundle/patcher/linux.py", "x"), ("vpcore.log", "vpcore loaded: pid=1\n")):
+        with temp_home() as h:
+            write(os.path.join(h.root, *name.split("/")), text)
+            theme = write(os.path.join(h.root, "themes", "a.css"), "x")
+            with mock.patch.object(linux, "mounted_in", lambda p: p == os.path.join(h.root, "themes")), contextlib.redirect_stderr(io.StringIO()):
+                assert linux.uninstall(h.root, purge=True, force=True) == 1
+            assert os.path.isfile(theme) and not os.path.exists(os.path.join(h.root, *name.split("/"))) and linux.proof(h.root), name
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert linux.uninstall(h.root, purge=True, force=True) == 0
+            assert not os.path.exists(h.root), name
+
+
+def test_a_shell_without_patterns_sees_the_files_too():
+    """bash takes noglob from an exported SHELLOPTS."""
+    if not sys.platform.startswith("linux") or not shutil.which("bash"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    with temp_home() as h:
+        notes = write(os.path.join(h.root, "notes.txt"), "mine")
+        r = subprocess.run([shutil.which("bash"), script, "--yes"], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60,
+                           env={"HOME": h.home, "PATH": os.environ["PATH"], "TMPDIR": h.home, "SHELLOPTS": "noglob", "CINDER_ALLOW_LOCAL": "1",
+                                "CINDER_BASE_URL": os.path.join(h.home, "no release")})
+        said = r.stdout + r.stderr
+        assert r.returncode == 1 and "holds other files" in said and "--purge deletes them: touch -- " in said, said
+        assert os.listdir(h.root) == ["notes.txt"] and os.path.isfile(notes)
+
+
 def test_a_command_of_a_cinder_that_is_gone_stops_nothing():
     """`cinder` is for Y. It counts when Y really holds a Cinder, or when Y's disk may only be away."""
     if not sys.platform.startswith("linux"):
@@ -1072,6 +1105,8 @@ def test_the_installer_stops_before_a_data_folder_it_cannot_use():
                 rc, said = installer(h, *args)
                 assert rc == 1 and words in said and "Nothing was changed" in said and os.path.isfile(discord), (kind, args, said)
             if kind == "closed":
+                code, said = quiet_uninstall(h, purge=True)         # (linux.py on its own: a `touch` would not help here)
+                assert code is None and "cannot be read" in said and "touch -- " not in said and "nothing else was changed" in said, said
                 os.chmod(h.root, 0o700)
 
 

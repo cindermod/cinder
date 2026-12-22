@@ -300,8 +300,9 @@ def proof(root):
             return True
     if has("runtime/check-failed", "runtime/patch-source.txt", "runtime/vp-symbols.json") or os.path.isdir(os.path.join(root, "venv" + REMOVING)):
         return True
-    if any(map(os.path.isfile, glob.glob(os.path.join(glob.escape(root), "updates", "*", "bundle", "patcher", "linux.py")))):   # (a downloaded release)
-        return True
+    with contextlib.suppress(OSError):   # a downloaded release
+        if any(os.path.isfile(os.path.join(p, "bundle", "patcher", "linux.py")) for p in stages(root)):
+            return True
     if "discord_build" in install_conf(root, bounded=True) or cinders_record(root) or older_cinders(root):
         return True
     folder = launcher_value(os.path.expanduser("~/.local/bin/cinder"), "data")
@@ -336,8 +337,12 @@ def mark(root):
 
 
 def mark_advice(root):
+    """What to do about a folder without a proof. install.sh's says the same."""
+    if not os.access(root, os.R_OK | os.X_OK):
+        return "It cannot be read. Allow yourself to read it, then try again."
     return ("If it is Cinder's, such as settings that an older Cinder left there, run this and try again. It only makes an "
-            f"empty file that says so:\ntouch -- {shlex.quote(os.path.join(root, MARKER))}")
+            "empty file, but after that Cinder treats settings.json, themes and userplugins there as its own, and --purge "
+            f"deletes them:\ntouch -- {shlex.quote(os.path.join(root, MARKER))}")
 
 
 def refuse_foreign(root):
@@ -2018,7 +2023,7 @@ RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launc
 
 
 APP_FOLDERS = ("app", "app.new", "app.old", "app.prev", "app.failed")   # copy_app; the update keeps the old one as app.prev
-STAGE = re.compile(r"(?:\.(?:new|old)-)?\d+\.\d+\.\d+(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\.(?:new|old))?")   # updates/<version>
+STAGE = re.compile(r"(?:\.(?:new|old)-)?\d+\.\d+\.\d+(?:[+-][0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\.(?:new|old))?", re.A)   # updates/<version> (install.sh's is_stage)
 
 
 def stages(root):
@@ -2245,8 +2250,8 @@ def uninstall(root, purge, force):
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
     mine, ours = here, our_folders(root)
-    if proven and not purge:
-        mark(root)   # before the other proofs go: a later --purge needs one
+    if proven:
+        mark(root)   # before the other proofs go: a later --purge, or a second try, needs one
     for name in sorted(ours - {"app"}):
         remove_folder(root, name, left)
     remove_ours(root, {n for n in mine if any(fnmatch.fnmatchcase(n, p) for p in OURS_FILES)} - keep - SECOND_TRY, left)

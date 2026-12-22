@@ -47,6 +47,7 @@ CHECK_NET_SECS=10   # what a launcher's --check-update may spend on the network 
 
 main() {
    set -u
+   set +f   # (bash takes noglob from an exported SHELLOPTS: every folder would look empty)
    umask 022
    run_args="$*"
 
@@ -863,8 +864,13 @@ check_state_dir() {
    if ! only_the_installers "$state_dir" && ! cinders_folder "$state_dir"; then
       state_dir=
       need python3 || die "$sd_was holds files, and Cinder needs python3 to see whether they are its own. Nothing was changed. Install it with: $(pkg_hint python), then try again."
-      die "$sd_was holds other files, and nothing in it shows that it is Cinder's. Nothing was changed. Set CINDER_DATA_DIR to a new or empty folder to use that one. If it is Cinder's, such as settings that an older Cinder left there, run this and try again (it only makes an empty file that says so): touch -- $(sh_quote "$sd_was/.cinder-folder")"
+      die "$sd_was holds other files, and nothing in it shows that it is Cinder's. Nothing was changed. Set CINDER_DATA_DIR to a new or empty folder to use that one. $(mark_advice "$sd_was")"
    fi
+}
+
+# mark_advice DIR: linux.py's says the same.
+mark_advice() {
+   printf '%s' "If it is Cinder's, such as settings that an older Cinder left there, run this and try again. It only makes an empty file, but after that Cinder treats settings.json, themes and userplugins there as its own, and --purge deletes them: touch -- $(sh_quote "$1/.cinder-folder")"
 }
 
 # only_the_installers DIR: nothing is in it but what this script may have put there before linux.py ran
@@ -885,7 +891,7 @@ readable() { [ -r "$1" ] && [ -x "$1" ]; }
 cinders_folder() {
    [ -d "$1" ] || return 0
    ! cinders_proof "$1" || return 0
-   cf=$(find "$1/" ! -type d 2>&1 | head -n 1)   # (a folder that cannot be read counts as something)
+   cf=$(find "$1/" ! -type d 2>&1 | head -n 1 2>/dev/null || echo x)   # (what cannot be read, or listed without find or head, counts as something)
    [ -z "$cf" ]
 }
 
@@ -900,7 +906,11 @@ cinders_proof() {
       if [ -f "$1/$cf/libcinder.so" ] && { [ -f "$1/$cf/VERSION" ] || [ -d "$1/$cf/patcher" ]; }; then return 0; fi
    done
    for cf in check-failed patch-source.txt vp-symbols.json; do [ ! -f "$1/runtime/$cf" ] || return 0; done
-   for cf in "$1"/updates/*/bundle/patcher/linux.py; do [ ! -f "$cf" ] || return 0; done   # (a downloaded release)
+   if [ ! -L "$1/updates" ]; then
+      for cf in "$1"/updates/* "$1"/updates/.[no]*; do   # (a downloaded release)
+         if [ ! -L "$cf" ] && [ -f "$cf/bundle/patcher/linux.py" ] && is_stage "${cf##*/}"; then return 0; fi
+      done
+   fi
    [ ! -d "$1/venv.cinder-removing" ] || return 0
    if [ ! -L "$1/install.conf" ] && grep -q '^discord_build=' "$1/install.conf" 2>/dev/null; then return 0; fi
    cf=$(launcher_value "${bindir:-$home/.local/bin}/cinder" data)
@@ -908,6 +918,13 @@ cinders_proof() {
    cf=
    [ "$1" != "${data_home:-${XDG_DATA_HOME:-$home/.local/share}}/cinder" ] || cf=default
    cinders_content "$1" "$cf"
+}
+
+# is_stage NAME: is it called like a folder of the self-update's in updates/? The same expression as linux.py's STAGE.
+is_stage() {
+   case $1 in *"
+"*) return 1 ;; esac   # (grep looks at each line)
+   printf '%s\n' "$1" | LC_ALL=C grep -Eqx '(\.(new|old)-)?[0-9]+\.[0-9]+\.[0-9]+([+-][0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\.(new|old))?'
 }
 
 # cinders_content DIR default|'': linux.py's cinders_record, older_cinders and CUT_SHORT. What only the content of a
@@ -2803,7 +2820,7 @@ do_uninstall() {
       cinders_folder "$du_dir" || unproven=1
       if [ -n "$unproven" ] && { [ -n "$installed_version" ] || cinders_launcher "$bindir/cinder" || [ -n "$(undo_lines)" ]; }; then
          state_dir=
-         die "${du_dry}Nothing in $(tilde "$du_dir") shows that it is Cinder's. Nothing was changed. If it is Cinder's, such as settings that an older Cinder left there, run this and try again (it only makes an empty file that says so): touch -- $(sh_quote "$du_dir/.cinder-folder")"
+         die "${du_dry}Nothing in $(tilde "$du_dir") shows that it is Cinder's. Nothing was changed. $(mark_advice "$du_dir")"
       fi
       du_own=$(record_field "$state_dir" launcher)   # (--bindir)
       own_cinder=${du_own:-$own_cinder}
