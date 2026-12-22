@@ -137,12 +137,18 @@ function trackMyVoice(uid, channelId, sessionId) {
     if (channelId !== myVoice.channelId) myVoice = { channelId, since: channelId ? N.now() : 0 };
 }
 
-function putVoiceState(v, guildId) {
+// connectedAt: when the user joined the channel, in seconds (Vencord's VoiceState). Discord's own time
+// where it sends one (connected_at), else the time this client saw the join or move (`live`: an
+// event about one user, not a list of who is there already); null when neither is known. `before`:
+// the server's states until now, where they are being replaced as a whole.
+function putVoiceState(v, guildId, live = false, before) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
     trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
     if (v.member) putMember(gid, v.member);
+    const old = before?.get(uid) ?? voiceStates.get(gid)?.get(uid);
+    const connectedAt = Number(v.connected_at) || (old?.channelId === v.channel_id ? old?.connectedAt : live ? Math.floor(Date.now() / 1000) : null) || null;
     for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
     if (!v.channel_id) { voiceStates.get(gid)?.delete(uid); return; }
     if (!voiceStates.has(gid)) voiceStates.set(gid, new Map());
@@ -150,7 +156,7 @@ function putVoiceState(v, guildId) {
         userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId: v.session_id,
         mute: !!v.mute, deaf: !!v.deaf, selfMute: !!v.self_mute, selfDeaf: !!v.self_deaf,
         selfVideo: !!v.self_video, selfStream: !!v.self_stream, suppress: !!v.suppress,
-        requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null,
+        requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null, connectedAt,
     });
 }
 
@@ -179,8 +185,9 @@ function* putGuildSteps(g) {
     for (const m of g.members ?? []) { putMember(g.id, m); if (++k % STEP === 0) yield; }
     for (const p of g.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     if (Array.isArray(g.voice_states)) {
+        const before = voiceStates.get(g.id);
         voiceStates.delete(g.id);
-        for (const v of g.voice_states) putVoiceState(v, g.id);
+        for (const v of g.voice_states) putVoiceState(v, g.id, false, before);
     }
 }
 
@@ -607,7 +614,7 @@ const handlers = {
             if (it.member.presence) putPresence({ ...it.member.presence, user: it.member.user });
         }
     },
-    VOICE_STATE_UPDATE(d) { putVoiceState(d); },
+    VOICE_STATE_UPDATE(d) { putVoiceState(d, undefined, true); },
     // Guilds Phoenix is not subscribed to get their member/voice changes in batches.
     PASSIVE_UPDATE_V2(d) {
         const gid = d?.guild_id;
