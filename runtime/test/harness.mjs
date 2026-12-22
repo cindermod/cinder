@@ -11,6 +11,8 @@
 // __native.log goes to impl.log, if given. An error-level line (console.error; report() in
 // cinder.js: a plugin's start, stop or handler threw) also fails the test when it exits, unless
 // opts.allowErrors is set: true, or a RegExp every expected error line matches.
+// A host other than the desktop core (docs/host-contract.md): opts.without lists core/js.cpp
+// functions it doesn't have (they are not there at all), and impl may also give HOST_ONLY ones.
 //
 // bootCinder(impl, opts): fakeNative(impl, opts) as globalThis.__native, then js/cinder.js run;
 // returns globalThis.__cinder.
@@ -66,8 +68,12 @@ const errors = [];   // unexpected error lines (the first 50: a benchmark loop c
 let errorCount = 0;
 let exitHooked = false;
 
+// Functions of the host contract that the desktop core doesn't have (it waits for async answers).
+export const HOST_ONLY = new Set(["httpDone"]);
+
 export function fakeNative(impl = {}, opts = {}) {
-    const unknown = Object.keys(impl).filter(k => !NATIVE_NAMES.has(k));
+    const unknown = Object.keys(impl).filter(k => !NATIVE_NAMES.has(k) && !HOST_ONLY.has(k));
+    const without = new Set(opts.without ?? []);
     if (unknown.length) throw new Error(`harness: __native has no ${unknown.join(", ")} (core/js.cpp install_native)`);
     const allow = opts.allowErrors ?? false;
     const expected = text => allow === true || (allow instanceof RegExp && allow.test(text));
@@ -89,6 +95,7 @@ export function fakeNative(impl = {}, opts = {}) {
     return new Proxy(target, {
         get: (t, k) => {
             if (k in t || typeof k === "symbol") return t[k];
+            if (without.has(k)) return undefined;
             if (NATIVE_NAMES.has(k)) return () => undefined;
             return () => { throw new Error(`__native.${String(k)} does not exist (core/js.cpp install_native)`); };
         },
