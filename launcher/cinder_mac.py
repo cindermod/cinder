@@ -888,7 +888,7 @@ def main(argv=None):
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())
         if not a.build_only:
-            ask(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", error=True)
+            ask(f"Cinder could not finish starting. Try opening Cinder again. If it keeps failing, choose Repair / Update in Cinder Installer.\n\n{type(e).__name__}: {e}\n\nLauncher log: {LOG_PATH}", error=True)
         return 1
 
 

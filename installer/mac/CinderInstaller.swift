@@ -21,7 +21,7 @@
 // Uninstall runs `Cinder --takeover off` (puts all of that back), then removes
 // ~/Applications/Cinder.app, the Dock entry and Cinder's Discord copies
 // (~/Library/Application Support/Cinder/builds). Settings, plugin data and themes stay unless
-// "Also delete my settings" is ticked. Discord's app bundles are never touched.
+// "Delete local data on uninstall" is ticked. Discord's app bundles are never touched.
 //
 // The same binary is Cinder.app/Contents/Helpers/Cinder Link.app (bundle id dev.inimi.cinder.link),
 // the discord:// handler: it passes the URL to Cinder.app and quits.
@@ -275,7 +275,7 @@ func doInstall(dock: Bool, takeover: Bool?, direct: Bool = false, _ r: Reporter)
     if rc != 0 { try? fm.removeItem(atPath: stage); return "!Could not copy Cinder: \(out.prefix(200))" }
     runTool("/usr/bin/xattr", ["-dr", "com.apple.quarantine", fresh])
 
-    r.status("Replacing the old version...")
+    r.status("Installing Cinder.app...")
     // The main executable carries the ad-hoc signature, so equal bytes mean the same code identity.
     let exe = "/Contents/MacOS/Cinder"
     let sameCode = fm.contentsEqual(atPath: installedApp + exe, andPath: fresh + exe)
@@ -570,7 +570,7 @@ final class InstallerView: FlippedView {
             cy += 22
         }
         row("Discord Phoenix", phoenix ?? "not found", phoenix == nil ? kDangerHot : kText)   // "installed": unreadable here
-        row("Installed Cinder", installed.map(displayVersion) ?? "not installed", kText)
+        row("Cinder on this Mac", installed.map(displayVersion) ?? "not installed", kText)
         row("This installer", displayVersion(version), kText)
         y = card.maxY + 20
 
@@ -588,7 +588,7 @@ final class InstallerView: FlippedView {
         rects[.dock] = NSRect(x: m, y: y, width: 250, height: 26)
         check(.dock, dock, "Add to the Dock")
         rects[.purge] = NSRect(x: m + 260, y: y, width: w - m - (m + 260), height: 26)
-        check(.purge, purge, "Uninstall: also delete my settings")
+        check(.purge, purge, "Delete local data on uninstall")
         y += 42
 
         if busy {
@@ -715,8 +715,8 @@ final class InstallerView: FlippedView {
                 : "!Discord is not installed for this Mac user. Install it from discord.com, open it once, then run this again.")
             return
         }
-        if !install && !confirm(purge ? "Uninstall Cinder and delete its settings and plugin data?"
-                                      : "Uninstall Cinder? Your settings are kept.", ok: "Uninstall") { return }
+        if !install && !confirm(purge ? "Uninstall Cinder and permanently delete its data?\n\nThis removes everything in ~/Library/Application Support/Cinder, including settings, plugins, plugin data, themes and logs."
+                                      : "Uninstall Cinder?\n\nYour settings, plugins, plugin data, themes and logs will stay on this Mac.", ok: purge ? "Uninstall and Delete Data" : "Uninstall") { return }
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
             if !quitCinderDiscord() { setStatus("!Discord with Cinder could not be closed."); return }

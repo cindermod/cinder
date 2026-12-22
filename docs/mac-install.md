@@ -32,8 +32,12 @@ Stock Discord keeps working as before. Running stock and Cinder at the same time
 **Repair / Update** reinstalls Cinder.app and rebuilds the patched copy. **Uninstall** first gives
 Discord back everything "Open Cinder when Discord opens" took over (Dock tile, discord:// links,
 login item, the background watcher), then removes Cinder.app, its Dock entry and the patched
-copies. Settings, plugins and themes (`~/Library/Application Support/Cinder`) stay unless
-"Uninstall: also delete my settings" is ticked. Discord's own app files are never changed.
+copies. By default, your settings, plugins, plugin data, themes and logs stay on this Mac.
+
+To remove that data too, select **Delete local data on uninstall** before clicking **Uninstall**.
+Review the folder in the confirmation dialog. **Uninstall and Delete Data** permanently removes
+everything in `~/Library/Application Support/Cinder`. Copy anything you want to keep out of that
+folder first. Discord's own app files stay in place.
 
 ## How it works
 
@@ -323,7 +327,8 @@ anywhere.
                                      through LaunchServices, for ssh sessions; --takeover /
                                      --no-takeover: "Open Cinder when Discord opens" on / off,
                                      neither: as it was)
-    --uninstall [--yes] [--purge]    Uninstall (--purge: also settings)
+    --uninstall [--yes] [--purge]    Uninstall Cinder. The optional --purge flag permanently deletes
+                                     the entire ~/Library/Application Support/Cinder folder.
     --launch                         Start Cinder
 
 Variables named `CINDER_*` in the environment pass through `--launch` and the launcher to
