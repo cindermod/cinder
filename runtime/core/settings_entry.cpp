@@ -178,7 +178,9 @@ uint8_t* hook_header(uint8_t* out, const uint8_t* category) {
 // Settings (opening it included) go to that Cinder tab, then the file is removed. For checking the
 // pages without clicking (screenshots); without the file nothing changes.
 int take_dev_page() {
-    std::filesystem::path f = std::filesystem::path(native_page_cinder_dir()) / "dev-page";
+    const std::filesystem::path base = native_page_cinder_dir();
+    if (base.empty()) return -1;
+    std::filesystem::path f = base / "dev-page";
     std::error_code ec;
     if (!std::filesystem::exists(f, ec)) return -1;
     int p = -1;

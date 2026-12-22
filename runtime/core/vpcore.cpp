@@ -17,8 +17,8 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include "core/platform.h"
 #endif
+#include "core/platform.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -394,11 +394,8 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
 
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
-    wchar_t* local = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        std::wstring dir = std::wstring(local) + L"\\Cinder";
-        CoTaskMemFree(local);
-        CreateDirectoryW(dir.c_str(), nullptr);
+    // %LOCALAPPDATA%\Cinder, or CINDER_DATA_DIR (plat::data_dir)
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) {
         g_dir = dir;
         g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
     }
@@ -440,7 +437,19 @@ static DWORD WINAPI vp_main(LPVOID self) {
         }
     }
 #endif
-    if (!g_dir.empty()) {
+    // Without its folder Cinder stays off: a path built on an empty one lands in the working directory
+    // or at the root of the drive.
+    if (g_dir.empty()) {
+        vp_log("vpcore: no data folder, Discord runs without Cinder");
+#ifdef _WIN32
+        if (const wchar_t* set = _wgetenv(L"CINDER_DATA_DIR"); set && *set)
+            MessageBoxW(nullptr, (std::wstring(L"Cinder cannot use the folder that CINDER_DATA_DIR names:\n\n") + set +
+                                  L"\n\nIt has to be the full path of a folder that Cinder can write to, and not a whole drive. Discord runs without Cinder.").c_str(),
+                        L"Cinder", MB_OK | MB_ICONWARNING);
+#endif
+        return 0;
+    }
+    {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");

@@ -1,6 +1,7 @@
 // core/platform.h on Linux. Desktop services go through the helpers of platform/linux/os.cpp
 // (wl-copy/xclip, zenity/kdialog, xdg-open), each "not available" when its program is missing.
 #include "core/platform.h"
+#include "core/data_dir.h"
 #include "platform/linux/os.h"
 #include <cerrno>
 #include <cstdio>
@@ -29,7 +30,7 @@ fs::path data_dir() {
     else if (const char* h = getenv("HOME"); h && *h) standard = fs::path(h) / ".local/share/cinder";
     const char* o = getenv("CINDER_DATA_DIR");
     fs::path d = o && *o ? fs::path(o) : standard;
-    if (d.empty()) return {};
+    if (!safe_base(d)) return {};   // (empty, relative or a root: before anything is made)
     std::error_code ec;
     if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
     if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};

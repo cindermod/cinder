@@ -404,6 +404,11 @@ std::wstring pick_file(bool save, const wchar_t* title, const wchar_t* default_n
 
 DWORD WINAPI backup_thread(LPVOID param) {
     bool do_export = param != nullptr;
+    if (native_page_cinder_dir().empty()) {
+        set_backup_status("Cinder has no data folder.");
+        g_backup_busy = false;
+        return 0;
+    }
 #ifdef _WIN32
     HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);   // the file dialog is COM
 #endif
@@ -885,6 +890,7 @@ void __fastcall on_click(Capture* self, void* event, void* window, void* app) {
 #ifndef __APPLE__
     if (kind_of(a) == K_OPEN) {   // 0: Cinder folder, 1: user plugins folder, 2: themes folder, 3: vpcore.log
         std::wstring dir = native_page_cinder_dir();
+        if (dir.empty()) return;
         if (opt_of(a) == 1) dir += L"\\userplugins";
         if (opt_of(a) == 2) dir = themes_dir();
         if (opt_of(a) == 3) dir = log_path().wstring();
