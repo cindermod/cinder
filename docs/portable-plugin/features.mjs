@@ -70,7 +70,7 @@ ${android.join("\n")}
 
 Run \`node docs/portable-plugin/features.mjs\` at the repository root to regenerate this file.
 Add \`--check\` to validate it without writing. If the checkout lacks \`runtime/host/contract.json\`,
-the check covers only the ordered feature IDs in [the runtime](../../runtime/js/cinder.js).
+the check covers only the ordered feature IDs and desktop function requirements in [the runtime](../../runtime/js/cinder.js).
 Pass \`--contract PATH\` for the full check or regeneration with a separate contract.
 \`--contract -\` reads JSON from standard input.
 `;
@@ -82,9 +82,11 @@ function main() {
     if (values.contract === undefined && !existsSync(contract)) {
         assert(values.check, "Missing runtime/host/contract.json. Supply --contract PATH to regenerate.");
         const md = readFileSync(dest, "utf8");
-        const listed = Array.from(md.matchAll(/^\| `([^`]+)` \|/gm), m => m[1]);
-        assert.deepEqual(listed, ids, "Documented IDs differ from runtime FEATURES");
-        console.log(`Checked ${ids.length} ordered runtime feature IDs only. Supply --contract PATH for a full check.`);
+        const listed = Array.from(md.matchAll(/^\| `([^`]+)` \| .* \| (Functions|Assumed) \|/gm),
+            m => [m[1], m[2]]);
+        assert.deepEqual(listed, rows.map(([id, names]) => [id, names ? "Functions" : "Assumed"]),
+            "Documented IDs or desktop requirements differ from runtime FEATURES");
+        console.log(`Checked ${ids.length} feature IDs and desktop requirements. Supply --contract PATH for a full check.`);
         return;
     }
     const { features } = JSON.parse(readFileSync(contract === "-" ? 0 : contract, "utf8"));
