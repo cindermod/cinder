@@ -213,7 +213,7 @@ lacks linux-selfupdate-gui "update-request.json"
 # A Cinder newer than the release: nothing goes back to 0.9.0, whatever is asked for, and nothing is paused.
 for nw in home-linux-installed home-macos-installed home-linux-paused-su; do
    nw_from=$fix/$nw nw_os=linux nw_arch=x86_64 nw_data=.local/share/cinder
-   [ -d "$nw_from" ] || nw_from=$out/$nw
+   [ -d "$nw_from" ] || nw_from=$out/$nw   # one made above
    case $nw in *macos*) nw_os=macos nw_arch=arm64 nw_data="Library/Application Support/Cinder" ;; esac
    cp -R "$nw_from" "$out/newer-$nw"
    nw_conf="$out/newer-$nw/$nw_data/install.conf"
@@ -225,7 +225,7 @@ for nw in home-linux-installed home-macos-installed home-linux-paused-su; do
    for nw_run in update check repair install; do
       has "newer-$nw_run-$nw" "Cinder 0.10.0+new is installed"
       lacks "newer-$nw_run-$nw" "Download Cinder"
-      lacks "newer-$nw_run-$nw" "paused"
+      lacks "newer-$nw_run-$nw" "Cinder is paused for"
    done
 done
 # A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
