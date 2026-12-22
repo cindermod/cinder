@@ -87,12 +87,14 @@ pub struct Scanned<'a> {
 }
 
 impl Report {
-    /// The Linux report: groups and required from `decls` (cinder_symbols), in its order; a
-    /// symbol looked for and not declared goes last, as required.
-    pub fn linux(binary: &str, sha256: &str, s: &Scanned) -> Report {
+    /// The report on a file `Elf::open` read; `system` is that image's ("linux", or "osx-x64" for an
+    /// Intel Mac build). Groups and required come from `decls` (cinder_symbols' Linux ones: the same
+    /// finders run on both), in its order; a symbol looked for and not declared goes last, as required.
+    pub fn scanned(binary: &str, system: &str, sha256: &str, s: &Scanned) -> Report {
         let decl: Vec<(&str, usize, bool)> = decls::LINUX.to_vec();
         let groups: Vec<(&str, &str)> = decls::GROUPS.to_vec();
-        Report::new(binary, "elf", "linux", &format!("linux-{}", &sha256[..12.min(sha256.len())]), sha256, &groups, &decl, s)
+        let (format, platform) = if system == "linux" { ("elf", "linux") } else { ("macho", "mac") };
+        Report::new(binary, format, platform, &version(system, sha256), sha256, &groups, &decl, s)
     }
 
     /// `decl`: (name, group index in `groups`, required), in declaration order.
@@ -306,13 +308,16 @@ pub fn hex(v: i64) -> String {
     if v < 0 { format!("-{:#x}", v.unsigned_abs()) } else { format!("{v:#x}") }
 }
 
-/// The symbol map `scan` writes (vp-symbols.json, patcher/linux.py's layout).
-pub fn map(symbols: &[(String, u64, String)], fields: &[(String, i64)], sha256: &str) -> Value {
+/// What a map or report calls the build: linux-<the sha256's first 12 digits>, osx-x64-<...>.
+fn version(system: &str, sha256: &str) -> String { format!("{system}-{}", &sha256[..12.min(sha256.len())]) }
+
+/// The symbol map `scan` writes (vp-symbols.json, patcher/linux.py's layout); `system` is the image's.
+pub fn map(system: &str, symbols: &[(String, u64, String)], fields: &[(String, i64)], sha256: &str) -> Value {
     let mut syms = Map::new();
     for (n, rva, head) in symbols { syms.insert(n.clone(), json!({"rva": rva, "head": head})); }
     let mut f = Map::new();
     for (n, v) in fields { f.insert(n.clone(), json!(v)); }
-    json!({"version": format!("linux-{}", &sha256[..12]), "symbols": syms, "fields": f})
+    json!({"version": version(system, sha256), "symbols": syms, "fields": f})
 }
 
 #[cfg(test)]
@@ -330,6 +335,17 @@ mod tests {
         let fields = vec![("x_off".to_string(), 0x28), ("neg".to_string(), -8)];
         Report::new("bin", "elf", "linux", "linux-0123456789ab", "0123456789abcdef", GROUPS, DECL,
                     &Scanned { looked, symbols: &symbols, errors: &errors, absent: &absent, fields: &fields })
+    }
+
+    #[test]
+    fn the_build_is_named_by_its_own_system() {
+        let s = Scanned { looked: &[], symbols: &[], errors: &[], absent: &[], fields: &[] };
+        for (system, format, platform) in [("linux", "elf", "linux"), ("osx-x64", "macho", "mac")] {
+            let name = format!("{system}-0123456789ab");
+            let r = Report::scanned("bin", system, "0123456789abcdef", &s);
+            assert_eq!((r.format.as_str(), r.platform.as_str(), &r.version), (format, platform, &name));
+            assert_eq!(map(system, &[], &[], "0123456789abcdef")["version"], json!(name));
+        }
     }
 
     #[test]
@@ -423,7 +439,7 @@ Field errors (1)
     #[test]
     fn the_same_map_as_baseline_is_all_unchanged() {
         let mut r = report(&["a", "b", "c", "d"], &[], &[], &["a", "b", "c", "d"]);
-        let base = map(&r.rows().map(|x| (x.name.clone(), x.found.clone().unwrap().0, "55".to_string())).collect::<Vec<_>>(), &r.fields, "0123456789abcdef");
+        let base = map("linux", &r.rows().map(|x| (x.name.clone(), x.found.clone().unwrap().0, "55".to_string())).collect::<Vec<_>>(), &r.fields, "0123456789abcdef");
         r.diff("same.json", &base).unwrap();
         let d = r.baseline.unwrap();
         assert_eq!((d.unchanged, d.fields_unchanged), (4, 2));

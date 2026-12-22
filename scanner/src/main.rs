@@ -86,7 +86,8 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
-/// indent 2). --progress (needs --out) prints one JSON line per event on stdout:
+/// indent 2). "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
+/// build. --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
 /// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
 /// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
@@ -140,7 +141,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         (None, Some(t)) => t.join().map_err(|_| "hashing the binary failed")??,
         (None, None) => sha256_file(path)?,
     };
-    let text = serde_json::to_string_pretty(&cinder_scan::check::map(&found.symbols, &found.fields, &sha))?;
+    let text = serde_json::to_string_pretty(&cinder_scan::check::map(img.system, &found.symbols, &found.fields, &sha))?;
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
     if let Some(p) = errs { std::fs::write(p, serde_json::to_string_pretty(&errors)?)?; }
@@ -222,12 +223,12 @@ fn check(args: &[String]) -> Result<i32, Box<dyn std::error::Error>> {
     let sha = match hasher { Some(h) => h.join().map_err(|_| "hashing the binary failed")??, None => sha256_file(path)? };
     let looked: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
-    let mut report = Report::linux(path, &sha, &Scanned {
+    let mut report = Report::scanned(path, img.system, &sha, &Scanned {
         looked: &looked, symbols: &found.symbols, errors: &found.errors, absent: &found.absent, fields: &found.fields,
     });
     if let Some((p, map)) = &baseline { report.diff(p, map)?; }
     if let Some(p) = opt(&opts, "--out") {
-        std::fs::write(p, serde_json::to_string_pretty(&cinder_scan::check::map(&found.symbols, &found.fields, &sha))?)?;
+        std::fs::write(p, serde_json::to_string_pretty(&cinder_scan::check::map(img.system, &found.symbols, &found.fields, &sha))?)?;
     }
     if opt(&opts, "--json").is_some() { println!("{}", serde_json::to_string_pretty(&report.json())?); } else { print!("{}", report.human()); }
     stats("check", t);
@@ -270,10 +271,12 @@ usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors
        cinder-scan callers <phoenix binary> <func addr> [--depth N] [--limit N]
        cinder-scan dis <phoenix binary> <addr> [--len N | --func]
        cinder-scan dump-index <phoenix binary> [strings...]
+<phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice).
 scan: write the symbol map (vp-symbols.json).
 check: every symbol and field, grouped as patcher/cinder_symbols.py declares them, one report (text,
   or --json); --baseline: what moved, appeared or vanished since an earlier map; --out: also write the
-  map. Exit 0: every required symbol found, 1: one is missing, 2: not checked.
+  map. Exit 0: every required symbol found, 1: one is missing, 2: not checked. An Intel Mac build is
+  held to what Linux requires (the finders are the same), so it exits 1 today.
 strings, refs, callers, dis: where a string is and the code using it; what refers to an address (lea/mov,
   calls, jumps, pointers); who calls a function (--depth levels up); the code at an address (--len bytes,
   default 0x40, or --func: the whole function). Addresses: 0x-prefixed hex, or decimal.

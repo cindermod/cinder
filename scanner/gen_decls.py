@@ -50,8 +50,10 @@ def render():
 
 
 if __name__ == "__main__":
+    if sys.argv[1:] not in ([], ["--stdout"]):
+        sys.exit("usage: python3 scanner/gen_decls.py [--stdout]")
     text = render()
-    if sys.argv[1:] == ["--stdout"]:
+    if sys.argv[1:]:
         sys.stdout.write(text)
     else:
         with open(OUT, "w", newline="\n") as f:
