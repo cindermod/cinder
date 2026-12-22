@@ -16,7 +16,8 @@
  *   subscription and Twitch emojis) and Vencord's links;
  * - on the way in, fake emoji and sticker links are shown as the real emoji or sticker, with
  *   Vencord's rules (one link, or any with transformCompoundSentence) on the message as it arrives.
- * Stream quality: Phoenix picks the quality from the same Nitro flag; whether Discord's media
+ * Stream quality: Phoenix picks the quality from the same Nitro flag, so Vencord's own switch for it
+ * (enableStreamQualityBypass) isn't here; whether Discord's media
  * servers accept it is up to them. Not yet: animated (APNG) stickers, which Vencord sends as a GIF
  * upload, are left as stickers; the "can't embed links here" warning (sending can't wait for it).
  */
@@ -72,12 +73,6 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         default: false
     },
-    enableStreamQualityBypass: {
-        description: "Allow streaming in nitro quality",
-        type: OptionType.BOOLEAN,
-        default: true,
-        restartNeeded: true
-    },
     useHyperLinks: {
         description: "Whether to use hyperlinks when sending fake emojis and stickers",
         type: OptionType.BOOLEAN,
@@ -89,7 +84,8 @@ const settings = definePluginSettings({
         default: "{{NAME}}"
     },
     disableEmbedPermissionCheck: {
-        description: "Whether to disable the embed permission check when sending fake emojis and stickers (Cinder does not check embed permission yet)",
+        description: "Whether to disable the embed permission check when sending fake emojis and stickers",
+        unavailable: "Not on Cinder yet: it never warns, so links are always sent.",
         type: OptionType.BOOLEAN,
         default: false
     }
@@ -105,6 +101,12 @@ type Sticker = { id: string; name: string; format_type: number; guild_id?: strin
 
 // Your real Nitro tier (READY says what Discord thinks; Phoenix is told 2).
 let realPremiumType = 0;
+// Cinder's stores get an event as this plugin changed it. They get the real tier back, so that start()
+// can read it there when the plugin is switched on long after READY.
+function keepRealTier() {
+    const me: any = UserStore.getCurrentUser();
+    if (me) me.premium_type = realPremiumType;
+}
 // Server stickers by id (Vencord's StickersStore), from READY, GUILD_CREATE and GUILD_STICKERS_UPDATE.
 const stickers = new Map<string, Sticker>();
 
@@ -329,6 +331,11 @@ export default definePlugin({
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 
+    start() {
+        const me: any = UserStore.getCurrentUser();
+        if (me) realPremiumType = me.premium_type ?? 0;
+    },
+
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
@@ -342,14 +349,21 @@ export default definePlugin({
                 if (realPremiumType !== 2) { d.premium_type = 2; return d; }
             }
         },
-        GUILD_CREATE(d: any) { indexStickers(d?.id, d?.stickers); },
-        INITIAL_GUILD(d: any) { indexStickers(d?.id, d?.stickers); },
-        GUILD_STICKERS_UPDATE(d: any) {
-            for (const [id, st] of stickers) if (st.guild_id === d.guild_id) stickers.delete(id);
-            indexStickers(d.guild_id, d.stickers);
-        },
         MESSAGE_CREATE(d: any) { if (transformIncoming(d)) return d; },
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
+    },
+
+    // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
+    // is parsed for its stickers.
+    flux: {
+        READY: keepRealTier,
+        USER_UPDATE: keepRealTier,
+        INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
+        GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
+        GUILD_STICKERS_UPDATE(e: any) {
+            for (const [id, st] of stickers) if (st.guild_id === e.guildId) stickers.delete(id);
+            indexStickers(e.guildId, e.stickers);
+        },
     },
 
     httpRequest: {

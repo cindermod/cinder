@@ -1,0 +1,250 @@
+"""patcher/winarm64_symbols.py: the tokio TEB locator on a made-up ARM64 PE, the others on a fake
+mac_ui_symbols context (no Discord bytes): python -m pytest patcher/tests/test_winarm64_symbols.py"""
+import os
+import struct
+import sys
+from types import SimpleNamespace
+
+import pytest
+
+pytest.importorskip("numpy")
+pytest.importorskip("capstone")
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import macho as M  # noqa: E402
+import pe_arm64 as P  # noqa: E402
+import winarm64_patch as WP  # noqa: E402
+import winarm64_symbols as W  # noqa: E402
+from test_winarm64_patch import make_pe  # noqa: E402
+
+NOP, RET = 0xD503201F, 0xD65F03C0
+ENTER_DEPTH = b"reached max `enter` depth"
+
+
+def bl(pc, t):
+    return 0x94000000 | (((t - pc) >> 2) & 0x3FFFFFF)
+
+
+def teb(t):                     # ldr xT, [x18, #0x58]
+    return 0xF9402E40 | t
+
+
+def ldr_lsl3(t, n, m):          # ldr xT, [xN, xM, lsl #3]
+    return 0xF8607800 | (m << 16) | (n << 5) | t
+
+
+def add(d, n, imm, hi=False):
+    return (0x91400000 if hi else 0x91000000) | (imm << 10) | (n << 5) | d
+
+
+def mov_x8(d):                  # mov xD, x8
+    return 0xAA0803E0 | d
+
+
+def tls(dst, off):
+    """The CONTEXT access: TEB slot array, _tls_index (adrp/ldr w9 left out), block + off."""
+    return [teb(10), ldr_lsl3(9, 10, 9), add(9, 9, off >> 12, hi=True), add(dst, 9, off & 0xFFF)]
+
+
+def err_write(out):             # mov w11, #2; str x11, [xOut]; strb wzr, [xOut, #8]
+    return [0x5280004B, 0xF9000000 | (out << 5) | 11, 0x39000000 | (8 << 10) | (out << 5) | 31]
+
+
+def pad(words, n):
+    return words + [NOP] * (n - len(words))
+
+
+def tokio_pe(reader_off=0x3940, decoy_off=0x100):
+    """sc 0x1000 (refs the depth string), try_set_current 0x1010, enter 0x1040, try_current 0x1060,
+    a decoy reader of another thread-local 0x1090."""
+    sc = pad([WP.adrp(0, 0x1000, 0x2000), WP.add_lo12(0, 0, 0x2000), RET], 4)
+    tsc = pad([mov_x8(19)] + tls(21, 0x3940) + [bl(0x1024, 0x1000), RET], 12)
+    enter = pad([mov_x8(19), 0x910023E8, bl(0x1048, 0x1010), RET], 8)            # add x8, sp, #8
+    cur = pad([mov_x8(20)] + tls(9, reader_off) + err_write(20) + [RET], 12)
+    decoy = pad([mov_x8(20)] + tls(9, decoy_off) + err_write(20) + [RET], 12)
+    words = sc + tsc + enter + cur + decoy
+    rd = bytearray(0x400)
+    rd[0:len(ENTER_DEPTH)] = ENTER_DEPTH
+    pe = bytearray(make_pe(words=words, rd=bytes(rd), cert=b""))
+    pdata = struct.pack("<10I", 0x1000, 1 | (4 << 2), 0x1010, 1 | (12 << 2), 0x1040, 1 | (8 << 2),
+                        0x1060, 1 | (12 << 2), 0x1090, 1 | (12 << 2))
+    struct.pack_into("<II", pe, 0x58 + 112 + 8 * P.DIR_EXCEPTION, 0x3000, len(pdata))
+    # the .pdata section header (third) and its bytes
+    struct.pack_into("<II", pe, 0x58 + 240 + 2 * 40 + 8, len(pdata), 0x3000)
+    struct.pack_into("<I", pe, 0x58 + 240 + 2 * 40 + 16, len(pdata))
+    pe[0x3000:0x3000 + len(pdata)] = pdata
+    return bytes(pe)
+
+
+def ctx(img):
+    return SimpleNamespace(img=img, memo={})
+
+
+def test_teb_tls_decodes_the_offset():
+    img = P.PeArm64Image("Discord.exe", tokio_pe())
+    ins = img.disasm(0x1010, 0x1040)
+    assert [x.op_str for x in ins[1:5]] == ["x10, [x18, #0x58]", "x9, [x10, x9, lsl #3]", "x9, x9, #3, lsl #12", "x21, x9, #0x940"]
+    assert W.teb_tls(ins, 1) == (0x3940, 4) and W.teb_tls(ins, 0) is None
+
+
+def test_tokio():
+    img = P.PeArm64Image("Discord.exe", tokio_pe())
+    t = W.tokio(ctx(img))
+    assert (t["set_current"], t["try_set_current"], t["enter"], t["try_current"], t["tls"]) == (0x1000, 0x1010, 0x1040, 0x1060, 0x3940)
+
+
+def test_tokio_refuses_two_readers():
+    img = P.PeArm64Image("Discord.exe", tokio_pe(decoy_off=0x3940))
+    with pytest.raises(M.MachOError, match="try_current"):
+        W.tokio(ctx(img))
+
+
+# --- a fake mac_ui_symbols context: {function: (size, [(mnemonic, op_str)])}
+
+class Fake:
+    def __init__(self, funcs, locations=(), refs=None):
+        self.funcs, self.locs, self.refs, self.memo = funcs, set(locations), refs or {}, {}
+
+    def ops(self, f):
+        return self.funcs[f][1]
+
+    def ins(self, f):
+        return [SimpleNamespace(mnemonic=m, op_str=o, address=f + 4 * k) for k, (m, o) in enumerate(self.ops(f))]
+
+    def size(self, f):
+        return self.funcs[f][0]
+
+    def calls(self, f):
+        return [int(o[1:], 16) for m, o in self.ops(f) if m == "bl"]
+
+    def caller_funcs(self, t):
+        return {f for f in self.funcs if t in self.calls(f)}
+
+    def ncallers(self, t):
+        return sum(self.calls(f).count(t) for f in self.funcs)
+
+    def resolve(self, t):
+        return t
+
+    def location_funcs(self, path, line=None):
+        return set(self.locs)
+
+    def funcs_ref(self, text):
+        return set(self.refs.get(text, ()))
+
+
+def text_funcs(extra_cap=None):
+    pl = 0x500
+    f = {
+        0x100: (0x300, [("mov", "w9, #0x38"), ("mov", "w10, #0x5c"), ("bl", f"#{pl:#x}"), ("bl", "#0x900")]),
+        0x180: (0x200, [("mov", "w9, #0x38"), ("bl", f"#{pl:#x}")]),                   # text.rs, no 0x5c
+        0x200: (0x100, [("cmp", "x10, #1"), ("bl", f"#{pl:#x}")]),                       # WrappedLine
+        0x300: (0xe8, [("cmp", "x9, #0x20"), ("bl", f"#{pl:#x}")]),                      # ShapedLine
+        0x400: (0x78, [("stp", "x3, x4, [sp, #0x10]"), ("bl", f"#{pl:#x}")]),           # runs
+        0x480: (0x80, [("add", "x0, x19, #0x28"), ("bl", "#0x400")]),                    # span painter
+        0x490: (0x80, [("add", "x0, x19, #0x30"), ("bl", "#0x400")]),
+        pl: (0x400, [("ret", "")]),
+        0x900: (0x40, [("ret", "")]),
+        0x980: (0x40, [("cmp", "x9, #3"), ("bl", "#0x900")]),
+    }
+    if extra_cap:
+        f[0x600] = (0x100, [("cmp", f"x9, {extra_cap}"), ("bl", f"#{pl:#x}")])
+    return f
+
+
+def test_text_painters():
+    c = Fake(text_funcs(), locations=(0x100, 0x180))
+    assert W.text_paint(c) == 0x100 and W.paint_line(c) == 0x500
+    assert (W.wrapped_line_paint(c), W.shaped_line_paint(c), W.shaped_line_paint_runs(c)) == (0x200, 0x300, 0x400)
+    assert W.rich_text_glyph_runs(c) == 0x480
+
+
+def test_text_painters_refuse_ambiguity():
+    with pytest.raises(M.MachOError, match="shaped_line_paint"):
+        W.shaped_line_paint(Fake(text_funcs("#0x21"), locations=(0x100,)))
+    with pytest.raises(M.MachOError, match="text_paint"):
+        W.text_paint(Fake(text_funcs(), locations=(0x180,)))
+
+
+def gateway(ws_n=8, hello_n=3, extra_caller=False):
+    poll, on, ws, hello = 0x1000, 0x2000, 0x3000, 0x3100
+    body = lambda n, b: [("ldr", "x23, [x19, #0x2a0]"), ("cmn", "x23, #2"), ("b.eq", "#0x1200"),
+                         ("sub", f"x8, x23, #{b:#x}"), ("cmp", f"x23, #{b - 1:#x}"), ("mov", f"w9, #{n}"),
+                         ("csel", "x8, x8, x9, gt")]
+    f = {poll: (0x4000, [("bl", f"#{hello:#x}")] + body(hello_n, 0x18) + [("bl", f"#{ws:#x}")] + body(ws_n, 0x18)
+                + [("bl", f"#{on:#x}")]),
+         on: (0x100, [("ret", "")]), ws: (0x200, [("ret", "")]), hello: (0x200, [("ret", "")])}
+    if extra_caller:
+        f[0x5000] = (0x40, [("bl", f"#{ws:#x}")])
+    return f
+
+
+def test_gateway_ws_next(monkeypatch):
+    monkeypatch.setattr(W.U, "_gateway_on_message", lambda c: 0x2000)
+    assert W.gateway_ws_next(Fake(gateway())) == 0x3000
+    with pytest.raises(M.MachOError, match="expected 1"):
+        W.gateway_ws_next(Fake(gateway(ws_n=3)))                  # only HELLO-sized selects
+    with pytest.raises(M.MachOError, match="callers besides"):
+        W.gateway_ws_next(Fake(gateway(extra_caller=True)))
+
+
+def test_ws_buffer_frames():
+    head = lambda r: [("stp", "x19, x20, [sp, #-0x40]!"), ("mov", "x20, x0"), ("ldrb", f"{r}, [x0, #0xf8]")]
+    funcs = {0x10: (0x40, [("ret", "")]), 0x20: (0x40, [("ret", "")]),
+             0x100: (0x108, head("w9") + [("bl", "#0x10")]), 0x200: (0x108, head("w8") + [("bl", "#0x20")])}
+    c = Fake(funcs, refs={"Bug: can't write to vector": (0x10, 0x20)})
+    assert (W.ws_buffer_frame_a(c), W.ws_buffer_frame_b(c)) == (0x100, 0x200)
+    funcs[0x200] = (0x108, [("ldrb", "w9, [x0, #0xf0]"), ("bl", "#0x20")])
+    with pytest.raises(M.MachOError, match="self\\+0xf8"):
+        W.ws_buffer_frame_a(Fake(funcs, refs={"Bug: can't write to vector": (0x10, 0x20)}))
+
+
+def test_find_adds_and_reorders_problems(monkeypatch):
+    monkeypatch.setattr(W, "context", lambda img: Fake(text_funcs(), locations=(0x100,)))
+    syms, problems = {"gateway_ws_next": 7}, ["text_paint: mac: line 857", "tokio_enter: mac: no TLV"]
+    monkeypatch.setattr(W, "LOCATORS", {"text_paint": W.text_paint, "gateway_ws_next": None,
+                                        "tokio_enter": lambda c: (_ for _ in ()).throw(M.MachOError("no TEB"))})
+    W.find(None, syms, problems)
+    assert syms == {"gateway_ws_next": 7, "text_paint": 0x100}
+    assert problems == ["tokio_enter: win arm64: no TEB", "tokio_enter: mac: no TLV"]
+
+
+# --- fields: rest_opts_size from rest_encode_body's reads of its opts argument
+
+def encode_body(late):
+    """rest_encode_body as on 2.0.101989 (late = the 0x2b8 layout's +0x270) or before (+0x258)."""
+    return [("stp", "x19, x20, [sp, #-0x50]!"), ("mov", "x21, x1"), ("mov", "x20, x8"),
+            ("ldr", "x9, [x1, #0x1b0]"), ("cmn", "x9, #1"), ("ldp", "x0, x1, [x21, #0x1b8]"),
+            ("bl", "#0x900"), ("ldr", "x8, [x21, #0x178]"), ("ldp", "x0, x1, [x21, #0x180]"),
+            ("ldr", f"x22, [x21, #{0x270 if late else 0x258:#x}]"), ("ldp", "x8, x1, [x21, #0x190]"), ("ret", "")]
+
+
+def test_rest_opts_size():
+    assert W.rest_opts_size(Fake({0x100: (0x30, encode_body(True))}), 0x100) == 0x2b8
+    assert W.rest_opts_size(Fake({0x100: (0x30, encode_body(False))}), 0x100) == 0x2a0
+    both = encode_body(True)[:-1] + [("ldr", "x9, [x21, #0x258]"), ("ret", "")]
+    with pytest.raises(M.MachOError, match="layouts matching"):
+        W.rest_opts_size(Fake({0x100: (0x30, both)}), 0x100)
+    neither = [x for x in encode_body(True) if "#0x270" not in x[1]]
+    with pytest.raises(M.MachOError, match="layouts matching"):
+        W.rest_opts_size(Fake({0x100: (0x30, neither)}), 0x100)
+    other = [(m, o.replace("x21, #0x1", "x22, #0x1")) for m, o in encode_body(True)]   # not the opts register
+    with pytest.raises(M.MachOError, match="does not read"):
+        W.rest_opts_size(Fake({0x100: (0x30, other)}), 0x100)
+    # x1 is the opts argument only until the first call or its first write
+    late_x1 = [("bl", "#0x900"), ("ldr", "x9, [x1, #0x1b0]"), ("ldr", "x8, [x1, #0x178]"), ("ldr", "x22, [x1, #0x270]"), ("ret", "")]
+    with pytest.raises(M.MachOError, match="does not read"):
+        W.rest_opts_size(Fake({0x100: (0x20, late_x1)}), 0x100)
+    clobbered = [("ldp", "x0, x1, [x2, #0x10]"), ("ldr", "x9, [x1, #0x1b0]"), ("ldr", "x8, [x1, #0x178]"), ("ldr", "x22, [x1, #0x270]"), ("ret", "")]
+    with pytest.raises(M.MachOError, match="does not read"):
+        W.rest_opts_size(Fake({0x100: (0x20, clobbered)}), 0x100)
+
+
+def test_fields(monkeypatch):
+    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True))}))
+    problems = []
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {"rest_opts_size": 0x2b8} and problems == []
+    assert W.fields(None, {}, problems) == {}
+    monkeypatch.setattr(W, "context", lambda img: Fake({0x100: (0x30, encode_body(True)[:3] + [("ret", "")])}))
+    assert W.fields(None, {"rest_encode_body": 0x100}, problems) == {}
+    assert problems and problems[0].startswith("fields: win arm64: rest_opts_size")

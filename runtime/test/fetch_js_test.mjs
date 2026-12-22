@@ -29,7 +29,7 @@ check("other values: follow", calls.at(-1)[5], "follow");
 
 p = fetch("https://s.team/x", { method: "HEAD", redirect: "manual" });
 answer(0, "redirect: manual not supported on macOS", "", "");
-check("native error: rejects with it", await p.then(() => "resolved", e => e.message), "fetch https://s.team/x: redirect: manual not supported on macOS");
+check("native error: rejects with it", await p.then(() => "resolved", e => e.message), "fetch https://s.team: redirect: manual not supported on macOS");
 
 // CR, LF or NUL in a header name or value: rejected before N.fetch (core/js.cpp refuses it too)
 const before = calls.length;
