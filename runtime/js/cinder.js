@@ -12,11 +12,15 @@
     const fmt = a => typeof a === "string" ? a
         : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
         : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // The third value is the plugin whose code runs: a phone writes only that to the system's log, and
+    // keeps the text in memory (docs/host-contract.md, "Privacy").
+    const log = level => (...args) => N.log(level, args.map(fmt).join(" "), globalThis.__cinder?.currentOwner?.() ?? "");
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
+    // Where it was starts with the plugin's name, if it was one's.
     function report(where, e) {
-        console.error(`${where}:`, e);
+        const [name] = where.split(" ", 1);
+        N.log("error", `${where}: ${fmt(e)}`, byName.has(name) ? name : globalThis.__cinder?.currentOwner?.() ?? "");
     }
 
     // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
@@ -34,6 +38,8 @@
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["activity.hide", "", "Leave activities out of what your account shows"],
+        ["activity.own", "", "Show one activity on your profile, made of what you typed in CustomRPC’s settings"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["answer", "", "Answer the user’s own command or tap, with something only they see"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
@@ -201,7 +207,7 @@
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
-        choices: "choices",
+        choices: "choices", hidesActivity: "activity.hide", ownActivity: "activity.own",
     };
     // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
     // leaves them out.
@@ -217,6 +223,8 @@
         if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
         if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        // The same two ways: a host needs one of them.
+        for (const f of ["activity.hide", "activity.own"]) if (out.has(f) && hostHas("gateway.send") !== hostHas(f)) out.delete(hostHas("gateway.send") ? f : "gateway.send");
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
@@ -770,6 +778,30 @@
             return Object.freeze([]);
         }
     }
+    // Whether a plugin reads messages: it says so (readsMessages: true), or it protects something in what is sent.
+    // Taken when it is defined, like the list above. On a phone, where hostFull(), nobody gets what is in a message
+    // while no plugin that is on reads messages (docs/host-contract.md, "Message contents").
+    const readers = new Set();
+    const sends = p => !!(p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.keys(p.httpRequest ?? {}).some(r => MESSAGE_KEYS.has(`req:${r}`)));
+    const contentsWanted = () => !hostFull() || plugins.some(p => p.started && readers.has(p.name));
+    // A message without its contents (host/message.mjs): they are empty, and a plugin that reads them without having
+    // said so hears about it, once.
+    const NO_CONTENTS = { content: "", embeds: [], attachments: [], sticker_items: [], stickerItems: [], stickers: [], components: [], mentions: [], mention_roles: [], reactions: [], message_snapshots: [], messageSnapshots: [] };
+    const toldReader = new Set();
+    function askedFor(what) {
+        if (owner === null || readers.has(owner) || toldReader.has(owner)) return;
+        toldReader.add(owner);
+        console.error(`[${owner}] reads message contents (${what}) without saying so, and gets nothing on a phone. Add readsMessages: true to its definePlugin({ ... }).`);
+    }
+    function bareMessage(m) {
+        for (const [k, empty] of Object.entries(NO_CONTENTS)) if (!Object.hasOwn(m, k)) Object.defineProperty(m, k, {
+            configurable: true, enumerable: false,
+            get() { askedFor(k); return Array.isArray(empty) ? [] : empty; },
+            set(value) { Object.defineProperty(m, k, { value, enumerable: true, configurable: true, writable: true }); },
+        });
+        return m;
+    }
+    const messageFrom = json => { const m = JSON.parse(json); return m?.bare ? bareMessage(m) : m; };
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
         const old = byName.get(p.name);
@@ -784,6 +816,7 @@
         } else plugins.push(p);
         byName.set(p.name, p);
         hidden.set(p.name, hides);
+        if (p.readsMessages === true || p.protects?.length > 0 && sends(p)) readers.add(p.name); else readers.delete(p.name);
         reloading?.push(p.name);
         return p;
     }
@@ -1476,8 +1509,8 @@
 
     // One plugin's patches for the message menu of `message`; returns { hide, add } for the native side.
     function messageMenu(pluginName, messageJson) {
-        let message = JSON.parse(messageJson);
-        if (message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
+        let message = messageFrom(messageJson);
+        if (!message.bare && message.content === undefined) message = globalThis.__cinder.findMessage?.(message.id) ?? message;
         const p = byName.get(pluginName);
         if (!p?.started) return null;
         const entries = [...(menuPatches.get("message") ?? [])].filter(e => e.plugin === pluginName);
@@ -1990,6 +2023,9 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        // For a host that starts the runtime again (a reset on phones): the numbers of answers that come later
+        // go on from here, so a client that still waits never takes a new one for its own.
+        set laterFrom(n) { laterSeq = n; },
         set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
@@ -2029,12 +2065,15 @@
                 })(),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
                 ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
+                ...(hostFull() && readers.has(p.name) ? { reads: true } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                // The settings with `secret: true`, also hidden ones. A phone keeps them in its keychain.
+                secrets: Object.entries(p.settings?.def ?? {}).filter(([, d]) => d?.secret === true).map(([key]) => key),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -2223,13 +2262,14 @@
         },
 
         messageClick(messageJson, clicks, keys) {
-            let raw = JSON.parse(messageJson);
+            let raw = messageFrom(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) return "";   // author unknown: never guess own vs. someone else's
             const msg = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw, {
                 interactionMetadata: raw.interactionMetadata ?? raw.interaction_metadata,
                 deleted: raw.deleted === true,
             });
+            if (raw.bare) bareMessage(msg);
             const channel = { id: msg.channel_id, guild_id: msg.guild_id ?? globalThis.__cinder.channelGuild?.(msg.channel_id) ?? null };
             const k = JSON.parse(keys || "{}");
             let prevented = false;
@@ -2283,7 +2323,7 @@
         // messageAuthorName(message, name) answer. "" keeps Phoenix's name, "\x01" = not known yet.
         messageAuthorName(messageJson, name) {
             if (!plugins.some(p => p.started && typeof p.messageAuthorName === "function")) return "";
-            let raw = JSON.parse(messageJson);
+            let raw = messageFrom(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
             raw.guild_id ??= globalThis.__cinder.channelGuild?.(raw.channel_id) ?? undefined;
@@ -2376,10 +2416,11 @@
 
         messageDecoration(messageJson) {
             if (!decorationsFactories.size && !plugins.some(p => p.started && typeof p.renderMessageDecoration === "function")) return "";
-            let raw = JSON.parse(messageJson);
+            let raw = messageFrom(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }   // not known yet: load it, ask again later
             const message = Object.assign(Object.create({ hasFlag(f) { return ((this.flags ?? 0) & f) === f; } }), raw);
+            if (raw.bare) bareMessage(message);
             const channel = { id: raw.channel_id, guild_id: raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id) ?? null };
             const props = { message, channel, compact: false, author: { nick: raw.member?.nick ?? raw.author.global_name ?? raw.author.username }, decorations: { 0: null, 1: [] } };
             const parts = [];
@@ -2400,6 +2441,13 @@
 
         tapped, asked, askOver, takeAnswer,
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
+        readsMessages: name => readers.has(name), readers: () => plugins.filter(p => readers.has(p.name)).map(p => ({ name: p.name, on: p.started || isEnabled(p) })), contentsWanted, bareMessage, askedFor,
+        // Whether a plugin that is on wants to see what is sent ("send") or edited ("edit"). MessageEvents adds its listeners.
+        sendingWanted(kind) {
+            const [field, route] = kind === "send" ? ["onBeforeMessageSend", "POST /channels/:id/messages"] : ["onBeforeMessageEdit", "PATCH /channels/:id/messages/:id"];
+            return plugins.some(p => p.started && (p[field] || p.httpRequest?.[route])) || !!globalThis.__cinder.sendingListeners?.(kind)
+                || [...httpInterceptors.get(`req:${route}`) ?? []].some(fn => !fn.cinderListeners);
+        },
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

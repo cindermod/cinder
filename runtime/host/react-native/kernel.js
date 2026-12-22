@@ -21,7 +21,9 @@
 //   post(session, feature, name, argsJSON)                             (doesn't wait)
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
 //   note(feature)                    this feature changes Discord now; "" when it is done
-//   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
+//   report(word)                     for diagnostics: fixed words, never anything from Discord
+//   failed(part, text)               a part of ours failed. Only its name may be saved or reach a system's log; the
+//                                    text can hold anything
 // always: parts that run whatever the runtime or the crash notes say, and that nobody can switch off (always/gate.js).
 //   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
 //                                    plugins may change messages at all. Must not need the runtime
@@ -103,20 +105,22 @@ export function start(bridge, features, guards = [], always = []) {
 
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
+    const failed = (part, e, what = "") => tell("failed", part, `${what} ${e && e.stack || e}`);
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
     const asked = new Map();       // number of a question -> { resolve, timer }
     let questions = 0;
     const searching = new Set();   // the features that still want to see modules
+    let contents;                  // whether a plugin that is on reads messages (host/kernel.mjs)
 
     // Whether this part can't work here: left out after a crash, or not in this Discord. The system's features aren't known here.
     const lacks = id => (bridge.without || []).includes(id) || running.has(id) && running.get(id).state === "missing";
     // The user's own switches. What can't be read is as it was the last time, and else on: a plugin that protects
     // something must not go off because its switch can't be found.
-    const known = new Map();
+    const switches = new Map();
     const userHas = name => {
         const now = tell("isOn", name);
-        if (typeof now === "boolean") known.set(name, now);
-        return known.has(name) ? known.get(name) : true;
+        if (typeof now === "boolean") switches.set(name, now);
+        return switches.has(name) ? switches.get(name) : true;
     };
     // The plugins that protect something on this route, or anywhere, and that the user has on: { name, what, files, on }.
     // files: only the files in it, which nobody changes while "Change my messages" is off. on: { feature: routes }.
@@ -179,13 +183,15 @@ export function start(bridge, features, guards = [], always = []) {
                 });
             },
             report: word => tell("report", word),
+            // Whether what is in messages may go to the runtime. undefined: it hasn't said yet (lib/message.js).
+            contents: () => contents,
             // See above.
             protectors, whyNot, isOn: userHas, overdue: shared.overdue, decide: shared.decide,
         };
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
             searching.add(id);
-        } catch (e) { tell("failed", `${id}: ${e && e.message}`); }
+        } catch (e) { failed(id, e); }
     }
 
     bridge.receive((id, name, args) => {
@@ -208,11 +214,15 @@ export function start(bridge, features, guards = [], always = []) {
                 } else if (list[1] && list[1].pending !== undefined) tell("post", session, id, "gaveUp", JSON.stringify([list[1].pending]));
                 return;
             }
+            if (id === ":host") { if (name === "contents") contents = list[0] === true; return; }
             const f = running.get(id);
             const fn = f && f.feature.on && f.feature.on[name];
             if (fn) fn(...list);
-        } catch (e) { tell("failed", `${id} ${name}: ${e && e.message}`); }
+        } catch (e) { failed(id, e, name); }
     });
+
+    const known = tell("from", session, ":host", "contents", "[]");
+    if (contents === undefined && typeof known === "string") contents = known === "true";
 
     // ---- Discord's modules ---------------------------------------------------------------------
     // Each says its source path while it loads: require(tracker).fileFinishedImporting("modules/...tsx").
@@ -238,7 +248,7 @@ export function start(bridge, features, guards = [], always = []) {
             looking = id;
             try { f.feature.module(exports, info); } catch (e) {
                 if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
-                tell("failed", `${id}: ${e && e.message}`);
+                failed(id, e);
             } finally {
                 looking = null;
                 if (noted) { noted = false; tell("note", ""); }
@@ -270,7 +280,7 @@ export function start(bridge, features, guards = [], always = []) {
                 metroRequire = require;
                 if (path === undefined) packages.push({ id, module });
                 else { loaded.set(path, module); numbers.set(path, id); }
-                if (searching.size || gates.length) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
+                if (searching.size || gates.length) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { failed("modules", e); }
             }, id, dependencies);
         };
     }

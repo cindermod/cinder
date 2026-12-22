@@ -28,6 +28,8 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | `fullSearchContext` | A long press in search results already opens the full message sheet. |
 | `loadingQuotes` | Phones have no loading screen with quotes. |
 | `noF1` | There is no F1 key. |
+| `noMaskedUrlPaste` | Discord’s React Native client doesn’t turn a pasted link and selected text into a masked link. |
+| `openInApp` | Discord on iPhones already opens a link in its own app when that is installed, and uses the browser only if not. |
 | `pictureInPicture` | It turns on Phoenix’s floating player on Windows. Phones have the system’s picture in picture. |
 | `quickReply` | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
 | `shikiCodeblocks` | On phones the native side picks the colours, and only for accounts in Discord’s experiment for coloured code. Experiments are off limits. |
@@ -52,7 +54,12 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | Plugin | Note |
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
+| `customRPC` | Everyone who can see your profile sees this. It shows what you type here and nothing else from your phone. Each account on this phone has its own. Discord’s “Share your activity” has to be on. There are no pictures on phones. |
+| `gameActivityToggle` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
+| `ignoreActivities` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
 | `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
+| `reviewDB` | On phones, you can read reviews but not write them. When you open the reviews of a person or a server, ReviewDB’s own server is asked for them, so it learns whose you opened. It isn’t asked before that. |
+| `spotifyShareCommands` | It shares what your account shows as “Listening to Spotify”, so that has to be on in Discord. |
 | `vcNarrator` | On phones, it doesn’t say when you mute or deafen yourself. |
 | `volumeBooster` | Louder than 200% is only for this phone. Your account keeps 200%. |
 
@@ -70,6 +77,7 @@ A plugin that keeps something private says so in its file with one or more of th
 | `message text` | Every message and every edit. |
 | `typing` | The sign that you are typing. |
 | `tracking` | What Discord reports about its use. |
+| `activities` | Games, music and other activities. Your status and your custom status go out. |
 
 <!-- /protects -->
 
@@ -124,7 +132,7 @@ Changing what this device tells Discord about itself (`gateway.send`) isn’t av
 | FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.first`. |
 | GifPaste | Passes “insert” instead of “send” when a GIF is picked. | Yes, as a value: the choice `gifs.tap`. |
 | ImageLink | Answers no to “hide the text that is only this picture’s link”. | Yes, as a value: the choice `messages.imageLink`. |
-| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | No. On phones the same work is JavaScript on Discord’s side, so that message texts stay there. |
+| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines. |
 | NoMaskedUrlPaste | Answers “not a link” when pasting over a selection. | No. Inside Discord’s editor. |
 | NoPendingCount | Answers 0 for the number of friend requests and takes message requests out of the total. | Yes, as a value: the choice `requests.friendCount`. |
 | NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now. |
@@ -158,6 +166,8 @@ Size is a guess: S small, M medium, L large. "Android" says whether the same con
 | `fetch` | S | No hook. The system’s HTTP client. | same |
 | `gateway.events` | M | modules/gateway: where the socket hands over a decoded dispatch. | same |
 | `gateway.rewrite` | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. | same |
+| `activity.hide` | S | stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows. | same |
+| `activity.own` | S | The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps. | same |
 | `gateway.inject` | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. | same |
 | `answer` | S | Next to AppToastContainer, above the message box. | same |
 | `rest` | S | Discord’s HTTP module. | same |

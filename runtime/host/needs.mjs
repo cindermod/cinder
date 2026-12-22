@@ -82,6 +82,7 @@ export function needsOf(plugin, code, { fields, menus, startsItself, guarding = 
     // What can start it, besides its own start(). A choice works where the place in Discord is that reads it.
     const ways = fields(plugin), hooks = [...new Set([...instead, ...Object.keys(plugin.choices ?? {}).map(c => `hook.${choices[c].hook}`)])];
     ways.delete("choices");
+    if (ways.has("activity.hide") || ways.has("activity.own")) ways.delete("gateway.send");   // phones do the same another way
     for (const h of hooks) ways.add(h);
 
     const needs = [...plugin.requires ?? []];

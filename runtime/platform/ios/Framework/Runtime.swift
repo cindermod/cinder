@@ -14,7 +14,7 @@ import Combine
     }
 
     let host: CinderHost
-    nonisolated static let welcome = "Cinder.iOS.welcomeSeen"
+    nonisolated static let welcome = SettingsStore.welcome
     @Published public private(set) var welcomeSeen: Bool
     @Published var status: [String: CinderHost.Status] = [:]
     @Published var trees: [String: TreeNode] = [:]
@@ -44,6 +44,21 @@ import Combine
     public var changesMessages: Bool {
         get { store.changesMessages }
         set { objectWillChange.send(); store.changesMessages = newValue }
+    }
+
+    /// Deletes everything Cinder has stored. nil: not asked yet or still at it. False: something is still there.
+    @Published var forgot: Bool?
+    func forget() {
+        forgot = nil
+        host.forget { gone in
+            Task { @MainActor [weak self] in
+                Pictures.forget()
+                self?.trees = [:]
+                self?.welcomeSeen = false
+                self?.forgot = gone
+                self?.refresh()
+            }
+        }
     }
 
     // MARK: plugins
@@ -78,6 +93,8 @@ import Combine
     func title(ofFeature id: String) -> String { (Bundled.info.names[id] ?? "A change inside Discord").capitalizedFirst }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
+    func isSecret(_ plugin: String, _ key: String) -> Bool { store.isSecret(plugin, key) }
+    func secretState(_ plugin: String, _ key: String) -> SettingsStore.SecretState { store.secretState(plugin, key) }
     func set(_ plugin: String, _ key: String, _ value: Any) {
         objectWillChange.send()
         store.set(plugin, key, value)
@@ -98,6 +115,8 @@ import Combine
 
     /// How many plugins run.
     public var active: [String] { status.filter(\.value.started).keys.sorted() }
+    /// The plugins that read what is in messages and that the user has on, also one that hasn't started (yet).
+    var reading: [String] { Bundled.info.plugins.filter { $0.reads == true && isAvailable($0) && isOn($0) }.map(\.name).sorted() }
 
     /// A plugin's own elements are made only while its page is open.
     func open(_ plugin: String, _ open: Bool) { tell("expanded", [plugin, open]) }
@@ -151,7 +170,8 @@ extension CinderHost {
     /// A message with only a text, for a client that has no more: what to send instead, or that a plugin
     /// has cancelled it. nil: leave it as it is.
     func message(_ session: Int, text: String, channel: String) -> (text: String?, cancelled: Bool)? {
-        guard !text.isEmpty, let args = JSON.text([["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]]),
+        // While no plugin that is on reads messages, their text stays here (docs/host-contract.md).
+        guard !text.isEmpty, ask(session, ":host", "contents", "[]") == "true", let args = JSON.text([["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]]),
               let out = ask(session, "message.send", "message", args).flatMap(JSON.value) as? [String: Any] else { return nil }
         if out["cancel"] as? Bool == true { return (nil, true) }
         return ((out["body"] as? [String: Any])?["content"] as? String).map { ($0, false) }

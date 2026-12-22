@@ -20,9 +20,9 @@
 // dialog cancels the command (execute() does not run); files over 25 MB are refused. The files are
 // removed when execute() is done.
 export { ApplicationCommandInputType, ApplicationCommandOptionType, ApplicationCommandType } from "@vencord/discord-types/enums";
-import { ApplicationCommandInputType, ApplicationCommandOptionType } from "@vencord/discord-types/enums";
-import { FluxDispatcher, SnowflakeUtils } from "@webpack/common";
-import { addUpload, ChannelStore, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
+import { ApplicationCommandInputType, ApplicationCommandOptionType, MessageFlags } from "@vencord/discord-types/enums";
+import { FluxDispatcher, showToast, SnowflakeUtils } from "@webpack/common";
+import { accountGeneration, addUpload, ChannelStore, DraftType, GuildStore, UploadAttachmentStore, UploadManager } from "cinder/stores";
 import { contentTypeOf, openFile } from "@api/Upload";
 import { sendMessage } from "@utils/discord";
 import { showAnswer } from "cinder/answers";
@@ -52,8 +52,15 @@ export function unregisterCommand(name) {
 }
 
 // Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel. Where the host can't put one
-// there, it comes as a note above the message box, if it answers the user's own command or tap (cinder/answers.js).
+// there, it comes as a note above the message box, if it answers the user's own command or tap (cinder/answers.js), and
+// where there is no place for that either, as a toast, so that a command never seems to do nothing.
 const toldAlone = new Set();
+const LONGEST_TOAST = 200;
+function toastOf(content) {
+    if (typeof content !== "string") return "";
+    const text = content.replace(/\n?```\n?/g, "\n").trim(), characters = [...text];   // an emoji is one, not two halves
+    return characters.length > LONGEST_TOAST ? `${characters.slice(0, LONGEST_TOAST).join("").replace(/[\u200d\ufe0f]+$/, "")}...` : text;
+}
 let lastId = 0n;   // two in one millisecond are still two messages
 export function sendBotMessage(channelId, message) {
     const now = Date.now(), id = BigInt(SnowflakeUtils.fromTimestamp(now));
@@ -67,8 +74,11 @@ export function sendBotMessage(channelId, message) {
     };
     if (C.host.full() && globalThis.__native.answerNeeded()) {
         const o = C.currentOwner(), ask = C.takeAnswer(channelId);
-        if (ask) showAnswer(channelId, msg, ask.name);
-        else if (!toldAlone.has(o)) {
+        if (ask) {
+            const here = C.openChat();
+            const text = showAnswer(channelId, msg, ask.name) ? "" : here === undefined || here === String(channelId) ? toastOf(msg.content) : `${ask.name} is done`;
+            if (text) showToast(text);
+        } else if (!toldAlone.has(o)) {
             toldAlone.add(o);
             console.info(`[${o}] showed something in the chat by itself: here Cinder can only show what answers the user's own command or tap`);
         }
@@ -214,6 +224,8 @@ C.runCommand = (text, channelId) => {
     if (!found) return false;
     const [entry, rest] = found;
     const { command } = entry;
+    // Neither a plugin that was switched off meanwhile nor one of another account answers or sends.
+    const generation = accountGeneration(), current = () => commands.get(command.name) === entry && generation === accountGeneration();
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
@@ -227,16 +239,18 @@ C.runCommand = (text, channelId) => {
         const added = [];
         const r = await (hasFiles(args)
             ? askForFiles(args, command.options, command, channelId, added)
-                .then(ok => ok && commands.get(command.name) === entry ? command.execute(args, ctx) : undefined)
+                .then(ok => ok && current() ? command.execute(args, ctx) : undefined)
                 .finally(() => {
                     for (const [name, upload] of added)
                         if (UploadAttachmentStore.getUpload(channelId, name, DraftType.SlashCommand) === upload) UploadManager.remove(channelId, name, DraftType.SlashCommand);
                 })
             : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
-        if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content)
+        // Never one that is marked as only for the user.
+        if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content && !(r.flags & MessageFlags.EPHEMERAL) && current())
             await sendMessage(channelId, { content: r.content });
     }).catch(err => {
+        if (!current()) return;
         const msg = `An Error occurred while executing command "${command.name}"`;
         const reason = err instanceof Error ? err.stack || err.message : String(err);
         // The reason can have what the user typed in it: the log gets the kind of error and where it was.

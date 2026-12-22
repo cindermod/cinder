@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
+import { carries, READS } from "./message.mjs";
 import { needsOf } from "./needs.mjs";
 import { start } from "./phone.mjs";
 
@@ -54,6 +55,7 @@ export function protects(p) {
     if (!Array.isArray(words) || !words.length) wrong(`must be a list with some of: ${Object.keys(contract.protects).join(", ")}`);
     const routes = Object.keys(p.httpRequest ?? {}), does = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
+        "activity.hide": p.hidesActivity ? ["activities"] : [],
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
     const on = {};
@@ -87,7 +89,7 @@ export const reactNative = plugins => bundleFolder("react-native", `import { sta
      if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
 
-const SELECT = 4;   // OptionType in js/cinder.js
+const SELECT = 4, CUSTOM = 7;   // OptionType in js/cinder.js
 const ids = new Set([...contract.features, ...contract.closed].map(f => f.id).concat(Object.keys(contract.hooks).map(h => `hook.${h}`)));
 
 const wrap = code => `(function (require, exports, module) {${code}\n})`;
@@ -150,10 +152,18 @@ export async function runtime(only) {
         // A file gets its name in its upload, whatever message.send does.
         const guarding = Object.keys(guard?.on ?? {}).filter(f => f !== "message.send" || !onlyFiles(guard.words));
         const needs = needsOf(p, code[folder], { fields, menus, startsItself, guarding, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
+        // Saves lists or data of its own, which stay when it is switched off. Its page says so.
+        const keeps = p.keepsData || code[folder].includes('"@api/DataStore"')
+            || Object.values(p.settings?.def ?? {}).some(d => d.type === CUSTOM) || undefined;
         // What is left out isn't shipped.
         const leftOut = isLeftOut(folder);
         if (leftOut) delete modules[`plugin:${folder}`];
-        return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder] };
+        // What is in messages: whoever reads it says so, and the settings show it.
+        const reads = p.readsMessages, found = READS.exec(code[folder])?.[1];
+        if (reads !== undefined && typeof reads !== "boolean") wrong("readsMessages is true or false");
+        if (!leftOut && !needs.needs.includes("cpp") && carries(p).length && reads !== true && !about.reads) wrong(`it changes whole messages (${carries(p)[0]}): add readsMessages: true to its definePlugin({ ... })`);
+        if (found && reads === undefined && !about.reads) wrong(`it reads message contents (.${found}): add readsMessages: true to its definePlugin({ ... }), or readsMessages: false if that is something else`);
+        return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder], keeps };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });

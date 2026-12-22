@@ -164,6 +164,7 @@ export default definePlugin({
     description: "Makes YouTube embed titles and thumbnails less sensationalist, powered by Dearrow",
     tags: ["Media", "Utility"],
     authors: [Devs.Ven],
+    readsMessages: true,
     requires: ["gateway.rewrite"],
     settings,
 

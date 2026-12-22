@@ -48,7 +48,7 @@ export const isOpen = async promise => await Promise.race([promise.then(() => "d
 // The request that asks for a place names the file, the place Discord gives ends with that name, and the message
 // says both. early: uploaded as soon as it is chosen, before the message is sent. own: the message takes the name from
 // another field, which nobody can change. renamed: Discord's functions for messages have another name.
-export const placed = ({ url, body }) => ({ status: 200, body: /\/attachments$/.test(url) ? { attachments: body.files.map((f, id) => ({ id, upload_filename: `0c5e/${f.filename.replace(/ /g, "_")}` })) } : {} });
+export const placed = ({ url, body }) => ({ status: 200, body: /\/attachments$/.test(url) ? { attachments: body.files.map((f, id) => ({ id, upload_url: `https://discord-attachments-uploads-prd.storage.googleapis.com/x?upload_id=${id + 1}`, upload_filename: `0c5e/${f.filename.replace(/ /g, "_")}` })) } : {} });
 export function uploader({ early = false, own = false, renamed = false } = {}) {
     let HTTP;
     const upload = async (channel, f) => {

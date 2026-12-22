@@ -14,6 +14,7 @@
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { endingOf } from "cinder/fileTypes";
 
 const enum Methods {
     Random,
@@ -21,9 +22,6 @@ const enum Methods {
     Timestamp,
 }
 
-// What stays of a name is its ending, and only what looks like one: "Contract v1.2 Anna Svensson" has none, and
-// what comes after its last dot says who it is about.
-const extMatcher = /(\.tar)?\.[a-z0-9]{1,5}$/i;
 
 const settings = definePluginSettings({
     anonymiseByDefault: {
@@ -66,19 +64,26 @@ const renamed = new Map<string, string>();
 // The names made here. A phone changes the message first and uploads afterwards, with the new name: that one stays.
 // Without the ending, which can be another one after a conversion.
 const made = new Set<string>();
-const plain = (name: string) => name.replace(extMatcher, "");
+const plain = (name: string) => name.slice(0, name.length - endingOf(name).length);
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 
-function anonymise(channelId: string, originalFileName: string) {
-    if (typeof originalFileName !== "string" || made.has(plain(originalFileName))) return originalFileName;
+// Discord hides a picture until it is tapped when its name starts with this. The mark stays, whatever the name becomes.
+const SPOILER = "SPOILER_";
+
+function anonymise(channelId: string, fileName: string): string {
+    if (typeof fileName !== "string") return fileName;
+    const spoiler = fileName.startsWith(SPOILER) ? SPOILER : "";
+    return spoiler + nameFor(channelId, fileName.slice(spoiler.length));
+}
+function nameFor(channelId: string, originalFileName: string) {
+    if (made.has(plain(originalFileName))) return originalFileName;
     const key = `${channelId}/${originalFileName}`;
     // Named in its upload slot already: the message names it the same way, also when the setting
     // was switched off in between (the uploaded file already went out under that name).
     if (renamed.has(key)) return renamed.get(key)!;
     if (!settings.store.anonymiseByDefault) return originalFileName;
 
-    const found = extMatcher.exec(originalFileName);
-    const ext = found?.index ? found[0] : "";   // ".name" is all name
+    const ext = endingOf(originalFileName);   // only what says which kind of file it is
 
     const newFilename = (() => {
         switch (settings.store.method) {
@@ -105,6 +110,7 @@ function anonymise(channelId: string, originalFileName: string) {
 export default definePlugin({
     name: "AnonymiseFileNames",
     authors: [Devs.fawn],
+    readsMessages: true,
     description: "Anonymise uploaded file names",
     tags: ["Privacy", "Utility"],
     settings,

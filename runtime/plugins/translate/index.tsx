@@ -55,7 +55,7 @@ const settings = definePluginSettings({
     },
     service: {
         type: OptionType.SELECT,
-        description: "Translation provider",
+        description: "Translation provider. The text you translate is sent to it",
         options: [
             { label: "Google Translate", value: "google", default: true },
             { label: "DeepL Free \u2014 API key required", value: "deepl" },
@@ -68,11 +68,13 @@ const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "Your DeepL API key (from deepl.com/your-account)",
         default: "",
+        secret: true,
     },
     kagiSession: {
         type: OptionType.STRING,
         description: "Your Kagi session token (from kagi.com/settings?p=user_details)",
         default: "",
+        secret: true,
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
@@ -92,6 +94,12 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Hide the notice shown when Auto Translate is turned on",
         default: false,
+        hidden: true,
+    },
+    toldServices: {
+        type: OptionType.STRING,
+        description: "The services you have been told about, that your text goes to them",
+        default: "",
         hidden: true,
     },
 }, {
@@ -114,6 +122,12 @@ function resetLanguageDefaults() {
 
 interface TranslationValue { sourceLanguage: string; text: string; }
 
+const serviceName = () => settings.store.service === "google" ? "Google Translate" : settings.store.service === "kagi" ? "Kagi" : "DeepL";
+
+// Vencord's error also has the message and the service's answer. Errors end up in logs, so here only the
+// languages and the status.
+const failed = (from: string, to: string, status: number) => new Error(`Failed to translate (${from} -> ${to}): ${status}`);
+
 async function googleTranslate(text: string, sourceLang: string, targetLang: string): Promise<TranslationValue> {
     const url = "https://translate-pa.googleapis.com/v1/translate?" + new URLSearchParams({
         "params.client": "gtx",
@@ -124,7 +138,7 @@ async function googleTranslate(text: string, sourceLang: string, targetLang: str
         "query.text": text,
     });
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${res.status} ${res.statusText}`);
+    if (!res.ok) throw failed(sourceLang, targetLang, res.status);
     const { sourceLanguage, translation } = await res.json();
     return { sourceLanguage: GoogleLanguages[sourceLanguage] ?? sourceLanguage, text: translation };
 }
@@ -152,16 +166,16 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
         });
         status = res.status;
         data = await res.text();
-    } catch (e) {
+    } catch {
         status = -1;
-        data = String(e);
+        data = "";
     }
 
     switch (status) {
         case 200:
             break;
         case -1:
-            throw "Failed to connect to DeepL API: " + data;
+            throw "Failed to connect to DeepL API";
         case 403:
             throw "Invalid DeepL API key or version";
         case 456:
@@ -171,7 +185,7 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
             }
             return fallbackToGoogle(text, sourceLang, targetLang);
         default:
-            throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${status} ${data}`);
+            throw failed(sourceLang, targetLang, status);
     }
 
     const { translations } = JSON.parse(data);
@@ -189,17 +203,22 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
         });
         status = res.status;
         data = await res.json();
-    } catch (e) {
+    } catch {
         status = -1;
-        data = String(e);
     }
     if (status === 401) throw "Invalid or expired Kagi session token";
-    if (status !== 200) throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${status} ${data}`);
+    if (status !== 200) throw failed(sourceLang, targetLang, status);
     return { sourceLanguage: data.detected_language.label, text: data.translation };
 }
 
 export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
     const s = settings.store;
+    // Not in Vencord: before the first text goes to a service, one sentence says so.
+    const told = s.toldServices ? s.toldServices.split(",") : [];
+    if (!told.includes(s.service)) {
+        s.toldServices = [...told, s.service].join(",");
+        showToast({ text: `Translate sends the text to ${serviceName()}. You can choose another service in its settings.`, variant: "default" });
+    }
     const service = s.service === "google" ? googleTranslate : s.service === "kagi" ? kagiTranslate : deeplTranslate;
     try {
         return await service(text, s[`${kind}Input`], s[`${kind}Output`]);
@@ -289,7 +308,7 @@ function AutoTranslateConfirmModal(props: any) {
         <ConfirmModal
             {...props}
             title="Cinder Auto-Translate Enabled"
-            subtitle="You just enabled Auto Translate! Any message will automatically be translated before being sent."
+            subtitle={`You just enabled Auto Translate! Any message will automatically be translated before being sent. For that, its text goes to ${serviceName()}.`}
             confirmText="Disable Auto-Translate"
             onConfirm={() => settings.store.autoTranslate = false}
             cancelText="Got it"
@@ -351,6 +370,7 @@ export default definePlugin({
     name: "Translate",
     description: "Translate messages with Google Translate, DeepL or Kagi.",
     authors: [Devs.Ven, Devs.AshtonMemer, Devs.koish1],
+    readsMessages: true,
     tags: ["Chat", "Utility"],
     settings,
 

@@ -187,6 +187,7 @@ export default definePlugin({
     description: "Forwards discord notifications to XSOverlay, for easy viewing in VR",
     tags: ["Notifications"],
     authors: [Devs.Nyako],
+    readsMessages: true,
     searchTerms: ["vr", "notify"],
     settings,
 

@@ -6,7 +6,7 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeBack, takeSent, written } from "./lib/composer.js";
-import { areUploaded, pass, rename } from "./lib/filenames.js";
+import { almostOver, areUploaded, asUploaded, endPass, pass, rename, sendAnew } from "./lib/filenames.js";
 import { filesRun } from "./lib/http.js";
 import { isAsked, question } from "./lib/note.js";
 
@@ -17,6 +17,7 @@ export default cinder => {
     // The first message to someone is sent twice by Discord: it makes the channel, then calls
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
+    let listening;   // the kinds that plugins want to see. undefined: the runtime hasn't said yet
     // Without an answer a message goes out as Discord wrote it: a broken Cinder must not keep anyone from using
     // Discord. Only when a plugin that is on protects something in it, it is held: for a plugin that protects files, only
     // a message with files. The runtime says that too (guarded), but when it is what fails, only the saved settings are
@@ -27,15 +28,16 @@ export default cinder => {
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
 
     // What a plugin sees is the body of the request (as on desktop); options is Discord's name for the rest.
-    const bodyOf = (message, options) => {
-        const o = options || {};
-        const body = { content: message.content, tts: !!message.tts };
+    // While no plugin that is on reads messages, without the text and the names of the files.
+    const bodyOf = (kind, message, options) => {
+        const o = options || {}, bare = cinder.contents() === false && !guardOf(kind, options);
+        const body = bare ? { bare, tts: !!message.tts } : { content: message.content, tts: !!message.tts };
         if (o.messageReference) body.message_reference = o.messageReference;
         if (o.allowedMentions) body.allowed_mentions = o.allowedMentions;
         if (o.stickerIds) body.sticker_ids = o.stickerIds;
         if (o.flags) body.flags = o.flags;
         const files = filesOf(o);
-        if (files.length) body.attachments = files.map((f, i) => ({ id: String(i), filename: f.filename }));
+        if (files.length && !bare) body.attachments = files.map((f, i) => ({ id: String(i), filename: f.filename }));
         return body;
     };
     const FIELDS = [["allowed_mentions", "allowedMentions"], ["flags", "flags"]];
@@ -56,7 +58,11 @@ export default cinder => {
         const from = fromBox || namesOnly && written({ text: message.content, params: { channel: { id: channelId } } });
         const files = options && options.attachmentsToUpload || [];
         const back = () => { if (from) putBack(cinder, from, files); return new Promise(() => { }); };
-        const before = bodyOf(message, options);
+        sendAnew(filesOf(options));   // what the user has allowed was for another message
+        // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing in it is protected.
+        const unseen = listening && !listening.includes(kind) && !guardOf(kind, options), before = unseen ? { bare: true } : bodyOf(kind, message, options);
+        if (before.bare) for (const f of filesOf(options)) try { asUploaded(f); } catch (e) { cinder.report("name"); }
+        if (unseen || namesOnly && before.bare) return go(message, options);
         if (namesOnly) Object.assign(before, { content: "", tts: false });
         // What a plugin protects in it would go out without that. The message is in the box again while the user is asked, so
         // nothing is lost whatever happens meanwhile, and goes on from there.
@@ -71,15 +77,17 @@ export default cinder => {
                 if (answer === "again") return attempt();
                 // This one, as it was typed, and its files with their names.
                 cinder.report("anyway-message");
-                pass(channelId, filesOf(options).map(f => f.filename));
+                const allowed = pass(filesOf(options), channelId);
                 handled.add(message);
-                return go(message, options);
+                const sent = go(message, options);
+                if (sent && typeof sent.then === "function") sent.then(() => almostOver(allowed), () => endPass(allowed));
+                return sent;
             });
         };
         function use(answer) {
             const after = answer && answer.body;
             // An answer that makes no sense is none: nobody knows what a plugin protected in it.
-            const out = answer && typeof answer === "object" && (after === undefined || after && typeof after.content === "string") ? answer : undefined;
+            const out = answer && typeof answer === "object" && (after === undefined || after && (before.bare || typeof after.content === "string")) ? answer : undefined;
             if (!out) {
                 const guard = guardOf(kind, options);
                 if (guard) return hold(guard, "silent");
@@ -105,7 +113,7 @@ export default cinder => {
             });
             if (!out || !after) { handled.add(message); return go(message, options); }
             if (namesOnly) { handled.add(message); return go(message, options); }
-            const changed = Object.assign({}, message, { content: after.content, tts: !!after.tts });
+            const changed = Object.assign({}, message, { content: before.bare ? message.content : after.content, tts: !!after.tts });
             let rest = options;
             for (const [field, name] of FIELDS)
                 if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) rest = Object.assign({}, rest, { [name]: after[field] });
@@ -151,6 +159,9 @@ export default cinder => {
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
         late: true,   // the message box's part loads with the first message
+        on: {
+            listening(kinds) { listening = kinds; },
+        },
         module(exports, { id, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {

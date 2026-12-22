@@ -54,6 +54,7 @@ export default definePlugin({
     description: "Lets you preview your message before sending it.",
     tags: ["Chat", "Utility"],
     authors: [Devs.Aria],
+    readsMessages: true,
     requires: ["answer"],
 
     chatBarButton: {

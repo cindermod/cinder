@@ -1,5 +1,8 @@
 // A message as the client has it (MessageRecord), with the names Discord's API uses for its fields, which
-// plugins expect. Only what is named here goes to the plugins: nothing of interactions, and no nonce.
+// plugins expect. Only what is named here goes to the plugins: nothing of interactions, and no nonce. And while
+// no plugin that is on reads messages, only its head (host/message.mjs).
+import { head } from "../../message.mjs";
+
 const when = v => v && typeof v.toISOString === "function" ? v.toISOString() : typeof v === "string" ? v : null;
 const pick = (o, names) => {
     const out = {};
@@ -38,9 +41,11 @@ const body = m => Object.assign(pick(m, [["type"], ["content"], ["flags"], ["men
     attachments: list(m.attachments, attachment), embeds: list(m.embeds, embed), sticker_items: list(m.stickerItems, sticker),
 });
 
-export const messageOf = (m, channel) => Object.assign(body(m), pick(m, [["id"], ["channel_id"], ["pinned"], ["tts"], ["mention_everyone", "mentionEveryone"], ["webhook_id", "webhookId"]]), {
+const whole = (m, channel) => Object.assign(body(m), pick(m, [["id"], ["channel_id"], ["pinned"], ["tts"], ["mention_everyone", "mentionEveryone"], ["webhook_id", "webhookId"]]), {
     author: user(m.author), reactions: list(m.reactions, reaction),
     ...channel && channel.guild_id ? { guild_id: channel.guild_id } : null,
     ...m.messageReference ? { message_reference: reference(m.messageReference) } : null,
     ...Array.isArray(m.messageSnapshots) && m.messageSnapshots.length ? { message_snapshots: list(m.messageSnapshots, s => ({ message: body(s.message) })) } : null,
 });
+
+export const messageOf = (cinder, m, channel) => cinder.contents() ? whole(m, channel) : head(whole(m, channel));
