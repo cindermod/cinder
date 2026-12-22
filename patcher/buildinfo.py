@@ -27,7 +27,7 @@ PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", 
 _ADDRESS = re.compile(r'''(?i:(?<=[a-z0-9+.-][a-z0-9])(?::(?:\\*/){2}([^\s"<>`]*)|(%(?:25)*3a(?:%(?:25)*2f){2})[^\s"<>`]*))''')
 _SITE = re.compile(r"(?:[^/?#\\]*@)?([A-Za-z0-9_.-]*(?::[0-9]+)?)")
 _FOLDERS = (
-    # C:\Users\Anna Andersson, C:/users/..., /c/Users/...: a name can have spaces there.
+    # C:\Users\Alice Example, C:/users/..., /c/Users/...: a name can have spaces there.
     re.compile(r'(?i)((?:(?:(?<=:)|(?<=[/\\][a-z]))[/\\]+users[/\\]+|\\[/\\]*users[/\\]+|/[/\\]*users\\[/\\]*))[^\\/:"<>|\r\n]+'),
     # Discord has routes that begin with /users/, so without a drive only with a capital.
     re.compile(r'(/+Users/+|/+home/+)[^\\/:"<>|\s]+'))

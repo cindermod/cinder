@@ -236,11 +236,11 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         write(os.path.join(data, "vpcore.log"), "12:00:01.250 SECRET\n")
         write(os.path.join(data, "redirect.log"), "12:00 my own letter\n")
         write(os.path.join(data, "update.json"), "{}")     # just written: no check for updates beside this start
-        halves = ("printf 'from https://site.example/SEC'; sleep 0.2; printf 'RET?q=SECRET %s\\n' end; printf 'in /home/SEC' >&2; "
+        halves = ("printf 'from https://site.example/SEC'; sleep 0.2; printf 'RET?q=SECRET %s\\n' end; printf 'in /home/SEC' >&2; "  # private-check: ok, made up
                   "sleep 0.2; printf 'RET/x\\n' >&2\n")
         write(os.path.join(data, "install.sh"), halves)
         cli = write(os.path.join(app, "linux.py"), "import os, sys, time\n"
-                    "os.write(2, b'scan of /home/SEC'); time.sleep(0.2); os.write(2, b'RET/bin 1234567890'); os.write(1, b'12345678\\n')\n"
+                    "os.write(2, b'scan of /home/SEC'); time.sleep(0.2); os.write(2, b'RET/bin 1234567890'); os.write(1, b'12345678\\n')\n"  # private-check: ok, made up
                     "sys.exit(1)\n")
         write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py")).read())
         phoenix = write(os.path.join(h.home, "bin", "phoenix"), "#!/bin/sh\necho started\n", 0o755)
@@ -251,7 +251,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         out = subprocess.run(["sh", launcher], capture_output=True, text=True, cwd=h.home, env=env, stdin=subprocess.DEVNULL, timeout=60)
         assert out.stdout == "started\n", out   # the scan failed: Discord starts without Cinder
         text = open(os.path.join(data, "launcher.log")).read()
-        assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text
+        assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text  # private-check: ok, made up
         assert open(os.path.join(data, "vpcore.log")).read() == linux.buildinfo.LOG_FIRST
         assert open(os.path.join(data, "redirect.log")).read() == "12:00 my own letter\n"
         assert os.listdir(os.path.join(data, "runtime")) == []

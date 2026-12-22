@@ -1153,10 +1153,10 @@ def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
     try:
         cinder.setup_logging(path)
         try:
-            open("/home/SECRET/nothing/here")
+            open("/home/SECRET/nothing/here")  # private-check: ok, made up
         except OSError:
             cinder.log.error("failed: %s", cinder.traceback.format_exc())
-        cinder.log.info("building %s for %s", r"C:\Users\SECRET\x", "https://site.example/SECRET?a=SECRET")
+        cinder.log.info("building %s for %s", r"C:\Users\SECRET\x", "https://site.example/SECRET?a=SECRET")  # private-check: ok, made up
         cinder.log.info("cinder launcher: %s", " ".join(["--runtime", "C:/users/SECRET-lane/x", "HTTPS://me:SECRET@site.example/x"]))
         for h in cinder.log.handlers:
             if isinstance(h, buildinfo.LogFile):
@@ -1168,7 +1168,7 @@ def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
             if isinstance(h, buildinfo.LogFile):
                 h.close()
     old, new = open(path + ".1", encoding="utf-8").read(), open(path, encoding="utf-8").read()
-    assert "SECRET" not in old and "/home/~/nothing/here" in old and r"C:\Users\~\x for https://site.example" in old
+    assert "SECRET" not in old and "/home/~/nothing/here" in old and r"C:\Users\~\x for https://site.example" in old  # private-check: ok, made up
     assert old.startswith(buildinfo.LOG_FIRST) and new.startswith(buildinfo.LOG_FIRST) and new.count("\n") == 2
 
 
@@ -1460,10 +1460,10 @@ def test_two_helpers_in_a_row_both_stay_in_the_log(tmp_path):
         home.mkdir()
         if case == "empty":
             (home / "launcher.log").write_text("")
-        for said in ("first /home/SECRET/x\n", "second https://site.example/SECRET\n"):
+        for said in ("first /home/SECRET/x\n", "second https://site.example/SECRET\n"):  # private-check: ok, made up
             r = sp.run([sys.executable, tool, str(home)], input=said.encode(), capture_output=True)
             assert r.returncode == 0, r.stderr
-        assert (home / "launcher.log").read_text() == buildinfo.LOG_FIRST + "first /home/~/x\nsecond https://site.example\n"
+        assert (home / "launcher.log").read_text() == buildinfo.LOG_FIRST + "first /home/~/x\nsecond https://site.example\n"  # private-check: ok, made up
     home = tmp_path / "link"
     home.mkdir()
     (home / "letter.txt").write_text("my own letter\n")
@@ -1488,7 +1488,7 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         (fine / "launcher.log").write_text(OLD["launcher"])
         (fine / "vpcore.log").write_text("12:00 my own letter\n")
         folder_link(str(fine), str(root / "b" / "Cinder"))
-        (root / "said.txt").write_text("a line from /home/SECRET/x\n")
+        (root / "said.txt").write_text("a line from /home/SECRET/x\n")  # private-check: ok, made up
         if shell == run_sh:
             source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
             part = source[source.index("clean_log() {"):source.index("say() { printf")]
@@ -1514,8 +1514,8 @@ $DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok';
             assert "not logged" in said or "isn't logged" in said, (shell, said)
         assert (fine / "vpcore.log").read_text() == "12:00 my own letter\n", (shell, said)
         text = (fine / "install.log").read_text(encoding="utf-8")
-        assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)
-        assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)
+        assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)  # private-check: ok, made up
+        assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)  # private-check: ok, made up
         assert not [n for d in (odd, fine, root / "dry") for n in os.listdir(d) if n.startswith(".log")], shell
         ran += 1
     if not ran:

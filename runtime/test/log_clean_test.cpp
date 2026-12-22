@@ -42,7 +42,7 @@ int main() {
     // errors of JavaScript: the kind and the place, never a text somebody wrote
     auto ours = [](const std::string& f) { return f == "js/cinder.js" || f == "plugins/x/index.js"; };
     check(cinder_js_error("TypeError", "    at start (plugins/x/index.js:12:3)\n    at <anonymous> (js/cinder.js:9)\n", ours), "TypeError at plugins/x/index.js:12:3 at js/cinder.js:9");
-    check(cinder_js_error("SECRET", "    at SECRET (user:C:/Users/SECRET/SECRET.js:4:1)\n    at js/cinder.js:7:2\n", ours), "Error at a plugin's file:4:1 at js/cinder.js:7:2");
+    check(cinder_js_error("SECRET", "    at SECRET (user:C:/Users/SECRET/SECRET.js:4:1)\n    at js/cinder.js:7:2\n", ours), "Error at a plugin's file:4:1 at js/cinder.js:7:2");   // private-check: ok, made up
     check(cinder_js_error("SyntaxError", "SECRET\nSECRET: hello SECRET:1:2\n    at js/SECRET.js:3", ours), "SyntaxError at a plugin's file:1:2 at a plugin's file:3");
     check(cinder_js_error("", "", ours), "Error");
     std::string deep;

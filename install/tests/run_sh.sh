@@ -13,7 +13,7 @@ script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
-log_out=$(printf '%s\n' "$out" | sed -e 's!/home/[^/]*!/home/~!g' -e 's!/Users/[^/]*!/Users/~!g')   # as the installer's log has it
+log_out=$(printf '%s\n' "$out" | sed -e 's!/home/[^/]*!/home/~!g' -e 's!/Users/[^/]*!/Users/~!g')   # as the installer's log has it. private-check: ok, a pattern
 first3=$(head -n 1 "$out/scan-detail.txt" | cut -f3 | awk -F', ' '{ print $1 ", " $2 ", " $3 }')   # its first groups, as the headline lists them
 
 # macOS /bin/sh can keep VAR=value after a function returns. Isolate each override
