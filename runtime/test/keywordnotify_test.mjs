@@ -3,7 +3,7 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const slots = new Map();
-let data = JSON.stringify({ KeywordNotify_keywordEntries: [{ regex: "cinder|ph(oe)?nix", ignoreCase: true, whitelist: [], blacklist: ["muted"], listPriority: "BlackList" }] });
+let data = JSON.stringify({ VencordStore: { KeywordNotify_keywordEntries: [{ regex: "cinder|ph(oe)?nix", ignoreCase: true, whitelist: [], blacklist: ["muted"], listPriority: "BlackList" }] } });
 const C = bootCinder({
     now: () => 1000, pluginEnabled: () => true, dataLoad: () => data, dataSave: d => { data = d; return true; },
     uiSet: (slot, json) => slots.set(slot, json),
@@ -62,7 +62,7 @@ ok("... and no more once it is", !textOf(tree()).includes("not a valid regular e
 check("typed in the settings: counts at once", post({ content: "tea" }), ["1"]);
 C.uiInput(field("ID, ID").id, " c,  g ,"); renderAll();
 await new Promise(r => setTimeout(r, 400));
-check("saved, the ids read from what was typed", JSON.parse(data).KeywordNotify_keywordEntries, [{ regex: "tea", ignoreCase: false, ignoreBots: true, whitelist: ["c", "g"], blacklist: [], listPriority: "BlackList" }]);
+check("saved, the ids read from what was typed", JSON.parse(data).VencordStore.KeywordNotify_keywordEntries, [{ regex: "tea", ignoreCase: false, ignoreBots: true, whitelist: ["c", "g"], blacklist: [], listPriority: "BlackList" }]);
 click("Delete");
 check("deleted", post({ content: "tea" }), null);
 ok("off by default", !P.enabledByDefault);
