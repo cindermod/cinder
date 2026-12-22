@@ -78,13 +78,47 @@ def map_dirs(out):
 
 
 SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one is in use (Discord is open)
+SWAP_FAILED = 3   # ... or the new one could not take its place (the old one is put back)
+
+
+def swap_in(tmp, dst):
+    """Put the finished build tmp in dst's place, the old build moved aside first and deleted after.
+    0 when it is in; SWAP_IN_USE when the old build can't move (Discord runs it); SWAP_FAILED when
+    the new one can't take its place: then the old build is put back, so dst is not left missing.
+    tmp is gone either way."""
+    old = None
+    if os.path.exists(dst):
+        old = f"{dst}.old-{int(time.time())}"
+        try:
+            os.replace(dst, old)
+        except OSError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
+            return SWAP_IN_USE
+    try:
+        os.replace(tmp, dst)
+    except OSError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if old is None:
+            print(f"[swap] FAILED: the new build could not be put in {dst} ({e})")
+            return SWAP_FAILED
+        try:
+            os.replace(old, dst)
+            print(f"[swap] FAILED: the new build could not be put in {dst} ({e}); the previous build is back")
+        except OSError as e2:
+            print(f"[swap] FAILED: the new build could not be put in {dst} ({e}), and the previous build could "
+                  f"not be put back ({e2}): it is in {old}; close Discord and start Cinder again")
+        return SWAP_FAILED
+    if old:
+        shutil.rmtree(old, ignore_errors=True)
+    return 0
 
 
 def build_from_map(m, where, src, dst, name, runtime, step):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
     the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
-    Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE when the
-    map applied but the build there now is in use: a scan would fail the same swap."""
+    Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE /
+    SWAP_FAILED when the map applied but the swap failed (swap_in): a scan would fail the same swap."""
     import mapapply
     tmp = dst + ".partial"
     if os.path.exists(tmp):
@@ -122,18 +156,9 @@ def build_from_map(m, where, src, dst, name, runtime, step):
     }
     write_json_atomic(os.path.join(tmp, "build.json"), info, indent=2)
     step(98, "Switching to the new build")
-    old = None
-    if os.path.exists(dst):
-        old = f"{dst}.old-{int(time.time())}"
-        try:
-            os.replace(dst, old)
-        except OSError as e:
-            shutil.rmtree(tmp, ignore_errors=True)
-            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
-            return SWAP_IN_USE
-    os.replace(tmp, dst)
-    if old:
-        shutil.rmtree(old, ignore_errors=True)
+    rc = swap_in(tmp, dst)
+    if rc:
+        return rc
     print(f"built {dst} from the signed patch map {where} ({m.get('status')}): "
           + ", ".join(f"{k} {v}" for k, v in done.items()))
     step(100, "Done")
@@ -197,6 +222,9 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
             if rc == SWAP_IN_USE:
                 # The map fits; only the swap failed. A local scan would end at the same swap.
                 print(f"{name} not built: Discord is still open with the current build; close Discord first")
+                return 1
+            if rc == SWAP_FAILED:
+                print(f"{name} not built: the new build could not be put in place (see [swap] above)")
                 return 1
         print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
 
@@ -338,18 +366,8 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     step(98, "Switching to the new build")
     # Swap in the new build. Move the old one aside first: if it is running
     # (files locked) the move fails and the old build stays intact.
-    old = None
-    if os.path.exists(dst):
-        old = f"{dst}.old-{int(time.time())}"
-        try:
-            os.replace(dst, old)
-        except OSError as e:
-            shutil.rmtree(tmp, ignore_errors=True)
-            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
-            return 1
-    os.replace(tmp, dst)
-    if old:
-        shutil.rmtree(old, ignore_errors=True)
+    if swap_in(tmp, dst):
+        return 1
     for e in info["edits"]:
         print(f"{e['file']} [{e['patch']}] {e.get('rva', e.get('offset'))}: {e['why']}")
     print(f"built {dst}")   # (a build.failed.json went with the old folder)
