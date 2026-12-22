@@ -12,6 +12,7 @@
 // building (UI thread, synchronous by nature) calls in directly. Each call has a time budget
 // enforced by the interrupt handler, so a looping plugin cannot freeze Phoenix.
 #include "core/js.h"
+#include "core/notice_id.h"
 #include "core/rest.h"
 #include "core/js_bundle.h"
 #include "core/context_menu.h"
@@ -499,8 +500,14 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour) / noticeClear(id): Phoenix's notice bar (core/notice.cpp).
 // Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
+// A notice's id: a whole number from 1 to 2^53-1 (core/notice_id.h). False for anything else, which names no notice.
+static bool notice_id_arg(JSContext* ctx, JSValueConst v, uint64_t* id) {
+    double d = 0;
+    return JS_IsNumber(v) && JS_ToFloat64(ctx, &d, v) == 0 && notice_id(true, d, id);
+}
 JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    if (argc < 4 || !notice_available()) return JS_FALSE;
+    uint64_t id = 0;
+    if (argc < 4 || !notice_available() || !notice_id_arg(ctx, argv[0], &id)) return JS_FALSE;
     static bool listening = false;
     if (!listening) {
         listening = true;
@@ -509,11 +516,9 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
             post([i, w] { call_cinder("noticeEvent", {i, w}); });
         });
     }
-    double id = 0;
     int32_t colour = 0;
-    JS_ToFloat64(ctx, &id, argv[0]);
     JS_ToInt32(ctx, &colour, argv[3]);
-    notice_show((uint64_t)id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour);
+    notice_show(id, arg_str(ctx, argv[1]), arg_str(ctx, argv[2]), colour);
     return JS_TRUE;
 }
 // optionState(plugin, '{"hidden":[key...],"disabled":[key...]}'): the plugin's options that a
@@ -639,9 +644,8 @@ JSValue n_server_menus(JSContext*, JSValueConst, int, JSValueConst*) {
 #endif
 }
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
-    double id = 0;
-    if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
-    notice_clear((uint64_t)id);
+    uint64_t id = 0;
+    if (argc > 0 && notice_id_arg(ctx, argv[0], &id)) notice_clear(id);   // (never 0, "the one that is up")
     return JS_UNDEFINED;
 }
 // notifLogAdd(json, limit) / notifLogGet(): the Notification Log on Cinder's settings tab

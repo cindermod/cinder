@@ -71,7 +71,16 @@ let exitHooked = false;
 // Functions of the host contract that the desktop core doesn't have (it waits for async answers).
 export const HOST_ONLY = new Set(["httpDone"]);
 
+// What noticeShow and noticeClear take as an id (core/notice_id.h): a fake that took anything hid a text id once.
+export const noticeIdOk = id => Number.isSafeInteger(id) && id >= 1;
+const noticeChecked = impl => ({
+    ...impl,
+    ...(impl.noticeShow && { noticeShow: (id, ...rest) => noticeIdOk(id) ? impl.noticeShow(id, ...rest) : false }),
+    ...(impl.noticeClear && { noticeClear: id => noticeIdOk(id) ? impl.noticeClear(id) : undefined }),
+});
+
 export function fakeNative(impl = {}, opts = {}) {
+    impl = noticeChecked(impl);
     const unknown = Object.keys(impl).filter(k => !NATIVE_NAMES.has(k) && !HOST_ONLY.has(k));
     const without = new Set(opts.without ?? []);
     if (unknown.length) throw new Error(`harness: __native has no ${unknown.join(", ")} (core/js.cpp install_native)`);
