@@ -217,7 +217,7 @@ export default host => ({
 
 - `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
-- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `ask` and `gaveUp` are taken.
+- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `gaveUp` is taken.
 - `connected()` and `disconnected()` are explained above.
 - `host.sendClient(...)` is `host.send` to the client even if the system side has the feature.
 - `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
