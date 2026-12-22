@@ -47,7 +47,7 @@ check("a bare word only names attachment options", parseArgs(att, "url n"), []);
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 const answer = name => globalThis.__cinderFileDone(dialogs.shift(), name, "", new Uint8Array([1, 2]).buffer);
 const bot = [];
-FluxDispatcher.subscribe("MESSAGE_CREATE", a => { if (a.message?.flags === 64) bot.push(a.message.content); });
+FluxDispatcher.subscribe("MESSAGE_CREATE", a => { if (a.message?.flags & 64) bot.push(a.message.content); });
 const files = () => UploadAttachmentStore.getUploads("10", 5).map(u => u.filename);
 const gates = [], read = [];
 registerCommand({
@@ -147,10 +147,12 @@ check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
 
     // What the plugin sends itself, after an await: a message, a change, a file (/petpet makes its picture first).
     const [{ sendMessage }, { sendFiles }, { RestAPI }] = await bundle(["@utils/discord", "@api/Upload", "@webpack/common"]);
+    ready("2");   // these modules come with stores of their own, which haven't heard yet who is signed in
     let go, out;
     const own = { name: "own", description: "x", inputType: 0, execute: () => new Promise(r => { go = r; }).then(f => f()).then(() => { out = "sent"; }, e => { out = e.name; }) };
     const late2 = async (send, between, times = 1) => {
-        registerCommand(own); posts.length = toasts.length = 0; out = undefined;
+        C.runAs("Own", registerCommand, undefined, own);   // a plugin's: whose code runs is followed over each await
+        posts.length = toasts.length = 0; out = undefined;
         C.runCommand("/own", "10"); await settle();
         await between?.(); go(send); await settle();
         unregisterCommand("own");
