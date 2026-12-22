@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate host keys markdown rest stores timers ui url welcome",
+        "cinder": "canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -1957,13 +1957,19 @@
     // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
     // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
     // it wasn't saved. A forum post and a slash command the same way: without a title, or a type,
-    // Discord turns "{}" down (400), so no post is made and no bot is asked. Only these routes:
-    // "{}" means something else everywhere else.
-    const refusable = key => !hostFull() && STOPPABLE.has(key);
+    // Discord turns "{}" down (400), so no post is made and no bot is asked. Only these routes, and
+    // those a protecting plugin names in its `httpRefusable` (NoTrack: /science, /metrics/v2, whose
+    // answer nobody waits for): "{}" means something else everywhere else.
+    const refusable = key => !hostFull() && (STOPPABLE.has(key) || refusedFor(key));
+    // A route a protecting plugin that is on (running or not) lets be sent as "{}" when it can't do
+    // its work on it: failing, cut off, or not running. Quietly: no note, nobody sent it by hand.
+    const refusedFor = key => key.startsWith("req:") && plugins.some(p => Array.isArray(p.httpRefusable)
+        && p.httpRefusable.includes(key.slice(4)) && protects(p.name) && (p.started || isEnabled(p)));
     const REFUSED = "{}";
     // What the host gets for a request that must not go: "CANCEL" where it can stop it, else REFUSED.
     const stopped = () => hostFull() ? "CANCEL" : REFUSED;
     function stopToast(key, text) {
+        if (!STOPPABLE.has(key) && refusedFor(key)) return;
         const what = key === "req:PATCH /channels/:id/messages/:id" ? "Edit not saved"
             : key === THREAD_KEY ? "Post not made" : key === COMMAND_KEY ? "Command not sent" : "Not sent";
         try {
