@@ -1039,7 +1039,14 @@ def launch_once(a):
         log.info("--retry: forgetting remembered build failures and crashes")
         update_state(lambda st: (st["failed"].clear(), st["crashes"].clear(), [m.pop(k, None) for m in st["in_place"].values() for k in ("undone", "refused")]))
     update_state(tidy_state)
-    cfg = load_config()
+    cfg = end_of_skip(a, load_config(), look=False)
+    kept = None if a.stock or a.gate_only else kept_copy(a, cfg)
+    if kept:
+        log.info("Discord has removed %s, which is pinned: going on with Cinder's copy of it", kept)
+        if a.build_only:
+            return 0
+        dst, src = os.path.join(a.out, kept), os.path.join(a.source, buildinfo.pick_version(a.source) or kept)
+        return start_watched(a, src, app_exe_path(dst), kept.removeprefix("phoenix-"), run_key(dst))
     in_place = in_place_on(a.source, cfg)
     name = current_build(a, cfg)
     if not name:
@@ -1335,9 +1342,11 @@ def watch(a):
                 updates.end()
                 return 0
             updates.round(a, cfg)
+            cfg = end_of_skip(a, cfg)
             name = pick_build(a.source, cfg)
             # (in place, Discord's updates are asked about before they are there: DiscordUpdates)
-            if name and name not in asked and cfg.get("check_update") and not in_place_on(a.source, cfg) and needs_build(a, cfg, name):
+            if name and name not in asked and cfg.get("check_update") and not in_place_on(a.source, cfg) and \
+                    not kept_copy(a, cfg) and needs_build(a, cfg, name):
                 # A Discord build Cinder has not built yet: let the installer check that a Cinder
                 # release supports it, and ask what to do when none does (it may pause Cinder).
                 asked.add(name)
@@ -1345,7 +1354,7 @@ def watch(a):
                 cfg = load_config()
                 name = pick_build(a.source, cfg)
             current = name   # the update check wants it even while Cinder is paused for it
-            if name and is_paused(cfg, name) and not in_place_on(a.source, cfg):
+            if name and is_paused(cfg, name) and not in_place_on(a.source, cfg) or kept_copy(a, cfg):
                 name = None
             if name:
                 phash = buildinfo.patcher_hash()
@@ -1795,6 +1804,10 @@ def update_discord_state(fn):
 
 def choose_discord_update(build, choice):
     """The user's answer, from the window or Cinder's Updater page. False when it is about another build."""
+    if choice == discord_updates.NOW and load_config().get("pin") and build is None:       # a skip with Cinder's copy
+        set_config(pin=None)
+        update_state(lambda st: st.pop("skipped", None))
+        return True
     update_discord_state(lambda st: discord_updates.chosen(st, build, choice, time.time()))
     took = load_state()["discord_update"].get("choice") == choice and load_state()["discord_update"].get("build") == build
     log.info("discord update: %s: %s%s", build, choice, "" if took else " (ignored: another build is out by now)")
@@ -1880,6 +1893,54 @@ def running_build(a):
     return None
 
 
+# --- a skipped update for people who use Cinder's copy of Discord (launcher.json "pin")
+
+def kept_copy(a, cfg):
+    """The pinned build's name when Discord has removed that build from its own folder: Cinder's copy of it
+    is complete and goes on working. None when there is no such copy, or no need for it."""
+    pin = cfg.get("pin")
+    if not isinstance(pin, str) or not buildinfo.parse_version(pin) or in_place_on(a.source, cfg) or \
+            os.path.isfile(app_exe_path(os.path.join(a.source, pin))):
+        return None
+    folder = os.path.join(a.out, pin)
+    try:
+        with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        good = info.get("status") == "ok" and info.get("version") == pin and info.get("runtime")
+    except (OSError, ValueError, AttributeError):
+        return None
+    return pin if good and all(os.path.isfile(p) for p in (app_exe_path(folder), os.path.join(folder, "vpcore.dll"),
+                                                           os.path.join(folder, "vp-symbols.json"))) else None
+
+
+def end_of_skip(a, cfg, now=None, look=True):
+    """A pin holds until Cinder supports a newer build that Discord has, at most discord_updates.ASK_AGAIN:
+    nobody stays on an old Discord for ever. Takes it out of launcher.json then, and returns the new
+    config. look: also ask for a signed map of the newer build, at most once an hour."""
+    pin, now = cfg.get("pin"), time.time() if now is None else now
+    newest = buildinfo.pick_version(a.source)
+    if not isinstance(pin, str) or in_place_on(a.source, cfg) or not newest or \
+            not discord_updates.is_newer(newest.removeprefix("phoenix-"), pin.removeprefix("phoenix-")):
+        return cfg
+    st = load_state().get("skipped")
+    if not isinstance(st, dict) or st.get("pin") != pin or discord_updates._since(st, "at", now) is None:
+        st = {"pin": pin, "at": int(now)}
+        update_state(lambda s: s.__setitem__("skipped", st))
+    why = None
+    if discord_updates._since(st, "at", now) >= discord_updates.ASK_AGAIN:
+        why = "two weeks are over"
+    elif look and (discord_updates._since(st, "looked", now) or discord_updates.MAP_EVERY) >= discord_updates.MAP_EVERY:
+        update_state(lambda s: s.__setitem__("skipped", {**st, "looked": int(now)}))
+        if in_place_build(os.path.join(a.source, newest), a).signed_map()[0] is not None:
+            why = f"Cinder supports {newest} now"
+    if why is None:
+        return cfg
+    log.info("the skipped Discord update comes back (%s): %s is no longer kept", why, pin)
+    set_config(pin=None)
+    update_state(lambda s: s.pop("skipped", None))
+    return load_config()
+
+
 NOT_PATCHED = "not patched in place yet"
 
 
@@ -1887,8 +1948,8 @@ def note_without_cinder(a, name, reason):
     """Discord updated itself and was opened before Cinder could get the new build ready: said once per
     build, and once more when it is ready. reason: needs_build's."""
     st, number = load_state()["discord_update"], name.removeprefix("phoenix-")
-    if reason is None:
-        if st.get("last") != name:
+    if reason is None:      # (that is also a build left alone on purpose: stock, and it stays so)
+        if st.get("last") != name and in_place_build(os.path.join(a.source, name), a).memo.get("patched"):
             update_discord_state(lambda st: {**st, "last": name})
             if st.get("noted") == name:
                 say(f"Discord {number} is ready: it opens with Cinder again.")
@@ -2042,6 +2103,9 @@ def _doctor_report(a):
                                    runtime_root=os.path.join(LOCAL, "Cinder"))
     update = in_place_on(a.source, a.config) and discord_updates.status(
         load_state()["discord_update"], name.removeprefix("phoenix-") if name else None, time.time())
+    kept = kept_copy(a, a.config)
+    if kept and name:
+        update = f"Discord {name.removeprefix('phoenix-')} is installed, but its update is skipped: Cinder opens {kept.removeprefix('phoenix-')}"
     if update:
         report += f"\n{update}"
     if not a.share:

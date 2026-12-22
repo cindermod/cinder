@@ -326,6 +326,9 @@ def test_a_session_without_cinder_is_said_once(w, monkeypatch, there_is_a_map):
     assert len(said) == 1 and "runs without Cinder for now" in said[0]
     assert ("next time you close Discord" in said[0]) == there_is_a_map != ("doesn't support this version yet" in said[0])
     note(None)
+    assert len(said) == 1                                       # left alone on purpose: it isn't ready
+    cinder.update_state(lambda st: st["in_place"].__setitem__(w.src, {"patched": True}))
+    note(None)
     note(None)
     assert len(said) == 2 and "opens with Cinder again" in said[1]
 
@@ -369,3 +372,68 @@ def test_the_feed(monkeypatch):
     with pytest.raises(OSError):
         du.newest("stable", feed({"full": {"host_version": [2, 0, 102000]}}, "https://example.com/x"))
     assert updater.CHECK_EVERY >= du.FEED_EVERY
+
+
+# --- a skipped update with Cinder's copy of Discord
+
+@pytest.fixture
+def copy(w, monkeypatch):
+    """A copy of 101989 made by Cinder, pinned; Discord has replaced its own by 102000."""
+    monkeypatch.setattr(cinder, "run_patcher", lambda *a, **k: (False, "not here"))
+    w.config(pin=BUILD)
+    w.kept = os.path.join(w.out, BUILD)
+    for n in ("Discord.exe", "vpcore.dll", "vp-symbols.json"):
+        T.write(os.path.join(w.kept, n), b"{}")
+    T.write(os.path.join(w.kept, "build.json"), ('{"status": "ok", "runtime": true, "version": "%s"}' % BUILD).encode())
+    os.rename(w.src, os.path.join(w.source, "phoenix-" + NEW))
+    T.write(os.path.join(w.source, "install-state", "phoenix.toml"), f'next = "{NEW}"\n'.encode())
+    w.maps, w.find_map = [], lambda *a, **k: (None, None, ["no map"])
+    w.mp.setattr(im.Build.__init__, "__defaults__", (None, w.find_map, None))
+    w.a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    return w
+
+
+def test_a_skipped_update_holds_after_discord_removed_the_old_build(copy):
+    w = copy
+    w.run()
+    assert w.started[-1][0] == os.path.join(w.kept, "Discord.exe") and w.boxes == []
+    assert w.run("--build-only") == 0
+    w.run("--stock")
+    assert w.started[-1][0] == os.path.join(w.source, "phoenix-" + NEW, "Discord.exe")       # asked for
+
+
+@pytest.mark.parametrize("damage", ["vpcore.dll", "Discord.exe", "build.json"])
+def test_a_copy_that_is_not_complete_is_not_kept(copy, damage):
+    os.remove(os.path.join(copy.kept, damage))
+    assert cinder.kept_copy(copy.a, cinder.load_config()) is None
+
+
+def test_a_skip_with_the_copy_ends_after_two_weeks(copy):
+    w = copy
+    for day in (0, 1, 13):
+        assert cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + day * DAY).get("pin") == BUILD
+    assert "pin" not in cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 14 * DAY)
+    assert "pin" not in cinder.load_config() and cinder.pick_build(w.source, cinder.load_config()) == "phoenix-" + NEW
+
+
+def test_a_skip_with_the_copy_ends_when_cinder_supports_the_new_build(copy, monkeypatch):
+    w, looks, there = copy, [], [False]
+    monkeypatch.setattr(im.Build, "signed_map", lambda b, **k: (looks.append(b.number), ({} if there[0] else None, None))[1])
+    for t in range(0, 7200, 600):
+        assert cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + t).get("pin") == BUILD
+    assert looks == [NEW, NEW]                                  # once an hour
+    cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 9000, look=False)
+    assert len(looks) == 2                                      # never at a start: that must not wait for a server
+    there[0] = True
+    assert "pin" not in cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 9000)
+
+
+def test_a_skip_with_the_copy_can_be_taken_back(copy):
+    assert cinder.main(["--discord-update", "now"]) == 0
+    assert "pin" not in cinder.load_config()
+
+
+def test_a_pin_without_a_newer_discord_stays(w):
+    w.config(pin=BUILD)
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    assert cinder.end_of_skip(a, cinder.load_config(), now=NOW + 90 * DAY).get("pin") == BUILD
