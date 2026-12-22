@@ -907,20 +907,27 @@ fetch() {
 }
 
 # wget_https URL DEST: only follows https redirects, as curl does with --proto-redir. wget takes one step
-# at a time (--max-redirect=0) and says with -S where the next one is. TLSv1_2 means 1.2 or newer, in wget and in
-# wget2 (a wget built with OpenSSL before 1.1.0 uses exactly 1.2).
+# at a time (--max-redirect=0) and says with -S where the next one is: its --https-only doesn't count for redirects.
+# In wget2 (Fedora's wget) it does, and -S says nothing about a redirect without a text, so wget2 follows them itself.
+# TLSv1_2 means 1.2 or newer in both (a wget built with OpenSSL before 1.1.0 uses exactly 1.2).
 wget_https() {
-   wh_url=$1 wh_n=0
+   wh_url=$1 wh_n=0 wh_steps="-S --max-redirect=0"
+   case $(wget --version 2>/dev/null) in *"GNU Wget2"*) wh_steps="--max-redirect=10 --no-metalink" ;; esac
+   : >"$2" || return 1   # (nothing old may look like the answer)
    while [ "$wh_n" -lt 10 ]; do
       wh_n=$((wh_n + 1))
       if [ -n "${net_by:-}" ]; then
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
-         by_deadline wget -q -S --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else wget -q -S --https-only --secure-protocol=TLSv1_2 --max-redirect=0 -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+         by_deadline wget -q --https-only --secure-protocol=TLSv1_2 $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
+      else wget -q --https-only --secure-protocol=TLSv1_2 $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
-      [ "$wh_rc" = 0 ] && return 0
       cat "$work/wget.txt" >>"$log"
+      if [ "$wh_rc" = 0 ]; then
+         [ -s "$2" ] && return 0
+         vlog "nothing came: an empty file, too many redirects or one that isn't https"   # (no error for wget2)
+         return 1
+      fi
       wh_to=$(tr -d '\r' <"$work/wget.txt" | sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
       case $wh_to in
          '') return "$wh_rc" ;;

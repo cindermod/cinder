@@ -75,6 +75,7 @@ def test_install_ps1(servers, shell):
 
 WGET = r"""#!/bin/sh
 # a stand-in: https addresses only, says where a redirect goes as wget -S does, and exits 8 for one
+[ "$1" = --version ] && { echo "GNU Wget 1.21.4 built on linux-gnu."; exit 0; }
 echo "$*" >>"$T/calls"
 while [ $# -gt 1 ]; do case $1 in -O) out=$2 ;; esac; shift; done
 say() { printf '  HTTP/1.1 302 Found\r\n  %s\r\n' "$1" >&2; : >"$out"; exit 8; }
@@ -87,19 +88,38 @@ case $1 in
    https://a/relative) say "Location: text" ;;
    https://a/circle) say "Location: https://a/circle" ;;
    https://a/down) exit 4 ;;
+   https://a/empty) : >"$out" ;;
    *) echo "asked for $1" >>"$T/wrong"; exit 1 ;;
 esac
 """
+# wget2: goes to the end itself, and one it doesn't follow is no error: exit 0, nothing written and nothing said
+WGET2 = r"""#!/bin/sh
+[ "$1" = --version ] && { echo "GNU Wget2 2.1.0 - multithreaded metalink/file/website downloader"; exit 0; }
+echo "$*" >>"$T/calls"
+case " $* " in *" --https-only "*" --max-redirect=10 "*) ;; *) echo "asked for $*" >>"$T/wrong" ;; esac
+while [ $# -gt 1 ]; do case $1 in -O) out=$2 ;; esac; shift; done
+case $1 in
+   https://a/full | https://a/host | https://a/path | https://a/text | https://a/relative) echo text >"$out" ;;
+   https://a/away | https://a/circle | https://a/empty) ;;
+   https://a/down) exit 4 ;;
+   *) echo "asked for $1" >>"$T/wrong"; exit 1 ;;
+esac
+"""
+STEPS = {WGET: ["full 0 text 2", "host 0 text 2", "path 0 text 2", "text 0 text 1", "away 1 1", "relative 1 1", "circle 1 10",
+                "down 4 1", "empty 1 1"],
+         WGET2: ["full 0 text 1", "host 0 text 1", "path 0 text 1", "text 0 text 1", "away 1 1", "relative 0 text 1", "circle 1 1",
+                 "down 4 1", "empty 1 1"]}
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
 @pytest.mark.parametrize("deadline", ["", "net_by=$(($(date +%s) + 60)); "])
-def test_install_sh_with_wget(tmp_path, deadline):
+@pytest.mark.parametrize("program", [WGET, WGET2], ids=["wget", "wget2"])
+def test_install_sh_with_wget(tmp_path, deadline, program):
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
     functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "by_deadline"))
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "wget").write_text(WGET, newline="\n")
+    (tmp_path / "bin" / "wget").write_text(program, newline="\n")
     os.chmod(tmp_path / "bin" / "wget", 0o755)
     script = tmp_path / "run.sh"
     script.write_text(functions + r"""
@@ -108,8 +128,8 @@ need() { [ "$1" = wget ]; }
 local_ok() { return 1; }
 vlog() { echo "$*" >>"$log"; }
 """ + deadline + r"""
-for p in full host path text away relative circle down; do
-   rm -f got; : >calls
+for p in full host path text away relative circle down empty; do
+   echo old >got; : >calls
    if fetch "https://a/$p" got; then rc=0; else rc=$?; fi
    echo "$p $rc $(cat got 2>/dev/null) $(grep -c . calls)"
 done
@@ -119,9 +139,10 @@ cat log
 """, newline="\n")
     r = subprocess.run(["sh", "run.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=120)
     out = [" ".join(ln.split()) for ln in r.stdout.splitlines()]
-    assert out[:9] == ["full 0 text 2", "host 0 text 2", "path 0 text 2", "text 0 text 1", "away 1 1", "relative 1 1",
-                       "circle 1 10", "down 4 1", "http refused"], r.stdout + r.stderr
-    assert "redirected to http://b/text (not https)" in out and "too many redirects" in out
+    assert out[:10] == [*STEPS[program], "http refused"], r.stdout + r.stderr
+    if program == WGET:
+        assert "redirected to http://b/text (not https)" in out and "too many redirects" in out
+    assert "nothing came: an empty file, too many redirects or one that isn't https" in out
     assert not any("asked for" in ln for ln in out)
 
 
@@ -132,8 +153,8 @@ def test_curl_only_follows_https_too():
             for i, line in enumerate(f, 1):
                 if re.search(r"^[^#]*\bcurl -", line):
                     assert "--proto '=https' --proto-redir '=https' --tlsv1.2" in line, f"{name}:{i}"
-                if re.search(r"^[^#]*\bwget -", line):
-                    assert "--https-only --secure-protocol=TLSv1_2 --max-redirect=0" in line, f"{name}:{i}"
+                if re.search(r"^[^#]*\bwget -(?!-version)", line):
+                    assert re.search(r"--https-only --secure-protocol=TLSv1_2 (--max-redirect=0|\$wh_steps) ", line), f"{name}:{i}"
 
 
 OLD_WGET = r'''#!/bin/sh
