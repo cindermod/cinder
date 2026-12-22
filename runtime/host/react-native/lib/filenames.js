@@ -9,6 +9,7 @@ import { endingOf } from "../../../js/cinder/fileTypes.js";
 const LIMIT = 300;
 const places = new Map();   // the place of an upload -> the name it was uploaded under
 const renamed = new Set();  // those of them where that isn't the name Discord had
+const made = new Set();     // the names that plugins gave to Discord's own objects, without their endings
 const storage = new Set();  // where Discord said that those files themselves go: addresses without their query
 
 const ending = name => endingOf(unmarked(name));
@@ -49,6 +50,7 @@ function slotOf(file, key) {
 export function rename(file, name) {
     const at = slotOf(file, "filename"), device = at.read();
     let now = markOf(device) + unmarked(name);
+    if (unmarked(name) !== unmarked(device)) made.add(base(unmarked(name)));
     const begun = () => typeof file.status === "string" && file.status !== "NOT_STARTED";
     at.cover(() => now, next => {
         if (typeof next !== "string") return;
@@ -188,8 +190,9 @@ export function uploaded(body, answer, message, own) {
         if (!file) return;
         places.set(place.upload_filename, file.filename);
         const was = isObject(own) && Array.isArray(own.files) && own.files[files.indexOf(file)];
-        if (was && was.filename !== file.filename) renamed.add(place.upload_filename);
-        for (const all of [places, renamed]) if (all.size > LIMIT) all.delete(all.keys().next().value);
+        // The request had the made-up name from the start when the plugins named the object before.
+        if (was && was.filename !== file.filename || made.has(base(unmarked(file.filename)))) renamed.add(place.upload_filename);
+        for (const all of [places, renamed, made]) if (all.size > LIMIT) all.delete(all.keys().next().value);
         if (typeof place.upload_url === "string") storage.add(bare(place.upload_url));
         if (storage.size > LIMIT) storage.delete(storage.keys().next().value);
     });

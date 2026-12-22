@@ -356,10 +356,12 @@
     // Whose a message is: the account of the command or tap it belongs to, else the one that is there now. Gives a function to
     // call right before something is sent: it throws, and tells the user, when another account is there by then.
     const sender = () => {
-        const mine = ask ? ask.account : account(), name = ask?.name ?? "A message";
+        const by = ask, mine = by ? by.account : account();
         return () => {
             if (mine === account()) return;
-            N.toast?.(`${name} wasn't sent, because you switched the account`, 2);
+            // Once for a command, however often it tries.
+            if (!by?.told) N.toast?.(`${by?.name ?? "A message"} wasn't sent, because you switched the account`, 2);
+            if (by) by.told = true;
             throw Object.assign(new Error("not sent, the account was switched"), { name: "AccountSwitched" });
         };
     };

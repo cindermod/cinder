@@ -17,6 +17,7 @@ import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
+import { hostHas } from "cinder/host";
 import { addSlotProvider, removeSlotProvider } from "cinder/ui";
 import { ChannelStore, ContextMenuApi, FluxDispatcher, Menu } from "@webpack/common";
 
@@ -118,7 +119,7 @@ export function syncPins(force = true) {
 }
 
 function resort() {
-    if (!Native.setPins) return;   // a phone's host asks for dmSections instead
+    if (!Native.setPins || !hostHas("gateway.inject")) return;   // a phone's host asks for dmSections instead
     // Phoenix re-sorts its DM list only while handling an event; a call ending in a channel that
     // does not exist is one that changes nothing else.
     FluxDispatcher.dispatch({ type: "CALL_DELETE", d: { channel_id: "1" } });
