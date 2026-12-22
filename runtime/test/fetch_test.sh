@@ -8,6 +8,9 @@ out=${TMPDIR:-/tmp}/cinder-fetch-test.$$
 ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -pthread $SAN_FLAGS -ffunction-sections -Wl,--gc-sections \
     -I. -Ithird_party/json -Iplatform/linux/include \
     test/fetch_test.cpp platform/linux/os.cpp -o "$out" -ldl
+# In libcurl's place: refuses options (test/fake_libcurl.cpp)
+mkdir "$out.lib"
+${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra -shared -fPIC test/fake_libcurl.cpp -o "$out.lib/libcurl.so.4" -ldl
 # A server on a free port: /redirect answers 302 to /final, /final answers "final".
 port_file=$out.port
 python3 -I -c '
@@ -27,6 +30,15 @@ open(sys.argv[1], "w").write(str(s.server_address[1]))
 s.serve_forever()
 ' "$port_file" &
 server=$!
-trap 'kill $server 2>/dev/null; rm -f "$out" "$port_file"' EXIT
+trap 'kill $server 2>/dev/null; rm -f "$out" "$port_file" "$out.lib/libcurl.so.4"; rmdir "$out.lib"' EXIT
 for i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$port_file" ] && break; sleep 0.2; done
-"$out" "$(cat "$port_file")"
+port=$(cat "$port_file")
+"$out" "$port"
+for refuses in nothing names "redirect limits" limits tls body; do
+    (unset FAKE_CURL_REAL; FAKE_CURL_REFUSES=$refuses LD_LIBRARY_PATH="$out.lib" "$out" "$port")
+done
+real=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p | awk '$1 == "libcurl.so.4" && /x86-64/ { print $NF; exit }')
+[ -n "$real" ] || { echo "no libcurl.so.4 found"; exit 1; }
+for refuses in nothing names "redirect limits"; do
+    FAKE_CURL_REAL=$real FAKE_CURL_REFUSES=$refuses LD_LIBRARY_PATH="$out.lib" "$out" "$port"
+done

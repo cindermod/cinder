@@ -1,9 +1,11 @@
 // The fetch worker (platform/linux/os.cpp's libcurl one) against a local server, without Phoenix:
 // redirects followed by default, returned as they are with cinder_fetch_no_redirect, and the
-// link schemes __native.openUrl accepts (core/link_schemes.h). Built and run by
-// test/fetch_test.sh (Linux), which starts the server.
+// link schemes __native.openUrl accepts (core/link_schemes.h). Then with test/fake_libcurl.cpp in
+// libcurl's place, which refuses options as other versions do. Built and run by test/fetch_test.sh
+// (Linux), which starts the server.
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <mutex>
 #include <string>
 #include "core/fetch.h"
@@ -33,11 +35,42 @@ static FetchResult wait(void (*fn)(std::string, std::string, std::vector<std::pa
 }
 static bool has(const std::string& s, const std::string& part) { return s.find(part) != std::string::npos; }
 
+// With the fake libcurl: which options a request goes out with, or that it doesn't go out. The fake
+// answers with what was set.
+static int options(const std::string& refuses) {
+    auto get = [](auto fn, const char* method = "GET") { return wait(fn, method, "https://example.invalid/"); };
+    FetchResult a = get(cinder_fetch), b = get(cinder_fetch_no_redirect), c = get(cinder_fetch, "POST");
+    if (refuses == "nothing" || refuses == "names") {
+        std::string by = refuses == "names" ? "bits" : "names";
+        CHECK(a.body == "tls>=1.2 allowed:http,https/" + by + " redirects:https/" + by);
+        CHECK(b.body == "tls>=1.2 allowed:http,https/" + by + " redirects:none");
+        CHECK(c.body == b.body);
+    } else if (refuses == "redirect limits") {
+        CHECK(a.status == 200 && a.body == "tls>=1.2 allowed:http,https/names redirects:none");
+        CHECK(b.body == a.body && c.body == a.body);
+    } else {   // "limits", "tls", "body": no request at all
+        for (auto* r : {&a, &b, &c}) CHECK(r->status == 0 && r->body.empty() && has(r->error, "libcurl refused option"));
+    }
+    printf("libcurl that refuses %s: %d/%d passed\n", refuses.c_str(), g_checks - g_failed, g_checks);
+    return g_failed ? 1 : 0;
+}
+
+// The real libcurl behind the fake one, against the server.
+static int through(const std::string& refuses, const std::string& base) {
+    FetchResult a = wait(cinder_fetch, "GET", base + "/redirect"), b = wait(cinder_fetch, "GET", base + "/final");
+    if (refuses == "redirect limits") CHECK(a.status == 302 && a.body.empty());   // as with cinder_fetch_no_redirect
+    else CHECK(a.status == 0 && has(a.error, "protocol"));
+    CHECK(b.status == 200 && b.body == "final");
+    printf("real libcurl, refusing %s: %d/%d passed\n", refuses.c_str(), g_checks - g_failed, g_checks);
+    return g_failed ? 1 : 0;
+}
+
 int main(int argc, char** argv) {
     if (argc < 2) { printf("usage: fetch_test <port>\n"); return 2; }
     std::string base = std::string("http://127.0.0.1:") + argv[1];
+    if (const char* refuses = getenv("FAKE_CURL_REFUSES")) return getenv("FAKE_CURL_REAL") ? through(refuses, base) : options(refuses);
 
-    // default: followed, and only to https (CURLOPT_REDIR_PROTOCOLS_STR), so this http redirect
+    // default: followed, and only to https (limit_protocols), so this http redirect
     // is an error rather than the 302
     FetchResult a = wait(cinder_fetch, "GET", base + "/redirect");
     CHECK(a.status == 0 && has(a.error, "protocol"));

@@ -267,8 +267,9 @@ struct Curl {
 enum {
     CURLOPT_WRITEDATA = 10001, CURLOPT_URL = 10002, CURLOPT_POSTFIELDS = 10015, CURLOPT_USERAGENT = 10018,
     CURLOPT_HTTPHEADER = 10023, CURLOPT_HEADERDATA = 10029, CURLOPT_CUSTOMREQUEST = 10036,
-    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
+    CURLOPT_ACCEPT_ENCODING = 10102, CURLOPT_TIMEOUT = 13, CURLOPT_SSLVERSION = 32, CURLOPT_NOBODY = 44, CURLOPT_FOLLOWLOCATION = 52,
     CURLOPT_CONNECTTIMEOUT = 78, CURLOPT_NOSIGNAL = 99, CURLOPT_PROTOCOLS_STR = 10318, CURLOPT_REDIR_PROTOCOLS_STR = 10319,
+    CURLOPT_PROTOCOLS = 181, CURLOPT_REDIR_PROTOCOLS = 182,
     CURLOPT_WRITEFUNCTION = 20011, CURLOPT_HEADERFUNCTION = 20079, CURLOPT_POSTFIELDSIZE_LARGE = 30120,
     CURLINFO_RESPONSE_CODE = 0x200002,
 };
@@ -304,6 +305,12 @@ size_t on_header(char* p, size_t sz, size_t n, void* ud) {
     return sz * n;
 }
 
+// Limits what a request (or its redirects) may use. The options that take names came with libcurl 7.85;
+// an older one refuses them and takes bits (CURLPROTO_*). False: it takes neither, so there is no limit.
+bool limit_protocols(Curl& c, CURL* h, int by_name, const char* names, int by_bits, long bits) {
+    return c.easy_setopt(h, by_name, names) == 0 || c.easy_setopt(h, by_bits, bits) == 0;
+}
+
 FetchResult run(const std::string& method, const std::string& url,
                 const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
@@ -314,28 +321,38 @@ FetchResult run(const std::string& method, const std::string& url,
     if (!h) { r.error = "curl_easy_init failed"; return r; }
     curl_slist* hs = nullptr;
     for (auto& [k, v] : headers) hs = c.slist_append(hs, (k + ": " + v).c_str());
-    c.easy_setopt(h, CURLOPT_URL, url.c_str());
-    c.easy_setopt(h, CURLOPT_USERAGENT, "Cinder");
-    c.easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
-    c.easy_setopt(h, CURLOPT_CONNECTTIMEOUT, 10L);
-    c.easy_setopt(h, CURLOPT_TIMEOUT, 60L);
-    c.easy_setopt(h, CURLOPT_FOLLOWLOCATION, follow && fetch_can_follow(method, url, headers, body) ? 1L : 0L);
-    c.easy_setopt(h, CURLOPT_PROTOCOLS_STR, "http,https");
-    c.easy_setopt(h, CURLOPT_REDIR_PROTOCOLS_STR, "https");
-    c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
-    if (method == "HEAD") c.easy_setopt(h, CURLOPT_NOBODY, 1L);
-    else if (method != "GET") c.easy_setopt(h, CURLOPT_CUSTOMREQUEST, method.c_str());
-    if (!body.empty()) {
-        c.easy_setopt(h, CURLOPT_POSTFIELDS, body.data());
-        c.easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, (long long)body.size());
+    int refused = 0;   // an option the request must not go out without
+    auto must = [&](int option, auto value) { if (c.easy_setopt(h, option, value) != 0 && !refused) refused = option; };
+    must(CURLOPT_URL, url.c_str());
+    must(CURLOPT_NOSIGNAL, 1L);
+    must(CURLOPT_CONNECTTIMEOUT, 10L);
+    must(CURLOPT_TIMEOUT, 60L);
+    must(CURLOPT_SSLVERSION, 6L);   // CURL_SSLVERSION_TLSv1_2: that or newer
+    if (!limit_protocols(c, h, CURLOPT_PROTOCOLS_STR, "http,https", CURLOPT_PROTOCOLS, 1L | 2L)) refused = CURLOPT_PROTOCOLS;
+    bool redirects = follow && fetch_can_follow(method, url, headers, body);
+    if (redirects && !limit_protocols(c, h, CURLOPT_REDIR_PROTOCOLS_STR, "https", CURLOPT_REDIR_PROTOCOLS, 2L)) {
+        static std::once_flag said;
+        std::call_once(said, [] { vp_log("fetch: this libcurl can't limit redirects to https, so none are followed"); });
+        redirects = false;
     }
-    if (hs) c.easy_setopt(h, CURLOPT_HTTPHEADER, hs);
-    c.easy_setopt(h, CURLOPT_WRITEFUNCTION, &on_body);
-    c.easy_setopt(h, CURLOPT_WRITEDATA, &r);
-    c.easy_setopt(h, CURLOPT_HEADERFUNCTION, &on_header);
-    c.easy_setopt(h, CURLOPT_HEADERDATA, &r);
-    int rc = c.easy_perform(h);
-    if (rc == 0) {
+    must(CURLOPT_FOLLOWLOCATION, redirects ? 1L : 0L);
+    if (method == "HEAD") must(CURLOPT_NOBODY, 1L);
+    else if (method != "GET") must(CURLOPT_CUSTOMREQUEST, method.c_str());
+    if (!body.empty()) {
+        must(CURLOPT_POSTFIELDS, body.data());
+        must(CURLOPT_POSTFIELDSIZE_LARGE, (long long)body.size());
+    }
+    if (hs) must(CURLOPT_HTTPHEADER, hs);
+    must(CURLOPT_WRITEFUNCTION, &on_body);
+    must(CURLOPT_WRITEDATA, &r);
+    must(CURLOPT_HEADERFUNCTION, &on_header);
+    must(CURLOPT_HEADERDATA, &r);
+    c.easy_setopt(h, CURLOPT_USERAGENT, "Cinder");   // (these two may be missing)
+    c.easy_setopt(h, CURLOPT_ACCEPT_ENCODING, "");
+    int rc = refused ? 0 : c.easy_perform(h);
+    if (refused) {
+        r.error = "libcurl refused option " + std::to_string(refused);
+    } else if (rc == 0) {
         long status = 0;
         c.easy_getinfo(h, CURLINFO_RESPONSE_CODE, &status);
         r.status = (int)status;
