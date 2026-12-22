@@ -50,7 +50,12 @@ static CinderLoader *loader;
 
     loader.host = [NSMutableDictionary new];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
-    BOOL on = CinderHost.shared.changesMessages;
+    // Before anything of Cinder runs: what closed Discord the last time, if that is known.
+    CinderRecovery.explained = CinderHost.shared.crashExplained;
+    NSMutableArray *without = [CinderHost.shared.featuresOff mutableCopy];
+    BOOL on = CinderHost.shared.changesMessages && ![without containsObject:@"message.send"];
+    if (!on) [without addObject:@"message.send"];
+    [loader followApp];
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
     CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
     CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };
@@ -72,7 +77,7 @@ static CinderLoader *loader;
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { [watch leaving]; }];
 
-    BOOL hooked = CinderHookReactNative(on ? @[] : @[@"message.send"], ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
+    BOOL hooked = CinderHookReactNative(without, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
         if ([part isEqualToString:@"started"]) [CinderHost.shared prepare];
         if ([part isEqualToString:@"running"]) {
             [watch engineRuns];
@@ -95,6 +100,24 @@ static CinderLoader *loader;
 + (void)messagesHooked {
     loader.messages = CinderMessagesStateActive;
     if (loader.client) [loader describeHost];
+}
+
+// Only a crash while Discord is in front of the user says something about Cinder. Discord also ends itself
+// to switch between its clients.
+- (void)followApp {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    void (^when)(NSNotificationName, dispatch_block_t) = ^(NSNotificationName name, dispatch_block_t block) {
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { block(); }];
+    };
+    when(UIApplicationDidBecomeActiveNotification, ^{ [CinderHost.shared appIsOpen:YES]; });
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
+        when(name, ^{ [CinderHost.shared appIsOpen:NO]; });
+    when(UIApplicationDidReceiveMemoryWarningNotification, ^{ [CinderHost.shared memoryIsShort]; });
+    // The system can also start the app in the background, and end it there.
+    when(UIApplicationDidFinishLaunchingNotification, ^{
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) [CinderHost.shared appIsOpen:NO];
+    });
+    atexit_b(^{ [CinderHost.shared appIsOpen:NO]; });
 }
 
 // Discord's functions for messages are hooked. Whether its message box uses them shows with the first one.
