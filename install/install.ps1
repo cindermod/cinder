@@ -1798,6 +1798,7 @@ function Do-Uninstall {
     Box @("Cinder is uninstalled$dr", "Discord's own files were never changed.",
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
+    if ($script:StayedInApp) { Say "  These files stay, as Cinder did not put them there: $($script:StayedInApp)" }
     if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
 }
 
@@ -1822,7 +1823,11 @@ function Remove-EmptyFolder([string]$Folder) {
 # script: the same names as CinderInstaller.exe's kOurDirs and kOurFiles
 # (launcher/tests/test_uninstall_lists.py compares them). Settings, plugins, themes and the logs of the
 # launcher and the runtime stay. takeover goes only when it is empty: what is still in it was not given back.
-$CinderDirs = 'builds', 'updates', 'app.prev', 'app.new', 'app.old', 'app.failed'
+$CinderDirs = 'builds', 'updates', 'app.new'
+# app and what an install or update keeps of an earlier one. In these only Cinder's own files go: the ones in
+# their list, which comes with every release (install/make_manifest.py), and these.
+$CinderApps = 'app', 'app.prev', 'app.old', 'app.failed'
+$CinderAppFiles = 'Cinder.exe', 'vpcore.dll', 'version.txt', 'VERSION', 'CinderInstaller.exe', 'cinder-files.txt'
 $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock', 'open.lock', 'waiting.lock',
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
@@ -1839,6 +1844,51 @@ $CinderData = 'settings.json', 'settings.json.*', 'datastore.json', 'datastore.j
     'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 $script:StayedBehind = ''
 $script:StayedInPhoenix = ''
+$script:StayedInApp = ''
+
+function Is-Link([string]$Path) {
+    try { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
+}
+
+# The files Cinder put into its app folder, "/" between the parts, the list itself last (a second try needs
+# it). Lines that are not a plain path inside the folder don't count.
+function App-Names([string]$Folder) {
+    $listed = @(); $list = Join-Path $Folder 'cinder-files.txt'
+    if ([IO.File]::Exists($list)) { $listed = @([IO.File]::ReadAllLines($list)) }
+    $part = '[^\\/:*?"<>|\x00-\x1f]*[^\\/:*?"<>|\x00-\x1f. ]'
+    return @($listed | Where-Object { $_ -match "^$part(/$part)*\z" -and $_ -notin $CinderAppFiles }) + $CinderAppFiles
+}
+
+# What is in a folder, as paths inside it. A folder is only named when it is empty, linked or can't be read.
+function Files-In([string]$Folder, [string]$Before = '') {
+    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force)) {
+        $name = "$Before$($e.Name)"
+        if (-not $e.PSIsContainer -or (Is-Link $e.FullName)) { $name; continue }
+        $in = @(try { Files-In $e.FullName "$name\" } catch { })
+        if ($in.Count) { $in } else { $name }
+    }
+}
+
+# Removes Cinder's own files from its app folder, then the folder if nothing else is in it. Never looks
+# through a link. What stays is added to $script:StayedInApp.
+function Remove-App([string]$Folder) {
+    if (Is-Link $Folder) { [IO.Directory]::Delete($Folder, $false); return }
+    $dirs = @{}
+    foreach ($n in App-Names $Folder) {
+        $p = $Folder; $parts = $n.Split('/'); $linked = $false
+        for ($i = 0; $i -lt $parts.Count - 1 -and -not $linked; $i++) {
+            $p = Join-Path $p $parts[$i]
+            if (Is-Link $p) { $linked = $true } else { $dirs[$p] = $true }
+        }
+        $p = Join-Path $p $parts[-1]
+        if (-not $linked -and [IO.File]::Exists($p)) { Remove-Item -LiteralPath $p -Force }
+    }
+    foreach ($d in @($dirs.Keys | Sort-Object Length -Descending)) { try { [IO.Directory]::Delete($d, $false) } catch { } }
+    $left = @(Files-In $Folder)
+    if ($left.Count -eq 0) { [IO.Directory]::Delete($Folder, $false); return }
+    $more = $(if ($left.Count -gt 10) { " and $($left.Count - 10) more" })
+    $script:StayedInApp += "$(if ($script:StayedInApp) { '; ' })${Folder}: $(($left | Select-Object -First 10) -join ', ')$more"
+}
 
 function Remove-Cinder {
     $n = $script:LnkName
@@ -1849,7 +1899,12 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
-    foreach ($d in @('app') + $CinderDirs) {
+    $script:StayedInApp = ''
+    foreach ($d in $CinderApps) {
+        $p = Join-Path $script:CinderHome $d
+        if (Test-Path -LiteralPath $p -PathType Container) { Act "remove Cinder's files in $p" { Remove-App $p } }
+    }
+    foreach ($d in $CinderDirs) {
         $p = Join-Path $script:CinderHome $d
         # (a file of that name is not Cinder's folder)
         if (Test-Path -LiteralPath $p -PathType Container) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
@@ -1869,7 +1924,7 @@ function Remove-Cinder {
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
-            Where-Object { $_ -notin 'install.ps1', 'install.json', 'ptb', 'canary', 'phoenix' -and -not $DryRun }) -join ', ')
+            Where-Object { $_ -notin (@('install.ps1', 'install.json', 'ptb', 'canary', 'phoenix') + $CinderApps) -and -not $DryRun }) -join ', ')
     }
 }
 

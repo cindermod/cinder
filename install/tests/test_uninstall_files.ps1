@@ -8,12 +8,12 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-foreach ($name in 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix') {
+foreach ($name in 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'App-Names', 'Files-In', 'Remove-App') {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $DryRun = $false
-foreach ($name in 'CinderDirs', 'CinderFiles', 'CinderData') {
+foreach ($name in 'CinderDirs', 'CinderFiles', 'CinderData', 'CinderApps', 'CinderAppFiles') {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))
 }
@@ -27,7 +27,7 @@ function Check([string]$Name, $Got, $Want) {
 $id = 'cinder-uninstall-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
-$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\x', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
+$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.a1b2.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.a1b2.tmp', 'progress.txt')
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
@@ -93,6 +93,12 @@ try {
         }
         Check "each of the $($n - 1) steps fails$(if ($rest) { ', with all later ones' })" ($bad -join '; ') ''
     }
+    # a file of the user's in Cinder's own folder stays, and is named
+    $p = Join-Path $script:CinderHome 'app\mine.txt'; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null
+    [IO.File]::WriteAllText($p, 'mine'); [IO.File]::WriteAllText((Join-Path $script:CinderHome 'app\Cinder.exe'), 'x')
+    Remove-Cinder; Remove-UninstallEntry
+    Check 'a file of the user''s in app stays, Cinder''s goes' "$([IO.File]::ReadAllText($p)) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'app\Cinder.exe'))" 'mine False'
+    Check 'and is named' $script:StayedInApp "$(Join-Path $script:CinderHome 'app'): mine.txt"
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
     Check 'purge: only what Cinder makes' (Left) 'canary map-signing notes.txt ptb takeover'

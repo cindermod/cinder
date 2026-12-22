@@ -144,6 +144,15 @@ def write_script(src, dst):
         f.write(data)
 
 
+APP_LIST = "cinder-files.txt"   # in Windows' app folder: what an uninstall may delete there
+
+
+def app_list(names):
+    """APP_LIST's text for these files of the app folder (paths relative to it)."""
+    names = {n.replace("\\", "/") for n in names} | {"vpcore.dll"}
+    return "".join(n + "\n" for n in sorted(names - {APP_LIST}))
+
+
 def collect(dist):
     """This checkout's build outputs, renamed to asset names, into dist. Returns the names written.
     Only what was built is collected; nothing is built here."""
@@ -160,12 +169,15 @@ def collect(dist):
         stamp = os.path.join(REPO, "installer", "out", "version.txt")
         full = open(stamp, encoding="utf-8").read().strip() if os.path.isfile(stamp) else cinder_version()[1]
         with zipfile.ZipFile(os.path.join(dist, "cinder-windows-x86_64.zip"), "w", zipfile.ZIP_DEFLATED) as z:
+            packed = []
             for root, _, files in os.walk(pyi):
                 for f in sorted(files):
-                    if f.lower() == "vpcore.dll":
-                        continue   # shipped on its own
+                    if f.lower() in ("vpcore.dll", APP_LIST):
+                        continue   # shipped on its own; written below
                     full_path = os.path.join(root, f)
-                    z.write(full_path, os.path.relpath(full_path, pyi).replace("\\", "/"))
+                    packed.append(os.path.relpath(full_path, pyi).replace("\\", "/"))
+                    z.write(full_path, packed[-1])
+            z.writestr(APP_LIST, app_list(packed))
             # the build it is (X.Y.Z+hash, -dirty when built from uncommitted changes), checked by
             # tools/release.py like the Linux bundle's VERSION
             z.writestr("VERSION", full + "\n")

@@ -132,6 +132,15 @@ def freeze(icon):
     return os.path.join(work, "dist", "Cinder")
 
 
+def write_app_list(app):
+    """The list of the app folder's files, for the uninstall (install/make_manifest.py has the format)."""
+    sys.path.insert(0, os.path.join(REPO, "install"))
+    import make_manifest
+    names = [os.path.relpath(os.path.join(root, f), app) for root, _, files in os.walk(app) for f in files]
+    with open(os.path.join(app, make_manifest.APP_LIST), "w", encoding="utf-8", newline="\n") as f:
+        f.write(make_manifest.app_list(names))
+
+
 def pack(folder, path):
     n = 0
     with open(path, "wb") as f:
@@ -176,6 +185,7 @@ def main():
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
     check_brotli(app)
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
+    write_app_list(app)
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
     sys.path.insert(0, os.path.join(REPO, "tools"))

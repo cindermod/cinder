@@ -908,7 +908,8 @@ def test_collect_stamps_the_windows_zip(tmp_path):
     finally:
         make_manifest.REPO = saved
     z = os.path.join(root, "dist", NAMES[0])
-    assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd"]
+    assert sorted(zipfile.ZipFile(z).namelist()) == ["Cinder.exe", "VERSION", "_internal/x.pyd", "cinder-files.txt"]
+    assert zipfile.ZipFile(z).read("cinder-files.txt") == b"Cinder.exe\n_internal/x.pyd\nvpcore.dll\n"
     assert release.embedded_version(z, NAMES[0]) == BUILT
 
 

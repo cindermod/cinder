@@ -26,11 +26,14 @@ def cpp_list(name):
 
 
 FILES, DIRS, DATA = ps_list("CinderFiles"), ps_list("CinderDirs"), ps_list("CinderData")
+APPS, APP_FILES = ps_list("CinderApps"), ps_list("CinderAppFiles")
 
 
 def test_both_uninstallers_remove_the_same():
     assert len(FILES) > 20 and sorted(FILES) == sorted(cpp_list("kOurFiles"))
-    assert len(DIRS) > 5 and sorted(DIRS) == sorted(cpp_list("kOurDirs"))
+    assert len(DIRS) > 2 and sorted(DIRS) == sorted(cpp_list("kOurDirs"))
+    assert APPS == cpp_list("kOurApps") and "app" in APPS and not set(APPS) & set(DIRS)
+    assert APP_FILES == cpp_list("kAppFiles") and APP_FILES[-1] == "cinder-files.txt"   # last: a second try needs it
     assert len(DATA) > 15 and sorted(DATA) == sorted(cpp_list("kOurData"))
     linux = (ROOT / "patcher/linux.py").read_text(encoding="utf-8")
     if "\nDATA_NAMES = (" in linux:   # the runtime's own files have the same names everywhere
@@ -78,7 +81,7 @@ def test_the_uninstall_entry_goes_last():
 
 
 def gone(name, purge=False):
-    return any(fnmatch.fnmatchcase(name, p) for p in [*FILES, *DIRS, "app", "install.json", "install.ps1", *(DATA if purge else ())])
+    return any(fnmatch.fnmatchcase(name, p) for p in [*FILES, *DIRS, *APPS, "install.json", "install.ps1", *(DATA if purge else ())])
 
 
 def test_every_file_of_the_updater_and_launcher_is_removed():
