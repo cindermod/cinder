@@ -1167,11 +1167,18 @@ def test_purge_does_not_delete_through_a_link():
 def test_purge_says_so_when_something_stays():
     from unittest.mock import patch
     with temp_home() as h:
-        write(os.path.join(h.root, "settings.json"), "{}")
+        settings, remove = write(os.path.join(h.root, "settings.json"), "{}"), os.remove
+
+        def held(path, *a, **k):
+            if os.path.abspath(path) == os.path.abspath(settings):
+                raise PermissionError(13, "Permission denied", path)
+            return remove(path, *a, **k)
         err = io.StringIO()
-        with patch.object(linux.shutil, "rmtree"), contextlib.redirect_stderr(err):
+        with patch.object(linux.os, "remove", held), contextlib.redirect_stderr(err):
             assert linux.uninstall(h.root, purge=True, force=True) == 1
-        assert "could not remove all of" in err.getvalue() and f"removed {h.root}" not in err.getvalue()
+        assert os.path.isfile(settings)
+        said = err.getvalue()
+        assert f"not completely uninstalled: settings.json in {h.root}" in said and f"removed {h.root}" not in said, said
 
 
 def test_the_root_and_the_home_folder_are_never_the_data_folder():
