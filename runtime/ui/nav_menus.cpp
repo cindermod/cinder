@@ -574,6 +574,11 @@ using chain_icon_t = void(__fastcall*)(uint8_t* out, uint8_t* item, const uint8_
 using chain_set_click_t = void(__fastcall*)(uint8_t* out, uint8_t* slot, void* rc, const u64* vtable);
 using chain_push_t = void(__fastcall*)(uint8_t* out, uint8_t* menu, uint8_t* item);
 using rc_alloc_t = u64*(__fastcall*)(u64 align, u64 size);
+// The same over __rust_alloc(size, align), where neither rc_alloc nor ui_alloc_or_oom is a function of
+// its own (2.0.101989). Unlike those two it returns null when out of memory: append_chain checks.
+using rust_alloc_t = u64*(__fastcall*)(u64 size, u64 align);
+rust_alloc_t g_rust_alloc = nullptr;
+u64* __fastcall rc_from_rust(u64 align, u64 size) { return g_rust_alloc(size, align); }
 
 struct ChainClick { u64 seq = 0; std::string nav, plugin, id; std::function<void()> native; };
 std::mutex g_chain_mu;
@@ -633,6 +638,7 @@ void append_chain(uint8_t* menu, const Ctx& c) {
             g_chain[seq % 256] = it.disabled ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
+        if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }   // the item leaks once
         rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
         alignas(16) uint8_t slot[0x38];
         ((chain_set_click_t)g_fn[CHAIN_SET_CLICK])(slot, item + kChainSlot, rc, kChainVt);
@@ -813,6 +819,10 @@ bool nav_menus_install() {
         if (!g_fn[f] && f == RC_ALLOC && !cinder_is_baseline()) {
             g_fn[f] = cinder_symbol_opt("ui_alloc_or_oom");
             if (g_fn[f]) vp_log("menus: rc_alloc is inlined on this build, using ui_alloc_or_oom");
+            else if ((g_rust_alloc = (rust_alloc_t)cinder_symbol_opt("rust_alloc"))) {   // 2.0.101989
+                g_fn[f] = (uint8_t*)&rc_from_rust;
+                vp_log("menus: rc_alloc is inlined on this build, using rust_alloc");
+            }
         }
         if (g_fn[f]) found++;
         else if (f < KIND_BUILD || !kinds_optional) vp_log("menus: %s not found on this build", kDef[f]);
@@ -854,6 +864,8 @@ bool nav_menus_install() {
     if (g_fn[EMOJI_BUILD] && g_fn[CHAIN_ITEM_NEW] && g_fn[CHAIN_ICON] && g_fn[CHAIN_SET_CLICK] && g_fn[CHAIN_PUSH] &&
         g_fn[RC_ALLOC] && learn_chain() && hook(EMOJI_BUILD, (void*)&emoji_build_hook))
         menus++;
+    else
+        vp_log("menus: no plugin items in the emoji menu on this build");
     // The role, profile "..." and search result menus use the user menu's items (made and pushed as
     // there, each read back off the baseline).
     if (a && g_fn[ROLE_ITEM] && g_fn[ROLE_OPEN] && hook(ROLE_ITEM, (void*)&role_item_hook)) {

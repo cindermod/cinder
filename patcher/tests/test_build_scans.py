@@ -30,6 +30,7 @@ _PLUGINS_SAME = {"char_counter_remaining": 8, "char_counter_max": 0x30, "char_co
 EXPECTED = {
     "101321": {
         "symbols": {
+            "display_name_paint": 0xd147d3b, "display_name_glyphs": 0xd146b64, "paint_glyph": 0x9bbb8c0, "paint_glyph_plain": 0x9bbb500,
             "ui_deferred_into_any": 0x9e47dc0,
             "masked_link_domain_trusted": 0xf132833, "masked_link_domain_trusted_ret": 0xf125a73,
             "masked_link_download_warning": 0xaec3480, "masked_link_download_ret": 0xf1258eb,
@@ -45,10 +46,11 @@ EXPECTED = {
             "user_panels_child_call": 0x660f599,
         },
         # the user menu of item kinds is 2.0.101989's
-        "absent": ["dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+        "absent": ["display_name_paint_40", "dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "window_content_masks": None,
             "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
@@ -62,6 +64,7 @@ EXPECTED = {
     },
     "101652": {
         "symbols": {
+            "display_name_paint": 0xd5ea797, "display_name_glyphs": 0xd5e9144, "paint_glyph": 0xa926390, "paint_glyph_plain": 0xa925fe0,
             "ui_deferred_into_any": 0xaa7bc40,
             "masked_link_domain_trusted": 0x109ba5a8, "masked_link_domain_trusted_ret": 0x109ac3bc,
             "masked_link_download_warning": 0xe2d5b80, "masked_link_download_ret": 0x109ac24a,
@@ -78,11 +81,12 @@ EXPECTED = {
         },
         # absent by design: inlined since 2.0.101652 (nav_menus.cpp pushes with menu_items_grow and
         # menu_guild_items_grow, makes items with menu_item_new_inner and allocates with ui_alloc_or_oom)
-        "absent": ["dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
+        "absent": ["display_name_paint_40", "dm_list_keys", "message_menu_entry_item", "menu_user_kind_build", "menu_user_build_guild", "menu_user_build_members",
                    "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "window_content_masks": 0x2cd0,
             "idle_timer_ms": 0, "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -96,6 +100,8 @@ EXPECTED = {
     },
     "101989": {
         "symbols": {
+            "display_name_paint_40": 0xa4303f3, "display_name_glyphs": 0xa42eb58, "paint_glyph": 0xb958150, "paint_glyph_plain": 0xb957df0,
+            "rust_alloc": 0x69901c0,
             # its pattern no longer fits here: found by its scan (the hover tooltips' bubble layer)
             "ui_deferred_into_any": 0xb10ed10,
             "masked_link_domain_trusted": 0x10c2b619, "masked_link_domain_trusted_ret": 0x10c2c39e,
@@ -130,9 +136,10 @@ EXPECTED = {
         },
         # absent by design as on 2.0.101652
         # the account panel is a frame region: its cards go in through user_panels_child_call
-        "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
+        "absent": ["display_name_paint", "message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "ui_site_account_panel"],
         "derived": {
+            "window_content_masks": 0x2e68,
             "idle_timer_ms": 0x20, "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "theme_def_id": 0xc24, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,

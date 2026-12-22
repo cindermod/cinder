@@ -2760,36 +2760,54 @@ def sym_dm_list_heights(img):
 # line, from three branches); the painter hands each layer of the effect to a glyph loop that walks
 # 0x38-byte glyphs and calls Window::paint_glyph. Line numbers differ between builds (1601 on
 # 2.0.101652, 1592 on 2.0.101321), so these go by shape. Checked on both builds.
+# 2.0.101989 (2.0.102086 and 2.0.102113 alike) moved what names display_name.rs out of the canvas into
+# the functions it calls, and its glyphs are 0x40 bytes: a {dx, dy} at +0x10 is new, the rest moved up
+# by 8. There the painter has a name of its own in the map, display_name_paint_40: a Cinder that knows
+# only 0x38-byte glyphs must not hook it.
 _DISPLAY_NAME_RS = ("external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/"
                     "discord-desktop-base/src\\features_ui\\display_name.rs")
 
 
 def _display_name_paint(img):
-    """{canvas, painter, glyphs}: the display_name.rs function that calls one large function (the
-    painter, >= 0x1000 bytes) exactly three times and reads the canvas state's text at +0x70; and
-    the painter's glyph loop: a small callee that reads run+0x14/+0x18 (origin) and walks the run's
-    glyphs in 0x38-byte steps (imul [rcx + 8], 0x38)."""
+    """{canvas, painter, glyphs, glyph_size}: the display_name.rs function (or, where none fits, the
+    caller of one) that calls one large function (the painter, >= 0x1000 bytes) exactly three times
+    and reads the canvas state's text at +0x70; and the painter's glyph loop: a small callee that
+    reads run+0x14/+0x18 (origin) and walks the run's glyphs in 0x38-byte steps (imul [rcx + 8],
+    0x38) or 0x40-byte ones (shl 6, see _glyphs_40)."""
     cache = img.__dict__.setdefault("_display_name_cache", {})
     if "v" in cache:
         return cache["v"]
-    hits = []
-    for b in _location_funcs_any(img, _DISPLAY_NAME_RS):
-        e = img.func_of(b)[1]
-        body = img.disasm(b, e)
-        if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]):
-            continue
-        calls = {}
-        for x in body:
-            if x.mnemonic == "call" and x.op_str.startswith("0x"):
-                t = int(x.op_str, 16)
-                calls[t] = calls.get(t, 0) + 1
-        for t, n in calls.items():
-            try:
-                fb, fe = img.func_of(t)
-            except PatchError:
+    def canvases(funcs):
+        hits = []
+        for b in sorted(funcs):
+            e = img.func_of(b)[1]
+            body = img.disasm(b, e)
+            if not any(x.op_str.endswith("[rcx + 0x70]") for x in body[:60]):
                 continue
-            if n == 3 and fb == t and fe - fb >= 0x1000:
-                hits.append((b, t))
+            calls = {}
+            for x in body:
+                if x.mnemonic == "call" and x.op_str.startswith("0x"):
+                    t = int(x.op_str, 16)
+                    calls[t] = calls.get(t, 0) + 1
+            for t, n in calls.items():
+                try:
+                    fb, fe = img.func_of(t)
+                except PatchError:
+                    continue
+                if n == 3 and fb == t and fe - fb >= 0x1000:
+                    hits.append((b, t))
+        return hits
+    named = _location_funcs_any(img, _DISPLAY_NAME_RS)
+    hits = canvases(named)
+    if not hits:
+        callers = set()
+        for f in named:
+            for c in _call_sites(img, f):
+                try:
+                    callers.add(img.func_of(c)[0])
+                except PatchError:
+                    pass
+        hits = canvases(callers - named)
     canvas, painter = _one(hits, "display name canvas paint and effect painter")
     loops = set()
     for x in img.disasm(*img.func_of(painter)):
@@ -2803,15 +2821,24 @@ def _display_name_paint(img):
         if fb != t or fe - fb > 0x200:
             continue
         ops = [f"{y.mnemonic} {y.op_str}" for y in img.disasm(fb, fe)]
-        if any(o.startswith("imul") and o.endswith("qword ptr [rcx + 8], 0x38") for o in ops) and \
-           any(o.endswith("dword ptr [rcx + 0x14]") for o in ops) and \
-           any(o.endswith("dword ptr [rcx + 0x18]") for o in ops) and \
-           any(o.endswith("dword ptr [rcx + 0x10]") for o in ops):
-            loops.add(t)
-    glyphs = _one(loops, "display name glyph loop")
+        if not (any(o.endswith("dword ptr [rcx + 0x14]") for o in ops) and
+                any(o.endswith("dword ptr [rcx + 0x18]") for o in ops) and
+                any(o.endswith("dword ptr [rcx + 0x10]") for o in ops)):
+            continue
+        if any(o.startswith("imul") and o.endswith("qword ptr [rcx + 8], 0x38") for o in ops):
+            loops.add((t, 0x38))
+        elif any(o.endswith("qword ptr [rcx + 8]") for o in ops) and \
+                any(o.startswith("shl ") and o.endswith(", 6") for o in ops) and \
+                all(any(o.endswith(f"dword ptr [rbx + r15 + {w:#x}]") for o in ops) for w in (0x10, 0x14, 0x28, 0x2c, 0x34)):
+            loops.add((t, 0x40))
+    glyphs, size = _one(loops, "display name glyph loop")
+    if size == 0x40:
+        _glyphs_40(img, canvas, painter)
+    glyph_id = "[r8 + 0x2c]" if size == 0x38 else "[r8 + 0x34]"
     # gpui's glyph paints, which every effect ends in: the glyph loop's (window in rsi: mov rcx, rsi;
     # call), without a colour argument; and the one with a colour argument (stack +0x38), called by
-    # the painter's single-glyph helper (a small callee reading glyph +0x2c: mov rcx, rdx; call).
+    # the painter's single-glyph helper (a small callee reading the glyph id, +0x2c or +0x34: mov rcx,
+    # rdx; call).
     gl = img.disasm(*img.func_of(glyphs))
     plain = {int(x.op_str, 16) for k, x in enumerate(gl) if k and x.mnemonic == "call" and x.op_str.startswith("0x")
              and gl[k - 1].mnemonic == "mov" and gl[k - 1].op_str == "rcx, rsi"}
@@ -2827,15 +2854,83 @@ def _display_name_paint(img):
         if fb != t or fe - fb > 0x80:
             continue
         ins = img.disasm(fb, fe)
-        if not any(y.op_str.endswith("[r8 + 0x2c]") for y in ins):
+        if not any(y.op_str.endswith(glyph_id) for y in ins):
             continue
         for k, y in enumerate(ins):
             if k and y.mnemonic == "call" and y.op_str.startswith("0x") and ins[k - 1].op_str == "rcx, rdx":
                 colour.add(int(y.op_str, 16))
-    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs,
+    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs, "glyph_size": size,
                   "paint_glyph_plain": _one(plain, "glyph paint without colour"),
                   "paint_glyph": _one(colour, "glyph paint with colour")}
     return cache["v"]
+
+
+def _glyphs_40(img, canvas, painter):
+    """Refuses 0x40-byte glyphs unless the code shows everything display_name.cpp reads through them:
+    where the glyphs are made (from the canvas, at most four calls down) the font id is stored at
+    +0x18, the byte index at +0x20, x at +0x28 and the glyph id at +0x34; the painter reads the font size
+    at state+0xa4; and the canvas hands it &bounds, the window and the app on the stack each time."""
+    want = ("qword ptr [rcx + 0x18]", "qword ptr [rcx + 0x20]", "dword ptr [rcx + 0x28]", "dword ptr [rcx + 0x34]",
+            "byte ptr [rcx + 0x3c]")
+    seen, level, makers = {canvas, painter}, {canvas}, set()
+    for _ in range(4):
+        below = set()
+        for f in level:
+            for t in _calls_in(img, *img.func_of(f)):
+                try:
+                    b, e = img.func_of(t)
+                except PatchError:
+                    continue
+                if b != t or t in seen or e - b > 0x1000:
+                    continue
+                seen.add(t)
+                below.add(t)
+                if e - b <= 0x300:
+                    stores = [y.op_str for y in img.disasm(b, e) if y.mnemonic in ("mov", "movss")]
+                    if all(any(o.startswith(w + ", ") for o in stores) for w in want):
+                        makers.add(t)
+        level = below
+    _one(makers, "display name glyph maker")
+    if not any(y.op_str.endswith(" + 0xa4]") and y.mnemonic == "movss" for y in img.disasm(*img.func_of(painter))[:60]):
+        raise PatchError("display name painter: no font size at +0xa4")
+    body = img.disasm(*img.func_of(canvas))
+    sites = [k for k, y in enumerate(body) if y.mnemonic == "call" and y.op_str == hex(painter)]
+    for k in sites:
+        stores = [y.op_str for y in body[max(0, k - 16):k] if y.mnemonic == "mov"]
+        if not all(any(o.startswith(f"qword ptr [rsp + {at:#x}], ") for o in stores) for at in (0x28, 0x40, 0x48)):
+            raise PatchError("display name painter: its bounds, window and app are not where they were")
+
+
+def _display_name_part(part, size=None):
+    """Finder for one of _display_name_paint's functions, only on builds with `size`-byte glyphs if given
+    (else refused: the runtime takes the layout from the painter's name, so no anchor rule may guess it)."""
+    def find(img):
+        found = _display_name_paint(img)
+        if size and found["glyph_size"] != size:
+            raise Refused(f"this build's styled names have {found['glyph_size']:#x}-byte glyphs, not {size:#x}")
+        return found[part]
+    return find
+
+
+def _window_content_masks(img):
+    """gpui Window: offset of its content mask stack's pointer (Vec<Bounds<Pixels>>: capacity 8 before, length
+    8 after it), as the styled name painter pushes one: `mov I, [W + len]; cmp I, [W + cap]`, then the
+    pointer loaded and the index scaled by 16. 0x2cd0 on 2.0.101321 and 2.0.101652, 0x2e68 on 2.0.101989."""
+    import re
+    ins = img.disasm(*img.func_of(_display_name_paint(img)["painter"]))
+    found = set()
+    for k, x in enumerate(ins[:-1]):
+        a = re.fullmatch(r"(\w+), qword ptr \[(\w+) \+ (0x[0-9a-f]+)\]", x.op_str) if x.mnemonic == "mov" else None
+        if not a or ins[k + 1].mnemonic != "cmp":
+            continue
+        length = int(a[3], 16)
+        if length < 0x1000 or ins[k + 1].op_str != f"{a[1]}, qword ptr [{a[2]} + {length - 0x10:#x}]":
+            continue
+        after = ins[k + 2:k + 14]
+        if any(y.mnemonic == "mov" and y.op_str.endswith(f" + {length - 8:#x}]") for y in after) and \
+                any(y.mnemonic == "shl" and y.op_str.endswith(", 4") for y in after):
+            found.add(length - 8)
+    return _one(found, "content mask stack")
 
 
 # Elements above a message's text (runtime/ui/message_top.cpp). Phoenix builds a message's content
@@ -7287,6 +7382,7 @@ DERIVED_FIELDS.update({
     "app_propagate": lambda img: _listener_fields(img)["app_propagate"],
     "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
+    "window_content_masks": _window_content_masks,
     "spotify_poll_state": lambda img: _spotify_poll(img)[1],
     "idle_timer_ms": lambda img: _idle_timer(img)["off"],
     "text_run_size": _text_run_size,
@@ -7627,10 +7723,11 @@ SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "di
 # DisableCallIdle: the call idle handler's `cmp rax, 1` on the camp-in-dm answer (an instruction)
 SYMBOLS.append(("voice_call_idle_check", lambda img: _call_idle_check(img), "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
-SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
-SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
-SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
-SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+SYMBOLS.append(("display_name_paint", _display_name_part("painter", 0x38), "discord.exe"))
+SYMBOLS.append(("display_name_paint_40", _display_name_part("painter", 0x40), "discord.exe"))
+SYMBOLS.append(("display_name_glyphs", _display_name_part("glyphs"), "discord.exe"))
+SYMBOLS.append(("paint_glyph", _display_name_part("paint_glyph"), "discord.exe"))
+SYMBOLS.append(("paint_glyph_plain", _display_name_part("paint_glyph_plain"), "discord.exe"))
 # NoPendingCount: the friend request badge count, the friends + message requests total, and the
 # message request count (called, not hooked)
 SYMBOLS.append(("pending_friends_row", lambda img: _pending_counts(img)["row"], "discord.exe"))

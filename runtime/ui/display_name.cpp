@@ -14,8 +14,8 @@
 //     (at Arc+0x10) holds the name as a SmolStr at +0x50. +0xa4: the font size.
 //     Before it branches on the effect, the painter builds a run in its frame: +0 glyphs ptr, +8
 //     count, +0x10 font size, +0x14 origin x (= bounds.x), +0x18 origin y. Glyph (0x38 bytes, seen
-//     live): +0 a byte tag and +8 an index in the whole name (Option, Some only for a multi-line
-//     name, whose builder 0xd5e9800 adds the line's start; the painter tests only the byte), +0x10
+//     live): +0 a byte tag and +8 the group it is coloured with (Option; the builder of a name's lines,
+//     0xd5e9800, adds the groups of the lines before: not a place in the text), +0x10
 //     font id, +0x18 the byte it starts at in its line, +0x20/+0x24 x/y from the origin (y: the
 //     baseline), +0x28 where its room ends (the next glyph's x), +0x2c glyph id, +0x34 which pass
 //     paints it.
@@ -31,6 +31,11 @@
 //     with (gpui Window's mask stack, ptr +0x2cd0, len +0x2cd8: the length is lowered for the draw
 //     and restored; checked on 2.0.101652 and 2.0.101321, left alone elsewhere). Checked live on
 //     2.0.101652: a hovered DM row and styled friends list rows show the icon where text_paint does.
+//
+// Phoenix 2.0.101989 (painter 0xa4303f3, canvas 0xa432c5c, glyph loop 0xa42eb58): the same arguments,
+// state and run. A glyph is 0x40 bytes: the shaper's {dx, dy} at +0x10 is new, what followed moved up
+// by 8 (font id +0x18, byte +0x20, x/y +0x28/+0x2c, room end +0x30, glyph id +0x34). The map names that
+// painter display_name_paint_40, and the mask stack's place is the field window_content_masks (0x2e68).
 #include "core/session_marker.h"
 #include <windows.h>
 #include "core/seh.h"
@@ -69,6 +74,7 @@ struct Call {
     bool marker;             // the name has an icon marker
     bool pending;            // has markers, no glyph painted yet in this painter call
     size_t masks;            // the window's content mask depth when the painter was entered
+    bool whole;              // the glyphs are the whole name's (else perhaps one line's, see draw)
     float bounds[4];         // the painter's bounds
 };
 thread_local Call tl{};
@@ -100,11 +106,16 @@ struct Limiter {
 };
 Limiter g_hit_log, g_draw_log, g_path_log, g_miss_log, g_dump_log, g_mask_log;
 
-// gpui Window's content mask stack (Vec<Bounds<Pixels>>: ptr +0x2cd0, len +0x2cd8), as the painter
-// and Window::content_mask (0xa8bf880) use it on 2.0.101652 and 2.0.101321.
-// Other builds: the masks are left alone.
-constexpr size_t kMaskPtr = 0x2cd0, kMaskLen = 0x2cd8;
-bool g_masks_known = false;
+// gpui Window's content mask stack (Vec<Bounds<Pixels>>: ptr, then len), as the painter and
+// Window::content_mask (0xa8bf880) use it: +0x2cd0 on 2.0.101652 and 2.0.101321, elsewhere the field
+// window_content_masks. Without it the masks are left alone.
+constexpr size_t kMaskPtrOld = 0x2cd0;
+size_t g_mask_ptr = 0;
+size_t mask_len() { return g_mask_ptr + 8; }
+
+// A glyph's size, and how far its fields behind +8 moved: 0x38 and 0, or 0x40 and 8 (its dx, dy are
+// at +0x10 then).
+size_t g_glyph_size = 0x38, g_glyph_shift = 0;
 
 // Draws and painter calls per 2 s while names with icons are painted (the first 15 such windows).
 std::atomic<int> g_draws{0}, g_calls{0}, g_rate_logs{0};
@@ -178,7 +189,8 @@ void __cdecl on_paint(uintptr_t, uintptr_t state, uintptr_t glyphs, uintptr_t co
         tl.rsp = rsp;
         tl.window = *(void* const*)(rsp + 0x48);
         memcpy(tl.bounds, *(const float* const*)(rsp + 0x30), sizeof tl.bounds);
-        tl.masks = tl.window && g_masks_known ? *(const size_t*)((const uint8_t*)tl.window + kMaskLen) : 0;
+        tl.masks = tl.window && g_mask_ptr ? *(const size_t*)((const uint8_t*)tl.window + mask_len()) : 0;
+        tl.whole = variant == 2;
         tl.app = *(void* const*)(rsp + 0x50);
         tl.marker = marker;
         tl.pending = marker && tl.window;
@@ -192,7 +204,7 @@ void __cdecl on_paint(uintptr_t, uintptr_t state, uintptr_t glyphs, uintptr_t co
     }
 }
 
-// One line with every glyph of the run: tag byte, +8, +0x18 (index), x, room end.
+// One line with every glyph of the run: tag byte, +8, the byte it starts at, x, room end.
 void log_glyphs(const uint8_t* run) {
     char line[1600];
     size_t o = 0;
@@ -201,10 +213,12 @@ void log_glyphs(const uint8_t* run) {
         size_t count = *(const size_t*)(run + 8);
         o += snprintf(line, sizeof line, "display name: %zu glyphs (painter %zu, text %zu bytes) [tag,+8,idx,x,end]:",
                       count, tl.count, tl.len);
-        for (size_t k = 0; k < count && k < 32 && o < sizeof line - 64; k++, e += 0x38)
+        for (size_t k = 0; k < count && k < 32 && o < sizeof line - 64; k++, e += g_glyph_size) {
+            const uint8_t* f = e + g_glyph_shift;
             o += snprintf(line + o, sizeof line - o, " %u,%llu,%llu,%.1f,%.1f", (unsigned)e[0],
-                          (unsigned long long)(*(const size_t*)(e + 8) & 0xffff), (unsigned long long)*(const size_t*)(e + 0x18),
-                          *(const float*)(e + 0x20), *(const float*)(e + 0x28));
+                          (unsigned long long)(*(const size_t*)(e + 8) & 0xffff), (unsigned long long)*(const size_t*)(f + 0x18),
+                          *(const float*)(f + 0x20), *(const float*)(f + 0x28));
+        }
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         vp_log("display name: fault dumping the run");
         return;
@@ -226,9 +240,9 @@ struct Masks {
 Masks lower_masks(void* window) {
     SEH_TRY {
         Masks r{};
-        size_t* depth = (size_t*)((uint8_t*)window + kMaskLen);
+        size_t* depth = (size_t*)((uint8_t*)window + mask_len());
         r.depth = *depth;
-        const float* m = *(const float* const*)((uint8_t*)window + kMaskPtr);
+        const float* m = *(const float* const*)((uint8_t*)window + g_mask_ptr);
         if (r.depth && r.depth < 256 && m) memcpy(r.top, m + (r.depth - 1) * 4, sizeof r.top);
         if (tl.masks && tl.masks < r.depth && m) memcpy(r.outer, m + (tl.masks - 1) * 4, sizeof r.outer);
         if (tl.masks < r.depth && r.depth < 256) { *depth = tl.masks; r.lowered = true; }
@@ -237,7 +251,7 @@ Masks lower_masks(void* window) {
 }
 
 void restore_masks(void* window, const Masks& mk) {
-    if (mk.lowered) *(size_t*)((uint8_t*)window + kMaskLen) = mk.depth;
+    if (mk.lowered) *(size_t*)((uint8_t*)window + mask_len()) = mk.depth;
 }
 
 // Paints the icons on the glyphs and restores the mask depth; the icons drawn, -1 on a fault.
@@ -258,6 +272,12 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
     InlineGlyph g[512];
     size_t ng = 0;
     float font = 0, ox = 0, oy = 0;
+    // A name in several lines paints line by line, or all lines in one run, and each glyph only knows
+    // its place in its own line. Its icons are drawn only when a glyph stands for the name's last
+    // character, which proves that the run is one line with the whole name.
+    size_t last = tl.len ? tl.len - 1 : 0;
+    while (last && (tl.text[last] & 0xC0) == 0x80) last--;
+    bool whole = tl.whole;
     SEH_TRY {
         const uint8_t* e = *(const uint8_t* const*)run;
         size_t count = *(const size_t*)(run + 8);
@@ -265,19 +285,27 @@ void draw(const uint8_t* run, void* window, float yoff, const char* how, unsigne
         ox = *(const float*)(run + 0x14);
         oy = *(const float*)(run + 0x18);
         if (!e || e != tl.glyphs || count > 4096) return;
-        for (size_t k = 0; k < count && ng < 512; k++, e += 0x38) {
-            size_t idx = *(const size_t*)(e + (*e ? 8 : 0x18));   // index in the name, else in the line
+        for (size_t k = 0; k < count && ng < 512; k++, e += g_glyph_size) {
+            const uint8_t* f = e + g_glyph_shift;
+            size_t idx = *(const size_t*)(f + 0x18);
             if (idx >= tl.len) continue;
-            float x = *(const float*)(e + 0x20) + ox, x_end = *(const float*)(e + 0x28);
-            g[ng++] = {idx, x, *(const float*)(e + 0x24) + oy + yoff, x_end > 0 ? x_end + ox : 0};
+            if (idx >= last) whole = true;
+            float x = *(const float*)(f + 0x20) + ox, y = *(const float*)(f + 0x24), x_end = *(const float*)(f + 0x28);
+            if (g_glyph_shift) { x += *(const float*)(e + 0x10); y += *(const float*)(e + 0x14); }
+            g[ng++] = {idx, x, y + oy + yoff, x_end > 0 ? x_end + ox : 0};
         }
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (g_faults.fetch_add(1) < 3) vp_log("display name: fault reading the name's glyphs (ignored)");
         return;
     }
+    if (!whole) {
+        if (g_misses.load() < 3 && g_misses.fetch_add(1) < 3)
+            vp_log("display name: a name in several lines, its icons are left out");
+        return;
+    }
     void* app = tl.app ? tl.app : modal_app();
     float b[5] = {};
-    Masks mk = g_masks_known ? lower_masks(window) : Masks{};
+    Masks mk = g_mask_ptr ? lower_masks(window) : Masks{};
     int n = paint_icons(g, ng, font, window, app, b, mk);
     if (n < 0) return;
     if (n > 0) {
@@ -377,10 +405,13 @@ void __cdecl on_glyph(uintptr_t which, uintptr_t window, uintptr_t, uintptr_t, u
 bool display_name_install() {
     uint8_t* exe = cinder_exe_base();
     g_exe = exe;
-    g_masks_known = !strcmp(cinder_build(), "phoenix-2.0.101652") || !strcmp(cinder_build(), "phoenix-2.0.101321");
+    bool old = !strcmp(cinder_build(), "phoenix-2.0.101652") || !strcmp(cinder_build(), "phoenix-2.0.101321");
+    int64_t masks = cinder_field_opt("window_content_masks", old ? (int64_t)kMaskPtrOld : 0);
+    g_mask_ptr = masks >= 0x1000 && masks < 0x8000 && masks % 8 == 0 ? (size_t)masks : 0;
     std::wstring dir = native_page_cinder_dir();
     if (FILE* f = dir.empty() ? nullptr : _wfopen((dir + L"/probes.txt").c_str(), L"rb")) { g_verbose = true; fclose(f); }
     uint8_t* paint = cinder_symbol_opt("display_name_paint");
+    if (!paint && (paint = cinder_symbol_opt("display_name_paint_40"))) { g_glyph_size = 0x40; g_glyph_shift = 8; }
     uint8_t* glyphs = cinder_symbol_opt("display_name_glyphs");
     if (!exe || !paint || !glyphs) {
         vp_log("display name: painter not in the symbol map (re-run the patcher), styled names show no icons on hover");
@@ -393,8 +424,9 @@ bool display_name_install() {
     if (a == MH_OK) a = MH_EnableHook(glyphs);
     MH_STATUS b = a == MH_OK ? MH_CreateHook(paint, stub, &g_paint_tramp) : MH_ERROR_NOT_EXECUTABLE;
     if (b == MH_OK) b = MH_EnableHook(paint);
-    vp_log("display name: glyph loop @ +%#llx: %s, painter @ +%#llx: %s%s", (unsigned long long)(glyphs - exe),
-           MH_StatusToString(a), (unsigned long long)(paint - exe), MH_StatusToString(b),
+    vp_log("display name: glyph loop @ +%#llx: %s, painter @ +%#llx: %s, glyphs of %#zx bytes, content masks %s%s",
+           (unsigned long long)(glyphs - exe), MH_StatusToString(a), (unsigned long long)(paint - exe), MH_StatusToString(b),
+           g_glyph_size, g_mask_ptr ? "known" : "not known (left alone)",
            g_verbose ? " (diagnostics on: probes.txt)" : "");
     if (a != MH_OK || b != MH_OK) return false;
     // The effects that do not use the glyph loop (the hover animation among them).
