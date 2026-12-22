@@ -21,6 +21,7 @@
 //
 // Phoenix's memory is read in place only once a hook's layout has been checked: the first calls
 // of each paint hook read through mac_safe_read, and a hook whose reads fail is turned off.
+#include "core/mention_color.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "platform/mac/guard_mac.h"
@@ -213,12 +214,6 @@ void paint_run(uint64_t run, int32_t rgb) {
 
 bool run_color(uint64_t runs, size_t i, float c[4]) { return rd(c, runs + i * kRunSize + kRunColor, 16); }
 
-// Phoenix's user mention colour in the dark theme: hsl 0.632, 1.0, 0.831 read live on Windows
-// (2.0.101321), 0.637, 0.966, 0.771 on the mac (2.0.101652).
-bool is_mention_color(const float* c) {
-    return c[0] > 0.62f && c[0] < 0.65f && c[1] > 0.93f && c[2] > 0.75f && c[2] < 0.86f;
-}
-
 std::atomic<int> g_logged_at{0}, g_mentions{0}, g_headers{0}, g_typing{0};
 
 void recolor_mention(const char* t, size_t n, uint64_t runs, size_t nruns) {
@@ -228,12 +223,12 @@ void recolor_mention(const char* t, size_t n, uint64_t runs, size_t nruns) {
     if (g_logged_at.fetch_add(1) < 6)
         vp_log("colors: \"@\" text (%zu bytes, %zu runs) in %s, colour %.3f %.3f %.3f %.3f", n, nruns,
                kKindName[t_kind], first[0], first[1], first[2], first[3]);
-    if (!is_mention_color(first)) return;
+    if (!mention_color::is(first)) return;
     int32_t rgb = name_color("mention", t + 1, n - 1);
     if (rgb <= 0) return;
     for (size_t i = 0; i < nruns; i++) {
         float c[4];
-        if (run_color(runs, i, c) && is_mention_color(c)) paint_run(runs + i * kRunSize, rgb);
+        if (run_color(runs, i, c) && mention_color::is(c)) paint_run(runs + i * kRunSize, rgb);
     }
     if (g_mentions.fetch_add(1) < 2) vp_log("colors: mention coloured (%06x, %s)", rgb, kKindName[t_kind]);
 }

@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/mention_color.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
@@ -59,6 +60,8 @@ std::map<std::string, std::vector<std::pair<int, uint32_t>>[2]> g_plugin_over;
 std::vector<uint32_t> g_light;   // index -> default colour of the light theme, read from Phoenix's once
 int g_last_base = -1;            // base of the theme Phoenix resolved last (the one on screen)
 std::vector<ThemeInfo> g_themes;
+int g_mention = -1;              // index of the colour of user mentions, -1: not found
+uint32_t* g_screen = nullptr;    // the table resolved last, if it is one we may keep
 
 // Every colour table we have written: its base and the values it had before.
 struct Patched { int base; std::vector<std::pair<int, uint32_t>> old; };
@@ -529,6 +532,15 @@ uint32_t* live_table(uint64_t tag, uint8_t* p) {
     return nullptr;
 }
 
+// Tells who looks for mentions what colour they have in the theme's table now (g_mu held). t can be a table that isn't
+// kept, right after Phoenix made it.
+uint32_t read_at(const uint32_t* t, size_t i) {
+    SEH_TRY { return t[i]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+void tell_mention(const uint32_t* t) {
+    if (t && g_mention >= 0) mention_color::theme(read_at(t, (size_t)g_mention));
+}
+
 int base_of_theme(uint8_t* theme) {
     SEH_TRY {
         uint64_t tag = *(uint64_t*)theme;
@@ -564,7 +576,9 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     if (!r) return r;
     int base = base_of_theme(theme);
     g_last_base = base;
-    patch_table(live_table(r[0], (uint8_t*)r[1]), base);
+    g_screen = live_table(r[0], (uint8_t*)r[1]);
+    patch_table(g_screen, base);
+    tell_mention(g_screen ? g_screen : table_of(r[0], (uint8_t*)r[1]));
     return r;
 }
 
@@ -600,6 +614,14 @@ bool themes_init(uint8_t* /*exe*/) {
         if (!g_fn[i]) { vp_log("themes: %s not found on this build, themes off", kFns[i]); return false; }
     }
     if (!read_tokens((const char*)g_fn[T_TOKENS])) { vp_log("themes: token names not readable, themes off"); return false; }
+    g_mention = mention_color::token(g_tokens);
+    if (g_mention >= 0) {
+        vp_log("themes: mentions have the colour %s (#%06x in dark)", g_tokens[g_mention].c_str(), g_dark[g_mention] >> 8);
+    } else {
+        std::string like;
+        for (auto& t : g_tokens) if (t.find("mention") != std::string::npos) like += " " + t;
+        vp_log("themes: no colour for mentions known, only:%s", like.c_str());
+    }
     // A map without the field is from a finder that did not know it yet: 0xc24 was right on every
     // build with 752 colours. With more of them it lies inside the table, and a colour would be
     // taken for the id.
@@ -657,7 +679,9 @@ void themes_apply(void* app) {
         uint8_t* p = nullptr;
         uint8_t* theme = current_handle(app, tag, p);
         if (theme) {
-            patch_table(live_table(tag, p), base_of_theme(theme));
+            g_screen = live_table(tag, p);
+            patch_table(g_screen, base_of_theme(theme));
+            tell_mention(g_screen ? g_screen : table_of(tag, p));
         } else {
             vp_log("themes: reading the current theme faulted");
         }
@@ -758,6 +782,7 @@ int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::p
         compose();
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);
+        tell_mention(g_screen);
     }
     bool ui = modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });
     native_page_request_redraw();

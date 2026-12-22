@@ -443,8 +443,8 @@ hook, ui/role_colors.cpp and the recolouring half of plugins/messageLogger/rende
   rich_text_glyph_runs (the span's layout `arc + 0x10` is the runs paint's self; checked live: "runs
   paint: self X, span layout X"). The run colours are changed in place as render.cpp does: "@" text
   in the mention colour, "Name is typing..." names (bright grey runs), short grey texts (member list
-  role headers). The mac mention colour is **hsl 0.637, 0.966, 0.771** (Windows 0.632, 1.0, 0.831),
-  read live. Reads go through `mac_safe_read` for each hook's first 200 calls (a bad layout turns
+  role headers). Which colour a mention has is in `core/mention_color.h`, the same for all systems. Themes can't be read on
+  macOS, so there the colours of Discord's own themes count (read live: hsl 0.637, 0.966, 0.771, midnight's). Reads go through `mac_safe_read` for each hook's first 200 calls (a bad layout turns
   that hook's recolouring off with a log line). After that they are direct, but only inside
   `mac_guarded` on a thread the fault guard is armed on (the UI thread; ui_inject_mac.cpp arms it
   too): a fault turns that hook's recolouring off instead of crashing. On a thread the guard cannot

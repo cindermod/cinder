@@ -18,6 +18,7 @@
 // Linux has no such hook (gpui inlines the paints into their callers). There core/inline_icons.cpp's
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
 // runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them.
+#include "core/mention_color.h"
 #include "core/word_mark.h"
 #include <windows.h>
 #include "core/seh.h"
@@ -67,12 +68,8 @@ bool line_text(const uint8_t* s, const uint8_t** p, size_t* n) {
 thread_local const uint8_t* g_span_text = nullptr;
 thread_local const uint8_t* g_span_layout = nullptr;
 
-// RoleColorEverywhere's chat mentions: Phoenix paints a user mention's "@Name" as its own text in
-// the mention colour (hsl 0.632, 1.0, 0.831 in the dark theme, read live from the runs). Text that
-// starts with "@" and still has that colour gets the colour plugins give the name.
-bool is_mention_color(const float* c) {
-    return c[0] > 0.62f && c[0] < 0.645f && c[1] > 0.95f && c[2] > 0.80f && c[2] < 0.86f;
-}
+// RoleColorEverywhere's chat mentions: Phoenix paints a user mention's "@Name" as its own text in the theme's
+// mention colour. Text that starts with "@" and has that colour (core/mention_color.h) gets the colour plugins give the name.
 void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
     float r = ((rgb >> 16) & 255) / 255.0f, g = ((rgb >> 8) & 255) / 255.0f, b = (rgb & 255) / 255.0f;
     float mx = r > g ? (r > b ? r : b) : (g > b ? g : b), mn = r < g ? (r < b ? r : b) : (g < b ? g : b);
@@ -85,11 +82,14 @@ void rgb_to_hsl(int32_t rgb, float* h, float* s, float* l) {
     else *h = (r - g) / d + 4;
     *h /= 6;
 }
-volatile LONG g_mentions = 0;
+volatile LONG g_mentions = 0, g_other_at = 0;
 bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns == 0 || nruns > 4) return false;
     float* first = (float*)(runs + kRunColor);
-    if (!is_mention_color(first)) return false;
+    if (!mention_color::is(first)) {
+        if (InterlockedIncrement(&g_other_at) <= 3) vp_log("render: \"@\" text in another colour (%.3f %.3f %.3f)", first[0], first[1], first[2]);
+        return false;
+    }
     int32_t rgb = role_colors_name("mention", (const char*)t + 1, n - 1);
     if (rgb <= 0) return false;
     float h, sat, l;
@@ -98,7 +98,7 @@ bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         uint8_t* run = runs + i * kRunSize;
         float orig[4];
         memcpy(orig, run + kRunColor, sizeof orig);
-        if (!is_mention_color(orig)) continue;
+        if (!mention_color::is(orig)) continue;
         for (size_t o = 0; o + 16 <= kRunSize; o += 4) {   // every copy of the colour (underline etc.)
             float* c = (float*)(run + o);
             if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;

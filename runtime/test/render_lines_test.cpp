@@ -119,7 +119,14 @@ int main() {
         check(r && color(r, 0)[1] == 1.0f && color(r, 1)[2] == 0.68f, "a typing name does, the rest does not");
         r = draw("Admins", header);
         check(r && color(r, 0)[1] == 1.0f, "a role header does");
-        check(!draw("@Bob", mention) && !draw("Members", header), "a name without a colour changes nothing");
+        // Discord's own dark theme since 2.0.101989: #a7b2ff.
+        r = draw("@Ada", Runs().add(4, 0.6458f, 1.0f, 0.8275f));
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "so does one in the newer colour");
+        check(!draw("@Ada", Runs().add(4, 0.5924f, 0.8767f, 0.7137f)), "a link that starts with @ keeps its colour");
+        mention_color::theme(0xe08a3cff);
+        r = draw("@Ada", Runs().add(4, 0.0793f, 0.7257f, 0.5569f));
+        check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "and one in the colour of the current theme");
+        check(!draw("@Bob", Runs().add(4, 0.0793f, 0.7257f, 0.5569f)) && !draw("Members", header), "a name without a colour changes nothing");
         g_names = false;
     }
     {   // code blocks
