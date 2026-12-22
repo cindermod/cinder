@@ -70,7 +70,7 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
 in **Cinder Settings → Themes**.
 
-The [progress table](PROGRESS.md) covers 196 plugins and features. It counts 80 as done,
+The [progress table](PROGRESS.md) covers 198 plugins and features. It counts 82 as done,
 9 built into Cinder and 45 with partial support. These ratings refer to Windows unless a row says otherwise.
 
 ## Keep regular Discord handy
