@@ -103,7 +103,7 @@ esac
 WGET2 = r"""#!/bin/sh
 [ "$1" = --version ] && { echo "GNU Wget2 2.1.0 - multithreaded metalink/file/website downloader"; exit 0; }
 echo "$*" >>"$T/calls"
-case " $* " in *" --https-only "*" --max-redirect=10 "*) ;; *) echo "asked for $*" >>"$T/wrong" ;; esac
+case " $* " in *" --https-only --secure-protocol=TLSv1_2 --max-redirect=10 "*) ;; *) echo "asked for $*" >>"$T/wrong" ;; esac
 while [ $# -gt 1 ]; do case $1 in -O) out=$2 ;; esac; shift; done
 case $1 in
    https://a/full | https://a/host | https://a/path | https://a/text | https://a/relative | https://a/query) echo text >"$out" ;;
@@ -112,19 +112,22 @@ case $1 in
    *) echo "asked for $1" >>"$T/wrong"; exit 1 ;;
 esac
 """
+# Debian 12's, which only takes GnuTLS' own words
+WGET2_OLD = WGET2.replace("Wget2 2.1.0", "Wget2 1.99.1").replace("=TLSv1_2 ", "=NORMAL:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1 ")
 STEPS = {WGET: ["full 0 text 2", "host 0 text 2", "path 0 text 2", "text 0 text 1", "away 1 1", "relative 1 1", "circle 1 10",
                 "down 4 1", "empty 1 1", "query 0 text 2"],
          WGET2: ["full 0 text 1", "host 0 text 1", "path 0 text 1", "text 0 text 1", "away 1 1", "relative 0 text 1", "circle 1 1",
                  "down 4 1", "empty 1 1", "query 0 text 1"]}
+STEPS[WGET2_OLD] = STEPS[WGET2]
 
 
 @pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
 @pytest.mark.parametrize("deadline", ["", "net_by=$(($(date +%s) + 60)); "])
-@pytest.mark.parametrize("program", [WGET, WGET2], ids=["wget", "wget2"])
+@pytest.mark.parametrize("program", [WGET, WGET2, WGET2_OLD], ids=["wget", "wget2", "wget2 1.99.1"])
 def test_install_sh_with_wget(tmp_path, deadline, program):
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
-    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "by_deadline"))
+    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "wget_tls", "by_deadline"))
     functions += "\n" + re.search(r"^web_site\(\) .*$", text, re.M).group(0)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "wget").write_text(program, newline="\n")
@@ -196,7 +199,7 @@ def test_curl_only_follows_https_too():
                 if re.search(r"^[^#]*\bcurl -", line):
                     assert "--proto '=https' --proto-redir '=https' --tlsv1.2" in line, f"{name}:{i}"
                 if re.search(r"^[^#]*\bwget -(?!-version)", line):
-                    assert re.search(r"--https-only --secure-protocol=TLSv1_2 (--max-redirect=0|\$wh_steps) ", line), f"{name}:{i}"
+                    assert re.search(r'--https-only --secure-protocol=(TLSv1_2 --max-redirect=0|"\$wh_tls" \$wh_steps) ', line), f"{name}:{i}"
 
 
 OLD_WGET = r'''#!/bin/sh

@@ -150,7 +150,7 @@ def run(tmp_path, program, trust, body):
         pytest.skip(f"no {program}")
     with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
         text = f.read()
-    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "by_deadline"))
+    functions = "\n".join(re.search(rf"^{n}\(\) {{.*?^}}", text, re.M | re.S).group(0) for n in ("fetch", "wget_https", "wget_tls", "by_deadline"))
     functions += "\n" + re.search(r"^web_site\(\) .*$", text, re.M).group(0)
     (tmp_path / "bin").mkdir()
     (tmp_path / "bin" / "wget").write_text(f'#!/bin/sh\nexec "{found}" "$@"\n', newline="\n")
@@ -219,12 +219,17 @@ def test_only_tls_1_2_and_newer(cert, tmp_path, program):
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_the_option_leaves_exactly_1_2_and_1_3(program):
-    if not shutil.which(program):
-        pytest.skip(f"no {program}")
+def test_the_option_leaves_exactly_1_2_and_1_3(tmp_path, program):
+    out, all_ = run(tmp_path, program, None, "wget_tls\n")
+    # what the installer gives this one, and for a wget2 with GnuTLS also what the first wget2 gets
+    values, old = {out[0]}, "NORMAL:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1"
+    assert out[0] in ("TLSv1_2", old), all_
+    if program == "wget2" and "+ssl/gnutls" in subprocess.run([program, "--version"], capture_output=True, text=True, timeout=20).stdout:
+        values.add(old)
     # (without this the test would also pass where an older version can never be offered)
     print(program, "without the option:", sorted(offered(program)))
-    assert offered(program, "--secure-protocol=TLSv1_2") == {"0303", "0304"}
+    for value in sorted(values):
+        assert offered(program, "--secure-protocol=" + value) == {"0303", "0304"}, value
 
 
 @pytest.mark.parametrize("program", PROGRAMS)
@@ -236,5 +241,5 @@ wget_fits && echo fits
 wget --https-only --secure-protocol=TLSv9 --max-redirect=0 --version >/dev/null 2>&1; echo "unknown value $?"
 """)
     assert out[0] == "fits", all_
-    if program == "wget":       # (wget2 only looks at the value when it connects; it always had TLSv1_2)
+    if program == "wget":       # (wget2 only looks at the value when it connects, see wget_tls)
         assert out[1] != "unknown value 0", all_
