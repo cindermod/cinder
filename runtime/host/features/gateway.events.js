@@ -15,6 +15,7 @@
 import { wanted } from "./lib/wanted.js";
 
 const NEXT = 30, AGAIN = 500, TRIES = 60;   // ms until the next server, ms until the next try, and how many of those
+const EMPTY = 6;                            // so many tries until a server without channels is taken for one that has none
 const QUIET = 1000;                         // Discord may still be working on a change this recent
 const HAS_SERVERS = new Set(["READY", "INITIAL_GUILD", "GUILD_CREATE"]);
 
@@ -67,7 +68,8 @@ export default host => {
             server(id, frame) {
                 const m = missing.get(id);
                 if (!m) return;
-                if (!frame || globalThis.__native.now() - m.changed < QUIET) { later(id, m); return next(AGAIN); }
+                const empty = !!frame && frame.includes('"channels":[]') && m.tries < EMPTY;
+                if (!frame || empty || globalThis.__native.now() - m.changed < QUIET) { later(id, m); return next(AGAIN); }
                 missing.delete(id);
                 host.cinder("flux", "CINDER_SERVER", frame);
                 next(NEXT);
