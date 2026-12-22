@@ -201,4 +201,10 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     for (let i = 0; i < 3; i++) { p.tick(500); await round(p); }
     check("letters", chat.root.all("Text").map(t => t.children[0]), ["In"]);
 }
+{   // ---- the first "/" after a start, before Discord has loaded the part that sends ----
+    const box = makeBox();
+    const { p } = await start(["silentTyping"], { files: { [PATHS.send]: [box.files[PATHS.send], [], "lazy"] } });
+    await round(p);
+    check("not ready, and listed all the same", [p.state("commands"), box.list(p).map(c => c.name).includes("silenttype")], ["starting", true]);
+}
 done();
