@@ -59,6 +59,16 @@ export const SEE = {
 };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
+// An address of Discord's API as "/channels/1/typing?x=1", however it is written: with the host and the version, with a
+// slash too many, with something after a "#". One at another host stays as it is, and is no route of ours.
+export function pathOf(url) {
+    const own = /^https?:\/\/(?:[a-z0-9-]+\.)*discord\.com(?=[/?#]|$)/i, rest = url.replace(own, "");
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rest)) return url;
+    const [, path, query] = /^([^?#]*)(\?[^#]*)?/.exec(rest);
+    const plain = `/${path}`.replace(/%[0-9a-f]{2}/gi, x => { const c = String.fromCharCode(parseInt(x.slice(1), 16)); return /[A-Za-z0-9._~-]/.test(c) ? c : x; })
+        .replace(/\/{2,}/g, "/").replace(/^\/api(?:\/v\d+)?(?=\/|$)/i, "").replace(/\/$/, "");
+    return (plain || "/") + (query || "");
+}
 export function routeOf(path) {
     return path.split("?")[0].split("/").map((s, i, all) => /^\d+$/.test(s) ? ":id" : s && all[i - 1] === "invites" ? ":code" : s).join("/");
 }
