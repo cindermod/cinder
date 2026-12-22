@@ -61,6 +61,15 @@ check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), 
 check("unsettled sends fail on every simulated host", pending.profiles.map(p => p.status),
     ["error", "error", "error", "error", "error", "skipped"]);
 
+// The hook is really called, as the plugin's own: a check that found nothing to call would pass all of these.
+const sends = (name, body) => report(fixture(name, body), 1);
+const everywhere = ["error", "error", "error", "error", "error", "skipped"];
+const thrown = sends("ThrowsOnSend", 'secret: 1, onBeforeMessageSend(id, m) { if (this.secret === 1 && m.content === "Hello") throw new Error("called"); }');
+check("a send hook that fails", [thrown.diagnostics.map(d => d.code), thrown.profiles.map(p => p.status)], [["send"], everywhere]);
+const wrong = sends("NoFunction", "onBeforeMessageSend: true");
+check("a send hook that is no function", [wrong.diagnostics.map(d => d.code), wrong.profiles.map(p => p.status)], [["send"], everywhere]);
+check("a send hook that is fine", statuses(report(fixture("FineSend", 'onBeforeMessageSend(id, m) { m.content += "!"; }'))), all);
+
 const fails = report(fixture("Fails", 'start() { if (hostPlatform() === "linux") throw new Error("start failed"); }',
     'import { hostPlatform } from "cinder/host";'), 1);
 check("failure identifies the start hook", fails.diagnostics.map(d => d.code), ["start"]);
