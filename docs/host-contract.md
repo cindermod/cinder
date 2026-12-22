@@ -155,6 +155,8 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - On phones this comes last.
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
 
+Discord’s apps keep servers in a cache, so in `READY` most servers come with only what has changed (`data_mode: "partial"`), without channels, roles or a name. The runtime then asks the client for each, one at a time: `complete(id)`, answered with `server(id, frame)`. The frame has the fields of a `GUILD_CREATE` from `gateway.json`, taken from Discord’s own stores after it has worked through `READY`, and reading them must not make a request. If roles, channels or the user’s own membership are missing, the answer is `null` and the runtime asks again. Until a server is complete, the stores don’t know its channels and no permission counts as given.
+
 Desktop differs here today: it passes whole gateway events, with only the token replaced, and it has `gateway.send`.
 
 **Links**
