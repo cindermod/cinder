@@ -23,6 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 sys.stdout.reconfigure(line_buffering=True)
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.dirname(HERE)
+ROOT = RUNTIME   # --root: the tree whose headers are tracked (tests use a temporary one)
+CL = "cl"
 sys.path.insert(0, HERE)
 from qjs_stamp import compiler_id  # noqa: E402
 
@@ -69,7 +71,7 @@ def stamp(flags):
     with open(os.path.abspath(__file__), "rb") as f:
         me = hashlib.sha256(f.read()).hexdigest()
     env = "\0".join(os.environ.get(n, "") for n in ("CL", "_CL_", "INCLUDE", "CINDER_MSVC_ARM64"))
-    text = f"{compiler_id('cl')}\n{' '.join(flags.split())}\n{env}\n{me}\n"
+    text = f"{CL}\n{compiler_id(CL)}\n{' '.join(flags.split())}\n{env}\n{me}\n"
     return hashlib.sha256(text.encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -99,17 +101,17 @@ def own_includes(dep_file):
             data = json.load(f).get("Data", {})
     except (OSError, ValueError):
         return None
-    root = os.path.normcase(RUNTIME) + os.sep
+    root = os.path.normcase(ROOT) + os.sep
     out = set()
     for p in data.get("Includes", []):
         n = os.path.normcase(os.path.abspath(p))
         if n.startswith(root):
-            out.add(os.path.relpath(n, os.path.normcase(RUNTIME)))
+            out.add(os.path.relpath(n, os.path.normcase(ROOT)))
     return sorted(out)
 
 
 def inputs_hash(src, includes):
-    return {p: file_hash(os.path.join(RUNTIME, p)) for p in [src, *includes]}
+    return {p: file_hash(os.path.join(ROOT, p)) for p in [src, *includes]}
 
 
 def up_to_date(entry, obj, src):
@@ -118,7 +120,7 @@ def up_to_date(entry, obj, src):
     hashes = entry.get("inputs", {})
     if src not in hashes:
         return False
-    return all(file_hash(os.path.join(RUNTIME, p)) == h for p, h in hashes.items())
+    return all(file_hash(os.path.join(ROOT, p)) == h for p, h in hashes.items())
 
 
 def quote(p):
@@ -132,9 +134,14 @@ def main(argv=None):
     ap.add_argument("--flags", required=True)
     ap.add_argument("--dev", action="store_true")
     ap.add_argument("--jobs", type=int, default=0)
+    ap.add_argument("--root", default=RUNTIME, help=argparse.SUPPRESS)
+    ap.add_argument("--cl", default="cl", help=argparse.SUPPRESS)
     ap.add_argument("globs", nargs="+")
     a = ap.parse_args(argv)
-    os.chdir(RUNTIME)
+    global ROOT, CL
+    ROOT, CL = os.path.abspath(a.root), a.cl
+    _hashes.clear()
+    os.chdir(ROOT)
 
     flags = a.flags
     if any(t.lower() in ("/zi", "-zi") for t in flags.split()) and "/fs" not in flags.lower():
@@ -189,8 +196,8 @@ def main(argv=None):
             return
         os.makedirs(os.path.dirname(obj), exist_ok=True)
         dep = obj[:-4] + ".dep.json"
-        cmd = f"cl {flags} /sourceDependencies {quote(dep)} /Fo{quote(obj)} {quote(src)}"
-        r = subprocess.run(cmd, capture_output=True, text=True, errors="replace")
+        cmd = f"{CL} {flags} /sourceDependencies {quote(dep)} /Fo{quote(obj)} {quote(src)}"
+        r = subprocess.run(cmd, shell=os.name != "nt", capture_output=True, text=True, errors="replace")
         text = (r.stdout + r.stderr).strip()
         with lock:
             if r.returncode != 0:
