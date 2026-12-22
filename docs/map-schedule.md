@@ -35,9 +35,9 @@ Each run:
 - `3`: another run holds the lock, or a `mappipeline.py fetch` by hand is using `work/`.
 - `4`: the run itself stopped with an error (for example the disk filled up), or `last-run.json` couldn't be written.
 
-**Needs:** Python 3.11+, `brotli` 1.2 or newer (`tools/requirements-maps.txt`), and `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux). The job never asks for anything.
+**Needs:** Python 3.11+, `brotli` (`tools/requirements-maps.txt`), `patcher/requirements-scan.txt` for the win and linux scans (or `cinder-scan` for linux), and for `--to` an `rsync` or `scp` that logs in to the map server with a key, without a prompt. The job never asks for anything.
 
-## Disk space
+## The signing key on the build machine
 
 Signing is automatic, so the key lives on that machine, readable only by the job's user (`tools/mapkey.py`). The maintainer stores it there once, as that user:
 
@@ -90,10 +90,10 @@ python tools/mappipeline.py publish <root>/maps --out <tree> [--to maps@example.
 - It is a plain file of at most 256 KB with exactly the parts a map has. Links, unknown parts, unknown symbol names and odd values are refused.
 - Discord's feed says right now that this build is the newest one of its channel, system and arch.
 - The maker's static check passed. A `verified` map is always Inimi's, by hand.
-- **It brings no code of its own.** A Linux or Mac map must not change any file. For Windows, the signer works out again what Cinder's patcher does (the crash reports and the Krisp check off, the loader for `vpcore.dll`, and the file header that belongs to it), and every byte has to match. Only addresses are free.
+- **It brings no code of its own.** A Linux or Mac map must not change any file. For Windows, the signer works out again what Cinder's patcher does (the crash reports and the Krisp check off, the loader for `vpcore.dll`, and the file header that belongs to it), and every byte has to match, as often as the patcher does it: one place for the Krisp check, two for the crash reports in each program. Only addresses are free, and each has to belong to its place in the file. It is the same check as for signing by hand (`tools/mapshape.py`, [patch-maps.md](patch-maps.md)).
 - No other map of this build is signed already.
 
-What it can't notice is a **wrong address**. Cinder then calls the wrong function of Discord's, which usually crashes it. The signer has no copy of Discord to check against, on purpose. Somebody who takes the maker over could do that to everybody who uses Cinder, and with automatic signing nobody would look first. That is the price of switching it on.
+What it can't notice is a **wrong address**. Cinder then calls the wrong function of Discord's. By accident that can crash Discord. Somebody who chooses the addresses on purpose, and knows Discord's code well, may do worse than that. The signer has no copy of Discord to check against, on purpose. Somebody who takes the maker over could do that to everybody who uses Cinder, and with automatic signing nobody would look first. That is the price of switching it on.
 
 ```
 python tools/mapsign.py check --from <root>/maps --to <signed>     # what it would sign, and why not the others. Needs no key
@@ -102,7 +102,7 @@ python tools/mapsign.py sign --from <root>/maps --to <signed>      # signs into 
 python tools/mapsign.py off --to <signed>
 ```
 
-While it is off, `sign` signs nothing, never opens the key, and exits 5. It has no schedule here, and it doesn't publish.
+While it is off, `sign` signs nothing, never opens the key, and exits 5. The switch is a small file next to the place for the key, where only the signer's user can write, and it counts for one `--to` folder. It has no schedule here, and it doesn't publish.
 
 ### A stored key
 
@@ -112,7 +112,7 @@ Only the automatic signer needs one. Inimi stores it himself, once, as the signe
 python tools/mappipeline.py key-setup [--key-store PATH]
 ```
 
-It asks for the map signing password without echo, checks that its key is `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores the seed; the password itself is not kept. Nothing prints the seed or the password.
+It asks for the map signing password without echo, checks that its key is `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores the seed; the password itself is not kept. Nothing prints the seed or the password. A key at another PATH leaves a note next to the usual place, without the key in it, so that the map job notices that this user has one.
 
 - **Windows:** a DPAPI blob (CurrentUser) in `%LOCALAPPDATA%\Cinder\map-signing\key.dpapi`. Only that Windows user on that machine can open it; a copy of the file elsewhere is useless.
 - **Linux / macOS:** the seed in base64 in `~/.config/cinder/map-signing/key`, mode 0600 in a 0700 folder. A key file another user owns or others can read is refused, and so is one in a folder others can write.

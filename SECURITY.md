@@ -155,8 +155,9 @@ to the map server, and doesn't start as a user who has the key. It leaves unsign
 Inimi signs them by hand, with a password. A signer that runs by itself exists (tools/mapsign.py) and is
 switched off; only Inimi can switch it on. It reads only the maps, as if an attacker had written them: the
 build has to be the one Discord offers now, a Linux or Mac map must change no file, and a Windows map must
-change exactly what Cinder's patcher does, byte for byte, with only addresses free. It can't notice a wrong
-address, which can make Discord crash.
+change exactly what Cinder's patcher does, byte for byte, with only addresses free. Signing by hand has the
+same check (tools/mapshape.py). Neither can notice a wrong address. That can make Discord crash, and somebody
+who chooses the addresses on purpose may do worse.
 
 Where the key is stored for that signer, it belongs to the signer's user only: a DPAPI-protected file
 (CurrentUser) on Windows, a 0600 file on Linux. Nothing prints it. **Whoever controls that user account can
