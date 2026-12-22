@@ -65,7 +65,7 @@ Which one it is depends on the Discord you have:
 | Your Discord | What the installer does |
 |---|---|
 | From Discord's `.deb`, your distribution, Flatpak or Snap | Leaves it alone. It downloads Discord's new app to `~/.local/opt/cinder-phoenix` and adds **Cinder** to your app menu (Alongside). |
-| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today) | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). |
+| Discord's new app (Phoenix), in [a folder it searches](#what-each-system-gets-today), also beside another Discord | Uses that copy. **Discord** in your app menu opens it with Cinder (Replace). |
 | None | Downloads Discord's new app. **Discord** in your app menu opens it with Cinder (Replace). |
 
 Cinder can't be loaded into the Flatpak or Snap Discord, or into the regular Discord from a package. They
@@ -78,7 +78,9 @@ after you sign in again if the folder is new. Until then, use the full path, for
 
 ### Update and remove
 
-- `cinder --update` installs the newest Cinder. If the installer downloaded Discord's app, this also moves it to a
+- When you open Discord, Cinder looks for a new release if it hasn't in the last 6 hours, and tells you once. `cinder --updates auto` installs
+  new ones at the next start without asking, `cinder --updates off` stops looking.
+- `cinder --update` installs the newest Cinder now. If the installer downloaded Discord's app, this also moves it to a
   newer build when the release brings one. That copy doesn't update itself, and Cinder doesn't look for new Discord
   builds in the background. A copy you installed yourself is yours to update.
 - `cinder --uninstall` removes Cinder and puts your menu entries back. Quit Discord first. It asks whether the
