@@ -399,6 +399,49 @@ def test_a_used_backup_goes_and_a_strangers_file_stays(tmp_path, monkeypatch):
     assert not os.path.exists(m.backups)
 
 
+def test_the_first_login_backup_is_never_replaced(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)                          # taken over once: m.original is saved
+    newer = plistlib.dumps(dict(login_plist(m.discord), RunAtLoad=False))
+    with open(m.plist, "wb") as f:
+        f.write(newer)                                      # Discord wrote it again
+    for lost in (False, True):
+        state = {} if lost else tk.load_state()             # the second time without a record
+        assert tk.login_items_apply(state, m.app, (m.discord,), m.agents, m.backups) == ([] if lost else [os.path.basename(m.plist)])
+        assert open(m.backup, "rb").read() == m.original and open(m.backup + ".kept-1", "rb").read() == newer
+    m.off()
+    assert open(m.plist, "rb").read() == m.original and os.listdir(m.backups) == [os.path.basename(m.backup) + ".kept-1"]
+
+
+def test_a_login_item_that_cannot_be_saved_is_not_changed(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    m.finish()
+
+    def fails(*a):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(tk.keep, "keep", fails)
+    state = {}
+    assert tk.login_items_apply(state, m.app, (m.discord,), m.agents, m.backups) == [] and state["login_items"] == {}
+    assert open(m.plist, "rb").read() == m.original
+
+
+def test_a_record_that_does_not_read_back_stops_the_takeover(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    m.finish()
+    exe = tmp_path / "Cinder.app" / "Contents" / "MacOS" / "Cinder"
+    exe.parent.mkdir(parents=True)
+    exe.touch()
+    os.makedirs(os.path.join(m.app, tk.LINK_REL))
+    monkeypatch.setattr(tk, "lsregister", lambda app: None)
+    monkeypatch.setattr(tk, "load_state", lambda path=None: {})
+    before = m.handler
+    try:
+        tk.takeover_on(m.app, start_agent=False)
+        raise AssertionError("went on")
+    except OSError as e:
+        assert "read back" in str(e)
+    assert m.handler == before and open(m.plist, "rb").read() == m.original
+
+
 def test_names_in_the_record_are_never_paths(tmp_path, monkeypatch):
     m = Mac(tmp_path, monkeypatch)
     victim = str(tmp_path / "com.discord.launcher.victim.plist")

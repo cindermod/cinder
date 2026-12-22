@@ -1873,6 +1873,33 @@ patch_source() {
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
 # uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
+# keep_once SRC DEST: saves a file before something takes its place, as patcher/keep.py: a backup is written
+# once, read back, and never written over. As DEST, or DEST.kept-1, -2, ... beside it. Fails when it cannot be
+# saved; the caller then changes nothing.
+keep_same() {   # A B: the same file content, or links with the same text
+   if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
+   else [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; fi
+}
+keep_once() {
+   if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi
+   mkdir -p "$(dirname "$2")" || return 1
+   ko_n=0
+   while [ "$ko_n" -lt 1000 ]; do
+      ko=$2; [ "$ko_n" = 0 ] || ko=$2.kept-$ko_n
+      ko_n=$((ko_n + 1))
+      if there "$ko"; then keep_same "$1" "$ko" && return 0; continue; fi
+      if [ -L "$1" ]; then ln -s "$(readlink "$1")" "$ko" || return 1
+      elif (set -C; : >"$ko") 2>/dev/null; then   # (set -C: only when nothing has the name)
+         cat "$1" >"$ko" && chmod "$(keep_mode "$1")" "$ko" || { rm -f "$ko"; return 1; }
+      else there "$ko" && continue; return 1; fi
+      keep_same "$1" "$ko" && return 0
+      rm -f "$ko"   # this run's own, unfinished
+      return 1
+   done
+   return 1
+}
+keep_mode() { if [ -x "$1" ]; then echo 755; else echo 644; fi; }
+
 linux_mode() {
    # Switching modes or reinstalling: put back what the last install's extras replaced. Only now,
    # after linux.py succeeded: a failed install keeps the old mode's extras and its undo list.
@@ -1885,9 +1912,9 @@ linux_mode() {
       if there "$cmd"; then
          if ours "$cmd" cinder-install; then :
          else
-            act mkdir -p "$state_dir/backup/bin"
-            act mv "$cmd" "$state_dir/backup/bin/discord"
-            add_undo "restore	$state_dir/backup/bin/discord	$cmd"
+            # (it stays where it is until Cinder's is written over it)
+            keep_once "$cmd" "$state_dir/backup/bin/discord" && add_undo "restore	$state_dir/backup/bin/discord	$cmd" || {
+               echo "could not save your own $cmd, so nothing was changed: check that $state_dir is writable"; fail_step; return 1; }
          fi
       fi
       write_file "$cmd" 755 "#!/bin/sh
@@ -1924,7 +1951,11 @@ write_file() {
 add_undo() {
    if [ -n "$dry_run" ]; then vlog "would note in installer-undo: $1"; return 0; fi
    mkdir -p "$state_dir"
-   grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null || printf '%s\n' "$1" >>"$state_dir/installer-undo"
+   grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null && return 0
+   # (a last line that was cut off gets its end, so this one is a line of its own)
+   if [ -s "$state_dir/installer-undo" ] && [ -n "$(tail -c 1 "$state_dir/installer-undo")" ]; then echo >>"$state_dir/installer-undo"; fi
+   printf '%s\n' "$1" >>"$state_dir/installer-undo"
+   grep -qxF "$1" "$state_dir/installer-undo"
 }
 
 # ours PATH MARKER: PATH is the installer's: a file that contains MARKER, or a link whose own text

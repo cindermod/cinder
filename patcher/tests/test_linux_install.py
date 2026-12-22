@@ -332,6 +332,8 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         write(os.path.join(h.root, "installer-undo"), f"restore\t{backup}\t{blocked}/discord\n")
         write(os.path.join(h.root, "settings.json"), "{}")
         write(os.path.join(h.root, "linux.json"), "{}")
+        write(os.path.join(h.root, "app", "patcher", "linux.py"), "x")
+        write(os.path.join(h.home, ".local", "bin", "cinder"), "# linux.py --install\n")
         saved = os.remove
         def remove(p, *a, **k):
             if os.path.basename(p) == "settings.json":
@@ -341,12 +343,17 @@ def test_purge_that_cannot_remove_a_file_says_what_it_kept():
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
-                linux.uninstall(h.root, purge=True, force=True)
+                assert linux.uninstall(h.root, purge=True, force=True) == 1
         finally:
             os.remove = saved
-        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo", "settings.json"]
+        assert sorted(os.listdir(h.root)) == ["app", "backup", "installer-undo", "linux.json", "settings.json"]
         assert f"could not remove {os.path.join(h.root, 'settings.json')}" in err.getvalue()
-        assert "or still needed: backup, installer-undo, settings.json" in err.getvalue()
+        assert f"not completely uninstalled: settings.json in {h.root}" in err.getvalue()
+        launcher = os.path.join(h.home, ".local", "bin", "cinder")
+        assert os.path.isfile(launcher)                       # what a second try starts from is still there
+        with contextlib.redirect_stderr(io.StringIO()):
+            assert linux.uninstall(h.root, purge=True, force=True) == 0
+        assert sorted(os.listdir(h.root)) == ["backup", "installer-undo"] and not os.path.exists(launcher)
 
 
 def test_undo_links():
@@ -434,6 +441,55 @@ def test_a_lost_record_is_not_nothing_to_do():
             assert open(cmd).read() == "# the user's own\n" and not os.path.exists(entry)
             assert open(os.path.join(apps, "my.discord.desktop")).read() == "Name=Mine\n"
             assert not os.path.exists(backup) and not os.path.exists(saved)
+
+
+def test_a_second_install_adds_a_backup_and_never_replaces_the_first():
+    with temp_home() as h:
+        name = linux.desktop_files({})[0]
+        path = os.path.join(linux.apps_dir(), name)
+        folder = os.path.join(h.root, "backup", "applications")
+        for text in ("Name=First\n", "Name=Second\n", "Name=First\n"):
+            write(path, text)                                   # the user's own, again and again
+            linux.write_desktop(h.root, "/bin/cinder", {})
+            assert linux.is_ours(path)
+        assert {n: open(os.path.join(folder, n)).read() for n in os.listdir(folder)} == {
+            name: "Name=First\n", name + ".kept-1": "Name=Second\n"}
+        assert linux.remove_desktop(h.root, [*linux.desktop_files({}), *linux.saved_entries(h.root)]) == []
+        assert open(path).read() == "Name=First\n" and os.listdir(folder) == [name + ".kept-1"]
+
+
+def test_an_entry_that_cannot_be_saved_is_not_written_over():
+    with temp_home() as h:
+        paths = [write(os.path.join(linux.apps_dir(), n), f"Name={n}\n") for n in linux.desktop_files({})]
+        real, seen = linux.keep.keep, []
+
+        def fails_the_second_time(*a):
+            seen.append(a)
+            if len(seen) == 2:
+                raise OSError(28, "No space left on device")
+            return real(*a)
+        linux.keep.keep = fails_the_second_time
+        try:
+            linux.write_desktop(h.root, "/bin/cinder", {})
+            raise AssertionError("went on")
+        except OSError:
+            pass
+        finally:
+            linux.keep.keep = real
+        for p in paths:
+            assert open(p).read() == f"Name={os.path.basename(p)}\n"
+
+
+def test_a_program_of_the_users_called_cinder_is_saved():
+    with temp_home() as h:
+        launcher = write(os.path.join(h.home, ".local", "bin", "cinder"), "#!/bin/sh\n# a render tool\n", 0o755)
+        conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1"}
+        for _ in range(2):
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.write_launcher(conf, h.root)
+        assert linux.is_our_launcher(launcher)
+        assert os.listdir(os.path.join(h.root, "backup", "bin")) == ["cinder"]
+        assert open(os.path.join(h.root, "backup", "bin", "cinder")).read() == "#!/bin/sh\n# a render tool\n"
 
 
 def quiet_uninstall(h, purge):

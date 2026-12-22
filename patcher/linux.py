@@ -52,6 +52,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 import buildinfo  # noqa: E402  (light: hashing shared with the Windows and macOS launchers)
+import keep  # noqa: E402  (backups: written once, never over another)
 from buildinfo import sha256_file  # noqa: E402
 SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in the app and the bundle
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
@@ -1123,6 +1124,14 @@ def copy_app(root, runtime, scanner):
     return app
 
 
+def is_our_launcher(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return not os.path.islink(path) and "linux.py --install" in f.read()
+    except (OSError, UnicodeError):
+        return False
+
+
 def write_launcher(conf, root):
     launcher = launcher_path(conf)
     os.makedirs(os.path.dirname(launcher), exist_ok=True)
@@ -1133,6 +1142,8 @@ def write_launcher(conf, root):
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)),
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK)
+    if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
+        log(f"saved your own {launcher} as {keep.keep(launcher, os.path.join(root, 'backup', 'bin'), 'cinder')}")
     with open(launcher + ".new", "w") as f:
         f.write(body)
     os.chmod(launcher + ".new", 0o755)
@@ -1199,7 +1210,8 @@ def remove_desktop(root, names, conf_lost=False):
 
 def write_desktop(root, launcher, conf):
     """The menu entry and the discord:// handler under Phoenix's own desktop id, so they replace
-    Phoenix's; files Cinder did not write are kept in <root>/backup for --uninstall."""
+    Phoenix's; files Cinder did not write are saved in <root>/backup first (keep.py): the first one is what
+    --uninstall puts back, a later one stays beside it. OSError when one cannot be saved: nothing is written."""
     names = desktop_files(conf)
     if not names:
         return
@@ -1208,9 +1220,10 @@ def write_desktop(root, launcher, conf):
     os.makedirs(apps, exist_ok=True)
     for name in names:
         path = os.path.join(apps, name)
-        if os.path.isfile(path) and not is_ours(path) and not os.path.exists(os.path.join(backup, name)):
-            os.makedirs(backup, exist_ok=True)
-            shutil.copy2(path, os.path.join(backup, name))
+        if os.path.lexists(path) and not is_ours(path):
+            keep.keep(path, backup, name)
+    for name in names:
+        path = os.path.join(apps, name)
         body = (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf))
         with open(path + ".new", "w") as f:
             f.write(body)
@@ -1289,7 +1302,11 @@ def install(a, root):
                 log(f"removed {os.path.join(root, f)} (the one-line installer's; this checkout is installed now)")
     if old_desktop != desktop_files(conf):
         remove_desktop(root, [n for n in old_desktop if n not in desktop_files(conf)])
-    write_desktop(root, launcher, conf)
+    try:
+        write_desktop(root, launcher, conf)
+    except OSError as e:
+        sys.exit(f"cinder: could not save or write a menu entry ({e}): your own entries were not changed. "
+                 f"`{launcher}` works all the same; install again once that is fixed.")
     log(f"Phoenix: {phoenix} ({how})")
     log(f"installed Cinder {conf['version']}: {launcher}"
         + (f", the Discord menu entry and discord:// links ({desktop_id(conf)})" if desktop_files(conf) else
@@ -1416,6 +1433,7 @@ def undo_lines(root, path):
 # the folder can be shared (CINDER_DATA_DIR), and what Cinder does not know is somebody's.
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", STATE}
+SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
               "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
               "import-vencord.imported.json", "vpcore.log", "vpcore.log.*", "launcher.log.*", "install.log", "install.log.*",
@@ -1424,9 +1442,9 @@ DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.j
 
 def saved_entries(root):
     """The user's menu entries kept in backup/, whatever linux.json says: after a change of the desktop id
-    one of an older id can still be there."""
+    one of an older id can still be there. (Those added beside a first one stay there.)"""
     try:
-        return sorted(os.listdir(os.path.join(root, "backup", "applications")))
+        return sorted(n for n in os.listdir(os.path.join(root, "backup", "applications")) if keep.is_original(n))
     except OSError:
         return []
 
@@ -1500,18 +1518,26 @@ def uninstall(root, purge, force):
     if remove_desktop(root, names, conf_lost=not conf):   # only this program can: it stays
         sys.exit("cinder: not uninstalled yet: a menu entry of Discord's could not be put back (above). "
                  "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
-    launcher = launcher_path(conf)
-    if not conf and not os.path.isfile(launcher):
-        launcher = shutil.which("cinder") or launcher
-    if os.path.isfile(launcher) and "linux.py --install" in open(launcher).read():
-        os.remove(launcher)
-        log(f"removed {launcher}")
     left = []
     here = set(os.listdir(root)) if os.path.isdir(root) else set()
-    remove_ours(root, (our_folders(root) | (OURS_FILES & here)) - keep, left)
+    ours = our_folders(root)
+    remove_ours(root, ((ours - {"app"}) | (OURS_FILES & here)) - keep - SECOND_TRY, left)
     if purge:
         remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
     remove_empty(os.path.join(root, "backup"))   # what is still in it was the user's and could not be put back
+    if not left:
+        remove_ours(root, ours & {"app"}, left)
+    if left:
+        log(f"not completely uninstalled: {', '.join(left)} in {root} could not be removed. Then uninstall again.")
+        return 1
+    # last (after app, this program) what a second try starts from
+    launcher = launcher_path(conf)
+    if not conf and not os.path.isfile(launcher):
+        launcher = shutil.which("cinder") or launcher
+    remove_ours(root, (SECOND_TRY & here) - keep, left)
+    if is_our_launcher(launcher):
+        os.remove(launcher)
+        log(f"removed {launcher}")
     if not purge:
         log(f"kept your settings, themes and user plugins in {root} (--purge removes them)")
     else:

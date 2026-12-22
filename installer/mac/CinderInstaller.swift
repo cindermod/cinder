@@ -470,7 +470,11 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     if exists(linkApp) { runTool(lsregisterPath, ["-u", linkApp]) }
     r.status("Removing Cinder...")
     removeFromDock()
-    if exists(installedApp) {
+    removeNamed(ourNames, &failed)
+    rmdir(backups)   // only when empty: a backup that is still there was not given back
+    if purge { removeNamed(dataNames, &failed) }
+    // The app last: a second try starts from it.
+    if failed.isEmpty && exists(installedApp) {
         // Another program can be called Cinder too.
         if Bundle(path: installedApp)?.bundleIdentifier == "dev.inimi.cinder" {
             do { try fm.removeItem(atPath: installedApp) } catch { failed.append(installedApp) }
@@ -478,16 +482,13 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
             failed.append(installedApp + " (not known to be this Cinder: look at it, then delete it yourself)")
         }
     }
-    removeNamed(ourNames, &failed)
-    rmdir(backups)   // only when empty: a backup that is still there was not given back
     var note = ""
     if purge {
-        removeNamed(dataNames, &failed)
         rmdir(cinderHome)
         let left = ((try? fm.contentsOfDirectory(atPath: cinderHome)) ?? []).filter { $0 != ".DS_Store" }.sorted()
         if !left.isEmpty { note = " Left in \(cinderHome), as they are not Cinder's or still needed: " + left.joined(separator: ", ") + "." }
     }
-    if !failed.isEmpty { return "!Some files could not be removed: " + failed.joined(separator: ", ") + "." + note }
+    if !failed.isEmpty { return "!Cinder is not completely uninstalled. These could not be removed: " + failed.joined(separator: ", ") + ". Then uninstall again." + note }
     return "+Cinder is uninstalled. Discord opens by itself again." + note
 }
 

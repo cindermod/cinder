@@ -36,7 +36,11 @@ shows a "Background Items Added" notice for the LaunchAgent (and lists it, switc
 Login Items & Extensions).
 """
 import ctypes, ctypes.util, hashlib, json, logging, os, plistlib, re, signal, subprocess, time
-import posixpath, urllib.parse
+import posixpath, sys, urllib.parse
+
+if not getattr(sys, "frozen", False):
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+import keep  # noqa: E402  (backups: written once, never over another)
 
 HOME = os.path.expanduser("~")
 CINDER_HOME = os.path.join(HOME, "Library", "Application Support", "Cinder")
@@ -488,6 +492,8 @@ def save_state(state, path=None):
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump(state, f, indent=2)
     os.replace(tmp, path)
+    if load_state(path) != json.loads(json.dumps(state)):   # nothing is taken over that the record does not say
+        raise OSError(f"{path} does not read back as it was written")
 
 
 def pack(obj):
@@ -527,7 +533,8 @@ def _sha(data):
 
 
 def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backups=BACKUP_DIR):
-    """Point Discord's login item(s) at Cinder.app (each original backed up once). Returns names changed."""
+    """Point Discord's login item(s) at Cinder.app. The original is saved first (keep.py: never over an earlier
+    one); one that cannot be saved or written stays as it is. Returns names changed."""
     changed = []
     try:
         names = sorted(os.listdir(agents))
@@ -547,10 +554,13 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
         new = login_item_rewrite(d, hosts, app)
         if new is None:
             continue
-        os.makedirs(backups, exist_ok=True)
+        try:
+            keep.keep(path, backups, name)
+            _write_plist_file(path, plistlib.dumps(new))
+        except OSError as e:
+            log.warning("login item %s: could not save or change it: %s", name, e)
+            continue
         backup = os.path.join(backups, name)
-        _write_plist_file(backup, raw)   # Discord's latest version of it: what uninstall puts back
-        _write_plist_file(path, plistlib.dumps(new))
         rec[name] = {"backup": backup}
         changed.append(name)
     return changed
@@ -572,8 +582,8 @@ def login_items_restore(state, app, agents=LAUNCH_AGENTS, backups=BACKUP_DIR, ho
     """Put Discord's login items back, only where they still point at Cinder (if Discord removed
     or rewrote one meanwhile, that stays): those in the record and any other that points there.
     Without its backup an item is pointed at Discord again, or removed when Discord is not installed.
-    A backup is used only when it is whole and that very login item of Discord's; one that was used, or
-    that the record names but nobody needs any more, goes. Any other file in the folder stays.
+    A backup is used only when it is whole and that very login item of Discord's, and goes once it was used.
+    Any other file in the folder stays.
     Returns (names restored, what could not be done); an item that could not be restored stays in
     state, for the next try."""
     restored, problems, left = [], [], {}
@@ -591,9 +601,7 @@ def login_items_restore(state, app, agents=LAUNCH_AGENTS, backups=BACKUP_DIR, ho
         old = None if os.path.islink(backup) else _read_plist(backup)
         good = _login_item_backup(old, d, app, hosts)
         if d is not None and not points_at(d, app):
-            if name in known and _login_item_backup(old, old, app, hosts):
-                _remove_quietly(backup)
-            continue
+            continue   # changed or removed since: that stays, and the original in the backup folder too
         try:
             if d is None:
                 raise OSError(f"{path} cannot be read or is something else: move it away")
@@ -667,6 +675,8 @@ def takeover_on(app=INSTALLED_APP, *, start_agent=True):
     if not os.path.isfile(exe):
         return False, [f"Cinder is not at {app}"]
     # Saved before and after every step: whatever happens, takeover_off knows what to undo.
+    if not state and os.path.isfile(STATE_PATH):
+        _set_aside(STATE_PATH)   # (one that cannot be read)
     state.update({"enabled": True, "app": app})
     save_state(state)
 
@@ -678,6 +688,7 @@ def takeover_on(app=INSTALLED_APP, *, start_agent=True):
         if prev and prev.lower() != LINK_ID and "url_prev" not in state:
             state["url_prev"] = prev
         state.setdefault("url_prev", None)
+        save_state(state)
         rc = set_url_handler(LINK_ID)
         now = url_handler()
         if rc == 0 and (now or "").lower() == LINK_ID:
@@ -695,7 +706,7 @@ def takeover_on(app=INSTALLED_APP, *, start_agent=True):
         new, saved = dock_takeover(items, STOCK_HOSTS, app)
         if saved:
             domain["persistent-apps"] = new
-            state["dock"] = pack(saved)   # Dock items hold binary data: kept as a plist
+            state.setdefault("dock", pack(saved))   # Dock items hold binary data: kept as a plist. The first is the original
             save_state(state)
             if dock_write(domain):
                 lines.append("Dock: Discord's tile now opens Cinder")

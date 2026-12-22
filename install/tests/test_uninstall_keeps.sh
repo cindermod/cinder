@@ -69,6 +69,32 @@ if [ "$(uname -s)" = Linux ]; then
    case="never installed"; h=$tmp/never; d=$h/.local/share/cinder; mkdir -p "$h/.local/bin"; printf '#!/bin/sh\n# mine\n' >"$h/.local/bin/discord"
    uninstall "$script"; says "Nothing to do"; [ -f "$h/.local/bin/discord" ]; ok $? "$case: nothing is touched"
 
+   # a second repair in Replace mode: what is in backup/ is never written over. linux_mode alone, sourced
+   sed '$d' "$script" >"$tmp/lib0.sh"
+   mkdir -p "$tmp/w"
+   repair() {
+      sh -c '. "$1"; os=linux mode=replace dry_run= verbose= log=$3/log work=$3 home=$2 bindir=$2/.local/bin data_home=$2/.local/share state_dir=$2/.local/share/cinder; linux_mode' \
+         sh "$tmp/lib0.sh" "$h" "$tmp/w" >"$tmp/out" 2>&1
+   }
+   for how in intact missing cut; do
+      case="repair again, record $how"; home_with "again-$how"
+      printf '#!/bin/sh\n# newer\n' >"$cmd"   # the user put another one there
+      [ "$how" = missing ] && rm "$d/installer-undo"
+      [ "$how" = cut ] && printf 'restore\t%s\t%s/.loc' "$bak" "$h" >"$d/installer-undo"
+      repair; [ $? = 0 ] && [ "$(sed -n 2p "$bak")" = "# the user's own" ] && [ "$(sed -n 2p "$bak.kept-1")" = "# newer" ] && [ "$(sed -n 2p "$cmd")" = "# cinder-install: \`discord\` starts Discord with Cinder (install.sh --mode replace)" ]
+      ok $? "$case: the original stays, the newer one is beside it"
+      uninstall "$script"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ "$(sed -n 2p "$bak.kept-1")" = "# newer" ]; ok $? "$case: the original goes back, the newer one stays"
+   done
+   if [ "$(id -u)" != 0 ]; then
+      case="repair, backup not writable"; home_with nospace; rm "$bak" "$d/installer-undo"; printf '#!/bin/sh\n# mine\n' >"$cmd"; chmod a-w "$d/backup/bin"
+      repair; [ $? != 0 ] && [ "$(sed -n 2p "$cmd")" = "# mine" ] && [ ! -e "$d/installer-undo" ]; ok $? "$case: nothing is changed"; says "could not save your own"
+      chmod u+w "$d/backup/bin"
+   fi
+
+   case="linux.py could not remove everything"; home_with stuck; echo 'import sys; sys.exit(1)' >"$d/app/patcher/linux.py"
+   uninstall "$script"; [ $? != 0 ] && [ -f "$d/install.sh" ] && [ -f "$d/install.conf" ]; ok $? "$case: the script stays for a second try"
+   : >"$d/app/patcher/linux.py"; uninstall "$d/install.sh"; [ $? = 0 ] && [ ! -e "$d/install.sh" ]; ok $? "$case: the second try finishes"
+
    case="nothing wrong"; home_with fine; uninstall "$script"
    [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: back, and the script is gone"
 fi
