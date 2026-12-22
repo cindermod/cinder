@@ -4,7 +4,7 @@ What happens to Discord when something is wrong, what you see, and what helps. F
 Linux. macOS has its own part in [mac-install.md](mac-install.md).
 
 **This page describes Cinder with #341 (settings), #342 (log and lock), #345 (second start on Windows) and #346 (second
-start on Linux).** Checked against their code on 22 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
+start on Linux).** Checked against their code on 23 December 2026. An older version does less: it can stop without a message, or replace damaged settings with defaults.
 
 "Opens" means that the launcher starts the program: whether Discord then connects or signs in is another matter.
 "Without Cinder" is your normal Discord, just as it was installed.
@@ -23,7 +23,7 @@ Quit Discord completely first, also in the tray. Else the command only brings th
   **If it says that Cinder isn't installed,** `linux.json` is probably damaged and there is no path to show. Then look in the folder
   of Discord's new app yourself: the program is `bin/discord-phoenix`, or `bin/DiscordDevelopment` in some builds. A copy that Cinder downloaded is in
   `~/.local/opt/cinder-phoenix`, unless you chose another folder with `--dir`. The lines `phoenix` and `phoenix_owned` in `~/.local/share/cinder/install.conf`
-  name it too, if you used the one-line installer. To repair Cinder: the row **`linux.json` is damaged** [below](#linux).
+  name it too, if you used the one-line installer. **If it tells you about a private data folder instead,** do what it says, then it shows the path again. To repair Cinder: the row **`linux.json` is damaged** [below](#linux).
 
 **Discord's usual shortcut is only a way out if Cinder is installed alongside it.** In Replace mode it starts Cinder, and so do
 `discord://` links and, on Linux, the command `discord`. Which one you have depends on how you installed it:
@@ -56,6 +56,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **`vpcore.dll` is gone,** often taken away by a virus scanner | Usually | It is put back from the installed copy. If that one is gone too: the first row. Look into the virus scanner's history, then use Repair in the installer |
 | **No network** | Yes | Nothing, if Cinder is ready for this Discord. If it has to get ready first and needs the network for that: the first row |
 | **`launcher.json` is damaged** | Usually | No message. Cinder goes on as if the file was empty. **A pause, a pinned version and your own folder are forgotten,** so it can try a Discord version that you had paused. Put a good copy back |
+| **`CINDER_DATA_DIR` names a folder that Cinder can't use** (only if you set it yourself) | Yes, without Cinder | "Cinder cannot use the folder that CINDER_DATA_DIR names", and the folder. It has to be the full path of a folder that Cinder can write to, and not a whole drive. Correct it, or remove the variable |
 
 ## Linux
 
@@ -68,6 +69,8 @@ Your settings stay ([install.md](install.md#modes)).
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: the first row. Install Cinder again |
 | **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
+| **Others can open Cinder's data folder,** or it belongs to somebody else (only if you chose it with `CINDER_DATA_DIR`, or if it is a link) | Yes, without Cinder | The notice "Starting Discord without Cinder". `cinder --status` says what to do: make the folder private if only Cinder uses it, else choose another one. The normal folder is made private by itself |
+| **The data folder is a link to a folder that isn't there,** for example on a disk that isn't connected | Yes, without Cinder | The same notice. Connect the disk, or remove the link and install Cinder again |
 
 Without a program for notifications (`notify-send`) you see nothing of all that. `cinder --status` and the log have it.
 
@@ -90,7 +93,7 @@ This is the same on both systems.
 
 | | Windows | Linux |
 |---|---|---|
-| Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it | `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder` |
+| Folder | `%LOCALAPPDATA%\Cinder`, for PTB and Canary the launcher uses `ptb` and `canary` in it. If you set `CINDER_DATA_DIR`, the settings and `vpcore.log` are there instead, `launcher.log` stays | `$CINDER_DATA_DIR`, else `$XDG_DATA_HOME/cinder`, else `~/.local/share/cinder` |
 | Why a start went wrong | `launcher.log` | `launcher.log` |
 | What Cinder did inside Discord | `vpcore.log` | `vpcore.log`, `health.json` |
 | A summary to share | `Cinder.exe --doctor --share` | `cinder --doctor --share` |
