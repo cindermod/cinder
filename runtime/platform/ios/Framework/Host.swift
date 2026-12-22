@@ -14,6 +14,7 @@ enum Bundled {
         }
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
+        let needs: [String]
         let options: [Option]
     }
     struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
@@ -107,6 +108,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
+
+    /// Whether a plugin that is on can't work without this feature. Doesn't start the runtime.
+    @objc public func needs(_ feature: String) -> Bool {
+        Bundled.info.plugins.contains { $0.needs.contains(feature) && ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault)) }
+    }
 
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {

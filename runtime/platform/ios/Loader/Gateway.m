@@ -8,7 +8,6 @@
 #import "GatewayStream.h"
 #import "PhoenixMessages.h"
 
-static NSString *const kNeeded = @"Cinder.iOS.gateway";
 // READY of an account in 100 servers is about 12 MB unpacked.
 static const size_t kLargestPacked = 32 << 20, kLargestMessage = 64 << 20;
 static const size_t kMostWaiting = 64 << 20;  // received, not read yet
@@ -48,7 +47,7 @@ static bool isWanted(void *context, int event) {
 }
 
 static void isReady(void *context, const char *id, size_t length) {
-    ((__bridge CinderGatewayReader *)context)->_mine = [NSData dataWithBytes:id length:length];
+    ((__bridge CinderGatewayReader *)context)->_mine = id ? [NSData dataWithBytes:id length:length] : nil;
 }
 
 // The same names as gateway.mjs gives. Never made from the id.
@@ -307,15 +306,4 @@ CinderGatewayReader *CinderReadGateway(BOOL *skipped) {
     });
     if (skipped) *skipped = left;
     return reader;
-}
-
-void CinderSetGatewayNeeded(BOOL needed) {
-    if (needed) [NSUserDefaults.standardUserDefaults setBool:YES forKey:kNeeded];
-    else [NSUserDefaults.standardUserDefaults removeObjectForKey:kNeeded];
-}
-
-BOOL CinderGatewayNeeded(void) { return [NSUserDefaults.standardUserDefaults boolForKey:kNeeded]; }
-
-void CinderReadGatewayAtLaunch(void) {
-    if (CinderGatewayNeeded()) CinderReadGateway(NULL);
 }

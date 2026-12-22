@@ -11,11 +11,12 @@
 
 - (instancetype)initWithHost:(id<CinderFeatureHost>)host {
     if (!(self = [super init])) return nil;
-    BOOL needed = CinderGatewayNeeded(), skipped = NO;
+    BOOL needed = [CinderHost.shared needs:@"gateway.events"], skipped = NO;
     _reader = needed ? CinderReadGateway(&skipped) : nil;
     if (!_reader) {
         [host report:!needed ? @"gateway-not-needed" : skipped ? @"gateway-skipped" : @"gateway-missing"];
-        [host missing];
+        // A plugin that is switched on later gets its events after the next start: until then "starting".
+        if (needed) [host missing];
         return self;
     }
     [_reader start:^(NSString *type, NSString *frame) { [host post:@"event" args:@[type, frame]]; }

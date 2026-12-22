@@ -40,9 +40,4 @@ FOUNDATION_EXPORT BOOL CinderHookGateway(BOOL (^ours)(const void *caller), BOOL 
 /// it and this start goes without.
 FOUNDATION_EXPORT CinderGatewayReader *_Nullable CinderReadGateway(BOOL *_Nullable skipped);
 
-/// Whether an enabled plugin needs events. Without it nothing is hooked. Kept for the next start:
-/// Phoenix connects long before the plugins are up, so CinderReadGatewayAtLaunch asks for it.
-FOUNDATION_EXPORT void CinderSetGatewayNeeded(BOOL needed);
-FOUNDATION_EXPORT BOOL CinderGatewayNeeded(void);
-FOUNDATION_EXPORT void CinderReadGatewayAtLaunch(void);
 NS_ASSUME_NONNULL_END

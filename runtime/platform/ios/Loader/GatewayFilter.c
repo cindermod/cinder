@@ -235,19 +235,21 @@ CinderGatewayResult CinderFilterGateway(const char *json, size_t length, const C
         if (strlen(kEvents[i].name) == typeLength && !memcmp(kEvents[i].name, type, typeLength)) found = i;
     if (found < 0) return CinderGatewaySkipped;
     *event = found;
-    if (!strcmp(kEvents[found].name, "READY") && *d == '{') {
+    if (!strcmp(kEvents[found].name, "READY")) {
         const char *mine = NULL;
         size_t mineLength = 0;
         Scan r = {d + 1, dEnd, ask, out, false};
-        if (!take(&r, '}')) do {
+        if (*d == '{' && !take(&r, '}')) do {
             const char *name;
             size_t n;
             if (!string(&r, &name, &n) || !take(&r, ':')) return CinderGatewayBroken;
-            if (n == 10 && !memcmp(name, "session_id", 10) && peek(&r) == '"') string(&r, &mine, &mineLength);
-            else skip(&r, 2);
+            if (n != 10 || memcmp(name, "session_id", 10)) { skip(&r, 2); continue; }
+            mine = NULL;
+            mineLength = 0;
+            if (peek(&r) == '"') string(&r, &mine, &mineLength); else skip(&r, 2);
         } while (take(&r, ','));
         if (r.broken) return CinderGatewayBroken;
-        if (mine) ask->ready(ask->context, mine, mineLength);
+        ask->ready(ask->context, mine, mineLength);
     }
     if (!ask->wanted(ask->context, found)) return CinderGatewaySkipped;
     Scan c = {d, dEnd, ask, out, false};

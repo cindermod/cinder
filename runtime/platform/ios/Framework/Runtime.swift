@@ -127,14 +127,20 @@ import Combine
 extension CinderHost {
     /// A message with only a text, for a client that has no more: what to send instead, or that a plugin
     /// has cancelled it. nil: leave it as it is.
-    func message(_ session: Int, text: String, channel: String) -> (text: String?, cancelled: Bool)? {
-        guard !text.isEmpty, let args = JSON.text([["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]]),
+    func message(_ session: Int, text: String, channel: String, edited: String? = nil) -> (text: String?, cancelled: Bool)? {
+        let new: [String: Any] = ["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]
+        let edit: [String: Any] = ["kind": "edit", "channelId": channel, "messageId": edited ?? "", "body": ["content": text]]
+        guard !text.isEmpty, let args = JSON.text([edited == nil ? new : edit]),
               let out = ask(session, "message.send", "message", args).flatMap(JSON.value) as? [String: Any] else { return nil }
         if out["cancel"] as? Bool == true { return (nil, true) }
         return ((out["body"] as? [String: Any])?["content"] as? String).map { ($0, false) }
     }
 
-    /// The text for Discord's Phoenix client, or nil to send the original.
-    @objc(messageIn:text:channel:)
-    public func phoenixMessage(_ session: Int, _ text: String, _ channel: String) -> String? { message(session, text: text, channel: channel)?.text }
+    /// The text for Discord's Phoenix client, or nil to send the original, unless it is `cancelled`.
+    @objc(messageIn:text:channel:edited:cancelled:)
+    public func phoenixMessage(_ session: Int, _ text: String, _ channel: String, _ edited: String? = nil, _ cancelled: UnsafeMutablePointer<ObjCBool>? = nil) -> String? {
+        let out = message(session, text: text, channel: channel, edited: edited)
+        cancelled?.pointee = ObjCBool(out?.cancelled == true)
+        return out?.text
+    }
 }

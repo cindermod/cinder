@@ -106,23 +106,27 @@ static BOOL apply(id<UITextInput> input, NSArray<CinderEdit *> *all, NSString *r
     return [textOf(input) isEqualToString:result];
 }
 
-BOOL CinderChangeDraft(UIView *box, CinderTransform transform) {
+CinderDraft CinderChangeDraft(UIView *box, CinderTransform transform) {
     id<UITextInput> input = inputIn(box);
-    if (!input || input.markedTextRange) return NO;
+    if (!input || input.markedTextRange) return CinderDraftUnchanged;
     NSString *text = textOf(input);
     // A second tap before the first one was handled finds the text we left.
-    if (!text.length || CinderIsWaiting(text) || CinderIsPickedLink(text)) return NO;
-    NSString *changed = transform(text, @"");
-    if (!changed || [changed isEqualToString:text]) return NO;
+    if (!text.length || CinderIsWaiting(text) || CinderIsPickedLink(text)) return CinderDraftUnchanged;
+    NSString *changed = transform(text, @"", nil);
+    if (changed == CinderDontSend) return CinderDraftCancelled;
+    if (!changed || [changed isEqualToString:text]) return CinderDraftUnchanged;
     NSArray<CinderEdit *> *all = edits(text, changed);
-    if (isUnclear(text, changed, all)) return NO;
+    if (isUnclear(text, changed, all)) return CinderDraftUnchanged;
     // Before the change, because the request can follow at once on another thread.
     CinderChange *change = CinderMarkChanged(text, changed, [all valueForKey:@"text"]);
+    NSMutableArray *removed = [NSMutableArray new];
+    for (CinderEdit *edit in all) [removed addObject:[text substringWithRange:edit.range]];
+    change.removed = removed;
     change.waiting = YES;
     if (!apply(input, all, changed)) {
         change.waiting = NO;
         if (![textOf(input) isEqualToString:text]) apply(input, edits(textOf(input), text), text);
-        return NO;
+        return CinderDraftUnchanged;
     }
     // Phoenix empties the box when it takes the message. If it doesn't (slow mode, no permission), the
     // user gets back what they typed.
@@ -132,7 +136,7 @@ BOOL CinderChangeDraft(UIView *box, CinderTransform transform) {
         if (now && !now.markedTextRange && !change.sent && [textOf(now) isEqualToString:changed]) apply(now, edits(changed, text), text);
         change.waiting = NO;
     });
-    return YES;
+    return CinderDraftChanged;
 }
 
 #pragma mark - The send
@@ -191,15 +195,27 @@ BOOL CinderHookDrafts(NSString *send, BOOL (^isBox)(UIView *), CinderTransform t
     Class box = NSClassFromString(kBox), press = pressClass(), text = NSClassFromString(@"_TtC14LibdiscordHost11KeyTextView");
     Class view = NSClassFromString(@"_TtC14LibdiscordHost7BoxView");
     if (!box || !press || !text || !view || !class_getInstanceVariable(box, "chatInput")) return NO;
+    // The user picked "Edit" in a message's menu. Forgotten with the next send, whatever came of it.
+    __block BOOL editing = NO;
     // Whatever goes wrong here, the send itself goes on, and the request gets the plugins.
-    BOOL (^prepare)(UIView *) = ^BOOL(UIView *found) {
+    CinderDraft (^prepare)(UIView *) = ^CinderDraft(UIView *found) {
         @try {
-            if (!found || !isBox(found) || !CinderChangeDraft(found, transform)) return NO;
-            changed();
-            return YES;
+            if (!found || !isBox(found)) return CinderDraftUnchanged;
+            BOOL edit = editing;
+            editing = NO;
+            CinderDraft what = edit ? CinderDraftUnchanged : CinderChangeDraft(found, transform);
+            if (what == CinderDraftChanged) changed();
+            return what;
         } @catch (NSException *) {
-            return NO;
+            return CinderDraftUnchanged;
         }
+    };
+    // YES when the press must not be passed on.
+    BOOL (^press_)(NSString *, UIView *) = ^BOOL(NSString *name, UIView *button) {
+        if ([name isEqualToString:send]) return prepare(boxNear(button, isBox)) == CinderDraftCancelled;
+        if ([name isEqualToString:@"message.actions.edit"]) editing = YES;
+        else if ([@[@"message.actions.reply", @"composer.context.cancel"] containsObject:name ?: @""]) editing = NO;
+        return NO;
     };
     SEL pressed = NSSelectorFromString(@"pressed"), enter = NSSelectorFromString(@"hardwareEnterPressed");
     Ivar tap = class_getInstanceVariable(press, "tap");
@@ -207,28 +223,30 @@ BOOL CinderHookDrafts(NSString *send, BOOL (^isBox)(UIView *), CinderTransform t
         return ^(id me) {
             UIGestureRecognizer *recognizer = object_getIvar(me, tap);
             UIView *button = [recognizer isKindOfClass:UIGestureRecognizer.class] ? recognizer.view : nil;
-            if ([button.accessibilityIdentifier isEqualToString:send]) prepare(boxNear(button, isBox));
+            if (press_(button.accessibilityIdentifier, button)) return;
             ((void (*)(id, SEL))original)(me, pressed);
         };
     });
     // VoiceOver's double tap.
     CinderReplaceMethod(view, @selector(accessibilityActivate), ^id(IMP original) {
         return ^BOOL(UIView *button) {
-            if ([button.accessibilityIdentifier isEqualToString:send]) prepare(boxNear(button, isBox));
+            if (press_(button.accessibilityIdentifier, button)) return YES;
             return ((BOOL (*)(id, SEL))original)(button, @selector(accessibilityActivate));
         };
     });
     CinderReplaceMethod(text, enter, ^id(IMP original) {
         return ^(UIView *me) {
             UIView *around = boxAround(me);
-            if (around && flag(around, "hardwareEnterSubmits")) prepare(around);
+            if (around && flag(around, "hardwareEnterSubmits") && prepare(around) == CinderDraftCancelled) return;
             ((void (*)(id, SEL))original)(me, enter);
         };
     });
     CinderReplaceMethod(box, @selector(textView:shouldChangeTextInRange:replacementText:), ^id(IMP original) {
         return ^BOOL(UIView *me, UITextView *input, NSRange range, NSString *typed) {
             if ([typed isEqualToString:@"\n"] && flag(me, "returnSubmits") && !flag(me, "suppress")) {
-                if (prepare(me)) range = input.selectedRange;
+                CinderDraft what = prepare(me);
+                if (what == CinderDraftCancelled) return NO;
+                if (what == CinderDraftChanged) range = input.selectedRange;
             }
             return ((BOOL (*)(id, SEL, id, NSRange, id))original)(me, @selector(textView:shouldChangeTextInRange:replacementText:), input, range, typed);
         };

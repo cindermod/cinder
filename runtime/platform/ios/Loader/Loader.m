@@ -49,7 +49,8 @@ static CinderLoader *loader;
                                               name:UIApplicationDidBecomeActiveNotification object:nil];
     os_log(loader.log, "loaded");
 
-    CinderReadGatewayAtLaunch();
+    // Phoenix connects long before the plugins are up, and what came before can't be read later.
+    if ([CinderHost.shared needs:@"gateway.events"]) CinderReadGateway(NULL);
     loader.host = [NSMutableDictionary new];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
     BOOL on = CinderHost.shared.changesMessages;
@@ -60,7 +61,7 @@ static CinderLoader *loader;
         [[loader topController] presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
     };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
-    if (on) loader.transform = ^(NSString *text, NSString *channel) { return [CinderPhoenixClient.shared message:text channel:channel]; };
+    if (on) loader.transform = ^(NSString *text, NSString *channel, NSString *edited) { return [CinderPhoenixClient.shared message:text channel:channel edited:edited]; };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
                                                                  clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
     if (![watch begin]) {

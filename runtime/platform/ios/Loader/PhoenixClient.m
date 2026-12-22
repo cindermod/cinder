@@ -1,4 +1,5 @@
 #import "PhoenixClient.h"
+#import "Host.h"
 #import <CinderRuntime/CinderRuntime-Swift.h>
 
 static NSString *const kMessages = @"message.send";
@@ -118,8 +119,11 @@ static id value(NSString *text) {
 
 - (void)messagesHooked:(BOOL)hooked { [self state:kMessages is:hooked ? @"yes" : @"missing"]; }
 
-- (NSString *)message:(NSString *)message channel:(NSString *)channel {
-    return self.session ? [CinderHost.shared messageIn:self.session text:message channel:channel] : nil;
+- (NSString *)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited {
+    if (!self.session) return nil;
+    BOOL cancelled = NO;
+    NSString *out = [CinderHost.shared messageIn:self.session text:message channel:channel edited:edited cancelled:&cancelled];
+    return cancelled ? CinderDontSend : out;
 }
 
 @end

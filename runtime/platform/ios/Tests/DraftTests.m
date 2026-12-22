@@ -62,7 +62,7 @@ typedef _TtC14LibdiscordHost8InputBox Box;
 typedef _TtC14LibdiscordHostP33_00000000000000000000000000000000P8Handlers Handlers;
 
 static CinderTransform g_plugins;
-static NSString *plugins(NSString *text) { return g_plugins(text, @"") ?: text; }
+static NSString *plugins(NSString *text) { return g_plugins(text, @"", nil) ?: text; }
 
 @implementation Guest
 + (Guest *)shared {
@@ -79,7 +79,7 @@ static NSString *plugins(NSString *text) { return g_plugins(text, @"") ?: text; 
     NSString *shown = [self.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
     shown = [shown stringByReplacingOccurrencesOfString:@"@Bob Smith" withString:@"<@9>"];
     NSData *body = [NSJSONSerialization dataWithJSONObject:@{@"content": shown} options:0 error:nil];
-    NSData *changed = CinderRewriteMessage(request, body, g_plugins);
+    NSData *changed = CinderRewriteMessage(request, body, g_plugins, NULL);
     NSString *arrives = [NSJSONSerialization JSONObjectWithData:changed ?: body options:0 error:nil][@"content"];
     [self.sent addObject:[NSString stringWithFormat:@"%@ -> %@", shown, arrives]];
     self.view.text = self.text = @"";
@@ -101,13 +101,13 @@ static int g_changed;
 
 + (void)setUp {
     // Like Text Replace. "again" has the shortcut in its result, so a second run would show.
-    g_plugins = ^NSString *(NSString *text, NSString *channel) {
+    g_plugins = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
         text = [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello there"];
         text = [text stringByReplacingOccurrencesOfString:@"again" withString:@"again and again"];
         return [text stringByReplacingOccurrencesOfString:@"gone" withString:@""];
     };
     BOOL hooked = CinderHookDrafts(@"send", ^BOOL(UIView *box) { return CinderIsMessageBox(box); },
-                                   ^(NSString *text, NSString *channel) { return g_plugins(text, channel); }, ^{ g_changed++; });
+                                   ^(NSString *text, NSString *channel, NSString *edited) { return g_plugins(text, channel, edited); }, ^{ g_changed++; });
     NSAssert(hooked, @"the classes are there");
 }
 
@@ -219,7 +219,7 @@ static int g_changed;
     [self type:@"/hi "];
     [_input setMarkedText:@"に" selectedRange:NSMakeRange(1, 0)];
     XCTAssertNotNil(_input.markedTextRange);
-    XCTAssertFalse(CinderChangeDraft(_box, g_plugins));
+    XCTAssertEqual(CinderChangeDraft(_box, g_plugins), CinderDraftUnchanged);
     XCTAssertEqualObjects(_input.text, @"/hi に");
     XCTAssertNotNil(_input.markedTextRange, @"still being written");
     [_input unmarkText];
@@ -281,12 +281,47 @@ static int g_changed;
     XCTAssertEqual(g_changed, 0);
 }
 
+- (void)testACancelledMessageStaysInTheBox {
+    CinderTransform before = g_plugins;
+    g_plugins = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return CinderDontSend; };
+    [self type:@"not this"];
+    [Guest.shared.events removeAllObjects];
+    [_button pressed];
+    XCTAssertTrue([_send accessibilityActivate]);
+    [_input hardwareEnterPressed];
+    _box->returnSubmits = true;
+    XCTAssertFalse([_box textView:_input shouldChangeTextInRange:_input.selectedRange replacementText:@"\n"]);
+    XCTAssertEqualObjects(Guest.shared.events, @[], @"Phoenix never hears of it");
+    XCTAssertEqualObjects(_input.text, @"not this");
+    XCTAssertEqual(g_changed, 0);
+    g_plugins = before;
+}
+
+- (void)testAnEditFromTheMenuIsLeftToTheRequest {
+    [self type:@"/hi"];
+    for (NSString *name in @[@"message.actions.edit", @"send"]) {
+        _send.accessibilityIdentifier = name;
+        [self type:@"/hi"];
+        [_button pressed];
+    }
+    XCTAssertEqual(g_changed, 0);
+    [self type:@"/hi"];
+    [_button pressed];
+    XCTAssertEqual(g_changed, 1, @"only that one send");
+    for (NSString *name in @[@"message.actions.edit", @"composer.context.cancel", @"send"]) {
+        _send.accessibilityIdentifier = name;
+        [self type:@"/hi"];
+        [_button pressed];
+    }
+    XCTAssertEqual(g_changed, 2, @"not after the edit was given up");
+}
+
 - (void)testAFailingPluginStopsNoMessage {
     CinderTransform before = g_plugins;
-    g_plugins = ^NSString *(NSString *text, NSString *channel) { [NSException raise:@"x" format:@"y"]; return nil; };
+    g_plugins = ^NSString *(NSString *text, NSString *channel, NSString *edited) { [NSException raise:@"x" format:@"y"]; return nil; };
     [self type:@"/hi"];
     XCTAssertThrows(plugins(@"/hi"));
-    g_plugins = ^NSString *(NSString *text, NSString *channel) { return nil; };  // switched off
+    g_plugins = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; };  // switched off
     [_button pressed];
     [self expect:@"/hi"];
     g_plugins = before;
