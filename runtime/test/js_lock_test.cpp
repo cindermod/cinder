@@ -469,6 +469,32 @@ int main() {
             printf("R: READY twice: saw %d, then %d of %d (the second waited %.1f ms)\n", first.saw, second.saw, all, second.ms);
             CHECK(first.ok && first.saw == all && second.ok && second.saw == all && second.ms < 20.0);
         }
+        // The open server's INITIAL_GUILD comes ahead of READY on the same task: both see every plugin,
+        // and READY, coming second, doesn't wait anymore.
+        CHECK(js_carries_session("READY") && js_carries_session("INITIAL_GUILD"));
+        CHECK(!js_carries_session("GUILD_CREATE") && !js_carries_session("MESSAGE_CREATE") && !js_carries_session(""));
+        {
+            Startup s;
+            s.installs_ms = 40;
+            std::thread t([&] { s.run(); });
+            while (!s.loaded) std::this_thread::yield();
+            Ready guild = ready(s, kReadyStartupWaitMs), after = ready(s, kReadyStartupWaitMs);
+            t.join();
+            printf("R: INITIAL_GUILD, then READY: saw %d, then %d of %d (READY waited %.1f ms)\n", guild.saw, after.saw, all, after.ms);
+            CHECK(guild.ok && guild.saw == all && after.ok && after.saw == all && after.ms < 20.0);
+        }
+        // A plugin hangs: INITIAL_GUILD gives up on the startup, and READY behind it doesn't wait for it again.
+        {
+            Startup s;
+            s.hang = 2;
+            std::thread t([&] { s.run(); });
+            while (s.in_start != 2) std::this_thread::yield();
+            Ready guild = ready(s, 200, 50), after = ready(s, 5000, 50);
+            s.release = true;
+            t.join();
+            printf("R: a hanging plugin: INITIAL_GUILD waited %.0f ms, READY %.0f ms\n", guild.ms, after.ms);
+            CHECK(guild.late && after.late && guild.ms < 1000.0 && after.ms < 1000.0);
+        }
         // before loading (no startup held: nothing to wait for; why the hold comes before the hooks)
         {
             Startup s;

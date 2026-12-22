@@ -1768,17 +1768,17 @@ void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready
     *skipped = g_gw_skipped.load(std::memory_order_relaxed);
 }
 
-// READY that came while the plugins start: whether one wants it is known only once they have (a
-// plugin may ask for it in its start: gatewayWant), so it waits first and asks then.
-static bool ready_wanted() {
+// READY or INITIAL_GUILD that came while the plugins start: whether one wants it is known only once
+// they have (a plugin may ask for it in its start: gatewayWant), so it waits first and asks then.
+static bool wanted_now(const std::string& type) {
     if (!g_icpt_any) return false;
     std::lock_guard<std::mutex> lk(g_flux_mu);
-    return wanted_locked("READY", true);
+    return wanted_locked(type, true);
 }
 
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
     if (!g_ctx) return {};
-    bool ready = type == "READY", held = ready && g_startup.running();
+    bool ready = js_carries_session(type), held = ready && g_startup.running();
     bool rewrites = false;
     if (!held) {
         if (!g_icpt_any) return {};
@@ -1798,16 +1798,16 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
             for (const std::string& n : names) list += (list.empty() ? "" : ", ") + n;
             if (list.empty()) list = "(the one starting then)";
             // (told once READY has the JS lock, or gave up on it: no plugin starts meanwhile)
-            vp_log("js: READY waited %llu ms for the plugins to start and went on without: %s (they see the next "
-                   "READY: a reconnect or a restart)", (unsigned long long)(plat::now_ms() - t0), list.c_str());
-            cinder_health("startup", "READY", false, "went on before these plugins had started: " + list);
+            vp_log("js: %s waited %llu ms for the plugins to start and went on without: %s (they see the next "
+                   "one: a reconnect or a restart)", type.c_str(), (unsigned long long)(plat::now_ms() - t0), list.c_str());
+            cinder_health("startup", type.c_str(), false, "went on before these plugins had started: " + list);
         };
         if (!js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) return {};
         if (held && !late) {
-            vp_log("js: READY waited %llu ms for the plugins to start", (unsigned long long)(plat::now_ms() - t0));
-            cinder_health("startup", "READY", true);
+            vp_log("js: %s waited %llu ms for the plugins to start", type.c_str(), (unsigned long long)(plat::now_ms() - t0));
+            cinder_health("startup", type.c_str(), true);
         }
-        if (held && !ready_wanted()) { g_mu.unlock(); return {}; }
+        if (held && !wanted_now(type)) { g_mu.unlock(); return {}; }
     } else if (!gateway_lock(type, js_gateway_wait_ms(false, rewrites), false)) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
