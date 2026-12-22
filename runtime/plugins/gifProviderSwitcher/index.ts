@@ -138,33 +138,17 @@ function wait<T>(promise: Promise<T>, ms = WAIT_MS): T | undefined {
     return out;
 }
 
-// The shape of an answer, for the log: its type and keys, and the first GIF's keys and links.
-export function describe(v: any): string {
-    const cut = (x: any) => JSON.stringify(x)?.slice(0, 160);
-    const item = (g: any) => g && typeof g === "object"
-        ? `first {${Object.keys(g).join(", ")}} src=${cut(g.src)} gif_src=${cut(g.gif_src)} preview=${cut(g.preview)} width=${cut(g.width)} height=${cut(g.height)}`
-        : `first ${cut(g)}`;
-    if (Array.isArray(v)) return `array(${v.length})${v.length ? " " + item(v[0]) : ""}`;
-    if (v && typeof v === "object") {
-        const list = Object.keys(v).find(k => Array.isArray(v[k]) && v[k].length && typeof v[k][0] === "object");
-        return `object {${Object.keys(v).join(", ")}}${list ? ` ${list}[${v[list].length}] ${item(v[list][0])}` : ""}`;
-    }
-    return cut(v) ?? "undefined";
-}
-
-const described = new Set<string>();
+// Only the kind of search goes into the log, once: never what was searched for or found.
+const logged = new Set<string>();
 
 // Where the host can't wait inside the request (a phone), the answer comes later: the promise goes
 // to Cinder (js/cinder.js httpBody), which answers when it is done, Discord's results after 4.5 s.
 function handle(body: any, req: { route: string, path: string, method: string; }) {
     const route = `${req.method} ${req.route}`;
     const told = (out: any) => {
-        // What somebody searched for, and what was found, only goes into the log of a desktop.
-        if (hostHas("wait") && !described.has(route)) {
-            described.add(route);
-            logger.info(`${route} path: ${req.path}`);
-            logger.info(`${route} Discord's: ${describe(body)}`);
-            if (out !== undefined) logger.info(`${route} ${settings.store.provider}'s: ${describe(out)}`);
+        if (!logged.has(route)) {
+            logged.add(route);
+            logger.info(`${route}: ${out === undefined ? "Discord's results" : settings.store.provider}`);
         }
         return out;
     };

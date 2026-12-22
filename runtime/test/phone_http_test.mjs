@@ -455,7 +455,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     };
     check("Tenor's answer instead of Discord's", (await search()).body.map(g => g.id), ["7"]);
     ok("and Tenor was asked for it", asked.some(u => /q=dog/.test(u)));
-    ok("what was searched for isn't in the log", !p.log.some(l => /dog|https?:/.test(l)));
+    ok("what was searched for isn't in the log", !p.log.some(l => /dog|https?:/.test(l)) && p.log.some(l => /GET \/gifs\/search: tenor$/.test(l)));
     globalThis.fetch = async () => { await new Promise(r => setImmediate(() => setImmediate(r))); throw Error("offline"); };
     check("without Tenor, Discord's", (await search()).body, own);
     p.setPlugin("GifProviderSwitcher", false);
