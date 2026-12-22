@@ -89,7 +89,7 @@ main() {
    detect_system
    case $action in
       install | repair | update) do_install ;;
-      uninstall) do_uninstall ;;
+      uninstall) do_uninstall || exit 1 ;;
       check) do_check_update ;;
    esac
 }
@@ -2218,6 +2218,11 @@ do_uninstall() {
    run_step "$s_files" remove_installer_files
    end_plan
    undo_note
+   if [ -f "$work/undo.failed" ]; then
+      section "Not finished"
+      box "Cinder is removed, but not everything it changed is put back yet (above)."
+      return 1
+   fi
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \

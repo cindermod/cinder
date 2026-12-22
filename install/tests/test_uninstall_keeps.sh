@@ -100,7 +100,7 @@ if [ "$(uname -s)" = Linux ]; then
       cat >"$tmp/shim/$c" <<SHIM
 #!/bin/sh
 case " \$* " in *"\$STEP_HOME/"*)
-   n=\$((\$(cat "\$STEP_COUNT") + 1)); echo "\$n" >"\$STEP_COUNT"
+   n=\$((\$(cat "\$STEP_COUNT") + 1)); echo "\$n" >"\$STEP_COUNT"; echo "\$n $c \$*" >>"\$STEP_COUNT.names"
    if [ "\$n" = "\$STEP_FAIL" ] || { [ "\$STEP_FAIL" -gt 0 ] && [ "\$n" -gt "\$STEP_FAIL" ] && [ "\$STEP_MODE" = rest ]; }; then
       [ "\$STEP_MODE" != killed ] || kill -9 "\$PPID"
       exit 1
@@ -114,7 +114,7 @@ SHIM
 # the user's own" ] && [ "$(stat -c %a "$1")" = 700 ]; }
    with_steps() {   # FAIL MODE COMMAND...
       STEP_FAIL=$1 STEP_MODE=$2 STEP_HOME=$h STEP_COUNT=$tmp/count; export STEP_FAIL STEP_MODE STEP_HOME STEP_COUNT
-      shift 2; echo 0 >"$tmp/count"
+      shift 2; echo 0 >"$tmp/count"; : >"$tmp/count.names"
       sp=$PATH; PATH=$tmp/shim:$PATH; "$@"; ws_rc=$?; PATH=$sp
       return "$ws_rc"
    }
@@ -128,7 +128,8 @@ SHIM
             [ "$(cat "$tmp/count")" -ge "$n" ] || break
             tried=$n
             own "$cmd" || own "$bak" || bad="$bad $n:lost"
-            if [ "$rc" = 0 ] && [ "$what" = uninstall ]; then own "$cmd" && [ ! -e "$d" ] || bad="$bad $n:not-done"; fi
+            if [ "$rc" = 0 ] && [ "$what" = uninstall ]; then own "$cmd" && [ ! -e "$bak" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ] || bad="$bad
+         $(sed -n "${n}p" "$tmp/count.names" | sed "s|$h|~|g"): says done; left: $(cd "$h" && find . -type f | tr '\n' ' ')"; fi
             if [ "$rc" = 0 ] && [ "$what" = repair ]; then own "$bak" && grep -q cinder-install "$cmd" && grep -qF "$bak" "$d/installer-undo" || bad="$bad $n:not-in"; fi
             uninstall "$script"; own "$cmd" && [ ! -e "$bak" ] && [ ! -e "$d/installer-undo" ] || bad="$bad $n:afterwards"
             [ "$n" -lt 60 ] || break

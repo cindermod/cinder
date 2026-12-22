@@ -4,6 +4,7 @@ After each failure all of the user's own files still exist whole, at their place
 "uninstalled" is only said when that is so; and the next uninstall finishes. Temp folders only.
 """
 import contextlib, io, os, stat, sys
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import faults  # noqa: E402
@@ -26,7 +27,6 @@ def install(h):
     """What linux.py --install and linux_mode of install.sh make (the part after copying the app)."""
     t.write(os.path.join(h.root, "app", "patcher", "linux.py"), "x")
     t.write(os.path.join(h.root, "settings.json"), "{}")
-    t.write(os.path.join(h.root, "install.sh"), "x")
     conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"}
     linux.save_conf(h.root, conf)
     linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
@@ -39,7 +39,8 @@ def install(h):
 def uninstall(h, purge=True):
     """(0, 1 or None for an exit with a message; what it logged)"""
     err, rc = io.StringIO(), None
-    with contextlib.redirect_stderr(err):
+    # (no install.sh here, so nothing is handed over to it: that would end this process)
+    with contextlib.redirect_stderr(err), mock.patch.object(os, "execvpe", side_effect=AssertionError("exec")):
         try:
             rc = linux.uninstall(h.root, purge=purge, force=True)
         except SystemExit:
