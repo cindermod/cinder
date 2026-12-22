@@ -47,7 +47,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate host keys markdown rest stores timers ui url welcome",
+        "cinder": "canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -85,7 +85,7 @@
         console.error(`${where}:`, e);
     }
 
-    // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
+    // ---- the host: what it is and what it can do -----------------------
     // Each feature with its __native functions and what it does (runtime/host/contract.json: its
     // "functions", and its "what" up to the first full stop), for the lines on a plugin's settings
     // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
@@ -208,7 +208,7 @@
     const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
     // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
     const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
-    // A host that lists its features has all of docs/host-contract.md, the answers to __cinder.http
+    // A host that lists its features has the whole contract, the answers to __cinder.http
     // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
     // answers inside a request instead (runJobs, waitIO: waitHere) and can't stop a request
     // (core/http.cpp); a message that must not go it refuses by its body (refusable).
@@ -251,7 +251,7 @@
     }
     addStandIns();
 
-    // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
+    // What a plugin's fields need: each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
     // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
     // plugin can name more in requires: ["speech", "hook.linkTrust"].
@@ -695,7 +695,7 @@
     // Opening a link, for window.open, @utils/misc openUrl, Link, Button and @utils/discord.
     // A link to Discord itself (https://discord.com/channels/..., /users/<id>; ptb. and canary. too)
     // stays in the client that runs, where the host can open it there: __native.navigate(path, true)
-    // (docs/host-contract.md "Links"; on a phone the system could open another Discord app). Where it
+    // (on a phone the system could open another Discord app). Where it
     // can't (true not returned; macOS has no in-client navigation yet), and for every other link,
     // __native.openUrl: the default browser, or the app of an app link (spotify:, steam://, ... as in
     // core/link_schemes.h). Anything else is refused. True when opened.
@@ -1779,7 +1779,7 @@
     // What an http handler returns to stop a request (see __cinder.http).
     const CANCEL = Object.freeze({ cinderCancel: true });
 
-    // ---- REST bodies, and answers that come later (docs/host-contract.md) ------------------------
+    // ---- REST bodies, and answers that come later ------------------------
     // A handler that returns a promise is waited for:
     // - where the host can wait inside a request (feature "wait": the desktop core's runJobs and
     //   waitIO), right there, for up to 5 s, as MessageEvents and GifProviderSwitcher always did;
@@ -2333,7 +2333,7 @@
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
         // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
-        // request: the handlers after it aren't asked (docs/host-contract.md "Cancelling"), and to a
+        // request: the handlers after it aren't asked, and to a
         // host that can stop a request (host.full()) the answer is "CANCEL". The desktop core can't
         // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
         // came, without any handler's changes (never half changed), and that is logged.

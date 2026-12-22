@@ -129,7 +129,7 @@ def scanners(d, symbols=None, fields=None, errors=(), names=NAMES, native=True, 
 
 def tar_of(entries):
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         for name, data, kind, link in entries:
             info = tarfile.TarInfo(name)
             info.type, info.linkname = kind, link
@@ -347,7 +347,7 @@ def test_linux_py_accepts_the_signed_map():
     with tempfile.TemporaryDirectory() as d, scanners(d):
         stock = stock_folder(d)
         path, _ = mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, password, pub, unchecked=True)
         root = os.path.join(d, "data")
         write(os.path.join(root, "maps", NAME), open(path, "rb").read())
         binary = os.path.join(stock, "bin", "discord-phoenix")
@@ -393,7 +393,8 @@ def test_fetch_makes_the_linux_map():
                              platforms=("linux",), arches=("x64", "arm64")))
         assert done[NAME] == "verified-static"
         assert done["stable-linux-arm64-2.0.101989.json"].startswith("not scannable: linux arm64")
-        stock = os.path.join(work, "stock", "linux-x64", "Discord", "phoenix-2.0.101989")
+        (run, _), = mp.ownfolder.runs(work, "run")
+        stock = os.path.join(run, NAME[:-len(".json")], "stock", "Discord", "phoenix-2.0.101989")
         assert os.listdir(stock) == ["bin"] and os.listdir(os.path.join(stock, "bin")) == ["discord-phoenix"]
         index = json.load(open(os.path.join(out, "index.json")))
         assert [(x["name"], x["status"]) for x in index["maps"]] == [(NAME, "verified-static")]
