@@ -137,9 +137,14 @@ def test_share_never_prints_exception_text(home, monkeypatch, capsys):
 
 @pytest.mark.parametrize("action", ["status", "doctor"])
 def test_normal_diagnostics_still_run(home, monkeypatch, capsys, action):
-    monkeypatch.setattr(linux, action, lambda root: print("ordinary output") or 1)
-    code, text, err = invoke(monkeypatch, capsys, "--" + action)
-    assert code == 1 and not err and text.startswith("ordinary output\n")
+    import ctypes.util
+    monkeypatch.setattr(ctypes.util, "find_library", lambda name: None)
+    monkeypatch.setattr(linux, "scanner_binary", lambda: None)
+    monkeypatch.setattr(linux, "install_hint", lambda missing: "")
+    monkeypatch.setattr(sys, "argv", ["linux.py", "--" + action])
+    assert linux.main() == (1 if action == "status" else 0)
+    text, err = capsys.readouterr()
+    assert not err and text.startswith("Cinder is not installed" if action == "status" else "Cinder doctor")
     assert text.count("--doctor --share") == 1
 
 
