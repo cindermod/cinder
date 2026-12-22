@@ -24,7 +24,7 @@ def local(tmp_path, monkeypatch):
     monkeypatch.setattr(cinder.buildinfo, "DEFAULT_SOURCE", str(folder / "Discord"))
     monkeypatch.setattr(cinder.buildinfo, "DEFAULT_RUNTIME", str(folder / "runtime.dll"))
     monkeypatch.setattr(cinder.buildinfo, "FROZEN", False)
-    monkeypatch.setattr(cinder.updater, "display_version", lambda: None)
+    monkeypatch.setattr(cinder.updater, "display_version", lambda paths: None)
     blocked = []
     for name in ("setup_logging", "watch", "apply_update", "installing_now", "launch", "install_shortcut",
                  "single_instance", "start_detached", "run_patcher", "update_state", "expand_brotli_cli", "message_box"):
