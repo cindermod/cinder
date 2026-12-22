@@ -4,13 +4,13 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 
 ## The unpatch record
 
-`cinder-unpatch.json` sits in the build folder it belongs to, so it goes away with the folder when Discord removes an old build. For 2.0.101989 it is about 17 KB.
+`cinder-unpatch.json` sits in the build folder it belongs to, so it goes away with the folder when Discord removes an old build. For 2.0.101989 it is about 40 KB.
 
 ```json
 {
   "format": 1,
   "discord": { "build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable" },
-  "map_sha256": "…",
+  "map": { … },
   "files": {
     "Discord.exe": {
       "stock_sha256": "…", "patched_sha256": "…",
@@ -26,6 +26,8 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 - A stock file is the patched file up to `cut`, with each edit's `stock` bytes put back, followed by `stock_tail`. For `Discord.exe` the tail is the Authenticode certificate that patching removes; the patch map only has its hash.
 - The PE header changes are ordinary edits.
 - `files` is in patch order.
+- `map` is the signed patch map. Its signature vouches for the stock checksums in it, so a restore also works offline and without Discord's own records.
+- Later versions of Cinder may add fields, but keep `format` 1 as long as an older Cinder can still undo the patch with it.
 - `added` lists the files Cinder put there, with their sha256 (and the previous one after a Cinder update). Cinder only replaces or deletes a file that matches, so another program's file under the same name is kept, and the caller is told.
 
 ## `patcher/inplace.py`
@@ -33,13 +35,19 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173). Replace mode wil
 | Function | What it does |
 |---|---|
 | `patch(folder, map, expect, add)` | Patches a build folder from a signed map (every check in `mapapply.check_map`) and adds Cinder's own files |
-| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db` or from the signed map. Without one for every file in the record, nothing is done. It says "done" only after every file it has a checksum for matches, also files the record doesn't name |
-| `unload(folder)` | When `restore` can't run, for example on a full disk: takes only Cinder's own files out, so Discord starts without Cinder |
+| `restore(folder, stock)` | Puts the stock files back, then removes Cinder's files and the record. `stock` holds the build's checksums from Discord's `installer.db`. If those can't be read, it uses the ones in the signed map inside the record. Without one for every file in the record, nothing is done. It says "done" only after every file it has a checksum for matches, also files the record doesn't name |
+| `recover_record(folder, copy)` | Puts a second copy of the record back when the one in the folder is gone or unreadable |
+| `unload(folder, stock)` | When `restore` can't run, for example on a full disk: takes only Cinder's own files out, so Discord starts without Cinder |
 | `set_aside(folder, names)` | Renames another program's file that is in the way of Cinder's, when the user wants that |
 | `check(folder)` | Hashes the files and says what the folder is |
 | `clean(folder)` | Removes unfinished files a stopped run left behind; `patch` and `restore` do it too |
 
 The record alone never proves that Discord is stock, because anything running as the user can edit it. That is why `restore` compares with checksums from outside, and why Cinder only ever adds or deletes `vpcore.dll` and `vp-symbols.json`.
+
+Two rules follow from that:
+
+- **What Discord's checksums name is Discord's.** If Discord ever ships a file under one of Cinder's names, every function stops before it changes anything.
+- **Unknown is never fine.** A file Cinder can't read is named, and the build is called neither patched nor stock.
 
 `check` goes by the record and answers one of:
 
