@@ -32,6 +32,12 @@ final class RuntimeTests: XCTestCase {
         var last: String? { lock.withLock { words.last } }
     }
 
+    /// What runs besides the plugins that are always on (NoTrack, Settings).
+    private func chosen(_ names: [String]) -> [String] {
+        let always = Set(Bundled.info.plugins.filter(\.required).map(\.name))
+        return names.filter { !always.contains($0) }
+    }
+
     // MARK: settings
 
     func testOldSettingsMoveOver() throws {
@@ -83,7 +89,7 @@ final class RuntimeTests: XCTestCase {
         client.host.changed("SendTimestamps", "enabled")
         out = await send("/hi `18:00`")
         XCTAssertNotNil(out?.range(of: #"^hello <t:\d+:t>$"#, options: .regularExpression), out ?? "nil")
-        XCTAssertEqual(client.host.running, ["SendTimestamps", "TextReplace"])
+        XCTAssertEqual(chosen(client.host.running), ["SendTimestamps", "TextReplace"])
         client.host.store.set("Unindent", "enabled", true)
         client.host.changed("Unindent", "enabled")
         out = await send("```\n    a\n      b\n```")
@@ -94,7 +100,7 @@ final class RuntimeTests: XCTestCase {
         }
         out = await send("/hi `18:00`")
         XCTAssertNil(out)
-        XCTAssertEqual(client.host.running, [])
+        XCTAssertEqual(chosen(client.host.running), [])
     }
 
     /// The words the loader counts say what happened and carry nothing from the message.
@@ -227,7 +233,7 @@ final class RuntimeTests: XCTestCase {
         runtime.refresh()
         try await until("status") { !runtime.status.isEmpty }
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
-        XCTAssertEqual(runtime.active, [], "nothing is on")
+        XCTAssertEqual(chosen(runtime.active), [], "nothing is on")
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
@@ -284,7 +290,7 @@ final class RuntimeTests: XCTestCase {
         runtime.host.state(session, "message.send", "yes")
         runtime.messages = .active
         runtime.refresh()
-        try await until("status") { runtime.active.count == 2 }
+        try await until("status") { chosen(runtime.active).count == 2 }
         let page = { name in PluginPage(runtime: runtime, plugin: runtime.plugins.first { $0.name == name }!) }
         for (name, view) in [("list", AnyView(CinderSettings(runtime: runtime))), ("text-replace", AnyView(page("TextReplace"))),
                              ("timestamps", AnyView(page("SendTimestamps"))), ("not-available", AnyView(page("GameActivityToggle"))),

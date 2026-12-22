@@ -1,12 +1,12 @@
 // A phone has no panel of the account in a corner. What opens from the bar at the bottom is the closest: the own
 // profile, YouScreenUserProfileContent. Elements of plugins go between the name with its buttons and the tabs below.
-import { put, rows } from "./lib/rows.js";
+import { lists, put } from "./lib/lists.js";
 import { slots } from "./lib/slot.js";
 import { ui } from "./lib/ui.js";
 
 export default cinder => {
     const slot = slots(cinder);
-    const { component } = rows(cinder);
+    const { component } = lists(cinder);
     return {
         late: true,   // it loads when the profile is first opened
         on: slot.on,

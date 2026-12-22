@@ -222,7 +222,7 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     p.C.plugins.push({ name: "T", started: true, renderMemberListDecorator: () => "x", channelListName: () => "y" });
     await p.change();
     check("Discord's own, whatever it is", ["members", "dms", "channels"].map(name => lists.show(p, name).text()), ["Online — 2", "a row", "a channel"]);
-    check("said once for each kind of row", p.reports.filter(r => r === "rows").length, 2);
+    check("said once for each kind of row", p.reports.filter(r => r === "list-row").length, 2);
 }
 {   // ---- a Discord where a place has changed ----
     const other = f => ({ [PATHS.row]: () => ({ default: f }), [PATHS.dm]: () => ({ Content: f }) });

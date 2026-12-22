@@ -1,6 +1,6 @@
 // The typing text of the open chat: useTypingText({ channelId, guildId, typingUserIds }) makes it, for the line
 // above the message box. text.typing changes the words in it and color.user the colours of its names, so
-// the hook is here once. Both call typing(cinder, exports, path, "text" or "colour", their rows()) in module().
+// the hook is here once. Both call typing(cinder, exports, path, "text" or "colour", their lists()) in module().
 // It answers whether this was the module and could be hooked.
 //
 // The list of servers and forum posts use the same function for other chats. Plugins only know who types in the open
@@ -11,11 +11,11 @@ import { ui } from "./ui.js";
 
 export const PATH = "modules/chat/useTypingText.tsx";
 const NAMED = 3;    // with more people it says "Several people are typing..."
-const users = {};   // text, colour: their rows()
+const users = {};   // text, colour: their lists()
 let hooked, cinder;
 
 const store = path => cinder.value(cinder.find(path), "default");
-const wants = (who, kind) => users[who] && users[who].names.wants(kind);
+const wants = (who, kind) => users[who] && (kind ? users[who].names.wants(kind) : users[who].names.wanted);
 
 export function typing(of, exports, path, who, rows) {
     if (path !== PATH) return false;
