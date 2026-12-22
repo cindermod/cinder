@@ -28,6 +28,8 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | `fullSearchContext` | A long press in search results already opens the full message sheet. |
 | `loadingQuotes` | Phones have no loading screen with quotes. |
 | `noF1` | There is no F1 key. |
+| `noMaskedUrlPaste` | Discord’s React Native client doesn’t turn a pasted link and selected text into a masked link. |
+| `openInApp` | Discord on iPhones already opens a link in its own app when that is installed, and uses the browser only if not. |
 | `pictureInPicture` | It turns on Phoenix’s floating player on Windows. Phones have the system’s picture in picture. |
 | `quickReply` | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
 | `shikiCodeblocks` | On phones the native side picks the colours, and only for accounts in Discord’s experiment for coloured code. Experiments are off limits. |
@@ -53,6 +55,8 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
 | `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
+| `reviewDB` | On phones, you can read reviews but not write them. When you open the reviews of a person or a server, ReviewDB’s own server is asked for them, so it learns whose you opened. It isn’t asked before that. |
+| `spotifyShareCommands` | It shares what your account shows as “Listening to Spotify”, so that has to be on in Discord. |
 | `vcNarrator` | On phones, it doesn’t say when you mute or deafen yourself. |
 | `volumeBooster` | Louder than 200% is only for this phone. Your account keeps 200%. |
 
