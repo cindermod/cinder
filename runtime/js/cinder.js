@@ -1091,6 +1091,9 @@
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
     // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
+    const PRESENCE_SENDS = new Set(["send:2", "send:3"]);
+    const guardsSend = (p, type) => !!protects(p.name) && !!sendHandler(p, type) && isEnabled(p);
+    let heldTold = false;
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -2034,6 +2037,7 @@
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                protects: !!protects(p.name),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -2120,16 +2124,29 @@
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
             }
-            let changed = false;
+            // What others see of you (IDENTIFY's presence, a presence update): a plugin that protects it and is on, but
+            // couldn't check it, has the core send only what was allowed before (core/presence_guard.h). "HOLD" says so.
+            let changed = false, held = PRESENCE_SENDS.has(type) && plugins.some(p => guardsSend(p, type) && !p.started);
             for (const [who, fn, self, o] of fns) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); held ||= PRESENCE_SENDS.has(type) && !!protects(o); continue; }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
                 if (r !== undefined) { frame.d = r; changed = true; }
             }
-            if (!changed) return "";   // native sends the frame it had, byte for byte
-            if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
-            return JSON.stringify(frame);
+            const hold = held ? "HOLD" : "";
+            if (!changed) return hold;   // native sends the frame it had, byte for byte
+            if (token !== undefined && frame.d && typeof frame.d === "object") return hold + JSON.stringify({ ...frame, d: { ...frame.d, token } });
+            return hold + JSON.stringify(frame);
+        },
+        // The core sent a presence without what wasn't checked (see "HOLD"). Said once: it goes on until the plugins are fine.
+        presenceHeld() {
+            const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
+            const late = who.filter(p => !p.started);
+            const names = (late.length ? late : who).map(p => p.name).join(", ");
+            console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; new activities were left out`);
+            if (heldTold || !names) return;
+            heldTold = true;
+            try { if (realFn("toast")) N.toast(`Others don't see your current activity: ${names} couldn't check it in time. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).

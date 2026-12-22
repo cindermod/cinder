@@ -44,6 +44,7 @@ export default definePlugin({
     tags: ["Activity", "Privacy"],
     authors: [Devs.Nuckyz, Devs.RuukuLada],
     settings,
+    protects: "what you play or listen to",   // a presence it couldn't check goes out without new activities
 
     gatewaySend: {
         // The presence Phoenix connects with: a game that runs at the start, or when a new session begins.

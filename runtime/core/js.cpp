@@ -23,6 +23,7 @@
 #include "core/toast.h"
 #include "core/inline_icons.h"
 #include "core/notice.h"
+#include "core/presence_guard.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #include "ui/ui_inject.h"
@@ -1035,7 +1036,7 @@ bool eval_entry(const std::string& name, const std::string& src) {
 std::deque<std::string> g_strings;   // backing store for PluginDef's const char* fields
 const char* keep(const std::string& s) { g_strings.push_back(s); return g_strings.back().c_str(); }
 
-struct JsPlugin { std::string name; bool def = false, required = false; std::vector<std::string> menus, flux, gateway; };
+struct JsPlugin { std::string name; bool def = false, required = false, protects = false; std::vector<std::string> menus, flux, gateway; };
 std::vector<JsPlugin> g_js_plugins;
 
 std::atomic<bool> g_flux_any{false};
@@ -1167,7 +1168,7 @@ void register_plugins() {
             d.options.push_back(std::move(opt));
         }
         if (!p.value("hidden", false)) cinder_register_plugin(d);
-        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false)};
+        JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false), p.value("protects", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
@@ -1236,6 +1237,7 @@ void dev_reload() {
                     for (JsPlugin& jp : g_js_plugins) {
                         if (jp.name != name) continue;
                         known = true;
+                        jp.protects = p.value("protects", false);
                         jp.menus.clear(); jp.flux.clear(); jp.gateway.clear();
                         for (const json& x : p["menus"]) jp.menus.push_back(x.get<std::string>());
                         for (const json& x : p["flux"]) jp.flux.push_back(x.get<std::string>());
@@ -1766,6 +1768,15 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     return call_cinder("http", {key, path, std::to_string(status), body, asked});
 }
 
+// Whether a protecting plugin that is on looks at this type (under g_flux_mu).
+static bool guarded_locked(const std::string& type) {
+    for (const JsPlugin& p : g_js_plugins)
+        if (p.protects && std::find(p.gateway.begin(), p.gateway.end(), type) != p.gateway.end()
+            && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
+    return false;
+}
+static PresenceGuard& g_presence = *new PresenceGuard;   // under g_mu
+
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
 // Waits for the JS lock without a bound (unlike the inbound rewrite): passing a presence update
 // through unchanged would send what a plugin hides (IgnoreActivities, CustomIdle). As a waiter it
@@ -1787,19 +1798,32 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     }
     if (!g_icpt_any) return {};
     std::string type = "send:" + std::to_string(op);
+    const bool presence = op == 2 || op == 3;
+    bool guarded = false;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
         wanted = wanted_locked(type, true);
         if (!wanted) return {};
+        guarded = presence && guarded_locked(type);
     }
+    const std::string text((const char*)frame, len);
+    std::lock_guard<JsLock> lk(g_mu);
     std::string res;
+    bool hold = false;   // cut off by its time, or (cinder.js: "HOLD" and the frame) a protecting plugin couldn't check it
     {
-        // (cut off, the command goes out as it came: what has a presence in it gets more time)
-        JsScope js(op == 2 || op == 3 ? 1000 : 100);
-        res = call_cinder("intercept", {type, std::string((const char*)frame, len)});
+        JsScope js(presence ? 1000 : 100);
+        res = call_cinder("intercept", {type, text}, &hold);
     }
-    return res == "DROP" ? std::string() : res;   // a command cannot be dropped, only changed
+    if (res.compare(0, 4, "HOLD") == 0) { hold = true; res.erase(0, 4); }
+    if (res == "DROP") res.clear();   // a command cannot be dropped, only changed
+    if (!guarded) return res;
+    if (!hold) { g_presence.allowed(op, res.empty() ? text : res); return res; }
+    std::string safe = g_presence.held(op, res.empty() ? text : res);
+    if (safe.empty()) return res;
+    vp_log("js: op %d wasn't checked by every plugin that protects it: sent with the activities allowed before only", op);
+    post([] { call_cinder("presenceHeld", {}); });
+    return safe;
 }
 
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):

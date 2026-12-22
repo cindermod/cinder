@@ -3,12 +3,14 @@
 // Run: node runtime/test/outgoing_presence_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const stored = new Map(), enabled = new Set();
+const stored = new Map(), enabled = new Set(), toasts = [];
 const C = bootCinder({
     now: () => 1000, pluginEnabled: name => enabled.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-});
+    toast: text => { toasts.push(text); return true; },
+}, { allowErrors: /boom/ });
 const [{ default: Toggle }, { default: Ignore }] = await bundle(["plugins/gameActivityToggle", "plugins/ignoreActivities"]);
+const Ordinary = C.definePlugin({ name: "Ordinary", description: "d", authors: [], gatewaySend: {} });
 
 const game = { type: 0, name: "Game" }, music = { type: 2, name: "Spotify" }, custom = { type: 4, name: "Custom Status" };
 const presence = { status: "online", since: 0, activities: [custom, game, music], afk: false };
@@ -33,4 +35,24 @@ check("Spotify too", sent(), [["Custom Status"], ["Custom Status"], "secret"]);
 only("IgnoreActivities");
 Ignore.settings.store.ignorePlaying = true;
 check("IgnoreActivities, games: in both", sent(), [["Custom Status", "Spotify"], ["Custom Status", "Spotify"], "secret"]);
+
+// A plugin that protects the presence, is on and couldn't check it: the core is told to hold back what is new.
+const hold = type => { const r = C.intercept(type, JSON.stringify(type === "send:2" ? { op: 2, d: { token: "secret", presence } } : { op: 3, d: presence })); return r.startsWith("HOLD") ? ["HOLD", r.slice(4) && JSON.parse(r.slice(4)).d.token] : r; };
+check("both say so to the core", JSON.parse(C.describe()).filter(p => p.protects).map(p => p.name).sort(), ["GameActivityToggle", "IgnoreActivities"]);
+enabled.add("GameActivityToggle");   // on, but not started yet (no sync)
+check("one hasn't started: held, with the other's changes and the token in place", [hold("send:2"), hold("send:3")[0]], [["HOLD", "secret"], "HOLD"]);
+C.presenceHeld(); C.presenceHeld();
+check("said once, with its name", toasts.map(t => /current activity: GameActivityToggle couldn't check it in time/.test(t)), [true]);
+C.sync();
+check("started: not held", hold("send:3").startsWith?.("{"), true);
+const real = Ignore.gatewaySend.PRESENCE_UPDATE;
+Ignore.gatewaySend.PRESENCE_UPDATE = () => { throw new Error("boom"); };
+check("one fails: held", hold("send:3")[0], "HOLD");
+Ignore.gatewaySend.PRESENCE_UPDATE = real;
+only("GameActivityToggle");
+check("a plugin that is off doesn't count", hold("send:3").startsWith?.("{"), true);
+Ordinary.gatewaySend = { PRESENCE_UPDATE() { throw new Error("boom"); } };
+enabled.add("Ordinary"); C.sync();
+check("nor one that protects nothing", hold("send:3").startsWith?.("{"), true);
+check("other commands are never held", C.intercept("send:4", JSON.stringify({ op: 4, d: {} })), "");
 done();
