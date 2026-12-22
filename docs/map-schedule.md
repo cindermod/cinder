@@ -32,12 +32,12 @@ Signing is automatic, so the key lives on that machine, readable only by the job
 python tools/mappipeline.py key-setup [--key-store PATH]
 ```
 
-It asks for the map signing password without echo, checks that its key is `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise), and stores the key; the password itself is not kept. Nothing prints either.
+It asks for the map signing key without echo: 32 random bytes, written in base64. It checks that this key belongs to `PUBLIC_KEY` in `patcher/map_pubkey.py` (nothing is stored otherwise) and stores it. Nothing prints it. A key that was stored before still loads.
 
 - **Windows:** a DPAPI blob (CurrentUser) in `%LOCALAPPDATA%\Cinder\map-signing\key.dpapi`. Only that Windows user on that machine can open it; a copy of the file elsewhere is useless.
 - **Linux / macOS:** `~/.config/cinder/map-signing/key`, mode 0600 in a 0700 folder, owned by the job's own user (a dedicated `runner` user on Linux). The job refuses a key file another user owns or that others can read, or whose folder others can write. Under systemd, `LoadCredential=cinder-map-key:<that file>` hands it to the job as `$CREDENTIALS_DIRECTORY/cinder-map-key`, which is read first.
 
-`sign --all DIR` signs every unsigned verified-static (or better) map in a folder with one password prompt; with `--key-store [PATH]` it uses the stored key and never prompts. `sign MAP` with the password still signs any single map, as before (a manual step, for example for an `experimental` map that was checked by hand), except a `verified` or `supported` one without a passing `checks.live`; `sign MAP --key-store` signs only verified-static or better.
+`sign --all DIR` signs every unsigned verified-static (or better) map in a folder with one key prompt; with `--key-store [PATH]` it uses the stored key and never prompts. `sign MAP` with the key typed in still signs any single map, as before (a manual step, for example for an `experimental` map that was checked by hand), except a `verified` or `supported` one without a passing `checks.live`; `sign MAP --key-store` signs only verified-static or better.
 
 ## Running it on a schedule
 
