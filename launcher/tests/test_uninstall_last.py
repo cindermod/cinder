@@ -195,11 +195,21 @@ def test_the_script_took_the_entry_and_something_stays(pc):
     pc.finish()
 
 
-def test_a_log_of_a_killed_install_goes_and_the_users_stays(pc):
+def test_only_names_that_are_exactly_cinders_are_deleted(pc):
+    """Each name that Cinder puts something changing into, and the closest ones somebody could give a file."""
     pc.install(f'"{pc.app_exe}" --uninstall')
-    ours, theirs = pc.put(".log-" + "0123456789abcdef" * 2), pc.put(".log-notes.txt")
-    pc.finish()
-    assert not os.path.exists(ours) and os.path.isfile(theirs)
+    hexes = "0123456789abcdef" * 2
+    ours = ("launcher.json.tmp", "launcher.json.ab_d3fgh.tmp", "launcher-state.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking",
+            f".log-{hexes}", "launcher.json.broken", "install.json.broken-1", "launcher.json.broken-999", "settings.json", "settings.json.tmp",
+            "datastore.json.bad-1700000000", "vpcore.log.1", "launcher.log.1")
+    theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.AB_D4FGH.tmp", "launcher.json.bak", "launcher.json.broken-mine",
+              "launcher.json.broken-0", "launcher.json.broken-1000", "update-request.json.mine.taking", ".log-notes.txt", f".log-{hexes}.txt",
+              f".log-{hexes}0", "settings.json.bak", "settings.json.mine", "datastore.json.bad-mine", "datastore.json.bad-17000000001",
+              "msglog.jsonl.mine", "vpcore.log.mine", "vpcore.log.10")
+    for name in ours + theirs:
+        pc.put(name)
+    assert pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1").startswith("+")
+    assert {n for n in ours + theirs if os.path.exists(os.path.join(pc.home, n))} == set(theirs)
 
 
 def test_only_the_downloaded_discord_goes(pc):
