@@ -141,6 +141,7 @@ export default definePlugin({
     description: "Adds a /petpet slash command to create headpet gifs from any image",
     tags: ["Fun", "Commands"],
     authors: [Devs.Ven, Devs.u32],
+    requires: ["image.decode"],
     makePetpet,
     commands: [
         {
