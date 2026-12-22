@@ -332,6 +332,11 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
   (`CUSTOM` settings) is saved when it is changed in place, as with Vencord's SettingsStore:
   `settings.store.list[id] ??= []`, `.push(...)`, `delete ...`.
+  A `STRING` with `secret: true` is a key or a password: `{ type: OptionType.STRING, secret: true, ... }`.
+  You use it like any other. Phones show it as a password and keep it in the keychain. Don't put
+  one into DataStore, a log or an error.
+- `keepsData: true` (Cinder only): the plugin saves data that stays when it is switched off, and its
+  page on phones says so. Not needed with DataStore or a `CUSTOM` setting, which are found by themselves.
 - `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup). After `stop()`
   the plugin's timers are cleared (see "Timers belong to their plugin").
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
@@ -537,6 +542,23 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
+
+### The same file on phones
+
+There is nothing to add for phones and no list to put the plugin on. The build finds out from the file what the
+plugin needs (`docs/mobile-plugins.md`). Where a phone lacks something, the settings page of the plugin says so, and a
+plugin that nothing can start there can't be switched on. Three fields help:
+
+- `requires: ["message.send"]`: what the plugin makes no sense without. Write it when the plugin has a `start()`:
+  that counts as a way to start it, whatever is missing. The names are in `docs/host-contract.md`, "All features".
+- `protects: ["file names"]`: only for a plugin that keeps something private. It runs before the others, and what it
+  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `message text`,
+  `typing`, `tracking` (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build.
+- `choices: { "gifs.tap": "insert" }`: Discord decides one thing differently while the plugin is on, without any code
+  for a system. `docs/host-contract.md`, "Choices", has the list. So far only phones read it. (The values of a
+  select setting are something else: its `options`, as in Vencord.)
+
+`native.cpp` runs on desktop only. Ask before you call it (`Native?.go()`), then the rest of the plugin runs on phones.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),

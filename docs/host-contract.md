@@ -93,9 +93,10 @@ choices: { "links.trusted": () => settings.store.domain }   // depends on an opt
 - **A choice is the same everywhere.** The function isn't told a server or a channel and isn't asked again when the user goes to another one. So a plugin that decides by server, channel or message must not use a choice, because its value would be wrong after the next switch. That needs a feature that gets the server or the message in its question, such as `text.channelRow`.
 - With two plugins that want different values, the first one in the settings list (by name) decides. The page of the other says so: "GifPaste decides here: a tap on a GIF".
 - The client keeps the values. Discord's code reads one where it decides, so nothing waits or is asked while Discord draws or the user types.
-- A new choice needs an entry under `choices` in `contract.json` and the place in Discord that reads it, `react-native/hook.<name>.js` with `choice("...")` from `lib/choices.js`. Several choices can belong to one place. The plugin `needs` `choices` and that hook.
+- A new choice needs an entry under `choices` in `contract.json` and the place in Discord that reads it, `react-native/hook.<name>.js` with `choice("...")` from `lib/choices.js`. Several choices can belong to one place. The build sees which hook a plugin's choices need.
 - A choice must not take away a warning that protects the user. `links.trusted` answers "You are leaving Discord" and nothing else: warnings about dangerous files and blocked sites stay.
-- Where a plugin does less on phones, a `note` in `plugins.json` says so on its page.
+- Where a plugin does less on phones, its line under `notes` in `plugins.json` says so on its page.
+- Don't confuse a plugin's `choices` with the values of a setting. Those are the setting's `options`, as in Vencord.
 
 **On desktop later:** `native.cpp` of these plugins asks "is GifPaste on" and reads its options itself. The runtime's half (`features/choices.js`, `lib/choose.js`) has nothing about phones in it. If the desktop core takes the same `set({ name: value })`, keeps the text and offers `cinder_choice("gifs.tap")`, a hook reads that instead of a plugin's name and settings. Then the C++ belongs to the place in Discord, not to one plugin, and another plugin can make the same choice.
 
@@ -126,21 +127,22 @@ choices: { "links.trusted": () => settings.store.domain }   // depends on an opt
 
 ## What a plugin needs
 
-The author writes nothing. The plugin build finds the features from what the file uses:
+The author writes nothing. The build finds the features from what the file uses (`runtime/host/needs.mjs`), every time, so there is no copy that could be out of date:
 
-- fields of `definePlugin` (`contextMenus.message` → `menu.message`, `httpResponse` → `http.response`);
-- imports (`showToast` → `toast`, `openModal` → `modal`);
-- a hook of its own (`hook.*`), for plugins that change one view inside Discord. A C++ file next to a plugin doesn't matter by itself: if the host offers the same thing as a feature, the plugin uses that.
+- fields of `definePlugin` (`contextMenus.message` → `menu.message`, `httpResponse` → `http.response`), and the hook behind each of its `choices`;
+- imports (`showToast` → `toast`, `openModal` → `modal`), and `fetch` and `__native` in its code.
 
-For the built-in plugins, `runtime/host/plugins.json` holds the result, checked by hand.
+What starts the plugin is what it needs, and one of those is enough. A plugin that says what it `protects` needs everything it does that with. (For file names that is `http.request`: a file gets its name in its upload, so `message.send` may be missing.) A C++ file next to a plugin only runs on desktop. If the plugin has a choice, that takes its place on a phone.
+
+`runtime/host/plugins.json` holds only what a person has to decide, one line with the reason each: which plugins phones leave out, and what a plugin's page has to say. A plugin that isn't in it needs nothing.
 
 The result decides three cases:
 
 1. **Everything is there.** The plugin runs.
 2. **Something is missing, but something can still start it.** The plugin runs. Its settings page has one line for each missing part: "Not available on this platform: buttons next to the message box".
-3. **Nothing that starts it is there**, or its own hook is missing. The switch is off and can't be used, with the same line. The saved setting stays as it is, so the plugin is on again on a platform that has it.
+3. **Nothing that starts it is there**, or something it `requires` is missing. The switch is off and can't be used, with the same line. The saved setting stays as it is, so the plugin is on again on a platform that has it.
 
-An author who knows better can add `requires: ["speech"]` to `definePlugin`. Without those features it is always case 3.
+An author who knows better can add `requires: ["speech"]` to `definePlugin`. Without those features it is always case 3. Use it for a plugin with a `start()`, which counts as something that starts it even when what it sets up there is missing. `requires: ["signin"]` says that a plugin signs in somewhere, which phones don't have.
 
 A call to a missing function does nothing, returns the "didn't work" value of that function, and is logged once per plugin with the name of the feature. It never throws and never looks like it worked.
 
@@ -171,18 +173,40 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 
 **Privacy**
 - Messages, ids and names aren't written to a log.
-- `fetch` never uses Discord's session or cookies.
+- What plugins print, and the texts of errors, can hold anything: a service may repeat what it was sent. On phones the system's log gets a fixed word (`error`, `warning`, `note`, `exception`) and the name of the plugin or the feature, never the text. `log(level, text, who)` has that name as its third value, and the host takes only names it knows. The text is in Cinder's own log: in memory, 300 lines at most, open to the user in Cinder's settings, never on disk and never sent.
+- An error a plugin makes says what kind it was and its status, not the message or the service's answer.
+- `fetch` never uses Discord's session or cookies. On phones it takes only https addresses without a login in them, 16 MB at most. A redirect is checked again, and another host doesn't get the request's own headers, because a key can be in them.
+- Pictures in an element tree that Cinder draws itself (its settings) follow the same rules, with 8 MB at most, and come only from Discord's picture servers: `cdn.discordapp.com`, `media.discordapp.net`, `images-ext-1.discordapp.net` and `images-ext-2.discordapp.net`. Any other server would learn who looks at a picture, and when. A picture from elsewhere stays empty. A plugin that needs another server gets it added to `Pictures.hosts` (`runtime/platform/ios/Framework/Pictures.swift`) and here.
+
+**What is stored on phones**
+- The settings, in the app's preferences. Plugins' data (`@api/DataStore`), in a file of the app that stays out of the phone's backups: it holds ids, and plugins make it again. Settings are in backups, without the secrets. [Crash notes](crash-notes.md), without any text.
+- A setting with `secret: true` (a key, a password) is only in the keychain, on this device alone, and readable only while it is unlocked. Its page shows it as a password. Cinder's log replaces it with dots, and `pluginSettings` leaves it out. One that is still in the plain settings moves, and is deleted there once the keychain has it. If the keychain doesn't take a new one, the secret is in memory until the app closes. If it doesn't delete one, or an earlier one is still in it, that one is never used again and is deleted at the next start that can. The page says each of these. Desktop treats it as any other text for now.
+- Switching a plugin off deletes nothing. Its page says so where the plugin saves lists or data of its own (`keeps`, found out by `runtime/host/build.mjs`).
+- "Reset Cinder" deletes all of it: the settings of this and of earlier versions, the keychain entries, the plugins' data, the crash notes and the log. It asks first and says what is lost. The plugins are stopped and the runtime starts anew, so nothing that one still had in memory can be saved again. Afterwards Cinder looks up what is still stored (`stored` in `Host.swift`), and says so if there is anything or if it can't tell. If the app ends in the middle of it, the next start finishes it first.
+- The system can start the app after a reboot before the phone was unlocked once. Saved settings look empty then. Until the first unlock Cinder uses none and saves none, so nothing is written over them.
 - On phones, Cinder never handles the token. `rest` hands a request to the client's own function, which adds the sign-in itself. A host that can't do that doesn't have `rest`.
 
 **Gateway events on phones**
 - Plugins get the fields that `runtime/host/gateway.json` names for each event, and nothing else. Everything else is dropped, and an event that isn't named isn't passed on, so a field Discord adds later never gets through by itself. A name alone (`id`) lets a value through, or a list of values, but never an object. `author:user` lets an object through, with the fields of the shape `user`. The host drops the rest on its own side, before anything goes to the runtime. `runtime/host/gateway.mjs` does this in JavaScript; a host in another language uses the same list.
 - Sign-in data never gets through, also not inside an allowed field: tokens of any kind, the resume address, session hashes, tokens of voice and stream servers.
 - `session_id` is `this-device` for the session of this device, and `other-device-1`, `other-device-2` and so on for the others, in the order they came. The stores compare them to find this device's voice state and to keep the others apart. A number stays the same while the app runs. It is never made from the real id, so no hash either.
-- `gateway.send` isn't available on phones for now.
+- `gateway.send` isn't available on phones.
+
+**What the account shows, on phones**
+- `activity.hide` can only take away. A plugin has `hidesActivity({ type, application_id, name })` and says yes or no for each activity. It never gets the list that Discord sends and never gives one back.
+- The client's half keeps Discord's own objects and compares the shorter list with Discord's, piece by piece, before it is used. If it isn't only less, Discord's own list goes out unchanged.
+- A custom status is never asked about and never hidden.
+- Each change of the settings has a number, and so has each answer. The newest settings win: an answer with an older number is thrown away, and an activity that went and came back is asked about again.
+- Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status.
+- Without a good answer an activity isn't shown, for as long as it takes. After 5 seconds the plugin's page says "Cinder isn't answering, activities are held back", and Cinder's log has a line. The user's way out is switching the plugin off. The client looks at the saved settings for that itself, so it works also when the runtime doesn't answer.
+- If such a plugin is off after a crash, activities stay out until the user decides about it, whatever other plugins say.
+- `activity.own` shows one activity of the user's own, and only CustomRPC can use it. The host makes it itself, field by field, from the profile that is saved and selected in that plugin's settings. The plugin isn't asked. When it began is the only thing that may come from the clock, if the user chose that.
+- It belongs to one account: each has its own profiles on phones, and Discord's side looks again whose it is right before it shows it. It is taken away at once, with everything that was still waiting, when the plugin is off and when the user signs out. It is only kept in memory, so nothing is left after a crash.
+- A change waits until the user has stopped typing for 3 seconds, and 15 seconds after the last one.
 
 **Requests on phones** (`http.*`, `rest`)
 - `runtime/host/routes.mjs` says which addresses of Discord's API are open to plugins. Signing in, tokens, MFA, the account, payments, purchases and experiments are closed, and so is every address that isn't listed. A client's half checks this itself, before anything goes to the runtime.
-- Whatever changes something is closed by default: deleting or leaving servers, giving them away, deleting channels, roles or many messages, bans, kicks, removing friends, accepting invites. A plugin in `plugins.json` that needs one gets a rule for exactly that, with its name next to it. Only one's own messages can be deleted.
+- Whatever changes something is closed by default: deleting or leaving servers, giving them away, deleting channels, roles or many messages, bans, kicks, removing friends, accepting invites. A plugin that needs one gets a rule for exactly that, with its name next to it. Only one's own messages can be deleted.
 - Plugins see the address, the query, the body and the status. They never see a header. Fields like `token` and `session_id` are taken out first and put back into a changed body. If one is further down, plugins only learn that the request happened.
 - A stopped request ends. Where Discord only wants to hear that it arrived (typing, tracking, read marks), it gets an empty success. Anywhere else it gets a refusal, because a made-up success would be a lie. `stopped` in `routes.mjs` has the answer for every client.
 - Only a request that a plugin which is on asked for waits, for one second at most, then it goes on unchanged, or isn’t sent where a plugin protects something. The same again for its answer. How often that happens is counted as `http-late`. A plugin that says it needs longer (`pending`) has 5 seconds. Discord itself never stands still. What only Cinder's stores read doesn't wait at all.
@@ -239,13 +263,13 @@ What a client has to do:
 - If the runtime gives no answer at all in time, or one that makes no sense, the original goes out, unless a plugin that is on protects something in it. Then it waits, and the user is asked.
 - **What the user’s switch says decides**, and nothing else: `isOn(name)` reads the saved settings, so it is right before the runtime has started, when it fails, and when a part of Cinder is missing. A switch that can’t be read is as it was the last time, and else on. The runtime’s lists (`guarded(true)` for `message.send`, the third list of `wanted(...)`) only say that such a plugin really runs. One that is on and not in them gives no answer.
 - **What exactly waits, the plugin’s words say** (`protects` in `contract.json`), so a plain text goes out while only file names are at risk. A word that isn’t in the list, or a plugin that does nothing for its word, breaks the build. A plugin that is loaded without that check counts as protecting everything it could touch.
-- **A plugin that protects something has to have done it.** An answer proves nothing: it is the same when the runtime never asked the plugin. So answers have `saw`, the protecting plugins that have seen the request to the end, and without its name there it counts as no answer. And what Discord does afterwards is another matter: it names a file anew while it uploads it. So there is a last look, right before a request leaves (`react-native/always/gate.js`, `lib/http.js`, `lib/filenames.js`). It isn’t a feature, and nothing can switch it off. It remembers under which name each upload went out, and gives every file in any later request exactly that name: a message, an edit, a forum post, a command, or a way nobody knows yet. A file whose upload it didn’t see waits for the user.
-- What Discord reports about its use has things in it that plugins never see (an event’s session). They get each event without that, and can only leave events out; Discord’s own go out for the rest. What can’t be read at all is stopped at once, answered as if it had arrived, and nobody is told: nothing waits, and nothing is kept for later.
+- **A plugin that protects something has to have done it.** An answer proves nothing: it is the same when the runtime never asked the plugin. So answers have `saw`, the protecting plugins that have seen the request to the end, and without its name there it counts as no answer. And what Discord does afterwards is another matter: it names a file anew while it uploads it. So there is a last look, right before a request leaves (`react-native/always/gate.js`, `lib/http.js`, `lib/filenames.js`). It isn’t a feature, and nothing can switch it off. It remembers under which name each upload went out, and gives every file in any later request exactly that name: a message, an edit, a forum post, a command, or a way nobody knows yet. It looks at everything a request carries, also beside the body, in forms, in texts that are JSON and at any depth. A file whose upload it didn’t see waits for the user, and so does anything that can’t be read to its end. In a request for places only the list of files has names, and those are the plugins’ answer. The file itself goes wherever Discord said for one that has its name. While nothing is on that protects names, nothing is looked at. An address counts as the same however it is written, and a plugin’s own upload (`rest`) goes the same way as Discord’s. Of a hidden name only the ending stays, and only one that says what kind of file it is (a list in `js/cinder/fileTypes.js`), with the number of a part of a split archive: in “J.Smith” there is none. The mark of a spoiler (`SPOILER_`) is never lost with the name.
+- What Discord reports about its use has things in it that plugins never see (an event’s session). They get each event without that, and can only leave events out; Discord’s own go out for the rest. What can’t be read at all is stopped at once, answered as if it had arrived, and nobody is told: nothing waits, and nothing is kept for later. That is also so for a report with the name of a file in it: it stays here as a whole, and there is never a question about it, because it is no message of the user’s.
 - Several held messages go back into the box in the order they were written, before what was typed since. A held message must have a way out: once that plugin, or Cinder, is off in the saved settings, it goes out, also when the runtime is what fails.
 - On, and not working, is any of these: off after a crash (`isOff(name)`, see [crash-notes.md](crash-notes.md)), a part it needs is left out or isn’t in this version of Discord, it doesn’t run, it failed, or there was no answer. Then:
   - What Discord reports by itself (typing, tracking) is stopped without a word. Discord hears that it arrived, so nothing piles up.
   - Something the user sends waits, and is back in the box meanwhile. One question, the same in both of Discord’s clients: “Try again” (after a crash it runs the plugin again, `decide(name, true)`), “Send anyway”, “Not now”, and after a crash also “Switch it off” (`decide(name, false)`).
-  - “Send anyway” sends exactly what is in the box, once, without any plugin, and lets its files go with it. Another file, or the next message, is asked about again. It is never saved.
+  - “Send anyway” sends exactly what is in the box, once, without any plugin, and lets its files go with it. That belongs to these files themselves, not to their names, and to that message in its chat: it ends when the message has gone, fails, is cancelled (for good, also if Discord uses the same object again) or is sent anew, and other messages don’t touch it. Nothing is put into a name or a request for it: the file only notes that its name is read while Discord makes its request. So another file of the same name still waits, and one that Discord converts first isn’t asked about twice. A file the user took out meanwhile doesn’t go: then nothing is sent, and the rest stays in the box. The next message is asked about again, and a question is only ever about one message. It is never saved.
   - Cinder’s page shows such a plugin as on, says that it holds something back, and can always switch it off. “Change my messages” switched off is a way out for files, not for typing and tracking.
 - When Discord’s functions for requests can’t be found, or nothing of Cinder runs in a start, nothing can be held. Then the user is told in a dialog, once in each such start.
 
@@ -454,6 +478,7 @@ A message in a chat is a native view. Its React Native side is only data, made b
 
 ### Before you open a pull request
 
+- If plugins get the feature through a function they import, it has its place in `IMPORTS` in `runtime/host/needs.mjs`. If they get it through a field of `definePlugin`, in `FIELD_FEATURES` in `runtime/js/cinder.js`.
 - `node runtime/host/table.mjs --check` and `node runtime/test/run_all.mjs phone` pass.
 - The real module paths and arguments come from Discord's own bundle, not from another mod.
 - Your test covers: it works, this Discord doesn't have it, and it fails without breaking anything of Discord's.
@@ -472,8 +497,8 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 
 | Feature | What it does | `__native` | `__cinder` | Called from |
 | --- | --- | --- | --- | --- |
-| `core` | Log, clock, timers, settings, plugin data, the list of plugins. Every host has it. | `log` `now` `wake` `settingGet` `settingSet` `pluginSettings` `pluginEnabled` `settingsGen` `optionState` `dataLoad` `dataSave` `dataKeepBad` `nativeHelpers` `nativeCall` | `tick` `describe` `sync` `syncOne` `settingChanged` `settingsExpanded` `beginReload` `endReload` `afterInterrupt` | @api/DataStore, @api/Settings, @webpack/common, cinder, cinder/stores, cinder/welcome, plugin GifProviderSwitcher, plugin ShowHiddenChannels |
-| `wait` | Hold a request until a plugin’s async code has an answer. | `runJobs` `waitIO` | - | @api/MessageEvents, cinder, plugin GifProviderSwitcher |
+| `core` | Log, clock, timers, settings, plugin data, the list of plugins. Every host has it. | `log` `now` `wake` `settingGet` `settingSet` `pluginSettings` `pluginEnabled` `settingsGen` `optionState` `dataLoad` `dataSave` `dataKeepBad` `nativeHelpers` `nativeCall` | `tick` `describe` `sync` `syncOne` `settingChanged` `settingsExpanded` `beginReload` `endReload` `afterInterrupt` | @api/DataStore, @api/Settings, @webpack/common, cinder, cinder/stores, cinder/welcome |
+| `wait` | Hold a request until a plugin’s async code has an answer. | `runJobs` `waitIO` | - | @api/MessageEvents, cinder |
 | `settings.open` | A way into Cinder’s settings from Discord’s own. | - | - | - |
 | `settings.pages` | A list of the plugins and a page for each, made from describe(). | - | - | - |
 | `settings.component` | A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>. | `uiSet` `pointerInside` | `uiSchedule` `uiClick` `uiInput` | @api/MessageAccessories, cinder/ui |
@@ -481,6 +506,8 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `gateway.events` | Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores. | `fluxWant` `fluxUnwant` | `flux` `feedEarly` `fluxBegin` `fluxPiece` `fluxStep` `fluxAbort` `dispatchFlux` | @webpack/common, cinder/stores |
 | `gateway.rewrite` | Change or drop a gateway event before Discord handles it. | `gatewayWant` `gatewayUnwant` | `intercept` | @api/Gateway, @api/Http |
 | `gateway.send` | Change what Discord sends to the gateway (presence, voice state). | - | `intercept` | - |
+| `activity.hide` | Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own. | - | - | - |
+| `activity.own` | Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it. | - | - | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
 | `rest` | Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers. | `rest` | `restDone` | cinder/rest |
 | `http.request` | Change the body of an API request. | - | `http` | - |
@@ -491,7 +518,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `message.cancel` | Stop a message the user sent before it goes out, the message box kept as it was. A host has this only if it can really keep a message from going out. Phones can. The desktop core can where its hook at Enter is in, which composerAtEnter says. | `composerAtEnter` | - | - |
 | `clipboard` | Copy text. | `copy` | - | @webpack/common |
 | `links` | Open a web link. | `openUrl` | - | cinder |
-| `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder, plugin JumpToTop, plugin KeepCurrentChannel |
+| `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder |
 | `links.hook` | See, change or stop a link Discord is about to open. | - | `openLink` | - |
 | `toast` | A short message on screen. | `toast` | - | @api/Notifications, @webpack/common, cinder |
 | `notice` | The bar across the top, with a button. | `noticeShow` `noticeClear` | `noticeEvent` | @api/Notices |
@@ -505,7 +532,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `menu.element` | A menu that a plugin’s own element opens. | `contextMenuOpen` | `menuAction` | cinder |
 | `modal` | A plugin’s own window: an element tree, text fields, pictures. | `modalOpen` `modalClose` | `modalClosed` `uiClick` `uiInput` | @utils/modal |
 | `commands` | Slash commands: run them when sent, and list them while typing. | - | `hasCommand` `runCommand` | - |
-| `composer.text` | Read, add to and replace the text in the message box. | `draftText` `appendDraftText` `replaceDraftText` | `draftChanged` | @utils/discord, cinder/stores, plugin BetterFormatting |
+| `composer.text` | Read, add to and replace the text in the message box. | `draftText` `appendDraftText` `replaceDraftText` | `draftChanged` | @utils/discord, cinder/stores |
 | `composer.refuse` | Keep a typed message from being sent. | - | `refuseSend` | - |
 | `composer.stickerToDraft` | Put a sticker picked in the sticker picker into the message box instead of sending it. | - | `stickerToDraft` | - |
 | `slot.chatbar` | Buttons next to the message box. | - | - | - |
@@ -520,22 +547,22 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.replyName` | The name in the line above a reply, of the message it answers. | - | `messageReplyName` | - |
 | `text.memberRow` | Text after a name in the member list, and the owner’s crown. | - | `memberDecoration` `guildOwner` | - |
 | `text.dmRow` | Text after a name in the list of private chats. | - | `dmDecoration` | - |
-| `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
+| `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | - |
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
 | `message.authorColor` | The colour of the author’s name on a message. | - | `userColor` | - |
-| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder/stores, plugin Updater |
-| `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui, plugin TypingTweaks |
+| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder/stores |
+| `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui |
 | `image.decode` | The pixels of a picture, to draw on a canvas. | `decodeImage` | - | cinder/canvas |
 | `files.pick` | Let the user choose a file. | `openFile` | `fileDone` | @api/Upload |
 | `speech` | Speak a text aloud. New: today it is inside VcNarrator’s C++. | - | - | - |
-| `theme` | Read and change the client’s colours. | `themeTokens` `themePluginColors` | - | plugin ClientTheme, plugin ShikiCodeblocks |
+| `theme` | Read and change the client’s colours. | `themeTokens` `themePluginColors` | - | - |
 | `assets` | Replace pictures of Discord’s own. | `assetOverrides` `assetOverridesPlatform` | - | @api/Assets |
 | `loading.quotes` | The sentences on the loading screen. | `loadingQuotes` `loadingQuotesPlatform` | - | @api/LoadingQuotes |
-| `keys` | Keyboard shortcuts. | `keyPressedWithin` `keyWant` `dropKeyCommands` | `keyDown` | cinder, plugin NoF1 |
+| `keys` | Keyboard shortcuts. | `keyPressedWithin` `keyWant` `dropKeyCommands` | `keyDown` | cinder |
 | `voice.elapsed` | How long this account has been in its call, for the native timer. | - | `voiceElapsed` | - |
 | `choices` | What Discord decides differently while a plugin is on: values from a fixed list, not code. | - | - | - |
 | `native.lists` | Lists that C++ plugins ask the runtime for while Discord draws. | - | `messageExtraKinds` `favoriteEmojis` | - |
-| `updater` | Cinder’s own updates through its launcher. | `updateInfo` `updateRequest` `updateSetMode` `updateQuit` | - | plugin Updater |
+| `updater` | Cinder’s own updates through its launcher. | `updateInfo` `updateRequest` `updateSetMode` `updateQuit` | - | - |
 
 <!-- /features -->

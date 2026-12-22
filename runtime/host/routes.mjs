@@ -17,13 +17,13 @@ const CLOSED = /(^|-)(token|secret|password|passkey|credential|mfa|captcha|webho
 const NAMED = new Set(["invites", "reactions", "streams"]);
 
 // ---- Changing: everything else ----------------------------------------------------------------------------
-// Closed unless it is here, with the plugins of plugins.json that need it. A new one needs a reason: a plugin
+// Closed unless it is here, with the plugins that need it. A new one needs a reason: a plugin
 // must not be able to delete or leave a server, give it away, delete channels, roles or many messages, ban,
 // kick, remove friends, block, or accept an invite.
 //
 // What a plugin may ask for itself. only: the fields its body may have. own: only for a message of one's own.
 export const MAKE = {
-    "POST /channels/:id/messages": { for: ["customCommands", "greetStickerPicker", "petpet"] },
+    "POST /channels/:id/messages": { for: ["customCommands", "greetStickerPicker", "petpet", "spotifyShareCommands"] },
     "POST /channels/:id/greet": { for: ["greetStickerPicker"] },
     "POST /channels/:id/attachments": { for: ["addAttachments", "petpet"] },
     "PATCH /channels/:id/messages/:id": { for: ["addAttachments", "unsuppressEmbeds"], only: ["attachments", "flags"] },
@@ -59,6 +59,16 @@ export const SEE = {
 };
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 
+// An address of Discord's API as "/channels/1/typing?x=1", however it is written: with the host and the version, with a
+// slash too many, with something after a "#". One at another host stays as it is, and is no route of ours.
+export function pathOf(url) {
+    const own = /^https?:\/\/(?:[a-z0-9-]+\.)*discord\.com(?=[/?#]|$)/i, rest = url.replace(own, "");
+    if (/^[a-z][a-z0-9+.-]*:/i.test(rest)) return url;
+    const [, path, query] = /^([^?#]*)(\?[^#]*)?/.exec(rest);
+    const plain = `/${path}`.replace(/%[0-9a-f]{2}/gi, x => { const c = String.fromCharCode(parseInt(x.slice(1), 16)); return /[A-Za-z0-9._~-]/.test(c) ? c : x; })
+        .replace(/\/{2,}/g, "/").replace(/^\/api(?:\/v\d+)?(?=\/|$)/i, "").replace(/\/$/, "");
+    return (plain || "/") + (query || "");
+}
 export function routeOf(path) {
     return path.split("?")[0].split("/").map((s, i, all) => /^\d+$/.test(s) ? ":id" : s && all[i - 1] === "invites" ? ":code" : s).join("/");
 }

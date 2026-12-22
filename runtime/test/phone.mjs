@@ -17,6 +17,8 @@
 //   phone.state("toast") what hostInfo says
 //   phone.status("TextReplace")   what the settings say: { state, missing, without, started }
 //   phone.settle()       runs everything that is waiting between the two worlds
+//   phone.about          the plugin or feature each line of phone.log is about, which is all that a phone's
+//                        system log gets
 //   phone.log            what Cinder logged; phone.reports and phone.outcomes, the fixed words of
 //                        Discord's side and of the runtime's
 //
@@ -25,18 +27,20 @@
 // the runtime, phone.client.state(feature, "yes").
 //
 // crashed: ["NoTrack"]   names of plugins that are on, but off after a crash
+// known: ["noTrack"]     plugin folders that the app has, so Discord's side knows them, but that the runtime never sees
 import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, trial, bridge, crashed = [] } = {}) {
-    const { modules, info } = await runtime(plugins);
+export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, trial, bridge, crashed = [], known = [] } = {}) {
+    const { modules, info } = await runtime([...new Set([...plugins, ...known])]), app = info.plugins;
+    info.plugins = app.filter(p => plugins.includes(p.folder));
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
     const off = new Set(crashed);   // by name: on for the user, but off after a crash
     const trail = new Uint32Array(1024), notes = [];   // docs/crash-notes.md
-    const log = [], outcomes = [], reports = [], failed = [], sent = [];
+    const log = [], about = [], outcomes = [], reports = [], failed = [], sent = [];
     const receivers = new Map();   // session -> fn(feature, name, args)
     let queue = [], gen = 1, now = 1000, sessions = 0;
     globalThis.__link = {
@@ -50,11 +54,11 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
                 }
                 queue.push(() => receivers.get(session)?.(feature, name, args));
             },
-            log: (level, text) => log.push(`${level} ${text}`),
+            log: (level, text, who) => { log.push(`${level} ${text}`); about.push(who); },
             report: word => outcomes.push(word),
             trail,
             native: {
-                now: () => now, log: (level, text) => log.push(`${level} ${text}`),
+                now: () => now, log: (level, text, who) => { log.push(`${level} ${text}`); about.push(who); },
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
                 pluginEnabled: name => on.has(name) && !off.has(name), wake() { },
@@ -64,7 +68,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     const phone = start(info);
 
     const out = {
-        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, outcomes, reports, failed, sent, saved, info,
+        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, about, outcomes, reports, failed, sent, saved, info,
         state: id => JSON.parse(phone.host.info()).features[id],
         setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
         status: name => JSON.parse(phone.status())[name],
@@ -95,7 +99,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     };
 
     // Discord's engine: a world of its own, with a small copy of Metro, its module system.
-    const script = discord && new vm.Script(await reactNative(), { filename: "cinder-react-native.js" });
+    const script = discord && new vm.Script(await reactNative(app), { filename: "cinder-react-native.js" });
     function startDiscord(files) {
         const timers = [];
         const clear = n => { if (timers[n - 1]) timers[n - 1].f = () => { }; };
@@ -116,7 +120,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             isOn: name => name === "Cinder" ? saved.get("Cinder.changeMessages") !== "false" : on.has(name),
             isOff: name => off.has(name),
             decide(name, again) { off.delete(name); out.setPlugin(name, again); },
-            failed: text => failed.push(text),
+            failed: (part, text) => { failed.push(part); log.push(`error [${part}]${text}`); about.push(part); },
             ...bridge,
         };
         script.runInContext(ctx);

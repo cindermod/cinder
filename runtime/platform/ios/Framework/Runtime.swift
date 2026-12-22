@@ -14,7 +14,7 @@ import Combine
     }
 
     let host: CinderHost
-    nonisolated static let welcome = "Cinder.iOS.welcomeSeen"
+    nonisolated static let welcome = SettingsStore.welcome
     @Published public private(set) var welcomeSeen: Bool
     @Published var status: [String: CinderHost.Status] = [:]
     @Published var trees: [String: TreeNode] = [:]
@@ -44,6 +44,21 @@ import Combine
     public var changesMessages: Bool {
         get { store.changesMessages }
         set { objectWillChange.send(); store.changesMessages = newValue }
+    }
+
+    /// Deletes everything Cinder has stored. nil: not asked yet or still at it. False: something is still there.
+    @Published var forgot: Bool?
+    func forget() {
+        forgot = nil
+        host.forget { gone in
+            Task { @MainActor [weak self] in
+                Pictures.forget()
+                self?.trees = [:]
+                self?.welcomeSeen = false
+                self?.forgot = gone
+                self?.refresh()
+            }
+        }
     }
 
     // MARK: plugins
@@ -78,6 +93,8 @@ import Combine
     func title(ofFeature id: String) -> String { (Bundled.info.names[id] ?? "A change inside Discord").capitalizedFirst }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
+    func isSecret(_ plugin: String, _ key: String) -> Bool { store.isSecret(plugin, key) }
+    func secretState(_ plugin: String, _ key: String) -> SettingsStore.SecretState { store.secretState(plugin, key) }
     func set(_ plugin: String, _ key: String, _ value: Any) {
         objectWillChange.send()
         store.set(plugin, key, value)
@@ -87,14 +104,14 @@ import Combine
     /// What a page says about the parts this phone doesn't have, and about what another plugin decides.
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
-        if status.state == "never" { return ["Not available on this platform"] }
+        if status.state == "never" { return ["Not available on this platform. " + (plugin.leftOut ?? "")] }
         let crashed = Set(host.crashes.offFeatures)
         return (status.missing + status.without).map { id in
             crashed.contains(id) ? "Off after a crash: " + (Bundled.info.names[id] ?? "a change inside Discord") :
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + (status.notes ?? [])
     }
-    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
+    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.
     public var active: [String] { status.filter(\.value.started).keys.sorted() }
