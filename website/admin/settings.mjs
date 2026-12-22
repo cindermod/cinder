@@ -28,7 +28,7 @@ export const defaults = {
   announcementEnabled: true,
   accent: 'peach',
   homeTitle: 'Plugins for Discord Phoenix',
-  homeButton: 'Install Cinder',
+  homeButton: 'Preview installation',
   hiddenMaps: [],
   hiddenDevices: [],
   hiddenChannels: [],
@@ -44,6 +44,14 @@ export const defaults = {
   showPlayground: true,
   showMapHistory: true,
 };
+// Older published revisions include the original default button label.
+// Keep custom labels and stored revision history intact.
+export function publishedSettings(saved) {
+  const view = { ...defaults, ...saved };
+  if (view.homeButton === 'Install Cinder') view.homeButton = defaults.homeButton;
+  return view;
+}
+
 export function settings(input) {
   function ensure(ok) {
     if (!ok) throw new Error('Invalid settings');

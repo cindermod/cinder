@@ -1,9 +1,7 @@
 // MessageLogger look, Vencord-style: recolor deleted message lines red and fade old
 // edit versions, at paint time.
 //
-// The gateway rewrite (logger.cpp) ends each such line with an invisible marker:
-//   deleted line:  ... U+200B U+200C
-//   old edit line: ... U+200C U+200B
+// The gateway rewrite uses an invisible per-process tag on each marked word.
 // Phoenix lays message text out with gpui's TextLayout; its paint function
 // (symbol "text_paint") walks the hard lines of a text block. Each line carries
 // its own text and its own decoration runs (the colors actually drawn), so on
@@ -16,6 +14,7 @@
 //   line (0x38 bytes): +0x08 runs ptr, +0x10 runs len, +0x18 text (SmolStr, 24 B), +0x30 Arc layout
 //   run  (0x5c bytes): +0x48 u32 len, +0x4c Hsla {h, s, l, a} as f32
 // The patcher only resolves text_paint when the 0x38/0x5c strides are present.
+#include "core/session_marker.h"
 #include <windows.h>
 #include "core/seh.h"
 #include <cstdint>
@@ -38,10 +37,6 @@ namespace {
 constexpr size_t kLineSize = 0x38, kRunSize = 0x5c;
 constexpr size_t kLineRuns = 0x08, kLineRunsLen = 0x10, kLineText = 0x18;
 constexpr size_t kRunColor = 0x4c, kRunLen = 0x48;
-
-// logger.cpp marks old edit versions with "word" ZWNJ and deleted text with "word" VS15.
-const uint8_t kZwnj[3] = {0xE2, 0x80, 0x8C};   // U+200C
-const uint8_t kVs15[3] = {0xEF, 0xB8, 0x8E};   // U+FE0E
 
 volatile LONG g_recolored = 0, g_faults = 0, g_odd_tags = 0, g_calls = 0, g_lines = 0;
 bool g_ok = false;
@@ -190,20 +185,13 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
             }
         }
     }
-    if (n < 4) return;
-    // Word markers (logger.cpp): a ZWNJ right after a word marks edit-history text, a VS15 right
-    // after a word marks deleted text. "Right after a word": preceded by a non-space and followed by
-    // a space, punctuation or the end of the text. ZWNJs that Persian and other scripts put inside
-    // words are followed by a letter; a user's own VS15 follows a symbol or emoji, not a letter.
+    if (n <= session_marker::tag(session_marker::Edited).size() ||
+        !cinder_plugin_enabled("MessageLogger", true)) return;
     bool del = false, old = false;
-    for (size_t i = 1; i + 3 <= n && !del; i++) {
-        bool z = !memcmp(t + i, kZwnj, 3), v = !z && !memcmp(t + i, kVs15, 3);
-        if (!z && !v) continue;
-        uint8_t prev = t[i - 1], next = i + 3 < n ? t[i + 3] : ' ';
-        if (prev == ' ' || prev == '\n') continue;
-        if (!(next == ' ' || next == '\n' || (next < 0x80 && ispunct(next)) || next >= 0xE2)) continue;
-        if (v && prev >= 0x80 && prev < 0xC0 && ((i >= 3 && t[i - 3] == 0xE2) || (i >= 4 && t[i - 4] >= 0xF0))) continue;   // after U+2000-2FFF or an emoji
-        if (v) del = true; else old = true;
+    for (size_t i = 1; i < n && !del; ++i) {
+        if (t[i] != static_cast<uint8_t>(session_marker::separator[0])) continue;
+        del = session_marker::matches(t, n, i, session_marker::Deleted);
+        old |= session_marker::matches(t, n, i, session_marker::Edited);
     }
     if (del) old = false;
     if (!del && !old) return;
@@ -229,44 +217,9 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
                ((float*)(runs + kRunColor))[0], ((float*)(runs + kRunColor))[1], ((float*)(runs + kRunColor))[2], ((float*)(runs + kRunColor))[3]);
 }
 
-// Vencord draws an old version's "(edited)" as a small label. The word is its own text here,
-// shaped once and cached in an Arc<LineLayout> (ArcInner, Phoenix 2.0.101321):
-//   +0x10 runs Vec<ShapedRun> {cap, ptr, len}, +0x28 len, +0x30 font_size f32, +0x34 width f32,
-//   +0x38 ascent f32, +0x3c descent f32
-//   ShapedRun (0x20): {glyphs Vec {cap, ptr, len}, font_id}
-//   ShapedGlyph (0x18): {x f32, y f32, index usize, id}
-// Scaling font_size and the glyph x positions draws it smaller on the same baseline (ascent and
-// descent are left alone). The cache keeps the Arc between frames, so scale only once: a layout
-// is scaled when its font_size is still above kBadgeMin.
-constexpr float kBadgeScale = 0.65f, kBadgeMin = 12.5f;
-volatile LONG g_badges = 0;
-
-void shrink_badge(uint8_t* ll) {
-    float* size = (float*)(ll + 0x30);
-    if (!(*size > kBadgeMin && *size < 64.0f)) return;
-    uint8_t* runs = *(uint8_t**)(ll + 0x18);
-    size_t nr = *(size_t*)(ll + 0x20);
-    if (!runs || nr > 8) return;
-    for (size_t k = 0; k < nr; k++) {
-        uint8_t* g = *(uint8_t**)(runs + 0x20 * k + 0x08);
-        size_t ng = *(size_t*)(runs + 0x20 * k + 0x10);
-        if (!g || ng > 64) return;
-        for (size_t i = 0; i < ng; i++) *(float*)(g + 0x18 * i) *= kBadgeScale;
-    }
-    *(float*)(ll + 0x34) *= kBadgeScale;
-    *size *= kBadgeScale;
-    if (InterlockedIncrement(&g_badges) <= 2) vp_log("render: small (edited) badge, size now %.1f", *size);
-}
-
-// Line entry / WrappedLine: {runs cap, runs ptr, runs len, text, layout}.
+// Keep the cached line layout immutable. Repainting an edit label must not rescale it.
 void recolor_line(uint8_t* line) {
     recolor(line + kLineText, *(uint8_t**)(line + kLineRuns), *(size_t*)(line + kLineRunsLen));
-    const uint8_t* t = nullptr; size_t n = 0;
-    if (line_text(line + kLineText, &t, &n)) {
-        while (n > 0 && *t == ' ') { t++; n--; }
-    }
-    if (n >= 11 && !memcmp(t, "(edited)", 8) && !memcmp(t + 8, kZwnj, 3))
-        shrink_badge(*(uint8_t**)(*(uint8_t**)(line + 0x30) + 0x18));
 }
 
 // ShapedLine: {text (SmolStr), layout Arc, runs SmallVec<[DecorationRun; 32]> (data at +0x20, capacity at +0xba0)}.

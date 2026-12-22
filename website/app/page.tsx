@@ -23,9 +23,13 @@ export default function Home() {
           <p>
             <SiteText field="homeTitle">Plugins for Discord Phoenix</SiteText>
           </p>
+          <p className="preview-status">
+            Phoenix is Discord’s native desktop app.
+            <span><strong>In testing</strong> No public download yet.</span>
+          </p>
           <div className="actions">
             <a className="primary" href="/install">
-              <SiteText field="homeButton">Install Cinder</SiteText>
+              <SiteText field="homeButton">Preview installation</SiteText>
             </a>
             <a href="#try">
               Try plugins{' '}
@@ -53,8 +57,7 @@ export default function Home() {
       <section className="rail availability">
         <h2>Where Cinder runs</h2>
         <p>
-          Cinder is being tested on Discord’s native desktop app, also called Phoenix. There’s no public
-          download yet.
+          Feature support varies by system. Check your device and Discord version before you start.
         </p>
         <ul className="systems" dangerouslySetInnerHTML={{ __html: content.platforms }} />
         <a className="textlink" href="/builds">

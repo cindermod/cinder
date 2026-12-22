@@ -18,9 +18,9 @@ What works on main:
   on every start; Linux: the launcher's stamp; macOS: the launcher) and patched or rescanned
   before it is used. Cinder's copies never update themselves ("updater: selected none") and
   Discord's own install is never written to (`docs/discord-updates.md`).
-- A Discord build no Cinder release lists in `compat.json` goes through the update gate
-  (`install.ps1 -CheckUpdate -Gui` / `install.sh --check-update --gui`): pause Cinder until a
-  release supports it, skip the Discord update, or uninstall (`docs/install.md`).
+- For an unlisted Discord build, the installer follows the platform’s compatibility policy.
+  It can try the build or offer [three choices](install.md#after-a-discord-update) when the
+  build is unsupported. You can pause Cinder, skip the Discord update or uninstall Cinder.
 - A build the patcher cannot finish is not started: Windows asks whether to start stock Discord;
   Linux (#86) starts Discord without Cinder and says so with a notification; macOS asks.
 - On a build Cinder has not checked, subsystems whose struct offsets are not verified stay off
@@ -151,8 +151,19 @@ notice and the Updater page, and by `cinder --status` on Linux:
 ```
 
 - `checked_at`: the last check as a Unix time (the interval and the page's "stale" test use it).
-- `wanted`: the user asked for this release (or Cinder is paused for this Discord build and the
-  release supports it); in `notify` mode nothing is downloaded or installed without it.
+- `wanted`: the user asked for this release (the Updater page, or the watcher's question while
+  Cinder is paused); in `notify` mode nothing is downloaded or installed without it.
+- `wanted_for`: what a yes was for: `{"version", "build"}` from the Updater page and its notices
+  (the release they showed), `{"version", "build", "discord"}` from the watcher's question. In
+  notify mode `wanted` counts only while this matches the release `update.json` names, exactly
+  its build (and the Discord build when it names one; while Cinder is paused for the installed
+  Discord build, a yes must name it). It is tested after every check, and a yes from this round's
+  request after that round's check (the first one, too). A wish without it (left by an older
+  Cinder) or for another release or build is dropped: the page shows the new offer and the user
+  asks again (or is asked again, while paused). A stage counts only for the exact build `latest_build` names (at the check, the
+  ready test and the hand-off); a stage of another build of the same version is staged again.
+- `asked`: what the watcher last asked about while paused, in the same shape (one question per
+  release, build and Discord build, also when the answer was no).
 - `restart`: the user chose Restart; the watcher installs as soon as Discord closes and starts
   it again. Dropped when nothing is staged or updates are `off`.
 - `attempts`, `retry_after`: tries of one release, and when the next may start.
@@ -188,17 +199,25 @@ happens next depends on why it failed:
   the release is given up for that Discord build with `last.result` `not-installed` (it never got
   in, so the page does not say it could not patch Discord).
 
-**Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
-`notify` (default until releases are signed: check every 6 hours and tell, install on request;
-also without a request when Cinder is paused for the installed Discord build and the release
-supports it, since stock Discord has no Cinder to ask with), `auto` (check, download, install when
-Discord with Cinder is not running), `off` (no checks on its own and nothing installed; a `check`
-request from the page is still answered, `install` and `restart` are ignored; `-Update` still
-works).
+**Windows update settings** (`updates` in `launcher.json`)
+
+- **Notify** (`notify`, default) checks about every six hours. In **Plugins → Updater**,
+  **Check for Updates** looks for a release. **Update now** approves the displayed version
+  and build for download. Once ready, close Discord with Cinder or choose **Restart** to install.
+  While Cinder is paused, regular Discord has no Updater page. A separate window asks
+  **Install Cinder [version] now?** A **Yes** applies only to the displayed release, its build
+  and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
+- **Automatically update** (`auto`) downloads releases in the background and installs them
+  when Discord with Cinder is closed.
+- **Off** (`off`) stops automatic checks and blocks installation through the Updater page.
+  Manual checks and PowerShell’s `-Update` still work.
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
-page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`),
-which the watcher reads within a few seconds. `restart` means: install now, Discord is about to
+page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`,
+with `"version"` and `"build"` of the release shown for install and restart), which the watcher
+reads within a few seconds: it renames the file to a name of its own first (atomic), so a request
+written meanwhile is kept for the next round. In notify mode an install or restart that names no
+release installs nothing and only starts a check. `restart` means: install now, Discord is about to
 close; the runtime then closes Discord, and the launcher starts it again when the update is done.
 A `restart` or `install` left over when nothing newer is available or staged is dropped at the
 next check, so it cannot keep the watcher busy.
@@ -311,7 +330,8 @@ stock while it has to.
   it never installs Cinder. When a release supports the new Discord build: if the installed Cinder
   supports it too, `paused` / the pin are cleared; if only the new release does, Cinder stays
   paused for that build (unless a pin keeps an older build) and `update-request.json` asks the
-  launcher's updater to install the release, which lifts the pause once it is in (with updates
+  launcher's updater to check; it then asks the user (a window) whether to install the release,
+  which lifts the pause once it is in (with updates
   `off` nothing installs it, so a window says why Cinder stays paused: the watcher runs the script
   hidden). It records the
   build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
@@ -360,7 +380,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   rolled back. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
-  `__native.updateRequest(action)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
+  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
   rest is a JS plugin.
 
 ## Work plan (one PR each)
