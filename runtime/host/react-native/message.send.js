@@ -83,7 +83,7 @@ export default cinder => {
         const unseen = listening && !listening.includes(kind) && !isGuarded(), before = unseen ? { bare: true } : bodyOf(message, options);
         if (before.bare) for (const f of filesOf(options)) {
             const key = `${channelId}/${f.filename}`;
-            if (renamed.has(key)) { f.filename = renamed.get(key); renamed.delete(key); }
+            if (renamed.has(key)) { rename(f, renamed.get(key)); renamed.delete(key); }
         }
         if (unseen) return go(message, options);
         if (namesOnly && before.bare) return go(message, options);
