@@ -27,12 +27,15 @@ from tools/version.py.
 Standard library only.
 """
 import argparse, datetime, hashlib, http.client, json, os, plistlib, re, shutil, struct, subprocess, sys, tarfile
-import tempfile, urllib.error, urllib.parse, urllib.request, zipfile
+import stat, tempfile, urllib.error, urllib.parse, urllib.request, zipfile, zlib
+from xml.parsers.expat import ExpatError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
 sys.path.insert(0, os.path.join(REPO, "install"))
 sys.path.insert(0, HERE)
+sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
+import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
 from installer_runtime import QJS_MARK, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
@@ -40,6 +43,7 @@ import version as cinder_version  # noqa: E402
 DOCS = os.path.join(REPO, "docs", "install.md")
 DOCS_TABLE = "## What each system gets today"
 GITHUB_REPO = "cindermod/cinder"
+RELEASED_RE = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ")   # as make_manifest.py writes it
 API = "https://api.github.com"
 
 
@@ -161,11 +165,12 @@ def embedded_version(path, name):
                 return t.extractfile("VERSION").read().decode().strip() if "VERSION" in names else ""
         if name.startswith("CinderInstaller-macos-"):
             with zipfile.ZipFile(path) as z:
-                plists = sorted((n for n in z.namelist() if n.endswith(".app/Contents/Info.plist")), key=len)
-                if not plists:
+                key = MAC_INSTALLER + "Info.plist"
+                if key not in z.namelist():
                     return ""
-                return str(plistlib.loads(z.read(plists[0])).get("CFBundleShortVersionString", ""))
-    except (OSError, ValueError, struct.error, tarfile.TarError, zipfile.BadZipFile, plistlib.InvalidFileException) as e:
+                info = plistlib.loads(z.read(key))
+                return str(info.get("CFBundleShortVersionString", "")) if isinstance(info, dict) else ""
+    except (OSError, ValueError, struct.error, tarfile.TarError, zipfile.BadZipFile, plistlib.InvalidFileException, ExpatError) as e:
         return f"unreadable ({e.__class__.__name__})"
     return None
 
@@ -352,6 +357,158 @@ def update_notes(messages, limit=make_manifest.NOTES_MAX):
 
 # ---- the local part: out folder, assets, sums, notes, /dl tree -------------------------------
 
+def check_linux_elf(data, key):
+    """Check the release target and loader requirements without running the binaries."""
+    if len(data) < 64 or data[:7] != b"\x7fELF\x02\x01\x01":
+        raise ValueError("expected a 64-bit little-endian ELF")
+    kind, machine, version = struct.unpack_from("<HHI", data, 16)
+    scanner = key == "cinder-scan"
+    if machine != 62:
+        raise ValueError(f"expected x86-64, got e_machine {machine}")
+    if version != 1 or kind not in ((2, 3) if scanner else (3,)):
+        raise ValueError("expected an executable or PIE" if scanner else "expected a shared library")
+    phoff, = struct.unpack_from("<Q", data, 32)
+    ehsize, stride, count = struct.unpack_from("<HHH", data, 52)
+    if ehsize != 64 or stride != 56 or phoff < 64 or phoff + count * stride > len(data):
+        raise ValueError("invalid ELF program header table")
+    loads, dynamic = [], {}
+    for i in range(count):
+        typ, flags, offset, addr, _, size, _, _ = struct.unpack_from("<IIQQQQQQ", data, phoff + i * stride)
+        if offset + size > len(data):
+            raise ValueError("truncated ELF segment")
+        if typ == 1:  # PT_LOAD
+            loads.append((addr, offset, size, flags))
+        elif typ == 3:  # PT_INTERP
+            raise ValueError("expected a static scanner" if scanner else "expected a shared library")
+        elif typ == 2:  # PT_DYNAMIC (also present in static PIE)
+            if size % 16:
+                raise ValueError("invalid dynamic table")
+            for pos in range(offset, offset + size, 16):
+                tag, value = struct.unpack_from("<QQ", data, pos)
+                if tag == 0:
+                    break
+                dynamic[tag] = value
+    if not any(size and flags & 1 for _, _, size, flags in loads):
+        raise ValueError("missing executable load segment")
+    if scanner:
+        if 1 in dynamic:  # DT_NEEDED
+            raise ValueError("expected a static scanner")
+        return
+
+    # Release preparation also runs on macOS and Windows without GNU objdump. Check version
+    # names in the dynamic string table only, so strings in bundled JS cannot affect the result.
+    start, length = dynamic.get(5, -1), dynamic.get(10, 0)  # DT_STRTAB, DT_STRSZ
+    for addr, offset, size, _ in loads:
+        if length and addr <= start and start + length <= addr + size:
+            begin = offset + start - addr
+            strings = data[begin:begin + length]
+            break
+    else:
+        raise ValueError("missing dynamic string table")
+    versions = re.findall(rb"(?:^|\0)(GLIBC|GLIBCXX|CXXABI)_([0-9]+(?:\.[0-9]+)+)(?=\0)", strings)
+    if not any(lib == b"GLIBC" for lib, _ in versions):
+        raise ValueError("no GLIBC version requirements found")
+    for lib, number in versions:
+        if tuple(map(int, number.split(b"."))) > check_linux_abi.FLOOR[lib.decode()]:
+            raise ValueError(f"{lib.decode()}_{number.decode()} exceeds Phoenix's ABI floor")
+
+
+def check_linux_bundle(path, name):
+    """Match make_manifest.collect's Linux payload without unpacking or running it."""
+    modules = sorted("patcher/" + n for n in os.listdir(os.path.join(REPO, "patcher"))
+                     if n.endswith(".py") and not n.startswith("."))
+    required = ("libcinder.so", "cinder-scan", "VERSION", "LICENSE", "THIRD_PARTY_NOTICES.md", *modules)
+    try:
+        with tarfile.open(path, "r:gz") as archive:
+            members = {}
+            for entry in archive:
+                key = entry.name
+                while key.startswith("./"):
+                    key = key[2:]
+                if key in required:
+                    if key in members:
+                        raise SystemExit(f"{name}: duplicate {key}")
+                    members[key] = entry
+            for key in required:
+                entry = members.get(key)
+                if not entry or not entry.isfile() or not entry.size:
+                    raise SystemExit(f"{name}: missing or invalid {key}")
+            for key in ("libcinder.so", "cinder-scan"):
+                with archive.extractfile(members[key]) as file:
+                    try:
+                        check_linux_elf(file.read(), key)
+                    except ValueError as e:
+                        raise SystemExit(f"{name}: {key}: {e}") from e
+    except (OSError, EOFError, tarfile.TarError, zlib.error) as e:
+        raise SystemExit(f"{name}: cannot read Linux archive ({e})") from e
+
+
+MAC_INSTALLER = "Cinder Installer.app/Contents/"
+
+
+def check_mac_bundle(path, name):
+    """Check the ZIP made by installer/mac/build.sh without launching or extracting any apps."""
+    app = MAC_INSTALLER + "Resources/Cinder.app/Contents/"
+    link = app + "Helpers/Cinder Link.app/Contents/"
+    bundles = ((MAC_INSTALLER, "CinderInstaller", "dev.inimi.cinder.installer"),
+               (app, "Cinder", "dev.inimi.cinder"),
+               (link, "CinderLink", "dev.inimi.cinder.link"))
+    cpu = 0x0100000c if name.endswith("-arm64.zip") else 0x01000007  # arm64 / x86-64
+    try:
+        with zipfile.ZipFile(path) as archive:
+            members = {}
+            for entry in archive.infolist():
+                members.setdefault(entry.filename, []).append(entry)
+
+            def read(key, executable=False):
+                entries = members.get(key, [])
+                if len(entries) != 1:
+                    raise SystemExit(f"{name}: {'duplicate' if entries else 'missing'} {key}")
+                entry = entries[0]
+                mode = entry.external_attr >> 16
+                if not entry.file_size or entry.is_dir() or stat.S_IFMT(mode) not in (0, stat.S_IFREG):
+                    raise SystemExit(f"{name}: invalid {key}")
+                if executable and not mode & stat.S_IXUSR:
+                    raise SystemExit(f"{name}: {key} is not executable")
+                return archive.read(entry)
+
+            def binary(key, kind=2):  # MH_EXECUTE or MH_DYLIB, thin 64-bit little-endian Mach-O
+                data = read(key, executable=kind == 2)
+                if len(data) >= 32:
+                    magic, arch, _, filetype, commands, size = struct.unpack_from("<6I", data)
+                    if (magic, arch, filetype) == (0xfeedfacf, cpu, kind) and 0 < 8 * commands <= size <= len(data) - 32:
+                        return
+                raise SystemExit(f"{name}: wrong architecture, type or incomplete Mach-O in {key}")
+
+            build = None
+            for folder, executable, identifier in bundles:
+                binary(folder + "MacOS/" + executable)
+                key = folder + "Info.plist"
+                try:
+                    info = plistlib.loads(read(key))
+                except (ValueError, ExpatError, plistlib.InvalidFileException) as exc:
+                    raise SystemExit(f"{name}: unreadable {key}") from exc
+                if (not isinstance(info, dict) or info.get("CFBundleExecutable") != executable
+                        or info.get("CFBundleIdentifier") != identifier):
+                    raise SystemExit(f"{name}: incorrect bundle identity in {key}")
+                if build is None:
+                    build = info.get("CFBundleShortVersionString")
+                if (not isinstance(build, str) or not build or info.get("CFBundleVersion") != build
+                        or info.get("CFBundleShortVersionString") != build):
+                    raise SystemExit(f"{name}: missing or mismatched build in {key}")
+            binary(app + "MacOS/CinderUI")
+            binary(app + "Resources/libcinder.dylib", kind=6)
+    except (OSError, EOFError, RuntimeError, zipfile.BadZipFile, zlib.error) as exc:
+        raise SystemExit(f"{name}: cannot read macOS archive ({exc})") from exc
+
+
+def check_bundle(path, name):
+    if name.startswith("cinder-linux-"):
+        check_linux_bundle(path, name)
+    elif name.startswith("CinderInstaller-macos-"):
+        check_mac_bundle(path, name)
+
+
 def build(args):
     names = asset_names()
     if args.version:
@@ -374,13 +531,17 @@ def build(args):
     found = gather(args.dist, args.asset, names)
     if not found:
         raise SystemExit("no assets: give --dist DIST (from make_manifest.py --collect) and/or --asset PATH")
+    for name, path in found.items():
+        check_bundle(path, name)
     out = os.path.abspath(args.out or tempfile.mkdtemp(prefix=f"cinder-release-{version}-"))
     if os.path.isdir(out) and os.listdir(out):
         raise SystemExit(f"{out} is not empty; give an empty or new folder")
     stage, dl, assets = (os.path.join(out, d) for d in ("stage", "dl", "assets"))
     os.makedirs(stage)
     for name, path in found.items():
-        shutil.copy2(path, os.path.join(stage, name))
+        staged = shutil.copy2(path, os.path.join(stage, name))
+        # A concurrent build can replace the source after the early check.
+        check_bundle(staged, name)
     try:
         head = _git("rev-parse", "HEAD").strip()
         prev = previous_tag()
@@ -759,7 +920,8 @@ def main(argv=None):
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", metavar="X.Y.Z",
                     help="installed launchers older than this only report the release (docs/updater.md)")
-    ap.add_argument("--released", help=argparse.SUPPRESS)   # fixed manifest time, for tests
+    ap.add_argument("--released", metavar="YYYY-MM-DDTHH:MM:SSZ",
+                    help="the time in the manifest (UTC, default: now); the same one again gives the same files")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="print the plan, no network (the default)")
     mode.add_argument("--draft", action="store_true", help="create a DRAFT GitHub release and upload the assets")
@@ -770,6 +932,8 @@ def main(argv=None):
     for stream in (sys.stdout, sys.stderr):   # commit titles may hold characters a Windows console code page lacks
         if hasattr(stream, "reconfigure"):
             stream.reconfigure(errors="replace")
+    if args.released is not None and not RELEASED_RE.fullmatch(args.released):
+        ap.error("--released must be a UTC time like 2026-01-31T12:00:00Z")   # (`python -c` on Windows adds a \r)
     if args.version and not make_manifest.VERSION_RE.fullmatch(args.version):
         ap.error("--version must be X.Y.Z")
 

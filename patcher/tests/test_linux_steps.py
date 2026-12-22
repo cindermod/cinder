@@ -27,6 +27,8 @@ def install(h):
     """What linux.py --install and linux_mode of install.sh make (the part after copying the app)."""
     for name in ("app/patcher/linux.py", "app/patcher/keep.py", "app/patcher/buildinfo.py", "app/patcher/fields.py",
                  "app/patcher/__pycache__/keep.cpython-312.pyc", "app/VERSION", "app/cinder-scan", "app/libcinder.so",
+                 "app.prev/patcher/linux.py", "app.prev/patcher/old.py", "app.prev/libcinder.so", "updates/0.9.0/staged.json",
+                 "updates/0.9.0/bundle/libcinder.so", "update.json", "update.json.ab12.tmp", "linux.json.prev", "launcher.json",
                  *(f"runtime/{n}" for n in linux.RUNTIME_FILES if not n.endswith(".new"))):
         t.write(os.path.join(h.root, *name.split("/")), "x")
     t.write(os.path.join(h.root, "settings.json"), "{}")
@@ -138,7 +140,8 @@ def test_every_step_of_an_uninstall():
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
 
 
-THEIRS = ("app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt")
+THEIRS = ("app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
+          "app.prev/patcher/also mine.txt", "updates/a list.txt", "updates/0.9.0 notes/c.txt")
 
 
 def test_a_file_of_the_users_in_app_or_runtime_stays():

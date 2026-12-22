@@ -40,5 +40,8 @@ export default definePlugin({
     description: "Removes the annoying untrusted domain and suspicious file popup",
     tags: ["Utility"],
     authors: [Devs.zt, Devs.Trwy],
-    settings
+    settings,
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "links.trusted": () => settings.store.domain },
 });
