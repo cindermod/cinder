@@ -7,7 +7,10 @@ and checked on its files. adapter(platform, arch) raises NotScannable, with the 
 the pipeline can't make maps for yet; fetch skips those.
 
 "win" x64 and "linux" x64 are wired in, and "osx", "ios" and "android" arm64 (symbols-only, with
-the mac arm64 finders; android through patcher/elf_arm64.py).
+the mac arm64 finders; android through patcher/elf_arm64.py). "win" arm64 is wired in too, with
+the mac arm64 finders through patcher/pe_arm64.py: symbols, fields and two edits, checked
+statically only (no ARM64 runtime yet, no device check). A platform with more than one arch may have an adapter per arch
+(ARCH_PLATFORMS); adapter() picks it.
 """
 import hashlib
 import json
@@ -311,7 +314,6 @@ class Platform:
 class Win(Platform):
     name = "win"
     arches = ("x64",)
-    not_scannable = {"arm64": "win arm64: no ARM64 finders/runtime yet"}
     # what update.build patches (the app exe is named after the channel), and the file that names it
     FILES = ("discord.exe", "discordptb.exe", "discordcanary.exe", "discord_media_core.dll", "discord_clips.exe",
              "discord-packaging.json")
@@ -515,6 +517,12 @@ class Linux(Platform):
             raise RuntimeError(f"the scan of {name} failed: " + "; ".join(f"{e['patch']}: {e['error']}" for e in hard))
         return folder
 
+    def patch(self, img, syms, names, stock, folder, exe):
+        """(edits, errors, symbols, names): the byte edits of exe in build.json form, with the
+        patched file written to folder/exe when there are any; errors in build.json form. Default:
+        none (a symbols-only map, the file keeps its stock hash as the patched one)."""
+        return [], [], syms, names
+
     def verify(self, m, stock):
         """patchmap.verify for the file hashes; the symbol heads are checked against the binary as
         the scanners read it: each PT_LOAD at its address and .rela.dyn's R_X86_64_RELATIVE
@@ -661,6 +669,11 @@ class Arm64Symbols(Platform):
     PY_MODULES = ("numpy", "capstone")
     FINDERS = ("mac_symbols.py", "mac_ui_symbols.py", "macho.py", "native_anchors.py", "cinder_symbols.py")
 
+    @property
+    def tag(self):
+        """vp-symbols.json's version prefix."""
+        return self.name
+
     def exe(self, stock):
         return self.EXE
 
@@ -702,18 +715,28 @@ class Arm64Symbols(Platform):
         """build.json (no edits; missing symbols as warnings, required ones as errors) and
         vp-symbols.json into work/phoenix-<build>/."""
         import patchmap
-        import buildinfo
-        import cinder_symbols
         name = os.path.basename(os.path.normpath(stock))
         if not name.startswith("phoenix-"):
             raise ValueError(f"{stock}: the stock folder must be named phoenix-<build>")
-        rel = self.exe(stock)
-        binary = os.path.join(stock, *rel.split("/"))
+        exe = self.exe(stock)
+        binary = os.path.join(stock, *exe.split("/"))
         if not os.path.isfile(binary):
-            raise ValueError(f"{stock}: no {rel}")
+            raise ValueError(f"{stock}: no {exe}")
         sha = patchmap.sha256_file(binary)
         img = self.image(binary)
+        try:
+            return self._scan_image(img, stock, work, name, exe, sha)
+        finally:
+            if hasattr(img, "close"):                   # pe_arm64 maps the file: unmap it
+                img.close()
+
+    def _scan_image(self, img, stock, work, name, exe, sha):
+        import buildinfo
+        import cinder_symbols
         syms, fields, problems, names = self.find(img)
+        folder = os.path.join(work, name)
+        os.makedirs(folder, exist_ok=True)
+        edits, edit_errors, syms, names = self.patch(img, syms, names, stock, folder, exe)
         why = {}
         for p in problems:
             n, _, rest = str(p).partition(": ")
@@ -725,12 +748,11 @@ class Arm64Symbols(Platform):
                 (hard if n in required else warnings).append(
                     {"patch": f"symbol:{n}", "error": why.get(n, "not in this Discord build")})
         hard += [{"patch": f"symbol:{n}", "error": "required, not looked for"} for n in sorted(required - set(names) - set(syms))]
-        folder = os.path.join(work, name)
-        os.makedirs(folder, exist_ok=True)
+        hard += edit_errors
         patcher_files = sorted(n for n in os.listdir(PATCHER) if n.endswith(".py"))
         info = {"version": name, "status": "failed" if hard else "ok",
                 "scanner": f"python mac finders patcher:{buildinfo.patcher_hash(PATCHER, patcher_files)}",
-                "sources": {rel: sha}, "edits": [], "errors": hard, "warnings": warnings}
+                "sources": {exe: sha}, "edits": edits, "errors": hard, "warnings": warnings}
         if self.app_build(stock):
             info["app_build"] = self.app_build(stock)
         heads = {}
@@ -739,12 +761,18 @@ class Arm64Symbols(Platform):
             heads[n] = {"rva": int(rva), "head": bytes(img.data[off:off + 16]).hex()}
         with open(os.path.join(folder, "build.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(info, f, indent=2)
-        vp = {"version": f"{self.name}-{sha[:12]}", "symbols": heads, "fields": fields}
+        vp = {"version": f"{self.tag}-{sha[:12]}", "symbols": heads, "fields": fields}
         with open(os.path.join(folder, "vp-symbols.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(vp, f, indent=2)
         if hard:
             raise RuntimeError(f"the scan of {name} failed: " + "; ".join(f"{e['patch']}: {e['error']}" for e in hard))
         return folder
+
+    def patch(self, img, syms, names, stock, folder, exe):
+        """(edits, errors, symbols, names): the byte edits of exe in build.json form, with the
+        patched file written to folder/exe when there are any; errors in build.json form. Default:
+        none (a symbols-only map, the file keeps its stock hash as the patched one)."""
+        return [], [], syms, names
 
 
 class MachOSymbols(Arm64Symbols):
@@ -841,13 +869,84 @@ class Android(Arm64Symbols):
         return sections
 
 
+class WinArm64(Arm64Symbols):
+    """Windows ARM64: the same Phoenix as win x64, built for AArch64 (the feed's arch "arm64",
+    IMAGE_FILE_MACHINE_ARM64). The mac arm64 finders run on Discord.exe through
+    patcher/pe_arm64.py; patcher/winarm64_patch.py makes its edits, as update.build does on x64:
+    crash-reports-off (the crash gate's DSN checks, which then leave the symbols) and the entry
+    loader (.vpload, loads vpcore.dll). Every symbol is optional until the ARM64 runtime has run on
+    a device. The stock folder is Discord's phoenix-<build> folder, as on x64."""
+    name = "win"
+    EXES = ("Discord.exe", "DiscordPTB.exe", "DiscordCanary.exe")
+
+    @property
+    def tag(self):
+        return "win-arm64"
+
+    def wants(self, rel):
+        return rel in self.EXES
+
+    def exe(self, stock):
+        """The channel's executable in the stock folder (Discord.exe on stable)."""
+        for rel in self.EXES:
+            if os.path.isfile(os.path.join(stock, rel)):
+                return rel
+        return self.EXES[0]
+
+    def image(self, path):
+        import pe_arm64
+        return pe_arm64.PeArm64Image(path)
+
+    def find(self, img):
+        """The mac finders, then patcher/winarm64_symbols' locators for what they missed and its
+        fields (rest_opts_size)."""
+        import winarm64_symbols
+        syms, fields, problems, names = super().find(img)
+        winarm64_symbols.find(img, syms, problems)
+        fields.update(winarm64_symbols.fields(img, syms, problems))
+        return syms, fields, problems, names + [n for n in winarm64_symbols.LOCATORS if n not in names]
+
+    def patch(self, img, syms, names, stock, folder, exe):
+        import winarm64_patch
+        gate = sorted({n for n in list(names) + list(syms) if n.startswith("crash_reports_gate_branch")})
+        sites = [int(syms[n]) for n in gate if n in syms]
+        errors = []
+        try:
+            if not sites:
+                raise winarm64_patch.PatchError(f"crash gate not found ({'; '.join(n for n in gate) or 'not looked for'})")
+            edits = winarm64_patch.edits(img, crash_sites=sites)
+        except winarm64_patch.M.MachOError as e:      # PatchError, PeError
+            return [], [{"patch": "edits", "error": str(e)}], syms, names
+        winarm64_patch.write_patched(os.path.join(stock, *exe.split("/")), os.path.join(folder, *exe.split("/")), edits)
+        for e in edits:
+            e["file"] = exe
+            if "kind" not in e:
+                e.pop("offset")                         # a byte edit's: patchmap works it out from the rva
+        syms = {n: v for n, v in syms.items() if n not in gate}   # edited: the runtime leaves them
+        return edits, errors, syms, [n for n in names if n not in gate]
+
+    def read_sections(self, path):
+        import patchmap
+        with open(path, "rb") as f:
+            head = f.read(0x400)
+        try:
+            (pe,) = struct.unpack_from("<I", head, 0x3C)
+            (machine,) = struct.unpack_from("<H", head, pe + 4)
+        except struct.error:
+            raise ValueError(f"{path}: not a PE file") from None
+        if head[:2] != b"MZ" or head[pe:pe + 4] != b"PE\0\0" or machine != 0xAA64:
+            raise ValueError(f"{path}: expected an ARM64 PE (machine 0xaa64)")
+        return patchmap.read_sections(path)
+
+
 PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Ios(), Android())}
+ARCH_PLATFORMS = {("win", "arm64"): WinArm64()}    # (platform, arch) -> its adapter, where not PLATFORMS'
 
 
 def adapter(platform, arch, need_scan=True):
     """The adapter for a target; raises NotScannable (with the reason) when it can't be scanned,
     or (need_scan) when this host lacks what its scan needs."""
-    p = PLATFORMS.get(platform)
+    p = ARCH_PLATFORMS.get((platform, arch)) or PLATFORMS.get(platform)
     if p is None:
         raise NotScannable(f"{platform}: no adapter for this platform")
     p.check(arch)

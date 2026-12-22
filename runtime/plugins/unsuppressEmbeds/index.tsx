@@ -59,7 +59,7 @@ export default definePlugin({
                             url: `/channels/${message.channel_id}/messages/${message.id}`,
                             body: { flags: isEmbedSuppressed ? flags & ~EMBED_SUPPRESSED : flags | EMBED_SUPPRESSED }
                         }).catch(e => {
-                            logger.error(e.message);
+                            logger.error("could not change the embeds of a message:", e);
                             showToast("Could not change the embeds of this message", Toasts.Type.FAILURE);
                         })
                     }
