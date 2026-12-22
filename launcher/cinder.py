@@ -51,7 +51,7 @@ launcher.json (%LOCALAPPDATA%\\Cinder, written by install/install.ps1; every key
                 Discord registers discord:// to its own exe each time it starts, which for Cinder is
                 the patched copy under builds\\; the watcher puts Cinder's handler back.
 """
-import argparse, contextlib, io, json, logging, logging.handlers, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
+import argparse, contextlib, io, json, logging, ntpath, os, re, shutil, subprocess, sys, threading, time, traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -417,11 +417,10 @@ def setup_logging(path=None):
     path = path or LOG_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
-    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(h)
     if sys.stderr is not None:  # None under pythonw
         log.addHandler(logging.StreamHandler(sys.stderr))
+    home = os.path.join(LOCAL, "Cinder") if path == LOG_PATH else os.path.dirname(path)
+    buildinfo.log_to(log, home, os.path.relpath(path, home).replace("\\", "/"))
 
 
 @contextlib.contextmanager

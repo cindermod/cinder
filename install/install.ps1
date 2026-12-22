@@ -180,17 +180,113 @@ function Log-Keep-Path {
     return Join-Path $script:CinderHome 'install.log'
 }
 
+# A line of the log without what nobody should share when they ask for help: what follows the site in an address, the
+# user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py.
+function Clean-Log([string]$Text) {
+    $Text = $Text -replace '((?<=[A-Za-z0-9+.-][A-Za-z0-9]):(?:\\*/){2})(?:[^\s/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(?::[0-9]+)?)[^\s"<>`]*', '$1$2'
+    $Text = $Text -replace '((?<=[A-Za-z0-9+.-][A-Za-z0-9])%(?:25)*3a(?:%(?:25)*2f){2})[^\s"<>`]*', '$1'
+    $Text = $Text -replace '((?:(?<=:)|(?<=[/\\][a-z]))[/\\]+users[/\\]+|\\[/\\]*users[/\\]+|/[/\\]*users\\[/\\]*)[^\\/:"<>|]+', '$1~'
+    $Text = $Text -creplace '(/+Users/+|/+home/+)[^\\/:"<>|\s]+', '$1~'
+    return $Text -replace '(?<![0-9])(?<![0-9]\.)[1-9][0-9]{15,}', ':id'
+}
+# People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
+# PowerShell can't open a file without following a link, so this never writes to a log at all: it makes a new file beside it
+# and gives that the log's name. Removing a name and renaming never follow it, so nothing behind it is touched even if
+# somebody swaps it in between. Test-PlainLog keeps what isn't a plain file with one name just where it is.
+function Test-PlainLog([string]$Path) {
+    try { $a = [IO.File]::GetAttributes($Path) }     # of a link itself
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { return $false }
+    if ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) { return $false }
+    return (Get-Item -LiteralPath $Path -Force -ErrorAction Stop).LinkType -ne 'HardLink'
+}
+# Cinder's folder may be a link, to another disk for example. A channel's folder in it (ptb, canary) may not: behind such a
+# link can be any folder, and names like install.log exist in many. Nothing there counts as a log.
+function Test-LogFolder([string]$Path) {
+    if ($Path -ieq (Join-Path $script:LocalAppData 'Cinder')) { return $true }
+    try { $a = [IO.File]::GetAttributes($Path) }     # of a link itself
+    catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] { return $true }
+    catch { return $false }
+    return ($a -band ([IO.FileAttributes]::ReparsePoint -bor [IO.FileAttributes]::Directory)) -eq [IO.FileAttributes]::Directory
+}
+# These lines become the log at Path.
+function Set-Log([string]$Path, [string[]]$Lines) {
+    $new = Join-Path (Split-Path $Path) ('.log-' + [Guid]::NewGuid().ToString('N'))
+    try {
+        [IO.File]::WriteAllLines($new, $Lines, (New-Object Text.UTF8Encoding $false))
+        if (-not (Test-PlainLog $Path)) { throw 'not a plain file' }
+        [IO.File]::Delete($Path)
+        [IO.File]::Move($new, $Path)
+    } finally { if ([IO.File]::Exists($new)) { [IO.File]::Delete($new) } }
+}
+# The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
+# again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py).
+$script:LogNote = "Cinder's log (2). "
+$script:LogFirst = $script:LogNote + 'No names, texts, links or ids'
+# "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign". As log_start in
+# patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
+function Get-LogStart([string]$Path) {
+    $name = Split-Path $Path -Leaf
+    $in = New-Object IO.FileStream $Path, ([IO.FileMode]::Open), ([IO.FileAccess]::Read), ([IO.FileShare]'ReadWrite, Delete')
+    try { $b = New-Object byte[] 4096; $n = $in.Read($b, 0, 4096) } finally { $in.Dispose() }
+    if ($n -eq 0) { return 'empty' }
+    $lines = @((New-Object Text.UTF8Encoding $false).GetString($b, 0, $n).TrimStart([char]0xFEFF) -split "`n" | Where-Object { $_.Trim(' ', "`t", "`r") })
+    if (-not $lines.Count) { return 'older' }
+    if ($lines[0].StartsWith("Cinder's log", [StringComparison]::Ordinal)) {
+        if ($lines[0].StartsWith($script:LogNote, [StringComparison]::Ordinal)) { return 'now' }
+        return 'older'
+    }
+    $launcher = '^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} '
+    if ($name -like 'launcher.*') {
+        if (@($lines -cmatch "$launcher|^(cinder: |Cinder: |Cinder |Discord .* Cinder)").Count) { return 'older' }
+        return 'foreign'
+    }
+    $shape = if ($name -match '^(vpcore|cinder)\.') { '^[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ' }
+             elseif ($name -like 'install.*') { '^===== [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}  install\.' } else { $launcher }
+    if ($lines[0] -cmatch $shape) { return 'older' }
+    return 'foreign'
+}
+function Restart-OldLogs {
+    $root = Join-Path $script:LocalAppData 'Cinder'
+    foreach ($folder in $root, (Join-Path $root 'ptb'), (Join-Path $root 'canary')) {
+        if (-not (Test-LogFolder $folder)) {
+            if ($folder -ine $script:CinderHome) { W "  $folder isn't a plain folder: the logs in it are left as they are." 'Yellow' }   # else Keep-Log says it
+            continue
+        }
+        foreach ($name in 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
+            foreach ($end in '.log', '.log.1') {
+                $old = Join-Path $folder ($name + $end)
+                try {
+                    if (-not (Test-Path -LiteralPath $old) -or -not (Test-PlainLog $old) -or (Get-Item -LiteralPath $old).Length -eq 0) { continue }
+                    if ((Get-LogStart $old) -eq 'older') { Set-Log $old @($script:LogFirst) }
+                } catch { }   # another program has it open: that one does it when it starts
+            }
+        }
+    }
+}
+
 function Keep-Log([string]$Result) {
     if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
     $keep = Log-Keep-Path
     try {
-        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Copy-Item -LiteralPath $script:LogPath $keep -Force }
+        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Log $keep (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) }
         elseif ($Uninstall -and $Result -eq 'ok') { return }   # the uninstall took install.log away with the rest
         else {
-            if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
-            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB) { Move-Item -LiteralPath $keep "$keep.1" -Force }
+            $own = Test-LogFolder $script:CinderHome
+            if ($own -and -not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
+            Restart-OldLogs
+            if (-not $own) { W "  This run isn't logged: $($script:CinderHome) isn't a plain folder. Only the Cinder folder itself may be a link." 'Yellow'; return }
+            if (-not (Test-PlainLog $keep)) { W "  This run isn't logged: $keep isn't a plain file. Move away what is there." 'Yellow'; return }
+            if ((Test-Path -LiteralPath $keep) -and (Get-LogStart $keep) -eq 'foreign') { W "  This run isn't logged: $keep isn't a log of Cinder's. Move away what is there." 'Yellow'; return }
+            if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB -and (Test-PlainLog "$keep.1") -and
+                (-not (Test-Path -LiteralPath "$keep.1") -or (Get-LogStart "$keep.1") -ne 'foreign')) {
+                [IO.File]::Delete("$keep.1")
+                [IO.File]::Move($keep, "$keep.1")
+            }
+            $before = @(if (Test-Path -LiteralPath $keep) { Get-Content -LiteralPath $keep -Encoding UTF8 })
+            if (-not $before.Count) { $before = @($script:LogFirst) }
             $head = "===== $(Get-Date -Format s)  install.ps1 $($script:RunArgs)  ($Result)"
-            Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8)) -Encoding UTF8
+            Set-Log $keep ($before + @(@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8) | ForEach-Object { Clean-Log $_ }))
         }
         if ($Result -ne 'ok') { W "  log: $keep" 'DarkGray' }
     } catch { }
