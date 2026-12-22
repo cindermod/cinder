@@ -717,10 +717,10 @@ python3() { [ "$STOP" = venv ] && return 1; mkdir -p "$3/bin" && printf '#!/bin/
 dry_run= state_dir=$APPS/data
 remove_brotli_venv; ls -A "$APPS" >"$work/before"
 py=$(brotli_python) && [ -x "$py" ] && echo made
-cat "$work/brotli-venv" 2>/dev/null || echo none
+cat "$work/brotli-venv.made" 2>/dev/null || echo none
 remove_brotli_venv
 ls -A "$APPS" >"$work/after"; cmp "$work/before" "$work/after" && echo clean
-echo "$OTHER" >"$work/brotli-venv"; remove_brotli_venv
+echo "$OTHER" >"$work/brotli-venv.made"; remove_brotli_venv
 """
 
 

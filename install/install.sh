@@ -1340,21 +1340,22 @@ needs_brotli_venv() {
 # beside the folder Discord's app goes into, where programs have to run anyway. Its name is noted in
 # the run's own temp folder (the steps are other processes): unpack_phoenix deletes it once Discord's
 # package is unpacked, cleanup when the run stops, and neither deletes anything that is not noted
-# there. A dry run makes none.
+# there. A dry run makes none (brotli_python); asked all the same, it names one in the temp folder.
 brotli_venv() {
+   [ -z "$dry_run" ] || { printf '%s' "$work/brotli-venv"; return 0; }
    remove_brotli_venv
    bv_in=$(dirname "$(phoenix_home)")
    mkdir -p "$bv_in" && bv_in=$(cd "$bv_in" && pwd) && bv_new=$(mktemp -d "$bv_in/.cinder-brotli.XXXXXX") || return 1
-   printf '%s\n' "$bv_new" >"$work/brotli-venv" || { rmdir "$bv_new"; return 1; }
+   printf '%s\n' "$bv_new" >"$work/brotli-venv.made" || { rmdir "$bv_new"; return 1; }
    printf '%s' "$bv_new"
 }
 
 remove_brotli_venv() {
-   [ -n "${work:-}" ] && [ -f "$work/brotli-venv" ] || return 0
-   rv_made=$(cat "$work/brotli-venv")
+   [ -n "${work:-}" ] && [ -f "$work/brotli-venv.made" ] || return 0
+   rv_made=$(cat "$work/brotli-venv.made")
    case $rv_made in /*/.cinder-brotli.??????) ;; *) return 0 ;; esac
    [ -L "$rv_made" ] || rm -rf "$rv_made"
-   rm -f "$work/brotli-venv"
+   rm -f "$work/brotli-venv.made"
 }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
