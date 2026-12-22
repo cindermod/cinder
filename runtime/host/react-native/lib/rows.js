@@ -1,5 +1,5 @@
 // The rows of messages in a chat, for everything plugins add to them. Used by text.messageHeader.js,
-// text.authorName.js and slot.message.js, which share one hook and one update for a row.
+// text.authorName.js, text.replyName.js and slot.message.js, which share one hook and one update for a row.
 //
 // A row is a native view. React Native gives it data, as JSON, that generateMessageRowData makes for each
 // message, and nothing else: so plugins can only change what is in that data. Discord makes the data of every
@@ -20,7 +20,7 @@ import { messageOf } from "./message.js";
 const ROW = "modules/messages/native/renderer/MessageWithContent.tsx";
 const AGAIN = "modules/messages/native/hooks/useRelativeTimestampUpdates.tsx";
 const CONSTANTS = "modules/messages/native/renderer/RowGeneratorConstants.tsx";
-const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "embeds"];
+const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "embeds", "referencedMessage"];
 const SOON = 30, BLOCKED = 1000;   // ms. Several answers make one update; Discord also tries again after a second
 
 let shared;

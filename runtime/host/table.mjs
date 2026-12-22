@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks, itself, closed } = JSON.parse(read("contract.json"));
+const { features, hooks, choices, itself, closed } = JSON.parse(read("contract.json"));
 const plugins = JSON.parse(read("plugins.json"));
 const problems = [];
 
@@ -23,6 +23,10 @@ for (const [name, fields] of [...Object.entries(gateway.shapes), ...Object.entri
 try { makeFilter(gateway); } catch (e) { problems.push(e.message); }
 
 const ids = new Set([...features, ...closed].map(f => f.id));
+for (const [name, c] of Object.entries(choices)) {
+    const { min, max, step } = c.range ?? {}, good = c.range ? !c.values && min < max && step > 0 && Number.isInteger((max - min) / step) : c.values?.length;
+    if (!hooks[c.hook] || !good || !c.name || !c.what) problems.push(`contract.json: the choice ${name} needs a hook, values or a range, a name and what it is`);
+}
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
 const unknown = folders.filter(f => !plugins[f]);
 if (unknown.length) console.warn(`not looked at for phones yet (plugins.json): ${unknown.join(", ")}`);
@@ -55,11 +59,11 @@ const PARTS = [
     ["1. Reading events, requests to Discord", "gateway.events gateway.servers rest http.request http.block http.url"],
     ["2. Menus, windows, messages to the user", "toast notice notify navigate modal menu.message menu.user menu.channel menu.guild menu.role menu.expression menu.element"],
     ["3. Message box and commands", "commands composer.text composer.refuse slot.chatbar"],
-    ["4. Message rows", "text.messageHeader text.authorName slot.message image.inline redraw message.click"],
+    ["4. Message rows", "text.messageHeader text.authorName text.replyName slot.message image.inline redraw message.click"],
     ["5. Lists and other places", "text.memberRow text.dmRow text.channelRow text.typing color.user slot.serverList slot.account slot.settingsFooter"],
     ["6. System", "files.pick image.decode speech links.hook"],
     ["7. Changing what Discord receives", "gateway.rewrite gateway.inject http.response"],
-    ["8. One hook per plugin", "voice.elapsed native.lists theme"],
+    ["8. One hook per plugin", "choices voice.elapsed native.lists theme"],
 ].map(([name, list]) => ({ name, ids: list.split(" ") }));
 const inParts = PARTS.flatMap(p => p.ids);
 const used = new Set(wanted.flatMap(p => [...p.needs, ...p.also]));
@@ -150,7 +154,9 @@ const callers = f => Object.keys(text).filter(k => f.functions.some(n => new Reg
 const list = table(["Feature", "What it does", "`__native`", "`__cinder`", "Called from"],
     features.map(f => [`\`${f.id}\``, f.what, code(f.functions) || "-", code(f.calls) || "-", callers(f).join(", ") || "-"]));
 const contract = read("../../docs/host-contract.md")
-    .replace(/(<!-- features -->\n)[^]*?(<!-- \/features -->)/, (_, a, b) => `${a}\n${list}\n\n${b}`);
+    .replace(/(<!-- features -->\n)[^]*?(<!-- \/features -->)/, (_, a, b) => `${a}\n${list}\n\n${b}`)
+    .replace(/(<!-- choices -->\n)[^]*?(<!-- \/choices -->)/, (_, a, b) => `${a}\n${table(["Choice", "Values", "What it decides"],
+        Object.entries(choices).map(([name, c]) => [`\`${name}\``, c.range ? `${c.range.min} to ${c.range.max} in steps of ${c.range.step}` : c.values.map(v => `\`${JSON.stringify(v)}\``).join(" "), c.what]))}\n\n${b}`);
 
 for (const [name, want] of [["mobile-plugins.md", page], ["host-contract.md", contract]]) {
     const out = at(`../../docs/${name}`);
