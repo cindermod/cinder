@@ -185,6 +185,20 @@ def link_gone_advice(root):
             "Otherwise remove the link and reinstall Cinder.")
 
 
+def roots_advice(root):
+    """The folder is root's: an install with sudo can have made it so (install.sh says the same). The command only for
+    one that is surely Cinder's: CINDER_DATA_DIR can name a folder of the system's."""
+    try:
+        sure = os.path.normpath(root) == os.path.normpath(default_data_dir()) or proof(root)
+    except OSError:   # (closed to everybody else)
+        sure = False
+    if not sure:
+        return folder_advice(root, False)
+    return (f"{root} belongs to root. If Cinder was installed with sudo, make the folder yours again, then try again:\n"
+            f"sudo chown -R -- {os.getuid()}:{os.getgid()} {shlex.quote(os.path.realpath(root))}\n"
+            "Otherwise choose a private folder you own for CINDER_DATA_DIR.")
+
+
 def folder_problem(root):
     """Why Cinder must not keep its files in root, or None. A link is fine when the user made it and it
     leads to a private folder of theirs. platform_linux.cpp's data_dir() and the launcher agree."""
@@ -199,7 +213,7 @@ def folder_problem(root):
         return f"Cinder's data folder {root} is not a folder."
     me = os.geteuid()
     if st.st_uid != me or os.lstat(root).st_uid != me:
-        return folder_advice(root, False)
+        return folder_advice(root, False) if st.st_uid else roots_advice(root)
     return folder_advice(root, True, linked) if st.st_mode & 0o077 else None
 
 
@@ -261,9 +275,11 @@ def older_cinders(root):
     if "\n# Cinder installer for Linux" in content(os.path.join(root, "install.sh"), 400) or \
             "vpcore loaded: pid=" in content(os.path.join(root, "vpcore.log")):
         return True
+    # (Cinder's own settings, from the welcome window and the loading quotes. The first settings.json is only
+    # {"plugins": {}}, which could be anybody's.)
     plugins = parsed(os.path.join(root, "settings.json")).get("plugins")
-    return isinstance(plugins, dict) and all(isinstance(plugins.get(n), dict) and isinstance(plugins[n].get("enabled"), bool)
-                                             for n in ("MessageLogger", "NoTrack"))
+    own = plugins.get("Cinder") if isinstance(plugins, dict) else None
+    return isinstance(own, dict) and (own.get("welcomeSeen") is True or isinstance(own.get("loadingQuotes"), dict))
 
 
 def proof(root):
@@ -281,7 +297,7 @@ def proof(root):
         return True
     if "discord_build" in install_conf(root, bounded=True) or cinders_record(root) or older_cinders(root):
         return True
-    folder = launcher_folder(os.path.expanduser("~/.local/bin/cinder"))
+    folder = launcher_value(os.path.expanduser("~/.local/bin/cinder"), "data")
     if folder and same_folder(folder, root):   # (installed into this folder)
         return True
     try:
@@ -313,7 +329,8 @@ def mark(root):
 
 
 def mark_advice(root):
-    return f"If it is Cinder's, run this, then try again:\ntouch -- {shlex.quote(os.path.join(root, MARKER))}"
+    return ("If it is Cinder's, such as settings that an older Cinder left there, run this and try again. It only makes an "
+            f"empty file that says so:\ntouch -- {shlex.quote(os.path.join(root, MARKER))}")
 
 
 def refuse_foreign(root):
@@ -324,13 +341,14 @@ def refuse_foreign(root):
                  f"Set CINDER_DATA_DIR to a new or empty folder to use that one. {mark_advice(root)}")
 
 
-def refuse_sudo():
-    """Cinder is one user's: as root it would leave files in their home that they cannot change."""
+def refuse_sudo(install):
+    """Cinder is one user's: as root it would leave files in their home that they cannot change. In root's own home it
+    is root's: nothing new goes there with sudo, but what an earlier one put there can be removed."""
     if os.name != "posix" or os.geteuid() != 0:
         return
     home = os.path.expanduser("~")
-    if (os.environ.get("SUDO_USER") or os.environ.get("DOAS_USER") or "root") != "root" or \
-            os.path.isdir(home) and os.stat(home).st_uid != 0:
+    by = os.environ.get("SUDO_USER") or os.environ.get("DOAS_USER") or "root"
+    if install and by != "root" or os.path.isdir(home) and os.stat(home).st_uid != 0:
         sys.exit("cinder: run this as yourself, without sudo. Nothing was changed.")
 
 
@@ -356,7 +374,11 @@ def private_root(root):
             os.close(fd)
         problem = folder_problem(root)
     except OSError as e:
-        sys.exit(f"cinder: cannot use the data folder: {e}")
+        problem = None
+        with contextlib.suppress(OSError):
+            problem = folder_problem(root) if isinstance(e, PermissionError) else None   # (another user's, mode 700)
+        if not problem:
+            sys.exit(f"cinder: cannot use the data folder: {e}")
     if problem:
         sys.exit(f"cinder: {problem}")
 
@@ -1469,20 +1491,31 @@ def own_backup(root, sub):
     return os.path.join(path, sub)
 
 
-def launcher_folder(path):
-    """The data folder that the `cinder` command at path is for. None: it isn't Cinder's, or doesn't say."""
+def launcher_value(path, name):
+    """data (the data folder) or cli (its linux.py) of the `cinder` command at path. None: it isn't Cinder's, or doesn't say."""
     if not is_our_launcher(path):
         return None
-    line = next((x for x in content(path).splitlines() if x.startswith("data=")), "")
+    line = next((x for x in content(path).splitlines() if x.startswith(name + "=")), "")
     try:
-        return next(iter(shlex.split(line[5:])), None)
+        return next(iter(shlex.split(line[len(name) + 1:])), None)
     except ValueError:
         return None
 
 
+def disk_away(folder):
+    """Could this folder be on a disk that isn't connected? A broken link, or its parent is gone or empty."""
+    try:
+        if os.path.isdir(folder):
+            return False
+        parent = os.path.dirname(folder)
+        return os.path.islink(folder) or not os.path.isdir(parent) or not os.listdir(parent)
+    except OSError:
+        return False
+
+
 def other_install(root, conf):
-    """(command or menu entry, its data folder) when what an uninstall would remove belongs to a Cinder in another
-    folder that is still there, else None."""
+    """Why an uninstall must not start: a command or menu entry that it would remove belongs to a Cinder in another
+    folder, one that is still there or whose disk may be away. Else None. install.sh's other_install agrees."""
     apps, names = apps_dir(), desktop_files(conf)
     if not conf and os.path.isdir(apps):
         names = [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and is_ours(os.path.join(apps, n), by_name=False)]
@@ -1491,10 +1524,19 @@ def other_install(root, conf):
         m = is_ours(path) and re.search(r'^Exec="?([^"\n]+/cinder)"? ', content(path), re.M)
         if m:
             found.append((path, m[1]))
+    q = shlex.quote
     for what, launcher in found:
-        folder = launcher_folder(launcher)
-        if folder and os.path.isdir(folder) and not same_folder(folder, root):
-            return what, folder
+        folder, cli = launcher_value(launcher, "data"), launcher_value(launcher, "cli")
+        if not folder or same_folder(folder, root):
+            continue
+        if cli and os.path.isfile(cli):
+            script = os.path.join(root, "install.sh")
+            again = f"sh {q(script)}" if os.path.isfile(script) else f"python3 {q(os.path.join(root, 'app', 'patcher', 'linux.py'))}"
+            return (f"{what} belongs to the Cinder in {folder}, not to the one in {root}. Nothing was changed. Uninstall that one "
+                    f"first, then this one:\n{q(launcher)} --uninstall\nCINDER_DATA_DIR={q(root)} {again} --uninstall")
+        if disk_away(folder):
+            return (f"{what} belongs to the Cinder in {folder}, and that folder is not there. Is its disk connected? Nothing was "
+                    f"changed. Connect it and uninstall that one first. If it is gone for good, delete {launcher} yourself, then try again.")
     return None
 
 
@@ -2171,9 +2213,7 @@ def uninstall(root, purge, force):
     conf, proven = load_conf(root), os.path.isdir(root) and proof(root)   # (not proven: nothing is in it)
     other = other_install(root, conf)
     if other:
-        sys.exit(f"cinder: {other[0]} belongs to the Cinder in {other[1]}, not to the one in {root}. Nothing was changed. "
-                 f"Uninstall that one first (cinder --uninstall), then this one. To keep it, look into {root} and delete "
-                 "what you don't need there yourself.")
+        sys.exit(f"cinder: {other}")
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
     # Installed by the one-line installer: its --uninstall does it all, also the Phoenix it downloaded
@@ -2584,7 +2624,7 @@ def main():
     if problem:
         sys.exit(f"cinder: {problem}")
     if a.install or a.uninstall:
-        refuse_sudo()
+        refuse_sudo(a.install)
     if a.install:
         return install(a, root)
     if a.uninstall:

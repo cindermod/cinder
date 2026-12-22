@@ -4,7 +4,9 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
 import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
-import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types
+import harmless  # noqa: E402
+harmless.linux_code_only()     # before anything else of this file
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -864,7 +866,7 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
     """No marker: installs up to now had none. Each of these alone, as an install or an uninstall that kept the settings left it."""
     if not sys.platform.startswith("linux"):
         return
-    settings = json.dumps({"plugins": {"MessageLogger": {"enabled": True, "deleteStyle": "text"}, "NoTrack": {"enabled": True}}})
+    settings = json.dumps({"plugins": {"Cinder": {"welcomeSeen": True}}})
     for name, text in (("linux.json", None), ("install.sh", INSTALLER), ("settings.json", settings),
                        ("vpcore.log", "12:00:00.000 js: ready\n12:00:00.001 vpcore loaded: pid=4711 exe_base=0x1\n")):
         for mode in (0o700, 0o755):
@@ -884,6 +886,164 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
         for name, text in (("install.sh", INSTALLER), ("settings.json", settings), ("vpcore.log", "vpcore loaded: pid=1\n")):
             write(os.path.join(h.home, "Downloads", name), text)
         assert not linux.is_cinders(os.path.join(h.home, "Downloads"))
+
+
+SETTINGS_WRITER = """// settings.json as core/settings.cpp writes it: at the first start, and after the welcome window
+#include <cstdarg>
+#include <chrono>
+#include <cstdlib>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <thread>
+#include "core/settings.h"
+nlohmann::json cinder_default_settings() { return {{"plugins", nlohmann::json::object()}}; }   // (no plugin is registered yet)
+void vp_log(const char*, ...) {}
+int main(int argc, char** argv) {
+    std::string seen;
+    cinder_settings_init(argv[1]);
+    if (argc > 2) cinder_setting_set("Cinder", "welcomeSeen", nlohmann::json::parse("true"));
+    for (int i = 0; i < 200; i++) {   // (another thread writes it)
+        std::ifstream f(argv[1]);
+        seen.assign(std::istreambuf_iterator<char>(f), {});
+        if (seen.find(argc > 2 ? "welcomeSeen" : "plugins") != std::string::npos) std::_Exit(0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    std::_Exit(1);
+}
+"""
+
+
+def test_settings_that_cinder_really_wrote():
+    """The first settings.json is {"plugins": {}}: it proves nothing, and the message says how to go on. With one of Cinder's
+    own settings in it it does. Another program's "plugins" never do."""
+    if not sys.platform.startswith("linux"):
+        return
+    if not shutil.which("g++"):
+        raise unittest.SkipTest("no g++")
+    runtime = os.path.join(os.path.dirname(PATCHER), "runtime")
+    with temp_home() as h:
+        source, program = write(os.path.join(h.home, "writer.cpp"), SETTINGS_WRITER), os.path.join(h.home, "writer")
+        subprocess.run(["g++", "-std=c++20", "-O1", "-pthread", "-ffunction-sections", "-Wl,--gc-sections", "-I.", "-Ithird_party/json",
+                        "-Iplatform/linux/include", source, "core/settings.cpp", "platform/linux/platform_linux.cpp", "-o", program],
+                       cwd=runtime, check=True, timeout=600)
+        os.chmod(h.root, 0o700)
+        path = os.path.join(h.root, "settings.json")
+        for more, ours in (([], False), (["welcomeSeen"], True)):
+            subprocess.run([program, path, *more], check=True, timeout=60)
+            with open(path) as f:
+                assert ("Cinder" in json.load(f)["plugins"]) == ours
+            rc, said = installer(h, "--yes")
+            assert linux.is_cinders(h.root) == ours and ("holds other files" not in said) == ours, said
+            assert ours or "settings that an older Cinder left there" in said and "touch -- " in said, said
+            for n in os.listdir(h.root):
+                if n != "settings.json":
+                    os.remove(os.path.join(h.root, n))
+        for text in ({"Cinder": True}, {"Cinder": {}}, {"Cinder": {"welcomeSeen": "yes"}}, {"Cinder": {"loadingQuotes": 1}}, {"MessageLogger": {"enabled": True}}, []):
+            write(path, json.dumps({"plugins": text}))
+            assert not linux.is_cinders(h.root) and "holds other files" in installer(h, "--yes")[1], text
+
+
+def test_a_command_of_a_cinder_that_is_gone_stops_nothing():
+    """`cinder` is for Y. It counts when Y really holds a Cinder, or when Y's disk may only be away."""
+    if not sys.platform.startswith("linux"):
+        return
+    for kind, stops in (("there", True), ("empty", False), ("log", False), ("gone", False), ("link", True), ("disk", True)):
+        for only_entries in (False, True):
+            with temp_home() as h, tempfile.TemporaryDirectory() as tmp:   # (tmp: a dry run writes its log there)
+                x, y = h.root, os.path.join(h.home, "media", "disk", "cinder data")
+                with contextlib.redirect_stderr(io.StringIO()):
+                    fake_install(h, checkout=False)
+                conf = linux.load_conf(x)
+                launcher = os.path.join(h.home, "bin", "cinder") if only_entries else linux.launcher_path()
+                y_conf = {**json.loads(record(y)), "launcher": launcher, "desktop_id": "com.discord.libdiscord"}
+                with contextlib.redirect_stderr(io.StringIO()):
+                    linux.write_launcher(y_conf, y)
+                    if only_entries:
+                        conf["desktop_id"] = "com.discord.libdiscord"
+                        linux.save_conf(x, conf)
+                        write(os.path.join(linux.apps_dir(), "com.discord.libdiscord.desktop"), f'[Desktop Entry]\n{linux.MARK}\nExec="{launcher}" %U\n')
+                write(os.path.join(h.home, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n")
+                os.makedirs(os.path.dirname(y) if kind != "disk" else os.path.dirname(os.path.dirname(y)))
+                if kind == "there":
+                    write(y_conf["cli"], "")
+                elif kind == "empty":
+                    os.mkdir(y)
+                elif kind == "log":
+                    write(os.path.join(y, "install.log"), "no network")
+                elif kind == "gone":
+                    write(os.path.join(os.path.dirname(y), "other"), "")
+                elif kind == "link":
+                    os.symlink("/nowhere/at all", y)
+                os.makedirs(os.path.join(h.home, "no release"), exist_ok=True)
+                before = everything(h.home)
+                why = linux.other_install(x, linux.load_conf(x))
+                assert bool(why) == stops, (kind, only_entries, why)
+                for more in (("--dry-run",), ()):
+                    rc, said = installer(h, "--uninstall", "--yes", *more, CINDER_DATA_DIR=x, TMPDIR=tmp)
+                    assert ("belongs to the Cinder in" in said) == stops, (kind, only_entries, said)
+                    if stops:
+                        assert rc == 1 and everything(h.home) == before and ("Dry run" in said) == bool(more), (kind, said)
+                        assert (f"CINDER_DATA_DIR='{x}' " in said) == (kind == "there") and ("disk connected" in said) == (kind != "there"), said
+                assert stops or rc == 0 and not os.path.exists(os.path.join(x, "app")), (kind, said)
+
+
+def test_the_installer_stops_before_a_data_folder_it_cannot_use():
+    """The default folder is a link to a disk that is away, a file, or cannot be listed: nothing is changed first."""
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        return
+    for kind, words in (("link", "Is its disk connected"), ("file", "is not a folder"), ("closed", "cannot be read")):
+        with temp_home() as h:
+            os.rmdir(h.root)
+            if kind == "link":
+                os.symlink(os.path.join(h.home, "disk", "cinder"), h.root)
+            elif kind == "file":
+                write(h.root, "mine")
+            else:
+                write(os.path.join(h.root, "notes"), "mine")
+                os.chmod(h.root, 0o300)
+            discord = write(os.path.join(h.home, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n")
+            write(os.path.join(h.home, ".local", "bin", "cinder"), "#!/bin/sh\n# linux.py --install\n")
+            for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--yes"), ("--uninstall", "--purge", "--yes")):
+                rc, said = installer(h, *args)
+                assert rc == 1 and words in said and "Nothing was changed" in said and os.path.isfile(discord), (kind, args, said)
+            if kind == "closed":
+                os.chmod(h.root, 0o700)
+
+
+def test_a_cinder_installed_with_sudo_can_be_removed():
+    """In root's own home an uninstall goes on, an install doesn't. In the user's home the message names the way out."""
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        return
+    from unittest import mock
+    real = os.stat
+    roots = lambda *tops: lambda p, *a, **k: (types.SimpleNamespace(st_uid=0, st_mode=real(p, *a, **k).st_mode)   # noqa: E731
+                                              if p in tops else real(p, *a, **k))
+    with temp_home() as h:
+        for n in ("libcinder.so", "VERSION"):
+            write(os.path.join(h.root, "app", n), "")
+        with mock.patch.object(linux.os, "geteuid", lambda: 0), mock.patch.object(linux.os, "stat", roots(h.home)), \
+                mock.patch.dict(os.environ, {"SUDO_USER": "alice"}):
+            linux.refuse_sudo(install=False)
+            assert "without sudo" in refused(linux.refuse_sudo, True)
+        with mock.patch.object(linux.os, "stat", roots(h.root)):
+            assert f"sudo chown -R -- {os.getuid()}:{os.getgid()} {h.root}" in linux.folder_problem(h.root)
+        shared = os.path.join(h.home, "shared")
+        write(os.path.join(shared, "x"), "")
+        with mock.patch.object(linux.os, "stat", roots(shared)):
+            assert "chown" not in linux.folder_problem(shared)      # (a folder of the system's, by mistake)
+        # the script: `id` and `stat` say what they would say there
+        shims = os.path.join(h.home, "shims")
+        write(os.path.join(shims, "id"), "#!/bin/sh\necho ${SHIM_ID:-1000}\n", 0o755)
+        write(os.path.join(shims, "stat"), "#!/bin/sh\ncase $2 in %u) echo 0 ;; *) echo 0:700 ;; esac\n", 0o755)
+        path = shims + os.pathsep + os.environ["PATH"]
+        for args, stops in ((("--uninstall", "--dry-run", "--yes"), False), (("--yes",), True), (("--update", "--yes"), True)):
+            rc, said = installer(h, *args, PATH=path, SHIM_ID="0", SUDO_USER="alice")
+            assert ("without sudo" in said) == stops and (rc == 0) != stops, (args, said)
+        rc, said = installer(h, "--uninstall", "--yes", PATH=path)
+        assert rc == 1 and f"sudo chown -R -- 1000:1000 '{h.root}'" in said, said
+        rc, said = installer(h, "--uninstall", "--yes", PATH=path, CINDER_DATA_DIR=shared)
+        assert rc == 1 and "chown" not in said, said
 
 
 def test_a_purge_of_one_folder_leaves_another_install_whole():
@@ -1494,5 +1654,8 @@ def test_install_refuses_a_shared_folder_without_a_traceback():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
-            print("ok", name)
+            try:
+                fn()
+                print("ok", name)
+            except unittest.SkipTest as e:
+                print("skip", name, e)

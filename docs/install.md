@@ -357,14 +357,18 @@ another program can be called cinder. These are proofs:
 - `installer-undo`, `install.conf` with `discord_build=`, or an `app` or `runtime` with Cinder's own files.
 - `linux.json` with the fields an install writes, and about this folder. The name alone counts for nothing.
 - a `cinder` command in `~/.local/bin` that is for this folder.
-- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log`, or its plugins in `settings.json`.
+- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log`, or a `settings.json`
+  with Cinder's own settings (written when the welcome window is closed). A new `settings.json` is only `{"plugins": {}}`, which
+  could be another program's.
 
 The message gives the `touch` command that adds `.cinder-folder`, for a folder that is Cinder's all the same. The other
 way out is `CINDER_DATA_DIR` with a new or empty folder. `cinder --update` starts the `install.sh` in the data folder
 only with such a proof too.
 
 With two installs in two folders, the `cinder` command and the menu entries belong to the last one. An uninstall of
-the other one stops and says so. `install.sh` and `linux.py` refuse to run with sudo.
+the other one stops and says so, with the commands for both. It goes on when the last one's folder holds no Cinder any
+more, but not when its disk may only be away. An install with sudo is refused. `--uninstall` as root works only in root's own
+home. A data folder of root's in your home needs `sudo chown -R` first, and the message gives the command.
 
 On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a

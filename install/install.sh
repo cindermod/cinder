@@ -275,10 +275,12 @@ keep_run_log() {
    return 0
 }
 
-# Cinder is one user's: as root this would leave files in their home that they cannot change (linux.py says the same).
+# Cinder is one user's: as root this would leave files in their home that they cannot change. In root's own home only an
+# uninstall goes on, for what an earlier sudo put there (linux.py says the same).
 refuse_sudo() {
    [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] && [ -z "${CINDER_TEST_HOME:-}" ] || return 0
-   rs_by=${SUDO_USER:-${DOAS_USER:-root}}
+   rs_by=root
+   [ "$action" = uninstall ] || rs_by=${SUDO_USER:-${DOAS_USER:-root}}
    rs_owner=$(stat -Lc '%u' -- "${HOME:-/}" 2>/dev/null)
    [ "$rs_by" = root ] && [ "${rs_owner:-0}" = 0 ] || die "run this as yourself, without sudo. Nothing was changed."
 }
@@ -833,29 +835,43 @@ check_state_dir() {
       state_dir=   # (no install.log there either)
       die "Cinder's data folder (CINDER_DATA_DIR) has to be the full path of a folder of its own, not '$sd_was'"
    fi
+   if [ -L "$state_dir" ] && [ ! -e "$state_dir" ]; then   # (linux.py's link_gone_advice)
+      state_dir=
+      die "Cinder's data folder $sd_was is a link to a folder that is not there. Nothing was changed. Is its disk connected? Otherwise remove the link and install Cinder again."
+   fi
    [ -e "$state_dir" ] || return 0
+   if [ ! -d "$state_dir" ]; then state_dir=; die "Cinder's data folder $sd_was is not a folder. Nothing was changed."; fi
    # (as linux.py's private_root, which comes too late: by then this script has written there. The
    # default folder may have another mode, and be a link to an empty folder or to Cinder's: linux.py makes that private.)
    sd_me=$(id -u)
    sd_who=$(stat -c '%u' -- "$state_dir" 2>/dev/null) sd_owner=$(stat -Lc '%u' -- "$state_dir" 2>/dev/null)
+   if [ "$sd_owner" = 0 ] && [ "$sd_me" != 0 ] && { [ "$state_dir" = "$data_home/cinder" ] || cinders_proof "$state_dir"; }; then   # (linux.py's roots_advice)
+      state_dir=
+      die "$sd_was belongs to root. Nothing was changed. If Cinder was installed with sudo, make the folder yours again, then try again: sudo chown -R -- $sd_me:$(id -g) $(sh_quote "$sd_real"). Otherwise choose another folder (CINDER_DATA_DIR)."
+   fi
    if [ "$sd_who" != "$sd_me" ] || [ "$sd_owner" != "$sd_me" ] ||
-      { ! private_dir "$state_dir" && { [ -n "${CINDER_DATA_DIR:-}" ] || { [ -L "$state_dir" ] &&
-         ! only_the_installers "$state_dir" && ! cinders_folder "$state_dir"; }; }; }; then
+      { ! private_dir "$state_dir" && { [ "$state_dir" != "$data_home/cinder" ] || { [ -L "$state_dir" ] &&
+         ! only_the_installers "$state_dir" && ! cinders_proof "$state_dir"; }; }; }; then
       state_dir=
       die "Others can open Cinder's data folder (CINDER_DATA_DIR), or it is not yours: $sd_was. Nothing was changed. If only Cinder uses it, allow only yourself in it (mode 700). Otherwise choose another folder."
+   fi
+   if ! ls -A "$state_dir/" >/dev/null 2>&1; then
+      state_dir=
+      die "$sd_was cannot be read. Nothing was changed. Allow yourself to read it, or choose another folder (CINDER_DATA_DIR)."
    fi
    # (as linux.py's refuse_foreign, the default folder too: another program can be called cinder)
    if ! only_the_installers "$state_dir" && ! cinders_folder "$state_dir"; then
       state_dir=
-      die "$sd_was holds other files, and nothing in it shows that it is Cinder's. Nothing was changed. Set CINDER_DATA_DIR to a new or empty folder to use that one. If it is Cinder's, run this, then try again: touch -- $(sh_quote "$sd_was/.cinder-folder")"
+      die "$sd_was holds other files, and nothing in it shows that it is Cinder's. Nothing was changed. Set CINDER_DATA_DIR to a new or empty folder to use that one. If it is Cinder's, such as settings that an older Cinder left there, run this and try again (it only makes an empty file that says so): touch -- $(sh_quote "$sd_was/.cinder-folder")"
    fi
 }
 
 # only_the_installers DIR: nothing is in it but what this script may have put there before linux.py ran
 # (linux.py's INSTALLER_FILES).
 only_the_installers() {
-   ls -A "$1/" | while IFS= read -r oi; do
-      case $oi in install.log | install.log.1 | install.conf | progress.txt | progress-detail.txt | paused | .brotli-venv) ;; *) exit 1 ;; esac
+   oi_all=$(ls -A "$1/" 2>/dev/null) || return 1   # (it cannot be read)
+   printf '%s\n' "$oi_all" | while IFS= read -r oi; do
+      case $oi in '' | install.log | install.log.1 | install.conf | progress.txt | progress-detail.txt | paused | .brotli-venv) ;; *) exit 1 ;; esac
    done
 }
 
@@ -881,7 +897,7 @@ cinders_proof() {
    for cf in check-failed patch-source.txt vp-symbols.json; do [ ! -f "$1/runtime/$cf" ] || return 0; done
    [ ! -d "$1/venv.cinder-removing" ] || return 0
    if [ ! -L "$1/install.conf" ] && grep -q '^discord_build=' "$1/install.conf" 2>/dev/null; then return 0; fi
-   cf=$(launcher_folder "${bindir:-$home/.local/bin}/cinder")
+   cf=$(launcher_value "${bindir:-$home/.local/bin}/cinder" data)
    if [ -n "$cf" ] && same_folder "$cf" "$1"; then return 0; fi
    cf=
    [ "$1" != "${data_home:-${XDG_DATA_HOME:-$home/.local/share}}/cinder" ] || cf=default
@@ -923,7 +939,8 @@ def older():
     if "\n# Cinder installer for Linux" in content("install.sh", 400) or "vpcore loaded: pid=" in content("vpcore.log"):
         return True
     p = parsed("settings.json").get("plugins")
-    return isinstance(p, dict) and all(isinstance(p.get(n), dict) and isinstance(p[n].get("enabled"), bool) for n in ("MessageLogger", "NoTrack"))
+    own = p.get("Cinder") if isinstance(p, dict) else None
+    return isinstance(own, dict) and (own.get("welcomeSeen") is True or isinstance(own.get("loadingQuotes"), dict))
 def cut_short():
     return any(re.fullmatch(r"linux\.json\.[a-z0-9_]{8}\.tmp", n) for n in os.listdir(root))
 sys.exit(not (record() or default and older() or cut_short()))
@@ -935,13 +952,61 @@ same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" 
 # cinders_launcher FILE: is it the `cinder` that linux.py wrote (its is_our_launcher)?
 cinders_launcher() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF 'linux.py --install' "$1" 2>/dev/null; }
 
-# launcher_folder FILE: the data folder that this `cinder` command is for (as linux.py's shlex.quote wrote it). Nothing: it
-# isn't Cinder's, or doesn't say.
-launcher_folder() {
+# launcher_value FILE NAME: data (the data folder) or cli (its linux.py) of this `cinder` command, as linux.py's shlex.quote
+# wrote it. Nothing: it isn't Cinder's, or doesn't say.
+launcher_value() {
    cinders_launcher "$1" || return 0
-   lf=$(sed -n 's/^data=//p' "$1" | head -n 1)
+   lf=$(sed -n "s/^$2=//p" "$1" | head -n 1)
    case $lf in "'"*) lf=$(printf '%s' "$lf" | sed "s/^'//; s/'\$//; s/'\"'\"'/'/g") ;; esac
    printf '%s' "$lf"
+}
+
+# record_field DIR NAME: a text from linux.json in the data folder DIR
+record_field() {
+   [ -f "$1/linux.json" ] && python3 -I -c 'import json, sys
+v = json.load(open(sys.argv[1])).get(sys.argv[2])
+print(v if isinstance(v, str) else "", end="")' "$1/linux.json" "$2" 2>/dev/null
+}
+
+# disk_away DIR: could it be on a disk that isn't connected? (as linux.py's)
+disk_away() {
+   [ ! -d "$1" ] || return 1
+   [ -L "$1" ] || [ ! -d "$(dirname "$1")" ] || [ -z "$(ls -A "$(dirname "$1")/" 2>&1)" ]
+}
+
+# other_install DIR: prints why an uninstall of the Cinder in DIR must not start: a command or menu entry it would remove
+# belongs to a Cinder in another folder (as linux.py's other_install, which comes after this script's own changes).
+other_install() {
+   on_l=$(record_field "$1" launcher)
+   other_owner "$1" "${on_l:-$bindir/cinder}" "${on_l:-$bindir/cinder}" && return 0
+   if [ -n "$(record_field "$1" cli)" ]; then
+      on_id=$(record_field "$1" desktop_id)
+      case ${on_id:-com.discord.libdiscord} in none) set -- "$1" ;; *) set -- "$1" "$data_home/applications/${on_id:-com.discord.libdiscord}.desktop" "$data_home/applications/${on_id:-com.discord.libdiscord}.url-handler.desktop" ;; esac
+   else
+      on_l=$(command -v cinder 2>/dev/null) && other_owner "$1" "$on_l" "$on_l" && return 0
+      set -- "$1" "$data_home/applications/"*.desktop
+   fi
+   on_dir=$1; shift
+   for on_e in "$@"; do
+      [ -f "$on_e" ] && [ ! -L "$on_e" ] && grep -qsF -e 'X-Cinder=true' -e 'Comment=Discord with Cinder' "$on_e" || continue
+      on_l=$(sed -n 's|^Exec="\{0,1\}\([^"]*/cinder\)"\{0,1\} .*|\1|p' "$on_e" | head -n 1)
+      [ -z "$on_l" ] || ! other_owner "$on_dir" "$on_e" "$on_l" || return 0
+   done
+   return 0
+}
+
+# other_owner DIR WHAT LAUNCHER: 0, with the reason printed, when LAUNCHER is for a Cinder in another folder than DIR.
+other_owner() {
+   oo_dir=$(launcher_value "$3" data)
+   [ -n "$oo_dir" ] && ! same_folder "$oo_dir" "$1" || return 1
+   if [ -f "$(launcher_value "$3" cli)" ]; then
+      oo_run="python3 $(sh_quote "$1/app/patcher/linux.py")"
+      [ ! -f "$1/install.sh" ] || oo_run="sh $(sh_quote "$1/install.sh")"
+      printf '%s\n' "$2 belongs to the Cinder in $oo_dir, not to the one in $1. Nothing was changed. Uninstall that one first, then this one:" \
+         "$(sh_quote "$3") --uninstall" "CINDER_DATA_DIR=$(sh_quote "$1") $oo_run --uninstall"
+   elif disk_away "$oo_dir"; then
+      printf '%s\n' "$2 belongs to the Cinder in $oo_dir, and that folder is not there. Is its disk connected? Nothing was changed. Connect it and uninstall that one first. If it is gone for good, delete $3 yourself, then try again."
+   else return 1; fi
 }
 
 # mounted_in DIR (a real path): is another disk or folder mounted there, or anywhere below it? Yes too when
@@ -1583,6 +1648,9 @@ phoenix_home() { printf '%s' "${dir_arg:-${phx_owned:-${prev_owned:-$owned_defau
 # looks at dot folders), next to TARGET, so on its filesystem.
 phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")"; }
 
+# Linux: the name the old app has during the swap: hidden, and only this script's (TARGET.old may be the user's own copy).
+phoenix_aside() { printf '%s/.%s.cinder-old' "$(dirname "$1")" "$(basename "$1")"; }
+
 # Linux: where Discord's package for TARGET is downloaded: a hidden file next to it, so on the
 # filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
@@ -1652,9 +1720,6 @@ unbrotli_cmd() {
    elif has_decoder node; then echo node
    elif [ "$os" = linux ] && need python3; then echo python3
    else return 1; fi
-# Linux: the name the old app has during the swap: hidden, and only this script's (TARGET.old may be the user's own copy).
-phoenix_aside() { printf '%s/.%s.cinder-old' "$(dirname "$1")" "$(basename "$1")"; }
-
 }
 
 # py_has_brotli: python3 can import brotli. Tests: CINDER_TEST_PY_BROTLI=0|1 in a dry run says so.
@@ -2716,25 +2781,26 @@ discord_build_now() {
 do_uninstall() {
    undo_all=1
    banner "uninstall · $os"
-   unproven=
-   if [ "$os" = linux ] && [ -z "$dry_run" ]; then
+   unproven='' own_cinder=$bindir/cinder
+   if [ "$os" = linux ]; then
       # (before anything changes; linux.py's other_install and uninstall say the same)
-      du_other=$(launcher_folder "$bindir/cinder")
-      if [ -n "$du_other" ] && [ -d "$du_other" ] && ! same_folder "$du_other" "$state_dir"; then
-         du_dir=$(tilde "$state_dir"); state_dir=   # (no install.log there either)
-         die "$(tilde "$bindir/cinder") belongs to the Cinder in $(tilde "$du_other"), not to the one in $du_dir. Nothing was changed. Uninstall that one first (cinder --uninstall), then this one. To keep it, look into $du_dir and delete what you don't need there yourself."
-      fi
-      cinders_folder "$state_dir" || unproven=1
+      du_dir=$state_dir
+      du_dry=${dry_run:+"Dry run: the real uninstall would stop here. "}
+      du_other=$(other_install "$du_dir")
+      if [ -n "$du_other" ]; then state_dir=; die "$du_dry$du_other"; fi   # (no install.log there either)
+      cinders_folder "$du_dir" || unproven=1
       if [ -n "$unproven" ] && { [ -n "$installed_version" ] || cinders_launcher "$bindir/cinder" || [ -n "$(undo_lines)" ]; }; then
-         du_dir=$state_dir; state_dir=   # (no install.log there either)
-         die "Nothing in $(tilde "$du_dir") shows that it is Cinder's. Nothing was changed. If it is Cinder's, run this, then try again: touch -- $(sh_quote "$du_dir/.cinder-folder")"
+         state_dir=
+         die "${du_dry}Nothing in $(tilde "$du_dir") shows that it is Cinder's. Nothing was changed. If it is Cinder's, such as settings that an older Cinder left there, run this and try again (it only makes an empty file that says so): touch -- $(sh_quote "$du_dir/.cinder-folder")"
       fi
+      du_own=$(record_field "$state_dir" launcher)   # (--bindir)
+      own_cinder=${du_own:-$own_cinder}
    fi
    phoenix_leftovers
    find_phoenix
    show_facts
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
-   [ -n "$installed_version" ] || { [ "$os" = linux ] && cinders_launcher "$bindir/cinder"; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
+   [ -n "$installed_version" ] || { [ "$os" = linux ] && cinders_launcher "$own_cinder"; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
       { [ "$os" = linux ] && [ -z "$unproven" ] && there "$state_dir/backup/bin/cinder"; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
@@ -2775,7 +2841,7 @@ do_uninstall() {
       du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed app.kept app.kept-* updates runtime ! -type d 2>/dev/null | head -n 10)
       [ -z "$du_own" ] || say "  Still in $(tilde "$state_dir"), Cinder did not put it there: $(printf '%s' "$du_own" | tr '\n' ',' | sed 's/,/, /g')"
       if there "$state_dir/backup/bin/cinder"; then
-         say "  Your own cinder command is still in $(tilde "$state_dir/backup/bin/cinder"): something else is at $(tilde "$bindir/cinder") now. Move that away, then put yours back."
+         say "  Your own cinder command is still in $(tilde "$state_dir/backup/bin/cinder"): something else is at $(tilde "$own_cinder") now. Move that away, then put yours back."
       fi
    fi
 }
@@ -2794,8 +2860,8 @@ linux_uninstall() {
       set -- --uninstall --force
       [ -n "$purge" ] && set -- "$@" --purge
       act env CINDER_INSTALLER=1 CINDER_DATA_DIR="$state_dir" python3 "$state_dir/app/patcher/linux.py" "$@" || { fail_step; return 1; }
-   elif cinders_launcher "$bindir/cinder" && { grep -qxF "cli=$state_dir/app/patcher/linux.py" "$bindir/cinder" ||
-      grep -qxF "cli=$(sh_quote "$state_dir/app/patcher/linux.py")" "$bindir/cinder"; }; then
+   elif cinders_launcher "$own_cinder" && { grep -qxF "cli=$state_dir/app/patcher/linux.py" "$own_cinder" ||
+      grep -qxF "cli=$(sh_quote "$state_dir/app/patcher/linux.py")" "$own_cinder"; }; then
       # It starts the linux.py that is gone. An uninstall that was stopped just before its end leaves that, and
       # this is the end. With a menu entry of Cinder's still there it is something else: only linux.py puts those back.
       if grep -qsF 'X-Cinder=true' "$data_home/applications/"*.desktop; then
@@ -2803,12 +2869,12 @@ linux_uninstall() {
          fail_step; return 1
       fi
       [ -n "$dry_run" ] || there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"   # (linux.json goes)
-      act rm -f "$bindir/cinder" || { fail_step; return 1; }
-      if there "$state_dir/backup/bin/cinder" && ! there "$bindir/cinder"; then act mv "$state_dir/backup/bin/cinder" "$bindir/cinder" || { fail_step; return 1; }; fi
+      act rm -f "$own_cinder" || { fail_step; return 1; }
+      if there "$state_dir/backup/bin/cinder" && ! there "$own_cinder"; then act mv "$state_dir/backup/bin/cinder" "$own_cinder" || { fail_step; return 1; }; fi
       act rm -f "$state_dir/linux.json" || { fail_step; return 1; }
-   elif [ -x "$bindir/cinder" ] && lu=$(launcher_folder "$bindir/cinder") && [ -n "$lu" ] && same_folder "$lu" "$state_dir"; then
+   elif [ -x "$own_cinder" ] && lu=$(launcher_value "$own_cinder" data) && [ -n "$lu" ] && same_folder "$lu" "$state_dir"; then
       # (one of the user's with that name is not started, nor one that is for another folder)
-      act env CINDER_INSTALLER=1 "$bindir/cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
+      act env CINDER_INSTALLER=1 "$own_cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
    fi
    # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
    # (linux.py APP_LAST), and a venv under a name only Cinder uses.
@@ -2819,8 +2885,15 @@ linux_uninstall() {
       rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null
    fi
    # The user's own `cinder`, when an earlier uninstall was stopped between Cinder's going and this one's coming back
-   if [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ] && there "$state_dir/backup/bin/cinder" && ! there "$bindir/cinder"; then
-      { mkdir -p "$bindir" && act mv "$state_dir/backup/bin/cinder" "$bindir/cinder"; } || { fail_step; return 1; }
+   if [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
+      if there "$state_dir/backup/bin/cinder" && ! there "$own_cinder"; then
+         { mkdir -p "$(dirname "$own_cinder")" && act mv "$state_dir/backup/bin/cinder" "$own_cinder"; } || { fail_step; return 1; }
+      fi
+      # ... and the record, which that uninstall would have deleted next. (With a command or an entry of Cinder's it is needed.)
+      if [ -f "$state_dir/linux.json" ] && ! cinders_launcher "$own_cinder" && ! grep -qsF 'X-Cinder=true' "$data_home/applications/"*.desktop; then
+         there "$state_dir/.cinder-folder" || : >"$state_dir/.cinder-folder"
+         act rm -f "$state_dir/linux.json" || { fail_step; return 1; }
+      fi
    fi
    lu=$state_dir/venv.cinder-removing
    if [ -d "$lu" ] && [ ! -L "$lu" ]; then remove_tree "$lu" || { fail_step; return 1; }; fi
@@ -2895,12 +2968,10 @@ remove_installer_files() {
    done
    # (keep_once, cut short: never a backup)
    if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
+   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ] && own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
    # a second try, after the first one removed the app: only empty folders are left
    if [ "$os" = linux ] && [ -z "$dry_run" ] && [ "$(ls -A "$state_dir" 2>/dev/null)" = .cinder-folder ]; then rm -f "$state_dir/.cinder-folder"; fi   # (nothing was kept)
-   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then
-      if own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
-      rmdir "$state_dir" 2>/dev/null
-   fi
+   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then rmdir "$state_dir" 2>/dev/null; fi
    return 0
 }
 

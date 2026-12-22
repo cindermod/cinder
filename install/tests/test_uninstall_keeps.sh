@@ -260,6 +260,11 @@ mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall 
    # stopped between Cinder's `cinder` going and the user's own coming back: no launcher and no linux.py any more
    case="stopped before the user's cinder was back"; home_with end2; rm -rf "$d/app"; printf 'mine\n' >"$d/backup/bin/cinder"
    uninstall "$script"; [ $? = 0 ] && [ "$(cat "$h/.local/bin/cinder")" = mine ] && [ ! -e "$d" ]; ok $? "$case: it is back, and nothing is left"
+   for where in .local/bin my/bin; do
+      case="the same with linux.json still there, the command in $where"; home_with "end-json-$(basename "$(dirname "$where")")"; rm -rf "$d/app"
+      printf 'mine\n' >"$d/backup/bin/cinder"; printf '{"launcher": "%s", "desktop_id": "none"}' "$h/$where/cinder" >"$d/linux.json"; : >"$d/.cinder-folder"
+      uninstall "$script"; [ $? = 0 ] && [ "$(cat "$h/$where/cinder")" = mine ] && [ ! -e "$d" ]; ok $? "$case: it is back, and nothing is left"
+   done
    case="the user's cinder was saved, and there is another one now"; home_with end3; rm -rf "$d/app"; printf 'mine\n' >"$d/backup/bin/cinder"; printf 'newer\n' >"$h/.local/bin/cinder"
    uninstall "$script"; [ "$(cat "$h/.local/bin/cinder" "$d/backup/bin/cinder" | tr '\n' ' ')" = "newer mine " ]; ok $? "$case: both stay"; says "Your own cinder command is still in"
    case="a file of the user's in app.kept"; home_with kept; rm -rf "$d/app"; mkdir "$d/app.kept"; echo mine >"$d/app.kept/notes"

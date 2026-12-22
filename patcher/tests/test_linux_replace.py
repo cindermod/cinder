@@ -2,8 +2,7 @@
 so is a folder of the user's that has a name the installer would use. Every folder here is made up, in a
 temporary folder of the test's own. Run with `python -m pytest patcher/tests` or
 `python patcher/tests/test_linux_replace.py`."""
-import os as _os, sys as _sys
-_sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
@@ -288,8 +287,8 @@ def test_the_shell_reads_the_folder_a_launcher_is_for():
             root, path = os.path.join(home, name), os.path.join(home, ".local", "bin", "cinder")
             write(os.path.join(root, "x"))
             linux.write_launcher({"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "launcher": path}, root)
-            assert linux.launcher_folder(path) == root and linux.proof(root) and not linux.proof(home)
-            r = sh(home, 'launcher_folder "$1"; cinders_proof "$2" && echo; cinders_proof "$HOME" || echo no', path, root)
+            assert linux.launcher_value(path, "data") == root and linux.proof(root) and not linux.proof(home)
+            r = sh(home, 'launcher_value "$1" data; cinders_proof "$2" && echo; cinders_proof "$HOME" || echo no', path, root)
             assert r.stdout == root + "\nno\n" and not r.stderr, r
 
 
