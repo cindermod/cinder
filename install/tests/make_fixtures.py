@@ -16,7 +16,7 @@ OUT/scan-detail*.txt  a scan's records (CINDER_TEST_SCAN), written by the patche
 
 The fake Phoenix packages are real .distro files (a brotli-compressed tar with files/...), so the
 installers' download, SHA-256 check and unpacking run for real; only the install steps are dry.
-Needs the pip brotli module, the brotli command (Git Bash has it) or PowerShell 7 to compress them.
+Needs the pip brotli module, the brotli command (Git Bash has it), node or PowerShell 7 to compress them.
 
 On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with .NET Framework's
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
@@ -36,22 +36,31 @@ SUPPORTED = "2.0.101680"   # Windows: newer than the pin, supported, not pinned 
 PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
 
 
+def starts(ps):
+    """Does this PowerShell start? A pwsh from the Store can be on the PATH and still be refused (access denied)."""
+    try:
+        return bool(ps) and subprocess.run([ps, "-NoProfile", "-Command", "exit 7"], stdin=subprocess.DEVNULL, capture_output=True).returncode == 7
+    except OSError:
+        return False
+
+
 def brotli(raw):
     try:
         import brotli as mod
         return mod.compress(raw, quality=5)
     except ImportError:
         pass
-    for cmd in (["brotli", "-c", "-q", "5"],):
+    for cmd in (["brotli", "-c", "-q", "5"],
+                ["node", "-e", "process.stdout.write(require('zlib').brotliCompressSync(require('fs').readFileSync(0)))"]):
         if shutil.which(cmd[0]):
             return subprocess.run(cmd, input=raw, capture_output=True, check=True).stdout
     ps = shutil.which("pwsh")
-    if ps:
+    if starts(ps):
         script = ("$i=[Console]::OpenStandardInput();$m=New-Object IO.MemoryStream;$i.CopyTo($m);$o=[Console]::OpenStandardOutput();"
                   "$b=New-Object IO.Compression.BrotliStream($o,[IO.Compression.CompressionLevel]::Fastest);"
                   "$b.Write($m.ToArray(),0,$m.Length);$b.Dispose()")
         return subprocess.run([ps, "-NoProfile", "-Command", script], input=raw, capture_output=True, check=True).stdout
-    sys.exit("needs the brotli command or pwsh to make the fake Discord packages")
+    sys.exit("needs the brotli command, node or a pwsh that starts to make the fake Discord packages")
 
 
 def tar_bytes(files):
@@ -360,8 +369,9 @@ def installed_homes(out):
     exe = os.path.join(local, "Discord", "Discord.exe")
     write(exe, b"MZ stock host")
     lnks = [os.path.join(progs, "Discord.lnk"), os.path.join(progs, "Discord Inc", "Discord.lnk"), os.path.join(h, "Desktop", "Discord.lnk")]
-    ps = shutil.which("pwsh") or shutil.which("powershell")
-    if ps and os.name == "nt":
+    ps = next((p for p in map(shutil.which, ("pwsh", "powershell")) if starts(p)), None)
+    if os.name == "nt":
+        assert ps, "no PowerShell starts here"
         script = "$w=New-Object -ComObject WScript.Shell;" + "".join(
             f"$s=$w.CreateShortcut('{l}');$s.TargetPath='{exe}';$s.Save();" for l in lnks)
         subprocess.run([ps, "-NoProfile", "-Command", script], check=True)

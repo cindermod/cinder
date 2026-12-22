@@ -43,6 +43,11 @@ $runs = [ordered]@{
     # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
+if (-not $PSBoundParameters.ContainsKey('Shell')) {
+    # a pwsh from the Store can be on the PATH and still be refused (access denied); install.ps1 has to work in 5.1 anyway
+    try { & $Shell -NoProfile -Command 'exit 7'; $starts = $LASTEXITCODE -eq 7 } catch { $starts = $false }
+    if (-not $starts) { "$Shell doesn't start here: these runs use Windows PowerShell"; $Shell = 'powershell.exe' }
+}
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
