@@ -167,6 +167,9 @@ const start = async (plugins, options = {}) => {
 }
 {   // ---- MessageLogger hides rows of a deleted message ----
     const { d, p, show } = await start(["messageLogger", "quickMention"]);
+    // As if the phone had what MessageLogger does in C++: here only its menu counts.
+    p.info.plugins.find(x => x.name === "MessageLogger").needs = [];
+    p.setPlugin("MessageLogger", true);
     d.full = true;
     const before = await show(record("1", "a"));
     check("a message that is there: every row of Discord's", d.labels(before).filter((_, i) => i !== 2).map(g => g.length), [4, 8, 2]);
