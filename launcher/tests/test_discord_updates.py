@@ -346,6 +346,33 @@ def test_a_new_build_is_patched_as_soon_as_discord_is_closed(w):
     assert cinder.idle(60, lambda: True, step=0.01) == "discord"
 
 
+@pytest.mark.parametrize("to_patch", [True, False])
+def test_restart_with_cinder(w, monkeypatch, to_patch):
+    """Asked for in Discord, which then quits: it is patched if it has to be, and opens again, once."""
+    class Stop(Exception):
+        pass
+    rounds, began = [], []
+    if not to_patch:
+        w.run()
+
+    def idle(*_):
+        rounds.append(len(began))
+        if len(rounds) == 2:
+            w.procs = {}                                        # Discord has quit
+        if len(rounds) == 5:
+            raise Stop
+    monkeypatch.setattr(cinder, "idle", idle)
+    monkeypatch.setattr(cinder, "refresh_map", lambda *a: None)
+    monkeypatch.setattr(cinder, "start_detached", lambda exe, args=(): began.append(([exe, *args], w.kind())))
+    monkeypatch.setattr(cinder.subprocess, "call", lambda cmd, **k: w.run("--build-only"))
+    updater.write_json(updater.Paths(w.home).request, {"action": "discord-restart"})
+    w.procs = {1: exe_of(w)}
+    with pytest.raises(Stop):
+        cinder.watch(cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime]))
+    assert rounds == [0, 0, 1, 1, 1] and began == [(cinder.self_command(), "patched")]
+    assert not os.path.exists(updater.Paths(w.home).request)
+
+
 @pytest.mark.parametrize("there_is_a_map", [True, False])
 def test_a_session_without_cinder_is_said_once(w, monkeypatch, there_is_a_map):
     said = []

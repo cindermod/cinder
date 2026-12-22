@@ -1342,6 +1342,8 @@ def watch(a):
             if uninstall_as_chosen(a, cfg):
                 updates.end()
                 return 0
+            if in_place_on(a.source, cfg):
+                restart_with_cinder(a)
             updates.round(a, cfg)
             skipped = cfg.get("pin")
             cfg = end_of_skip(a, cfg)
@@ -1388,6 +1390,9 @@ def watch(a):
                         log.error("watch: build of %s failed (exit %d)", name, rc)
                         failed[name] = key
                 elif not reason:
+                    if in_place and "open_after" in load_state() and not discord_open(a.source) and \
+                            not updater.lock_held(updater.Paths(CINDER_HOME).lock):
+                        carry_out_wish(self_command())      # nothing to patch before it opens again
                     refresh_map(a, name)
             if buildinfo.FROZEN and update_round(a, cfg, current) == "exit":
                 log.info("watch: the update runs from its own copy; this watcher stops")
@@ -1706,6 +1711,21 @@ def take_open_wish():
         return [x for x in w["args"] if isinstance(x, str)] if fresh else None
     except (TypeError, KeyError):
         return None
+
+
+def restart_with_cinder(a):
+    """"Restart with Cinder" in Discord (update-request.json, action "discord-restart"): Discord quits by
+    itself after asking. Once it is closed, and patched where it needs that, it opens again."""
+    path = updater.Paths(CINDER_HOME).request
+    try:
+        with open(path, encoding="utf-8") as f:
+            asked = json.load(f)
+    except (OSError, ValueError):
+        asked = None
+    if isinstance(asked, dict) and asked.get("action") == "discord-restart":
+        with contextlib.suppress(OSError):
+            os.remove(path)
+        update_state(lambda st: st.__setitem__("open_after", {"at": time.time(), "args": []}))
 
 
 def carry_out_wish(cmd):

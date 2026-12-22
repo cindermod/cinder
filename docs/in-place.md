@@ -132,6 +132,8 @@ Nobody is held on an old Discord for long:
 
 `--doctor` names an update that is held back. The installer's own question about new builds (`-CheckUpdate`) isn't asked in place.
 
+A request `{"action": "discord-restart"}` in `update-request.json` means "Restart with Cinder": Discord quits by itself, Cinder patches it if needed, and opens it again. Nothing in Discord sends it yet.
+
 If Discord updates itself and is opened before Cinder could get the new build ready, it runs without Cinder that once. The watcher says so, and says when the build is ready.
 
 **Not seen with a real Discord yet:** how Phoenix and the classic app behave when they start while the lock is held.
