@@ -22,7 +22,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationIntegrationType, MessageFlags } from "@vencord/discord-types/enums";
 import { findByPropsLazy } from "@webpack";
 import { AuthenticationStore, FluxDispatcher, MessageTypeSets, PermissionsBits, PermissionStore } from "@webpack/common";
-import { primaryKey } from "cinder/keys";
+import { PRIMARY_KEY, primaryKey } from "cinder/keys";
 
 const MessageActions = findByPropsLazy("deleteMessage", "startEditMessage");
 const EditStore = findByPropsLazy("isEditing", "isEditingAny");
@@ -45,7 +45,7 @@ const settings = definePluginSettings({
     },
     requireModifier: {
         type: OptionType.BOOLEAN,
-        description: "Only do double click actions when shift/ctrl is held",
+        description: `Only do double click actions when shift/${PRIMARY_KEY} is held`,
         default: false
     }
 });
