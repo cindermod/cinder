@@ -252,19 +252,25 @@ fi
 # updated while only the new release supports the build: paused for it. A manifest version that is
 # not one never reaches a window.
 sed '$d' "$script" >"$out/install-lib.sh"
+# Only these programs: another `cinder` or a zenity on the computer the test runs on would change the texts.
+au_bin=$out/unit-bin; mkdir -p "$au_bin"
+for p in awk sed grep cut head tail tr sort cat; do
+   printf '#!/bin/sh\nexec "%s" "$@"\n' "$(command -v "$p")" >"$au_bin/$p"
+   chmod +x "$au_bin/$p"
+done
 au_got=$(sh -c '
    . "$1"
    do_install() { echo INSTALLED; }
    gui_note() { echo "NOTE: $1"; }
    pause_for() { echo "PAUSED $1"; }
    os=linux dry_run= verbose= state_dir=/x release=0.9.0 offered= target=2.0.7 DISPLAY= WAYLAND_DISPLAY=
-   installed_version=0.8.1+abc cp_cinder= paused_build= home=/h bindir=/h/.local/bin PATH=$PATH:/h/.local/bin
+   installed_version=0.8.1+abc cp_cinder= paused_build= home=/h bindir=/h/.local/bin PATH=$2:/h/.local/bin
    tty_in= gui= yes= check_run_update; echo "--"
    tty_in= gui= yes=1 check_run_update; echo "--"
    tty_in= gui=1 yes=1 check_run_update; echo "--"
    cp_cinder=0.9.0 tty_in= gui= yes= check_run_update; echo "--"
    release="0.9.0\" & x" tty_in= gui= yes=1 check_run_update
-' sh "$out/install-lib.sh" 2>&1)
+' sh "$out/install-lib.sh" "$au_bin" 2>&1)
 au_want='Not updated. To update: cinder --update
 --
 Updating Cinder and preparing Discord 2.0.7...
