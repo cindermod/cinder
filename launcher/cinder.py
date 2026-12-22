@@ -1345,13 +1345,13 @@ def _doctor_report(a):
                                 patcher_hash=buildinfo.patcher_hash()) is None
     checks = {"Discord found": bool(name), "Runtime found": runtime, "Build ready": ready,
               "Launcher active": active, "Launcher config readable": a.config_readable}
-    # Channels have separate update records but share runtime health and plugin settings.
+    # Channels have separate update records but share runtime health.
     report = support_report.render(CINDER_HOME, "Windows", checks=checks, version=version,
                                    build=name.removeprefix("phoenix-") if name else None,
                                    runtime_root=os.path.join(LOCAL, "Cinder"))
     if not a.share:
         report += (f"\nCinder folder: {CINDER_HOME}\nDiscord folder: {a.source}\nBuilds: {a.out}"
-                   f"\nRuntime: {a.runtime}\nFor help, run --doctor --share and share that report instead.")
+                   f"\nRuntime: {a.runtime}\nRun Cinder with --doctor --share to preview a report without paths or plugin names. Nothing is sent.")
     return report
 
 

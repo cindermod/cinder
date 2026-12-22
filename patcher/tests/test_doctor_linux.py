@@ -63,7 +63,7 @@ def test_reports_are_identical_and_read_only(home, monkeypatch, capsys):
 
     def records_only(path, *args, **kwargs):
         if Path(path).parent == home:
-            assert Path(path).name in {"linux.json", "install.conf", "health.json", "settings.json", "update.json"}
+            assert Path(path).name in {"linux.json", "install.conf", "health.json", "update.json"}
         return real_open(path, *args, **kwargs)
 
     monkeypatch.setattr(builtins, "open", records_only)
@@ -146,6 +146,7 @@ def test_normal_diagnostics_still_run(home, monkeypatch, capsys, action):
     text, err = capsys.readouterr()
     assert not err and text.startswith("Cinder is not installed" if action == "status" else "Cinder doctor")
     assert text.count("--doctor --share") == 1
+    assert "Nothing is sent" in text
 
 
 def test_after_separator_args_belong_to_discord(home, monkeypatch):

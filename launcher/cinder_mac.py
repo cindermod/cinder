@@ -787,7 +787,7 @@ def doctor_report(a):
     if not a.share:
         report += (f"\nCinder folder: {CINDER_HOME}\nDiscord folder: {a.source}\nBuilds: {a.out}"
                    f"\nRuntime: {a.runtime}\nLauncher log: {LOG_PATH}"
-                   "\nFor help, run --doctor --share and share only that report.")
+                   "\nRun Cinder with --doctor --share to preview a report without paths or plugin names. Nothing is sent.")
     return report
 
 
