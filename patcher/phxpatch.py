@@ -1443,9 +1443,16 @@ def _settings(img):
     table, sidebar = used[0][0], next(iter(used[0][1]))
     ins = img.disasm(*img.func_of(sidebar))
     vec = icons = None
+    import re
     for k, x in enumerate(ins):
-        if vec is None and x.mnemonic == "mov" and x.op_str.endswith("+ 0x30]") and "rcx" in x.op_str \
-                and k + 1 < len(ins) and ins[k + 1].op_str.endswith("+ 0x38]"):
+        # the page list's (start, len) read from the category table, then the call that builds the
+        # vec: `mov rax, [rsi + rcx + 0x30]; mov rcx, [rsi + rcx + 0x38]` (2.0.101989; the table in
+        # r14 on 2.0.102033, so any base register)
+        pair = re.match(r"^\w+, qword ptr \[(\w+) \+ (\w+) \+ 0x30\]$", x.op_str) if x.mnemonic == "mov" else None
+        if vec is None and k + 1 < len(ins) and (
+                (pair and ins[k + 1].op_str.endswith(f"[{pair[1]} + {pair[2]} + 0x38]"))
+                or (x.mnemonic == "mov" and x.op_str.endswith("+ 0x30]") and "rcx" in x.op_str
+                    and ins[k + 1].op_str.endswith("+ 0x38]"))):
             for y in ins[k:k + 20]:
                 if y.mnemonic == "call" and y.op_str.startswith("0x"):
                     vec = int(y.op_str, 16)
@@ -2143,7 +2150,16 @@ def _win_switch(img):
         if stores and clears and inner and inner[-1] <= slot:
             found[f] = {"fn": f, "checked": checked, "inner": inner[-1], "size": (checked + 4 + 7) & ~7, "slot": slot}
     try:
-        if len(found) > 1 and same_code(img, sorted(found)) and len({(v["checked"], v["inner"]) for v in found.values()}) == 1:
+        # Copies: the most called. They are usually the same code; 2.0.102033 (canary) also has a copy
+        # that gets its default style from a helper (86 calls, against 6 for the inline-style copy
+        # 2.0.101989 has alone). Different code is taken only when every copy writes the same layout
+        # and builds the inner part with the same function (their second call).
+        def inner_builder(f):
+            c = _calls_in(img, f, img.func_of(f)[1])
+            return c[1] if len(c) > 1 else None
+        inners = {inner_builder(f) for f in found}
+        if len(found) > 1 and len({(v["checked"], v["inner"]) for v in found.values()}) == 1 and (
+                same_code(img, sorted(found)) or (len(inners) == 1 and None not in inners)):
             f = max(found, key=lambda f: len(_call_sites(img, f)))
         elif len(found) != 1:
             raise PatchError(f"ui_switch_new: expected 1 Switch::new(&str, bool), found {len(found)}")
@@ -6155,17 +6171,17 @@ def _masked_link_trusted(img):
     ops = [(i.mnemonic, i.op_str) for i in ins]
 
     def result(k):          # the call at k, then (nop) `mov r, eax`: the index after, else None
-        k += 1
+        k += 1               # (2.0.102033 keeps it on the stack: `mov [rbp + x], eax` or `mov byte [rbp + x], al`)
         if k < len(ops) and ops[k][0] == "nop":
             k += 1
-        return k + 1 if k < len(ops) and ops[k][0] == "mov" and ops[k][1].endswith(", eax") else None
+        return k + 1 if k < len(ops) and ops[k][0] == "mov" and ops[k][1].endswith((", eax", ", al")) else None
 
     hits = {}
     for k, (m, o) in enumerate(ops):
         if m != "call" or not o.startswith("0x"):
             continue
         j = result(k)
-        if j is None or j + 1 >= len(ops) or ops[j] != ("test", "al, al") or ops[j + 1][0] != "je":
+        if j is None or j + 1 >= len(ops) or not _tests_al(ops[j - 1], ops[j]) or ops[j + 1][0] != "je":
             continue
         t = next((n for n in range(j + 2, min(j + 8, len(ops))) if ops[n][0] == "call"), None)
         if t is None or not ops[t][1].startswith("0x") or result(t) is None:
@@ -6236,6 +6252,15 @@ def _masked_link_domain_ret2(img):
     if len(rets) < 2:
         raise Absent("getOnClick calls the trusted domain check once on this build")
     return rets[1]
+
+
+def _tests_al(stored, test):
+    """Whether `test` tests the bool a call just returned: `test al, al`, or (2.0.102033, which
+    keeps it on the stack) `cmp byte ptr [x], 0` after `stored` = `mov byte ptr [x], al`."""
+    if test == ("test", "al, al"):
+        return True
+    return (test[0] == "cmp" and stored[0] == "mov" and stored[1].endswith(", al")
+            and test[1] == stored[1][:-len(", al")] + ", 0")
 
 
 def _masked_link_trusted_shape(img, fn, goc):
@@ -6942,7 +6967,152 @@ DERIVED_FIELDS.update({
 })
 
 
+_THEME_RS = _DESKTOP + "mana-gpui/src\\theme.rs"
+_PALETTE_RS = _DESKTOP + "mana-gpui/src\\palette.rs"
+
+
+def _reads_args(ins):
+    """The argument registers (rcx, rdx, r8, r9) a function reads up to its first call or jump."""
+    args, written, read = {"rcx", "rdx", "r8", "r9"}, set(), set()
+    names = {n: a for a in args for n in ([a, a + "d", a + "w", a + "b"] if a[1:].isdigit() else
+                                          [a, "e" + a[1:], a[1:], a[1] + "l", a[1] + "h"])}
+    for x in ins:
+        dst, comma, src = x.op_str.partition(", ")
+        whole = x.mnemonic in ("mov", "lea", "movzx", "movsxd") and "[" not in dst or x.mnemonic == "xor" and dst == src
+        used = src if whole and x.mnemonic != "xor" else "" if whole else x.op_str
+        read |= {names[w] for w in re.findall(r"\w+", used) if w in names} - written
+        if whole and dst in names:
+            written.add(names[dst])
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            break
+    return read
+
+
+def _win_themes(img):
+    """Themes (runtime/ui/themes.cpp, docs/themes-research.md) on Windows: {symbol: rva, "id": offset}.
+    Anchor: ManaTheme's setters, the functions over 0x800 bytes with a panic Location in mana-gpui's
+    theme.rs (8 on every build so far). Each copies the theme, changes one field and then runs
+    resolve -> set_global -> rebuild derived styles -> per-window themes -> app-wide redraw. All have to
+    agree, and each function has to look like what themes.cpp calls it as:
+      theme_current(app) -> &ManaTheme          theme.rs' one small function; the live table's handle
+                                                is at +0x10 (tag) and +0x18 of what it returns
+      theme_resolve(out, theme)                 the setters' callee that calls a palette.rs function
+      theme_rebuild_derived(app)                two calls before the redraw. It begins with
+                                                theme_current(app) and turns the live table's colours
+                                                into the ones kept outside it (18 on 2.0.101321, 6 on
+                                                2.0.101989, where its pattern and strings are gone)
+      app_refresh_windows(app)                  the redraw's one callee that nothing else calls
+      theme_builtin(id: u8) -> &ThemeDef        what a setter starts from when there is no theme yet, called
+                                                with 0; the setter then takes the result's +0x60 and
+                                                the byte at ID
+    That call also gives the ThemeDef: its colour table at +0x60, as themes.cpp has it, and its built-in
+    id at ID, right behind the table (0xc24; 0xc54 from 2.0.102086 on, with 12 more colours)."""
+    cache = img.__dict__.setdefault("_win_themes", {})
+    if "error" in cache:
+        raise PatchError(cache["error"])
+    if not cache:
+        try:
+            cache.update(_win_themes_find(img))
+        except PatchError as e:
+            cache["error"] = str(e)
+            raise
+    return cache
+
+
+def _win_themes_find(img):
+    def body(f):
+        return img.disasm(*img.func_of(f))
+
+    def starts(f):
+        try:
+            return img.func_of(f)[0] == f
+        except PatchError:
+            return False
+
+    size = {f: img.func_of(f)[1] - f for f in _location_funcs_any(img, _THEME_RS)}
+    setters = sorted(f for f in size if size[f] > 0x800)
+    if len(setters) < 4:
+        raise PatchError(f"themes: expected at least 4 theme setters, found {len(setters)}")
+    code = {f: body(f) for f in setters}
+    calls = {f: [int(x.op_str, 16) for x in code[f] if x.mnemonic == "call" and x.op_str.startswith("0x")] for f in setters}
+    common = {t for t in set.intersection(*map(set, calls.values())) if starts(t)}
+    redraw = _one({b for b, _ in funcs_referencing(img, "mana-gpui: app-wide redraw")} & common, "themes: the app-wide redraw")
+    before = {tuple(c[:c.index(redraw)][-3:]) for c in calls.values()}
+    if len(before) != 1 or len(next(iter(before))) != 3:
+        raise PatchError(f"themes: the setters do not end alike ({len(before)} ways)")
+    rebuild = next(iter(before))[1]
+    current = _one([f for f in size if size[f] <= 0x300], "theme_current: theme.rs' one small function")
+    if _reads_args(body(current)) != {"rcx"}:
+        raise PatchError(f"theme_current: {current:#x} does not take (app)")
+
+    ins = body(rebuild)
+    ops = {x.op_str for x in ins}
+    first = next((x.op_str for x in ins if x.mnemonic == "call"), None)
+    if first != hex(current) or not _reads_args(ins) <= {"rcx"} or any(
+            re.match(r"(rcx|ecx|cx|cl),", x.op_str) for x in ins[:next(k for k, x in enumerate(ins) if x.mnemonic == "call")]):
+        raise PatchError(f"theme_rebuild_derived: {rebuild:#x} does not begin with theme_current(app)")
+    if not any(o.endswith("qword ptr [rax + 0x10]") for o in ops) or not any(o.endswith("qword ptr [rax + 0x18]") for o in ops):
+        raise PatchError(f"theme_rebuild_derived: {rebuild:#x} does not read the live colour table's handle")
+
+    palette = _location_funcs_any(img, _PALETTE_RS)
+    resolve = _one([t for t in common if palette & set(_calls_in(img, *img.func_of(t)))], "theme_resolve")
+    if _reads_args(body(resolve)) != {"rcx", "rdx"}:
+        raise PatchError(f"theme_resolve: {resolve:#x} does not take (out, theme)")
+    refresh = _one([t for t in set(_calls_in(img, *img.func_of(redraw))) if starts(t) and len(_call_sites(img, t)) == 1],
+                   "app_refresh_windows")
+    if _reads_args(body(refresh)) != {"rcx"}:
+        raise PatchError(f"app_refresh_windows: {refresh:#x} does not take (app)")
+
+    defaults = set()      # (builtin, where the table is in what it returns, where the id is)
+    for f in setters:
+        for k, x in enumerate(code[f]):
+            if x.mnemonic != "call" or k == 0 or code[f][k - 1].op_str != "ecx, ecx" or code[f][k - 1].mnemonic != "xor":
+                continue
+            nxt = [(y.mnemonic, y.op_str) for y in code[f][k + 1:k + 6] if y.mnemonic != "nop"]
+            table = next((m[1] for op, o in nxt if op == "add" and (m := re.match(r"rax, (0x[0-9a-f]+)$", o))), None)
+            ident = next((m[1] for op, o in nxt if op == "movzx" and (m := re.match(r"ecx, byte ptr \[rdx \+ (0x[0-9a-f]+)\]$", o))), None)
+            if ("mov", "rdx, rax") in nxt and table and ident and x.op_str.startswith("0x"):
+                defaults.add((f, int(x.op_str, 16), int(table, 16), int(ident, 16)))
+    if len(defaults) != len(setters) or len({d[1:] for d in defaults}) != 1:
+        raise PatchError(f"theme_builtin: expected one default theme in each of {len(setters)} setters, found {len(defaults)}")
+    _, builtin, table, ident = defaults.pop()
+    ops = [(x.mnemonic, x.op_str) for x in body(builtin)] if starts(builtin) else []
+    stride = _one([int(o.split(", ")[-1], 16) for m, o in ops if m == "imul" and o.count(",") == 2], "theme_builtin: the size of a ThemeDef")
+    if len(ops) > 24 or ("mov", "ebx, ecx") not in ops or ("movzx", "eax, bl") not in ops:
+        raise PatchError(f"theme_builtin: {builtin:#x} does not take a u8 id")
+    colours = _theme_colour_count(img)
+    if table != 0x60 or not table + 4 * colours <= ident < stride:
+        raise PatchError(f"theme_builtin: a ThemeDef of {stride:#x} bytes with {colours} colours at {table:#x} and the id at {ident:#x}")
+    return {"theme_current": current, "theme_resolve": resolve, "theme_rebuild_derived": rebuild,
+            "app_refresh_windows": refresh, "theme_builtin": builtin, "id": ident}
+
+
+def _theme_colour_count(img):
+    """How many colours the built-in theme file names: the entries of a colour table, as
+    themes.cpp's read_tokens counts them."""
+    o = img.rva_to_off(_theme_tokens_json(img))
+    m = re.search(rb'"colors"\s*:\s*\{(.*?)\}', bytes(img.data[o:o + 0x20000]), re.S)
+    names = re.findall(rb'"([^"]+)"\s*:\s*"', m[1]) if m else []
+    if len(names) < 100 or names != sorted(names):
+        raise PatchError(f"the theme file's colours are not readable ({len(names)})")
+    return len(names)
+
+
+def _check_theme(name):
+    """Only what the theme setters use counts as `name`, however it was found: themes.cpp calls these and
+    writes into what they return, and a short pattern alone could fit another function."""
+    def check(img, rva):
+        want = _win_themes(img)[name]
+        if rva != want:
+            raise PatchError(f"{name}: {rva:#x} is not the one the theme setters use ({want:#x})")
+    return check
+
+
+_THEME_NAMES = ("theme_current", "theme_resolve", "theme_rebuild_derived", "app_refresh_windows", "theme_builtin")
+DERIVED_FIELDS["theme_def_id"] = lambda img: _win_themes(img)["id"]
 NATIVE_FALLBACKS = {
+    # the setters say which they are, whatever Discord changes inside them
+    **{name: (lambda name: lambda img: _win_themes(img)[name])(name) for name in _THEME_NAMES},
     "shown_notice_clear": sym_shown_notice_clear,
     "shown_notice_render_ret": sym_shown_notice_render_ret,
     "message_notice_new": sym_message_notice_new,
@@ -7517,6 +7687,27 @@ def _lx(name):
     return lambda img: _linux_gateway(img)[name]
 
 
+def _lx_inline_icons(img, sidebar, title):
+    """The icon table where the sidebar reads it itself (2.0.102033; 2.0.101989 calls icon(page)):
+    right after a call of the page title function, the page it passed in esi is read again and looked
+    up, `movzx esi, byte ptr [rsp + P]; ..; call title; movzx eax, byte ptr [rsp + P];
+    lea rcx, [rip + icons]; movzx r, word ptr [rcx + rax*2]`."""
+    import re
+    ins = img.disasm(*img.func_of(sidebar))
+    found = set()
+    for k, x in enumerate(ins[:-3]):
+        if x.mnemonic != "call" or x.op_str != f"{title:#x}":
+            continue
+        page = next((y.op_str.split(", ", 1)[1] for y in reversed(ins[max(0, k - 4):k])
+                     if y.mnemonic == "movzx" and y.op_str.startswith("esi, byte ptr [")), None)
+        a, b, c = ins[k + 1:k + 4]
+        if page and (a.mnemonic, a.op_str) == ("movzx", f"eax, {page}") and b.mnemonic == "lea" \
+                and b.op_str.startswith("rcx, [rip") and c.mnemonic == "movzx" \
+                and re.match(r"^\w+, word ptr \[rcx \+ rax\*2\]$", c.op_str):
+            found.add(rip_target(b))
+    return found
+
+
 def _linux_settings(img):
     """The Cinder category in User Settings on Linux (see runtime/core/settings_entry.cpp).
 
@@ -7611,6 +7802,8 @@ def _linux_settings(img):
         if len(xs) == 4 and ops[0] == ("movzx", "eax, dil") and xs[1].mnemonic == "lea" \
                 and ops[2] == ("movzx", "eax, word ptr [rcx + rax*2]") and ops[3][0] == "ret":
             icons.add(rip_target(xs[1]))
+    if not icons:
+        icons = _lx_inline_icons(img, sidebar, title)
 
     off = _section_page_offset(img)
     dispatch = sym_settings_page_dispatch(img)
@@ -7797,6 +7990,39 @@ def _lx_most_called(img, cands, what):
         raise PatchError(f"{what}: not found")
     best = max(cands, key=lambda f: _lx_ncallers(img, f))
     return best
+
+
+def _lx_takes_two_strs(ins):
+    """Whether a SelectOption constructor has the arguments Cinder passes (SelOptNewStr in
+    native_page.cpp: out rdi, value rsi and rdx, label rcx and r8). It keeps the label's length from r8
+    and hands it on as a &str's length, in rdx. Its twin for a label that is a SharedString already
+    takes a pointer to that in rcx, and would read Cinder's text as one."""
+    kept = [x.op_str[:-len(", r8")] for x in ins[:20] if x.mnemonic == "mov" and x.op_str.endswith(", r8")]
+    return any(x.mnemonic == "mov" and x.op_str == f"rdx, {n}" for n in kept for x in ins)
+
+
+def _lx_code(ins):
+    """A function's code without what differs between two copies of it: its own address in jumps, and
+    distances to data. Calls keep their targets."""
+    start, out = ins[0].address if ins else 0, []
+    for x in ins:
+        if x.mnemonic != "call" and x.op_str.startswith("0x"):
+            out.append(f"{x.mnemonic} +{int(x.op_str, 16) - start:#x}")
+        else:
+            out.append(f"{x.mnemonic} [rip]" if "[rip" in x.op_str else f"{x.mnemonic} {x.op_str}")
+    return out
+
+
+def _lx_one_function(cands, what):
+    """Of candidates (address, code, callers) the most called one, when all of them are copies of one
+    function (generic code is compiled more than once). Otherwise a PatchError: how often a function is
+    called says nothing about which one it is."""
+    if not cands:
+        raise PatchError(f"{what}: not found")
+    kinds = {tuple(code) for _, code, _ in cands}
+    if len(kinds) > 1:
+        raise PatchError(f"{what}: {len(kinds)} different functions fit")
+    return max(sorted(cands), key=lambda c: c[2])[0]
 
 
 def _lx_rc_slot(img, size, what):
@@ -8017,7 +8243,13 @@ def _linux_native_find(img, cache):
     # past 0x400 (only Select is that large); its setters follow it.
     sel_any, sel_size = _lx_type_into_any(img, "leyline::hosted::select::Select", "ui_select")
     S["ui_select_into_any"] = sel_any
-    inner_new = _lx_direct(img, _lx_body(img, S["ui_switch_new"]))[0]
+    # Select::new and Switch::new both call the builder of the inner part that takes the id: Switch::new's
+    # second call. (Its first builds the default style: inline on 2.0.101989, a helper on 2.0.102033's
+    # most called copy, which Select::new does not call.)
+    sw_calls = _lx_direct(img, _lx_body(img, S["ui_switch_new"]))
+    if len(sw_calls) < 2:
+        raise PatchError("ui_select_new: Switch::new has fewer than 2 calls")
+    inner_new = sw_calls[1]
     news = []
     for s in _lx_callers(img, inner_new):
         fe = _lx_fn(img, s)
@@ -8055,14 +8287,20 @@ def _linux_native_find(img, cache):
         raise PatchError(f"ui_select setters: label {label}, value {value}, options {options}")
     S.update({"ui_select_label": label, "ui_select_value": value, "ui_select_options": options})
     # SelectOption::new(out, value: &str, label: &str): both converted to SharedStrings, value at
-    # +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8.
+    # +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8. The twin that takes
+    # the label as a SharedString looks the same but for its arguments, and is the most called one
+    # since 2.0.101989.
     tail = (opt_size - 8).to_bytes(4, "little")
     so = []
     for f in _lx_scan(img, re.escape(b"\x66\xc7\x83" + tail + b"\xff\xff"), 0x140):
-        ops = [x.op_str for x in _lx_body(img, f)]
-        if "xmmword ptr [rbx + 0x28], xmm0" in ops and "xmmword ptr [rbx + 0x40], xmm0" in ops:
-            so.append(f)
-    S["ui_select_option_new_str"] = _lx_most_called(img, so, "ui_select_option_new_str")
+        body = list(_lx_body(img, f))
+        ops = [x.op_str for x in body]
+        if "xmmword ptr [rbx + 0x28], xmm0" in ops and "xmmword ptr [rbx + 0x40], xmm0" in ops and _lx_takes_two_strs(body):
+            so.append((f, _lx_code(body), _lx_ncallers(img, f)))
+    try:                                    # missed alone: the functions after it don't depend on it
+        S["ui_select_option_new_str"] = _lx_one_function(so, "ui_select_option_new_str")
+    except PatchError as e:
+        cache["_option_error"] = str(e)
     F.update({"ui_select_size": sel_size, "ui_select_option_size": opt_size,
               "ui_select_slot": _lx_rc_slot(img, sel_size, "ui_select on_change")})
 
@@ -8275,16 +8513,33 @@ def _linux_native_text(img, S, F):
         for u in inner:
             if _lx_ncallers(img, u) < 1000:
                 continue
-            head = img.disasm(u, u + 0x40)[:16]
-            lo = {x.op_str.split(", ")[1] for x in head if x.mnemonic == "mov" and x.op_str == "dword ptr [rsp], esi"}
-            hi = [x for x in head if x.mnemonic == "mov" and re.match(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", x.op_str)]
-            if lo and hi and any(x.op_str == "ecx, edx" for x in head):
+            if _lx_stores_id_pair(img.disasm(u, u + 0x40)[:16]):
                 notify.add(u)
     S["ui_app_notify"] = _one(notify, "ui_app_notify")
 
 
+def _lx_stores_id_pair(head):
+    """App::notify's head stores the entity id pair it gets in esi, edx to the stack:
+    `mov dword ptr [rsp], esi; mov dword ptr [rsp + 4], r32`, r32 being edx or a copy of it
+    (2.0.102033 copies it to ecx first; 2.0.102086 stores edx itself and copies it to ebp)."""
+    import re
+    lo = any(x.mnemonic == "mov" and x.op_str == "dword ptr [rsp], esi" for x in head)
+    hi = {x.op_str.split(", ")[1] for x in head
+          if x.mnemonic == "mov" and re.match(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", x.op_str)}
+    copies = {"edx"} | {x.op_str.split(", ")[0] for x in head if x.mnemonic == "mov" and x.op_str.endswith(", edx")}
+    return lo and bool(hi) and (bool(hi & copies) or any(x.op_str == "ecx, edx" for x in head))
+
+
 def _lxn(name):
-    return lambda img: _linux_native(img)[name]
+    def find(img):
+        cache = _linux_native(img)
+        if name not in cache:
+            # Some are missing alone, each with its own reason: an error here is only this symbol's (a
+            # KeyError would stop every other symbol's lookup).
+            why = cache.get("_option_error") if name == "ui_select_option_new_str" else cache.get("_text_error")
+            raise PatchError(why or f"{name}: not found")
+        return cache[name]
+    return find
 
 
 def _linux_themes(img):
@@ -8544,6 +8799,34 @@ def _lx_copy_field(img, ins, k, args):
     raise PatchError("footer: the copied text's field not found")
 
 
+def _lx_moved_string(ins, kv, kb):
+    """Where the String passed in rcx to the call at kb was built, when it was moved into rcx's slot
+    first (2.0.102033; 2.0.101989 passes its slot): just before kv, `lea rcx, [rsp + A];
+    mov [rcx + 0x10], rax` (rax from [rsp + B + 0x10]) and `movaps [rcx], xmm0` (xmm0 from
+    [rsp + B]), with nothing else writing rcx up to the call. Returns B as a hex string, or None."""
+    import re
+    lo = max(0, kv - 8)
+    lea = next((j for j in range(kv - 1, lo - 1, -1) if ins[j].mnemonic == "lea"
+                and re.match(r"^rcx, \[rsp \+ 0x[0-9a-f]+\]$", ins[j].op_str)), None)
+    if lea is None or any(x.op_str.startswith(("rcx,", "ecx,")) for x in ins[lea + 1:kb]):
+        return None
+    lo16 = hi8 = None
+    regs = {}
+    for x in ins[lo:lea + 8]:
+        m = re.match(r"^(\w+), (?:xmm|q)word ptr \[rsp \+ (0x[0-9a-f]+)\]$", x.op_str)
+        if x.mnemonic in ("mov", "movups", "movaps") and m:
+            regs[m.group(1)] = int(m.group(2), 16)
+        m = re.match(r"^(xmm|q)word ptr \[rcx( \+ 0x10)?\], (\w+)$", x.op_str)
+        if x.mnemonic in ("mov", "movups", "movaps") and m and m.group(3) in regs:
+            if m.group(1) == "xmm" and not m.group(2):
+                lo16 = regs[m.group(3)]
+            elif m.group(1) == "q" and m.group(2):
+                hi8 = regs[m.group(3)]
+    if lo16 is None or hi8 != lo16 + 0x10:
+        return None
+    return f"{lo16:#x}"
+
+
 def _lx_footer_text(img):
     """The settings footer's own text, for ui_inject.cpp to put the "settings-footer" slot inside
     Discord's build line element (under its text, above the links, where Vencord's rows are), in
@@ -8580,6 +8863,8 @@ def _lx_footer_text(img):
         kb = next((k for k in range(kv, min(kv + 12, len(ins))) if ins[k].mnemonic == "call"), None)
         copy_slot = next((m.group(1) for x in ins[kv:kb] for m in [re.match(r"^rcx, \[rsp \+ (0x[0-9a-f]+)\]$", x.op_str)]
                           if x.mnemonic == "lea" and m), None)
+        if copy_slot is None and kb is not None:
+            copy_slot = _lx_moved_string(ins, kv, kb)
         if kb is None or copy_slot is None:
             raise PatchError("footer: the version element's builder call not as expected")
         def args(k):   # the instructions setting up call k: back to the previous call, at most 4
@@ -9279,7 +9564,8 @@ def _check_paint_image(img, rva):
                          f"images in text off")
 
 
-LAYOUT_CHECKS = {"paint_image": _check_paint_image}
+LAYOUT_CHECKS = {"paint_image": _check_paint_image,
+                 **{name: _check_theme(name) for name in ("theme_resolve", "theme_rebuild_derived", "theme_builtin")}}
 
 
 def _load_anchors():
