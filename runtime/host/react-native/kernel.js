@@ -20,6 +20,7 @@
 //   from(session, feature, name, argsJSON) -> JSON text or undefined   (waits for the runtime)
 //   post(session, feature, name, argsJSON)                             (doesn't wait)
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
+//   note(feature)                    this feature changes Discord now; "" when it is done
 //   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
 export function start(bridge, features) {
     const TIMEOUT = 5000;
@@ -33,7 +34,12 @@ export function start(bridge, features) {
         const d = Object.getOwnPropertyDescriptor(o, k);
         return d && "value" in d ? d.value : undefined;
     };
+    // Which feature is changing Discord right now, for the crash notes (docs/crash-notes.md). Only written
+    // when one really touches something: most modules are only looked at.
+    let looking = null, noted = false;
+    const touch = () => { if (looking && !noted) { noted = true; tell("note", looking); } };
     const replace = (o, k, v) => {
+        touch();
         Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
     };
     // Telling the native side something must never stop anything of Discord's.
@@ -55,6 +61,7 @@ export function start(bridge, features) {
     // components and icons, and otherwise only for what Discord would load at this moment itself.
     function load(path, like, few = 8) {
         if (loaded.has(path)) return find(path);
+        touch();
         const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : numbers.get(p);
         const want = like.map(number);
         if (!metroRequire || want.filter(n => n !== undefined).length < 3) return undefined;
@@ -172,9 +179,13 @@ export function start(bridge, features) {
             const f = running.get(id);
             if (!f.feature.module) { setState(id, "yes"); continue; }
             // One odd module of Discord's says nothing about the others, so the feature goes on looking.
+            looking = id;
             try { f.feature.module(exports, info); } catch (e) {
                 if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
                 tell("failed", `${id}: ${e && e.message}`);
+            } finally {
+                looking = null;
+                if (noted) { noted = false; tell("note", ""); }
             }
         }
     }

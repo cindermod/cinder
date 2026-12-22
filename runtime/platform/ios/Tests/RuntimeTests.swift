@@ -32,6 +32,12 @@ final class RuntimeTests: XCTestCase {
         var last: String? { lock.withLock { words.last } }
     }
 
+    /// What runs besides the plugins that are always on (NoTrack, Settings).
+    private func chosen(_ names: [String]) -> [String] {
+        let always = Set(Bundled.info.plugins.filter(\.required).map(\.name))
+        return names.filter { !always.contains($0) }
+    }
+
     // MARK: settings
 
     func testOldSettingsMoveOver() throws {
@@ -83,7 +89,7 @@ final class RuntimeTests: XCTestCase {
         client.host.changed("SendTimestamps", "enabled")
         out = await send("/hi `18:00`")
         XCTAssertNotNil(out?.range(of: #"^hello <t:\d+:t>$"#, options: .regularExpression), out ?? "nil")
-        XCTAssertEqual(client.host.running, ["SendTimestamps", "TextReplace"])
+        XCTAssertEqual(chosen(client.host.running), ["SendTimestamps", "TextReplace"])
         client.host.store.set("Unindent", "enabled", true)
         client.host.changed("Unindent", "enabled")
         out = await send("```\n    a\n      b\n```")
@@ -94,7 +100,7 @@ final class RuntimeTests: XCTestCase {
         }
         out = await send("/hi `18:00`")
         XCTAssertNil(out)
-        XCTAssertEqual(client.host.running, [])
+        XCTAssertEqual(chosen(client.host.running), [])
     }
 
     /// The words the loader counts say what happened and carry nothing from the message.
@@ -227,7 +233,7 @@ final class RuntimeTests: XCTestCase {
         runtime.refresh()
         try await until("status") { !runtime.status.isEmpty }
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
-        XCTAssertEqual(runtime.active, [], "nothing is on")
+        XCTAssertEqual(chosen(runtime.active), [], "nothing is on")
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
@@ -284,7 +290,7 @@ final class RuntimeTests: XCTestCase {
         runtime.host.state(session, "message.send", "yes")
         runtime.messages = .active
         runtime.refresh()
-        try await until("status") { runtime.active.count == 2 }
+        try await until("status") { chosen(runtime.active).count == 2 }
         let page = { name in PluginPage(runtime: runtime, plugin: runtime.plugins.first { $0.name == name }!) }
         for (name, view) in [("list", AnyView(CinderSettings(runtime: runtime))), ("text-replace", AnyView(page("TextReplace"))),
                              ("timestamps", AnyView(page("SendTimestamps"))), ("not-available", AnyView(page("GameActivityToggle"))),
@@ -305,6 +311,50 @@ final class RuntimeTests: XCTestCase {
                 try image.jpegData(compressionQuality: 0.7)?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".jpg"))
             }
         }
+    }
+
+    /// What the settings say after a crash. The rules themselves: CrashHost, which crashes for real.
+    @MainActor func testAfterACrash() async throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"hello"}"#)
+        func start(plugin: String = "", feature: String = "") -> CinderRuntime {
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+            if !plugin.isEmpty || !feature.isEmpty {
+                let before = Trail(file: file)
+                before.phase(.open)
+                before.set(.reactNative, plugin: Trail.id(plugin), feature: Trail.id(feature), step: .effect)
+            }
+            let runtime = CinderRuntime(host: CinderHost(defaults: store, trail: Trail(file: file)))
+            let session = runtime.host.connect("test", features: ["message.send"]) { _, _, _ in }
+            runtime.host.state(session, "message.send", "yes")
+            return runtime
+        }
+        var runtime = start(plugin: "TextReplace")
+        let plugin = { runtime.plugins.first { $0.name == "TextReplace" }! }
+        XCTAssertEqual(runtime.crashLines, [.init(name: "TextReplace", isPlugin: true, text: "Discord closed while this plugin was running. It is off until the next start.")])
+        XCTAssertFalse(runtime.isOn(plugin()))
+        XCTAssertTrue(runtime.host.store.isOn("TextReplace", byDefault: false), "the user's own choice stays")
+        XCTAssertNil(runtime.host.phoenixMessage(1, "/hi", "1"))
+        XCTAssertTrue(runtime.host.phoenixMessage(1, "`18:00`", "1")?.hasPrefix("<t:") == true, "the others go on")
+        runtime.tryAgain()
+        XCTAssertEqual(runtime.crashLines, [])
+        XCTAssertEqual(runtime.host.phoenixMessage(1, "/hi", "1"), "hello", "at once")
+
+        runtime = start(plugin: "TextReplace")
+        runtime = start()
+        XCTAssertTrue(runtime.isOn(plugin()), "tried again")
+        runtime = start(plugin: "TextReplace")
+        XCTAssertEqual(runtime.crashLine("TextReplace"), "Discord closed twice while this plugin was running. It stays off until you switch it on again.")
+        runtime.setOn("TextReplace", true)
+        XCTAssertNil(runtime.crashLine("TextReplace"))
+        XCTAssertEqual(runtime.host.phoenixMessage(1, "/hi", "1"), "hello")
+
+        runtime = start(feature: "clipboard")
+        XCTAssertEqual(runtime.host.featuresOff, ["clipboard"])
+        XCTAssertEqual(runtime.host.evaluate("JSON.parse(__native.hostInfo()).features.clipboard"), "no")
+        XCTAssertTrue(runtime.crashLines[0].text.hasPrefix("Discord closed while this part of Cinder was running."))
+        XCTAssertTrue(runtime.host.crashExplained)
+        XCTAssertFalse(start().host.crashExplained)
     }
 
     @MainActor func testDrafts() async throws {
