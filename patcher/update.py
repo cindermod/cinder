@@ -82,9 +82,34 @@ SWAP_FAILED = 3   # ... or the new one could not take its place (the old one is 
 
 
 def in_use(e):
-    """An OSError that means a file in the folder is open (Discord runs that build): a sharing
+    """An OSError that may mean a file in the folder is open (Discord runs that build): a sharing
     violation (32), access denied (5) or a lock (33) on Windows, busy elsewhere."""
     return isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33) or getattr(e, "errno", None) in (16, 26)
+
+
+def why_held(e):
+    """What is known about an in_use error, for the log: a sharing violation or a lock says a
+    program has a file in it open; access denied may be that (a running exe) or a read-only file or
+    missing rights, and Windows doesn't say which."""
+    if getattr(e, "winerror", None) in (32, 33) or getattr(e, "errno", None) in (16, 26):
+        return "a program has a file in it open: close Discord first"
+    return "access denied: if Discord is open, close it first; otherwise check that nothing in it is read-only"
+
+
+RENAME_TRIES, RENAME_PAUSE = 20, 0.05
+
+
+def rename(src, dst):
+    """os.replace, retried for a moment while it is refused (a virus scanner or the indexer looking at
+    a new file), as the updater's write_json does. The last error is raised."""
+    for i in range(RENAME_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == RENAME_TRIES - 1:
+                raise
+            time.sleep(RENAME_PAUSE)
 
 
 def clear_partial(tmp):
@@ -113,23 +138,23 @@ def swap_in(tmp, dst):
             n += 1
             old = f"{dst}.old-{stamp}-{n}"
         try:
-            os.replace(dst, old)
+            rename(dst, old)
         except OSError as e:
             shutil.rmtree(tmp, ignore_errors=True)
             if in_use(e):
-                print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
+                print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {why_held(e)} ({e})")
                 return SWAP_IN_USE
             print(f"[swap] FAILED: the previous build {dst} could not be moved aside ({e})")
             return SWAP_FAILED
     try:
-        os.replace(tmp, dst)
+        rename(tmp, dst)
     except OSError as e:
         shutil.rmtree(tmp, ignore_errors=True)
         if old is None:
             print(f"[swap] FAILED: the new build could not be put in {dst} ({e})")
             return SWAP_FAILED
         try:
-            os.replace(old, dst)
+            rename(old, dst)
             print(f"[swap] FAILED: the new build could not be put in {dst} ({e}); the previous build is back")
         except OSError as e2:
             print(f"[swap] FAILED: the new build could not be put in {dst} ({e}), and the previous build could "
@@ -149,7 +174,7 @@ def build_from_map(m, where, src, dst, name, runtime, step):
     tmp = dst + ".partial"
     left = clear_partial(tmp)
     if left:
-        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}); close Discord first")
+        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
         return SWAP_FAILED
     step(20, "Copying Discord")
     shutil.copytree(src, tmp)
@@ -249,7 +274,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
                 return 0
             if rc == SWAP_IN_USE:
                 # The map fits; only the swap failed. A local scan would end at the same swap.
-                print(f"{name} not built: Discord is still open with the current build; close Discord first")
+                print(f"{name} not built: the current build could not be moved aside (see [swap] above)")
                 return 1
             if rc == SWAP_FAILED:
                 print(f"{name} not built: the new build could not be put in place (see [swap] above)")
@@ -358,7 +383,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         step(80, "Removing an unfinished earlier build")
         left = clear_partial(tmp)
         if left:
-            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}); close Discord first")
+            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
             return 1
     # A few big files (Discord.exe alone is ~300 MB) are most of the copy: count bytes, not files.
     total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(src) for f in fs) or 1

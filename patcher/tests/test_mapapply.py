@@ -281,7 +281,7 @@ def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypa
     rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
     said = capsys.readouterr().out
     assert rc == 1, said
-    assert "[swap] FAILED" in said and "close Discord first" in said
+    assert "[swap] FAILED" in said and "could not be moved aside" in said and "close" in said
     assert "no signed patch map applies" not in said and "scanning" not in said
     assert read(dst / "Discord.exe") == b"the build Discord runs"       # the running build untouched
     assert sorted(p.name for p in out.iterdir()) == ["maps", f"phoenix-{BUILD}"]   # no .partial left
@@ -353,7 +353,7 @@ def _map_build(tmp_path, monkeypatch):
 @pytest.mark.skipif(os.name != "nt", reason="a real Windows sharing violation")
 def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
     """A file of the previous build held open with Windows' default sharing (as a running Discord
-    holds its exe): the folder can't move, and that is "close Discord first"."""
+    holds its exe): the folder can't move, and the log says to close Discord."""
     pytest.importorskip("pefile")
     import msvcrt, ctypes
     from ctypes import wintypes
@@ -368,7 +368,7 @@ def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
     finally:
         k32.CloseHandle(h)
     said = capsys.readouterr().out
-    assert rc == 1 and "is in use, close Discord first" in said and "scanning" not in said, said
+    assert rc == 1 and "could not be moved aside" in said and "close" in said and "scanning" not in said, said
     assert read(dst / "Discord.exe") == b"the previous build"
 
 
@@ -404,6 +404,58 @@ def test_a_leftover_partial_that_cannot_go_stops_with_why(tmp_path, monkeypatch,
     said = capsys.readouterr().out
     assert rc == 1, said
     assert "unfinished earlier build" in said and "could not be removed" in said and "scanning" not in said, said
+    assert read(dst / "Discord.exe") == b"the previous build"
+
+
+def test_what_a_held_folder_says_is_what_is_known():
+    import types
+    import update
+    held = update.why_held(types.SimpleNamespace(winerror=32, errno=13))
+    assert "a program has a file in it open" in held and "close Discord first" in held
+    assert "a program has a file in it open" in update.why_held(types.SimpleNamespace(winerror=33, errno=13))
+    assert "a program has a file in it open" in update.why_held(types.SimpleNamespace(winerror=None, errno=16))
+    denied = update.why_held(types.SimpleNamespace(winerror=5, errno=13))   # also a read-only file, nothing open
+    assert "access denied" in denied and "read-only" in denied and "if Discord is open" in denied
+
+
+def test_a_rename_refused_for_a_moment_is_tried_again(tmp_path, monkeypatch, capsys):
+    """A virus scanner holds the new build for a moment: the swap waits for it instead of throwing
+    the build away."""
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    monkeypatch.setattr(update, "RENAME_PAUSE", 0)
+    real, refused = os.replace, []
+
+    def scanner(a, b):
+        if str(a).endswith(".partial") and len(refused) < 3:
+            refused.append(a)
+            raise PermissionError(13, "Access is denied")
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", scanner)
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == 0 and len(refused) == 3 and "[swap] FAILED" not in said, said
+    assert read(dst / "vpcore.dll") == b"runtime"
+    assert not [p.name for p in out.iterdir() if ".old-" in p.name or p.name.endswith(".partial")]
+
+
+def test_a_rename_refused_for_good_still_fails(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    monkeypatch.setattr(update, "RENAME_PAUSE", 0)
+    real, tries = os.replace, []
+
+    def held(a, b):
+        if str(a).endswith(".partial"):
+            tries.append(a)
+            raise PermissionError(13, "Access is denied")
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", held)
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == 1 and len(tries) == update.RENAME_TRIES and "the previous build is back" in said, said
     assert read(dst / "Discord.exe") == b"the previous build"
 
 

@@ -6,6 +6,7 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 """
 import hashlib, json, os, sys, time, unittest
 from unittest import mock
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder  # noqa: E402
@@ -213,6 +214,30 @@ def test_prune_keeps_newest_two(tmp_path):
     write(os.path.join(out, "phoenix-2.0.9.old-123", "x"))
     got = sorted(os.path.basename(p) for p in cinder.builds_to_prune(out, keep=2, protect=("phoenix-2.0.10",)))
     assert got == ["phoenix-2.0.1", "phoenix-2.0.10.partial", "phoenix-2.0.2", "phoenix-2.0.9.old-123"]
+
+
+def test_prune_removes_a_backup_left_under_a_name_of_its_own(tmp_path, monkeypatch):
+    """update.py's swap_in names a backup .old-<time>-<n> when .old-<time> is taken. When it can't
+    delete that backup (a file in it held), the launcher's cleanup must, or a full copy of Discord
+    stays behind for good."""
+    pytest.importorskip("pefile")
+    import update
+    out = tmp_path / "builds"
+    dst = out / "phoenix-2.0.9"
+    write(os.path.join(dst, "build.json"), "{}")
+    os.makedirs(out / "phoenix-2.0.9.old-1700000000")               # taken by an earlier swap
+    tmp = out / "phoenix-2.0.9.partial"
+    write(os.path.join(tmp, "build.json"), "{}")
+    monkeypatch.setattr(update.time, "time", lambda: 1700000000.0)
+    real = update.shutil.rmtree
+    monkeypatch.setattr(update.shutil, "rmtree",
+                        lambda p, *a, **k: None if ".old-" in str(p) else real(p, *a, **k))   # held: stays
+    assert update.swap_in(str(tmp), str(dst)) == 0
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9", "phoenix-2.0.9.old-1700000000",
+                                                      "phoenix-2.0.9.old-1700000000-1"]
+    monkeypatch.setattr(update.shutil, "rmtree", real)
+    cinder.prune(str(out), keep=2, protect=())
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9"]
 
 
 def test_prune_never_removes_protected(tmp_path):
