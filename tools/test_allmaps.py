@@ -194,6 +194,7 @@ def test_what_gets_passed_on_has_no_folder_names(tmp_path, monkeypatch):
     assert hide(f'open "{root}{s}maps{s}a.json", then {home}{s}x and {home}.') == f'open "<root>{s}maps{s}a.json", then ~{s}x and ~.'
     assert hide(repr(f"{root}{s}work")) == repr(f"<root>{s}work")                 # with doubled backslashes
     assert hide(str(home).replace("\\", "/") + "/y") == "~/y"
+    assert am.hide({f"{home}{s}k": [f"{root}{s}v"], 3: None}, str(root)) == {f"~{s}k": [f"<root>{s}v"], 3: None}        # names too
     assert hide(f"{home}2{s}x") == f"{home}2{s}x" and hide(7) == 7                 # somebody else's, and no text
     assert hide(os.path.join(am.HERE, "allmaps.py")) == f"<cinder>{s}tools{s}allmaps.py"
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9", LINUX: "2.0.9"},
