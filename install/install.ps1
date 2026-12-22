@@ -1930,7 +1930,12 @@ function Do-Uninstall {
     $left = (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command) -or (Into-Cinder (Proto-Now).icon) -or
         $null -ne (Get-RegValue $script:UninstallKey 'UninstallString')   # (all that an uninstall that stopped at its last step left)
     if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not $script:Record.Count -and -not $left) {
-        Section 'Nothing to do'; Say '  Cinder is not installed.'; return
+        # (an uninstall that could delete neither this script nor put its entry back: only the script is left of it.
+        # Nothing else is looked at here, so a copy of Discord's app that was kept stays)
+        $last = Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.ps1') -PathType Leaf
+        if ($last) { Remove-UninstallEntry }
+        Section 'Nothing to do'
+        Say "  Cinder is not installed.$(if ($last -and -not $DryRun) { ' The script an earlier uninstall left behind is gone now.' })"; return
     }
     if (-not $script:Record.Count -and $script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }   # (by its marker)
     $owned = $script:Record['phoenix_owned']
@@ -1972,12 +1977,13 @@ function Do-Uninstall {
 # A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
 # folder (-Dir can be any folder) stays, and then the folder too.
 # With -Dir that is a folder the user chose, so the name alone does not make something Cinder's: Discord's builds and
-# install-state are folders, the marker is a file, and none of them is a link.
+# install-state are folders, the marker is a file, and none of them is a link. A build has exactly the name Discord gives
+# it, or one that Cinder gives a build (patcher/update.py): phoenix-2.0.9.photos is a folder of the user's.
 function Remove-OwnedPhoenix([string]$Folder) {
     if (Is-Link $Folder) { $script:StayedInPhoenix = "$Folder (it is a link)"; return }
     # (the marker last: without it a second try would leave the folder alone)
     foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
-        if ($e.Name -notmatch '^phoenix-\d+\.\d+\.\d+(\.[a-z]+(-\d+)?)?$' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
+        if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
         if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
     }
