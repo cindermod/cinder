@@ -15,7 +15,7 @@ import { Grid } from "@components/Grid";
 import { sendMessage } from "@utils/discord";
 import { Logger } from "@utils/Logger";
 import { hasModalOpen, openModal } from "@utils/modal";
-import { Modal, showToast, Toasts, useState } from "@webpack/common";
+import { Modal, showToast, Toasts, useRef, useState } from "@webpack/common";
 
 import type { DiscordGif } from ".";
 
@@ -37,11 +37,13 @@ export function fit(width: number, height: number) {
 
 function Results({ gifs, query, name, pick, ...modalProps }: any) {
     const [sending, setSending] = useState(false);
+    const busy = useRef(false);   // from the first click on, `sending` only from the next drawing
     const click = async (gif: DiscordGif) => {
-        if (sending) return;
+        if (busy.current) return;
+        busy.current = true;
         setSending(true);
         if (await pick(gif)) modalProps.onClose();
-        else setSending(false);
+        else { busy.current = false; setSending(false); }
     };
     return (
         <Modal {...modalProps} size="md" title={`${name}: ${query}`} subtitle={sending ? "Sending..." : "Click a GIF to send it"}>
