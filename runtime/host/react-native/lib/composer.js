@@ -181,6 +181,8 @@ export function takeBack(cinder, message, files) {
     const at = order.get(message), was = held.get(channelId), open = boxes.find(b => b.channelId === channelId);
     if (at === undefined || !was) return false;
     try {
+        const uploads = files.length ? cinder.value(cinder.find("stores/UploadAttachmentStore.tsx"), "default").getUploads(channelId, type) || [] : [];
+        if (!files.every(f => uploads.includes(f))) return false;
         if (text) {
             const { parts, rest } = cut(was, open ? textIn(open) : store.getDraft(channelId, type)), mine = parts.find(p => p.at === at);
             if (!mine || mine.text !== text) return false;
@@ -191,9 +193,8 @@ export function takeBack(cinder, message, files) {
             if (open) { if (all) open.ref.current.setText(all); else open.ref.current.clearText(); }
         }
         if (files.length) {
-            const there = cinder.value(cinder.find("stores/UploadAttachmentStore.tsx"), "default").getUploads(channelId, type) || [];
             cinder.value(cinder.find("actions/UploadAttachmentActionCreators.tsx"), "default")
-                .setUploads({ channelId, uploads: there.filter(f => !files.includes(f)), draftType: type });
+                .setUploads({ channelId, uploads: uploads.filter(f => !files.includes(f)), draftType: type });
         }
         if (was.reply && was.reply.at === at) {
             was.reply = undefined;
