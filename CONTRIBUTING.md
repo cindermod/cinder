@@ -62,9 +62,18 @@ and example data, commit messages, titles, descriptions, reviews, screenshots, r
 - **It's there already?** Say so to a maintainer before you delete or rewrite anything: old commits and old versions of a text
   can stay readable.
 
+### No AI lines
+
+No commit, pull request, issue, review or comment credits an AI tool or links to its session: no `Co-Authored-By: Claude`, no
+`Claude-Session:`, no "Generated with ...", nor the same for any other AI. Many tools add such lines by themselves, so turn
+that off, and read the message before you commit. People who worked on a change can be co-authors as usual. The README says
+how Cinder is made.
+
+### The check
+
 `node tools/private-check.mjs --range origin/main..HEAD` looks for the most common slips (user folders, mail addresses, real
-Discord ids, private addresses). The `commit-msg` hook runs it on what you commit. It can't judge a picture or a sentence, so
-read your change once as a stranger would.
+Discord ids, private addresses) and for AI lines. `--message FILE` checks a description before you post it. The `commit-msg`
+hook runs it on what you commit. It can't judge a picture or a sentence, so read your change once as a stranger would.
 
 ## Progress
 

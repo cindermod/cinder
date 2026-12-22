@@ -3,6 +3,7 @@
 //
 //   node tools/private-check.mjs --staged [--message FILE]     what is staged, and the message (commit-msg hook)
 //   node tools/private-check.mjs --range origin/main..HEAD     the commits of a branch
+//   node tools/private-check.mjs --message FILE                only a text: a merge's message, a pull request's description
 //
 // Exits 1 and names each place. Values are never printed whole. It finds the common slips only; a line that is fine on
 // purpose gets the words "private-check: ok" with a reason.
@@ -28,6 +29,17 @@ export const RULES = [
     ["a webhook", /discord(?:app)?\.com\/api\/webhooks\/\d+\/[\w-]{20,}/g, () => true],
     ["a link to an AI session", /claude\.ai\/(?:code\/|chat\/|share\/)?session[\w-]*/g, () => true],
 ];
+
+// Lines that AI tools add about themselves. People as co-authors are fine.
+const AI = String.raw`(?:claude|anthropic|chatgpt|gpt-?\d|openai|codex|copilot|gemini|cursor|devin|aider)`;
+const ATTRIBUTION = [
+    new RegExp(String.raw`^\W*[\w-]+-by\s*:.*\b${AI}\b`, "i"),
+    new RegExp(String.raw`^\W*${AI}[\w ]*-(?:session|chat|thread|conversation|run|task)(?:-\w+)?\s*:`, "i"),
+    new RegExp(String.raw`\b(?:generated|written|created|made|authored)\s+(?:with|by|using)\s+\W*${AI}\b`, "i"),
+];
+
+/** Whether a line of a message credits an AI tool or links to its session. */
+export const isAttribution = line => !line.includes("private-check: ok") && ATTRIBUTION.some(p => p.test(line));
 
 const short = text => text.length > 8 ? text.slice(0, 4) + "..." : text.slice(0, 2) + "...";
 
@@ -60,8 +72,12 @@ export function findInDiff(diff) {
 }
 
 const git = (...args) => execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 29 });
-const inText = (text, where) => text.split(/\r?\n/).filter(l => !/^(#|Co-authored-by:|Signed-off-by:)/i.test(l))
-    .flatMap(l => findPrivate(l).map(f => ({ ...f, where })));
+
+/** The same for a message or a description, and the lines AI tools add there. A line that starts with "# " is git's own comment. */
+export const findInText = (text, where) => text.split(/\r?\n/).filter(l => !/^#(\s|$)/.test(l)).flatMap(l => [
+    ...(isAttribution(l) ? [{ what: "a line an AI tool added about itself", shown: short(l.trim()), where }] : []),
+    ...(/^(Co-authored-by|Signed-off-by):/i.test(l) ? [] : findPrivate(l)).map(f => ({ ...f, where })),
+]);
 
 function main(args) {
     const value = name => args.includes(name) ? args[args.indexOf(name) + 1] : undefined;
@@ -70,16 +86,18 @@ function main(args) {
     if (range) {
         found = findInDiff(git("diff", "--no-color", "--no-ext-diff", range.includes("...") ? range : range.replace("..", "...")));
         for (const sha of git("rev-list", range).split("\n").filter(Boolean))
-            found.push(...inText(git("show", "-s", "--format=%B", sha), "the message of " + sha.slice(0, 10)));
+            found.push(...findInText(git("show", "-s", "--format=%B", sha), "the message of " + sha.slice(0, 10)));
     } else if (args.includes("--staged")) {
         found = findInDiff(git("diff", "--cached", "--no-color", "--no-ext-diff"));
-        if (message) found.push(...inText(fs.readFileSync(message, "utf8"), "the commit message"));
+        if (message) found.push(...findInText(fs.readFileSync(message, "utf8"), "the commit message"));
+    } else if (message) {
+        found = findInText(fs.readFileSync(message, "utf8"), "the text");
     } else {
-        console.error("Usage: node tools/private-check.mjs --staged [--message FILE] | --range A..B");
+        console.error("Usage: node tools/private-check.mjs --staged [--message FILE] | --range A..B | --message FILE");
         return 2;
     }
     if (!found.length) return 0;
-    console.error("This looks private. Use a made-up example, or leave it out (CONTRIBUTING.md, \"Nothing private\"):");
+    console.error("This doesn't belong here. Leave it out, or use a made-up example (CONTRIBUTING.md, \"Nothing private\" and \"No AI lines\"):");
     for (const f of found.slice(0, 40)) console.error(`  ${f.where}: ${f.what} (${f.shown})`);
     if (found.length > 40) console.error(`  and ${found.length - 40} more`);
     return 1;
