@@ -1246,6 +1246,66 @@ def test_a_record_that_stays_unreadable_changes_nothing():
         assert os.path.exists(h.paths.request) == (name == "yes"), name
 
 
+def _asked():
+    """Mode notify, 0.15.0 found and shown, and the user clicked Install for it."""
+    h, w = Home(), Web()
+    h.tick(w, now=1000)
+    assert h.state()["state"] == "available" and not h.state().get("wanted")
+    U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+    return h, w
+
+
+def _downloads(w):
+    return sum(url.endswith(".tar.gz") for url in w.asked)
+
+
+def test_a_click_outlives_a_record_that_cannot_be_read():
+    # update.json fails before the request is taken (1), right after it (2), and at each later read
+    for nth in range(1, 60):
+        h, w = _asked()
+        with unreadable(h, nth) as seen:
+            h.tick(w, now=1001)
+        if seen[0] < nth:
+            break
+        if nth <= 2:
+            assert U.read_json(h.paths.request)["build"] == NEW and _downloads(w) == 0, nth
+        h.tick(w, now=1002)
+        h.tick(w, now=1000 + LU.RETRY_EVERY + 5)   # (a download that failed is tried again then)
+        assert h.state()["state"] == "staged" and staged_build(h) == NEW, (nth, h.state())
+        assert _downloads(w) == (1 if nth <= 2 else _downloads(w)), nth
+        assert not os.path.exists(h.paths.request) and not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)], nth
+        before = _downloads(w)
+        h.tick(w, now=1000 + LU.RETRY_EVERY + 6)
+        assert _downloads(w) == before, nth   # once: the click is used up
+    assert 2 < nth < 59
+
+
+def test_a_newer_click_is_not_replaced_by_the_one_given_back():
+    for newer in ({"action": "check"}, {"action": "install", "version": "0.15.0", "build": REPLACEMENT}):
+        h, w = _asked()
+        seen = [0]
+
+        def locked(path, *args, **kwargs):
+            if path == h.paths.state:
+                seen[0] += 1
+                if seen[0] == 2:   # the request is taken; the user clicks again before the read fails
+                    assert not os.path.exists(h.paths.request)
+                    U.write_json(h.paths.request, newer)
+                    raise PermissionError(13, "Permission denied", path)
+            return open(path, *args, **kwargs)
+        U.open = locked
+        try:
+            h.tick(w, now=1001)
+        finally:
+            del U.open
+        assert U.read_json(h.paths.request) == newer
+        assert not [n for n in os.listdir(h.root) if n.endswith(LU.TAKING)]
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        wanted = newer["action"] == "install"
+        assert h.state()["state"] == ("staged" if wanted else "available") and _downloads(w) == wanted, h.state()
+
+
 def test_another_check_leaves_an_active_download_alone():
     h = Home("auto")
 
