@@ -34,7 +34,8 @@ const started = async (got, extra = {}) => {
     const p = await startPhone({ ...extra, discord: { ...gateway(got), ...extra.discord } });
     // What crosses from Discord's engine into the runtime.
     p.crossed = [];
-    p.host.from = (from => (s, id, name, args) => { if (id === "gateway.events" && name === "event") p.crossed.push(JSON.parse(args)); return from(s, id, name, args); })(p.host.from);
+    p.crossed0 = [];
+    p.host.from = (from => (s, id, name, args) => { if (name === "server") p.crossed0.push(JSON.parse(args)[0]); if (id === "gateway.events" && name === "event") p.crossed.push(JSON.parse(args)); return from(s, id, name, args); })(p.host.from);
     p.dispatcher = socket(p);
     p.receive = async (type, d) => { const r = p.dispatcher.receiveDispatch(d, type, "analytics"); await p.settle(); return r; };
     return p;
@@ -148,7 +149,8 @@ const started = async (got, extra = {}) => {
         "stores/GuildMemberCountStore.tsx": () => ({ default: { getMemberCount: () => 12 } }),
     };
     let opened;
-    const dispatcher = { "Dispatcher.tsx": () => ({ default: { subscribe(type, fn) { if (type === "CONNECTION_OPEN") opened = fn; } } }) };
+    const on = {};
+    const dispatcher = { "Dispatcher.tsx": () => ({ default: { subscribe(type, fn) { if (type === "CONNECTION_OPEN") opened = fn; else on[type] = fn; } } }) };
     const p = await started([], { discord: { ...stores, ...dispatcher } });
     const { GuildStore, ChannelStore, PermissionStore, GuildMemberStore, FluxDispatcher } = p.shim("@webpack/common");
     const joined = [];
@@ -198,6 +200,14 @@ const started = async (got, extra = {}) => {
     check("no channels: perhaps not loaded yet", GuildStore.getGuild("60").name, undefined);
     await wait(4000);
     check("a server can have none", [GuildStore.getGuild("60").name, PermissionStore.can(VIEW, GuildStore.getGuild("60"))], ["Empty", true]);
+    const asked = () => p.crossed0.filter(x => x === "60").length;
+    const before = asked();
+    await wait(70000);
+    ok("and is asked about again, less and less often", asked() - before >= 2 && asked() - before <= 4, asked() - before);
+    cache.channels[60] = { 61: channel("61", "60") };
+    on.CHANNEL_SELECT({ guildId: "60", channelId: "61" });
+    await wait(300);
+    check("at once when the user opens it", [ChannelStore.getChannel("61")?.name, can(VIEW, "61")], ["channel 61", true]);
     check("nothing went wrong", [p.log.filter(l => l.startsWith("error")), p.failed, p.reports.filter(r => r === "server" || r === "event")], [[], [], []]);
 }
 {   // ---- Cinder fails, Discord doesn't ----

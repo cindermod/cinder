@@ -6,7 +6,7 @@
 //                    names: every command a typed "/name" can be, also those that aren't in the list.
 // From the client: run(name, args, channelId) -> true: it runs   chosen from the list; args: [{ name, value }]
 //                  typed(text, channelId) -> true: it runs       typed by hand; false: it is no command after all
-//                  refresh()                                     the user looks at the list
+//                  refresh()                                     the user looks at the list, or the client starts
 // The client must never send a command as a message. When it can't run one, the text stays in the box.
 const SUB = new Set([1, 2]), STRING = 3, FILE = 11;
 
@@ -27,7 +27,6 @@ export default host => {
     const list = () => flattened().map(({ alone, ...c }) => c);
     const names = () => [...all().keys()];
     function update() {
-        if (host.state() !== "yes") return;
         const now = [list(), names()], text = JSON.stringify(now);
         if (text !== sent && host.send("list", ...now)) sent = text;
     }

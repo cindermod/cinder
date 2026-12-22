@@ -78,6 +78,18 @@ export function start(bridge, features) {
         return there();
     }
 
+    // Loads what Discord hasn't used yet of the modules that depend on this one, the path of one with few users
+    // that are all of the same kind (icons), until the one with this path has come.
+    function loadUser(path, of, most) {
+        const number = numbers.get(of), known = new Set(numbers.values());
+        if (!metroRequire || number === undefined) return find(path);
+        for (const [id, deps] of defined) {
+            if (find(path)) break;
+            if (!known.has(id) && deps && deps.length <= most && deps.includes(number)) { touch(); try { metroRequire(id); } catch (e) { tell("report", "load"); } }
+        }
+        return find(path);
+    }
+
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
@@ -95,7 +107,7 @@ export function start(bridge, features) {
 
     for (const id of Object.keys(features)) {
         const cinder = {
-            own, value, replace, find, library, load,
+            own, value, replace, find, library, load, loadUser,
             ready: () => setState(id, "yes"),
             missing: () => setState(id, "missing"),
             // Asks the runtime and waits. undefined when it fails.
