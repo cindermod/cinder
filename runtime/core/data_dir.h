@@ -14,8 +14,8 @@ namespace plat {
 inline bool safe_base(const std::filesystem::path& dir) {
     const std::filesystem::path d = dir.lexically_normal();
     if (!d.is_absolute()) return false;
-    int parts = 0;
-    for (const auto& p : d.relative_path()) parts += !p.empty();
+    int parts = 0;   // (counted here: the rest of \\?\C:\ is a path with a root of its own)
+    for (const auto& p : d) parts += !p.empty() && p != d.root_name() && p != d.root_directory();
 #ifdef _WIN32
     // \\server\share and \\?\C:\ are roots as well: their first part still belongs to the root.
     if (d.root_name().native().starts_with(L"\\\\")) parts--;
