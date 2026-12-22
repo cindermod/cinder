@@ -65,6 +65,11 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
     log.length = 0;
     C.sync();
     ok("a plugin's own file is known once it is defined", Mine.cinderFailed && /^error Mine start: Error\n    at bundle\.mjs:\d+/.test(log[0]), log[0]);
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = 0;
+    const plugin = C.definePlugin({ name: "Nowhere", description: "d", authors: [] });
+    Error.stackTraceLimit = limit;
+    check("one that is defined where no place is known is defined all the same", plugin.name, "Nowhere");
     // ---- what can't be read ----
     const trap = get => new Proxy(new Error("SECRET"), { get, getPrototypeOf: () => { throw new Error("SECRET"); } });
     const odd = [Object.defineProperty(new Error("SECRET"), "status", { get() { throw e; } }), Object.defineProperty(new Error("SECRET"), "stack", { get() { throw e; } }), Object.assign(new Error("SECRET"), { body: Object.defineProperty({}, "code", { get() { throw e; } }) }),
