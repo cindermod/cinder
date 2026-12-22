@@ -488,13 +488,21 @@ def test_a_skip_with_the_copy_ends_after_two_weeks(copy):
 def test_a_skip_with_the_copy_ends_when_cinder_supports_the_new_build(copy, monkeypatch):
     w, looks, there = copy, [], [False]
     monkeypatch.setattr(im.Build, "signed_map", lambda b, **k: (looks.append(b.number), ({} if there[0] else None, None))[1])
-    for t in range(0, 7200, 600):
+    for t in (0, *range(0, 7200, 600)):
         assert cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + t).get("pin") == BUILD
     assert looks == [NEW, NEW]                                  # once an hour
     cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 9000, look=False)
     assert len(looks) == 2                                      # never at a start: that must not wait for a server
     there[0] = True
     assert "pin" not in cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 9000)
+
+
+def test_a_skip_that_ends_while_launcher_json_is_in_use(copy, monkeypatch):
+    w = copy
+    cinder.end_of_skip(w.a, cinder.load_config(), now=NOW)
+    monkeypatch.setattr(cinder, "set_config", lambda **k: (_ for _ in ()).throw(PermissionError(13, "in use")))
+    assert "pin" not in cinder.end_of_skip(w.a, cinder.load_config(), now=NOW + 15 * DAY)
+
 
 
 def test_the_question_comes_again_after_a_skip(copy, monkeypatch):

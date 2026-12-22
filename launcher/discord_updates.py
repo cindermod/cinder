@@ -118,7 +118,7 @@ def is_newer(build, than):
     return bool(a) and (b is None or a > b)
 
 
-def _since(st, key, now):
+def since(st, key, now):
     """Seconds since st[key], or None when there is no such time or the clock was set back."""
     t = st.get(key)
     return now - t if isinstance(t, (int, float)) and not isinstance(t, bool) and 0 <= now - t else None
@@ -128,7 +128,7 @@ def decide(st, installed, now):
     """(whether Discord's updater has to wait, "ask" when the user has to be asked now or "say" when it is
     let go without an answer, why). st: what is
     remembered; installed: the number of the installed build."""
-    checked = _since(st, "checked", now)
+    checked = since(st, "checked", now)
     if checked is None or checked > BLIND_AFTER:
         return False, None, "Discord's feed hasn't answered for days"
     build = st.get("build")
@@ -136,12 +136,12 @@ def decide(st, installed, now):
         return True, None, "nothing new"        # the next one is found out here first
     if st.get("supported"):
         return False, None, f"Cinder supports {build}"
-    choice, chosen = st.get("choice"), _since(st, "at", now)
+    choice, chosen = st.get("choice"), since(st, "at", now)
     if choice in (NOW, UNINSTALL):
         return False, None, f"the user wants {build} now"
     if choice == SKIP and chosen is not None and chosen < ASK_AGAIN:
         return True, None, f"{build} is skipped"
-    asked, shown = _since(st, "asked", now), _since(st, "shown", now)
+    asked, shown = since(st, "asked", now), since(st, "shown", now)
     if choice == SKIP:                          # its 14 days are over: a new question, not an old one
         asked = shown = None
     if asked is not None and asked >= NO_ANSWER:
@@ -151,7 +151,7 @@ def decide(st, installed, now):
 
 def look_for_map(st, build, now):
     """Whether it is time to ask for a signed map of this build."""
-    looked = _since(st, "looked", now)
+    looked = since(st, "looked", now)
     return st.get("build") != build or not st.get("supported") and (looked is None or looked >= MAP_EVERY)
 
 
@@ -166,7 +166,7 @@ def found(st, build, supported, now):
 
 def asked(st, now):
     """st when the question is shown."""
-    again = _since(st, "asked", now) is None or st.get("choice") == SKIP
+    again = since(st, "asked", now) is None or st.get("choice") == SKIP
     st = {k: v for k, v in st.items() if k not in ("choice", "at")} if again else dict(st)
     return {**st, "asked": int(now) if again else st["asked"], "shown": int(now)}
 
@@ -188,6 +188,6 @@ def status(st, installed, now):
     hold, _, _ = decide(st, installed, now)
     if not hold:
         return f"Discord {build} is out; Discord installs it by itself"
-    if st.get("choice") == SKIP and _since(st, "at", now) is not None:
+    if st.get("choice") == SKIP and since(st, "at", now) is not None:
         return f"Discord {build} is out; skipped on {day(st['at'])}, asked again on {day(st['at'] + ASK_AGAIN)}"
     return f"Discord {build} is out, and Cinder doesn't support it yet; waiting for your answer"

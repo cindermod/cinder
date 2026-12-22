@@ -1959,20 +1959,24 @@ def end_of_skip(a, cfg, now=None, look=True):
             not discord_updates.is_newer(newest.removeprefix("phoenix-"), pin.removeprefix("phoenix-")):
         return cfg
     st = load_state().get("skipped")
-    if not isinstance(st, dict) or st.get("pin") != pin or discord_updates._since(st, "at", now) is None:
+    if not isinstance(st, dict) or st.get("pin") != pin or discord_updates.since(st, "at", now) is None:
         st = {"pin": pin, "at": int(now)}
         update_state(lambda s: s.__setitem__("skipped", st))
-    why = None
-    if discord_updates._since(st, "at", now) >= discord_updates.ASK_AGAIN:
+    why, looked = None, discord_updates.since(st, "looked", now)
+    if discord_updates.since(st, "at", now) >= discord_updates.ASK_AGAIN:
         why = "two weeks are over"
-    elif look and (discord_updates._since(st, "looked", now) or discord_updates.MAP_EVERY) >= discord_updates.MAP_EVERY:
+    elif look and (looked is None or looked >= discord_updates.MAP_EVERY):
         update_state(lambda s: s.__setitem__("skipped", {**st, "looked": int(now)}))
         if in_place_build(os.path.join(a.source, newest), a).signed_map()[0] is not None:
             why = f"Cinder supports {newest} now"
     if why is None:
         return cfg
     log.info("the skipped Discord update comes back (%s): %s is no longer kept", why, pin)
-    set_config(pin=None)
+    try:
+        set_config(pin=None)
+    except OSError as e:        # somebody has launcher.json open: Discord starts all the same
+        log.warning("launcher.json can't be changed now: %s", e)
+        return {k: v for k, v in cfg.items() if k != "pin"}
     update_state(lambda s: s.pop("skipped", None))
     return load_config()
 
