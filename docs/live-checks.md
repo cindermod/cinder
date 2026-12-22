@@ -5,6 +5,8 @@ live. Each list is what to do in Phoenix with Cinder (Windows) and what should h
 plugin passes, drop it here and change its rows to "checked live". Plugins with an open PR keep
 their live check in the PR.
 
+For a shared Windows test session, start with the [grouped checklist](live-session.md). It covers setup, expected results and cleanup for merged changes and separate PR builds.
+
 Most need a second account: "the alt" below.
 
 ## NoOnboardingDelay (stock: nothing to check in Cinder)
