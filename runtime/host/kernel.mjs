@@ -11,6 +11,7 @@
 //   send(session, feature, name, args)   to the system (session 0) or to a client. args is JSON text.
 //              Returns JSON text, or nothing. Only the system may answer with a value.
 //   log(level, text), report(word)
+//   trial      only in a test build: { "gateway.inject": ["PreviewMessage"] }, what is tried and with which plugins
 //
 // The native side calls the returned object (globalThis.__host):
 //   connect(client, ids, session)        a client of Discord's started ("react-native", "phoenix") that has
@@ -117,6 +118,8 @@ export function createHost(link, features, contract) {
             // A fixed word for diagnostics. Never anything from Discord.
             report: word => link.report?.(word),
             state: () => stateOf(id),
+            // In a test build that tries this feature: whether the plugin whose code runs is the one it is for.
+            mayUse: () => !link.trial?.[id] || link.trial[id].includes(globalThis.__cinder?.currentOwner?.()),
             log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
         }));
     }
