@@ -772,6 +772,11 @@ void ui_inject_set(const std::string& name, const std::string& json) {
         if (name == "message-top") g_message_top = node != nullptr;
     }
     native_page_request_redraw();
+#ifdef _WIN32
+    // Drawn in a Cinder modal, which a forced frame does not build again (a plugin's component
+    // setting, openModal).
+    if (name.rfind("setting:", 0) == 0 || name.rfind("modal:", 0) == 0) modal_refresh_soon();
+#endif
 #ifdef __linux__
     if (name == "chatbar-buttons") modal_redraw_pane();
 #endif
