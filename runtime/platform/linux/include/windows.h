@@ -280,8 +280,10 @@ inline LONG_PTR GetWindowLongPtrW(HWND, int) { return 0; }
 #define VK_SHIFT 0x10
 #define VK_CONTROL 0x11
 #define VK_MENU 0x12
-inline short GetKeyState(int) { return 0; }
-inline short GetAsyncKeyState(int) { return 0; }
+// Held or not (the high bit), for Backspace and the modifier keys: platform/linux/keys.cpp.
+short cinder_key_state(int vk);
+inline short GetKeyState(int vk) { return cinder_key_state(vk); }
+inline short GetAsyncKeyState(int vk) { return cinder_key_state(vk); }
 
 // ---------------------------------------------------------------- the main executable
 // Base address and mapped size of Phoenix's executable (the PIE the runtime was preloaded into).

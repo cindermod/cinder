@@ -385,7 +385,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
     cinder_symbols_load(std::move(json), exe);
     g_map_loaded = true;
-    if (MH_Initialize() != MH_OK) return;
+    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) return;
     g_mh_ready = true;
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
@@ -471,7 +471,10 @@ static DWORD WINAPI vp_main(LPVOID self) {
         cinder_symbols_load(std::move(json), exe);
     }
 #endif
-    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready) {   // Linux: platform/linux/keys.cpp may have done it already
+        MH_STATUS st = MH_Initialize();
+        if (st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return 0; }
+    }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
@@ -693,6 +696,7 @@ __attribute__((constructor)) static void cinder_linux_init() {
     if (std::wstring dir = plat::data_dir().wstring(); !dir.empty())
         g_log = _wfsopen((dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
     load_map_early();
+    { extern void linux_keys_install(); linux_keys_install(); }   // before Phoenix makes its keyboard
     cinder_fault_handler_install();
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);

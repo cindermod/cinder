@@ -1,0 +1,56 @@
+#pragma once
+// Which keys are held, from a Wayland client's wl_keyboard events (platform/linux/keys.cpp). Apart
+// from libwayland, so test/held_keys_test.cpp runs it. Events come on Phoenix's Wayland thread and
+// are read on any. Keys are evdev codes (linux/input-event-codes.h), which wl_keyboard sends as is.
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+
+// wayland-util.h's wl_array and wl_argument (stable ABI), so the build needs no Wayland headers.
+struct WlArray { size_t size, alloc; void* data; };
+union WlArgument { int32_t i; uint32_t u; const char* s; void* o; uint32_t n; WlArray* a; int32_t h; };
+
+class HeldKeys {
+public:
+    // wl_keyboard's events by number: 0 keymap, 1 enter(serial, surface, keys), 2 leave(serial,
+    // surface), 3 key(serial, time, key, state), 4 modifiers, 5 repeat_info.
+    void event(uint32_t opcode, const WlArgument* args) {
+        if (opcode == 1) {
+            clear();   // the keys held as the window gets the focus
+            if (const WlArray* keys = args[2].a; keys && keys->data)
+                for (size_t i = 0; i < keys->size / 4; i++) set(((const uint32_t*)keys->data)[i], true);
+        } else if (opcode == 2) {
+            clear();   // their releases go to another window
+        } else if (opcode == 3) {
+            set(args[2].u, args[3].u != 0);   // 0 released, 1 pressed, 2 repeated
+        }
+    }
+    bool held(uint32_t key) const {
+        return key < kKeys && (words_[key / 64].load(std::memory_order_relaxed) >> (key % 64) & 1);
+    }
+
+private:
+    static constexpr uint32_t kKeys = 768;   // KEY_MAX is 0x2ff
+    void set(uint32_t key, bool on) {
+        if (key >= kKeys) return;
+        uint64_t bit = 1ull << (key % 64);
+        if (on) words_[key / 64].fetch_or(bit, std::memory_order_relaxed);
+        else words_[key / 64].fetch_and(~bit, std::memory_order_relaxed);
+    }
+    void clear() { for (auto& w : words_) w.store(0, std::memory_order_relaxed); }
+    std::atomic<uint64_t> words_[kKeys / 64] = {};
+};
+
+// The evdev codes of a Win32 virtual key (left and right for a modifier), 0: none known.
+struct EvdevKeys { uint32_t a = 0, b = 0; };
+constexpr EvdevKeys evdev_of_vk(int vk) {
+    switch (vk) {
+        case 0x08: return {14, 0};     // VK_BACK: KEY_BACKSPACE
+        case 0x10: return {42, 54};    // VK_SHIFT: KEY_LEFTSHIFT, KEY_RIGHTSHIFT
+        case 0x11: return {29, 97};    // VK_CONTROL: KEY_LEFTCTRL, KEY_RIGHTCTRL
+        case 0x12: return {56, 100};   // VK_MENU: KEY_LEFTALT, KEY_RIGHTALT
+        case 0x5B: return {125, 0};    // VK_LWIN: KEY_LEFTMETA
+        case 0x5C: return {126, 0};    // VK_RWIN: KEY_RIGHTMETA
+    }
+    return {};
+}

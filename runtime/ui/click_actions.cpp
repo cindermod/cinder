@@ -234,11 +234,10 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
     Press p = read_press(ev, hitbox, window);
     if (!p.ok) { g_failed = true; vp_log("clicks: reading a mouse event faulted, message clicks off"); return; }
     if (!p.hovered || p.button != kButtonLeft) return;
-    #ifdef __linux__
-    // No key state to ask for: the modifiers are the window's, and Backspace is not known yet (so
-    // Backspace + click does not delete here).
+#ifdef __linux__
+    // The modifiers are the window's own, as Phoenix saw them; Backspace is asked of the platform.
     const Mods held = read_mods((const uint8_t*)window);
-    const bool back = false;
+    const bool back = (GetKeyState(VK_BACK) & 0x8000) != 0;
 #else
     // The key state of this input message, or the key's physical state (Backspace may have been
     // pressed while another window had focus, or its keydown not reached this thread yet).
