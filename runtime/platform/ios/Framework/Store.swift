@@ -4,6 +4,10 @@ import Foundation
 /// `{"plugins": {"TextReplace": {"enabled": true, "stringRules": [...]}}}`.
 /// Everything reads through to UserDefaults, so two of these with the same defaults always agree. Settings
 /// with `secret: true` are in the keychain instead, never here. Any thread.
+///
+/// The system can start the app after a reboot, before the user has unlocked the phone once. Then the saved
+/// settings look as if there were none, and whoever saves something writes over them. So until `isLocked` says
+/// no, this has no settings and takes none.
 public final class SettingsStore: @unchecked Sendable {
     public static let key = "Cinder.settings"
     /// Cinder's own settings, not a plugin's.
@@ -16,6 +20,8 @@ public final class SettingsStore: @unchecked Sendable {
     /// The names of secrets that were changed or cleared when the keychain didn't take it. It may still have the
     /// value before that one, which is never used again and is deleted as soon as that works.
     private static let outdatedSecrets = "Cinder.iOS.secretsOutdated"
+    /// There while a reset runs. If the app ends meanwhile, the next start finishes it (CinderHost).
+    static let forgetting = "Cinder.iOS.forgetting"
 
     let defaults: UserDefaults
     private let lock = NSLock()
@@ -26,13 +32,21 @@ public final class SettingsStore: @unchecked Sendable {
     private var unsaved: [String: String] = [:]   // secrets that the keychain didn't take: until the app closes
     /// Gets every secret that is read or written, for the log to leave out.
     var onSecret: ((String) -> Void)?
+    private let isLocked: () -> Bool
+    private var locked = false
 
     public convenience init(defaults: UserDefaults) { self.init(defaults: defaults, secrets: Keychain()) }
 
-    init(defaults: UserDefaults, secrets: SecretStore, secretKeys: [String: Set<String>] = Bundled.secrets) {
+    init(defaults: UserDefaults, secrets: SecretStore, secretKeys: [String: Set<String>] = Bundled.secrets, isLocked: @escaping () -> Bool = { false }) {
         self.defaults = defaults
         self.secrets = secrets
         self.secretKeys = secretKeys
+        self.isLocked = isLocked
+        locked = isLocked()
+        if !locked { tidy() }
+    }
+    /// What has to be done once, with the settings at hand.
+    private func tidy() {
         if defaults.data(forKey: Self.key) == nil { moveOldSettings() }
         // Moved, now or earlier: then they must not be moved again.
         if lock.withLock({ read(); return !root.isEmpty }) { defaults.removeObject(forKey: Self.old) }
@@ -48,17 +62,33 @@ public final class SettingsStore: @unchecked Sendable {
     /// Whether Cinder may change messages at all. On until the user switches it off.
     public var changesMessages: Bool {
         get { defaults.object(forKey: Self.changeMessages) as? Bool ?? true }
-        set { defaults.set(newValue, forKey: Self.changeMessages) }
+        set { if !stillLocked { defaults.set(newValue, forKey: Self.changeMessages) } }
+    }
+
+    /// Whether the phone hasn't been unlocked since it started.
+    var stillLocked: Bool {
+        let was = lock.withLock { () -> Bool in
+            guard locked else { return false }
+            locked = isLocked()
+            if !locked { defaults.synchronize(); changes += 1 }
+            return true
+        }
+        guard was else { return false }
+        if lock.withLock({ locked }) { return true }
+        tidy()
+        return false
     }
 
     /// Grows with every change, also one that somebody else saved.
-    var generation: Int { lock.withLock { read(); return changes } }
+    var generation: Int { _ = stillLocked; return lock.withLock { read(); return changes } }
 
     /// Without its secrets, so nothing that saves or shows all of a plugin's settings has them.
     func plugin(_ name: String) -> [String: Any]? {
-        lock.withLock { read(); return ((root["plugins"] as? [String: Any])?[name] as? [String: Any])?.filter { !isSecret(name, $0.key) } }
+        if stillLocked { return nil }
+        return lock.withLock { read(); return ((root["plugins"] as? [String: Any])?[name] as? [String: Any])?.filter { !isSecret(name, $0.key) } }
     }
     func value(_ plugin: String, _ key: String) -> Any? {
+        if stillLocked { return nil }
         guard isSecret(plugin, key) else { return self.plugin(plugin)?[key] }
         let text = lock.withLock { () -> String? in
             read()
@@ -123,22 +153,26 @@ public final class SettingsStore: @unchecked Sendable {
     /// The names of everything Cinder has in the defaults and in the keychain. What can't be looked at counts as there.
     var stored: [String] {
         // "Cinder.test." is given at launch, not stored.
-        defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("Cinder.") && !$0.hasPrefix("Cinder.test.") }.sorted()
+        defaults.dictionaryRepresentation().keys.filter { $0.hasPrefix("Cinder.") && !$0.hasPrefix("Cinder.test.") && $0 != Self.forgetting }.sorted()
             + (secrets.accounts?.map { "keychain: " + $0 }.sorted() ?? ["keychain"])
     }
     /// Deletes all of that. `stored` says whether it worked.
+    static func wipe(_ defaults: UserDefaults, _ secrets: SecretStore) {
+        for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("Cinder.") && key != forgetting { defaults.removeObject(forKey: key) }
+        _ = secrets.removeAll()
+    }
     func forget() {
         lock.withLock {
-            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("Cinder.") { defaults.removeObject(forKey: key) }
+            Self.wipe(defaults, secrets)
             root = [:]
             data = nil
             unsaved = [:]
             changes += 1
-            _ = secrets.removeAll()
         }
     }
 
     func set(_ plugin: String, _ key: String, _ value: Any) {
+        if stillLocked { return }
         if isSecret(plugin, key), let text = value as? String { onSecret?(text) }
         lock.withLock {
             read()
