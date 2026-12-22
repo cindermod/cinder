@@ -245,6 +245,26 @@ def test_no_feed_for_days_lets_go(r):
     assert r.go() == "waits"
 
 
+@pytest.mark.parametrize("program", [r"C:\Users\x\Downloads\DiscordSetup.exe", r"C:\Users\x\Downloads\DiscordSetup (1).exe", "Update.exe",
+                                     "updater_bootstrap.exe"])
+def test_discords_own_setup_goes_first(r, program):
+    """Reinstalling, repairing and removing Discord needs the same lock."""
+    path = program if ":" in program else os.path.join(r.w.source, program)
+    assert r.go() == "waits"
+    changed = cinder.discord_changed(r.a)
+    r.w.procs = {9: path}
+    assert changed() and r.go(5) == "works"
+    r.w.procs = {9: r"C:\Program Files\Other\Update.exe"}
+    assert r.go(5) == "waits"
+
+
+def test_no_discord_no_lock(r):
+    assert r.go() == "waits"
+    os.rename(r.w.src, r.w.src + "-gone")
+    r.go(5)
+    assert not r.u.hold.held
+
+
 def test_in_place_off_lets_go(r):
     assert r.go() == "waits"
     r.w.config()

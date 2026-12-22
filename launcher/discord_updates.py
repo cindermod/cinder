@@ -37,6 +37,19 @@ SHOW_AGAIN = DAY            # a question that was closed without an answer comes
 NO_ANSWER = 3 * DAY         # no answer is not a skip: Discord updates then
 
 
+def setup_runs(source, procs):
+    """Whether Discord is being installed, repaired or removed right now (procs: updater.process_paths()).
+    That needs the same lock, and it is what the user wants at this moment."""
+    root = os.path.normcase(os.path.realpath(source)) + os.sep
+    for p in procs.values():
+        name = os.path.basename(p).lower()
+        if name.startswith("discord") and "setup" in name:
+            return True
+        if name in ("update.exe", "updater_bootstrap.exe") and os.path.normcase(os.path.realpath(p)).startswith(root):
+            return True
+    return False
+
+
 class Hold:
     """Discord's updater waits while this is taken. Use it from one thread."""
 

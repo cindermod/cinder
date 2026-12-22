@@ -128,6 +128,7 @@ Nobody is held on an old Discord for long:
 | The window is closed without an answer | It comes back a day later. After 3 days without an answer Discord updates |
 | The feed doesn't answer for 3 days | Discord updates by itself |
 | Cinder is gone, or in-place is off | Discord updates by itself |
+| Discord's own setup runs (install, repair, remove) | Cinder lets go within seconds |
 
 `--doctor` names an update that is held back. The installer's own question about new builds (`-CheckUpdate`) isn't asked in place.
 

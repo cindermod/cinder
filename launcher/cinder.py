@@ -706,7 +706,8 @@ def start_refused(exe):
     except OSError as e:
         return f"Windows doesn't let the changed Discord.exe start ({e.strerror or e})"
     p.kill()
-    p.wait(timeout=30)
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        p.wait(timeout=30)
     return None
 
 
@@ -1405,8 +1406,8 @@ def discord_changed(a):
             installed = st.st_mtime_ns, st.st_size
         except OSError:
             installed = None
-        d = load_state()["discord_update"]
-        return installed, discord_open(a.source), d.get("choice"), d.get("at")
+        d, procs = load_state()["discord_update"], updater.process_paths()
+        return installed, inplace_mode.discord_open(a.source, procs), d.get("choice"), d.get("at"), discord_updates.setup_runs(a.source, procs)
     before = look()
 
     def changed():
@@ -1780,6 +1781,8 @@ class DiscordUpdates:
             self.end()
             self.hold = discord_updates.Hold(a.source)
         had = self.hold.held
+        if name is None or discord_updates.setup_runs(a.source, updater.process_paths()):
+            wait, ask, why = False, None, "Discord is being installed or removed"
         if wait:
             self.hold.take()        # (False: Discord's updater is at work; the next round tries again)
         else:
