@@ -326,6 +326,9 @@ std::string arg_str(JSContext* ctx, JSValueConst v) {
     if (s) JS_FreeCString(ctx, s);
     return utf8_from_js(std::move(out));   // it may go to Phoenix, or into settings.json as a key
 }
+// An argument made by JSON.stringify: its text, with half a surrogate pair repaired, and parsed.
+std::string arg_json_text(JSContext* ctx, JSValueConst v) { return json_from_js(arg_str(ctx, v)); }
+json arg_json(JSContext* ctx, JSValueConst v) { return json::parse(arg_json_text(ctx, v), nullptr, false); }
 
 JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string level = argc > 0 ? arg_str(ctx, argv[0]) : "log";
@@ -392,7 +395,7 @@ JSValue n_plugin_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 }
 JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
-    json v = json::parse(json_from_js(arg_str(ctx, argv[2])), nullptr, false);
+    json v = arg_json(ctx, argv[2]);
     if (v.is_discarded()) return JS_FALSE;
     return JS_NewBool(ctx, cinder_setting_set(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str(), v));
 }
@@ -419,7 +422,7 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (h && !h->portable && !cinder_native_helpers_ready())
         return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
     if (!h) return JS_ThrowReferenceError(ctx, "%s has no native helper %s", plugin.c_str(), name.c_str());
-    json args = json::parse(arg_str(ctx, argv[2]), nullptr, false);
+    json args = arg_json(ctx, argv[2]);
     if (!args.is_array()) args = json::array();
     std::string s;
     try {
@@ -443,7 +446,7 @@ JSValue n_theme_tokens(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 JSValue n_theme_plugin_colors(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_NewInt32(ctx, -1);
     std::string plugin = arg_str(ctx, argv[0]);
-    json j = json::parse(arg_str(ctx, argv[1]), nullptr, false);
+    json j = arg_json(ctx, argv[1]);
     if (plugin.empty() || !j.is_object()) return JS_NewInt32(ctx, -1);
     std::vector<std::pair<std::string, uint32_t>> colours[2];
     const char* keys[2] = {"dark", "light"};
@@ -488,7 +491,7 @@ JSValue n_notice_show(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
 // Vencord hidden() / disabled() function hides or disables now.
 JSValue n_option_state(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 2) return JS_UNDEFINED;
-    json st = json::parse(arg_str(ctx, argv[1]), nullptr, false);
+    json st = arg_json(ctx, argv[1]);
     auto keys = [&](const char* name) {
         std::vector<std::string> list;
         if (st.is_object() && st[name].is_array())
@@ -514,7 +517,7 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
             post([plugin, open] { call_cinder("settingsExpanded", {plugin, open ? "1" : ""}); });
         });
     }
-    ui_inject_set(arg_str(ctx, argv[0]), json_from_js(arg_str(ctx, argv[1])));
+    ui_inject_set(arg_str(ctx, argv[0]), arg_json_text(ctx, argv[1]));
     return JS_UNDEFINED;
 }
 // draftText(): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore).
@@ -570,7 +573,7 @@ JSValue n_channel_list_rows(JSContext* ctx, JSValueConst, int, JSValueConst*) { 
 // every one at once; core/asset_overrides.cpp). With no argument only asks. True when the hook is on.
 JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NewBool(ctx, asset_overrides_active());
-    return JS_NewBool(ctx, asset_overrides_set(arg_str(ctx, argv[0])));
+    return JS_NewBool(ctx, asset_overrides_set(arg_json_text(ctx, argv[0])));
 }
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
 // only for now: the patcher finds asset_embedded_get only in the Windows build).
@@ -586,7 +589,7 @@ JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*)
 // start. With no argument only asks. True when this build shows them.
 JSValue n_loading_quotes(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NewBool(ctx, loading_quotes_active());
-    return JS_NewBool(ctx, loading_quotes_set(arg_str(ctx, argv[0])));
+    return JS_NewBool(ctx, loading_quotes_set(arg_json_text(ctx, argv[0])));
 }
 // loadingQuotesPlatform(): whether this platform's Cinder can show them at all (Windows only for
 // now: the patcher finds loading_tip_text only in the Windows build).
@@ -618,7 +621,7 @@ JSValue n_notif_log_add(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
     if (argc < 1) return JS_UNDEFINED;
     int limit = 50;
     if (argc > 1) JS_ToInt32(ctx, &limit, argv[1]);
-    cinder_notif_log_add(arg_str(ctx, argv[0]), limit);
+    cinder_notif_log_add(arg_json_text(ctx, argv[0]), limit);
     return JS_UNDEFINED;
 }
 JSValue n_notif_log_get(JSContext* ctx, JSValueConst, int, JSValueConst*) {
@@ -729,7 +732,7 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]), url = arg_str(ctx, argv[2]);
     std::vector<std::pair<std::string, std::string>> headers;
     bool bad_header = false;
-    json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
+    json h = arg_json(ctx, argv[3]);
     if (h.is_object())
         for (auto& [k, v] : h.items()) {
             if (!v.is_string()) continue;
@@ -1216,7 +1219,7 @@ void dev_reload() {
             continue;
         }
         // Its flux / gateway / menu declarations may have changed: native asks for those types.
-        json described = json::parse(call_cinder("describe", {}), nullptr, false);
+        json described = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
         for (const json& n : names) {
             std::string name = n.is_string() ? n.get<std::string>() : std::string();
             bool known = false;

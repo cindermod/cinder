@@ -9,6 +9,7 @@
 #include "core/smolstr.h"
 #include "core/symbols.h"
 #include "core/toast.h"
+#include "core/utf8_text.h"
 #include "platform/mac/guard_mac.h"
 #include "ui/native_page.h"
 #include <atomic>
@@ -94,7 +95,7 @@ void toast_show(const std::string& text, int kind) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_queue.size() >= 16) g_queue.pop_front();
-        g_queue.push_back({text.substr(0, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
+        g_queue.push_back({utf8_cut(text, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
         g_pending = true;
     }
     // The UI thread drains on its next frame, which this forces (platform/mac/frame_mac.mm). On a
