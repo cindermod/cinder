@@ -808,7 +808,8 @@ def map_problems(rows, args):
             for level, name, why in rows if level in stop]
 
 
-def print_maps(rows, args, out=sys.stdout):
+def print_maps(rows, args, out=None):
+    out = out or sys.stdout
     print("Patch maps that are behind this commit's finders:" if rows else
           "Patch maps: the published ones are up to date with this commit's finders.", file=out)
     stop = map_problems(rows, args)
