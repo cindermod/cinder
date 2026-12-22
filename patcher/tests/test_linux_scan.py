@@ -5,15 +5,14 @@ Whether the real cinder-scan finds the same as the Python finders is scanner/tes
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_scan.py`.
 """
-import json, os, sys, tempfile, time
+import json, os, sys, tempfile, time, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
-import pytest  # noqa: E402
 
 # For tests that run the stand-in scanner: a #! script, which Windows cannot start.
-runs_scanner = pytest.mark.skipif(os.name == "nt", reason="Linux only: the stand-in cinder-scan is a #! script, which Windows cannot run")
+runs_scanner = unittest.skipIf(os.name == "nt", "Linux only: the stand-in cinder-scan is a #! script, which Windows cannot run")
 
 linux.notify = lambda *a, **k: None   # no notify-send from the tests
 
@@ -286,5 +285,8 @@ def test_without_a_scanner_it_says_how_to_get_one():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
     print("ok")
