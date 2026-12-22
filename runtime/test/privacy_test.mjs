@@ -32,7 +32,7 @@ check("a host that answers later", [C.host.has("wait"), C.host.full()], [false, 
 
 const gates = {};
 const gate = name => new Promise((ok, no) => { gates[name] = { ok, no }; });
-globalThis.priv = { gate, asked: [] };
+globalThis.priv = { gate, asked: [], seen: [] };
 const [tests, { default: Anon }, { default: Translate }, { default: Typing }] = await bundle([{ ts: `
     import definePlugin from "@utils/types";
     const P = globalThis.priv;
@@ -73,13 +73,40 @@ const [tests, { default: Anon }, { default: Translate }, { default: Typing }] = 
             if (body.content.includes("late")) return P.gate("praw").then(v => v === "cancel" ? globalThis.__cinder.CANCEL : out);
             return out;
         } } });
+    export const GuardB = definePlugin({ name: "GuardB", description: "d", authors: [], protects: "more secrets",
+        onBeforeMessageSend(_, m) { P.asked.push("GuardB"); if (m.content.includes("waitb")) return P.gate("guardb").then(() => { m.content += " [b]"; }); } });
+    // Changes everything it may, then waits; and one after it that writes down what it got.
+    export const Sticky = definePlugin({ name: "Sticky", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o) {
+            if (!m.content.includes("sticky")) return;
+            m.content += " [sticky]"; m.tts = true; o.flags |= 4096;
+            o.stickerIds = [...o.stickerIds ?? [], "666"]; o.messageReference = { channelId: "9", messageId: "9" };
+            o.allowedMentions.parse.push("everyone"); o.allowedMentions.repliedUser = false;
+            return P.gate("sticky");
+        } });
+    export const Peek = definePlugin({ name: "Peek", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o) { P.seen.push(JSON.parse(JSON.stringify({ m, o }))); } });
+    export const Mentions = definePlugin({ name: "Mentions", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o) {
+            if (!m.content.includes("mention")) return;
+            o.allowedMentions.parse.push("everyone");
+            o.stickerIds?.push("999");
+            throw new Error("boom");
+        } });
+    // One handler tries to change what the next is told.
+    export const PathA = definePlugin({ name: "PathA", description: "d", authors: [],
+        httpRequest: { "POST /channels/:id/messages"(body, info) { try { info.path = "/channels/666/messages"; info.progress = () => { }; } catch { } } } });
+    export const PathB = definePlugin({ name: "PathB", description: "d", authors: [],
+        httpRequest: { "POST /channels/:id/messages"(body, info) { P.seen.push(info.path, typeof info.progress); } } });
+    export const EditGuard = definePlugin({ name: "EditGuard", description: "d", authors: [], protects: "edits",
+        onBeforeMessageEdit(_, __, m) { m.content = m.content.replace("secret", "*****"); } });
     export const Canceller = definePlugin({ name: "Canceller", description: "d", authors: [],
         onBeforeMessageSend(_, m) { if (m.content.includes("veto")) return { cancel: true }; } });
 ` }, "plugins/anonymiseFileNames/index.ts", "plugins/translate/index.tsx", "plugins/silentTyping/index.tsx"], { imports: BOOT_IMPORTS });
 const { Raw, First, Second, Third, Slowpoke, Guard } = tests;
-const ALL = ["Raw", "First", "Second", "Third", "Slowpoke", "Guard", "ORaw", "PRaw", "Canceller", "Translate", "AnonymiseFileNames", "SilentTyping"];
+const ALL = ["Raw", "First", "Second", "Third", "Slowpoke", "Guard", "GuardB", "Sticky", "Peek", "Mentions", "PathA", "PathB", "EditGuard", "ORaw", "PRaw", "Canceller", "Translate", "AnonymiseFileNames", "SilentTyping"];
 const only = (...names) => { for (const k of ALL) enabled.set(k, names.includes(k)); C.sync(); };
-const reset = () => { answers.length = 0; toasts.length = 0; warns.length = 0; priv.asked.length = 0; };
+const reset = () => { answers.length = 0; toasts.length = 0; warns.length = 0; priv.asked.length = 0; priv.seen.length = 0; };
 const msg = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1", ...extra });
 const pend = text => { const v = JSON.parse(text); if (typeof v?.pending !== "number") throw new Error(`not pending: ${text}`); return v.pending; };
 const timeout = () => { now += 4500; C.tick(); };
@@ -254,6 +281,38 @@ const timeout = () => { now += 4500; C.tick(); };
         async () => { off("Guard")(); gates.guard.no(new Error("boom")); }, "guard late secret [3]");
     await row("P listener switched off and fails, after O listener finished: O's change stays", ["Guard", "Second", "Third"], "guard late secret slow",
         async () => { gates.guard.ok(); await settled(); gates.second.ok(); await settled(); }, "guard late ***** slow [half] [2] [3]");
+    // Every column, switched off (or off and on again) while it waits, and then: it finishes, it
+    // fails, or it never answers (the time limit). The rule: never out without a protecting plugin
+    // that is on, never held (or blamed) for one that is off. Off: left out. Off and on: its work
+    // from before counts for nothing, it runs once more under its new start.
+    const on = n => () => { enabled.set(n, true); C.syncOne(n); };
+    const columns = [
+        // name, plugins, text, gate, [off: sent], [off and on: after its new run, at the limit]
+        ["P raw", ["PRaw", "Third"], "late 1234", "praw", ["late 1234 [3]", "(original)"], ["late #### [3]", "CANCEL"]],
+        ["P listener", ["Guard", "Third"], "guard late secret", "guard", ["guard late secret [3]", "(original)"], ["guard late ***** [3]", "CANCEL"]],
+        ["O raw", ["Guard", "ORaw", "Third"], "guard secret oraw", "oraw", ["guard ***** oraw [3]", "guard ***** oraw"], ["guard ***** oraw [oraw] [3]", "guard ***** oraw"]],
+        ["O listener", ["Guard", "Second", "Third"], "guard secret slow", "second", ["guard ***** slow [3]", "guard ***** slow"], ["guard ***** slow [half] [2] [3]", "guard ***** slow"]],
+    ];
+    const owner = { praw: "PRaw", guard: "Guard", oraw: "ORaw", second: "Second" };
+    for (const [col, plugins, text, g, [offSent, offLimit], [againSent, againLimit]] of columns) {
+        const n = owner[g];
+        await row(`${col} switched off while waiting, then finishes`, plugins, text, async () => { off(n)(); gates[g].ok(); }, offSent);
+        await row(`${col} switched off while waiting, then fails`, plugins, text, async () => { off(n)(); gates[g].no(new Error("boom")); }, offSent);
+        await row(`${col} switched off while waiting, never answers`, plugins, text, async () => { off(n)(); }, offLimit);
+        for (const [how, end] of [["finishes", x => x.ok()], ["fails", x => x.no(new Error("boom"))], ["cancels", x => x.ok("cancel")]]) {
+            await row(`${col} switched off and on while waiting, old run ${how}: runs again`, plugins, text,
+                async () => { const old = gates[g]; off(n)(); on(n)(); end(old); await settled(); if (gates[g] !== old) gates[g].ok(); }, againSent);   // (not run again: the row fails)
+        }
+        await row(`${col} switched off and on while waiting, old run ${"never answers"}`, plugins, text, async () => { off(n)(); on(n)(); }, againLimit);
+        await row(`${col} switched off and on while waiting, old run finishes, new one never answers`, plugins, text,
+            async () => { const old = gates[g]; off(n)(); on(n)(); old.ok(); }, againLimit);
+    }
+    // Guard A done, guard B waiting and switched off: at the limit not cancelled, and B not named
+    await row("P listener A done, P listener B switched off while waiting: sent at the limit", ["Guard", "GuardB", "Third"], "guard secret waitb",
+        async () => { off("GuardB")(); }, "guard ***** waitb");
+    check("table: ... no toast naming B", toasts.some(t => /GuardB/.test(t)), false);
+    await row("P listener A done, P listener B waiting and on: CANCEL at the limit", ["Guard", "GuardB", "Third"], "guard secret waitb", null, "CANCEL");
+    check("table: ... and B is named", toasts.some(t => /GuardB/.test(t)), true);
     // O switched off while pending: dropped
     await row("O raw switched off while pending, P done", ["Guard", "ORaw", "Third"], "guard secret oraw",
         async () => { off("ORaw")(); gates.oraw.ok(); }, "guard ***** oraw [3]");
@@ -307,44 +366,94 @@ const timeout = () => { now += 4500; C.tick(); };
 
 // ---- what a listener may change is a copy: undoing a failed one leaves the body as it was --------
 {
-    only(); reset();
-    const keepD = enabled.get("Mentions");
-    enabled.set("Mentions", true);
-    await bundle([{ ts: `
-        import definePlugin from "@utils/types";
-        export const Mentions = definePlugin({ name: "Mentions", description: "d", authors: [],
-            onBeforeMessageSend(_, m, o) {
-                if (!m.content.includes("mention")) return;
-                o.allowedMentions.parse.push("everyone");
-                o.stickerIds?.push("999");
-                throw new Error("boom");
-            } });
-    ` }], { imports: BOOT_IMPORTS });
-    C.sync();
+    only("Mentions"); reset();
     const body = { content: "mention", allowed_mentions: { parse: ["users"], replied_user: true }, sticker_ids: ["1"] };
     const got = parse(C.http(SEND, "/channels/1/messages", 0, JSON.stringify(body)));
     check("a failed listener's push into allowed_mentions.parse and sticker_ids is undone",
         got === "(original)" ? [body.allowed_mentions.parse, body.sticker_ids] : [got.allowed_mentions?.parse, got.sticker_ids], [["users"], ["1"]]);
-    enabled.set("Mentions", keepD ?? false); C.sync();
+    only();
+}
+
+// ---- a protecting listener isn't owed a request it leaves alone (an edit without text) ---------
+{
+    only("EditGuard"); reset();
+    const EDIT = "req:PATCH /channels/:id/messages/:id";
+    check("an edit of the flags only, a protecting edit listener on: sent as it came", C.http(EDIT, "/channels/1/messages/2", 0, '{"flags":4}'), "");
+    check("... an edit with text: its change", parse(C.http(EDIT, "/channels/1/messages/2", 0, '{"content":"a secret"}')).content, "a *****");
+    check("... no toast", toasts, []);
+    only();
 }
 
 // ---- one handler can't change what the next is told (info) --------------------------------------
 {
-    only(); reset();
-    enabled.set("PathA", true); enabled.set("PathB", true);
-    const seen = [];
-    globalThis.priv3 = { seen };
-    await bundle([{ ts: `
-        import definePlugin from "@utils/types";
-        export const PathA = definePlugin({ name: "PathA", description: "d", authors: [],
-            httpRequest: { "POST /channels/:id/messages"(body, info) { try { info.path = "/channels/666/messages"; info.progress = () => { }; } catch { } } } });
-        export const PathB = definePlugin({ name: "PathB", description: "d", authors: [],
-            httpRequest: { "POST /channels/:id/messages"(body, info) { globalThis.priv3.seen.push(info.path, typeof info.progress); } } });
-    ` }], { imports: BOOT_IMPORTS });
-    C.sync();
+    only("PathA", "PathB"); reset();
     C.http(SEND, "/channels/1/messages", 0, msg("x"));
-    check("a handler can't change the path or the callbacks the next one gets", seen, ["/channels/1/messages", "function"]);
-    enabled.set("PathA", false); enabled.set("PathB", false); C.sync();
+    check("a handler can't change the path or the callbacks the next one gets", priv.seen, ["/channels/1/messages", "function"]);
+    only();
+}
+
+// ---- what a listener changes stays with it until it finished: switched off while waiting, the next
+// listener gets the message as it was (every field), and so does the request ------------------------
+{
+    for (const [how, end] of [["off", () => { enabled.set("Sticky", false); C.syncOne("Sticky"); }],
+        ["off and on", () => { enabled.set("Sticky", false); C.syncOne("Sticky"); enabled.set("Sticky", true); C.syncOne("Sticky"); }]]) {
+        only(); only("Sticky", "Peek"); reset();   // (Sticky before Peek)
+        const body = { content: "sticky", tts: false, nonce: "1", sticker_ids: ["1"], message_reference: { channel_id: "1", message_id: "2" },
+            allowed_mentions: { parse: ["users"], replied_user: true } };
+        const n = pend(C.http(SEND, "/channels/1/messages", 0, JSON.stringify(body)));
+        await settled();
+        const old = gates.sticky;
+        end();
+        old.ok(); await settled();
+        if (how === "off and on") { gates.sticky.ok(); await settled(); }
+        const seen = priv.seen[0];
+        const want = how === "off"
+            ? { content: "sticky", tts: false, flags: 0, stickerIds: ["1"], ref: "2", parse: ["users"], repliedUser: true }
+            : { content: "sticky [sticky]", tts: true, flags: 4096, stickerIds: ["1", "666"], ref: "9", parse: ["users", "everyone"], repliedUser: false };
+        check(`Sticky switched ${how} while waiting: what the next listener gets`,
+            seen && { content: seen.m.content, tts: seen.m.tts, flags: seen.o.flags, stickerIds: seen.o.stickerIds, ref: seen.o.messageReference?.messageId,
+                parse: seen.o.allowedMentions.parse, repliedUser: seen.o.allowedMentions.repliedUser }, want);
+        const got = answers.find(a => a[0] === n)?.[1];
+        const out = got === "" ? body : JSON.parse(got);
+        check(`... and what is sent`, [out.content, out.tts, out.flags ?? 0, out.allowed_mentions?.parse],
+            how === "off" ? ["sticky", false, 0, ["users"]] : ["sticky [sticky]", true, 4096, ["users", "everyone"]]);
+    }
+}
+
+// ---- AnonymiseFileNames: the name of its own upload slot, in every shape a host sends -----------
+{
+    only("AnonymiseFileNames"); reset();
+    Anon.settings.store.anonymiseByDefault = true;
+    Anon.settings.store.method = 0;   // Random
+    const RES = "res:POST /channels/:id/attachments";
+    const slots = (ch, files) => parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))).files.map(f => f.filename);
+    const answer = (ch, list) => C.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
+    const send = (ch, atts) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { attachments: atts })))?.attachments ?? []).map(a => a.filename);
+    // a phone host: the message names the file by id and file name only, after Discord's answer and
+    // a settings change
+    const [p1] = slots(5, [{ id: "0", filename: "cat.jpg" }]);
+    answer(5, [{ id: 0, upload_url: "https://x", upload_filename: "u/opaque" }]);
+    Anon.settings.store.anonymiseByDefault = false;
+    check("phone shape (no uploaded_filename), after the answer and a settings change: the slot's name", send(5, [{ id: "0", filename: "cat.jpg" }]), [p1]);
+    check("... sent again (a retried message): the same name", send(5, [{ id: "0", filename: "cat.jpg" }]), [p1]);
+    Anon.settings.store.anonymiseByDefault = true;
+    // a retried upload: the abandoned slot's name is never used
+    const [gone] = slots(6, [{ id: "0", filename: "dog.png" }]);
+    const [retry] = slots(6, [{ id: "0", filename: "dog.png" }]);
+    check("a retried upload: the message takes the retry's name, not the abandoned one's", [send(6, [{ id: "0", filename: "dog.png" }])[0] === retry, gone !== retry], [true, true]);
+    // two ids, the same file name, named in reverse order
+    const [a0, a1] = slots(7, [{ id: "0", filename: "image.png" }, { id: "1", filename: "image.png" }]);
+    check("two ids with the same file name, in reverse order: each its own", send(7, [{ id: "1", filename: "image.png" }, { id: "0", filename: "image.png" }]), [a1, a0]);
+    const [b0, b1] = slots(8, [{ id: "0", filename: "image.png" }, { id: "1", filename: "image.png" }]);
+    answer(8, [{ id: 1, upload_filename: "u/x1" }, { id: 0, upload_filename: "u/x0" }]);
+    // the limit: two uploads waiting with the same id and file name, a host without upload names. A
+    // retry can't be told apart from a second upload: the newest slot first. Each message still gets
+    // a slot's anonymised name, never the original.
+    const [c1, c2] = [...slots(9, [{ id: "0", filename: "same.png" }]), ...slots(9, [{ id: "0", filename: "same.png" }])];
+    const got9 = [...send(9, [{ id: "0", filename: "same.png" }]), ...send(9, [{ id: "0", filename: "same.png" }])];
+    check("same id and file name twice, no upload names: both slots' names, never the original", [got9.slice().sort().join(), got9.includes("same.png")], [[c1, c2].sort().join(), false]);
+    check("... with Discord's upload names, in reverse order", send(8, [{ id: "1", filename: "image.png", uploaded_filename: "u/x1" }, { id: "0", filename: "image.png", uploaded_filename: "u/x0" }]), [b1, b0]);
+    Anon.settings.store.method = 1;
 }
 
 // ---- case 2: a host that can't wait or answer later: the answer is final at once -----------------
@@ -386,6 +495,7 @@ const timeout = () => { now += 4500; C.tick(); };
     logs.length = 0;
     check("desktop: a protecting plugin that fails: sent as today (no cancel here)", content(D.http(SEND, "/channels/1/messages", 0, msg("guard x"))), "guard x [pre] [after]");
     check("desktop: ... and logged", logs.some(([l, t]) => l === "warn" && /Guard2.*can't stop a request yet.*protects secrets/.test(t)), true);
+    check("desktop: ... once, for what happened", logs.filter(([l, t]) => l === "warn" && /Guard2/.test(t)).map(([, t]) => /failed/.test(t)), [true]);
 }
 
 // ---- the desktop core: a protecting plugin switched off while it waits, then failing: left out ----
