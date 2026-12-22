@@ -40,11 +40,11 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `rest` | 22 | 0 | S | Discord’s HTTP module. |
 | `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
 | `http.response` | 12 | 1 | M | Discord’s HTTP module. |
-| `gateway.inject` | 11 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
+| `gateway.inject` | 11 | 2 | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. |
 | `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
 | `fetch` | 10 | 0 | S | No hook. The system’s HTTP client. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
-| `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. |
+| `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. |
 | `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
 | `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |

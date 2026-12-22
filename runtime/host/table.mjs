@@ -22,6 +22,13 @@ for (const [name, fields] of [...Object.entries(gateway.shapes), ...Object.entri
     if (NEVER.test(f.split(":")[0])) problems.push(`gateway.json: ${name} must not pass on ${f}`);
 try { makeFilter(gateway); } catch (e) { problems.push(e.message); }
 
+// What plugins may change: only fields they may see, and each for a plugin that says it needs that.
+for (const [kind, events] of Object.entries(JSON.parse(read("changes.json")))) for (const [type, fields] of Object.entries(events)) for (const [field, names] of Object.entries(fields)) {
+    const seen = [gateway.events[type] ?? []].flat().flatMap(n => gateway.shapes[n] ?? [n]).map(n => n.split(":")[0]);
+    if (field !== "drop" && !seen.includes(field)) problems.push(`changes.json: gateway.json doesn't name ${field} of ${type}`);
+    for (const n of names) if (![...plugins[n]?.needs ?? [], ...plugins[n]?.also ?? []].includes(`gateway.${kind}`)) problems.push(`changes.json: ${n} doesn't need gateway.${kind} (${type} ${field})`);
+}
+
 const ids = new Set([...features, ...closed].map(f => f.id));
 const folders = readdirSync(at("../plugins"), { withFileTypes: true }).filter(d => d.isDirectory()).map(d => d.name);
 const unknown = folders.filter(f => !plugins[f]);
