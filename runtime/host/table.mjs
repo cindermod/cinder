@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 
 const at = p => fileURLToPath(new URL(p, import.meta.url));
 const read = p => readFileSync(at(p), "utf8").replace(/\r\n/g, "\n");
-const { features, hooks, choices, itself, closed } = JSON.parse(read("contract.json"));
+const { features, hooks, choices, itself, closed, protects } = JSON.parse(read("contract.json"));
 const decided = JSON.parse(read("plugins.json"));
 const problems = [];
 
@@ -58,6 +58,7 @@ ${reasons(decided.offLimits)}
 **Said on the plugin’s page** (\`notes\`)
 
 ${table(["Plugin", "Note"], Object.entries(decided.notes).map(([folder, text]) => [`\`${folder}\``, text]))}`))
+    .replace(...between("protects", table(["Word", "What waits"], Object.entries(protects).map(([word, p]) => [`\`${word}\``, p.holds]))))
     .replace(...between("places", table(["Host function", "Size", "Where in the React Native client", "Android"],
         features.filter(f => f.phones !== "no" && f.reactNative).map(f => [`\`${f.id}\``, f.size || "-", f.reactNative, f.note ? `${f.android}. ${f.note}` : f.android]))));
 const sources = readdirSync(at("../js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js")).sort();
@@ -101,7 +102,7 @@ if (process.argv.includes("--plugins")) {
         if (p.leftOut) { one("left out", `${p.name}: left out. ${p.leftOut}`); continue; }
         const lacks = p.needs.filter(n => ![n].flat().some(there)), without = [...p.needs.flat(), ...p.also].filter(f => !there(f));
         one(lacks.length ? "wait for something" : without.length ? "work without a part, which their page names" : "have everything they use",
-            `${p.name}${lacks.length ? `: waits for ${list(lacks)}` : without.length ? `: without ${without.join(", ")}` : ""}\n    needs: ${list(p.needs)}\n    also uses: ${p.also.map(f => there(f) ? f : `${f} (not there)`).join(", ") || "-"}`);
+            `${p.name}${lacks.length ? `: waits for ${list(lacks)}` : without.length ? `: without ${without.join(", ")}` : ""}\n    needs: ${list(p.needs)}\n    also uses: ${p.also.map(f => there(f) ? f : `${f} (not there)`).join(", ") || "-"}${p.protects ? `\n    protects: ${p.protects.join(", ")}` : ""}`);
     }
     say(Object.entries(count).map(([what, n]) => `${n} ${what}`).join(", "));
 }

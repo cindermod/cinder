@@ -87,6 +87,7 @@ const BAD = [["too long", m => { m.content = LONG; }], ["empty", m => { m.conten
     }
     const b = await begin();
     b.protect("Guard", { onBeforeMessageEdit(_, __, m) { m.content = LONG; } });
+    await b.rest();
     check("an edit: held", await b.edit("hello"), "held");
     // What it made stays when an ordinary one spoils it.
     const c = await begin();
@@ -133,24 +134,7 @@ const BAD = [["too long", m => { m.content = LONG; }], ["empty", m => { m.conten
     await b.rest();
     check("nor when the plugin is off", [await b.upload(MINE), (await b.send("hi")).names], [[MINE], [MINE]]);
 
-    b = await begin();
-    const [waiting] = await b.upload(MINE);
-    b.p.setPlugin("AnonymiseFileNames", false);
-    await b.rest();
-    check("switched off after the upload: the message still says what the upload said", (await b.send("hi")).names, [waiting]);
-    b = await begin();
-    const [stays] = await b.upload(MINE), late = [{ filename: MINE }];
-    b.p.setPlugin("AnonymiseFileNames", false);
-    await b.rest();
-    await b.send("hi", late);
-    late[0].filename = MINE.replace(/\.\w+$/, ".webp");   // Discord names it anew after converting it
-    check("and Discord naming the file anew afterwards changes only the ending", late[0].filename, stays.replace(/\.\w+$/, ".webp"));
-
-    b = await begin();
-    const [as] = await b.upload("IMG_1.jpg"), converted = [{ filename: "IMG_1.heic", uploadedFilename: `5d1f/${as}` }];
-    b.p.setPlugin("AnonymiseFileNames", false);
-    await b.rest();
-    check("converted before the upload, and the message has the old name: found by what it was uploaded as", (await b.send("hi", converted)).names, [as]);
+    // Switched off between the upload and the message: phone_gate_test.mjs, where the request is looked at.
 
     // What Discord sends without a text of the user: only the names, never the text.
     for (const location of ["explicit_retry", "voice_message", "activity_share"]) {

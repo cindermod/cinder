@@ -68,6 +68,9 @@ const SVG = h => h("svg", { viewBox: "0 0 24 24" }, h("path", { fill: "currentCo
         custom: async () => { p.C.runAs("QuickMention", () => ContextMenuApi.openContextMenu(null, () => h(Menu.Menu, {}, entry()))); await p.settle(); return d.sheets.at(-1).root; },
     };
     for (const [name, show] of Object.entries(open)) {
+        // What was still waiting to be drawn again (requestRedraw) also asks a menu that opens meanwhile.
+        p.tick(110);
+        await p.settle();
         fired.length = owners.length = 0;
         const root = await show();
         for (let i = 0; i < 3; i++) p.tick(110);
