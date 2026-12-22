@@ -56,11 +56,28 @@ function typingColor(name: string, id?: string) {
     const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
     const guildId = channel?.guild_id;
     if (!channel || !guildId) return undefined;
-    for (const userId of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
-        if (id ? userId !== id : displayName(userId, guildId) !== name) continue;
-        const member = GuildMemberStore.getMember(guildId, userId);
-        return member?.colorString || member?.colorStrings?.primaryColor || undefined;
-    }
+    const colors = new Set(Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
+        .filter(userId => id ? userId === id : displayName(userId, guildId) === name)
+        .map(userId => memberColor(userId, guildId)));
+    return colors.size === 1 ? [...colors][0] : undefined;   // two people of one name, two colours: none
+}
+
+function memberColor(userId: string, guildId: string): string | undefined {
+    const member = GuildMemberStore.getMember(guildId, userId);
+    return member?.colorString || member?.colorStrings?.primaryColor || undefined;
+}
+
+// The last texts for several people, and the two people named in each: a name can hold a comma, "and" or
+// somebody else's name, so who is who can't be read from the text. null: the same text for other people too.
+type Named = { id: string; name: string; }[];
+const several = new Map<string, { guildId: string | undefined; named: Named; } | null>();
+function remember(text: string, guildId: string | undefined, named: Named) {
+    const before = several.get(text);
+    const same = before === undefined || before && before.guildId === guildId
+        && before.named.every((n, i) => n.id === named[i].id && n.name === named[i].name);
+    several.delete(text);   // the newest last
+    several.set(text, same ? { guildId, named } : null);
+    if (several.size > 20) several.delete(several.keys().next().value!);
 }
 
 // Their avatar as a mark in the text; "" while showAvatars is off or it can't be drawn.
@@ -87,7 +104,17 @@ export default definePlugin({
         const ids = Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})
             .filter(id => id !== me && !RelationshipStore.isBlockedOrIgnored(id));
         if (ids.length <= 3) return "";
-        return ids.slice(0, 2).map(id => avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) + ", ").join("") + `and ${ids.length - 2} others are typing...`;
+        const named = ids.slice(0, 2).map(id => ({ id, name: avatarMark(id, channel.guild_id) + displayName(id, channel.guild_id) }));
+        const text = named.map(n => n.name + ", ").join("") + `and ${ids.length - 2} others are typing...`;
+        remember(text, channel.guild_id, named);
+        return text;
+    },
+
+    // The two names in such a text, in its order, with their role colours.
+    typingSeveralNames(text: string) {
+        const known = settings.store.showRoleColors && several.get(text);
+        if (!known || !known.guildId) return undefined;
+        return known.named.map(n => ({ name: n.name, color: memberColor(n.id, known.guildId!) }));
     },
 
     // A string Phoenix makes while it builds its typing bar: a typing user's name gets their avatar
@@ -104,6 +131,8 @@ export default definePlugin({
         }
         return "";
     },
+
+    stop() { several.clear(); },
 
     // userId: only on phones. Phoenix's text has just the name.
     userColor(kind: string, { userId, name }: { userId?: string; name?: string; }) {

@@ -12,15 +12,19 @@
 //   thread), each name's own string gets an avatar marker before it (typingDecorate in JS;
 //   core/inline_icons.cpp draws it, fitted into the line). Phoenix builds the bar's whole text from
 //   those strings, so the marker reaches it once (decorating the whole text too drew two avatars).
+#include <windows.h>
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/smolstr.h"
+#include "core/typing_runs.h"
 
 #include "core/log.h"
 bool cinder_js_typing_several(std::string& out);   // core/js.cpp
+bool cinder_js_typing_several_names(const std::string& text, std::string& out);   // core/js.cpp
 bool cinder_js_typing_decorate(const std::string& text, std::string& out);   // core/js.cpp
 const char* ui_inject_current_site();               // ui/ui_inject.cpp
 
@@ -68,6 +72,22 @@ void start() {
 }
 
 }  // namespace
+
+// Who the two names in a painted "A, B, and N others are typing..." are. From the text's paint, on the UI
+// thread, so the last answer is kept for a second. False while JS is busy, and where it isn't clear.
+bool typing_several_names(std::string_view text, typing_runs::Names* out) {
+    static std::string last, answer;
+    static unsigned long long at = 0;
+    const unsigned long long now = GetTickCount64();
+    if (last != text || now - at >= 1000) {
+        std::string a;
+        if (!cinder_js_typing_several_names(std::string(text), a)) return false;
+        last = text;
+        answer = std::move(a);
+        at = now;
+    }
+    return typing_runs::read_names(answer, out);
+}
 
 // Portable: only Phoenix's own strings through SmolStr::new (identical on 2.0.101321 and 2.0.101652)
 // and ui_inject's site name; no struct offsets.

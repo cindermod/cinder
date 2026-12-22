@@ -1654,6 +1654,16 @@ bool cinder_js_typing_several(std::string& out) {
     return true;
 }
 
+// Who the two names in that text are: "length,colour,length,colour" (UTF-8 bytes; -1: no colour), "" when it isn't
+// clear. Phoenix's UI thread, while it paints: false when JS is busy.
+bool cinder_js_typing_several_names(const std::string& text, std::string& out) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(10);
+    out = call_cinder("typingSeveralNames", {text});
+    return true;
+}
+
 // TypingTweaks' avatars: a string Phoenix makes while it builds the typing bar, with an avatar
 // marker before each typing user's name ("" = keep it). Phoenix's UI thread: false when JS is busy.
 bool cinder_js_typing_decorate(const std::string& text, std::string& out) {

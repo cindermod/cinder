@@ -35,6 +35,7 @@
 #include "core/log.h"
 int32_t role_colors_name(const char* kind, const char* name, size_t n);   // ui/role_colors.cpp
 void* native_alloc(size_t align, size_t size);         // ui/native_page.cpp: Phoenix's allocator
+bool typing_several_names(std::string_view text, typing_runs::Names* out);   // plugins/typingTweaks/native.cpp
 bool shiki_active();                                   // plugins/shikiCodeblocks/native.cpp
 bool shiki_code_color(const float* c, float* out);
 
@@ -114,10 +115,23 @@ void recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
 // TypingTweaks' role colours: Phoenix paints "Name is typing..." as one text whose name is its own
 // run, brighter than the rest (read live: name l 0.94, text l 0.68). Each such run gets the colour
 // plugins give the name. Only the one-user case was seen live; two or three names are assumed to be
-// runs of their own too, and for more split_typing makes them so.
+// runs of their own too; for more, see split_typing.
 volatile LONG g_typing = 0;
+void color_run(uint8_t* run, int32_t rgb) {   // every copy of its colour (underline etc.)
+    float h, sat, l, orig[4];
+    rgb_to_hsl(rgb, &h, &sat, &l);
+    memcpy(orig, run + kRunColor, sizeof orig);
+    for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
+        float* c = (float*)(run + o);
+        if (o != kRunColor && memcmp(c, orig, sizeof orig)) continue;
+        c[0] = h; c[1] = sat; c[2] = l;
+    }
+}
+bool several_typing(const uint8_t* t, size_t n) { return n > 21 && !memcmp(t + n - 21, " others are typing...", 21); }
 void recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns < 2 || nruns > 16) return;
+    // Cut by split_typing, which knows who is who: a name without a colour there isn't looked up here.
+    if (nruns == typing_runs::kParts && several_typing(t, n)) return;
     const float* last = (const float*)(runs + (nruns - 1) * kRunSize + kRunColor);
     size_t off = 0;
     for (size_t i = 0; i + 1 < nruns; i++) {
@@ -128,15 +142,7 @@ void recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         if (c[1] < 0.2f && c[2] > last[2] + 0.1f) {   // a bright, grey name run
             int32_t rgb = role_colors_name("typing", (const char*)t + off, len);
             if (rgb > 0) {
-                float h, sat, l;
-                rgb_to_hsl(rgb, &h, &sat, &l);
-                float orig[4];
-                memcpy(orig, c, sizeof orig);
-                for (size_t o = 0; o + 16 <= kRunSize; o += 4) {
-                    float* cc = (float*)(run + o);
-                    if (o != kRunColor && memcmp(cc, orig, sizeof orig)) continue;
-                    cc[0] = h; cc[1] = sat; cc[2] = l;
-                }
+                color_run(run, rgb);
                 if (InterlockedIncrement(&g_typing) <= 2) vp_log("render: typing name coloured (%06x)", rgb);
             }
         }
@@ -224,19 +230,23 @@ void recolor(const uint8_t* text, uint8_t* runs, size_t nruns) {
                ((float*)(runs + kRunColor))[0], ((float*)(runs + kRunColor))[1], ((float*)(runs + kRunColor))[2], ((float*)(runs + kRunColor))[3]);
 }
 
-// TypingTweaks' "A, B, and N others are typing...": each name becomes a run of its own, so that
-// recolor_typing can colour it (core/typing_runs.h). The runs are the line's own Vec at its start.
+// TypingTweaks' "A, B, and N others are typing...": each name becomes a run of its own in its role colour
+// (core/typing_runs.h). The runs are the line's own Vec at its start.
 volatile LONG g_typing_split = 0;
 void split_typing(uint8_t* line) {
     const uint8_t* t; size_t n;
     if (*(const size_t*)(line + kLineRunsLen) != 2 || !line_text(line + kLineText, &t, &n)) return;
-    if (n < 30 || n > kTypingMax || memcmp(t + n - 21, " others are typing...", 21)) return;
+    if (n > kTypingMax || !several_typing(t, n)) return;
     using Dealloc = void (*)(void* ptr, size_t size, size_t align);
     static const Dealloc dealloc = (Dealloc)cinder_symbol_opt("rust_dealloc");
     if (!dealloc || !cinder_plugin_enabled("TypingTweaks", false) || !cinder_setting_bool("TypingTweaks", "showRoleColors", true)) return;
-    auto is_name = [](std::string_view s) { return role_colors_name("typing", s.data(), s.size()) > 0; };
-    if (typing_runs::split({(const char*)t, n}, *(typing_runs::Vec*)line, is_name, native_alloc, dealloc) && InterlockedIncrement(&g_typing_split) <= 2)
-        vp_log("render: the names of several people typing are runs of their own");
+    typing_runs::Names names;
+    if (!typing_several_names({(const char*)t, n}, &names) || (names.first_rgb <= 0 && names.second_rgb <= 0)) return;
+    auto& runs = *(typing_runs::Vec*)line;
+    if (!typing_runs::split({(const char*)t, n}, runs, names, native_alloc, dealloc)) return;
+    if (names.first_rgb > 0) color_run(runs.ptr, names.first_rgb);
+    if (names.second_rgb > 0) color_run(runs.ptr + 2 * kRunSize, names.second_rgb);
+    if (InterlockedIncrement(&g_typing_split) <= 2) vp_log("render: the names of several people typing are runs of their own");
 }
 
 // Keep the cached line layout immutable. Repainting an edit label must not rescale it.

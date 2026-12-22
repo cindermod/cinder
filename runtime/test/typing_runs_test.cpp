@@ -1,6 +1,8 @@
 // core/typing_runs.h: the bold run of "A, B, and N others are typing..." cut into names.
 //   test\typing_runs_test.cmd (Windows), sh test/typing_runs_test.sh (elsewhere)
 #include "core/typing_runs.h"
+#include "core/image_policy.h"
+#include "core/session_marker.h"
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -18,8 +20,6 @@ static void* alloc(size_t align, size_t size) {
     return malloc(size);
 }
 static void dealloc(void* p, size_t size, size_t align) { if (align == 4) { g_freed++; g_freed_size = size; } free(p); }
-static std::vector<std::string> g_names;
-static bool is_name(std::string_view s) { for (auto& n : g_names) if (s == n) return true; return false; }
 
 struct Line {
     typing_runs::Vec v{};
@@ -45,27 +45,43 @@ struct Line {
         return off == t.size() ? out : out + " wrong length";
     }
 };
-static bool split(const std::string& t, Line& l) { return typing_runs::split(t, l.v, is_name, alloc, dealloc); }
-static std::string after(const std::string& bold, size_t cap = 4) {
+static typing_runs::Names of(const std::string& a, const std::string& b) { return {(uint32_t)a.size(), 1, (uint32_t)b.size(), 2}; }
+static bool split(const std::string& t, Line& l, typing_runs::Names n = of("Ada", "Bob")) { return typing_runs::split(t, l.v, n, alloc, dealloc); }
+static std::string after(const std::string& a, const std::string& b, const std::string& bold, size_t cap = 4) {
     std::string t = bold + " are typing...";
     Line l(cap, {(uint32_t)bold.size(), 14});
-    split(t, l);
+    split(t, l, of(a, b));
     return l.cut(t);
 }
 
 int main() {
-    check(after("Ada, Bob, and 2 others") == "[1:Ada][1:, ][1:Bob][1:, and 2 others][2: are typing...]", "two names and the rest");
+    check(after("Ada", "Bob", "Ada, Bob, and 2 others") == "[1:Ada][1:, ][1:Bob][1:, and 2 others][2: are typing...]", "two names and the rest");
     check(g_alloc == 1 && g_freed == 1 && g_freed_size == 4 * typing_runs::kRun, "a small array is replaced once, the old one freed with its size");
-    check(after("Ada, Bob, and 12 others", 8) == "[1:Ada][1:, ][1:Bob][1:, and 12 others][2: are typing...]" && g_alloc == 1 && g_freed == 1,
+    check(after("Ada", "Bob", "Ada, Bob, and 12 others", 8) == "[1:Ada][1:, ][1:Bob][1:, and 12 others][2: are typing...]" && g_alloc == 1 && g_freed == 1,
           "with room enough nothing is allocated");
-    check(after("Ada, and Co, Bob, and 2 others") != "" && after("A, and 3 others") == "[1:A, and 3 others][2: are typing...]", "one name: left alone");
-
-    g_names = {"Ada, the first", "Bob"};
-    check(after("Ada, the first, Bob, and 2 others") == "[1:Ada, the first][1:, ][1:Bob][1:, and 2 others][2: are typing...]", "a comma in the first name");
-    g_names = {"Ada", "Bob, and 3 others"};
-    check(after("Ada, Bob, and 3 others, and 2 others") == "[1:Ada][1:, ][1:Bob, and 3 others][1:, and 2 others][2: are typing...]", "a second name that looks like the end");
-    g_names = {};
-    check(after("Ada, the first, Bob, and 2 others") == "[1:Ada][1:, ][1:the first, Bob][1:, and 2 others][2: are typing...]", "nobody knows the names: the first comma");
+    check(after("Ada, Jr", "Bob", "Ada, Jr, Bob, and 2 others") == "[1:Ada, Jr][1:, ][1:Bob][1:, and 2 others][2: are typing...]", "a comma in the first name");
+    check(after("Ada", "Jr, Bob", "Ada, Jr, Bob, and 2 others") == "[1:Ada][1:, ][1:Jr, Bob][1:, and 2 others][2: are typing...]", "the same text, a comma in the second");
+    check(after("Ada", "Bob, and 3 others", "Ada, Bob, and 3 others, and 2 others") == "[1:Ada][1:, ][1:Bob, and 3 others][1:, and 2 others][2: are typing...]", "a second name that looks like the end");
+    check(after("Bob", "Bob", "Bob, Bob, and 2 others") == "[1:Bob][1:, ][1:Bob][1:, and 2 others][2: are typing...]", "twice the same name");
+    check(after("Ada", "Bobby", "Ada, Bob, and 2 others") == "[1:Ada, Bob, and 2 others][2: are typing...]", "names that don't fit the text: left alone");
+    check(after("Ada", "Bob", "Ada, Jr, Bob, and 2 others") == "[1:Ada, Jr, Bob, and 2 others][2: are typing...]", "nor these");
+    {   // Avatars, made of the same parts as a real mark (core/inline_icons.cpp, in_text).
+        auto mark = [](char slot, uint32_t id) {
+            return "\xE2\x80\x87\xF3\xA0\x84" + std::string(1, slot) + session_marker::tag(session_marker::Image) + image_policy::encode(id) + "\xE2\x80\x83";
+        };
+        const std::string a = mark('\x81', 1) + "Ada", b = mark('\x82', 2) + "Zo\xC3\xAB";
+        check(a.size() == 125 + 3 && b.size() == 125 + 4, "a mark is 125 bytes long");
+        const std::string bold = a + ", " + b + ", and 2 others", plain = "[1:" + bold + "][2: are typing...]";
+        check(after(a, b, bold) == "[1:" + a + "][1:, ][1:" + b + "][1:, and 2 others][2: are typing...]", "marks stay with their names");
+        for (int da = -1; da <= 1; da++) for (int db = -1; db <= 1; db++)
+            if (da || db) check(after(std::string(a.size() + da, 'x'), std::string(b.size() + db, 'x'), bold) == plain, "a length that is one byte off colours nothing");
+    }
+    {
+        typing_runs::Names n;
+        check(typing_runs::read_names("7,-1,3,255", &n) && n.first == 7 && n.first_rgb == -1 && n.second == 3 && n.second_rgb == 255, "the plugin's answer");
+        for (const char* bad : {"", "7", "7,1,3", "7,1,3,", "0,1,3,1", "7,1,-3,1", "7,x,3,1", "7,1,3,1,1", "7,1,3,99999999", ",1,3,1", "7,-,3,1", "4294967299,1,3,1"})
+            check(!typing_runs::read_names(bad, &n), bad);
+    }
 
     std::string whole = "Ada, Bob, and 2 others are typing...";
     {
