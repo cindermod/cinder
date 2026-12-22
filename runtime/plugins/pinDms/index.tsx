@@ -54,15 +54,9 @@ export const settings = definePluginSettings({
     canCollapseDmSection: {
         type: OptionType.BOOLEAN,
         displayName: "Can Collapse DM Section",
-        description: "Allow uncategorised DMs section to be collapsable (not on Phoenix yet)",
+        description: "Allow uncategorised DMs section to be collapsable",
+        unavailable: "Not on Cinder yet: Discord's own part of the list has no title to click.",
         default: false
-    },
-    dmSectionCollapsed: {
-        type: OptionType.BOOLEAN,
-        displayName: "DM Section Collapsed",
-        description: "Collapse DM section",
-        default: false,
-        hidden: true
     },
     userBasedCategoryList: {
         type: OptionType.CUSTOM,
