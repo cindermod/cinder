@@ -201,6 +201,16 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`.
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
 
+### The osx x64 adapter
+
+Discord ships Intel Macs their own build in the feed (`platform=osx&arch=x64`): a thin x86-64 Mach-O at the same path as the arm64 one (`Discord.app/Contents/MacOS/Discord`, or the PTB and Canary app names). Its code is the Linux x64 build's: the same Rust, the same SysV calling convention. So the Linux finders (`phxpatch.LINUX_SYMBOLS` and `linux_fields`) run on it unchanged through `patcher/macho_x64.py`, whose `MachOX64Image` has `phxpatch.ElfImage`'s interface:
+- **Layout:** each segment at its address less `__TEXT`'s vmaddr (an RVA), zero past its file bytes. Every rebase in `LC_DYLD_CHAINED_FIXUPS` is applied for a load base of 0 (pointer formats `DYLD_CHAINED_PTR_64` and `DYLD_CHAINED_PTR_64_OFFSET`; binds are left 0), so a pointer in `__DATA_CONST` reads as the RVA it points at.
+- **Function starts** come from `LC_FUNCTION_STARTS`; a function ends where the next one starts.
+- **Sections:** `.text` is `__TEXT,__text`; `.rdata` spans `__TEXT,__const` and `__cstring` up to the end of `__DATA_CONST,__const`; `.data` is `__DATA,__data`.
+- **Calls:** macOS calls Phoenix's own functions with `call rel32`, so there are no GOT calls as on Linux.
+- A fat file is read from its `x86_64` slice. Every read is bounded: malformed input raises `MachOX64Error` (a `PatchError` and a `ValueError`). `patcher/tests/test_macho_x64.py` has a made-up thin and fat Mach-O, both pointer formats, the refusals and a seeded mutation fuzz.
+- **The map:** symbols and fields, no edits, and nothing required, because there is no Intel Mac runtime. A field finder that fails is a warning. The map's `missing` names every `required("m")` symbol the scan didn't find, also the mac ones the Linux finders don't look for, and the scan's `build.json` counts them (`required_m`).
+
 ### The win arm64 adapter
 
 Discord ships Windows on ARM64 as its own build in the same feed (`arch=arm64`): the same Phoenix, compiled for AArch64 (`Discord.exe` is an `IMAGE_FILE_MACHINE_ARM64` PE, not ARM64X). The mac finders run on it through `patcher/pe_arm64.py`, which gives a PE the `MachOImage` interface:
