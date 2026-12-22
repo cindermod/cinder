@@ -4,11 +4,11 @@
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
 import { arrives, isOpen, kindOf, mayAsk, mayHaveSecrets, pathOf, routeOf, split, splitList, stopped } from "../../routes.mjs";
-import { endPass, hasPass, settle, uploaded } from "./filenames.js";
+import { settle, takePass, uploaded } from "./filenames.js";
 import { question } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
-const SEND = "POST /channels/:id/messages", UPLOAD = "POST /channels/:id/attachments";
+const SEND = "POST /channels/:id/messages", EDIT = "PATCH /channels/:id/messages/:id", UPLOAD = "POST /channels/:id/attachments";
 const METHODS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE" };
 export const plain = {};   // "GET" -> Discord's own function, which plugins don't see
 const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set, told }
@@ -49,7 +49,7 @@ export function always(cinder, exports) {
 export function own(method, options) {
     const route = `${method} ${routeOf(pathOf(options.url))}`;
     let files = route === UPLOAD;
-    if (!files && options.body) try { const s = settle(options.body); files = !!s.unknown || s.files > 0; } catch (e) { files = true; }
+    if (!files) try { const s = settle(options, { edit: route === EDIT }); files = s.unknown || s.files > 0; } catch (e) { files = true; }
     return (files && watched[method] || plain[method])(options);
 }
 // Requests that Cinder answers itself, whatever plugins are on: fn(method, options) gives { status, body } or
@@ -173,12 +173,12 @@ function wrap(method) {
     const original = plain[method];
     return function (options, callback, ...rest) {
         let held, mine;
-        const url = typeof options === "string" ? options : options && options.url, path = typeof url === "string" ? pathOf(url) : undefined;
+        const url = typeof options === "string" ? options : options && options.url, path = url === undefined || url === null ? undefined : pathOf(String(url));
         if (itself) try { mine = itself(method, Object.assign({}, typeof options === "string" ? undefined : options, { url: path })); } catch (e) { report("http"); }
         if (mine) return answered(mine, callback);
         // Now, while it is certain whose request this is.
-        let passed = false;
-        if (path !== undefined && options.body && `${method} ${routeOf(path)}` === UPLOAD) try { passed = hasPass(options.body); } catch (e) { report("files"); }
+        let passed;
+        if (path !== undefined && options.body && `${method} ${routeOf(path)}` === UPLOAD) try { passed = takePass(options.body, path.split("/")[2]); } catch (e) { report("files"); }
         try { held = hold(method, options, path); } catch (e) { report("http"); }
         if (held) held.passed = passed;
         if (held && held.waits) return through(held, original, options, callback, rest);
@@ -197,25 +197,22 @@ function wrap(method) {
 // (a message, a forum post, a command). undefined: there is nothing to say about it.
 let asks = 0;
 function lastLook(method, options, path) {
-    const body = options && options.body;
-    if (path === undefined || !body) return undefined;
-    const route = `${method} ${routeOf(path)}`;
-    if (route === UPLOAD) return undefined;   // held by hold(), and remembered by through()
+    if (path === undefined || !options || typeof options === "string") return undefined;
+    const route = `${method} ${routeOf(path)}`, { body } = options;
     const guard = any.protectors(UPLOAD).find(g => g.files);
     let out;
-    try { out = settle(body); } catch (e) { report("files"); out = { unknown: true }; }
+    // What asks for places is held by hold(), and remembered by through(). Here it is only about what is beside it.
+    try { out = settle(options, { edit: route === EDIT, asks: route === UPLOAD }); } catch (e) { report("files"); out = { unknown: true }; }
     if (out.unknown) {
-        if (!guard || !isObject(body) && typeof body !== "string") return undefined;
+        if (!guard) return undefined;
         report(`held-${kindOf(route)}`);
         if (route === SEND) any.overdue("message.send");
         return { stop: stopped(route), ask: () => question(any, guard, "unknown", `${++asks}`).then(a => { if (a === "anyway") report(`anyway-${kindOf(route)}`); return a === "anyway"; }) };
     }
-    if (route === SEND && out.files) endPass();
     if (out.body === body) return undefined;
     report("name-set");
     return { send: Object.assign({}, options, { body: out.body }) };
 }
-const isObject = v => !!v && typeof v === "object";
 // The JSON text of an answer for the plugins, and what was taken out of it.
 const seenIn = r => !isData(r.body) ? undefined : typeof r.text === "string" && !mayHaveSecrets(r.text) ? { text: r.text, kept: {} } : split(r.body);
 const textOf = r => (seenIn(r) || { text: "" }).text;
@@ -280,6 +277,9 @@ async function decide({ method, given, route, asked }) {
 async function through(held, original, options, callback, rest) {
     const { method, route, asked } = held;
     const channel = asked.split("/")[2];
+    // Each request that asks for places has a question of its own: nobody here knows which others are for the same message.
+    // Those of a message that the user has answered about have its pass.
+    const place = `${route} ${channel} ${++asks}`;
     let todo;
     for (;;) {
         // The user has said that this message goes out as it is, and its files with it.
@@ -292,7 +292,7 @@ async function through(held, original, options, callback, rest) {
         // Nobody has to know about a request that Discord makes by itself, such as the one for typing.
         if (!todo.guard || arrives(route)) break;
         report(`held-${kindOf(route)}`);
-        const answer = await question(any, todo.guard, todo.why, `${route} ${channel}`);
+        const answer = await question(any, todo.guard, todo.why, place);
         if (answer === "no") break;
         if (answer === "anyway") { report(`anyway-${kindOf(route)}`); todo = { send: held.given, path: asked }; break; }
     }
@@ -307,14 +307,13 @@ async function through(held, original, options, callback, rest) {
         // The names as the plugins made them, or left them. Remembered as soon as Discord says where the files go.
         const { body } = send, given = original;
         original = (options, back, ...more) => {
-            const keep = r => { try { uploaded(body, r && r.body); } catch (e) { report("files"); } return r; };
+            const keep = r => { try { uploaded(body, r && r.body, held.passed); } catch (e) { report("files"); } return r; };
             return given(options, back && (r => { keep(r); back(r); }), ...more).then(keep);
         };
-    } else {
-        const last = lastLook(method, send, path.split("?")[0]);
-        if (last && last.ask && !await last.ask()) return answered(last.stop, callback);
-        if (last && last.send) send = last.send;
     }
+    const last = method === "GET" ? undefined : lastLook(method, send, path.split("?")[0]);
+    if (last && last.ask && !await last.ask()) return answered(last.stop, callback);
+    if (last && last.send) send = last.send;
     const wanted = wants("response", route);
     // Changes an answer before Discord sees it. Discord can take it twice, as a callback and as a promise.
     let once;
