@@ -85,7 +85,7 @@ class Paths:
 
 def read_json(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:   # (an editor may have added the mark: still a whole file)
             v = json.load(f)
     except (OSError, ValueError):
         return {}
@@ -390,6 +390,8 @@ def save_state(paths, st):
             write_json(paths.state, st)
     except OSError as e:
         _warn("could not save %s: %s", paths.state, e)
+        return False
+    return True
 
 
 def update_state(paths, fn):
@@ -1165,20 +1167,21 @@ def set_installed(paths, build):
     set_display_version(build)
 
 
-def unpause(paths, s):
+def unpause(paths, s, st):
     """launcher.json "paused" (Cinder waits for a release that supports this Discord build) goes when
     the release being installed lists that build. Returns the value removed (for repause), or None."""
-    try:
-        cfg = read_json(paths.config)
-        raw = cfg.get("paused")
-        p = str(raw or "").removeprefix("phoenix-")
-        if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
-            del cfg["paused"]
-            write_json(paths.config, cfg)
-            _log("Cinder supports Discord %s now: no longer paused", p)
-            return raw
-    except OSError as e:
-        _warn("could not update launcher.json: %s", e)
+    cfg = read_json(paths.config)
+    raw = cfg.get("paused")
+    p = str(raw or "").removeprefix("phoenix-")
+    if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
+        # A crash after the config write must still leave a usable rollback record.
+        st["applying"]["paused"] = raw
+        if not save_state(paths, st):
+            raise OSError("could not save the previous pause for rollback")
+        del cfg["paused"]
+        write_json(paths.config, cfg)
+        _log("Cinder supports Discord %s now: no longer paused", p)
+        return raw
     return None
 
 
@@ -1187,11 +1190,18 @@ def repause(paths, raw):
     if not raw:
         return
     try:
-        cfg = read_json(paths.config)
+        # unpause() removed one key from an existing object. A missing file or
+        # a partial write during rollback is not an empty configuration.
+        with open(paths.config, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("expected an object")
+        if "paused" in cfg:  # someone changed it after unpause()
+            return
         cfg["paused"] = raw
         write_json(paths.config, cfg)
-    except OSError as e:
-        _warn("could not update launcher.json: %s", e)
+    except (OSError, ValueError) as e:
+        _warn("could not restore the pause in launcher.json: %s", e)
 
 def set_display_version(build):
     """Apps & Features shows the installed version (install.ps1 Register-Cinder wrote the key)."""
@@ -1285,11 +1295,9 @@ def _apply(paths, version, run, procs, discord_build):
     save_state(paths, st)
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
-    was_paused = unpause(paths, s)
-    if was_paused:   # an applier killed during the patch: the rollback (_finish_rollback) pauses again
-        st["applying"]["paused"] = was_paused
-        save_state(paths, st)
+    was_paused = None
     try:
+        was_paused = unpause(paths, s, st)
         rc = run([app_exe, "--build-only"])
     except Exception as e:   # the patch's own process could not run, or ran too long
         _warn("--build-only: %s", e)
