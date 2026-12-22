@@ -415,12 +415,14 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `commands` | Slash commands: run them when sent, and list them while typing. | - | `hasCommand` `runCommand` | - |
 | `composer.text` | Read, add to and replace the text in the message box. | `draftText` `appendDraftText` `replaceDraftText` | `draftChanged` | @utils/discord, cinder/stores, plugin BetterFormatting |
 | `composer.refuse` | Keep a typed message from being sent. | - | `refuseSend` | - |
+| `composer.stickerToDraft` | Put a sticker picked in the sticker picker into the message box instead of sending it. | - | `stickerToDraft` | - |
 | `slot.chatbar` | Buttons next to the message box. | - | - | - |
 | `slot.message` | Elements under a message, or above its text. | `messageTopSlot` | - | @api/MessageAccessories |
 | `slot.serverList` | Elements in the server list. | - | - | - |
 | `slot.account` | Elements above the account panel. | - | - | - |
 | `slot.settingsFooter` | Text under Discord’s settings list. | - | - | - |
 | `message.click` | A click on a message with its keys and count, and the reply and edit it can start. | `messageClicksOn` | `messageClick` | cinder |
+| `channel.click` | A click on a channel in a server’s channel list, which a plugin can take over. | - | `channelClick` | - |
 | `text.messageHeader` | Text and icons after the time of a message. | - | `messageDecoration` | - |
 | `text.authorName` | The author’s name on a message. | - | `messageAuthorName` | - |
 | `text.memberRow` | Text after a name in the member list, and the owner’s crown. | - | `memberDecoration` `guildOwner` | - |
@@ -428,6 +430,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
+| `message.authorColor` | The colour of the author’s name on a message. | - | `userColor` | - |
 | `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder/stores, plugin Updater |
 | `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui, plugin TypingTweaks |
 | `image.decode` | The pixels of a picture, to draw on a canvas. | `decodeImage` | - | cinder/canvas |
