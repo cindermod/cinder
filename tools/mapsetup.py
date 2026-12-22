@@ -24,7 +24,10 @@ import mapfix  # noqa: E402
 import mapplatforms  # noqa: E402
 
 PACKAGES = {"brotli": "nothing can be unpacked (1.2 or newer is needed)", "numpy": "no Python scan runs (Windows, Mac)",
-            "capstone": "no Python scan runs (Windows, Mac)", "pefile": "Windows builds can't be scanned"}
+            "capstone": "no Python scan runs (Windows, Mac)", "pefile": "Windows builds can't be scanned"}     # and what else patcher/requirements-scan.txt has:
+if sys.platform == "win32":
+    PACKAGES["truststore"] = "downloads can fail on a new PC"
+OLDEST = {"brotli": "1.2", "truststore": "0.10.5"}
 NEEDS = {("win", "x64"): 2100, ("linux", "x64"): 2300, ("osx", "arm64"): 2500}    # MB for the Python scans
 NATIVE_NEEDS = 800                       # MB for cinder-scan
 OTHER = 2500                             # a target nobody has measured
@@ -142,7 +145,7 @@ def missing_packages():
 def pip_command(names):
     """How to get these packages for this user only."""
     alone = sys.prefix != sys.base_prefix                       # in a virtual environment they go there
-    return [sys.executable, "-m", "pip", "install", *([] if alone else ["--user"]), *(f"{n}>=1.2" if n == "brotli" else n for n in names)]
+    return [sys.executable, "-m", "pip", "install", *([] if alone else ["--user"]), *(f"{n}>={OLDEST[n]}" if n in OLDEST else n for n in names)]
 
 
 def install(ask, log=print, run=subprocess.run):

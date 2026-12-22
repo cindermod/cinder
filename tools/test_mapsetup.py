@@ -1,6 +1,7 @@
 """tools/mapsetup.py and allmaps' scans side by side, on made-up machines. python -m pytest tools/test_mapsetup.py"""
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -35,7 +36,7 @@ def problems(found):
 def test_the_doctor(machine):
     targets = [WIN, {"platform": "linux", "arch": "x64"}]
     assert problems(ms.look("x", targets)) == [] and "NO" not in ms.text(ms.look("x", targets))
-    machine |= {"packages": {"brotli", "numpy"}, "native": None, "cargo": None, "memory": (16000, 1200), "disk": 1500}
+    machine |= {"packages": {"brotli", "numpy", "truststore"}, "native": None, "cargo": None, "memory": (16000, 1200), "disk": 1500}
 
     def down():
         raise OSError("no network")
@@ -55,7 +56,7 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
         return subprocess.CompletedProcess(cmd, code[0], "", err[0])
     code, err = [0], [""]
     assert ms.install(lambda text: 1 / 0, said.append, run) and ran == []          # nothing is missing, nothing is asked
-    machine |= {"packages": {"brotli"}, "native": None}
+    machine |= {"packages": {"brotli", "truststore"}, "native": None}
     monkeypatch.setattr(ms.sys, "prefix", ms.sys.base_prefix)
     assert ms.install(lambda text: asked.append(text), said.append, run) and ran == [] and len(asked) == 2       # two times no
     assert "numpy, capstone, pefile" in asked[0] and "--user" in asked[0] and "cinder-scan" in asked[1]
@@ -70,6 +71,15 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
     ran.clear()
     ms.install(lambda text: "cinder-scan" not in text or 1 / 0, said.append, run)  # without Rust it isn't even offered
     assert len(ran) == 1
+
+
+def test_the_doctor_knows_every_package_the_scans_need():
+    with open(os.path.join(ms.REPO, "patcher", "requirements-scan.txt"), encoding="utf-8") as f:
+        lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+    for line in lines:
+        name = re.match(r"[a-z0-9_-]+", line).group()
+        assert name in ms.PACKAGES or "win32" in line and sys.platform != "win32", line
+        assert f"{name}>={ms.OLDEST[name]}" in line if name in ms.OLDEST else ">=" not in line, line
 
 
 def test_an_old_brotli_counts_as_missing(machine, monkeypatch):
