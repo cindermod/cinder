@@ -83,7 +83,7 @@ def test_nothing_is_deleted_without_a_name():
     ps = PS[PS.index("function Remove-Cinder {"):]
     ps = ps[:ps.index("\n}\n")]
     for block in ps.split("foreach ($e in ")[1:]:
-        assert re.search(r"if \(-not \(\$Cinder(Files|Data)", block.split("Remove-Item")[0]), block
+        assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", block.split("Remove-Item")[0]), block
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
     assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("gone(home")
     assert 'L"\\\\takeover").c_str())' in cpp and 'remove_tree(home + L"\\\\takeover")' not in cpp
