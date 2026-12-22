@@ -7,8 +7,9 @@
    rebuild it with patcher/update.py. Only the newest builds are kept.
 3. Start the patched Discord.exe detached, watch it for CONFIRM_SECS (below), then exit.
 
-If patching fails the patched client is NOT started: a message box offers to
-start stock Phoenix instead. Details go to %LOCALAPPDATA%\\Cinder\\launcher.log.
+If patching fails the new build is NOT started: a message box offers stock Phoenix, and the build
+made before when that is whole and for the same Discord (previous_build). Details go to
+%LOCALAPPDATA%\\Cinder\\launcher.log.
 
 When Cinder cannot run a Discord build, Discord still starts, without Cinder (docs/updater.md):
 - a build the patcher reported as failed (its build.json / build.failed.json record for this
@@ -336,6 +337,100 @@ def reported_failure(build_dir, src_dir, runtime, patcher_hash, app_access, with
     return None
 
 
+def previous_build(build_dir, src_dir, *, app_access, with_runtime=True):
+    """The Cinder build made before this Cinder, for exactly the Discord in src_dir: its folder, or None.
+    check_build has rejected it, and that is right as long as a new one can be made. When that fails it is
+    still a working pair: it brings its own vpcore.dll, and was patched for that. So this asks only what
+    makes it usable: is it whole, for this Discord, and with the access setting as it is now?
+    build_dir itself, else a backup swap_in could not put back (phoenix-<ver>.old-...), newest first."""
+    parent, name = os.path.split(build_dir)
+    try:
+        backups = [(tuple(int(x) for x in n.rsplit(".old-", 1)[1].split("-")), n) for n in os.listdir(parent)
+                   if n.startswith(name + ".old-") and LEFTOVER_RE.fullmatch(n)]
+    except OSError:
+        return None
+    folders = [build_dir] + ([os.path.join(parent, n) for _, n in sorted(backups, reverse=True)] if only_a_record(build_dir) else [])
+    for folder in folders:
+        why = why_not_previous(folder, src_dir, app_access, with_runtime, build_dir)
+        if why is None:
+            return folder
+        log.info("%s can't be used instead: %s", folder, why)
+    return None
+
+
+def only_a_record(build_dir):
+    """True when a backup can take build_dir's place: nothing is there, or only the record of a failed build."""
+    try:
+        return os.listdir(build_dir) == ["build.json"]
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def why_not_previous(folder, src_dir, app_access, with_runtime, build_dir):
+    """None when folder (build_dir or a backup of it) holds a build previous_build may offer, else why not."""
+    try:
+        with open(os.path.join(folder, "build.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        if info.get("status") != "ok" or info.get("version") != os.path.basename(src_dir):
+            return f"build.json says {info.get('status')} for {info.get('version')}"
+        if bool(info.get("runtime")) != with_runtime or info.get("app_access", False) != app_access:
+            return "made with other settings"
+        exe, sources = buildinfo.app_exe(src_dir), info.get("sources") or {}
+        if exe not in sources:
+            return f"no record of the {exe} it was made from"
+        for rel, digest in sources.items():
+            if buildinfo.sha256_file(os.path.join(src_dir, rel)) != digest:
+                return f"Discord's {rel} has changed since"
+        for f in (exe, "vpcore.dll", "vp-symbols.json") if with_runtime else (exe,):
+            if not os.path.isfile(os.path.join(folder, f)):
+                return f"{f} is missing"
+        if folder != build_dir:     # its clean-up may have begun: every file of Discord's has to be there still
+            for root, _, files in os.walk(src_dir):
+                for f in files:
+                    rel = os.path.relpath(os.path.join(root, f), src_dir)
+                    if not os.path.isfile(os.path.join(folder, rel)):
+                        return f"{rel} is missing"
+    except (OSError, ValueError, TypeError, AttributeError) as e:
+        return f"{type(e).__name__}: {e}"
+    # its crashes were counted under the name it had
+    key = "|".join((os.path.normcase(os.path.abspath(build_dir)), run_key(folder).split("|", 1)[1]))
+    crash = load_state()["crashes"].get(key)
+    if crash and (crash["count"] >= CRASH_LIMIT or crash.get("stock")):
+        return f"it closed {crash['count']} times right after starting"
+    return None
+
+
+def put_back(backup, build_dir):
+    """Give a backup its name again, before the clean-up after the next good build takes it for a leftover
+    (LEFTOVER_RE). The caller has launcher.lock, as every clean-up does. The record of the failed build
+    that took its place stays, as build.failed.json, so that build isn't tried again at every start.
+    Raises OSError."""
+    failed = None
+    if os.path.isdir(build_dir):       # only_a_record
+        record = os.path.join(build_dir, "build.json")
+        with open(record, "rb") as f:
+            failed = f.read()
+        os.remove(record)
+        os.rmdir(build_dir)
+    for i in range(20):     # a virus scanner may be looking at it
+        try:
+            os.rename(backup, build_dir)
+            break
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.05)
+    log.info("%s is %s again", backup, build_dir)
+    if failed is not None:
+        try:
+            with open(os.path.join(build_dir, "build.failed.json"), "wb") as f:
+                f.write(failed)
+        except OSError as e:
+            log.warning("the failed build is tried again at the next start: %s", e)
+
+
 def run_key(build_dir):
     """The crash count's key for a build that check_build accepted: its folder and the hashes its
     build.json records (Discord.exe, runtime, patcher). A rebuild for anything new starts at 0."""
@@ -456,6 +551,7 @@ def single_instance(path, timeout=900):
 
 MB_OK, MB_YESNO, MB_ICONERROR, MB_ICONWARNING, MB_ICONINFORMATION, MB_SETFOREGROUND, IDYES = 0x0, 0x4, 0x10, 0x30, 0x40, 0x10000, 6
 MB_DEFBUTTON2 = 0x100
+MB_YESNOCANCEL, IDNO = 0x3, 7
 
 
 def message_box(text, flags, timeout=None):
@@ -997,6 +1093,20 @@ def show_notes(a):
     a.notes = []
 
 
+def start_previous(a, src, folder, dst, retry):
+    """Discord with the build of the Cinder that was here before (previous_build). OSError when it can't be
+    put back or started: main() then offers Discord without Cinder. retry: offer "Cinder (try again)"."""
+    if folder != dst:
+        put_back(folder, dst)
+    log.info("starting Discord with the previous Cinder build %s", dst)
+    exe = app_exe_path(dst)
+    p = open_discord(a, exe)
+    a.previous = True
+    a.started = None if p is False else (p, run_key(dst), src, exe)
+    if retry:
+        retry_shortcut(True)
+
+
 def tidy_state(st):
     """Forget failures and crashes of builds that are gone (Discord or Cinder moved on)."""
     for d in [d for d in st["failed"] if not os.path.isdir(d)]:
@@ -1006,11 +1116,13 @@ def tidy_state(st):
 
 
 def launch(a):
-    """Returns process exit code. Never starts a build that check_build rejects.
+    """Returns process exit code. Never starts a build that check_build rejects, except the previous one
+    when the user wants it because a new one can't be made (previous_build).
     When it starts a Cinder build it sets a.started = (process, crash key, Phoenix folder, exe) for
     confirm_start."""
     gui = not a.build_only
     a.started = None
+    a.previous = False
     a.notes = []
     if getattr(a, "retry", False):
         log.info("--retry: forgetting remembered build failures and crashes")
@@ -1048,6 +1160,7 @@ def launch(a):
         log.warning("app-access patch requested (TEMPORARY, test accounts only)")
 
     if reason:
+        made = False     # the patcher put a new build in dst: what is there now is not the previous one
         known = None if (a.force or getattr(a, "retry", False)) else reported()
         if known:
             # The patcher reported this exact build (Discord.exe, runtime, patcher, setting) as
@@ -1064,6 +1177,7 @@ def launch(a):
             else:
                 res = job()
             ok, why = res or (False, "patcher did not finish")
+            made = ok
             if ok:
                 # Re-check with the same rules: never start something the checker would reject.
                 why = check()
@@ -1084,6 +1198,18 @@ def launch(a):
             memo = load_state()["failed"].get(dst) or {}
             if known and memo.get("key") == known["key"] and memo.get("stock"):
                 start_stock(src, a, f"Cinder could not patch Discord {ver}", tell=True, retry=True)
+                return 1
+            before = None if made else previous_build(dst, src, app_access=a.app_access, with_runtime=with_runtime)
+            if before:
+                use = known and memo.get("key") == known["key"] and memo.get("previous")
+                ans = IDYES if use else ask_previous(ver, why, known)
+                if ans == IDYES:
+                    start_previous(a, src, before, dst, retry=bool(known))
+                elif ans == IDNO:
+                    start_stock(src, a, "the build failed", retry=bool(known))
+                if known and not use and ans in (IDYES, IDNO):
+                    remember = {"key": known["key"], "previous" if ans == IDYES else "stock": True, "at": stamp()}
+                    update_state(lambda st: st["failed"].__setitem__(dst, remember))
                 return 1
             later = ("(Until Discord or Cinder updates, Discord then starts without Cinder.)" if known
                      else "(Cinder tries again at the next start.)")
@@ -1121,6 +1247,20 @@ def launch(a):
     return 0
 
 
+def ask_previous(ver, why, known):
+    """A new build can't be made and the previous one is still there: IDYES (that one), IDNO (Discord
+    without Cinder) or anything else (don't open Discord)."""
+    later = ("Your choice is kept until Discord or Cinder updates (or Start Menu > Cinder (try again))." if known
+             else "Cinder tries again at the next start.")
+    return message_box(
+        f"Cinder could not get Discord {ver} ready this time.\n\n"
+        f"The Cinder you used before is still there, and was made for this same Discord.\n\n"
+        f"Yes: open Discord with the Cinder you used before\n"
+        f"No: open Discord without Cinder (no plugins or themes)\n"
+        f"Cancel: don't open Discord\n\n"
+        f"{later}\n\nWhat went wrong: {why}\n\nDetails: {LOG_PATH}", MB_YESNOCANCEL | MB_ICONWARNING)
+
+
 def ask_crash_fallback(ver, count):
     """True: start Discord without Cinder (and keep doing so until Discord or Cinder updates)."""
     return message_box(
@@ -1145,6 +1285,8 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
         except subprocess.TimeoutExpired:
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
+            if getattr(a, "previous", False):   # says nothing about the Cinder that is installed now
+                return None
             retry_shortcut(False)
             if buildinfo.FROZEN and updater.confirmed(updater.Paths(CINDER_HOME)):
                 log.info("the new Cinder release started Discord: the previous one (app.prev) is removed")
@@ -1752,7 +1894,8 @@ def main(argv=None):
         show_notes(a)
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
-            refresh_map(a, os.path.basename(a.started[2]))
+            if not a.previous:   # (that build keeps what it was made with)
+                refresh_map(a, os.path.basename(a.started[2]))
         return rc
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())
