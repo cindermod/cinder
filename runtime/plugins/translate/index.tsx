@@ -114,6 +114,9 @@ function resetLanguageDefaults() {
 
 interface TranslationValue { sourceLanguage: string; text: string; }
 
+// Vencord puts the text and the answer into this error. Cinder's log gets it, and people share that.
+const failed = (from: string, to: string, status: number) => new Error(`Failed to translate (${from} -> ${to}): ${status}`);
+
 async function googleTranslate(text: string, sourceLang: string, targetLang: string): Promise<TranslationValue> {
     const url = "https://translate-pa.googleapis.com/v1/translate?" + new URLSearchParams({
         "params.client": "gtx",
@@ -124,7 +127,7 @@ async function googleTranslate(text: string, sourceLang: string, targetLang: str
         "query.text": text,
     });
     const res = await fetch(url);
-    if (!res.ok) throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${res.status} ${res.statusText}`);
+    if (!res.ok) throw failed(sourceLang, targetLang, res.status);
     const { sourceLanguage, translation } = await res.json();
     return { sourceLanguage: GoogleLanguages[sourceLanguage] ?? sourceLanguage, text: translation };
 }
@@ -171,7 +174,7 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
             }
             return fallbackToGoogle(text, sourceLang, targetLang);
         default:
-            throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${status} ${data}`);
+            throw failed(sourceLang, targetLang, status);
     }
 
     const { translations } = JSON.parse(data);
@@ -194,7 +197,7 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
         data = String(e);
     }
     if (status === 401) throw "Invalid or expired Kagi session token";
-    if (status !== 200) throw new Error(`Failed to translate "${text}" (${sourceLang} -> ${targetLang})\n${status} ${data}`);
+    if (status !== 200) throw failed(sourceLang, targetLang, status);
     return { sourceLanguage: data.detected_language.label, text: data.translation };
 }
 
