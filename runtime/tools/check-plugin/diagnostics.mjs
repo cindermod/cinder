@@ -16,7 +16,7 @@ function groups(source, loader) {
         if (/\s/.test(code[i])) { i++; continue; }
         const list = stack.at(-1), prev = list.at(-1);
         // esbuild prints spaces around division. Only consume a regexp where an expression starts.
-        const pattern = code[i] === "/" && code[i + 1] !== "*" && (!prev || /^(?:return|throw|=>|[=,:;!?&|])$/.test(prev)) ? regex : tokens;
+        const pattern = code[i] === "/" && code[i + 1] !== "*" && (!prev || (typeof prev === "string" && /^(?:return|throw|=>|[=,:;!?&|])$/.test(prev))) ? regex : tokens;
         pattern.lastIndex = i;
         const token = pattern.exec(code)?.[0];
         if (!token) return [];
@@ -89,8 +89,9 @@ function startup(plugin, imports, warn) {
     const statements = body?.open === "{" ? split(body, ";") : [start.slice(start.indexOf("=>") + 1)];
     for (const row of statements) {
         if (["if", "switch", "throw", "try", "for", "while", "do"].includes(row[0])) break;
-        let i = ["const", "let", "var"].includes(row[0]) && row[2] === "=" ? 3 : Number(row[0] === "return");
+        let i = ["const", "let", "var"].includes(row[0]) && row[2] === "=" ? 3 : row[0] === "return" ? 1 : 0;
         if (row[i] === "await") i++;
+        if (typeof row[i] !== "string") continue;
         if (row[i] === "globalThis" && row[i + 1] === ".") i += 2;
         let name = imports.get(row[i]) ?? row[i];
         while (row[i + 1] === ".") { name += "/" + row[i + 2]; i += 2; }
@@ -105,10 +106,11 @@ function unused(options, name, all, warn) {
     const candidates = fields(options);
     for (const list of all) for (let i = 0; i < list.length; i++) {
         if (list[i] === "Settings" && list[i + 2] === "plugins") return;
-        if ((list[i] !== name && list[i] !== "settings") || list[i + 1] !== ".") continue;
+        if ((list[i] !== name && list[i] !== "settings") || ![".", "?."].includes(list[i + 1])) continue;
         const method = list[i + 2];
         if (!["store", "plain", "use"].includes(method)) continue;
         const next = i + (method === "use" ? 4 : 3);
+        if (list[next] === "?." && list[next + 1]?.open === "[") return;
         const access = list[next];
         if (access === "." || access === "?.") candidates.delete(list[next + 1]);
         else if (access?.open === "[" && access.length === 1 && quoted(access[0])) candidates.delete(key(access[0]));
@@ -123,7 +125,7 @@ function unused(options, name, all, warn) {
         if (definition?.open !== "{" || typeof id !== "string" || !/^[\w$-]+$/.test(id)) continue;
         const options = fields(definition);
         if (!options.has("component") && !options.has("onChange") && !options.has("..."))
-            warn("unused-setting", 'Read the setting "' + id + '" in a handler, add onChange or remove it.');
+            warn("unused-setting", 'Check whether "' + id + '" has an effect outside this file or add a handler here.');
     }
 }
 
