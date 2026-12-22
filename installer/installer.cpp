@@ -77,9 +77,9 @@ constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.
 // on most versions of Discord Cinder cannot change that (this installer does not look the version
 // up, so it does not promise either way). It leaves Discord's own shortcuts and links alone.
 constexpr wchar_t kGateNote[] =
-    L"Good to know: Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only. "
-    L"If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder may not change "
-    L"that; a regular Discord, if you have one, keeps working.";
+    L"Cinder needs Discord's new desktop app. Only some accounts have access. "
+    L"If you see \"No Access\" after signing in, Cinder may not be able to "
+    L"change that. You can still use your regular Discord app if installed.";
 
 
 struct State {
@@ -217,26 +217,26 @@ bool unpack(const std::wstring& dir, std::wstring* err) {
     const uint8_t* d;
     size_t n;
     std::vector<uint8_t> buf;
-    if (!resource(1, &d, &n)) { *err = L"this installer has no Cinder files in it"; return false; }
-    if (!inflate(d, n, &buf)) { *err = L"the installer's files are damaged"; return false; }
+    if (!resource(1, &d, &n)) { *err = L"Cinder files are missing. Download the installer again."; return false; }
+    if (!inflate(d, n, &buf)) { *err = L"the installer is damaged. Download it again."; return false; }
     d = buf.data();
     n = buf.size();
-    if (n < 8 || memcmp(d, "CNDRPAK1", 8) != 0) { *err = L"the installer's files are damaged"; return false; }
+    if (n < 8 || memcmp(d, "CNDRPAK1", 8) != 0) { *err = L"the installer is damaged. Download it again."; return false; }
     size_t at = 8;
     for (;;) {
-        if (at + 4 > n) { *err = L"the installer's files are damaged"; return false; }
+        if (at + 4 > n) { *err = L"the installer is damaged. Download it again."; return false; }
         uint32_t len;
         memcpy(&len, d + at, 4);
         at += 4;
         if (!len) return true;
-        if (len > 1024 || at + len + 8 > n) { *err = L"the installer's files are damaged"; return false; }
+        if (len > 1024 || at + len + 8 > n) { *err = L"the installer is damaged. Download it again."; return false; }
         std::wstring rel = widen(std::string((const char*)d + at, len));
         at += len;
         uint64_t size;
         memcpy(&size, d + at, 8);
         at += 8;
         if (size > n - at || rel.find(L"..") != std::wstring::npos || rel.find(L':') != std::wstring::npos || rel[0] == L'\\' || rel[0] == L'/') {
-            *err = L"the installer's files are damaged";
+            *err = L"the installer is damaged. Download it again.";
             return false;
         }
         for (auto& c : rel) if (c == L'/') c = L'\\';
@@ -337,7 +337,7 @@ std::vector<DWORD> cinder_discord_pids() {
 bool close_cinder_discord() {
     auto pids = cinder_discord_pids();
     if (pids.empty()) return true;
-    if (MessageBoxW(S.wnd, (std::wstring(L"Discord") + kChannelSuffix[S.channel] + L" is running with Cinder. It has to be closed to continue.\n\nClose it now?").c_str(),
+    if (MessageBoxW(S.wnd, (std::wstring(L"Discord") + kChannelSuffix[S.channel] + L" is running with Cinder. Save your work before continuing.\n\nSelect OK to close it now or Cancel to leave it open.").c_str(),
                     L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return false;
     for (DWORD pid : pids)
@@ -448,7 +448,7 @@ std::wstring scan_result() {
     std::wstring counts = L"(found " + widen(field[1]) + L" of " + widen(field[2]) + L" functions)";
     bool req_missing = field.size() > 4 && !field[4].empty() && field[4] != "-";
     if (req_missing)
-        return L"Some of Cinder's features are off on this version of Discord " + counts + L". Details: " +
+        return L"Some features are unavailable in this version of Discord " + counts + L". Details: " +
                cinder_home() + L"\\launcher.log";
     return L"Cinder works with this version of Discord " + counts + L".";
 }
@@ -458,7 +458,7 @@ std::wstring do_install(bool desktop) {
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
     post_status(L"Unpacking Cinder...");
     remove_tree(fresh);
-    if (!make_dirs(fresh)) return L"!Could not create " + fresh;
+    if (!make_dirs(fresh)) return L"!Setup could not create the folder " + fresh;
     std::wstring err;
     if (!unpack(fresh, &err)) { remove_tree(fresh); return L"!Install failed: " + err; }
     std::wstring version = payload_version();
@@ -467,18 +467,18 @@ std::wstring do_install(bool desktop) {
     if (!CopyFileW(self_path().c_str(), (fresh + L"\\CinderInstaller.exe").c_str(), FALSE) &&
         _wcsicmp(self_path().c_str(), (app + L"\\CinderInstaller.exe").c_str()) != 0) {
         remove_tree(fresh);
-        return L"!Could not copy the installer";
+        return L"!Setup could not copy the installer. Check your free disk space and try again.";
     }
-    post_status(L"Replacing the old version...");
+    post_status(L"Installing Cinder files...");
     stop_cinder_watcher();
     remove_tree(old);
     if (exists(app) && !MoveFileExW(app.c_str(), old.c_str(), 0)) {
         remove_tree(fresh);
-        return L"!Could not replace the installed Cinder (is something using its files?)";
+        return L"!Setup could not replace Cinder's files. Close any open copies of Cinder and try again.";
     }
     if (!MoveFileExW(fresh.c_str(), app.c_str(), 0)) {
         if (exists(old)) MoveFileExW(old.c_str(), app.c_str(), 0);
-        return L"!Could not move the new files into place";
+        return L"!Setup could not move Cinder's files into place. Close Cinder and try again.";
     }
     if (!remove_tree(old)) MoveFileExW(old.c_str(), nullptr, MOVEFILE_DELAY_UNTIL_REBOOT);
     // A fresh app: the self-update's way back (app.prev) and its state (an "applying" left by an
@@ -496,14 +496,14 @@ std::wstring do_install(bool desktop) {
     CoUninitialize();
     register_uninstall(app + L"\\CinderInstaller.exe", version);
 
-    post_status(L"Getting Cinder ready for your Discord (about 2 minutes)...");
+    post_status(L"Setting up Cinder for Discord (about 2 minutes)...");
     DeleteFileW((cinder_home() + L"\\progress.txt").c_str());
     DeleteFileW((cinder_home() + L"\\progress-detail.txt").c_str());
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
     std::wstring cmd = L"\"" + exe + L"\" --build-only";
     if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, app.c_str(), &si, &pi))
-        return L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu; the first time, it takes about 2 minutes to get ready.";
+        return L"+Cinder is installed. Open \"" + lnk_name() + L"\" from the Start Menu. The first launch takes about 2 minutes.";
     // Show each step of the patch as the launcher reports it, so the window never looks stuck.
     int last_pct = -2;
     std::wstring last_text;
@@ -515,7 +515,7 @@ std::wstring do_install(bool desktop) {
             last_pct = pct;
             last_text = t;
             post_percent(pct);
-            post_status(L"Getting Cinder ready for your Discord (about 2 minutes): " + t + L" (" + std::to_wstring(pct) + L"%)");
+            post_status(L"Setting up Cinder for Discord (about 2 minutes). " + t + L" (" + std::to_wstring(pct) + L"%)");
         }
     }
     post_percent(-1);
@@ -526,7 +526,7 @@ std::wstring do_install(bool desktop) {
     set_watcher_autostart(exe);
     start_watcher(exe, app);
     if (code != 0)
-        return L"!Cinder is installed, but it could not get ready for this version of Discord. Details: " + cinder_home() + L"\\launcher.log";
+        return L"!Cinder is installed, but setup for Discord failed. Select Repair / Update to retry. See " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
     return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
@@ -622,16 +622,16 @@ void start(bool install) {
     if (S.busy) return;
     if (install && S.phoenix.empty()) {
         S.status = S.channel == 0
-                       ? L"Discord's new desktop app isn't installed for this Windows user yet. Install it, open it once, then run this again."
-                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app isn't installed for this Windows user yet. Install it, open it once, then run this again.";
+                       ? L"Discord's new desktop app was not found. Install it for this Windows account, open it once, then restart this installer."
+                       : std::wstring(L"Discord") + kChannelSuffix[S.channel] + L"'s new desktop app was not found. Install it for this Windows account, open it once, then restart this installer.";
         S.status_error = true;
         InvalidateRect(S.wnd, nullptr, FALSE);
         return;
     }
-    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete its settings and plugin data?"
-                                                 : L"Uninstall Cinder? Your settings are kept.")
-                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its own files" : L"") +
-                                            L"? Settings and plugins are shared with Cinder and are kept.";
+    std::wstring ask = S.channel == 0 ? (S.purge ? L"Uninstall Cinder and delete its settings, plugins, plugin data and themes? This also deletes the data shared with Cinder PTB and Canary."
+                                                 : L"Uninstall Cinder? Your settings, plugins, plugin data and themes will stay on this PC.")
+                                      : L"Uninstall " + lnk_name() + (S.purge ? L" and delete its remaining local files" : L"") +
+                                            L"? Shared settings and plugins will stay on this PC.";
     if (!install && MessageBoxW(S.wnd, ask.c_str(), L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return;
     if (!close_cinder_discord()) return;
@@ -771,7 +771,7 @@ void paint(HWND w) {
             cy += px(22);
         };
         row(L"Discord's new app", S.phoenix.empty() ? L"not installed" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
-        row(L"Installed Cinder", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
+        row(L"Cinder on this PC", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
         row(L"This installer", display_version(S.version), kText);
         y = card.bottom + px(20);
 
@@ -784,9 +784,9 @@ void paint(HWND w) {
         draw_button(g, dc, kLaunch, L"Start Cinder", kButton, kButtonHot);
         y += bh + px(14);
         S.btn[kDesktop] = {m, y, m + px(260), y + px(26)};
-        draw_check(g, dc, kDesktop, S.desktop, L"Desktop shortcut");
+        draw_check(g, dc, kDesktop, S.desktop, L"Add a desktop shortcut");
         S.btn[kPurge] = {m + px(270), y, rc.right - m, y + px(26)};
-        draw_check(g, dc, kPurge, S.purge, L"Uninstall: also delete my settings");
+        draw_check(g, dc, kPurge, S.purge, L"Delete local data on uninstall");
         y += px(42);
 
         COLORREF sc = S.status_error ? kDangerHot : S.status_ok ? kOk : kText;
