@@ -13,6 +13,16 @@ irm https://cinder.inimi.dev/dl/install.ps1 | iex
 top of each script (also read from the environment). Everything comes from there: `manifest.txt` /
 `manifest.json`, the release files and the scripts themselves.
 
+## First launch
+
+Start Discord through Cinder and sign in. After Discord connects, look for **Welcome to Cinder**.
+Open **User Settings → Cinder Settings → Plugins** to choose your plugins. If the build cannot
+show a dialog, look for a banner or a desktop notification instead.
+
+Cinder remembers the welcome in the local settings file. Reconnecting, switching Discord accounts
+or updating Cinder while keeping those settings won’t show it again. Existing installations see it
+once when they first run a build that includes the welcome.
+
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
@@ -23,7 +33,7 @@ pure Python, the same bytes for the same inputs).
 
 The package holds no Cinder. It adds a "Cinder" app-menu entry (`dev.inimi.Cinder.desktop`, an icon,
 `/usr/bin/cinder-setup`) and a copy of `install.sh`. Its Depends bring what the installer needs
-(`python3`, `python3-venv`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
+(`python3`, `python3-brotli | brotli`, `curl | wget`, `tar`, `zenity`), so the installer never has to ask for
 sudo. It has no maintainer scripts: nothing runs as root besides dpkg unpacking the files.
 
 - **First click on "Cinder":** `install.sh --window` installs Cinder for this user, the same install
@@ -60,7 +70,7 @@ exists yet.
 | os-arch          | release files                                                     | how it installs |
 |------------------|-------------------------------------------------------------------|-----------------|
 | windows-x86_64   | `cinder-windows-x86_64.zip` (Cinder.exe, PyInstaller one-folder, VERSION), `vpcore-windows-x86_64.dll`, optional `CinderInstaller-windows-x86_64.exe` | like CinderInstaller.exe: `%LOCALAPPDATA%\Cinder\app`, shortcuts, Apps & Features entry, sign-in watcher, first patch |
-| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, patcher/*.py, VERSION) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ with venv on the machine (the scanner) |
+| linux-x86_64     | `cinder-linux-x86_64.tar.gz` (libcinder.so, cinder-scan, patcher/*.py, VERSION, LICENSE, THIRD_PARTY_NOTICES.md) | `patcher/linux.py --install --runtime ...`; needs python3 3.9+ on the machine; cinder-scan (the scanner) is a static binary |
 | macos-arm64      | `CinderInstaller-macos-arm64.zip` (Cinder Installer.app)          | runs the app's CLI: `CinderInstaller --install --yes --takeover/--no-takeover` |
 | windows-aarch64, linux-aarch64, macos-x86_64 | none | "Cinder <version> has no build for <os-arch> yet" |
 
@@ -99,7 +109,7 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
-| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (install.ps1: also the default in its menu and with `-Yes`; nothing is downloaded when that is the build Cinder already installed) |
+| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (install.ps1: also the default in its menu and with `-Yes`; nothing is downloaded when that is the build Cinder already installed). CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
 | `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |
@@ -219,7 +229,10 @@ step with a progress bar, then size and SHA-256 are checked. A `.distro` is a br
 whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`tar.exe` on Windows)
 after a brotli decoder:
 - Linux/macOS: `brotli`, else node's zlib; on Linux (python3 is required there anyway) else Python's
-  `brotli` module, python3's own or pip-installed into the scanner's venv (`<data>/venv`; internet once).
+  `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
+  venv is `<data>/.brotli-venv`, not in the temp folder: on a `/tmp` mounted `noexec` its C extension
+  would not load. Only that case needs `python3-venv`, and the Linux preflight asks for it only then,
+  also before `--check-update` downloads a Discord update.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
@@ -292,9 +305,13 @@ runs `install.sh --check-update --gui`; macOS: `cinder_mac.py` before building a
 hand. It looks at the installed build, or for a Phoenix the script installed, at what Discord offers.
 
 - Supported (manifest `discord.<os-arch>.builds.<build>` with `cinder <= release`, or `unlisted: try`):
-  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. On Linux/macOS, when
-  Cinder needs that update, the pause is cleared only once the update is installed, so a failed
-  download leaves it paused.
+  clears a pause, updates Cinder (and the owned Phoenix) if needed, patches. The release manifest
+  is not signed yet, so an update is installed only after a yes: on Linux/macOS `install.sh` asks
+  (`[y/N]` in a terminal, an Update / Not now window with `--gui`; `--yes` without `--gui` counts as
+  yes; with no way to ask nothing is installed); on Windows `-Gui` only asks the watcher to check,
+  and the watcher asks in a window before it installs. TODO: relax this once the manifest's
+  signature is verified. On Linux/macOS, when Cinder needs that update, the pause is cleared only
+  once the update is installed, so a failed or declined update leaves it paused.
 - Not supported: asks (window with `--gui`: osascript, zenity/kdialog, WinForms; default first):
   1. **Update Discord, pause Cinder until it supports it** (default). Windows `launcher.json`
      `"paused": "<build>"`, Linux/macOS the `paused` file in the Cinder data folder (line 1 the
@@ -318,6 +335,25 @@ target Phoenix's floor, GLIBC 2.35: `runtime/tools/build_linux_release.sh`) woul
 starting at all. Instead the scan fails, the launcher shows "Cinder could not start" and starts
 Discord without Cinder, and `cinder --status` names what is missing. Nothing is stamped, so the next
 start checks again and a fixed runtime (`cinder --update`) is picked up.
+
+The scan itself is `cinder-scan`, a static binary in `<data>/app` (`scanner/`, Rust; a few seconds).
+How it can fail, and what happens then:
+- It does not finish in 120 s (`SCAN_TIMEOUT` in `linux.py`): it is killed and the scan fails as
+  above (Discord starts without Cinder; the reason is in `launcher.log`).
+- It cannot start, dies on a signal, or writes a map or error list that is cut short or of the wrong
+  shape: the scan fails with what went wrong.
+- A finder fails in itself ("internal error in cinder-scan", a bug rather than a Discord change):
+  Cinder starts with what the rest found, and the scan is never cached. It is not stamped the first
+  time, so the next start scans once more; a second scan that fails the same way is stamped, so
+  Discord does not wait for a scan at every start until Cinder or Discord changes.
+- `cinder-scan` is missing or cannot run: the cached scan of this Discord build is used, if there is
+  one (same patcher modules); otherwise the scan fails. `cinder --doctor` shows it.
+
+The release bundle is unpacked in the temp folder, where nothing may run (`/tmp` mounted `noexec`).
+So install.sh checks its `cinder-scan` by its ELF header, not its x bit, and `linux.py --install`
+copies it into `<data>/app`, makes the copy executable and checks it runs there before it replaces
+the app. `$CINDER_SCAN` (a scanner to use instead) is read by the scan, and by `--install` only with
+`--dev`.
 
 How Cinder survives Discord's updates and its own (crash fallback, self-update, rollback) is in
 `docs/updater.md`.
@@ -364,10 +400,11 @@ the draft and the `/dl` upload are published by hand.
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
      `.dmg` is not a release asset).
    - Linux (from Ray's AI): `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
-     floor; `--collect` refuses a `libcinder.so` that needs more). Gives `cinder-linux-x86_64.tar.gz`.
-     CI's `linux-runtime` job does the same on every push to main and keeps the bundle as the
-     `cinder-linux-x86_64` artifact for 14 days: `gh run download <run id> -n cinder-linux-x86_64`
-     (the run of the commit the other builds use).
+     floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
+     (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
+     Gives `cinder-linux-x86_64.tar.gz`. CI's `linux-runtime` job does the same on every push to main
+     and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
+     `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
    a draft needs a clean tree). A file can also be added as it is with
@@ -410,7 +447,7 @@ the draft and the `/dl` upload are published by hand.
    GITHUB_TOKEN=... python tools/release.py --dist ../rel/dist --out ../rel/draft --draft
    ```
 
-   The token needs Contents read and write on InimicalPart/cinder; it is read from the environment,
+   The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs
    `git fetch --tags` on origin's default branch, so the notes start at the newest tag. It stops
    before anything is created when:
@@ -419,7 +456,7 @@ the draft and the `/dl` upload are published by hand.
    - `git status` shows changes or untracked files (`--dist`, `--out`, `--dl-out` and the `--asset`
      files excepted) or cannot run;
    - `GITHUB_TOKEN` holds anything but letters, digits and `_`, or `origin` is not exactly
-     github.com/InimicalPart/cinder;
+     github.com/cindermod/cinder;
    - the commit is not on GitHub or not on the default branch (`origin/main` after the fetch);
    - the tag exists here or on GitHub, or any release or draft (every page) has it;
    - an asset is missing (`--allow-missing` goes ahead without it) or there are warnings.
@@ -442,6 +479,12 @@ the draft and the `/dl` upload are published by hand.
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 
+For a GitHub release, add `--flat` (every file at the top of `out/`, each `url` its bare name) and
+upload everything in `out/` as the release's assets; the base URL is then
+`https://github.com/<owner>/<repo>/releases/latest/download` (anonymous downloads need a public
+repository). `--notes FILE` and `--notes-url URL` add a short changelog and the release page to
+`manifest.json` for the update notice (`docs/updater.md`).
+
 ## Tests (no system changes)
 
 ```
@@ -451,6 +494,7 @@ CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CI
 python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
 ```
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
@@ -470,7 +514,10 @@ brotli module) only work together with a dry run. `run_windows.ps1` runs both (w
 win-lnk): a plain dry run never reaches the https code or a real shortcut, and both broke the first
 real install on Windows PowerShell 5.1.
 Not covered by them: the arrow-key menus (every test runs with `--yes` or without a terminal), and
-real installs on Linux and macOS.
+real installs on Linux and macOS. On Linux `run_sh.sh` does run install.sh's unpack and install steps
+for real once (the real patcher, a stand-in `cinder-scan` built with `cc`, a throwaway home), from a
+temp folder on a `noexec` tmpfs where unprivileged user namespaces allow one, and through a `tar`
+that drops the x bit.
 
 What several files need is kept in one place where they can share code:
 - `sha256_file` is `patcher/buildinfo.py`'s; `linux.py` and `install/make_manifest.py` import it.

@@ -1,0 +1,26 @@
+# The scheduled map job (docs/map-schedule.md) as a systemd service, run by cinder-maps.timer.
+# Install (as root, on the map build machine): a dedicated user `cindermaps` owns /srv/cinder-maps;
+# Inimi stores the key as that user once (sudo -u cindermaps python3 tools/mappipeline.py key-setup),
+# then copies these two files to /etc/systemd/system/ and runs `systemctl enable --now cinder-maps.timer`.
+[Unit]
+Description=Cinder patch maps: build, verify, sign and publish maps for new Discord builds
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=cindermaps
+Group=cindermaps
+WorkingDirectory=/srv/cinder-maps/cinder
+# the key, handed to the job as $CREDENTIALS_DIRECTORY/cinder-map-key (mapkey.load reads it first);
+# the file is the one key-setup wrote, 0600 and owned by cindermaps
+LoadCredential=cinder-map-key:/home/cindermaps/.config/cinder/map-signing/key
+ExecStart=/usr/bin/python3 tools/mapjob.py --root /srv/cinder-maps --cinder-min 0.39.0 --key-store --to maps@inimi-dev:/srv/cinder/maps
+# the job keeps everything in --root; the rest of the system is read-only to it
+ProtectSystem=strict
+ReadWritePaths=/srv/cinder-maps
+ProtectHome=read-only
+PrivateTmp=true
+NoNewPrivileges=true
+TimeoutStartSec=3h
+Nice=10

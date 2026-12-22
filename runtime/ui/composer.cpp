@@ -5,6 +5,8 @@
 // which asks the client core what the text is (a message, an application command, nothing...).
 // Text starting with "/" that names a Cinder command is handed to JS instead, and the outcome is
 // Phoenix's own "nothing to send" (tag 4): Phoenix then clears the message box, draft and reply bar.
+// Before that, any text a plugin refuses (refuseSend: ShowHiddenChannels' hidden channels) gets the
+// same outcome.
 #include <windows.h>
 #include "core/seh.h"
 #include <atomic>
@@ -17,6 +19,7 @@
 #include "core/log.h"
 bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // core/js.cpp
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
+bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
 std::string ui_inject_draft();                                             // ui/ui_inject.cpp
 
 namespace {
@@ -37,6 +40,16 @@ bool read_text(const char* t, size_t n, std::string* out) {
 }
 
 void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len) {
+    if (out && text && channel && len > 0 && len <= 4000) {
+        std::string all;
+        if (read_text(text, len, &all) && cinder_js_refuse_send(all, channel)) {
+            static std::atomic<int> refused{0};
+            if (refused.fetch_add(1) < 10) vp_log("composer: refused by a plugin (%zu bytes)", len);
+            memset(out, 0, kOutcomeSize);
+            *(uint64_t*)out = kOutcomeNothing;
+            return out;
+        }
+    }
     // Only "/..." of a sane length is ours to look at; everything else goes straight through.
     size_t i = 0;
     while (text && i < len && i < 16 && (text[i] == ' ' || text[i] == '\n' || text[i] == '\t')) i++;

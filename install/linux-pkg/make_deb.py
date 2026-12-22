@@ -16,7 +16,7 @@ install.sh --window (a question, a progress window, the result), which downloads
 later clicks start Discord with Cinder. An install in alongside mode writes a per-user
 dev.inimi.Cinder.desktop, which takes this entry's place for that user. There are no maintainer
 scripts: dpkg's triggers refresh the menu and icon caches. The package's Depends bring what the
-installer needs (Python with venv, a downloader, zenity), so the installer never asks for sudo.
+installer needs (Python, a brotli decoder, a downloader, zenity), so the installer never asks for sudo.
 
 Removing the package removes the entry only; `cinder --uninstall` removes a user's Cinder.
 Built without dpkg (ar + tar written here), byte for byte the same for the same inputs.
@@ -26,8 +26,9 @@ import argparse, gzip, hashlib, io, os, re, tarfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL_SH = os.path.join(os.path.dirname(HERE), "install.sh")
 PACKAGE = "cinder-setup"
-# brotli: Discord ships Phoenix brotli-compressed; without it install.sh pip-installs the module.
-DEPENDS = "python3 (>= 3.9), python3-venv, python3-brotli | brotli, curl | wget, tar, zenity"
+# brotli: Discord ships Phoenix brotli-compressed. With a decoder there install.sh never needs a
+# venv (python3-venv), and the scanner is cinder-scan, so Python needs no packages at all.
+DEPENDS = "python3 (>= 3.9), python3-brotli | brotli, curl | wget, tar, zenity"
 MTIME = 0   # fixed, so the same inputs give the same .deb
 
 

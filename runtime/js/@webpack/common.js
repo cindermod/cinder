@@ -7,6 +7,7 @@
 // Vencord: src/webpack/common. Phoenix has no webpack; these are Cinder's native equivalents.
 const C = globalThis.__cinder;
 const N = globalThis.__native;
+let jumpUnplaced = 0;   // jumps to a channel no store could place (logged once)
 
 export const Menu = C.Menu;
 // Vencord's ContextMenuApi: openContextMenu(event, render) opens the rendered Menu as a Phoenix menu
@@ -77,6 +78,7 @@ export function showToast(message, type) {
     Toasts.show(message && typeof message === "object" ? message : { message, type });
 }
 
+export { Parser } from "cinder/markdown";
 export const Clipboard = { copy: text => N.copy(String(text)), SUPPORTS_COPY: true };
 export const ClipboardUtils = Clipboard;
 // Vencord's NavigationRouter: opens a channel or message through Phoenix's discord:// handler
@@ -94,7 +96,7 @@ export const NavigationRouter = {
 export {
     UserStore, ChannelStore, GuildStore, GuildMemberStore, RelationshipStore, PresenceStore, SessionsStore, SpotifyStore,
     MessageStore, ReadStateStore, SelectedChannelStore, SelectedGuildStore, TypingStore, UserGuildSettingsStore,
-    VoiceStateStore, DraftStore, DraftType, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore,
+    VoiceStateStore, DraftStore, DraftType, UploadAttachmentStore, UploadManager, ApplicationStreamingStore, ApplicationStreamPreviewStore, PermissionStore, PermissionsBits, GuildRoleStore, GuildMemberCountStore, EmojiStore, UserAffinitiesStore,
 } from "cinder/stores";
 
 // UserUtils.getUser: from the store, else GET /users/:id through Phoenix's client.
@@ -150,6 +152,9 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         onContextMenu: () => setShown(false),
         onFocus() {}, onBlur() {},
         "aria-label": typeof text === "string" ? text : undefined,
+        // An icon drawn in text (cinder.js iconOf) shows this when hovered (ui/tooltip.cpp).
+        // Strings and numbers, as the tipSink below.
+        "data-cinder-tip": shouldShow && (typeof text === "string" || typeof text === "number") && String(text).trim() ? String(text) : undefined,
     };
     // Text-only places (message decorations) gather the tooltips of what they show, for Phoenix's
     // own tooltip there (cinder.js messageDecoration).
@@ -157,7 +162,11 @@ export function Tooltip({ children, text, position = "top", shouldShow = true, f
         const tip = typeof text === "string" || typeof text === "number" ? String(text).trim() : "";
         if (tip && !C.tipSink.includes(tip)) C.tipSink.push(tip);
     }
-    const child = typeof children === "function" ? children(tipProps) : children ?? null;
+    let child = typeof children === "function" ? children(tipProps) : children ?? null;
+    // An icon given as it is (not through the props function) gets the text too.
+    if (child && typeof child === "object" && (child.type === "svg" || child.type === "phoenix-icon") && tipProps["data-cinder-tip"]
+        && child.props?.["data-cinder-tip"] === undefined)
+        child = { ...child, props: { ...child.props, "data-cinder-tip": tipProps["data-cinder-tip"] } };
     if (!(shown || forceOpen) || !shouldShow || text == null || text === "" || text === false) return child;
     const below = position === "bottom";
     const bubble = C.h("div", {
@@ -193,6 +202,9 @@ export const MessageActions = {
     jumpToMessage({ channelId, messageId }) {
         if (!channelId) return;
         const guildId = C.channelGuild?.(channelId);
+        // A guild channel the stores can't place goes to the DM route, which may not open it.
+        if (!guildId && !C.channelById?.(channelId) && !jumpUnplaced++) N.log("info", `jumpToMessage: channel ${channelId} isn't known, opening it as a DM`);
+        C.noteNavigate?.();
         N.navigate(`/channels/${guildId ?? "@me"}/${channelId}${messageId ? `/${messageId}` : ""}`);
     },
     deleteMessage(channelId, messageId) {

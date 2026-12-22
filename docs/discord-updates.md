@@ -237,7 +237,8 @@ own check before they ship.
   rcx the window inside its RcBox), and the token from RcBox+0x1ac8 to +0x1b20. The runtime's old
   byte scan found nothing, so nothing redrew: a View Raw body clipped but did not move under the
   wheel until something else drew. The patcher now reads both off the window procedure (fields
-  `ui_redraw_msg`, `ui_redraw_token`: the validated case that only calls the draw with force set);
+  `ui_redraw_msg`, `ui_redraw_token`: the validated case that, before its first branch, calls the
+  draw with force set, the draw being the function the same code also calls unforced);
   without them only the baseline scans for itself.
 - Plugin element clicks: Hitbox::is_hovered is the same code (new Window offsets) and is found by
   its shape. The mouse-down listener Vec is still at Interactivity+0x198 and the button at event
@@ -287,8 +288,12 @@ own check before they ship.
   left over from the caller), and paint_svg needs the App: inline icons use the App Cinder
   captured (modal_app) where field `text_paint_app` is 0. Passing the stale r9 crashed Discord in
   its first icon paint.
-- paint_image reads RenderImage 8 bytes later than Cinder builds it; a `LAYOUT_CHECKS` pass drops
-  it (images in text off). The display-name canvas paint, member rows, theme rebuild_derived (so
+- RenderImage's fields all sit 8 bytes later: it starts with a new field, an Arc of nothing (0x10
+  bytes, counts 1 and 1) that RenderImage::new (inlined; 0xb813d80, 0xea4de15) always sets. The
+  patcher reads the shift from those constructors (field `render_image_shift`, 0 before) and
+  checks paint_image against it; inline_icons.cpp builds Cinder's images with the shift, its own
+  never-freed Arc first, and the constructor's other fields (+0x50 byte 2, +0xe4 -1, +0x138 1.0,
+  plus the shift). Until this every plugin `<img>` was blank on 2.0.101989. The display-name canvas paint, member rows, theme rebuild_derived (so
   themes) and several plugin helpers have no finder on this build yet. The window's redraw token
   is not found in the new window procedure, so a plugin element changes on Phoenix's next redraw.
 - The composer clear closure has two look-alikes; the composer's is the one ChatPaneView's
@@ -305,6 +310,29 @@ own check before they ship.
   hover_bar_delete_only +0x6c, composer_plus_bounds +0x478.
 - macOS and Linux were not ported: gateway_mac.cpp still writes Message 26 and rest_mac.cpp the
   0x2a0 RequestOpts layout.
+- The account panel moved from discord-desktop's ui/user_panel.rs to discord-desktop-workspace's
+  frame_regions/user_panel.rs, as on Linux 2.0.101686: an absolutely placed frame region. A column
+  wrapped around it moved the panel up (about 65 px, leaving channel-list space under it) and drew
+  the accountpanel-above slot over the server list, so the patcher gives this build no
+  ui_site_account_panel (the finder keeps to the old file). Off here with it: SpotifyControls'
+  player above the panel and AccountPanelServerProfile's right-click menu (stock Phoenix has no
+  menu on the panel). The hover tooltips' host is the server list's Home button on every build.
+- gpui's AnyElement::new::<Deferred> (ui_deferred_into_any, the layer CSS zIndex and the hover
+  tooltips' bubble are drawn on) no longer fits its pattern. Its scan finds it from Deferred's vtable,
+  whose methods call the functions with a gpui-pre elements/deferred.rs Location (0xb10ed10 here).
+  Without it the native page logged "deferred not found, zIndex ignored" and hover tooltips stayed
+  off ("no layers").
+- The guild being viewed comes as INITIAL_GUILD before READY, and READY then carries it without
+  its channels. A gateway handler that needs who you are (UserStore.getCurrentUser) has no user
+  yet for it, and Phoenix keeps what that frame carries: a channel update after READY doesn't
+  change it (live, 0.35.3). ShowHiddenChannels changes the frame itself as the account of the last
+  login (kept in its settings) when the guild's members include it, and otherwise hands that
+  guild's hidden channels over from the stores once READY is through (showhiddenchannels_test.mjs
+  covers both). Discord sends hidden channels obfuscated (channel flag 1 << 17). With the
+  overwrite alone (0.35.5) they stayed out of Phoenix's list, through READY too, so Phoenix
+  probably leaves obfuscated channels out whatever their overwrites say: ShowHiddenChannels passes
+  them on without the flag (live, 0.35.6: the channel shows). With two accounts signed in, each
+  sends its own INITIAL_GUILD and READY, and the stores follow the last READY.
 
 ## Discord's own updates
 

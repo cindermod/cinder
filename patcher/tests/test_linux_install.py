@@ -18,7 +18,7 @@ def temp_home():
     saved_env, saved_repo, saved_call = dict(os.environ), linux.REPO, subprocess.call
     with tempfile.TemporaryDirectory() as t:
         os.environ["HOME"] = os.environ["USERPROFILE"] = t   # (expanduser reads USERPROFILE on Windows)
-        for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER"):
+        for k in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "CINDER_PHOENIX", "CINDER_INSTALLER", "CINDER_SCAN"):
             os.environ.pop(k, None)
         root = os.path.join(t, ".local", "share", "cinder")
         os.environ["CINDER_DATA_DIR"] = root
@@ -52,13 +52,75 @@ def fake_install(h, checkout):
     phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
     write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
     runtime = write(os.path.join(h.home, "libcinder.so"), ELF)
-    saved = linux.ensure_scan_python
-    linux.ensure_scan_python = lambda root: sys.executable
-    try:
-        a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+    if checkout:   # (--dev: a scanner of the developer's choosing)
+        os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "cinder-scan"), ELF, 0o755)
+    else:          # the bundle's
+        write(os.path.join(repo, linux.SCANNER), ELF, 0o755)
+    a = types.SimpleNamespace(runtime=runtime, phoenix=phx, dev=checkout, desktop_id="none", bindir=None)
+    assert linux.install(a, h.root) == 0
+
+
+def test_a_scanner_without_its_x_bit_is_installed_runnable():
+    """A bundle unpacked on a noexec /tmp (or by a tar that drops the x bit): its cinder-scan cannot
+    run there, so install checks it by its ELF header, and the copy in <data>/app gets the x bit."""
+    with temp_home() as h:
+        linux.REPO = os.path.join(h.home, "bundle")
+        bundled = write(os.path.join(linux.REPO, linux.SCANNER), ELF, 0o644)
+        write(os.path.join(linux.REPO, "VERSION"), "0.9.0+test\n")
+        phx = write(os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), ELF, 0o755)
+        write(os.path.join(h.home, "phoenix", "discord-packaging.json"), "{}")
+        a = types.SimpleNamespace(runtime=write(os.path.join(h.home, "libcinder.so"), ELF), phoenix=phx, dev=False,
+                                  desktop_id="none", bindir=None)
         assert linux.install(a, h.root) == 0
-    finally:
-        linux.ensure_scan_python = saved
+        assert os.access(os.path.join(linux.app_dir(h.root), linux.SCANNER), os.X_OK)
+        # not an ELF (a damaged bundle): stopped before anything is replaced
+        write(bundled, "<html>", 0o644)
+        try:
+            linux.install(a, h.root)
+            raise AssertionError("no exit")
+        except SystemExit as e:
+            assert "is not a Linux program" in str(e.code), e.code
+        assert os.access(os.path.join(linux.app_dir(h.root), linux.SCANNER), os.X_OK)
+
+
+def test_a_release_install_takes_the_bundles_scanner_not_cinder_scan():
+    """$CINDER_SCAN (a developer's scanner) is not what a release install copies into <data>/app:
+    only --dev reads it. And a relative one is taken from the current folder, made absolute."""
+    with temp_home() as h:
+        os.environ["CINDER_SCAN"] = write(os.path.join(h.home, "elsewhere", "cinder-scan"), ELF + b"other", 0o755)
+        fake_install(h, checkout=False)
+        with open(os.path.join(linux.app_dir(h.root), linux.SCANNER), "rb") as f:
+            assert f.read() == ELF
+        cwd = os.getcwd()
+        try:
+            os.chdir(os.path.join(h.home, "elsewhere"))
+            os.environ["CINDER_SCAN"] = "cinder-scan"
+            assert linux.scanner_binary() == os.path.join(h.home, "elsewhere", "cinder-scan")
+        finally:
+            os.chdir(cwd)
+
+
+def test_an_app_folder_that_cannot_run_the_scanner_is_not_swapped_in():
+    """<data> itself on a noexec mount: the new app is dropped with a message that says so, and the
+    old one stays."""
+    with temp_home() as h:
+        fake_install(h, checkout=False)
+        app = linux.app_dir(h.root)
+        before = open(os.path.join(app, "VERSION")).read()
+        saved = linux.os.access
+        linux.os.access = lambda p, m, **k: False if p.endswith(os.path.join("app.new", linux.SCANNER)) else saved(p, m, **k)
+        try:
+            write(os.path.join(linux.REPO, "VERSION"), "0.9.1+test\n")
+            linux.install(types.SimpleNamespace(runtime=os.path.join(h.home, "libcinder.so"),
+                          phoenix=os.path.join(h.home, "phoenix", "bin", "discord-phoenix"), dev=False,
+                          desktop_id="none", bindir=None), h.root)
+            raise AssertionError("no exit")
+        except SystemExit as e:
+            assert "noexec" in str(e.code), e.code
+        finally:
+            linux.os.access = saved
+        assert open(os.path.join(app, "VERSION")).read() == before
+        assert not os.path.exists(app + ".new")
 
 
 def test_checkout_install_takes_over_from_the_one_line_installer():
@@ -74,6 +136,54 @@ def test_checkout_install_takes_over_from_the_one_line_installer():
         # kept: the only record of a Phoenix the installer downloaded (its --uninstall offers it)
         assert os.path.exists(os.path.join(h.root, "install.conf"))
         assert linux.load_conf(h.root)["source"] == linux.REPO
+
+
+def test_release_install_carries_the_scanner_and_no_venv():
+    """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python,
+    the old scanner's venv is gone, and the scan the install runs is linux.py --scan-only."""
+    with temp_home() as h:
+        old_venv(h.root)
+        fake_install(h, checkout=False)
+        app = linux.app_dir(h.root)
+        assert os.access(os.path.join(app, linux.SCANNER), os.X_OK)
+        conf = linux.load_conf(h.root)
+        assert conf["python"] == sys.executable
+        assert not os.path.exists(os.path.join(h.root, "venv"))
+        assert [sys.executable, conf["cli"], "--scan-only"] in h.calls
+
+
+def old_venv(root, packages=("numpy", "capstone", "pefile")):
+    """<data>/venv as the Python scanner left it."""
+    venv = os.path.join(root, "venv")
+    write(os.path.join(venv, "pyvenv.cfg"), "home = /usr/bin\n")
+    write(os.path.join(venv, "bin", "python"), "#!/bin/sh\n", 0o755)
+    for p in packages:
+        write(os.path.join(venv, "lib", "python3.12", "site-packages", p, "__init__.py"), "")
+    return venv
+
+
+def test_only_the_old_scanners_venv_is_removed():
+    """<data>/venv goes only when it is a venv (pyvenv.cfg) with the old scanner's numpy and
+    capstone; anything else by that name stays. A removal that fails is not logged as done."""
+    with temp_home() as h:
+        mine = write(os.path.join(h.root, "venv", "notes.txt"), "not a venv")
+        fake_install(h, checkout=False)
+        assert os.path.isfile(mine)
+    with temp_home() as h:
+        venv = old_venv(h.root, packages=("requests",))
+        fake_install(h, checkout=False)
+        assert os.path.isfile(os.path.join(venv, "pyvenv.cfg"))
+    with temp_home() as h:
+        venv = old_venv(h.root)
+        saved, err = linux.shutil.rmtree, io.StringIO()
+        linux.shutil.rmtree = lambda p, ignore_errors=False, **k: None if p == venv else saved(p, ignore_errors, **k)
+        try:
+            with contextlib.redirect_stderr(err):
+                fake_install(h, checkout=False)
+        finally:
+            linux.shutil.rmtree = saved
+        assert os.path.isdir(venv)
+        assert "removed " + venv not in err.getvalue() and "could not remove " + venv in err.getvalue(), err.getvalue()
 
 
 def test_release_install_drops_the_checkout_it_replaced():
@@ -262,6 +372,32 @@ def run_main(*argv):
         return e.value
     finally:
         sys.argv, os.execvpe = saved_argv, saved_exec
+
+
+def test_status_and_doctor_run_to_the_end():
+    """Nothing else runs `cinder --doctor` here: a name left over from the Python scanner's packages
+    made it end in a NameError on every install."""
+    def printed(option):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main(option) == 0
+        return out.getvalue()
+
+    running = linux.discord_running
+    linux.discord_running = lambda phoenix: False   # it reads /proc, which macOS and Windows lack
+    try:
+        for checkout in (True, False):
+            with temp_home() as h:
+                fake_install(h, checkout)
+                assert h.root in printed("--status")
+                out = printed("--doctor")
+                assert "ok    the scanner: " in out and f"ok    Discord (Phoenix): {h.home}" in out, out
+        with temp_home() as h:   # nothing installed: it says what is missing
+            linux.REPO = os.path.join(h.home, "nowhere")
+            out = printed("--doctor")
+            assert "MISS  the scanner: cinder-scan (reinstall Cinder)" in out and "MISS  Discord (Phoenix)" in out, out
+    finally:
+        linux.discord_running = running
 
 
 def test_uninstall_hands_off_to_the_one_line_installer():
