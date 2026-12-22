@@ -662,15 +662,18 @@ function Prop($Obj, [string]$Name) {
 # Saves a file before something takes its place, as patcher/keep.py: a backup is written once, read back, and
 # never written over. Names gives the name to try for 0, 1, 2, ...; returns the copy's path. When it cannot be
 # written it throws, and the caller changes nothing.
-function Keep-Once([string]$Src, [string]$Folder, [scriptblock]$Names) {
+function Keep-Once([string]$Src, [string]$Folder, [scriptblock]$Names, [string[]]$Reserved = @()) {
     [void][IO.Directory]::CreateDirectory($Folder)
     $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($Src))
     for ($n = 0; $n -lt 1000; $n++) {
         $to = Join-Path $Folder (& $Names $n)
-        if (Test-Path -LiteralPath $to) { continue }
+        # (a name the record has is that shortcut's, also when its file is gone)
+        if ($Reserved -contains $to -or (Test-Path -LiteralPath $to)) { continue }
         try { $f = New-Object IO.FileStream $to, ([IO.FileMode]::CreateNew) } catch { if (Test-Path -LiteralPath $to) { continue }; throw }
-        try { $b = [Convert]::FromBase64String($want); $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
-        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($to)) -cne $want) { throw "the backup $to does not read back as it was written" }
+        try {
+            try { $b = [Convert]::FromBase64String($want); $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
+            if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($to)) -cne $want) { throw "the backup $to does not read back as it was written" }
+        } catch { $why = $_; try { [IO.File]::Delete($to) } catch { }; throw $why }   # this run's own, unfinished
         return $to
     }
     throw "too many backups in $Folder"
@@ -1429,14 +1432,13 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     elseif (Test-Path -LiteralPath $gl) { Act "remove $gl" { Remove-Item -LiteralPath $gl -Force } }
     if ($Mode -ne 'Replace') { 'alongside: Discord''s own shortcuts and links stay as they are'; return }
     $bk = Join-Path $script:CinderHome 'takeover'
-    $n = 0; $i = 0
+    $n = 0
     foreach ($s in @(Discord-Shortcuts)) {
         $n++
-        # (never the name of a backup the record has, also when its file is gone)
-        do { $i++; $backup = Join-Path $bk "shortcut-$i.lnk" } while ($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $_.backup -ieq $backup })
-        $from = $i
-        Act "back up $($s.path) to $backup" { $script:Kept = Keep-Once $s.path $bk { param($n) "shortcut-$($from + $n).lnk" } }
-        if (-not $DryRun) { $backup = $script:Kept; $i = [int]([IO.Path]::GetFileNameWithoutExtension($backup) -replace '^shortcut-') }
+        $backup = Join-Path $bk "shortcut-$n.lnk"   # (or the next free one)
+        $taken = @($script:Takeover | Where-Object { (Prop $_ 'kind') -eq 'shortcut' } | ForEach-Object { [string](Prop $_ 'backup') } | Where-Object { $_ })
+        Act "back up $($s.path) to $backup" { $script:Kept = Keep-Once $s.path $bk { param($k) "shortcut-$($k + 1).lnk" } $taken }
+        if (-not $DryRun) { $backup = $script:Kept }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
         Save-Takeover
@@ -1540,7 +1542,16 @@ function Restore-EntryPoints {
                     "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
                 }
-                if ($saved) { Check-ShortcutBackup $t.backup; Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Backup $t.backup }; continue }
+                if ($saved) {
+                    Check-ShortcutBackup $t.backup
+                    # whole or not at all; and the backup goes only once the original is back
+                    Act "restore $($t.path) from $($t.backup)" {
+                        $new = "$($t.path).cinder-new"
+                        try { Copy-Item -LiteralPath $t.backup $new -Force; Move-Item -LiteralPath $new $t.path -Force } catch { $why = $_; Remove-Item -LiteralPath $new -Force -ErrorAction SilentlyContinue; throw $why }
+                    }
+                    try { Act "remove $($t.backup)" { Remove-Backup $t.backup } } catch { "$($t.path) is back, but its backup $($t.backup) could not be removed: $($_.Exception.Message)" }
+                    continue
+                }
                 $own = Discord-Own
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
                 "$($t.path): its backup is gone, so it starts $($own.target)"

@@ -134,6 +134,52 @@ try {
         Check "repair twice, $how" "$ok $($all -ccontains $first) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($orphan)) -ceq $was) $((Read-Shortcut $own).target -ieq "$script:AppDir\Cinder.exe")" 'True True True True'
     }
 
+    # the names: shortcut-1 is there and in no record, shortcut-2 is gone but another shortcut's in the record
+    Taken @('Discord.exe') $false
+    foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+    $own = "$top\desktop\Discord.lnk"; New-Shortcut $own "$script:DiscordDir\Discord.exe" 'original' $top 'mine' $null
+    New-Shortcut "$script:CinderHome\takeover\shortcut-1.lnk" 'C:\Windows\notepad.exe' 'orphan' $top 'x' $null
+    Remove-Item -LiteralPath $lnk; Put "$lnk\in-the-way"   # (cannot be given back: it keeps its line)
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$script:CinderHome\takeover\shortcut-2.lnk" }) }
+    $null = Set-EntryPoints 'Replace' $false
+    $rec = @((To-Hash (Read-Json $script:RecordPath))['takeover'] | Where-Object { $_.kind -eq 'shortcut' } | ForEach-Object { "$(Split-Path -Leaf (Split-Path $_.path))=$(Split-Path -Leaf $_.backup)" })
+    Check 'an orphan and a reserved name: neither is used' "$($rec -join ' ') $(Test-Path -LiteralPath "$script:CinderHome\takeover\shortcut-2.lnk")" "$(Split-Path -Leaf $top)=shortcut-2.lnk desktop=shortcut-3.lnk False"
+    $script:Record = To-Hash (Read-Json $script:RecordPath); $null = Restore-EntryPoints
+    Check 'and the restore gives each its own' "$((Read-Shortcut $own).args) $(Test-Path -LiteralPath "$lnk\in-the-way") $($script:NotBack.Count)" 'original True 1'
+
+    # every step of a repair, and of giving everything back, fails once. (What an install changes goes through
+    # Act or Save-Json.) The user's original is always there whole, and a later uninstall finishes.
+    ${function:Act-Real} = ${function:Act}; ${function:Save-Json-Real} = ${function:Save-Json}
+    function Step-Now([string]$What) { $script:Now1++; $script:Names1 += $What; if ($script:Now1 -eq $script:Fail1 -or ($script:Rest1 -and $script:Fail1 -and $script:Now1 -gt $script:Fail1)) { throw "made up: $What" } }
+    function Act([string]$What, [scriptblock]$Do, [string]$Real) { Step-Now $What; & $Do }
+    function Save-Json([string]$Path, $Obj) { Step-Now "write $(Split-Path -Leaf $Path)"; Save-Json-Real $Path $Obj }
+    foreach ($what in 'install', 'uninstall') { foreach ($rest in $false, $true) {
+        $bad = @(); $n = 0
+        while ($true) {
+            $n++; $script:Fail1 = 0; $script:Now1 = 0; $script:Names1 = @(); $script:Rest1 = $rest
+            Taken @('Discord.exe') $false; Remove-Item -LiteralPath $lnk
+            foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+            Url '"C:\x\Discord.exe" --url -- "%1"'; $script:Record = @{}
+            New-Shortcut $own "$script:DiscordDir\Discord.exe" 'original' $top 'mine' $null
+            $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($own))
+            if ($what -eq 'uninstall') { $null = Set-EntryPoints 'Replace' $false; $script:Record = To-Hash (Read-Json $script:RecordPath) }
+            $script:Now1 = 0; $script:Names1 = @(); $script:Fail1 = $n; $said = 'done'
+            try { if ($what -eq 'install') { $null = Set-EntryPoints 'Replace' $false } else { $null = Restore-EntryPoints; if ($script:NotBack.Count) { $said = 'failed' } } } catch { $said = 'failed' }
+            $script:Fail1 = 0
+            if ($script:Now1 -lt $n) { break }
+            $step = "$n ($($script:Names1[$n - 1].Replace("$top\", '')))"
+            $have = @($own) + @(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName })
+            if (-not ($have | Where-Object { (Test-Path -LiteralPath $_) -and [Convert]::ToBase64String([IO.File]::ReadAllBytes($_)) -ceq $want })) { $bad += "$step lost" }
+            if ($what -eq 'uninstall' -and $said -eq 'done' -and (Read-Shortcut $own).args -cne 'original') { $bad += "$step said done" }
+            if (-not $rest -and $what -eq 'install' -and $said -eq 'done' -and (Read-Shortcut $own).target -ine "$script:AppDir\Cinder.exe") { $bad += "$step said done" }
+            $script:Record = To-Hash (Read-Json $script:RecordPath); $null = Restore-EntryPoints
+            if ((Read-Shortcut $own).args -cne 'original' -or $script:NotBack.Count) { $bad += "$step afterwards" }
+        }
+        Check "${what}: each of its $($n - 1) steps fails$(if ($rest) { ', with all later ones' })" ($bad -join '; ') ''
+        if (-not $rest) { "      steps: $(($script:Names1 | ForEach-Object { $_.Replace("$top\", '') }) -join ' | ')" }
+    } }
+    ${function:Act} = ${function:Act-Real}; ${function:Save-Json} = ${function:Save-Json-Real}
+
     # the record is broken or missing (read as empty), or knows only some of them
     foreach ($record in @{}, @{ takeover = $null }, @{ takeover = @(@{ kind = 'protocol' }) }) {
         Taken @('Discord.exe') $false

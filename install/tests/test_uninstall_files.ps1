@@ -68,6 +68,31 @@ try {
     Check 'a file in use: stopped, the entry stays' "$said $(Test-Path -LiteralPath $script:UninstallKey)" 'stopped True'
     Remove-Cinder; Remove-UninstallEntry
     Check 'the second try finishes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'builds'))" 'False False'
+    # every step fails once, alone and with all later ones: the entry in Windows' settings is still there, and
+    # the second try finishes
+    ${function:Act-Real} = ${function:Act}
+    foreach ($rest in $false, $true) {
+        $bad = @(); $n = 0
+        while ($true) {
+            $n++
+            foreach ($f in 'app\Cinder.exe', 'builds\phoenix-2.0.9\x.dll', 'install.json', 'install.ps1', 'launcher.json') {
+                $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
+            New-Item -Path $script:UninstallKey -Force | Out-Null
+            $script:Now1 = 0; $script:Names1 = @()
+            function Act([string]$What, [scriptblock]$Do, [string]$Real) {
+                $script:Now1++; $script:Names1 += $What
+                if ($script:Now1 -eq $n -or ($rest -and $script:Now1 -gt $n)) { throw "made up: $What" }
+                & $Do
+            }
+            $said = 'done'; try { $null = Remove-Cinder; $null = Remove-UninstallEntry } catch { $said = 'stopped' }
+            ${function:Act} = ${function:Act-Real}
+            if ($script:Now1 -lt $n) { break }
+            if ($said -ne 'stopped' -or -not (Test-Path -LiteralPath $script:UninstallKey)) { $bad += "$n $said ($($script:Names1[$n - 1]))" }
+            $null = Remove-Cinder; $null = Remove-UninstallEntry
+            if ((Test-Path -LiteralPath $script:UninstallKey) -or (Test-Path -LiteralPath (Join-Path $script:CinderHome 'app')) -or (Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json'))) { $bad += "$n afterwards" }
+        }
+        Check "each of the $($n - 1) steps fails$(if ($rest) { ', with all later ones' })" ($bad -join '; ') ''
+    }
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
     Check 'purge: only what Cinder makes' (Left) 'canary map-signing notes.txt ptb takeover'
