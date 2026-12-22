@@ -190,6 +190,14 @@ const started = async (got, extra = {}) => {
     cache.guilds[50].name = "Other now";
     await wait(1500);
     check("it asks again for one that wasn't complete", GuildStore.getGuild("50").name, "Other now");
+    cache.guilds[60] = { id: "60", name: "Empty", ownerId: "99", features: new Set() };
+    cache.roles[60] = { 60: role("60", VIEW) };
+    cache.me[60] = { userId: "10", guildId: "60", roles: [] };
+    await p.receive("GUILD_CREATE", part("60"));
+    await wait(1000);
+    check("no channels: perhaps not loaded yet", GuildStore.getGuild("60").name, undefined);
+    await wait(4000);
+    check("a server can have none", [GuildStore.getGuild("60").name, PermissionStore.can(VIEW, GuildStore.getGuild("60"))], ["Empty", true]);
     check("nothing went wrong", [p.log.filter(l => l.startsWith("error")), p.failed, p.reports.filter(r => r === "server" || r === "event")], [[], [], []]);
 }
 {   // ---- Cinder fails, Discord doesn't ----
