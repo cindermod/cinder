@@ -123,6 +123,11 @@ const clean = it => [it.p.failed, it.p.log.filter(l => /^(error|warn)/.test(l) &
     const get = async url => { let r; RestAPI.get({ url }).then(x => { r = x; }, x => { r = x; }); for (let i = 0; i < 4; i++) await it.round(50); return r.body; };
     const list = await get(`/channels/${CHANNEL}/messages?limit=1`);
     check("messages come without their contents", [list.map(m => m.id), PRIVATE.test(JSON.stringify(list)), [...it.crossed]], [["1500000000000000000"], false, []]);
+    const { strip } = await import("../host/message.mjs"), one = { id: "1", author: { id: "5" }, content: "PRIVATE", embeds: [], timestamp: "t" };
+    const threads = { threads: [{ id: "9", name: "a thread" }], first_messages: [one, { ...one, referenced_message: one }], more: { deep: { message: one } } }, bare = strip(threads);
+    check("nor from any other address: a message is known by its shape", [PRIVATE.test(JSON.stringify(bare)), bare.first_messages.map(m => [m.id, m.timestamp]), bare.threads === threads.threads], [false, [["1", "t"], ["1", "t"]], true]);
+    const user = { id: "5", username: "a", content: "x", list: [{ id: "1", author: "a name", content: "x" }] };
+    ok("what is no message stays the very same", strip(user) === user);
     p.C.definePlugin({ name: "Reader", description: "", authors: [], required: true, readsMessages: true }); p.C.syncOne("Reader"); await p.settle();
     check("with them, once one that is on reads messages", (await get(`/channels/${CHANNEL}/messages?limit=1`))[0].content, "PRIVATE text");
 }

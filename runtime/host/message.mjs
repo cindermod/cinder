@@ -25,3 +25,18 @@ export function heads(v) {
     for (const k of ["messages", "items", "message", "total_results", "has_more"]) if (v[k] !== undefined) out[k] = typeof v[k] === "object" ? heads(v[k]) : v[k];
     return Object.keys(out).length ? out : v.code !== undefined ? v : {};
 }
+// Any other answer: a message is known by its shape, wherever it stands (/users/@me/mentions, the first messages of
+// threads, what comes next). The rest stays the very same object.
+const isMessage = v => typeof v.id === "string" && !!v.author && typeof v.author === "object" && (typeof v.content === "string" || Array.isArray(v.attachments) || Array.isArray(v.embeds));
+export function strip(v) {
+    if (!v || typeof v !== "object") return v;
+    if (!Array.isArray(v) && isMessage(v)) return head(v);
+    let out = v;
+    for (const k of Object.keys(v)) {
+        const now = strip(v[k]);
+        if (now === v[k]) continue;
+        if (out === v) out = Array.isArray(v) ? v.slice() : { ...v };
+        out[k] = now;
+    }
+    return out;
+}

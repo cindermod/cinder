@@ -554,6 +554,13 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
             check(`${what}${without.length ? `, without ${without.join(" and ")}` : ""}: goes at once, under the name of the upload`, [status, text.includes(under), LEAK.test(text), text.includes("b.png"), b.d.alerts.length], [200, true, false, what.includes("new"), 0]);
         }
     }
+    // The message named the file before it was uploaded, and Discord takes the name for the message from elsewhere.
+    const own = await begin({ upload: { own: true } }), sent = own.up.file(MINE);
+    await own.file(sent);
+    own.p.setPlugin("AnonymiseFileNames", false);
+    await spin(own.p);
+    await own.file(sent, "look", { location: "explicit_retry" });
+    check("sent while it was on, and again once it is off: the same name", [own.names().length, new Set(own.names()).size, own.leaks()], [2, 1, []]);
     // What was uploaded as it is stays as it is, and a new name from the user counts.
     const b = await begin({ plugins: ["silentTyping"], upload: { early: true } }), f = b.up.file(MINE);
     await b.end(b.up.choose("1", f));
