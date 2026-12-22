@@ -50,10 +50,10 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |
 | `settings.component` | 5 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
 | `http.request` | 5 | 0 | M | Discord’s HTTP module. |
-| `slot.chatbar` | 4 | 3 | M | ChatInput’s action buttons. |
+| `slot.chatbar` | 4 | 3 | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. |
 | `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
-| `commands` | 4 | 1 | M | The command index store and the composer’s send. |
-| `composer.text` | 4 | 1 | S | DraftStore and the composer’s ref (insertText, setText). |
+| `commands` | 4 | 1 | M | ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils. |
+| `composer.text` | 4 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
 | `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
 | `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/RowGenerator.tsx |
@@ -81,7 +81,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
 | `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
 | `gateway.send` | 0 | 2 | S | Not on phones for now. |
-| `composer.refuse` | 0 | 1 | S | The composer’s send. |
+| `composer.refuse` | 0 | 1 | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. |
 | `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
 | `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx |
 | `theme` | 0 | 1 | L | The theme context provider. |

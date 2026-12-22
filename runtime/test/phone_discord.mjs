@@ -60,7 +60,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         "npm:react": () => ({ ...React }),
         "npm:jsx": () => ({ ...jsxRuntime }),
         "npm:react-native": () => ({
-            get View() { return "View"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; },
+            get View() { return "View"; }, get ScrollView() { return "ScrollView"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; },
             get StyleSheet() { return { absoluteFill: { position: "absolute" } }; },
             get AppState() { return { currentState: "active", addEventListener(_, f) { self.appState = f; } }; },
             get Linking() { return { openURL(url) { log.push(["system", url]); return Promise.resolve(); } }; },

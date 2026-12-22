@@ -5,6 +5,8 @@
 // is sent again (it went through the plugins the first time), links, and things without text.
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
+import { putBack, takeSent } from "./lib/composer.js";
+
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
 export default cinder => {
@@ -31,14 +33,19 @@ export default cinder => {
 
     // Calls go(message, options) with what the plugins made of them, now or when they are done.
     // A cancelled message is never sent; the promise its sender gets stays open, so nothing goes on
-    // as if there were a sent message.
+    // as if there were a sent message. One from the message box goes back there.
     function through(kind, channelId, messageId, message, options, go) {
+        const fromBox = kind === "send" && takeSent(channelId);
         const location = options && options.location;
         if (!message || typeof message.content !== "string" || !message.content && !filesOf(options).length || typeof channelId !== "string" ||
             handled.has(message) || NOT_TYPED.has(location)) return go(message, options);
         const before = bodyOf(message, options);
         const use = out => {
-            if (out && out.cancel) { cinder.report("cancelled"); return new Promise(() => { }); }
+            if (out && out.cancel) {
+                cinder.report("cancelled");
+                if (fromBox) putBack(cinder, fromBox, options && options.attachmentsToUpload || []);
+                return new Promise(() => { });
+            }
             const after = out && out.body;
             if (!after || typeof after.content !== "string") { handled.add(message); return go(message, options); }
             const changed = Object.assign({}, message, { content: after.content, tts: !!after.tts });
