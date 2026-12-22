@@ -367,7 +367,7 @@ def unpack(t, root, run, download, unpacked):
     distro = _package(t, root, download)
     phases, t1 = {"download": round(time.monotonic() - t0, 1)}, time.monotonic()
     stock = os.path.join(_job(run, t["name"][:-len(".json")]), "stock", mp.CHANNEL_DIRS[t["channel"]], f"phoenix-{t['build']}")
-    mapplatforms.adapter(*key(t)).unpack(distro, stock, unpacked)
+    mapplatforms.adapter(*key(t), need_scan=False).unpack(distro, stock, unpacked)
     return stock, phases | {"unpack": round(time.monotonic() - t1, 1)}
 
 
