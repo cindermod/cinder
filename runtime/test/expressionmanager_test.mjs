@@ -14,14 +14,14 @@ function vencordMaxStickerSlots(guild) {
 
 const rests = [], toasts = [], uiSlots = new Map();
 let answer = () => [200, "{}", ""];
-let now = 1000;
+let now = 1000, windows = true;
 const stored = new Map();
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, toast: msg => { toasts.push(msg); return true; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
-    modalOpen: () => true,
+    modalOpen: () => windows, modalClose: key => C.modalClosed(key),
     rest: (id, method, url, body, contentType) => {
         rests.push({ method, url, body, contentType });
         const [st, b, err] = answer(method, url);
@@ -32,7 +32,7 @@ const C = bootCinder({
         queueMicrotask(() => globalThis.__cinderFetchDone(id, "200", "", "HTTP/1.1 200\r\ncontent-type: image/png", new Uint8Array([1, 2, 3]).buffer));
         return true;
     },
-}, { allowErrors: /Failed to clone wavy to guild full 400/ });   // the API error the test answers with
+}, { allowErrors: /Failed to clone wavy to guild full 400|Failed to (edit|delete) (Emoji|Sticker) 403/ });   // the API errors the test answers with
 const [{ getGuildCandidates, getGuildMaxStickerSlots }, { renderAll }] = await bundle(["plugins/expressionManager/index.tsx", "cinder/ui"]);
 C.sync();
 
@@ -111,5 +111,77 @@ rests.length = 0;
 C.flux("GUILD_STICKERS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_STICKERS_UPDATE", d: { guild_id: "none", stickers: [{ id: "45", name: "dance", tags: "dance", format_type: 4 }] } }));
 await open(menu({ sticker_items: [png, gif] }).find(i => i.label === "Clone Sticker (dance)"));
 check("dialog: a known sticker is not fetched", [rests.length, text(tree()).includes("Clone dance")], [0, true]);
+
+// ---- 5. edit and delete ----------------------------------------------------------------------------
+const emoji = (id, name, o = {}) => ({ id, name, animated: false, ...o });
+C.flux("GUILD_EMOJIS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_EMOJIS_UPDATE", d: { guild_id: "manage", emojis: [emoji("70", "party")] } }));
+C.flux("GUILD_EMOJIS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_EMOJIS_UPDATE", d: { guild_id: "none", emojis: [emoji("71", "locked")] } }));
+C.flux("GUILD_EMOJIS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_EMOJIS_UPDATE", d: { guild_id: "perm", emojis: [emoji("72", "mine", { user: { id: "1" } }), emoji("73", "theirs", { user: { id: "8" } })] } }));
+C.flux("GUILD_STICKERS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_STICKERS_UPDATE", d: { guild_id: "manage", stickers: [{ id: "80", name: "hop", description: "a hop", tags: "rabbit", format_type: 1 }] } }));
+
+const close = () => { for (const [k, v] of uiSlots) if (k.startsWith("modal:") && v) C.modalClosed(k.slice(6)); tick(); };
+const button = t => nodes(tree()).find(x => x.click && text(x).trim() === t);
+const press = async t => { C.uiClick(button(t).click, 0); await settle(); tick(); };
+const type = (i, v) => { C.uiInput(nodes(tree()).filter(x => x.t === "input")[i].id, v); tick(); };
+const writes = () => rests.filter(r => r.method !== "GET").map(r => [r.method, r.url, r.body ? JSON.parse(r.body) : null]);
+const picker = async (id, name, label) => {
+    const item = JSON.parse(C.navMenu("expression-picker", id, name)).find(i => i.label === label);
+    if (!item) return false;
+    C.menuAction("ExpressionManager", `expression-picker|${item.id}`); await settle(); tick();
+    return true;
+};
+const pickerLabels = (id, name) => JSON.parse(C.navMenu("expression-picker", id, name)).map(i => i.label).filter(l => /^(Edit|Delete)/.test(l));
+close();
+check("picker: edit and delete where you may manage", pickerLabels("70", "party"), ["Edit Emoji", "Delete Emoji"]);
+check("picker: neither where you may not", pickerLabels("71", "locked"), []);
+check("picker: with create expressions only your own", [pickerLabels("72", "mine"), pickerLabels("73", "theirs")], [["Edit Emoji", "Delete Emoji"], []]);
+
+rests.length = 0; answer = () => [200, "{}", ""];
+await picker("70", "party", "Edit Emoji");
+check("edit: the emoji and its server", [text(tree()).includes("Edit party"), text(tree()).includes("Manage (manage only)"), nodes(tree()).filter(x => x.t === "input").map(x => x.v)], [true, true, ["party"]]);
+await press("Save");
+check("edit: nothing changed, nothing sent, closed", [writes(), modal()], [[], undefined]);
+await picker("70", "party", "Edit Emoji");
+type(0, "party time");
+check("edit: a name Discord refuses is explained", text(tree()).includes("2 to 32 letters, digits and underscores"), true);
+if (button("Save")) await press("Save");
+check("edit: and not sent", writes(), []);
+type(0, "party_time");
+answer = () => [403, JSON.stringify({ code: 50013, message: "Missing Permissions" }), "HTTP 403"];
+await press("Save");
+check("edit: Discord's answer is shown, the dialog stays", [text(tree()).includes("Missing Permissions"), nodes(tree()).find(x => x.t === "input").v], [true, "party_time"]);
+rests.length = 0; answer = () => [200, "{}", ""];
+await press("Save");
+check("edit: renames the emoji", [writes(), modal(), toasts.at(-1)], [[["PATCH", "/guilds/manage/emojis/70", { name: "party_time" }]], undefined, "Emoji saved."]);
+
+rests.length = 0;
+const stickerItems = () => menu({ sticker_items: [{ id: "80", name: "hop", format_type: 1 }, png] }).filter(i => /^(Edit|Delete)/.test(i.label));
+check("menu: only your servers' stickers", stickerItems().map(i => i.label), ["Edit Sticker (hop)", "Delete Sticker (hop)"]);
+await open(stickerItems()[0]);
+check("sticker: all three fields", nodes(tree()).filter(x => x.t === "input").map(x => x.v), ["hop", "a hop", "rabbit"]);
+type(1, "");
+await press("Save");
+check("sticker: only what changed is sent, an empty description too", writes(), [["PATCH", "/guilds/manage/stickers/80", { description: "" }]]);
+
+rests.length = 0;
+await open(stickerItems()[1]);
+check("delete: asks first", [writes(), text(tree()).includes("Are you sure you want to delete this sticker")], [[], true]);
+await press("Cancel");
+check("delete: cancel deletes nothing", [writes(), modal()], [[], undefined]);
+await open(stickerItems()[1]);
+await press("Delete");
+check("delete: after the answer", [writes(), modal(), toasts.at(-1)], [[["DELETE", "/guilds/manage/stickers/80", null]], undefined, "Sticker deleted successfully."]);
+
+// Without windows (macOS for now) the item has to be chosen twice.
+rests.length = 0; windows = false;
+await picker("70", "party", "Delete Emoji");
+check("no window: the first choice only asks", [writes(), toasts.at(-1)], [[], "Delete party from Manage (manage only)? Choose Delete Emoji again to confirm."]);
+await picker("70", "party", "Delete Emoji");
+check("no window: the second deletes", writes(), [["DELETE", "/guilds/manage/emojis/70", null]]);
+await picker("70", "party", "Edit Emoji");
+check("no window: edit says so", toasts.at(-1), "Cinder can't open a window here yet");
+
+stored.set("ExpressionManager.editAndDelete", false);
+check("setting off: neither item", [pickerLabels("70", "party"), stickerItems()], [[], []]);
 
 done();
