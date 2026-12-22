@@ -36,6 +36,15 @@ export function start({ boot, plugins }) {
 
     run(link.source("cinder"));
     const C = globalThis.__cinder;
+    // Whose code runs now, in memory that survives a crash (docs/crash-notes.md): one number, written directly.
+    const trail = link.trail, LANE = 8, STEP = 1;
+    const numbers = new Map();
+    const numberOf = name => {
+        if (!numbers.has(name)) numbers.set(name, new TextEncoder().encode(name).reduce((h, b) => Math.imul(h ^ b, 16777619), 2166136261) >>> 0);
+        return numbers.get(name);
+    };
+    const note = name => { trail[LANE] = name ? numberOf(name) : 0; trail[LANE + 2] = name ? STEP : 0; };
+    if (trail) C.noteOwner = note;
     for (const name of boot) load(name);
 
     let syncing = false;
@@ -48,7 +57,8 @@ export function start({ boot, plugins }) {
             // A plugin's file runs when it is first switched on.
             for (const p of plugins) {
                 if (loaded.has(`plugin:${p.folder}`) || !N.pluginEnabled(p.name, p.enabledByDefault)) continue;
-                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`); }
+                if (trail) note(p.name);
+                try { load(`plugin:${p.folder}`); } catch (e) { link.log("error", `plugin ${p.name} did not load: ${e?.stack ?? e}`); } finally { if (trail) note(null); }
             }
             C.sync();
         } finally { syncing = false; }

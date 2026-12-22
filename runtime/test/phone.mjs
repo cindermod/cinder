@@ -9,6 +9,7 @@
 //       discord: { "path/to/File.tsx": () => ({ ...exports }) }   Discord's modules, in load order.
 //   })                                          (path: its deps: [f, ["path", ...]], and a third entry "lazy" for one
 //                                               that loads when it is first required; "npm:react" has no path)
+//   phone.trail          the crash notes the runtime writes; phone.notes, the features that said they change Discord
 //   bridge: { from() { throw ... } } replaces parts of the native bridge, to break them.
 //
 //   phone.C              __cinder         phone.shim("@webpack/common")   a shim's exports
@@ -31,6 +32,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
+    const trail = new Uint32Array(1024), notes = [];   // docs/crash-notes.md
     const log = [], outcomes = [], reports = [], failed = [], sent = [];
     const receivers = new Map();   // session -> fn(feature, name, args)
     let queue = [], gen = 1, now = 1000, sessions = 0;
@@ -47,6 +49,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             },
             log: (level, text) => log.push(`${level} ${text}`),
             report: word => outcomes.push(word),
+            trail,
             native: {
                 now: () => now, log: (level, text) => log.push(`${level} ${text}`),
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
@@ -58,7 +61,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     const phone = start(info);
 
     const out = {
-        C: phone.C, host: phone.host, shim: phone.load, log, outcomes, reports, failed, sent, saved, info,
+        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, outcomes, reports, failed, sent, saved, info,
         state: id => JSON.parse(phone.host.info()).features[id],
         setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
         status: name => JSON.parse(phone.status())[name],
@@ -103,6 +106,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             post: (...a) => { queue.push(() => { try { phone.host.from(...a); } catch (e) { log.push(`error ${a[1]} ${a[2]}: ${e.message}`); } }); },
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
+            note: id => notes.push(id),
             failed: text => failed.push(text),
             ...bridge,
         };
