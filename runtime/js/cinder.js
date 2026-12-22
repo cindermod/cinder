@@ -73,15 +73,20 @@
     // The last look, also for a plugin of the user's own: no ids, and of an address only the site. After that everything
     // goes until white space, or a character that no address has. A bracket and an apostrophe can be in one.
     const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
-    const log = level => (...args) => {
+    // who: the plugin whose code runs. A phone writes only that to the system's log, and keeps the text in memory
+    // (docs/host-contract.md, "Privacy").
+    const write = (level, args, who = globalThis.__cinder?.currentOwner?.() ?? "") => {
         let line;
         try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
-        N.log(level, line);
+        N.log(level, line, who);
     };
+    const log = level => (...args) => write(level, args);
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
+    // Where it was starts with the plugin's name, if it was one's.
     function report(where, e) {
-        console.error(`${where}:`, e);
+        const [name] = where.split(" ", 1);
+        write("error", [`${where}:`, e], byName.has(name) ? name : undefined);
     }
 
     // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
@@ -2033,12 +2038,16 @@
                 dropKeyCmds("the channel changed");
             return runFlux(type, () => ({ type, ...action }));
         },
+        errorWords,   // an error as the log may have it, for the host's own lines
         plugins, OptionType, definePlugin, definePluginSettings, Menu, h, Fragment, iconOf, parseColor,
         withHooks, dropHookScope, useState, useReducer, useRef, useMemo, useCallback, useEffect,
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        // For a host that starts the runtime again (a reset on phones): the numbers of answers that come later
+        // go on from here, so a client that still waits never takes a new one for its own.
+        set laterFrom(n) { laterSeq = n; },
         set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
@@ -2084,6 +2093,8 @@
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                // The settings with `secret: true`, also hidden ones. A phone keeps them in its keychain.
+                secrets: Object.entries(p.settings?.def ?? {}).filter(([, d]) => d?.secret === true).map(([key]) => key),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),

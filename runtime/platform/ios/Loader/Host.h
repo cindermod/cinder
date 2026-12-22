@@ -10,7 +10,7 @@ typedef NSString *_Nullable (^CinderTransform)(NSString *text, NSString *channel
 /// - openSettings: the user tapped Cinder's row. Main thread
 /// - starts: asked before a new engine gets the hook; NO leaves that engine alone
 /// - status: "started", then "running" once Discord's code runs, and "<feature>=yes" or "<feature>=missing"
-///   as each is found, or "failed: ...". JavaScript thread
+///   as each is found, or "failed: <part>". JavaScript thread
 /// - count: other fixed words. JavaScript thread
 /// Returns NO if this build doesn't have the class we need.
 FOUNDATION_EXPORT BOOL CinderHookReactNative(NSArray<NSString *> *without, dispatch_block_t openSettings, BOOL (^starts)(void),

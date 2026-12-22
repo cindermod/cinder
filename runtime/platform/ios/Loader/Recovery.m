@@ -28,8 +28,19 @@ static BOOL explained;
     if ((self = [super init])) {
         _file = file;
         _build = [build copy];
+        // The user has deleted everything Cinder had stored. What is going on right now stays noted.
+        __weak CinderRecovery *weak = self;
+        [NSNotificationCenter.defaultCenter addObserverForName:@"CinderForgot" object:nil queue:nil usingBlock:^(NSNotification *note) { [weak forget]; }];
     }
     return self;
+}
+
+- (void)forget {
+    @synchronized (self) {
+        _crashes = _skip = 0;
+        if (_armed) [self save];
+        else [NSFileManager.defaultManager removeItemAtURL:_file error:nil];
+    }
 }
 
 - (NSInteger)skipsLeft {

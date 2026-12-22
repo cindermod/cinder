@@ -55,7 +55,7 @@ const settings = definePluginSettings({
     },
     service: {
         type: OptionType.SELECT,
-        description: "Translation provider",
+        description: "Translation provider. The text you translate is sent to it",
         options: [
             { label: "Google Translate", value: "google", default: true },
             { label: "DeepL Free \u2014 API key required", value: "deepl" },
@@ -68,11 +68,13 @@ const settings = definePluginSettings({
         type: OptionType.STRING,
         description: "Your DeepL API key (from deepl.com/your-account)",
         default: "",
+        secret: true,
     },
     kagiSession: {
         type: OptionType.STRING,
         description: "Your Kagi session token (from kagi.com/settings?p=user_details)",
         default: "",
+        secret: true,
     },
     autoTranslate: {
         type: OptionType.BOOLEAN,
@@ -92,6 +94,12 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Hide the notice shown when Auto Translate is turned on",
         default: false,
+        hidden: true,
+    },
+    toldServices: {
+        type: OptionType.STRING,
+        description: "The services you have been told about, that your text goes to them",
+        default: "",
         hidden: true,
     },
 }, {
@@ -114,7 +122,10 @@ function resetLanguageDefaults() {
 
 interface TranslationValue { sourceLanguage: string; text: string; }
 
-// Vencord puts the text and the answer into this error. Cinder's log gets it, and people share that.
+const serviceName = () => settings.store.service === "google" ? "Google Translate" : settings.store.service === "kagi" ? "Kagi" : "DeepL";
+
+// Vencord's error also has the message and the service's answer. Errors end up in logs, so here only the
+// languages and the status.
 const failed = (from: string, to: string, status: number) => new Error(`Failed to translate (${from} -> ${to}): ${status}`);
 
 // An answer that isn't JSON, or isn't what it should be: the error of the parser would repeat it.
@@ -164,7 +175,7 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
         });
         status = res.status;
         data = await res.text();
-    } catch (e) {
+    } catch {
         status = -1;
         data = "";
     }
@@ -211,6 +222,12 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
 
 export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
     const s = settings.store;
+    // Not in Vencord: before the first text goes to a service, one sentence says so.
+    const told = s.toldServices ? s.toldServices.split(",") : [];
+    if (!told.includes(s.service)) {
+        s.toldServices = [...told, s.service].join(",");
+        showToast({ text: `Translate sends the text to ${serviceName()}. You can choose another service in its settings.`, variant: "default" });
+    }
     const service = s.service === "google" ? googleTranslate : s.service === "kagi" ? kagiTranslate : deeplTranslate;
     try {
         return await service(text, s[`${kind}Input`], s[`${kind}Output`]);
@@ -300,7 +317,7 @@ function AutoTranslateConfirmModal(props: any) {
         <ConfirmModal
             {...props}
             title="Cinder Auto-Translate Enabled"
-            subtitle="You just enabled Auto Translate! Any message will automatically be translated before being sent."
+            subtitle={`You just enabled Auto Translate! Any message will automatically be translated before being sent. For that, its text goes to ${serviceName()}.`}
             confirmText="Disable Auto-Translate"
             onConfirm={() => settings.store.autoTranslate = false}
             cancelText="Got it"

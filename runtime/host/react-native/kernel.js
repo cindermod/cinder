@@ -21,7 +21,9 @@
 //   post(session, feature, name, argsJSON)                             (doesn't wait)
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
 //   note(feature)                    this feature changes Discord now; "" when it is done
-//   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
+//   report(word)                     for diagnostics: fixed words, never anything from Discord
+//   failed(part, text)               a part of ours failed. Only its name may be saved or reach a system's log; the
+//                                    text can hold anything
 // always: parts that run whatever the runtime or the crash notes say, and that nobody can switch off (always/gate.js).
 //   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
 //                                    plugins may change messages at all. Must not need the runtime
@@ -103,6 +105,14 @@ export function start(bridge, features, guards = [], always = []) {
 
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
+    // The text of an error can hold what Discord has on screen. So only its kind and the places in the code are told, as
+    // the line and column that the engine writes at the end of each step.
+    const failed = (part, e, what = "") => {
+        let kind = "Error", places = [];
+        try { if (/^(Type|Reference|Range|Syntax|Internal)Error$/.test(e.name)) kind = e.name; } catch (_) { }
+        try { places = e.stack.split("\n").map(l => /^\s+at .*:(\d{1,8}:\d{1,8})\)?$/.exec(l)).filter(Boolean).slice(0, 8).map(m => m[1]); } catch (_) { }
+        tell("failed", part, [what, kind].concat(places).filter(Boolean).join(" "));
+    };
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
     const asked = new Map();       // number of a question -> { resolve, timer }
     let questions = 0;
@@ -185,7 +195,7 @@ export function start(bridge, features, guards = [], always = []) {
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
             searching.add(id);
-        } catch (e) { tell("failed", `${id}: ${e && e.message}`); }
+        } catch (e) { failed(id, e); }
     }
 
     bridge.receive((id, name, args) => {
@@ -211,7 +221,7 @@ export function start(bridge, features, guards = [], always = []) {
             const f = running.get(id);
             const fn = f && f.feature.on && f.feature.on[name];
             if (fn) fn(...list);
-        } catch (e) { tell("failed", `${id} ${name}: ${e && e.message}`); }
+        } catch (e) { failed(id, e, name); }
     });
 
     // ---- Discord's modules ---------------------------------------------------------------------
@@ -238,7 +248,7 @@ export function start(bridge, features, guards = [], always = []) {
             looking = id;
             try { f.feature.module(exports, info); } catch (e) {
                 if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
-                tell("failed", `${id}: ${e && e.message}`);
+                failed(id, e);
             } finally {
                 looking = null;
                 if (noted) { noted = false; tell("note", ""); }
@@ -270,7 +280,7 @@ export function start(bridge, features, guards = [], always = []) {
                 metroRequire = require;
                 if (path === undefined) packages.push({ id, module });
                 else { loaded.set(path, module); numbers.set(path, id); }
-                if (searching.size || gates.length) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
+                if (searching.size || gates.length) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { failed("modules", e); }
             }, id, dependencies);
         };
     }

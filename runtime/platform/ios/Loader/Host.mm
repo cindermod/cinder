@@ -38,6 +38,12 @@ NSString *string(jsi::Runtime &rt, const jsi::Value *args, size_t count, size_t 
     return [[NSString alloc] initWithBytes:s.data() length:s.size() encoding:NSUTF8StringEncoding] ?: @"";
 }
 
+// Only the part's name is saved and reaches the system's log. The text can hold what Discord gave us.
+void failed(NSString *part, NSString *text) {
+    g_status([@"failed: " stringByAppendingString:part]);
+    [CinderHost.shared failed:part text:text];
+}
+
 template <class F> void method(jsi::Runtime &rt, jsi::Object &object, const char *name, unsigned count, F &&body) {
     object.setProperty(rt, name, jsi::Function::createFromHostFunction(
         rt, jsi::PropNameID::forAscii(rt, name), count,
@@ -138,7 +144,7 @@ void install(jsi::Runtime &rt, id instance) {
         return jsi::Value::undefined();
     });
     method(rt, bridge, "failed", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
-        g_status([@"failed: " stringByAppendingString:string(rt, args, n, 0)]);
+        failed(string(rt, args, n, 0), string(rt, args, n, 1));
         return jsi::Value::undefined();
     });
     rt.global().setProperty(rt, "__cinderHost", bridge);
@@ -152,7 +158,7 @@ void didInitializeRuntime(id self, SEL cmd, id instance, jsi::Runtime *rt) {
     try {
         install(*rt, instance);
     } catch (const std::exception &e) {
-        g_status([NSString stringWithFormat:@"failed: %.200s", e.what()]);
+        failed(@"start", @(e.what()) ?: @"");
     }
 }
 

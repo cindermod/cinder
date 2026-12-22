@@ -10,7 +10,8 @@
 //   system     ids of the features the native side implements itself, whatever client runs
 //   send(session, feature, name, args)   to the system (session 0) or to a client. args is JSON text.
 //              Returns JSON text, or nothing. Only the system may answer with a value.
-//   log(level, text), report(word)
+//   log(level, text, who)   who: the plugin or the feature it is about. Only that may reach a system's log.
+//   report(word)
 //   trial      only in a test build: { "gateway.inject": ["PreviewMessage"] }, what is tried and with which plugins
 //
 // The native side calls the returned object (globalThis.__host):
@@ -64,7 +65,7 @@ export function createHost(link, features, contract) {
         if (now !== announced) { announced = now; run("host", "hostChanged", () => cinder("hostChanged")); }
     }
     function run(id, what, fn) {
-        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${e?.stack ?? e}`); }
+        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${globalThis.__cinder?.errorWords?.(e) ?? "failed"}`, id); }
     }
     function info() {
         const states = {};
@@ -83,7 +84,7 @@ export function createHost(link, features, contract) {
         const who = globalThis.__cinder?.currentOwner?.() ?? "Cinder";
         if (told.has(who + id)) return;
         told.add(who + id);
-        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`);
+        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`, who);
     }
     for (const [id, make] of Object.entries(features)) {
         if (!known.has(id)) throw new Error(`host: ${id} is not in contract.json`);
@@ -120,7 +121,7 @@ export function createHost(link, features, contract) {
             state: () => stateOf(id),
             // In a test build that tries this feature: whether the plugin whose code runs is the one it is for.
             mayUse: () => !link.trial?.[id] || link.trial[id].includes(globalThis.__cinder?.currentOwner?.()),
-            log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
+            log: (level, text) => link.log(level, `[host] ${id}: ${text}`, id),
         }));
     }
     const waiting = new Map();   // see later()
@@ -143,7 +144,7 @@ export function createHost(link, features, contract) {
             return;
         }
         const fn = modules.get(id)?.from?.[name];
-        if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
+        if (!fn) { link.log("error", `[host] ${id} has no ${name}`, id); return; }
         const before = asking;
         asking = session;
         try {

@@ -21,7 +21,7 @@ export default host => {
     }
     function tell() {
         let now;
-        try { now = sections(); } catch (e) { host.log("error", String(e?.stack ?? e)); now = []; }
+        try { now = sections(); } catch (e) { host.log("error", globalThis.__cinder.errorWords(e)); now = []; }
         const text = JSON.stringify(now);
         if (text !== sent && host.send("sections", now)) sent = text;
     }
