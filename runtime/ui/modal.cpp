@@ -453,8 +453,8 @@ uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
 // gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity. A scrolled
-// modal redraws through the Workspace (its modal layer draws the modal), so Phoenix's other
-// cached views are reused; refresh_windows re-renders everything (~115 ms a frame vs ~10).
+// modal redraws through the Workspace, whose modal layer draws the modal. That costs about as much
+// as redrawing the window (measured: docs/modal-research.md), so it is asked for once per change.
 using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
 NotifyFn g_notify = nullptr;
 void redraw_modal(void* app) {
@@ -518,6 +518,7 @@ void notify_hook(void* app, uint32_t lo, uint32_t hi) {
 // CINDER_DIAG: the time of every frame that draws (> 1 ms), in four kinds: Phoenix's own with no
 // Cinder modal open and with one, those Cinder asked for one view (a page, a modal, its scroll), and
 // those it asked for the whole window; with render_modal's own time. Logged every 2 s that drew.
+// A view notified from the frame hook is drawn by the next frame, so that frame is the one counted.
 struct FrameDiag { uint32_t n[4] = {}, slow[4] = {}, split_n = 0; double ms[4] = {}, max[4] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
 void frame_diag(int k, double ms) {
     if (g_built_this_frame) {   // where a frame that built the modal spent its time
@@ -552,9 +553,10 @@ void frame_diag(int k, double ms) {
     g_fd.since = now;
 }
 
-bool g_redraw_asked = false;   // the previous frame asked for a modal redraw (frame_diag's kind 2)
+bool g_redraw_asked = false;   // the previous frame notified a view, which this one draws (frame_diag's kind 2)
 void frame_hook(void* self, void* opts) {
-    int kind = 0;
+    int kind = g_redraw_asked ? 2 : 0;
+    g_redraw_asked = false;
     if (g_frame_diag) g_ticks++;
     if (RedrawFrame f = g_redraw.next(); f.any()) {
         if (f.window && g_force_off >= 0 && opts) {
@@ -565,9 +567,9 @@ void frame_hook(void* self, void* opts) {
         if (f.page) notify_drawer(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
-        kind = f.window ? 3 : 2;
+        if (f.window) kind = 3;
+        else g_redraw_asked = true;
     }
-    const int asked = kind;
     if (g_work.load(std::memory_order_relaxed) || g_polling.load(std::memory_order_relaxed)) {
         uint64_t now = GetTickCount64();
         uint64_t retry = g_retry_at.load(std::memory_order_relaxed);
@@ -583,12 +585,10 @@ void frame_hook(void* self, void* opts) {
                 poll();
             }
         }
-        if (g_redraw_asked && !asked) kind = 2;
-        // Before the frame too: a scroll since the last frame redraws in this one (no frame of delay).
+        // Before the frame too: a scroll since the last frame is drawn a frame sooner.
         if (g_polling.load(std::memory_order_relaxed) && g_refresh && native_page_modal_scroll_stale())
-            if (void* app = g_app.load()) { redraw_modal(app); if (!asked) kind = 2; }
+            if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
     }
-    g_redraw_asked = false;
     std::chrono::steady_clock::time_point t0;
     if (g_frame_diag) g_frame_t0 = t0 = std::chrono::steady_clock::now();
     g_frame_orig(self, opts);
