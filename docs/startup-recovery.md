@@ -20,6 +20,10 @@ Quit Discord completely first, also in the tray. Else the command only brings th
   ```
 
 - **Linux:** `cinder --status` shows a line `Discord` with the path of Discord's own program. Start that file.
+  **If it says that Cinder isn't installed,** `linux.json` is probably damaged and there is no path to show. Then look in the folder
+  of Discord's new app yourself: the program is `bin/discord-phoenix`, or `bin/DiscordDevelopment` in some builds. A copy that Cinder downloaded is in
+  `~/.local/opt/cinder-phoenix`, unless you chose another folder with `--dir`. The lines `phoenix` and `phoenix_owned` in `~/.local/share/cinder/install.conf`
+  name it too, if you used the one-line installer. To repair Cinder: the row **`linux.json` is damaged** [below](#linux).
 
 **Discord's usual shortcut is only a way out if Cinder is installed alongside it.** In Replace mode it starts Cinder, and so do
 `discord://` links and, on Linux, the command `discord`. Which one you have depends on how you installed it:
@@ -32,7 +36,8 @@ Quit Discord completely first, also in the tray. Else the command only brings th
 | Linux | starts Cinder if you already used Discord's new app (Phoenix), also when the regular Discord is installed as well. Without the new app: the regular Discord opens if there is one, else Cinder. `--mode` changes it |
 
 That is for a first install: a later one keeps what was chosen before, also from the window. If you aren't sure, use the
-command above: it works either way.
+way for your system above: it works in both modes. On Linux it needs the path of Discord's own program, and
+`cinder --status` can't show that while `linux.json` is damaged.
 
 To stay without Cinder, install it again with `-Mode Alongside` (Linux: `--mode alongside`), or uninstall it. Both put the shortcut back.
 Your settings stay ([install.md](install.md#modes)).
@@ -62,7 +67,7 @@ Your settings stay ([install.md](install.md#modes)).
 | **Discord crashes twice in a row** within 90 seconds after a start with Cinder | Yes, without Cinder | "Discord started without Cinder" with the reason. It stays like that until Discord or Cinder updates, or until `cinder --retry`. Ending Discord yourself doesn't count |
 | **The disk is full** | Yes | If Cinder was ready, nothing. Else the first row, without a word about the disk. Free some space |
 | **`libcinder.so` is gone** | Yes | It is put back from the installed copy. If that one is gone too: the first row. Install Cinder again |
-| **`linux.json` is damaged** | Usually | `cinder --status` may say that Cinder isn't installed, although it runs. Keep the folder and install again |
+| **`linux.json` is damaged** | Usually | `cinder --status` says that Cinder isn't installed and shows no path, although Cinder may still run. Keep the folder and install again. Until then: [Discord without Cinder](#the-way-out-discord-without-cinder-this-once) |
 
 Without a program for notifications (`notify-send`) you see nothing of all that. `cinder --status` and the log have it.
 
@@ -72,7 +77,9 @@ This is the same on both systems.
 
 - **`settings.json` is broken** (cut off, or not JSON anymore): Cinder starts with its defaults and says so on its page in Discord's settings. The original is kept as `settings.json.damaged-...`, and nothing is overwritten before that worked.
   - **To get your settings back:** the note names `settings.json.last-good.json` if there is a good copy from an earlier start. On Cinder's page choose **Import Settings** and that file.
-  - **If the note names no such file,** there is none, for example because this version never had a good start before. Then only the damaged copy is left: a text editor may show what can still be saved, or use a backup of your own.
+  - **If the note names no such file,** Cinder found no backup it can use. That doesn't mean there is none: a file that it can't read, or that isn't a valid backup, isn't named either. Look for `settings.json.last-good.json` next to `settings.json`.
+    - **It is there:** check that your user may read it and that no other program holds it, then start Discord with Cinder again. The note names it once Cinder can read it. If it still doesn't, the file itself is probably damaged too.
+    - **It isn't there:** this version never had a good start before, or somebody deleted it. Then only the damaged copy is left: a text editor may show what can still be saved, or use a backup of your own.
   - **The note stays** until you have imported a backup or deleted the damaged copy.
 - **`settings.json` is there but can't be opened** (no permission, or another program holds it): nothing is wrong with the file, so no copy is made and nothing is written. Cinder uses its defaults for now, and its page says that saving is paused. Repair the permissions or close the other program: your settings are back within a few seconds, or at the next start.
 - **It breaks while Discord runs:** your settings in Discord stay as they are, and the broken file is kept as well.
