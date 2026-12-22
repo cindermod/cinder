@@ -43,6 +43,7 @@
 #include <cstring>
 #include <regex>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -635,7 +636,7 @@ bool is_file(const std::wstring& p) {
 
 // Phoenix in a folder, as "a.b.c": the build Discord's updater finished last (install-state\phoenix.toml
 // "next"), else the newest, as the launcher picks it (patcher/buildinfo.py pick_version). Only finished
-// builds count: exactly phoenix-<a.b.c> (not .partial or .old) with Discord.exe, DiscordPTB.exe, ... in it.
+// builds count: exactly phoenix-<a.b.c>, any digits (not .partial or .old), with Discord.exe, DiscordPTB.exe, ... in it.
 // pin: launcher.json's, the build to keep while it is there (launcher/cinder.py pick_build).
 std::wstring newest_phoenix(std::wstring dir, int ch, const std::wstring& pin) {
     if (dir.empty()) return {};
@@ -655,18 +656,20 @@ std::wstring newest_phoenix(std::wstring dir, int ch, const std::wstring& pin) {
     HANDLE h = FindFirstFileW((dir + L"phoenix-*").c_str(), &fd);
     if (h == INVALID_HANDLE_VALUE) return {};
     std::wstring best;
-    unsigned long long best_v = 0;
+    // as sorted() in pick_version: by the numbers, then by the name (phoenix-02.0.9 is a build too, before phoenix-2.0.9)
+    static const std::wregex re(L"phoenix-([0-9]{1,18})\\.([0-9]{1,18})\\.([0-9]{1,18})");
+    std::tuple<unsigned long long, unsigned long long, unsigned long long, std::wstring> best_v;
+    bool recorded = false;
     do {
         if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
         std::wstring name = fd.cFileName;
-        unsigned a = 0, b = 0, c = 0;
-        if (swscanf_s(name.c_str(), L"phoenix-%u.%u.%u", &a, &b, &c) != 3 ||
-            name != L"phoenix-" + std::to_wstring(a) + L"." + std::to_wstring(b) + L"." + std::to_wstring(c)) continue;
+        std::wsmatch m;
+        if (!std::regex_match(name, m, re)) continue;
         if (!is_file(dir + name + L"\\" + kDiscordExe[ch])) continue;
         if (name == pin) { best = name.substr(8); break; }
-        if (name.substr(8) == next) { best = next; best_v = ~0ull; continue; }
-        unsigned long long v = ((unsigned long long)a << 40) | ((unsigned long long)b << 32) | c;
-        if (best.empty() || v > best_v) { best_v = v; best = name.substr(8); }
+        if (name.substr(8) == next) { best = next; recorded = true; continue; }
+        auto v = std::make_tuple(std::stoull(m[1]), std::stoull(m[2]), std::stoull(m[3]), name);
+        if (!recorded && (best.empty() || v > best_v)) { best_v = v; best = name.substr(8); }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return best;

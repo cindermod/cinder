@@ -99,6 +99,14 @@ def test_pick_nothing_installed(tmp_path):
     assert buildinfo.pick_version(str(tmp_path / "missing")) is None
 
 
+def test_a_zero_in_front_is_a_build_too(tmp_path):
+    """The installer shows the same one (installer/tests/phoenix_test.cpp has the same folders)."""
+    src = str(tmp_path)
+    for added, picked in (("2.0.7", "2.0.7"), ("02.0.9", "02.0.9"), ("2.0.9", "2.0.9"), ("2.0.10", "2.0.10")):
+        make_install(src, added)
+        assert buildinfo.pick_version(src) == "phoenix-" + picked
+
+
 # ---------------------------------------------------------------- check_build
 
 def _setup(tmp_path):

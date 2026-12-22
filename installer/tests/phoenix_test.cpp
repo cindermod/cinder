@@ -263,7 +263,7 @@ int wmain() {
 
     // only finished builds
     pc("2.0.7", nullptr, nullptr);
-    for (const wchar_t* n : {L"phoenix-2.0.9.partial", L"phoenix-2.0.9.old-1", L"phoenix-2.0.9x", L"phoenix-2.0.9 copy", L"phoenix-02.0.9"}) put(std::wstring(L"Discord\\") + n + L"\\Discord.exe");
+    for (const wchar_t* n : {L"phoenix-2.0.9.partial", L"phoenix-2.0.9.old-1", L"phoenix-2.0.9x", L"phoenix-2.0.9 copy"}) put(std::wstring(L"Discord\\") + n + L"\\Discord.exe");
     make_dirs(g_top + L"\\Discord\\phoenix-2.0.10\\Discord.exe");
     refresh();
     check("an unfinished build is not used", S.phoenix, L"2.0.7 (installed by Discord)");
@@ -278,6 +278,18 @@ int wmain() {
     put(L"Cinder\\launcher.json", "{\"pin\": \"phoenix-2.0.7\"}");
     refresh();
     check("the launcher's pin first", S.phoenix, L"2.0.7 (installed by Discord)");
+
+    // the same build as the launcher: patcher/buildinfo.py pick_version takes any digits (its test has the same folders)
+    pc("2.0.7", nullptr, nullptr);
+    put(L"Discord\\phoenix-02.0.9\\Discord.exe");
+    refresh();
+    check("a zero in front: the newest, as the launcher", S.phoenix, L"02.0.9 (installed by Discord)");
+    put(L"Discord\\phoenix-2.0.9\\Discord.exe");
+    refresh();
+    check("both ways to write it: the one the launcher takes", S.phoenix, L"2.0.9 (installed by Discord)");
+    put(L"Discord\\phoenix-2.0.10\\Discord.exe");
+    refresh();
+    check("ten comes after nine", S.phoenix, L"2.0.10 (installed by Discord)");
     check("json: \\u and \\\\", json_string("{\"source\":\"C:\\\\J\\u00f6ran\\u0027s\"}", "source"), L"C:\\J\u00f6ran's");
 
     // discord://
