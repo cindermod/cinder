@@ -27,6 +27,14 @@ const server = (id, more) => ({
     members: [member(ME, { guild_id: id }), member(A, { guild_id: id, roles: [`${id}0`] }), ...[B, C, D].map(m => member(m, { guild_id: id }))], ...more,
 });
 const ready = (me, more) => ({ user: user(me), session_id: "here", guilds: [server(S), server(T)], private_channels: [{ id: "80", type: 1, recipient_ids: [A] }], users: [A, B, C, D].map(id => user(id)), relationships: [{ id: A, type: 1, nickname: "Buddy" }], sessions: [], ...more });
+// What only the first account may see. OWN: words of it that a row could show ("dnd": the status of a friend).
+const OWN = ["Own server", "own-chat", "Own nick", "Own friend", "dnd", "#123456"];
+const own = () => ready(ME, { relationships: [{ id: A, type: 1, nickname: "Own friend" }, { id: B, type: 2 }], guilds: [server(S, {
+    properties: { id: S, name: "Own server", owner_id: ME }, roles: [role(S, { name: "@everyone", position: 0, permissions: "1024" }), role("20", { name: "mods", color: 0x123456, position: 5 })],
+    channels: [{ id: "25", type: 0, name: "own-chat", position: 0, permission_overwrites: [] }], members: [member(ME), member(A, { roles: ["20"] }), member(B, { nick: "Own nick", roles: ["20"] })],
+})] });
+// The other account, in the same server.
+const other = p => { p.C.storeFeed("READY", ready("8", { relationships: [] })); p.C.paneChannel("25"); };
 const online = (id, client) => ({ user: { id }, guild_id: S, status: "online", client_status: { [client]: "online" }, activities: [] });
 const message = (id, author, more) => ({ id, channel_id: "25", guild_id: S, content: "hi", type: 0, flags: 0, timestamp: "2026-01-01T00:00:10Z", nonce: "1400000000000000000", author: user(author), ...more });
 
@@ -108,8 +116,14 @@ const CHANGES = [
     ["with servers and people who are online", p => { p.C.storeFeed("READY", ready(ME)); p.C.paneChannel("25"); p.C.storeFeed("PRESENCE_UPDATE", online(A, "mobile")); }],
     ["another account, without servers", feed("READY", ready("8", { guilds: [], relationships: [], users: [] }))],
     ["the first one again", p => { p.C.storeFeed("READY", ready(ME)); p.C.paneChannel("25"); p.C.storeFeed("PRESENCE_UPDATE", online(A, "mobile")); }],
-    ["another account, with servers", p => { p.C.storeFeed("READY", ready("8", { relationships: [] })); p.C.paneChannel("25"); }],
+    ["another account, with servers", other],
+    // So long that RoleColorEverywhere, which keeps the colours of names for 5 seconds, has this account's when the next one comes.
+    ["the first one, with what only it may see", p => { p.C.storeFeed("READY", own()); p.C.paneChannel("25"); p.C.storeFeed("PRESENCE_UPDATE", { ...online(A, "mobile"), status: "dnd" }); }, 6000],
+    // READY comes in steps. Here the other account's stops before its servers, among users who are known already.
+    ["another account that is still connecting", p => { p.connecting = p.C.storeSteps("READY", ready("8", { guilds: [], relationships: [], users: Array(600).fill(user(A)) })); p.connecting.next(); }],
+    ["and is connected, in the same server", p => { for (const _ of p.connecting); other(p); }],
 ];
+const SECOND = ["another account that is still connecting", "and is connected, in the same server"];
 // Every option of a plugin the other way: what is on goes off, and of several the last.
 function turned(info, now) {
     const out = {};
@@ -124,7 +138,7 @@ function turned(info, now) {
 // Shows about a row all that belongs to it: its user, its channel and server, and what you may do.
 const EVERYTHING = { name: "Everything", folder: "", options: [] };
 function everything(p) {
-    const { ChannelStore, GuildMemberStore, GuildStore, PermissionStore, PresenceStore, RelationshipStore, UserStore } = p.shim("@webpack/common");
+    const { ChannelStore, GuildMemberStore, GuildStore, PermissionStore, PresenceStore, RelationshipStore, SelectedGuildStore, UserStore } = p.shim("@webpack/common");
     const about = (id, channel) => {
         const m = GuildMemberStore.getMember(S, id), g = GuildStore.getGuild(channel?.guild_id ?? S);
         return [UserStore.getUser(id)?.global_name, m?.nick, m?.colorString, m?.communicationDisabledUntil, RelationshipStore.getNickname(id), RelationshipStore.isBlocked(id), PresenceStore.getStatus(id), g?.name, g?.ownerId,
@@ -133,13 +147,16 @@ function everything(p) {
     p.C.definePlugin({ name: "Everything", description: "", authors: [], required: true,
         renderMessageDecoration: ({ message }) => about(message.author.id, ChannelStore.getChannel(message.channel_id)),
         renderMemberListDecorator: ({ user }) => about(user.id),
+        // By the server that is open, also for somebody whose id is known. Without an id, who types asks again already.
+        userColor: (kind, { userId }) => userId && GuildMemberStore.getMember(SelectedGuildStore.getGuildId(), userId)?.colorString || undefined,
         channelListName: channel => { const c = ChannelStore.getChannel(channel.id); return [c?.name, GuildStore.getGuild(c?.guild_id)?.name, !!c && PermissionStore.can(1024n, c)].join(" "); } });
     p.C.syncOne("Everything");
 }
 
-const old = [], broken = [], moved = new Map(CHANGES.map(([what]) => [what, new Set()])), drew = new Set();
+const old = [], broken = [], kept = [], ownShown = new Set(), moved = new Map(CHANGES.map(([what]) => [what, new Set()])), drew = new Set();
+const start = (info, settings) => client({ also: ["http.response"], built, plugins: info.folder ? [info.folder] : [], settings: { [info.name]: settings } });
 async function run(info, settings, how) {
-    const p = await client({ also: ["http.response"], built, plugins: info.folder ? [info.folder] : [], settings: { [info.name]: settings } });
+    const p = await start(info, settings);
     const wait = async ms => { for (let t = 0; t < ms; t += 100) { p.tick(100); passed += 100; await p.draw(); } };
     const shown = async () => { draw(p); await wait(200); return draw(p); };
     const words = answers => Object.fromEntries(Object.entries(answers).map(([key, a]) => [key, JSON.stringify(a) ?? "as Discord has it"]));
@@ -169,6 +186,19 @@ async function run(info, settings, how) {
         const now = await compare(what);
         if (Object.keys(now).some(k => now[k] !== before[k])) moved.get(what).add(info.name);
         before = now;
+        for (const [key, text] of Object.entries(now)) for (const word of OWN) if (text.includes(word)) {
+            if (SECOND.includes(what)) kept.push(`${info.name}${how}, ${what}: ${key} shows ${word}`);
+            else if (what === "the first one, with what only it may see") ownShown.add(word);
+        }
+    }
+    // The other account sees what it would see if the first had never been here.
+    if (!info.folder) {
+        const q = await start(info, settings);
+        everything(q); other(q);
+        for (let t = 0; t < 700; t += 100) { q.tick(100); await q.draw(); }
+        draw(q); await q.draw();
+        const fresh = words(draw(q));
+        for (const key of Object.keys(fresh)) if (before[key] !== fresh[key]) kept.push(`${key} shows ${before[key]}, without the first account ${fresh[key]}`);
     }
     if (info.folder) {
         p.setPlugin(info.name, false); await wait(700);
@@ -187,6 +217,8 @@ await run(EVERYTHING, {}, "");
 ok("the plugins that draw in rows", plugins.length >= 9, plugins.map(p => p.name).join(", "));
 check("each shows something here, so this looks at it", plugins.map(p => p.name).filter(n => !drew.has(n)), []);
 check("after every change the rows are right", [...new Set(old)], []);
+check("what only the first account may see is on the screen while it is there", OWN.filter(w => !ownShown.has(w)), []);
+check("and nothing of it once another account is there", [...new Set(kept)], []);
 check("nothing goes wrong", [...new Set(broken)], []);
 // A change that never changes a row would prove nothing.
 check("every change has a name of its own", CHANGES.length, moved.size);
