@@ -1,20 +1,23 @@
 // What hosts get of plugins' menus and elements. A desktop core gets exactly what it got before phones:
 // the expected texts below were written down from cinder.js and cinder/ui.js before they knew any others.
-// A host that draws them itself (a phone: hostInfo lists its features) is also told about submenus,
+// A host that draws them itself (a phone: hostInfo lists its features, hostFull() in cinder.js) is also told about submenus,
 // switches, icons that plugins draw, and pictures.
 import fs from "node:fs";
-import { bundle, check, done, fakeNative, ok } from "./harness.mjs";
+import { bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const marks = { iconMarker: (path, svg) => path || svg ? `<${path || "svg"}>` : "", imageMarker: url => `<${url}>` };
 // info: what hostInfo answers; undefined: a core without the function.
 async function start(info, native = marks) {
-    const N = fakeNative({ now: () => 1000, pluginEnabled: () => true, ...native }, { allowErrors: /^menu item:/ });
-    globalThis.__native = new Proxy(N, { get: (t, k) => k !== "hostInfo" ? t[k] : info && (() => JSON.stringify(info)) });
-    new Function(fs.readFileSync(new URL("../js/cinder.js", import.meta.url), "utf8"))();
+    // Without hostInfo in it, fakeNative has every function of the core (js.cpp), so nothing is missing.
+    bootCinder({ now: () => 1000, pluginEnabled: () => true, hostInfo: () => info && JSON.stringify(info), ...native }, { allowErrors: /^menu item:/ });
     const ui = await bundle("cinder/ui");
     return { C: globalThis.__cinder, ui };
 }
-const CORE = undefined, DESKTOP = { contract: 1, platform: "windows" }, PHONE = { contract: 1, platform: "ios", features: { "menu.message": "yes" } };
+// The answer of the desktop core, from its source (core/js.cpp n_host_info).
+const answer = /n_host_info\(JSContext[\s\S]*?std::string s = (.*);/.exec(fs.readFileSync(new URL("../core/js.cpp", import.meta.url), "utf8"))[1];
+const DESKTOP = platform => JSON.parse(new Function("platform", "arch", `return ${answer.replaceAll("std::string", "String")}`)(platform, "x64"));
+const CORES = [["an old core without an answer", undefined], ...["windows", "macos", "linux"].map(p => [`the ${p} core`, DESKTOP(p)])];
+const PHONE = { contract: 1, platform: "ios", features: { "menu.message": "yes" } };
 
 // Every kind of item, for both menus.
 const items = (C, did) => {
@@ -45,8 +48,9 @@ async function menus(info, extra = () => []) {
 
 const MESSAGE = `{"hide":["report"],"add":[{"id":"plain","label":"Plain","icon":"At","danger":false,"disabled":false,"after":"copy-text"},{"id":"sw","label":"More: Switch","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"leaf","label":"More: Deeper: Leaf","icon":"","danger":false,"disabled":true,"after":"copy-text"},{"id":"ra","label":"A","icon":"","danger":true,"disabled":false,"after":"copy-text"},{"id":"info","label":"5 members","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"vol","label":"Volume: 50","icon":"","danger":false,"disabled":true,"after":"copy-text"},{"id":"vol|-","label":"Lower to 40","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"vol|+","label":"Raise to 60","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"own","label":"Own icon","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"component","label":"Component","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"an-id-longer-than-phoen","label":"an-id-longer-than-phoenix-keeps","icon":"","danger":false,"disabled":false,"after":"copy-text"}]}`;
 const GUILD = `[{"plugin":"Demo","id":"plain","label":"Plain","icon":"At","danger":false,"disabled":false},{"plugin":"Demo","id":"sw","label":"More: Switch","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"leaf","label":"More: Deeper: Leaf","icon":"","danger":false,"disabled":true},{"plugin":"Demo","id":"ra","label":"A","icon":"","danger":true,"disabled":false},{"plugin":"Demo","id":"info","label":"5 members","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"vol","label":"Volume: 50","icon":"","danger":false,"disabled":true},{"plugin":"Demo","id":"vol|-","label":"Lower to 40","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"vol|+","label":"Raise to 60","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"own","label":"Own icon","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"component","label":"Component","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"an-id-longer-than-phoenix-keeps","label":"an-id-longer-than-phoenix-keeps","icon":"","danger":false,"disabled":false}]`;
-for (const [name, info] of [["a core without hostInfo", CORE], ["a core with hostInfo but no list", DESKTOP]]) {
+for (const [name, info] of CORES) {
     const { C, did, message, guild } = await menus(info);
+    ok(`${name}: it doesn't count as a phone`, C.host.has("menu.message") && !C.host.full());
     check(`${name}: the message menu, letter for letter`, message, MESSAGE);
     check(`${name}: a server's menu, letter for letter`, guild, GUILD);
     C.menuAction("Demo", "sw");
@@ -73,11 +77,11 @@ const elements = h => h("div", { style: { padding: 4 } },
     h("phoenix-icon", { name: "At", size: 20, "aria-label": "Mention" }), "text",
     h("img", { src: "https://example.com/a.png", width: 9, height: 3 }), h("img", { src: "file:///etc/passwd" }));
 const TREE = `{"t":"div","dir":"col","st":{"p":[4,4,4,4]},"click":0,"c":[{"t":"text","s":"<svg> after","st":{}},{"t":"text","s":"<icons/At.svg>"},{"t":"text","s":"text"},{"t":"div","dir":"col","st":{"w":9,"h":3},"click":0,"c":[{"t":"text","s":"<https://example.com/a.png>","st":{"size":2}}]},{"t":"div","dir":"col","st":{"w":32,"h":32},"click":0,"c":[{"t":"text","s":"<file:///etc/passwd>","st":{"size":2}}]}]}`, UNMARKED = `{"t":"div","dir":"col","st":{"p":[4,4,4,4]},"click":0,"c":[{"t":"text","s":" after"},{"t":"text","s":"Mention"},{"t":"text","s":"text"},{"t":"div","dir":"col","st":{"w":9,"h":3},"click":0,"c":[]},{"t":"div","dir":"col","st":{"w":32,"h":32},"click":0,"c":[]}]}`;
-for (const info of [CORE, DESKTOP]) {
+for (const [name, info] of CORES) {
     const { C, ui } = await start(info);
-    check("a core: elements with markers, letter for letter", JSON.stringify(ui.describe(elements(C.h))), TREE);
+    check(`${name}: elements with markers, letter for letter`, JSON.stringify(ui.describe(elements(C.h))), TREE);
     const none = await start(info, {});
-    check("a core without markers", JSON.stringify(none.ui.describe(elements(none.C.h))), UNMARKED);
+    check(`${name}: and without markers`, JSON.stringify(none.ui.describe(elements(none.C.h))), UNMARKED);
 }
 {
     const { C, ui } = await start(PHONE);

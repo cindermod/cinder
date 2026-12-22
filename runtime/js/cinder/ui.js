@@ -199,7 +199,7 @@ function convert(node, out, clicks) {
     const p = node.props ?? {};
     if (typeof node.type === "function") { convert(node.type(p), out, clicks); return; }
     if (node.type === "svg" || node.type === "phoenix-icon") {
-        if (C.hostDraws?.()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
+        if (C.host?.full()) { const icon = iconNode(node); if (icon) out.push(icon); return; }
         const s = C.iconOf?.(node);
         if (s) out.push({ t: "text", s });
         return;
@@ -249,7 +249,7 @@ function convert(node, out, clicks) {
     out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
 }
 
-// An icon for a host that draws elements itself (cinder.js hostDraws): a text of its label ("" without one)
+// An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
 // with { name } of Discord's icon, or { svg }, its source. color 0xRRGGBBAA, none: that of the text around
 // it. Phoenix gets a marker inside a text instead (C.iconOf).
 function iconNode(node) {
@@ -274,7 +274,7 @@ function convertImg(p, out, clicks) {
     const br = s.borderRadius;
     const radius = typeof br === "string" && br.trim().endsWith("%") ? Math.min(w, h) * Math.min(parseFloat(br), 50) / 100 : num(br) ?? 0;
     const src = typeof p.src === "string" ? p.src : "";
-    const draws = C.hostDraws?.();   // then the host gets the address instead of a marker
+    const draws = C.host?.full();   // then the host gets the address instead of a marker
     const m = src && !draws ? N.imageMarker?.(src, w, h, radius) ?? "" : "";
     const st = { ...styleOf("img", p), w, h };
     delete st.fullWidth;
