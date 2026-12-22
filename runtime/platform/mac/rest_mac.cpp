@@ -30,6 +30,7 @@
 #include <string>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void cinder_rest_poll_raw(int64_t* out, uint8_t* future, void* cx);   // platform/mac/http_mac.cpp
 const void* cinder_bytes_static_vtable();
 uint32_t cinder_rest_future_size();
@@ -254,7 +255,7 @@ void run(Job& j) {
         log_fault("freeing a request");
     }
     if (ok && !g_broken) free(opts);   // after the future: it borrowed opts
-    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, j.path.substr(0, j.path.find('?')).c_str(), status, body.size(),
+    vp_log("rest: method %d %s -> %d, %zu bytes%s%s", j.method, cinder_log_route(j.path).c_str(), status, body.size(),
            error.empty() ? "" : ", ", error.c_str());
     finish(j, status, std::move(body), std::move(error));
 }

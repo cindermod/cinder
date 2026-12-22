@@ -12,7 +12,7 @@ const answerOf = mark => around(entry(1, U2, setting(200, T3)), entry(1, U1, set
 const realNow = Date.now;
 const told = (c, re) => c.logs.filter(l => re.test(l)).length;
 
-// ---- The reviewer's : A's request at 0 s, a switch to B, B's at 119 s, A's answer at 120.001 s.
+// ---- A's request at 0 s, a switch to B, B's at 119 s, A's answer at 120.001 s.
 {
     const c = await client();
     let clock = realNow();
@@ -41,7 +41,7 @@ const told = (c, re) => c.logs.filter(l => re.test(l)).length;
     Date.now = realNow;
 }
 
-// ---- The reviewer's : requests of A and B in flight, B's answer first, the plugin turned off and
+// ---- Requests of A and B in flight, B's answer first, the plugin turned off and
 // on, B sends again, then A's answer comes before B's.
 {
     const c = await client();

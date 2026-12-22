@@ -4,6 +4,7 @@ Only temp folders and a fake web: nothing is downloaded, started or written to t
 (set_display_version is replaced). Run with
 `python -m pytest launcher/tests` or `python launcher/tests/test_updater.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, hashlib, io, json, os, shutil, sys, tempfile, time, zipfile
 from unittest import mock
 
@@ -215,7 +216,8 @@ def test_an_install_by_cinder_installer_updates_too():
 def test_min_updater_too_new_only_tells():
     h = Home()
     assert h.tick(Web(min_updater="0.14.5")) is None
-    assert "install.ps1 -Update" in h.state()["error"]
+    assert "Repair / Update" in h.state()["error"]
+    assert "install.ps1" not in h.state()["error"]
 
 
 # ---------------------------------------------------------------- stage and hand over to the applier

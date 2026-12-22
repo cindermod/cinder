@@ -4,6 +4,7 @@ scan), installer, Discord and notify-send, in a temp folder. Linux only: the scr
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_start_lock.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, os, signal, subprocess, sys, tempfile, time, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -13,6 +14,7 @@ import linux  # noqa: E402
 LINKS = ["discord://-/channels/1/2", "discord://-/channels/3/4"]
 # The scan: notes itself, waits for "go", then does what the file "result" says.
 SCAN = """#!/bin/sh
+case "$1" in *buildinfo.py) cat >>"$2/launcher.log"; exit 0 ;; esac   # (what cleans and writes the log)
 case "$*" in *--scan-only*) ;; *) exit 0 ;; esac
 echo scan >>"$T/log"
 [ -e "$T/slow" ] && while [ ! -e "$T/go" ]; do sleep 0.05; done
