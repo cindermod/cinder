@@ -1162,6 +1162,9 @@
     const decorationsFactories = new Map();   // @api/MessageDecorations
     const memberListDecorators = new Map();   // @api/MemberListDecorators: id -> { render, onlyIn }
     let iconTips = 0;   // > 0 while a member list decorator's text is read: its icons keep their Tooltip's text
+    // Whether a plugin that is on shows something at names in lists or at the time or author of messages.
+    const decorates = () => memberListDecorators.size > 0 || decorationsFactories.size > 0
+        || plugins.some(p => p.started && [p.renderMemberListDecorator, p.renderMessageDecoration, p.messageAuthorName].some(f => typeof f === "function"));
     // Every member list decorator for a row (props.type "guild" or "dm"), as text joined by " · ".
     function decorate(props) {
         if (!memberListDecorators.size && !plugins.some(p => p.started && typeof p.renderMemberListDecorator === "function")) return "";
@@ -1840,6 +1843,7 @@
 
         decorationsFactories,
         memberListDecorators,
+        decorates,
         // Text after the name in a server member list row: every member list decorator, joined.
         // "" = none. Called while Phoenix draws the row (ui/member_row.cpp).
         memberDecoration(guildId, userId, isOwner) {

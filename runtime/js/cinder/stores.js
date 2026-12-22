@@ -186,7 +186,8 @@ function* putGuildSteps(g) {
 
 // A presence changed: tell PresenceStore's listeners and have decorators drawn again (Vencord
 // re-renders through useStateFromStores; Phoenix rows only ask again when drawn, so PlatformIndicators
-// would otherwise wait for a hover or click). At most once per 300 ms.
+// would otherwise wait for a hover or click). At most once per 300 ms, and drawing again only while a
+// plugin decorates rows: with many servers somebody's presence changes all the time.
 let presenceTimer = 0;
 function presencesChanged() {
     if (presenceTimer) return;
@@ -194,7 +195,7 @@ function presencesChanged() {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        N.decorationsChanged?.();
+        if (C.decorates()) N.decorationsChanged?.();
     }, 300);
 }
 
@@ -202,7 +203,9 @@ function putPresence(p) {
     const uid = p?.user?.id ?? p?.user_id;
     if (!uid) return;
     if (p.user?.username) putUser(p.user);
-    presences.set(uid, { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} });
+    const old = presences.get(uid), now = { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} };
+    presences.set(uid, now);
+    return !old || JSON.stringify(old) !== JSON.stringify(now);
 }
 
 function putMessage(m) {
@@ -627,7 +630,8 @@ const handlers = {
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
-    PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
+    // Discord sends one per server you share with the user: the same news several times.
+    PRESENCE_UPDATE(d) { if (putPresence(d)) presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
