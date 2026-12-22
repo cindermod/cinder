@@ -143,7 +143,7 @@ function trackMyVoice(uid, channelId, sessionId) {
 // (READY, a server sent again, a passive update) doesn't say who left and came back meanwhile, so it
 // makes the time unknown: null.
 const otherSession = (a, b) => !!a && !!b && a !== b;
-let initialGuildId = null;   // the INITIAL_GUILD of the connection that is starting, until its READY
+let initialGuildId = null;   // the INITIAL_GUILD of the connection that is starting, if it said who is in voice; until its READY
 function* forgetJoinTimes() {
     let k = 0;
     for (const [gid, list] of voiceStates) {
@@ -155,17 +155,20 @@ function* forgetJoinTimes() {
 function putVoiceState(v, guildId, live = false) {
     const uid = v?.user_id ?? v?.member?.user?.id;
     if (!uid) return;
-    trackMyVoice(uid, v.channel_id, v.session_id);
     const gid = v.guild_id ?? guildId ?? "@me";
-    if (v.member) putMember(gid, v.member);
     const old = voiceStates.get(gid)?.get(uid);
-    const stayed = !!old && old.channelId === v.channel_id && !otherSession(old.sessionId, v.session_id);
+    const sameChannel = !!old && old.channelId === v.channel_id;
+    // An event can leave the session out: in the same channel it is still the one before.
+    const sessionId = v.session_id ?? (sameChannel ? old.sessionId : undefined);
+    trackMyVoice(uid, v.channel_id, sessionId);
+    if (v.member) putMember(gid, v.member);
+    const stayed = sameChannel && !otherSession(old.sessionId, sessionId);
     const connectedAt = Number(v.connected_at) || (!live ? null : stayed ? old.connectedAt : Date.now() / 1000) || null;
     for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
     if (!v.channel_id) { voiceStates.get(gid)?.delete(uid); return; }
     if (!voiceStates.has(gid)) voiceStates.set(gid, new Map());
     voiceStates.get(gid).set(uid, {
-        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId: v.session_id,
+        userId: uid, channelId: v.channel_id, guildId: gid === "@me" ? null : gid, sessionId,
         mute: !!v.mute, deaf: !!v.deaf, selfMute: !!v.self_mute, selfDeaf: !!v.self_deaf,
         selfVideo: !!v.self_video, selfStream: !!v.self_stream, suppress: !!v.suppress,
         requestToSpeakTimestamp: v.request_to_speak_timestamp ?? null, connectedAt,
@@ -585,7 +588,7 @@ const handlers = {
         for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = g?.id ?? null; yield* putGuildSteps(g); },
+    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, *INITIAL_GUILD(g) { initialGuildId = Array.isArray(g?.voice_states) ? g.id : null; yield* putGuildSteps(g); },
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
