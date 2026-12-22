@@ -560,6 +560,7 @@ texts, taken from the packages of that build, go out with it in the folder `lice
 | [numpy](https://numpy.org) | both | BSD-3-Clause, parts 0BSD, MIT, Zlib, CC0-1.0 | 2005-2025 NumPy Developers |
 | [capstone](https://www.capstone-engine.org) | both | BSD-3-Clause | 2013 COSEINC |
 | [pefile](https://github.com/erocarrera/pefile) | Windows | MIT | 2004-2024 Ero Carrera |
+| [truststore](https://github.com/sethmlarson/truststore) | Windows | MIT | 2022 Seth Michael Larson |
 | [brotli](https://github.com/google/brotli) | Windows | MIT | 2009, 2010, 2013-2016 the Brotli Authors |
 
 ## cinder-scan (scanner/; the static `cinder-scan` in the Linux release)
