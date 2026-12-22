@@ -9,7 +9,11 @@
 #include <cstdio>
 #include <cstring>
 #include <exception>
+#include <functional>
+#include <new>
 #include <string>
+#include <string_view>
+#include <system_error>
 
 // Cleans s[0..n) in place and gives its new length, never a longer one. No allocation: a crash is logged too.
 inline size_t cinder_log_clean(char* s, size_t n, bool show_ids) {
@@ -105,12 +109,38 @@ inline const char* cinder_log_note(bool show_ids) {
     return show_ids ? CINDER_LOG_NOTE "DON'T SHARE IT: it shows ids, because of log-ids.txt in this folder"
                     : CINDER_LOG_NOTE "No names, texts, links or ids";
 }
-// Whether a log starts with another line, so with less taken out than now: text is how it begins. Such a log is started
-// again: then the first line is true for all of it. whole: also when only the ids differ.
-inline bool cinder_log_is_other(const char* text, size_t n, bool show_ids, bool whole = true) {
-    std::string line(text, n);
-    line.resize((std::min)(line.find_first_of("\r\n"), n));
-    return whole ? line != cinder_log_note(show_ids) : line.compare(0, sizeof CINDER_LOG_NOTE - 1, CINDER_LOG_NOTE) != 0;
+// What a file with the name of a log begins with, going by its first 4 KB. now: with our line. older: like a log Cinder wrote
+// before that line, so it is started again, and the line is true for all of it. empty: with nothing. foreign: like nothing
+// Cinder ever wrote. That one is somebody else's: it is left as it is, and nothing is written to it.
+// The same in patcher/buildinfo.py, install/install.sh and install.ps1, with the cases in test/log_starts.json.
+enum class CinderLogStart { empty, now, older, foreign };
+inline CinderLogStart cinder_log_start(std::string_view name, std::string_view text) {
+    auto like = [](std::string_view line, std::string_view shape) {   // 0 is any digit
+        if (line.size() < shape.size()) return false;
+        for (size_t i = 0; i < shape.size(); i++)
+            if (shape[i] == '0' ? line[i] < '0' || line[i] > '9' : line[i] != shape[i]) return false;
+        return true;
+    };
+    auto begins = [](std::string_view line, std::string_view with) { return line.substr(0, with.size()) == with; };
+    if (text.empty()) return CinderLogStart::empty;
+    if (begins(text, "\xEF\xBB\xBF")) text.remove_prefix(3);
+    name = name.substr(name.rfind('/') + 1);   // (npos + 1 is 0)
+    const bool launcher = begins(name, "launcher."), core = begins(name, "vpcore.") || begins(name, "cinder.");
+    bool first = true;
+    while (!text.empty()) {
+        std::string_view line = text.substr(0, text.find('\n'));
+        text.remove_prefix((std::min)(line.size() + 1, text.size()));
+        if (line.find_first_not_of(" \t\r") == line.npos) continue;
+        if (first && begins(line, "Cinder's log")) return begins(line, CINDER_LOG_NOTE) ? CinderLogStart::now : CinderLogStart::older;
+        if (core ? like(line, "00:00:00.000 ") : begins(name, "install.") ? like(line, "===== 0000-00-00T00:00:00  install.") : like(line, "0000-00-00 00:00:00,000 "))
+            return CinderLogStart::older;
+        // On Linux launcher.log also had what the launcher's helpers said, in their own words.
+        if (launcher && (begins(line, "cinder: ") || begins(line, "Cinder: ") || begins(line, "Cinder ") || (begins(line, "Discord ") && line.find(" Cinder") != line.npos)))
+            return CinderLogStart::older;
+        if (!launcher) return CinderLogStart::foreign;
+        first = false;
+    }
+    return first ? CinderLogStart::older : CinderLogStart::foreign;   // only blank lines: nothing to keep
 }
 // Every log that Cinder writes in its folder and in those of the other channels, with the older half of each: the
 // first start empties all that are from before, whoever writes them. As in patcher/buildinfo.py. fn(path under the folder)
@@ -120,11 +150,41 @@ template <class F> void cinder_logs(F fn) {
             for (const char* end : {".log", ".log.1"}) fn(std::string(folder) + name + end);
 }
 
-// What an exception says, without the piece of the text that JSON errors quote.
-inline std::string cinder_error_text(const std::exception& e) {
-    std::string what = e.what();
-    size_t end = what.empty() || what[0] != '[' ? std::string::npos : what.find(']');
-    return end == std::string::npos ? what : what.substr(0, end + 1);
+// What kind of error an exception is, with its number, and never its own words: those of a file system error have the whole
+// path in them, those of a JSON error the text that was read.
+inline std::string cinder_error_kind(const std::exception& e) {
+    if (auto* s = dynamic_cast<const std::system_error*>(&e))   // file system errors are among these
+        return std::string("error ") + s->code().category().name() + " " + std::to_string(s->code().value());
+    if (dynamic_cast<const std::bad_alloc*>(&e)) return "out of memory";
+    const char* what = e.what();
+    const char* end = strncmp(what, "[json.exception.", 16) == 0 ? strchr(what, ']') : nullptr;
+    return end ? std::string(what, end + 1) : "another error";
+}
+
+// An error of JavaScript for the log: which of the engine's kinds it is, and where in Cinder's own files. Never what it says,
+// nor a name in it: that can be a message somebody wrote. ours(file): whether a file is Cinder's. Another one is a plugin's
+// file, of which only the line is said.
+inline std::string cinder_js_error(const std::string& kind, const std::string& stack, const std::function<bool(const std::string&)>& ours) {
+    std::string out = "Error";
+    for (const char* k : {"TypeError", "ReferenceError", "RangeError", "SyntaxError", "InternalError", "EvalError", "URIError", "AggregateError"})
+        if (kind == k) out = k;
+    size_t at = 0;
+    for (int said = 0; at < stack.size() && said < 8;) {   // "    at name (file:12:3)" or "    at file:12:3"
+        size_t end = (std::min)(stack.find('\n', at), stack.size());
+        std::string line = stack.substr(at, end - at);
+        at = end + 1;
+        while (!line.empty() && (line.back() == ')' || line.back() == ' ' || line.back() == '\r')) line.pop_back();
+        size_t digits = line.size();
+        while (digits > 0 && ((line[digits - 1] >= '0' && line[digits - 1] <= '9') || line[digits - 1] == ':')) digits--;
+        const std::string where = line.substr(digits);   // ":12:3"
+        if (where.size() < 2 || where[0] != ':' || where.size() > 16) continue;
+        std::string file = line.substr(0, digits);
+        size_t from = file.find_last_of(" (");
+        if (from != std::string::npos) file.erase(0, from + 1);
+        out += " at " + (ours(file) ? file : std::string("a plugin's file")) + where;
+        said++;
+    }
+    return out;
 }
 
 // The route of a request, with or without its method: "GET /channels/123/messages?content=x" is "GET /channels/:id/messages".

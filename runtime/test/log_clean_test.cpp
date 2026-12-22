@@ -36,8 +36,18 @@ int main() {
     check(clean("message 1234567890123456789 https://123456789012345678.site.example/x", true), "message 1234567890123456789 https://123456789012345678.site.example");
     check(clean(""), "");
     // exceptions
-    check(cinder_error_text(std::runtime_error("[json.exception.parse_error.101] parse error; last read: 'SECRET'")), "[json.exception.parse_error.101]");
-    check(cinder_error_text(std::runtime_error("no more threads")), "no more threads");
+    check(cinder_error_kind(std::runtime_error("[json.exception.parse_error.101] parse error; last read: 'SECRET'")), "[json.exception.parse_error.101]");
+    check(cinder_error_kind(std::runtime_error("SECRET")), "another error");
+    check(cinder_error_kind(std::system_error(std::make_error_code(std::errc::permission_denied), "C:\\SECRET")).substr(0, 14), "error generic ");
+    // errors of JavaScript: the kind and the place, never a text somebody wrote
+    auto ours = [](const std::string& f) { return f == "js/cinder.js" || f == "plugins/x/index.js"; };
+    check(cinder_js_error("TypeError", "    at start (plugins/x/index.js:12:3)\n    at <anonymous> (js/cinder.js:9)\n", ours), "TypeError at plugins/x/index.js:12:3 at js/cinder.js:9");
+    check(cinder_js_error("SECRET", "    at SECRET (user:C:/Users/SECRET/SECRET.js:4:1)\n    at js/cinder.js:7:2\n", ours), "Error at a plugin's file:4:1 at js/cinder.js:7:2");
+    check(cinder_js_error("SyntaxError", "SECRET\nSECRET: hello SECRET:1:2\n    at js/SECRET.js:3", ours), "SyntaxError at a plugin's file:1:2 at a plugin's file:3");
+    check(cinder_js_error("", "", ours), "Error");
+    std::string deep;
+    for (int i = 0; i < 100; i++) deep += "    at a (js/cinder.js:1:1)\n";
+    check(std::to_string(cinder_js_error("RangeError", deep, ours).size() < 200), "1");
     // routes
     check(cinder_log_route("/channels/123/messages/456?content=SECRET"), "/channels/:id/messages/:id");
     check(cinder_log_route("GET /guilds/1/messages/search?content=/SECRET"), "GET /guilds/:id/messages/search");
@@ -47,15 +57,16 @@ int main() {
     check(cinder_log_route("PUT /channels/:id/messages/:id"), "PUT /channels/:id/messages/:id");
     check(cinder_log_route("/users/@me/settings-proto/1"), "/users/@me/settings-proto/:id");
     check(cinder_log_route("SECRET"), "(no route)");
-    // an old log is started again
-    auto other = [](const std::string& t, bool ids, bool whole = true) { return std::string(cinder_log_is_other(t.data(), t.size(), ids, whole) ? "again" : "goes on"); };
-    for (bool ids : {false, true}) {
-        const char* first[] = {"12:00:00.000 vpcore loaded", cinder_log_note(false), cinder_log_note(true)};
-        for (int i = 0; i < 3; i++)
-            for (const char* end : {"\r\nmore\r\n", "\n", ""}) check(other(std::string(first[i]) + end, ids), i == (ids ? 2 : 1) ? "goes on" : "again");
+    // what a log begins with
+    std::ifstream starts("test/log_starts.json");
+    size_t begun = 0;
+    for (const auto& c : nlohmann::json::parse(starts)) {
+        const char* names[] = {"empty", "now", "older", "foreign"};
+        check(c["log"].get<std::string>() + " " + c["text"].get<std::string>() + names[(int)cinder_log_start(c["log"].get<std::string>(), c["text"].get<std::string>())],
+              c["log"].get<std::string>() + " " + c["text"].get<std::string>() + c["is"].get<std::string>());
+        begun++;
     }
-    for (const char* first : {"Cinder's log. No names, texts, links or ids", "", cinder_log_note(true), cinder_log_note(false)})
-        check(other(std::string(first) + "\n", false, false), strstr(first, "(2)") ? "goes on" : "again");   // another program's log
+    check(begun > 25 ? "all starts" : "too few starts", "all starts");
     size_t logs = 0;
     cinder_logs([&](const std::string& name) { logs += name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
     check(std::to_string(logs), "3");

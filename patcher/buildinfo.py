@@ -198,14 +198,40 @@ def _open_windows(folder, file, create):
     return msvcrt.open_osfhandle(h, os.O_APPEND | os.O_NOINHERIT)
 
 
-def _restart(fd, fill):
-    """Empties the open log when it begins with another line than ours. fill: one that is empty gets that line too."""
+_CORE = re.compile(r"[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3} ")
+_LAUNCHER = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2},[0-9]{3} ")
+_INSTALL = re.compile(r"===== [0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}  install\.")
+_SAID = re.compile(r"cinder: |Cinder: |Cinder |Discord .* Cinder")     # on Linux launcher.log also had what its helpers said
+
+
+def log_start(name, head):
+    """What a file with the name of a log begins with, going by its first 4 KB: "now", our line; "older", like a log Cinder
+    wrote before that line; "empty"; or "foreign", like nothing Cinder ever wrote. That one is somebody else's.
+    The same in runtime/core/log_clean.h, install/install.sh and install.ps1, with the cases in runtime/test/log_starts.json."""
+    if not head:
+        return "empty"
+    name = os.path.basename(name)
+    lines = [ln for ln in head.decode("utf-8", "replace").removeprefix("\ufeff").split("\n") if ln.strip(" \t\r")]
+    if not lines:
+        return "older"          # nothing to keep
+    if lines[0].startswith("Cinder's log"):
+        return "now" if lines[0].startswith(LOG_NOTE) else "older"
+    if name.startswith("launcher."):
+        return "older" if any(_LAUNCHER.match(ln) or _SAID.match(ln) for ln in lines) else "foreign"
+    shape = _CORE if name.startswith(("vpcore.", "cinder.")) else _INSTALL if name.startswith("install.") else _LAUNCHER
+    return "older" if shape.match(lines[0]) else "foreign"
+
+
+def _restart(fd, name, fill):
+    """Empties the open log when it is one of Cinder's from before our first line. fill: one that is empty gets that line
+    too. NotALog when it doesn't begin as a log of Cinder's: then nothing is changed."""
     os.lseek(fd, 0, os.SEEK_SET)
-    first = os.read(fd, 200)
-    if first and not first.startswith(LOG_NOTE.encode()):
+    start = log_start(name, os.read(fd, 4096))
+    if start == "foreign":
+        raise NotALog("not a log of Cinder's")
+    if start == "older":
         os.ftruncate(fd, 0)
-        fill, first = True, b""
-    if fill and not first:
+    if start == "older" or fill and start == "empty":
         os.write(fd, LOG_FIRST.encode())
 
 
@@ -219,6 +245,20 @@ def _is_plain(at, file):
     except OSError:
         return False
     return stat.S_ISREG(st.st_mode) and st.st_nlink == 1 and not getattr(st, "st_file_attributes", 0) & 0x400
+
+
+def _is_ours(home, name):
+    """Whether nothing of somebody else's has this name: there is nothing, or a log of Cinder's."""
+    try:
+        fd = open_log(home, name, create=False)
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+    try:
+        return log_start(name, os.read(fd, 4096)) != "foreign"
+    finally:
+        os.close(fd)
 
 
 def restart_old_logs(home):
@@ -239,7 +279,7 @@ def restart_old_logs(home):
                 refused.append(name)
                 continue
             try:
-                _restart(fd, False)
+                _restart(fd, name, False)
             except OSError:
                 refused.append(name)
             finally:
@@ -285,7 +325,7 @@ class LogFile(logging.handlers.RotatingFileHandler):
     def _open(self):
         fd = open_log(self.home, self.log)
         try:
-            _restart(fd, True)
+            _restart(fd, self.log, True)
             return os.fdopen(fd, "a", encoding=self.encoding, errors="replace")
         except OSError:
             os.close(fd)
@@ -296,9 +336,9 @@ class LogFile(logging.handlers.RotatingFileHandler):
         if self.stream:
             self.stream.close()
             self.stream = None
-        moved = False
+        moved, ours = False, _is_ours(self.home, self.log + ".1")
         with _folder(self.home, self.log) as (at, file):
-            if _is_plain(at, file) and _is_plain(at, file + ".1"):
+            if ours and _is_plain(at, file) and _is_plain(at, file + ".1"):
                 moved = True
                 with contextlib.suppress(OSError):      # another program has it open: it grows on, until it can be renamed
                     if os.name == "nt":
@@ -429,7 +469,7 @@ if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FO
     restart_old_logs(home)
     try:
         log_fd = open_log(home, "launcher.log")
-        _restart(log_fd, True)
+        _restart(log_fd, "launcher.log", True)
         with os.fdopen(log_fd, "ab") as out:
             out.write(said.encode("utf-8", "replace"))
     except OSError as e:

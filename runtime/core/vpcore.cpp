@@ -54,10 +54,12 @@ static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 static bool g_log_refused = false;
 bool cinder_log_refused() { return g_log_refused; }
 
-static void open_log(const std::wstring& dir) {
+// After the check that this is the only Cinder here: a second one would start the log again, and say what is in it for the
+// first one, which goes on writing.
+static void open_log(const std::wstring& dir, bool alone) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
-    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, &refused);
+    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, alone, &refused);
     g_log_refused = !g_log;
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
@@ -407,8 +409,10 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     g_map_loaded = true;
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
+#if !defined(_M_ARM64)   // x64 hooks (see vp_main)
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
+#endif
 }
 #endif
 
@@ -420,46 +424,41 @@ static DWORD WINAPI vp_main(LPVOID self) {
         CoTaskMemFree(local);
         CreateDirectoryW(dir.c_str(), nullptr);
         g_dir = dir;
-        open_log(dir);
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
     // hands its arguments to the running client and exits. Only the first process gets Cinder.
     // Per app: PTB (DiscordPTB.exe) and canary run beside stable, each with its own Cinder.
-    std::wstring core_name = L"Local\\CinderCore";
+    const wchar_t* const kCores[] = {L"Local\\CinderCore", L"Local\\CinderCore-ptb", L"Local\\CinderCore-canary"};
+    int core = 0;
     {
         wchar_t path[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
         std::wstring base = (n && n < MAX_PATH) ? std::wstring(path, n) : std::wstring();
         size_t slash = base.find_last_of(L"\\/");
         if (slash != std::wstring::npos) base = base.substr(slash + 1);
-        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core_name += L"-ptb";
-        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core_name += L"-canary";
+        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core = 1;
+        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core = 2;
     }
-    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
+    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, kCores[core]);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        vp_log("vpcore: second Discord.exe (pid=%lu, %s), staying inactive", GetCurrentProcessId(),
-               wcsstr(GetCommandLineW(), L"discord:") ? "with a link" : "no link");
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
         // Discord" ends it) must not make the next Discord.exe think Cinder already runs.
         if (core_mutex) CloseHandle(core_mutex);
         return 0;
     }
+    if (!g_dir.empty()) {
+        bool alone = true;   // the channels share one log
+        for (int i = 0; i < 3; i++) {
+            if (i == core) continue;
+            if (HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, kCores[i])) { alone = false; CloseHandle(h); }
+        }
+        open_log(g_dir, alone);
+    }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
     g_dir = plat::data_dir().wstring();
-    if (!g_dir.empty() && !g_log) open_log(g_dir);
     uint8_t* exe = cinder_exe_lo();
-    // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
-    // arguments to the running client and exits. The lock goes with the process.
-    {
-        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            vp_log("vpcore: second Phoenix process (pid=%u), staying inactive", GetCurrentProcessId());
-            close(fd);
-            return 0;
-        }
-    }
 #endif
     if (!g_dir.empty()) {
         const std::filesystem::path dir(g_dir);
@@ -495,6 +494,18 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
+#if defined(_M_ARM64)
+    // Windows on ARM64: every hook below is written for the x64 Rust ABI (results through a first
+    // pointer argument where AArch64 Rust uses x8, x64 code stubs), so none starts until it is
+    // ported (platform/mac/*_mac.cpp has the arm64 versions to start from). The symbol map is
+    // loaded and the hook library is up; settings, the settings window and the crash log run.
+    // JS plugins run: every native that reaches Phoenix waits for its part's install and answers
+    // "not available" until then. Plugins' native.cpp (patches and helpers) stays off entirely.
+    vp_log("vpcore: Windows ARM64: Phoenix hooks are not ported yet; settings, the settings window and JS plugins start");
+    cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
+    cinder_js_start();
+    return 0;
+#endif
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
     // build; what comes after the check still uses fixed ones.
     context_menu_install();
@@ -551,8 +562,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
     gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
-    // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
-    // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
+    // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
+    // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
@@ -574,6 +585,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Clicks on channel rows: only on the builds it lists itself.
+    { extern bool channel_click_install(); channel_click_install(); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     { extern bool composer_install(); composer_install(); }
@@ -710,9 +723,17 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
-    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) open_log(dir);
-    load_map_early();
+    bool second = false;
+    if (std::filesystem::path dir = plat::data_dir(); !dir.empty()) {
+        // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
+        // arguments to the running client and exits. The lock goes with the process.
+        int fd = open((dir / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
+        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); second = true; }
+        if (!second) open_log(dir.wstring(), true);
+    }
+    load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
+    if (second) return;
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }

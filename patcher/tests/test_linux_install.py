@@ -138,6 +138,20 @@ def test_checkout_install_takes_over_from_the_one_line_installer():
         assert linux.load_conf(h.root)["source"] == linux.REPO
 
 
+def test_install_shows_the_full_command_outside_path():
+    messages, original = [], linux.log
+    with temp_home() as h:
+        os.environ["PATH"] = ""
+        try:
+            linux.log = messages.append
+            fake_install(h, checkout=False)
+        finally:
+            linux.log = original
+        command = linux.shlex.quote(linux.launcher_path(linux.load_conf(h.root)))
+        assert f"Run `{command}`" in messages[-1]
+        assert f"`{command} --doctor`" in messages[-1]
+
+
 def test_release_install_carries_the_scanner_and_no_venv():
     """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python,
     the old scanner's venv is gone, and the scan the install runs is linux.py --scan-only."""
@@ -218,8 +232,10 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         return   # (runs the launcher with sh)
     with temp_home() as h:
         data, app = os.path.join(h.home, "data"), os.path.join(h.home, "app", "patcher")
-        write(os.path.join(data, "launcher.log"), "12:00 SECRET\n")
-        write(os.path.join(data, "vpcore.log"), "12:00 SECRET\n")
+        write(os.path.join(data, "launcher.log"), "2026-12-22 12:00:01,250 INFO SECRET\n")
+        write(os.path.join(data, "vpcore.log"), "12:00:01.250 SECRET\n")
+        write(os.path.join(data, "redirect.log"), "12:00 my own letter\n")
+        write(os.path.join(data, "update.json"), "{}")     # just written: no check for updates beside this start
         halves = ("printf 'from https://site.example/SEC'; sleep 0.2; printf 'RET?q=SECRET %s\\n' end; printf 'in /home/SEC' >&2; "
                   "sleep 0.2; printf 'RET/x\\n' >&2\n")
         write(os.path.join(data, "install.sh"), halves)
@@ -229,7 +245,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         write(os.path.join(app, "buildinfo.py"), open(os.path.join(PATCHER, "buildinfo.py")).read())
         phoenix = write(os.path.join(h.home, "bin", "phoenix"), "#!/bin/sh\necho started\n", 0o755)
         conf = {"python": sys.executable, "cli": cli, "phoenix": phoenix, "runtime": os.path.join(h.home, "libcinder.so"),
-                "version": "0.9.0", "desktop_id": "com.discord.libdiscord", "launcher": os.path.join(h.home, "bin", "cinder")}
+                "version": "0.9.0", "desktop_id": "none", "launcher": os.path.join(h.home, "bin", "cinder")}
         launcher = linux.write_launcher(conf, data)
         env = {k: v for k, v in os.environ.items() if k != "CINDERLAUNCH_CHECKED"}
         out = subprocess.run(["sh", launcher], capture_output=True, text=True, cwd=h.home, env=env, stdin=subprocess.DEVNULL, timeout=60)
@@ -237,6 +253,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         text = open(os.path.join(data, "launcher.log")).read()
         assert text == linux.buildinfo.LOG_FIRST + "from https://site.example end\nin /home/~/x\nscan of /home/~/bin :id\n", text
         assert open(os.path.join(data, "vpcore.log")).read() == linux.buildinfo.LOG_FIRST
+        assert open(os.path.join(data, "redirect.log")).read() == "12:00 my own letter\n"
         assert os.listdir(os.path.join(data, "runtime")) == []
 
 

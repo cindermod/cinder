@@ -116,7 +116,7 @@ void worker() {
         try {
             job.run(voice);   // voice may be null: the job answers without it
         } catch (const std::exception& e) {
-            vp_log("VcNarrator: %s", cinder_error_text(e).c_str());
+            vp_log("VcNarrator: %s", cinder_error_kind(e).c_str());
         }
     }
 }

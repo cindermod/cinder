@@ -4,7 +4,7 @@
 // be swapped in between. Only a regular file with one name counts, in a folder that is the user's own. Cinder's folder
 // itself may be a link: some keep its data on another disk. A channel's folder in it (ptb, canary) may not. Behind such a
 // link can be any folder, and names like install.log exist in many.
-// Anything else stays exactly as it is, and that log isn't written. There is no other file instead: nobody would look for
+// Anything else stays exactly as it is, also a file that doesn't begin as a log of Cinder's (cinder_log_start), and that log isn't written. There is no other file instead: nobody would look for
 // it, and it would need the same care everywhere. The other logs say so once. The same in patcher/buildinfo.py (open_log).
 #pragma once
 #include "core/log_clean.h"
@@ -115,9 +115,9 @@ inline int cinder_log_open_fd(const std::filesystem::path& home, const std::stri
     return fd;
 }
 
-// Empties the open log when it begins with another line than ours. fill: one that is empty gets that line too.
-// whole: also when only the ids differ.
-inline void cinder_log_restart(int fd, bool show_ids, bool whole, bool fill) {
+// Empties the open log when it is one of Cinder's from before our first line. fill: an empty one gets that line too.
+// whole: also when only the ids differ. False: it isn't a log of Cinder's, and nothing was changed.
+inline bool cinder_log_restart(int fd, const std::string& name, bool show_ids, bool whole, bool fill) {
 #ifdef _WIN32
     auto to_start = [&] { return _lseeki64(fd, 0, SEEK_SET) == 0; };
     auto get = [&](char* b, unsigned n) { return (long long)_read(fd, b, n); };
@@ -129,22 +129,28 @@ inline void cinder_log_restart(int fd, bool show_ids, bool whole, bool fill) {
     auto put = [&](const char* b, size_t n) { return write(fd, b, n) == (ssize_t)n; };
     auto empty = [&] { return ftruncate(fd, 0) == 0; };
 #endif
-    char first[160];
-    if (!to_start()) return;
-    long long n = get(first, sizeof first);
-    if (n > 0 && cinder_log_is_other(first, (size_t)n, show_ids, whole)) {
-        if (!empty()) return;
+    char head[4096];
+    if (!to_start()) return false;
+    long long n = get(head, sizeof head);
+    if (n < 0) return false;
+    const std::string_view text(head, (size_t)n);
+    const std::string note = std::string(cinder_log_note(show_ids)) + "\n";
+    const CinderLogStart start = cinder_log_start(name, text);
+    if (start == CinderLogStart::foreign) return false;
+    const bool other_ids = whole && start == CinderLogStart::now && text.substr(0, text.find_first_of("\r\n")) != cinder_log_note(show_ids);
+    if (start == CinderLogStart::older || other_ids) {
+        if (!empty()) return false;
         n = 0;
         fill = true;
     }
-    if (n != 0 || !fill) return;
-    const std::string note = std::string(cinder_log_note(show_ids)) + "\n";
-    (void)put(note.data(), note.size());
+    if (n == 0 && fill) (void)put(note.data(), note.size());
+    return true;
 }
 
 // Opens Cinder's own log in its folder, after starting every old one there again. nullptr: something else is in its
-// place. refused: what nobody writes to, by its name under the folder. A channel's folder is there once, and not its logs.
-inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* own, bool show_ids, std::vector<std::string>* refused) {
+// place. alone: no other Cinder writes to this log now (PTB beside stable does). If one may, a line that says it shows ids
+// stays, as that one may still write them. refused: what nobody writes to, by its name under the folder. A channel's folder is there once, and not its logs.
+inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* own, bool show_ids, bool alone, std::vector<std::string>* refused) {
     CinderLogGot got = CinderLogGot::none;
     cinder_logs([&](const std::string& name) {
         if (name == own) return;
@@ -152,7 +158,7 @@ inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* ow
         const std::string what = got == CinderLogGot::no_folder ? name.substr(0, name.find('/')) : name;
         if ((got == CinderLogGot::refused || got == CinderLogGot::no_folder) && (refused->empty() || refused->back() != what)) refused->push_back(what);
         if (fd < 0) return;
-        cinder_log_restart(fd, false, false, false);
+        if (!cinder_log_restart(fd, name, false, false, false)) refused->push_back(name);
 #ifdef _WIN32
         _close(fd);
 #else
@@ -161,7 +167,14 @@ inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* ow
     });
     int fd = cinder_log_open_fd(folder, own, true, &got);
     if (fd < 0) return nullptr;
-    cinder_log_restart(fd, show_ids, true, true);
+    if (!cinder_log_restart(fd, own, show_ids, show_ids || alone, true)) {
+#ifdef _WIN32
+        _close(fd);
+#else
+        close(fd);
+#endif
+        return nullptr;
+    }
 #ifdef _WIN32
     FILE* f = _fdopen(fd, "a");
     if (!f) _close(fd);

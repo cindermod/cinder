@@ -191,7 +191,7 @@ bool find_click(const uint8_t* self, Click& out) {
 void run_click(const Click& c) {
     vp_log("menu: click %s on message %llu", c.id.c_str(), (unsigned long long)c.message);
     try { if (c.fn && *c.fn) (*c.fn)(c.message); }
-    catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), cinder_error_text(e).c_str()); }
+    catch (const std::exception& e) { vp_log("menu: %s threw: %s", c.id.c_str(), cinder_error_kind(e).c_str()); }
     catch (...) { vp_log("menu: %s threw", c.id.c_str()); }
 }
 

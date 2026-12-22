@@ -12,7 +12,7 @@ import { check, done, ok, R } from "./harness.mjs";
 const TEXT = String.raw`(?:"(?:[^"\\]|\\.)*"\s*)+`;
 const FIXED = new RegExp(String.raw`^(?:(?:[^"?]|"[^"]*"(?=[,)]))+\?\s*(?:${TEXT}|\(?[\w! ]+\?\s*${TEXT}:\s*${TEXT}\)?)\s*:\s*)*\(?${TEXT}\)?$`);
 const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^(\w+ \? )?\*?(cinder_build\(\)|build) \? (cinder_build\(\)|build) : "[^"]*"$/, /^\w+ \? MH_StatusToString\(\w+\) : "[^"]*"$/,
-    /^class_getName\([^"]*\)$/, /^cinder_(log_route|error_text)\([\w.>-]+\)\.c_str\(\)$/, /^cinder_gateway_event_name\(.*\)\.c_str\(\)$/];
+    /^class_getName\([^"]*\)$/, /^cinder_(log_route|error_kind)\([\w.>-]+\)\.c_str\(\)$/, /^cinder_gateway_event_name\(.*\)\.c_str\(\)$/];
 // The others, by file: names of Cinder's own parts, plugins, options and functions, versions, what the system says about
 // a failure, and paths of Cinder's own files. Put nothing here that is the name of a person, a server, a channel, a file or
 // a theme, or that somebody typed or received: log how many or how long instead.
@@ -23,10 +23,10 @@ const KNOWN = {
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
     "core/http.cpp": ["why"],
-    "core/js.cpp": ["where", 'msg ? msg : "?"', "stack.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
-        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "type.c_str()"],
+    "core/js.cpp": ['strncmp(where, "user:", 5) == 0 ? "a user plugin" : where', "what.c_str()", "level.c_str()", "text.c_str()", "name.c_str()", "ec.message().c_str()",
+        "error.c_str()", "p.name.c_str()", "folder.c_str()", "JS_GetVersion()", "qjs_commit_short().c_str()", "list.c_str()", "type.c_str()"],
     "core/links.cpp": ["name"],
-    "core/plugins.cpp": ["waiting.c_str()"],
+    "core/plugins.cpp": ["waiting.c_str()", "why", 'names.empty() ? "none" : names.c_str()', 'helpers.empty() ? "none" : helpers.c_str()'],
     "core/probe.cpp": ["tag", "buf"],
     "core/rest.cpp": ["error.c_str()"],
     "core/settings.cpp": ["utf8(path).c_str()"],
@@ -124,6 +124,12 @@ for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     ok(`${f}: every line is cleaned`, /cinder_log_clean\(line/.test(body.slice(0, body.indexOf("\n}\n"))) && !/vfprintf/.test(s));
     check(`${f}: only the time and the cleaned line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', "line"]);
 }
+// A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
+for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "flock(fd", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "flock(lock", "open_log(cinder_dir())"]]) {
+    const s = source(f);
+    ok(`${f}: the log is opened after ${only}`, s.includes(only) && s.indexOf(open) > s.indexOf(only));
+}
+check("only one place writes an error of JavaScript, and not what it says", [...source("core/js.cpp").matchAll(/JS_GetException\(/g)].length >= 1 && /cinder_js_error\(text\("name"\), text\("stack"\), is_our_file\)/.test(source("core/js.cpp")) && !/"message"/.test(source("core/js.cpp")), true);
 // Every log is opened in one place, which looks at what is there (core/log_file.h).
 check("nobody opens a log another way", files.filter(f => f !== "core/log_file.h" && /(\b_?w?fs?open|\bofstream \w*)\s*\([^;\n]*\.log\b/i.test(source(f))), []);
 ok("the debug commands say that the log isn't to be shared", /DON'T SHARE THIS LOG/.test(source(DEBUG)) && /DON'T SHARE THIS LOG/.test(source("core/probe.cpp")));
@@ -136,6 +142,8 @@ for (const [what, line] of Object.entries({
     "a text or a fixed one": 'vp_log("search %s", q.empty() ? "none" : q.c_str());',
     "a format that isn't fixed": "vp_log(message.c_str());",
     "a wide text": 'vp_log("cmd=%ls", GetCommandLineW());',
+    "an error's own words": 'vp_log("left out: %s", e.what());',
+    "what an error of JavaScript says": 'vp_log("js: %s", msg);',
     "a text with its length": 'vp_log("%.*s", (int)n, p);',
     "over two lines": 'vp_log("header: "\n       "%zu %s", n,\n       full.c_str());',
 })) ok(`it catches ${what}`, wrong("core/new.cpp", line).length === 1, wrong("core/new.cpp", line).join());

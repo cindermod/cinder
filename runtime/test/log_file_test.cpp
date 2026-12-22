@@ -21,9 +21,9 @@ static void put(const fs::path& p, const std::string& t) { std::ofstream(p, std:
 static const std::string NOTE = std::string(cinder_log_note(false)) + "\n", MINE = "12:00 my own letter\n";
 
 // Opens vpcore.log in the folder and writes a line. What was refused, or "no log".
-static std::string run(const fs::path& folder) {
+static std::string run(const fs::path& folder, bool ids = false, bool alone = true) {
     std::vector<std::string> refused;
-    FILE* f = cinder_log_open(folder, "vpcore.log", false, &refused);
+    FILE* f = cinder_log_open(folder, "vpcore.log", ids, alone, &refused);
     if (f) { fprintf(f, "line\n"); fclose(f); }
     std::string out = f ? "written" : "no log";
     for (const auto& r : refused) out += " " + r;
@@ -41,12 +41,25 @@ int main(int argc, char** argv) {
         fs::path d = folder();
         check("a new log", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\n");
         check("goes on", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\nline\n");
-        put(d / "vpcore.log", "12:00 old\n"); put(d / "launcher.log", "12:00 old\n"); put(d / "install.log.1", NOTE + "kept\n"); put(d / "redirect.log", "");
+        put(d / "vpcore.log", "12:00:01.250 old\n"); put(d / "launcher.log", "2026-12-22 12:00:01,250 INFO old\n"); put(d / "install.log.1", NOTE + "kept\n"); put(d / "redirect.log", "");
         check("old ones start again", {run(d), text(d / "vpcore.log"), text(d / "launcher.log"), text(d / "install.log.1"), text(d / "redirect.log")},
               "written|" + NOTE + "line\n|" + NOTE + "|" + NOTE + "kept\n|");
-        fs::create_directory(d / "ptb"); put(d / "ptb" / "launcher.log", "12:00 old\n");
+        fs::create_directory(d / "ptb"); put(d / "ptb" / "launcher.log", "2026-12-22 12:00:01,250 INFO old\n");
         run(d);
         check("another channel's as well", {text(d / "ptb" / "launcher.log")}, NOTE);
+    }
+    {   // files that only have the name of a log
+        fs::path d = folder();
+        put(d / "vpcore.log", MINE); put(d / "install.log", MINE); put(d / "launcher.log.1", MINE);
+        check("somebody's own files stay", {run(d), text(d / "vpcore.log"), text(d / "install.log"), text(d / "launcher.log.1")}, "no log launcher.log.1 install.log|" + MINE + "|" + MINE + "|" + MINE);
+    }
+    {   // log-ids.txt was there for one Discord, and another channel's starts without it
+        fs::path d = folder();
+        const std::string shows = std::string(cinder_log_note(true)) + "\n";
+        check("it says that it shows ids", {run(d, true), text(d / "vpcore.log")}, "written|" + shows + "line\n");
+        check("and goes on saying it while the first one may write them", {run(d, false, false), text(d / "vpcore.log")}, "written|" + shows + "line\nline\n");
+        check("alone it starts again", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\n");
+        check("showing ids is said at once", {run(d, true, false), text(d / "vpcore.log")}, "written|" + shows + "line\n");
     }
     {   // a symbolic link
         fs::path d = folder(), letter = d / "letter.txt";
@@ -90,7 +103,7 @@ int main(int argc, char** argv) {
     }
     {   // the folder itself is a link: that is how people keep it on another disk
         fs::path real = folder(), link = root / "linked";
-        put(real / "vpcore.log", "12:00 old\n");
+        put(real / "vpcore.log", "12:00:01.250 old\n");
         fs::create_directory_symlink(real, link, ec);
         if (ec) printf("SKIP a linked folder: %s\n", ec.message().c_str());
         else check("a linked folder works", {run(link), text(real / "vpcore.log")}, "written|" + NOTE + "line\n");

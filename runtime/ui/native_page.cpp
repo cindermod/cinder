@@ -1611,14 +1611,18 @@ void add_option(DivBuf& root, const PluginDef& p, size_t pi, const PluginOption&
     std::string title = title_of(o.key);
     std::string id = std::string("cinder-op-") + p.name + "-" + o.key;
     if (disabled) {
-        // Vencord greys the control out; here the value is shown as muted text, with no control.
+        // Vencord greys the control out; here the value is shown as muted text, with no control. One that isn't on
+        // Cinder says that instead, and what is saved for it: that counts again on the day it works.
         nlohmann::json v = option_value(p, o);
         std::string shown = v.is_boolean() ? (v.get<bool>() ? "On" : "Off") : json_text(v);
         for (const SelectChoice& c : o.choices) if (c.value == v) shown = c.label;
         DivBuf b;
         stack(b, 8);
         text_block(b, pooled(title), o.description);
-        add_label(b, pooled((shown.empty() ? std::string("(empty)") : shown) + " (disabled)"), 14, 0, g_look.muted);
+        if (shown.empty()) shown = "(empty)";
+        if (o.unavailable) shown = cinder_setting(p.name, o.key).is_null() ? "Unavailable" : "Unavailable (saved: " + shown + ")";
+        else shown += " (disabled)";
+        add_label(b, pooled(shown), 14, 0, g_look.muted);
         add_div(root, b);
         return;
     }

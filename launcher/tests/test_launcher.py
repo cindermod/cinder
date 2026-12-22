@@ -1172,6 +1172,43 @@ def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
     assert old.startswith(buildinfo.LOG_FIRST) and new.startswith(buildinfo.LOG_FIRST) and new.count("\n") == 2
 
 
+# How each log of Cinder's began before it had its first line.
+OLD = {"vpcore": "12:00:01.250 SECRET\nmore SECRET\n", "launcher": "2026-12-22 12:00:01,250 INFO SECRET\nmore SECRET\n",
+       "install": "\n===== 2026-12-22T12:00:01  install.sh SECRET  (ok)\nmore SECRET\n"}
+OLD["cinder"], OLD["redirect"] = OLD["vpcore"], OLD["launcher"]
+
+
+def test_what_a_log_begins_with(tmp_path):
+    """And what isn't Cinder's stays: it isn't emptied, not written to, and not replaced by an older half."""
+    with open(os.path.join(REPO, "runtime", "test", "log_starts.json"), encoding="utf-8") as f:
+        cases = json.load(f)
+    assert len(cases) > 25
+    for i, c in enumerate(cases):
+        assert buildinfo.log_start(c["log"], c["text"].encode()) == c["is"], c
+        home = tmp_path / str(i)
+        path = home / c["log"]
+        path.parent.mkdir(parents=True)
+        path.write_bytes(c["text"].encode())
+        refused = buildinfo.restart_old_logs(str(home))
+        kept = path.read_bytes() == c["text"].encode()
+        assert (kept, refused) == {"older": (False, []), "foreign": (True, [c["log"]])}.get(c["is"], (True, [])), c
+        if c["is"] == "foreign" and not c["log"].endswith(".1"):
+            try:
+                buildinfo.LogFile(str(home), c["log"]).close()
+                assert False, c
+            except buildinfo.NotALog:
+                pass
+            assert path.read_bytes() == c["text"].encode(), c
+    home = tmp_path / "older half"
+    home.mkdir()
+    (home / "launcher.log.1").write_text("my rocket\n")
+    h = buildinfo.LogFile(str(home), "launcher.log")
+    h.stream.write("x\n")
+    h.doRollover()
+    h.close()
+    assert (home / "launcher.log.1").read_text() == "my rocket\n" and (home / "launcher.log").read_text() == buildinfo.LOG_FIRST
+
+
 def test_every_log_from_before_is_started_again(tmp_path):
     """Once, whichever of Cinder's programs starts first: vpcore.log and cinder.log too, the older halves, all channels."""
     logs = [os.path.join(folder, name + end) for folder in ("", "ptb", "canary")
@@ -1179,7 +1216,7 @@ def test_every_log_from_before_is_started_again(tmp_path):
     for d in ("ptb", "canary"):
         os.makedirs(tmp_path / d)
     for p in logs:
-        (tmp_path / p).write_text("12:00 SECRET\nmore SECRET\n")
+        (tmp_path / p).write_text(OLD[os.path.basename(p).split(".")[0]])
     (tmp_path / "settings.json").write_text("{}")
     os.remove(tmp_path / "vpcore.log.1")
     buildinfo.restart_old_logs(str(tmp_path))
@@ -1283,7 +1320,7 @@ def test_a_launcher_without_a_log_says_so_once_and_goes_on(tmp_path):
 def test_cinders_folder_may_be_a_link_to_another_disk(tmp_path):
     disk, link = tmp_path / "disk", tmp_path / "Cinder"
     disk.mkdir()
-    (disk / "vpcore.log").write_text("12:00 SECRET\n")
+    (disk / "vpcore.log").write_text(OLD["vpcore"])
     folder_link(str(disk), str(link))
     assert buildinfo.restart_old_logs(str(link)) == []
     assert (disk / "vpcore.log").read_text() == buildinfo.LOG_FIRST
@@ -1447,8 +1484,9 @@ def test_the_installers_never_write_through_a_link(tmp_path):
         odd.mkdir(parents=True)
         fine.mkdir()
         made = not_logs(str(odd))
-        (fine / "install.log").write_text("12:00 SECRET\n")
-        (fine / "launcher.log").write_text("12:00 SECRET\n")
+        (fine / "install.log").write_text(OLD["install"])
+        (fine / "launcher.log").write_text(OLD["launcher"])
+        (fine / "vpcore.log").write_text("12:00 my own letter\n")
         folder_link(str(fine), str(root / "b" / "Cinder"))
         (root / "said.txt").write_text("a line from /home/SECRET/x\n")
         if shell == run_sh:
@@ -1474,10 +1512,47 @@ $DryRun = $true; $env:CINDER_TEST_LOG = Join-Path $PWD 'dry/log'; Keep-Log 'ok';
             assert untouched(), (shell, name, said)
         if "install.log" in made:
             assert "not logged" in said or "isn't logged" in said, (shell, said)
+        assert (fine / "vpcore.log").read_text() == "12:00 my own letter\n", (shell, said)
         text = (fine / "install.log").read_text(encoding="utf-8")
         assert text.startswith(buildinfo.LOG_FIRST) and text.count("a line from /home/~/x") == 2 and "SECRET" not in text, (shell, text, said)
         assert (root / "said.txt").read_text() == "a line from /home/SECRET/x\n" and (root / "dry" / "new").read_text(encoding="utf-8").startswith(buildinfo.LOG_FIRST), (shell, said)
         assert not [n for d in (odd, fine, root / "dry") for n in os.listdir(d) if n.startswith(".log")], shell
+        ran += 1
+    if not ran:
+        raise unittest.SkipTest("neither sh nor PowerShell")
+
+
+def test_the_installers_know_their_own_logs(tmp_path):
+    """What a log begins with, and that somebody's own install.log is left alone."""
+    import shutil
+    import subprocess as sp
+    with open(os.path.join(REPO, "runtime", "test", "log_starts.json"), encoding="utf-8") as f:
+        cases = json.load(f)
+    for i, c in enumerate(cases):
+        p = tmp_path / "starts" / str(i) / os.path.basename(c["log"])
+        p.parent.mkdir(parents=True)
+        p.write_bytes(c["text"].encode())
+    names = [f"starts/{i}/{os.path.basename(c['log'])}" for i, c in enumerate(cases)]
+    ran, sh = 0, shutil.which("sh")
+    for shell in ([sh] if sh else []) + [e for e in ("powershell", "pwsh") if os.name == "nt" and shutil.which(e)]:
+        home = tmp_path / f"home{ran}" / "Cinder"
+        home.mkdir(parents=True)
+        (home / "install.log").write_text("my own build of a kitchen\n")
+        (tmp_path / "said.txt").write_text("a line\n")
+        if shell == sh:
+            source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+            (tmp_path / "run.sh").write_bytes((source[source.index("clean_log() {"):source.index("say() { printf")] + "for f in " + " ".join(names) +
+                f'; do log_start "$f"; done\necho NOW\nlog=said.txt action=install state_dir="$PWD/home{ran}/Cinder"; keep_run_log 0\n').encode())
+            r = sp.run([shell, "run.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
+        else:
+            source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+            (tmp_path / "run.ps1").write_text("function W { Write-Output ($args -join ' ') }\n" + source[source.index("function Log-Keep-Path"):source.index("function Banner")] +
+                "\nforeach ($f in '" + "', '".join(names) + f"') {{ Get-LogStart (Join-Path $PWD $f) }}\nWrite-Output NOW\n$script:LogPath = Join-Path $PWD 'said.txt'\n"
+                f"$script:LocalAppData = Join-Path $PWD 'home{ran}'; $script:CinderHome = Join-Path $script:LocalAppData 'Cinder'; Keep-Log 'ok'\n", encoding="utf-8-sig")
+            r = sp.run([shell, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "run.ps1"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True, text=True)
+        starts, _, rest = (r.stdout + r.stderr).partition("NOW")
+        assert starts.split() == [c["is"] for c in cases], (shell, [(c, g) for c, g in zip(cases, starts.split()) if g != c["is"]], r.stderr)
+        assert (home / "install.log").read_text() == "my own build of a kitchen\n" and "a log of Cinder" in rest, (shell, rest)
         ran += 1
     if not ran:
         raise unittest.SkipTest("neither sh nor PowerShell")
