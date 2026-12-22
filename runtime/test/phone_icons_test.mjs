@@ -54,6 +54,19 @@ for (const theme of ["dark", "light"]) {   // ---- a window, in both themes ----
     check(`${theme}: the label of one that Discord doesn't have`, root.all("Text").map(t => t.children[0]), ["Label"]);
     check(`${theme}: nothing failed`, [p.failed, p.reports.filter(r => !["running", "messages"].includes(r)), d.log], [[], [], []]);
 }
+{   // ---- the same few icons in a long list ----
+    const { d, next, h, openModal } = await start();
+    const icon = (i, more) => h("svg", { viewBox: "0 0 16 16", width: 16 }, h("path", { d: `M${i} 0` }), more);
+    openModal(() => h("div", {}, Array.from({ length: 300 }, (_, i) => h("div", { key: i }, `row ${i} `, icon(i % 3))), icon(9, h("broken", {}))));
+    await next();
+    const { root } = d.sheets.at(-1);
+    check("each is read once, however many rows show it", [root.all("Svg").length, d.parsed.length], [300, 4]);
+    check("one that can't be read isn't drawn, and is asked for once", [root.all("Text").length, d.parsed.filter(x => x.includes("broken")).length], [300, 1]);
+    const { kept } = await import("../host/react-native/lib/picture.js");
+    const keep = kept(3), made = [], get = k => keep(k, () => { made.push(k); return k; });
+    for (const k of ["a", "b", "c", "a", "d", "a", "c", "b"]) get(k);
+    check("only the last ones used are kept", made, ["a", "b", "c", "d", "b"]);
+}
 {   // ---- a menu ----
     const { d, p, h } = await start(["quickMention"]);
     p.C.plugins.find(x => x.name === "QuickMention").contextMenus.message = c => c.push(h("MenuItem", { id: "a", label: "Mine", icon: () => h("svg", { viewBox: "0 0 1 1" }, h("path", { d: "M1 1" })), action() { } }));

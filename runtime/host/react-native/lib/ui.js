@@ -5,7 +5,7 @@
 const isReact = e => ["createElement", "cloneElement", "useState", "useEffect", "Component"].every(k => own(e, k));
 const isJsx = e => ["jsx", "jsxs", "Fragment"].every(k => own(e, k));
 const isReactNative = e => ["View", "Pressable", "Image", "AppState", "StyleSheet"].every(k => own(e, k));
-const isSvg = e => ["SvgXml", "SvgAst"].every(k => own(e, k));
+const isSvg = e => ["parse", "SvgAst"].every(k => own(e, k));
 const isTracker = e => own(e, "fileFinishedImporting");
 let own;
 
@@ -52,9 +52,9 @@ function create(cinder) {
         get React() { return once("React", () => cinder.library(isReact)); },
         get RN() { return once("RN", () => cinder.library(isReactNative)); },
         part,
-        // What draws SVG text, and what gives the colour of a token in the theme of now (a hook). undefined when
-        // this Discord has none. lib/picture.js uses them.
-        get SvgXml() { return once("SvgXml", () => cinder.value(cinder.load(isSvg, SVG, 1), "SvgXml")); },
+        // What reads SVG text and what draws the result, and what gives the colour of a token in the theme of now (a
+        // hook). undefined when this Discord has none. lib/picture.js uses them.
+        get svg() { return once("svg", () => { const e = cinder.load(isSvg, SVG, 1); return e && { parse: cinder.value(e, "parse"), SvgAst: cinder.value(e, "SvgAst") }; }); },
         get useToken() { return once("useToken", () => cinder.value(cinder.find("design/tokens/native/useToken.tsx"), "useToken")); },
         h: (type, props, ...children) => self.React.createElement(type, props, ...children),
 

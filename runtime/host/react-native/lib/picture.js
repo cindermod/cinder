@@ -13,20 +13,31 @@ const SIZES = { xxs: 12, xs: 16, sm: 18, md: 24, lg: 32 };   // Discord's names 
 export const tint = (svg, color) => svg.split(/(<mask[\s\S]*?<\/mask>)/).map((part, i) => i % 2 ? part : part.replace(/\b(fill|stroke)="#000"/g, `$1="${color}"`)).join("")
     .replace(/^<svg(?![^>]*\sfill=)/, `<svg fill="${color}"`);
 
-const drawn = new Map();   // SVG text -> its component, always the same one for React
+// A list shows the same few icons again and again, so what was made for one is kept: the last ones used, up to
+// a limit.
+export function kept(limit) {
+    const all = new Map();
+    return (key, make) => {
+        const value = all.has(key) ? all.get(key) : make();
+        all.delete(key);   // to the end: the newest
+        all.set(key, value);
+        if (all.size > limit) all.delete(all.keys().next().value);
+        return value;
+    };
+}
+const drawn = kept(200);    // SVG text -> its component, always the same one for React
+const parsed = kept(200);   // SVG text in one colour -> what react-native-svg made of it
 // The component of an icon that a plugin draws. It takes size (Discord's names, or a number) and color (a token
 // of Discord's or a colour), as the ones Discord has. undefined when this Discord can't draw SVG.
 export function drawnIcon(cinder, svg) {
-    const { h, part, SvgXml, useToken } = ui(cinder);
-    if (!svg || !SvgXml || !useToken) return undefined;
-    if (!drawn.has(svg)) {
-        if (drawn.size > 200) drawn.clear();   // a plugin that draws a new one each time
-        drawn.set(svg, function PluginIcon({ size = "md", color = part("tokens").colors.INTERACTIVE_ICON_DEFAULT }) {
-            const found = useToken(color), side = SIZES[size] || (typeof size === "number" ? size : SIZES.md);
-            return h(SvgXml, { xml: tint(svg, found || (typeof color === "string" ? color : "gray")), width: side, height: side });
-        });
-    }
-    return drawn.get(svg);
+    const { h, part, svg: reader, useToken } = ui(cinder);
+    if (!svg || !reader || !useToken) return undefined;
+    return drawn(svg, () => function PluginIcon({ size = "md", color = part("tokens").colors.INTERACTIVE_ICON_DEFAULT }) {
+        const found = useToken(color), side = SIZES[size] || (typeof size === "number" ? size : SIZES.md);
+        const text = tint(svg, found || (typeof color === "string" ? color : "gray"));
+        const ast = parsed(text, () => { try { return reader.parse(text); } catch (e) { cinder.report("svg"); return null; } });
+        return ast ? h(reader.SvgAst, { ast, override: { width: side, height: side } }) : null;
+    });
 }
 
 // The component of either kind, or undefined.
