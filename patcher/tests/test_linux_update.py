@@ -5,6 +5,7 @@ release's `linux.py --install` is a stand-in that puts its app in place (or fail
 list is read. On Linux the launcher script's two calls are run too, with a stand-in linux.py.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

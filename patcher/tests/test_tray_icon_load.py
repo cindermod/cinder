@@ -4,10 +4,11 @@ On code made up here: the tray icon loader it looks for among the users of the t
 (the six names back to back in .rdata, a table of them with the plain and unread lengths stored,
 `movzx eax, dl; shl eax, 4` picking an entry, and the state register read by nothing else before it
 is overwritten), and what it refuses. On the Discord builds, when they are on this machine
-(_ref/phoenix-2.0.<build>, the installed 101989, or PHX_EXE_<build>): that it finds the function read
+(_ref/phoenix-2.0.<build>, or PHX_EXE_<build>): that it finds the function read
 by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_tray_icon_load.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys, warnings
 from types import SimpleNamespace
 
@@ -125,7 +126,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x806e4f8),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0x8c2f408),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x9b5e0c4),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0x9b5e0c4),
 }
 
 

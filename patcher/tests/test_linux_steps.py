@@ -3,6 +3,7 @@
 After each failure all of the user's own files still exist whole, at their place or in backup/, with their modes;
 "uninstalled" is only said when that is so; and the next uninstall finishes. Temp folders only.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, os, re, stat, sys
 from unittest import mock
 

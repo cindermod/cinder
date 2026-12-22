@@ -6,6 +6,7 @@ test_linux_scan.py's.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_maps.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
