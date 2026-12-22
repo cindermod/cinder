@@ -24,12 +24,11 @@ import { ConfirmModal } from "@components/ConfirmModal";
 import { Devs } from "@utils/constants";
 import { hasGuildFeature } from "@utils/discord";
 import { Logger } from "@utils/Logger";
-import { hasModalOpen, openModal } from "@utils/modal";
+import { closeModal, hasModalOpen, openModal } from "@utils/modal";
 import definePlugin from "@utils/types";
 import { ChannelStore, GuildStore, Menu, PermissionsBits, PermissionStore, RestAPI } from "@webpack/common";
 
 const logger = new Logger("PauseInvitesForever");
-const pending = new Set<string>();
 
 function showDisableInvites(guildId: string) {
     const guild = GuildStore.getGuild(guildId);
@@ -43,12 +42,27 @@ function showDisableInvites(guildId: string) {
 
 const nameOf = (guildId: string) => GuildStore.getGuild(guildId)?.name ?? "this server";
 
-async function disableInvites(guildId: string) {
-    if (pending.has(guildId)) return;
-    pending.add(guildId);
-    const name = nameOf(guildId);
+// One question is about one server, and there is only one at a time. A yes counts for the question it was given
+// to: cancelling, closing the window, switching the plugin off or asking anew replaces it, and then nothing is
+// sent any more, however far it had got.
+interface Question { guildId: string, key?: string, at: number, yes?: boolean; }   // key: its window
+let question: Question | undefined, asked = 0;
+const now = (): number => (globalThis as any).__native.now();
+const holds = (q: Question) => question === q && showDisableInvites(q.guildId);
+function drop(q = question) {
+    if (!q || question !== q) return;
+    question = undefined;
+    if (q.key) closeModal(q.key);
+}
+
+async function disableInvites(q: Question) {
+    const { guildId } = q, name = nameOf(guildId);
+    if (!holds(q) || q.yes) return;
+    q.yes = true;
+    q.at = now();
     try {
         const { body: guild } = await RestAPI.get({ url: `/guilds/${guildId}` });
+        if (!holds(q)) return;
         if (!Array.isArray(guild?.features) || guild.features.some((f: any) => typeof f !== "string"))
             throw new Error("Discord did not return the server's features");
         if (guild.features.includes("INVITES_DISABLED")) {
@@ -64,37 +78,39 @@ async function disableInvites(guildId: string) {
     } catch (e: any) {
         logger.error("Pausing invites failed:", e?.message ?? e);
         showNotification({ title: name, body: `Could not pause invites${e?.body?.message ? `: ${e.body.message}` : ""}` });
-    } finally {
-        pending.delete(guildId);
     }
 }
 
 // Where Cinder can't open a window (macOS for now), the item has to be chosen twice for the same server: the
 // first time only says so. A double click counts as one, and choosing it for another server starts over.
 const DOUBLE_CLICK = 1000, AGAIN = 30_000;   // ms
-let asked: { guildId: string, at: number; } | undefined;
-const now = (): number => (globalThis as any).__native.now();
 
 function ask(guildId: string) {
-    const name = nameOf(guildId);
-    const key = openModal(props => (
+    const name = nameOf(guildId), before = question;
+    if (before?.guildId === guildId && before.key && hasModalOpen(before.key)) return;   // it is being asked
+    const q: Question = { guildId, key: `pause-invites-${++asked}`, at: now() };
+    openModal(({ onClose, ...props }) => (
         <ConfirmModal
             {...props}
+            onClose={() => { drop(q); onClose(); }}
             title="Pause invites"
             subtitle={`Pause all invites to "${name}"? Nobody can join with an invite until they are turned on again in Discord's own server settings.`}
             confirmText="Pause Invites"
-            onConfirm={() => disableInvites(guildId)}
+            onConfirm={() => disableInvites(q)}
         />
-    ), { modalKey: `pause-invites-${guildId}` });
-    if (hasModalOpen(key)) return;
-    const ago = asked?.guildId === guildId ? now() - asked.at : AGAIN;
-    if (ago < DOUBLE_CLICK) return;
-    if (ago < AGAIN) {
-        asked = undefined;
-        disableInvites(guildId);
+    ), { modalKey: q.key, onCloseCallback: () => drop(q) });
+    if (hasModalOpen(q.key!)) {
+        drop();
+        question = q;
         return;
     }
-    asked = { guildId, at: now() };
+    if (before?.guildId === guildId && !before.key) {
+        const ago = now() - before.at;
+        if (ago < DOUBLE_CLICK) return;
+        if (ago < AGAIN && !before.yes) return void disableInvites(before);
+    }
+    drop();
+    question = { guildId, at: now() };
     showNotification({ title: name, body: "Choose \"Pause Invites Indefinitely\" again within 30 seconds to pause all invites to this server." });
 }
 
@@ -126,6 +142,6 @@ export default definePlugin({
     },
 
     stop() {
-        asked = undefined;
+        drop();
     },
 });
