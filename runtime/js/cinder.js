@@ -2116,17 +2116,18 @@
                 if (fn) fns.push([p.name, fn, p, p.name]);
             }
             for (const fn of gatewayInterceptors.get(type) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-            if (!fns.length) return "";
+            // What others see of you (IDENTIFY's presence, a presence update): when a plugin that protects it is on but hasn't
+            // started, or fails, the core leaves the activities out (core/presence_guard.h). "HOLD" says so.
+            let held = PRESENCE_SENDS.has(type) && plugins.some(p => guardsSend(p, type) && !p.started);
+            if (!fns.length) return held ? "HOLD" : "";
             let frame;
-            try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
+            try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return held ? "HOLD" : ""; }
             let token;   // only here: no object a handler gets ever holds it
             if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
             }
-            // What others see of you (IDENTIFY's presence, a presence update): a plugin that protects it and is on, but
-            // couldn't check it, has the core send only what was allowed before (core/presence_guard.h). "HOLD" says so.
-            let changed = false, held = PRESENCE_SENDS.has(type) && plugins.some(p => guardsSend(p, type) && !p.started);
+            let changed = false;
             for (const [who, fn, self, o] of fns) {
                 let r;
                 try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); held ||= PRESENCE_SENDS.has(type) && !!protects(o); continue; }
@@ -2138,15 +2139,16 @@
             if (token !== undefined && frame.d && typeof frame.d === "object") return hold + JSON.stringify({ ...frame, d: { ...frame.d, token } });
             return hold + JSON.stringify(frame);
         },
-        // The core sent a presence without what wasn't checked (see "HOLD"). Said once: it goes on until the plugins are fine.
+        // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
+        // checked; Cinder can't send one by itself yet.
         presenceHeld() {
             const who = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2"));
             const late = who.filter(p => !p.started);
             const names = (late.length ? late : who).map(p => p.name).join(", ");
-            console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; new activities were left out`);
+            console.warn(`presence: ${names} ${late.length ? "hadn't started" : "failed or took too long"}; the activities were left out`);
             if (heldTold || !names) return;
             heldTold = true;
-            try { if (realFn("toast")) N.toast(`Others don't see your current activity: ${names} couldn't check it in time. It shows with your next change of status or activity.`, "failure"); } catch { }
+            try { if (realFn("toast")) N.toast(`Others see no activity of yours yet: ${names} wasn't ready to check it. It shows with your next change of status or activity.`, "failure"); } catch { }
         },
 
         // REST bodies (and "block:" / "url:" keys: blocked() and rewriteUrl() above).

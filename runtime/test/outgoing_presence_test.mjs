@@ -36,13 +36,17 @@ only("IgnoreActivities");
 Ignore.settings.store.ignorePlaying = true;
 check("IgnoreActivities, games: in both", sent(), [["Custom Status", "Spotify"], ["Custom Status", "Spotify"], "secret"]);
 
-// A plugin that protects the presence, is on and couldn't check it: the core is told to hold back what is new.
+// A plugin that protects the presence, is on and couldn't check it: the core is told to leave the activities out.
 const hold = type => { const r = C.intercept(type, JSON.stringify(type === "send:2" ? { op: 2, d: { token: "secret", presence } } : { op: 3, d: presence })); return r.startsWith("HOLD") ? ["HOLD", r.slice(4) && JSON.parse(r.slice(4)).d.token] : r; };
+only(null);
+enabled.add("IgnoreActivities");   // on, but not started yet (no sync)
+check("the only one hasn't started: held, though nothing looked at it", [hold("send:2"), hold("send:3")], [["HOLD", ""], ["HOLD", ""]]);
+C.sync();
 check("both say so to the core", JSON.parse(C.describe()).filter(p => p.protects).map(p => p.name).sort(), ["GameActivityToggle", "IgnoreActivities"]);
 enabled.add("GameActivityToggle");   // on, but not started yet (no sync)
 check("one hasn't started: held, with the other's changes and the token in place", [hold("send:2"), hold("send:3")[0]], [["HOLD", "secret"], "HOLD"]);
 C.presenceHeld(); C.presenceHeld();
-check("said once, with its name", toasts.map(t => /current activity: GameActivityToggle couldn't check it in time/.test(t)), [true]);
+check("said once, with its name", toasts.map(t => /no activity of yours yet: GameActivityToggle wasn't ready to check it/.test(t)), [true]);
 C.sync();
 check("started: not held", hold("send:3").startsWith?.("{"), true);
 const real = Ignore.gatewaySend.PRESENCE_UPDATE;

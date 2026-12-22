@@ -8,29 +8,33 @@ static int bad = 0;
 static void check(const char* name, bool ok) { printf("%s  %s\n", ok ? "ok  " : "FAIL", name); bad += !ok; }
 
 int main() {
-    int ws[8];   // websockets, by address
-    const std::string presence = R"({"op":3,"d":{"status":"online","since":0,"activities":[{"name":"Game","type":0}],"afk":false}})";
-    const std::string beat = R"({"op":3,"d":{"t":1,"seq_ack":2}})", other = R"({"op":4,"d":null})";
-    auto sends = [](MainGateway& g, void* w, int op, const std::string& text, bool* began = nullptr) { return g.sends(w, op, text.data(), text.size(), began); };
-
+    int ws[4];   // websockets, by address
+    void *A = &ws[0], *B = &ws[1], *V = &ws[2], *C = &ws[3];
+    const std::string identify = R"({"op":2,"d":{"token":"t","capabilities":1}})", resume = R"({"op":6,"d":{"token":"t","session_id":"s","seq":5}})",
+                      presence = R"({"op":3,"d":{"status":"online","since":0,"activities":[],"afk":false}})", beat = R"({"op":3,"d":{"t":1,"seq_ack":2}})",
+                      join = R"({"op":4,"d":{"guild_id":"1","channel_id":"2"}})", voice = R"({"op":0,"d":{"server_id":"1","token":"v"}})",
+                      voiceResume = R"({"op":7,"d":{"server_id":"1","token":"v"}})", other = R"({"op":5,"d":{}})";
     MainGateway g;
+    auto sends = [&g](void* w, const std::string& text, bool* began = nullptr) { return g.sends(w, text[6] - '0', text.data(), text.size(), began); };
+
+    check("nothing before the login", !sends(A, join) && !sends(V, voice));
     bool began = false;
-    check("nothing before the login", !sends(g, &ws[0], 1, other) && !sends(g, &ws[1], 0, other));
-    check("IDENTIFY begins it", sends(g, &ws[0], 2, other, &began) && began);
-    check("its commands and presences", sends(g, &ws[0], 4, other) && sends(g, &ws[0], 3, presence) && sends(g, &ws[0], 1, other));
-    check("a voice websocket isn't it", !sends(g, &ws[1], 0, other) && !sends(g, &ws[1], 3, beat) && !sends(g, &ws[1], 7, other) && !sends(g, &ws[1], 5, other));
+    check("IDENTIFY begins it", sends(A, identify, &began) && began);
+    check("its commands and presences", sends(A, join) && sends(A, presence));
+    check("a voice websocket isn't it", !sends(V, voice) && !sends(V, beat) && !sends(V, other) && !sends(V, voiceResume) && sends(A, join));
 
     began = false;
-    check("a lost connection: RESUME over another websocket begins it", sends(g, &ws[2], 6, other, &began) && began);
-    check("a presence there", sends(g, &ws[2], 3, presence));
-    check("a voice websocket in the old one's place isn't it", !sends(g, &ws[0], 3, beat) && !sends(g, &ws[0], 5, other));
+    check("a lost connection: RESUME over another websocket begins it", sends(B, resume, &began) && began && sends(B, join));
     began = false;
-    check("RESUME over a websocket in the same place", sends(g, &ws[2], 6, other, &began) && !began);
+    check("a late presence of the old one is changed as well", sends(A, presence, &began));
+    check("but doesn't make it the main one again", !began && !sends(A, join) && sends(B, join) && sends(B, presence));
 
-    check("a new session, another account: IDENTIFY over another one", sends(g, &ws[3], 2, other) && sends(g, &ws[3], 3, presence) && !sends(g, &ws[2], 4, other));
-
-    MainGateway missed;
-    check("a presence counts, also when neither was seen", sends(missed, &ws[4], 3, presence) && sends(missed, &ws[4], 4, other));
-    check("a voice heartbeat doesn't", !sends(missed, &ws[5], 3, beat));
+    began = false;
+    check("RESUME over a websocket at the same address", sends(B, resume, &began) && !began && sends(B, join));
+    check("a voice websocket at the main one's address: not from its first command on", !sends(B, voice) && !sends(B, beat) && !sends(B, join));
+    check("the same when it resumes", sends(A, resume) && !sends(A, voiceResume) && !sends(A, beat) && !sends(A, other));
+    check("a presence is changed also when no main one is known", sends(C, presence) && !sends(C, join));
+    check("an op 2 or 6 without a token begins nothing", !sends(C, R"({"op":2,"d":{}})") && !sends(C, R"({"op":6,"d":17})") && !sends(C, join));
+    check("a new session, another account: IDENTIFY over another one", sends(C, identify) && sends(C, join) && !sends(A, join));
     return bad;
 }

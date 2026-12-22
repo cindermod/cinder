@@ -1775,55 +1775,45 @@ static bool guarded_locked(const std::string& type) {
             && (p.required || cinder_plugin_enabled(p.name.c_str(), p.def))) return true;
     return false;
 }
-static PresenceGuard& g_presence = *new PresenceGuard;   // under g_mu
+// How long an outgoing command waits for the JS lock, and may then take in JS. Phoenix sends its heartbeats from the same
+// task, so nothing here waits longer, at a login neither.
+constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
-// Waits for the JS lock without a bound (unlike the inbound rewrite): passing a presence update
-// through unchanged would send what a plugin hides (IgnoreActivities, CustomIdle). As a waiter it
-// goes before the JS thread's next job (core/js_lock.h). IDENTIFY has the presence Discord connects with, so it
-// waits for the plugins' startup too, as READY does: a plugin that starts a moment later would not have hidden the game.
+// As a waiter for the lock it goes before the JS thread's next job (core/js_lock.h). When JS stays busy, or is cut off,
+// the command goes on without the plugins; a presence that one of them protects goes without its activities then
+// (core/presence_guard.h), also when that plugin hasn't started yet or failed (cinder.js: "HOLD").
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
-    if (!g_ctx) return {};
-    if (op == 2 && g_startup.running()) {
-        const uint64_t t0 = plat::now_ms();
-        std::string late;
-        auto take = [](uint32_t wait_ms) { return g_mu.lock_for(wait_ms); };
-        auto missed = [&](const std::vector<std::string>& names) {
-            for (const std::string& n : names) late += (late.empty() ? "" : ", ") + n;
-            if (late.empty()) late = "(the one starting then)";
-        };
-        if (js_lock_after_startup(g_startup, g_mu, kReadyStartupWaitMs, take, missed)) g_mu.unlock();
-        vp_log("js: IDENTIFY waited %llu ms for the plugins to start%s%s", (unsigned long long)(plat::now_ms() - t0),
-               late.empty() ? "" : " and went on without: ", late.c_str());
-    }
-    if (!g_icpt_any) return {};
+    if (!g_icpt_any || !g_ctx) return {};
     std::string type = "send:" + std::to_string(op);
-    const bool presence = op == 2 || op == 3;
     bool guarded = false;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
         bool wanted = false;
         wanted = wanted_locked(type, true);
         if (!wanted) return {};
-        guarded = presence && guarded_locked(type);
+        guarded = (op == 2 || op == 3) && guarded_locked(type);
     }
     const std::string text((const char*)frame, len);
-    std::lock_guard<JsLock> lk(g_mu);
     std::string res;
-    bool hold = false;   // cut off by its time, or (cinder.js: "HOLD" and the frame) a protecting plugin couldn't check it
-    {
-        JsScope js(presence ? 1000 : 100);
-        res = call_cinder("intercept", {type, text}, &hold);
+    bool unchecked = true;
+    if (g_mu.lock_for(kGatewaySendWaitMs)) {
+        std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+        unchecked = false;
+        JsScope js(kGatewaySendBudgetMs);
+        res = call_cinder("intercept", {type, text}, &unchecked);
     }
-    if (res.compare(0, 4, "HOLD") == 0) { hold = true; res.erase(0, 4); }
+    if (unchecked) vp_log("js: plugins busy, op %d went on without them", op);
+    if (res.compare(0, 4, "HOLD") == 0) { unchecked = true; res.erase(0, 4); }
     if (res == "DROP") res.clear();   // a command cannot be dropped, only changed
+    if (!unchecked) return res;
+    if (op == 2 && res.empty()) res = presence_guard::identify_full(text);
     if (!guarded) return res;
-    if (!hold) { g_presence.allowed(op, res.empty() ? text : res); return res; }
-    std::string safe = g_presence.held(op, res.empty() ? text : res);
-    if (safe.empty()) return res;
-    vp_log("js: op %d wasn't checked by every plugin that protects it: sent with the activities allowed before only", op);
+    std::string bare = presence_guard::bare(op, res.empty() ? text : res);
+    if (bare.empty()) return res;
+    vp_log("js: op %d sent without activities: a plugin that protects them couldn't check it", op);
     post([] { call_cinder("presenceHeld", {}); });
-    return safe;
+    return bare;
 }
 
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
