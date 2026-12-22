@@ -1638,6 +1638,9 @@
         // and the plugin whose listener runs now (who failed, when the time runs out).
         info.progress = v => { if (!job.over) job.partial = serial(job, v); };
         info.running = o => { if (!job.over) job.running = o ?? null; };
+        // Every handler gets this one info: what it says can't be changed by one for the next (a path
+        // MessageEvents and AnonymiseFileNames read the channel from, the callbacks above).
+        for (const k of Object.keys(info)) Object.defineProperty(info, k, { value: info[k], writable: false, enumerable: true, configurable: false });
         const out = runHttp(job);
         if (out === LATER || queued) return later(job, out);
         job.over = true;   // answered: a promise left out starts nothing more
@@ -1659,6 +1662,16 @@
     }
     // Its own copy of the body for the next handler: what it changes counts only once it finished.
     const copyFor = job => job.json ? JSON.parse(job.snap) : job.body;
+    // A plugin switched off while its handler (or, inside MessageEvents, its listener: job.running)
+    // was at work. One rule however that handler ends, finished or failed: it is left out (the
+    // user's choice), its changes are dropped, it neither cancels nor counts as a protection that
+    // failed; what finished before it stays (job.snap, and MessageEvents' finished listeners).
+    const switchedOff = name => !!name && !byName.get(name)?.started;
+    // MessageEvents' listeners that finished before the one that failed or was left out.
+    function keepFinished(job) {
+        if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+        job.partial = job.running = null;
+    }
 
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
@@ -1678,11 +1691,11 @@
             if (isThenable(r)) {
                 if (hostHas("wait")) {
                     const got = settleHere(r, `${who} http ${job.key}`);
+                    if (switchedOff(o)) { job.partial = job.running = null; continue; }   // left out, however it ended
                     if (!got.done || got.failed) {
-                        if (protects(o) && protectFailed(o, job.key, got.failed ? "failed" : "took too long")) return "CANCEL";
-                        // MessageEvents: its listeners that finished still count (info.progress)
-                        if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
-                        job.partial = job.running = null;
+                        const by = job.running ?? o;
+                        if (!switchedOff(by) && protects(by) && protectFailed(by, job.key, got.failed ? "failed" : "took too long")) return "CANCEL";
+                        keepFinished(job);   // MessageEvents: its listeners that finished still count (info.progress)
                         continue;
                     }
                     r = got.value;
@@ -1769,16 +1782,13 @@
             if (entry.done) return;   // too late: the host has its answer
             job.resumed = true;
             let out;
-            if (failed) {
-                report(`${who} http ${job.key}`, r);
+            if (failed) report(`${who} http ${job.key}`, r);
+            if (switchedOff(o)) job.partial = job.running = null;   // switched off meanwhile: left out, finished or failed
+            else if (failed) {
                 const by = job.running ?? o;
-                if (protects(by) && protectFailed(by, job.key, "failed")) out = "CANCEL";
-                else if (job.partial !== null) {   // MessageEvents: the listeners that finished count
-                    job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first;
-                }
-                if (out === undefined) job.partial = job.running = null;
-            } else if (!o || byName.get(o)?.started) out = httpStep(job, who, r, work);
-            else job.partial = job.running = null;   // switched off meanwhile: its copy is dropped
+                if (!switchedOff(by) && protects(by) && protectFailed(by, job.key, "failed")) out = "CANCEL";
+                else keepFinished(job);   // MessageEvents: the listeners that finished count
+            } else out = httpStep(job, who, r, work);
             if (out === undefined) {
                 job.i++;
                 try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = sofar(job); }
