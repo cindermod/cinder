@@ -1,7 +1,7 @@
 // Plugins' entries in the long-press sheet of a message (runtime/host/*/menu.message.js), from their normal
 // files, against a copy of Discord's sheet (phone_discord.mjs).
 import { startPhone } from "./phone.mjs";
-import { makeDiscord, others } from "./phone_discord.mjs";
+import { TEXTS, makeDiscord, others } from "./phone_discord.mjs";
 import { React } from "./phone_react.mjs";
 import { check, done, ok } from "./harness.mjs";
 
@@ -165,6 +165,59 @@ const start = async (plugins, options = {}) => {
     const root = await show(record("1", "a"));
     check("there with the first long press", [p.state("menu.message"), d.labels(root)[2]], ["yes", ["Quick Mention"]]);
 }
+{   // ---- MessageLogger hides rows of a deleted message ----
+    const { d, p, show } = await start(["messageLogger", "quickMention"]);
+    d.full = true;
+    const before = await show(record("1", "a"));
+    check("a message that is there: every row of Discord's", d.labels(before).filter((_, i) => i !== 2).map(g => g.length), [4, 8, 2]);
+    p.C.storeFeed("MESSAGE_CREATE", { id: "2", channel_id: "20", content: "gone", author: { id: "7", username: "x" } });
+    p.C.storeFeed("MESSAGE_DELETE", { id: "2", channel_id: "20" });
+    const root = await show(record("2", "gone", { pinned: true })), groups = d.labels(root);
+    check("deleted: only what still makes sense, and Report and Copy ID", [groups[0], groups[2]], [["Copy Text", "Copy Message Link", "Copy Message ID"], ["Report Message"]]);
+    ok("the plugins' own entries are between them", groups.length === 3 && groups[1].includes("Toggle Deleted Highlight") && groups[1].includes("Quick Mention"), JSON.stringify(groups));
+    p.setPlugin("MessageLogger", false);
+    check("switched off: all are back", d.labels(await show(record("2", "gone"))).filter((_, i) => i !== 2).map(g => g.length), [4, 8, 2]);
+    check("its settings say so", [p.info.plugins.find(x => x.name === "MessageLogger").hides, p.info.plugins.find(x => x.name === "QuickMention").hides],
+        [["edit", "reply", "forward", "thread", "pin", "delete", "mark-unread", "apps", "bookmark", "reminder"], undefined]);
+    check("nothing failed", [p.failed, p.reports.filter(r => r !== "running")], [[], []]);
+}
+{   // ---- what may be hidden, and what can go wrong ----
+    const { d, p, show } = await start(["quickMention", "viewRaw"]);
+    const plugin = name => p.C.plugins.find(x => x.name === name);
+    const drop = (name, says, ids) => { plugin(name).hidesMenuItems = says; plugin(name).contextMenus.message = c => { for (const g of c) g.props.children = g.props.children.filter(i => !ids.includes(i.props.id)); }; };
+    d.full = true;
+    const gone = async () => { const all = Object.values(TEXTS), left = d.labels(await show(record("1", "a"))).flat(); return all.filter(t => !left.includes(t) && !["Unpin Message", "Bookmark"].includes(t)); };
+    drop("QuickMention", ["reply", "report", "copy-id"], ["reply", "report", "copy-id"]);
+    drop("ViewRaw", ["pin", "bookmark"], ["pin", "bookmark"]);
+    check("what either hides is gone; reporting and ids never", await gone(), ["Reply", "Pin Message", "Remove Bookmark"]);
+    drop("ViewRaw", [], ["pin", "delete"]);
+    check("a plugin that doesn't say so hides nothing", [await gone(), await gone()], [["Reply"], ["Reply"]]);
+    check("and is told once", p.log.filter(l => l.includes("hidesMenuItems")), ["info [host] menu.message: ViewRaw: pin, delete stays in the menu, because hidesMenuItems doesn't name it"]);
+    const keep = TEXTS["5IEsGx"];
+    delete TEXTS["5IEsGx"];   // a Discord with another key for it: the row is there, under the old text
+    d.full = false;
+    d.odd = true;
+    const { intl } = p.discord.r("intl/index.native.tsx"), { string } = intl;
+    for (const none of [string, () => undefined]) {
+        intl.string = none;
+        const root = await show(record("1", "a"));
+        check("a row whose label isn't found stays, and so does what has no label", [d.labels(root)[0][0], root.all("Hint").length], ["Reply", 1]);
+    }
+    intl.string = string;
+    d.odd = false;
+    TEXTS["5IEsGx"] = keep;
+    const every = ["reply", "copy-text", "copy-link", "delete"];
+    drop("QuickMention", every, every);
+    check("if nothing would be left, all of it stays", d.labels(await show(record("1", "a"))), [["Reply"], ["Copy Text", "Copy Message Link"], ["Delete Message"]]);
+    p.host.from = (from => (s, id, name, args) => id === "menu.message" ? JSON.stringify({ n: 1, entries: [], hide: 5 }) : from(s, id, name, args))(p.host.from);
+    check("nonsense from the runtime: Discord's sheet as it was", [d.labels(await show(record("1", "a"))).flat().length, p.reports.includes("draw")], [4, true]);
+}
+{
+    const { d, p, show } = await start(["quickMention"]);
+    Object.assign(p.C.plugins.find(x => x.name === "QuickMention"), { hidesMenuItems: ["reply"], contextMenus: { message: c => { c[1].props.children.shift(); } } });
+    p.discord.r("intl/index.native.tsx").intl.string = () => { throw Error("intl"); };
+    check("Discord's translations fail", [d.labels(await show(record("1", "a"))).flat().length, p.reports.includes("label")], [4, true]);
+}
 {   // ---- every plugin with entries for messages, all on at once ----
     const all = Object.entries((await import("../host/build.mjs")).plugins).filter(([, v]) => v.verdict !== "no" && v.verdict !== "ask" && [...v.needs ?? []].includes("menu.message")).map(([f]) => f);
     const { d, p, show } = await start(all);
@@ -172,6 +225,7 @@ const start = async (plugins, options = {}) => {
     p.C.storeFeed("READY", { user: { id: "7", username: "me" }, guilds: [], private_channels: [], session_id: "this-device" });
     const root = await show(record("5", "look https://example.com/x.png <@123456789012345678>", { attachments: files, reactions: [{ emoji: { id: null, name: "x" }, count: 1, count_details: { normal: 1, burst: 0 }, me: false }], embeds: [{ type: "image", url: "https://example.com/x.png", image: { url: "https://example.com/x.png" } }] }));
     const rows = d.labels(root).slice(2, -1).flat();
+    ok("none hides a row that its settings don't name", !p.log.some(l => l.includes("hidesMenuItems")), p.log);
     process.stdout.write(`${all.length} plugins on: ${all.join(", ")}\n${rows.length} rows: ${rows.join(" / ")}\n`);
     ok("many entries, and every one a proper row", rows.length >= 10 && rows.every(l => typeof l === "string" && l && !/undefined|object Object/.test(l)), rows.join(", "));
     check("nothing failed", [p.failed, p.reports.filter(r => r !== "running"), p.log.filter(l => l.startsWith("error"))], [[], [], []]);

@@ -1771,6 +1771,8 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
+                // Only for a host that draws the settings itself: which of Discord's rows it can hide.
+                ...(hostFull() && Array.isArray(p.hidesMenuItems) ? { hides: p.hidesMenuItems.filter(mayHideRow) } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
