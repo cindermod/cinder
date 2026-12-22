@@ -29,6 +29,28 @@ fn purge_at_once() {
     }
 }
 
+/// (peak resident, private now) memory of this process in MiB. Windows counts the peak working set,
+/// mapped pages of the scanned file included, and the memory committed.
+#[cfg(windows)]
+fn memory_mib() -> (u64, u64) {
+    #[repr(C)]
+    #[derive(Default)]
+    struct Counters { cb: u32, faults: u32, peak: usize, now: usize, pools: [usize; 4], committed: usize, peak_committed: usize }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentProcess() -> *mut std::ffi::c_void;
+        fn K32GetProcessMemoryInfo(process: *mut std::ffi::c_void, counters: *mut Counters, cb: u32) -> i32;
+    }
+    let size = std::mem::size_of::<Counters>() as u32;
+    let mut c = Counters { cb: size, ..Default::default() };
+    // SAFETY: PROCESS_MEMORY_COUNTERS, with its size; the pseudo handle needs no closing.
+    if unsafe { K32GetProcessMemoryInfo(GetCurrentProcess(), &mut c, size) } == 0 { return (0, 0); }
+    (c.peak as u64 >> 20, c.committed as u64 >> 20)
+}
+
+#[cfg(not(windows))]
+fn memory_mib() -> (u64, u64) { (status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024) }
+
 fn status_kib(key: &str) -> u64 {
     std::fs::read_to_string("/proc/self/status").unwrap_or_default().lines()
         .find(|l| l.starts_with(key)).and_then(|l| l.split_whitespace().nth(1)).and_then(|v| v.parse().ok()).unwrap_or(0)
@@ -87,7 +109,7 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
 /// indent 2). "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
-/// build. --progress (needs --out) prints one JSON line per event on stdout:
+/// build and win-x64-<...> for a Windows one. --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
 /// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
 /// run grouped, not in `names` order: i counts the looks (0, 1, ... n-1, for "i+1 of n"), and
@@ -128,7 +150,7 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     let img = image::open(path, threads)?;
     let t_open = t.elapsed().as_secs_f64();
     let emit = |v: serde_json::Value| { if progress { println!("{v}"); } };
-    let names: Vec<&str> = cinder_scan::finders::SYMBOLS.iter().map(|s| s.0)
+    let names: Vec<&str> = cinder_scan::finders::registry(&*img).symbols.iter().map(|s| s.0)
         .filter(|n| only.as_ref().is_none_or(|o| o.iter().any(|x| x == n))).collect();
     emit(serde_json::json!({"names": names}));
     let found = cinder_scan::finders::scan(&*img, only.as_deref(), profile, &mut |p| match p {
@@ -167,9 +189,9 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
         eprintln!("  lx_scan: {} scans of .text, {re:.3} s in the regex, {tot:.3} s in all", st.len());
         for (p, r, t, n) in &st { eprintln!("    {r:6.3} s regex {t:6.3} s all {n:7} hits  {}", &p[..p.len().min(60)]); }
     }
-    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {} MiB, {} MiB private at exit",
-        found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64(),
-        status_kib("VmHWM") / 1024, status_kib("RssAnon") / 1024);
+    let (peak, private) = memory_mib();
+    eprintln!("cinder-scan: {} symbols, {} fields, {} errors; scan {t_scan:.2} s, total {:.2} s, peak RSS {peak} MiB, {private} MiB private at exit",
+        found.symbols.len(), found.fields.len(), found.errors.len(), t.elapsed().as_secs_f64());
     Ok(())
 }
 
@@ -181,7 +203,7 @@ fn main() {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n<phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice)\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n<phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice), or a Windows x64 one (Discord.exe: so far only the symbols Cinder requires)\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
             std::process::exit(2)
         }
     };

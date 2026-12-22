@@ -1,8 +1,8 @@
 //! A Linux Phoenix ELF, as patcher/phxpatch.py's ElfImage sees it: addressed by RVA (load base 0),
 //! with R_X86_64_RELATIVE relocations applied, functions from .eh_frame_hdr, and the indexes the
 //! finders query (rip-relative references, GOT calls). An Intel Mac Phoenix, an x86-64 Mach-O, is
-//! read into the same `Elf` (macho.rs). The scan and its finders see a build through `Image`, never
-//! as an `Elf`, so another kind of file only needs its own `Image`.
+//! read into the same `Elf` (macho.rs); a Windows Phoenix, an x64 PE, is a `Pe` (pe.rs). The scan and
+//! its finders see any of them as an `Image`.
 //!
 //! Memory: the file is mapped copy-on-write instead of read into a buffer. Only the pages the
 //! relocations write become private memory; everything else stays file-backed, shared with the page
@@ -16,6 +16,8 @@ use std::sync::OnceLock;
 
 #[path = "macho.rs"]
 mod macho;
+#[path = "pe.rs"]
+mod pe;
 
 /// The threads one scan may use, as one budget: every sweep, parallel sort and par_map takes its
 /// threads from the Pool it is given (an image's is `Elf::pool`), never from a global. A thread
@@ -182,7 +184,7 @@ pub type Span = (u64, u64);
 /// Whoever implements it checks the file when opening it: after that, a lookup of anything outside
 /// the image is None, empty or an error, never a panic.
 pub trait Image: Sync {
-    /// What the map's "version" calls the build's system ("linux", "osx-x64").
+    /// What the map's "version" calls the build's system ("linux", "osx-x64", "win-x64").
     fn system(&self) -> &'static str;
     /// What a pointer in the image's data counts from: it holds base + the RVA it points at. 0
     /// where the pointers were relocated to an image at 0 (`Elf`); a file read as it is on disk
@@ -248,7 +250,17 @@ pub trait Image: Sync {
 
 /// The Phoenix build at `path`; its indexes, and the scan of it, use `threads` threads. A file that
 /// is not a well-formed build of a kind the scan reads is an error here, never a panic later.
-pub fn open(path: &str, threads: usize) -> Result<Box<dyn Image>> { Ok(Box::new(Elf::open(path, threads)?)) }
+pub fn open(path: &str, threads: usize) -> Result<Box<dyn Image>> {
+    let whole = |e: std::io::Error| Error(format!("{path}: {e}"));
+    let f = File::open(path).map_err(whole)?;
+    // SAFETY: a mapping of a file that is not rewritten while it is scanned (see Elf::open).
+    // Read-only: a PE is read as it is on disk, and Windows would set aside memory for the whole of
+    // a copy-on-write mapping.
+    let map = unsafe { MmapOptions::new().map(&f) }.map_err(whole)?;
+    if pe::is_pe(&map) { return Ok(Box::new(pe::open(map, threads).map_err(|e| Error(format!("{path}: {}", e.0)))?)); }
+    drop(map);
+    Ok(Box::new(Elf::open(path, threads)?))
+}
 
 pub struct Elf {
     /// What the map's "version" calls the build's system: "linux", or "osx-x64" for a Mach-O.
@@ -405,13 +417,7 @@ impl Elf {
 
     /// The parts of rva..rva+len that file data backs, as (rva, bytes), in address order.
     pub fn file_pieces(&self, rva: u64, len: u64) -> Vec<(u64, &[u8])> {
-        let end = rva.saturating_add(len);
-        let mut v: Vec<(u64, &[u8])> = self.loads.iter().filter_map(|l| {
-            let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
-            (lo < hi).then(|| { let o = (lo - l.vaddr + l.off) as usize; (lo, &self.map[o..o + (hi - lo) as usize]) })
-        }).collect();
-        v.sort_by_key(|p| p.0);
-        v
+        pieces_of(&self.map, &self.loads, rva, len)
     }
 
     pub fn u64_at(&self, rva: u64) -> Option<u64> { self.bytes(rva, 8).map(|b| u64le(b, 0)) }
@@ -419,17 +425,7 @@ impl Elf {
     /// `len` bytes at `rva` as phxpatch's `bytes(img.data[rva:rva + len])`: zeros where no file
     /// data backs the image (bss, gaps between segments), cut short at the end of the image.
     pub fn read(&self, rva: u64, len: u64) -> std::borrow::Cow<'_, [u8]> {
-        if let Some(b) = self.bytes(rva, len) { return std::borrow::Cow::Borrowed(b); }
-        let end = (rva.saturating_add(len)).min(self.size_of_image);
-        let mut out = vec![0u8; end.saturating_sub(rva) as usize];
-        for l in &self.loads {
-            let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
-            if lo < hi {
-                let o = (lo - l.vaddr + l.off) as usize;
-                out[(lo - rva) as usize..(hi - rva) as usize].copy_from_slice(&self.map[o..o + (hi - lo) as usize]);
-            }
-        }
-        std::borrow::Cow::Owned(out)
+        read_loads(&self.map, &self.loads, self.size_of_image, rva, len)
     }
 
     /// RVAs of every occurrence (overlapping too) of a literal in .rodata. Source paths given the
@@ -570,6 +566,29 @@ fn rip_refs(pool: &Pool, b: &[u8], text: Span) -> (Vec<i64>, Vec<u32>) {
     });
     let n = v.len();
     sort_by_target(pool, v, text, n)
+}
+
+/// The parts of rva..rva+len that file data in `raw` backs, as (rva, bytes), in address order.
+fn pieces_of<'b>(raw: &'b [u8], loads: &[Load], rva: u64, len: u64) -> Vec<(u64, &'b [u8])> {
+    let end = rva.saturating_add(len);
+    let mut v: Vec<(u64, &[u8])> = loads.iter().filter_map(|l| {
+        let (lo, hi) = (rva.max(l.vaddr), end.min(l.vaddr + l.filesz));
+        (lo < hi).then(|| { let o = (lo - l.vaddr + l.off) as usize; (lo, &raw[o..o + (hi - lo) as usize]) })
+    }).collect();
+    v.sort_by_key(|p| p.0);
+    v
+}
+
+/// `len` bytes at `rva`: zeros where no file data backs the image, cut short at its end (`top`).
+fn read_loads<'b>(raw: &'b [u8], loads: &[Load], top: u64, rva: u64, len: u64) -> std::borrow::Cow<'b, [u8]> {
+    if let Some(o) = va_to_off(loads, rva, len) { return std::borrow::Cow::Borrowed(&raw[o..o + len as usize]); }
+    let end = (rva.saturating_add(len)).min(top);
+    let mut out = vec![0u8; end.saturating_sub(rva) as usize];
+    for (at, b) in pieces_of(raw, loads, rva, end.saturating_sub(rva)) {
+        let o = (at - rva) as usize;
+        out[o..o + b.len()].copy_from_slice(b);
+    }
+    std::borrow::Cow::Owned(out)
 }
 
 /// The file offset of `len` bytes at `va`, if one segment's file data holds them all. (No overflow

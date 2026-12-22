@@ -23,6 +23,9 @@ every split that can occur against one thread. Check the release binary too
 (`scanner/build_release.sh`, then `scanner/out/cinder-scan`): only it uses mimalloc. While the
 Python Linux finders still exist, `tests/oracle.py` also compares against a live Python run.
 
+Windows builds have no map here: `tests/golden_win.py` compares the scan of a Discord.exe with a live
+run of the Python finders, or with a map made earlier (`--map`: a published patch map works too).
+
 To add a build:
 1. Make sure the Python scan (or, once it is gone, a reviewed Rust scan) finds every symbol that
    build has.
