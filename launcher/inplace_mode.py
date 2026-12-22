@@ -103,8 +103,14 @@ class Build:
         return int(self.memo.get("undone") or 0) >= REPAIR_LIMIT
 
     def untouched(self):
-        """No sign that Cinder ever worked on this build."""
-        return not self.memo and not any(os.path.lexists(os.path.join(self.folder, n)) for n in (inplace.RECORD_NAME, *inplace.ADDED))
+        """No sign that Cinder ever worked on this build: nothing remembered, no second copy of the
+        record, and no file of Cinder's in the folder."""
+        return not self.memo and not (self.copy and os.path.lexists(self.copy)) and \
+            not any(os.path.lexists(os.path.join(self.folder, n)) for n in (inplace.RECORD_NAME, *inplace.ADDED))
+
+    def maybe_changed(self):
+        """Cinder worked on this build, and its files aren't known to be Discord's own again."""
+        return not self.untouched() and not self.known_stock()
 
     # --- a second copy of the unpatch record
 
@@ -221,14 +227,20 @@ class Build:
         if not self.memo.get("patched") or not used.get("lacks") or \
                 isinstance(last, (int, float)) and 0 <= now - last < mapapply.REFRESH_EVERY:
             return False
-        self.memo["map_checked"] = int(now)
         self._map = None
         m, where = self.signed_map(deadline=mapapply.REFRESH_DEADLINE)
         found = m is not None and mapapply.supersedes(m, used.get("made") or 0, used["lacks"])
         if found:
             log.info("in place: %s has a refreshed patch map (%s): it goes in once Discord is closed", self.name, where)
-            self.memo.pop("stamp", None)
-        self.save()
+
+        def change(memo):
+            """Looking took a while, without the launcher's lock: another start may have patched the
+            build or put it back meanwhile. Only what was learned here is written down."""
+            memo["map_checked"] = int(now)
+            if found and memo.get("map") == used:       # (still the older map, whoever patched it)
+                memo.pop("stamp", None)
+        change(self.memo)
+        self.save(change)
         return found
 
     def _not_patched(self):

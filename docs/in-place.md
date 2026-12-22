@@ -90,11 +90,12 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 | held | Cinder's patch was undone twice for this build | The build stays stock and the user is told. "Cinder (try again)" starts over |
 | busy | Discord is running, or a file is in use | Nothing is changed. The watcher or the next start does it |
 | blocked | Another program's `vpcore.dll` or `vp-symbols.json` is in the way | Cinder asks whether to rename it. Without a yes, Discord starts without Cinder and the file stays |
-| broken | A file is neither stock nor Cinder's, or can't be undone | Everything else goes back to stock. Cinder asks before it downloads Discord's files again |
+| broken | A file is neither stock nor Cinder's, or can't be undone | Everything else goes back to stock. Cinder asks before it downloads Discord's files again. Also when `Discord.exe` is gone, for example after an antivirus |
 | failed | Anything else, such as a full disk or a file that can't be read | Discord starts without Cinder if Cinder's own files can be taken out. The next start tries again |
 
 - **Where:** only for a Discord inside this Windows user's own `%LOCALAPPDATA%`. A folder anywhere else may be shared with other users, so Cinder uses a copy for it.
 - **"Running" means the app of any Phoenix build** of that Discord, because of the signature check below. It is recognised through junctions and short names too. Helper programs get ten seconds to end; the Electron app doesn't count.
+- **One start at a time works on Discord.** In place there is only one Discord folder, so only the start that holds `launcher.lock` changes it or opens Discord from it, also after the crash question and when the launcher itself failed. A start that comes while Cinder's own update is patching Discord leaves a wish in `launcher-state.json` (`open_after`), and the update opens Discord when it is done.
 - **After two crashes at start** Cinder asks before it patches anything. "Without Cinder" holds until Discord or Cinder changes: neither a start nor the watcher patches that build again.
 - **Unchanged builds aren't hashed again.** `launcher-state.json` keeps the size, time and file ID of each file.
 - **Undone twice:** the launcher remembers that a build was fully patched. If it no longer is, something else changed it. A run of Cinder's own that was cut short doesn't count.
@@ -102,7 +103,7 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 - **A damaged `launcher.json`** doesn't turn in-place off for a Discord that is patched, and never turns it on.
 - **A refreshed signed map** for the same build is looked for every few hours, and goes in once Discord is closed.
 - **Downloading stock files:** only from Discord's own servers, also after a redirect, also for older builds. Each file is checked against its stock checksum.
-- **`Cinder.exe --unpatch`** turns in-place off for good and puts every build back to stock, for the uninstaller. It exits with 0 only when every build Cinder worked on is stock, with 3 when Discord is running (then nothing has changed), and with 1 when some files aren't Discord's own yet.
+- **`Cinder.exe --unpatch`** turns in-place off for good and puts every build back to stock, for the uninstaller. It exits with 0 only when every build Cinder worked on is stock, and with 1 when some files aren't Discord's own yet. 3 means that Discord is running or a file is in use: in-place stays on, and it has to run again. A build it had already finished stays stock until then.
 - **Cinder's own updates** wait until a Discord patched in place is closed. If Discord is started in the middle of one, the update stays in and Discord is patched later.
 
 The access-gate patch is not in the signed maps, so an in-place install never has it. Today's uninstallers don't call `--unpatch` yet; that comes with the installer part, before any installer can turn in-place on.

@@ -382,6 +382,37 @@ def test_a_refreshed_map_goes_in_once_discord_is_closed(w):
     assert cinder.needs_build(a, cinder.load_config(), BUILD) is None
 
 
+@pytest.mark.parametrize("newer", [True, False])
+@pytest.mark.parametrize("meanwhile", ["put back", "patched anew", "patched with the newer map"])
+def test_a_start_while_the_watcher_looks_for_a_map_is_not_forgotten(w, meanwhile, newer):
+    """The watcher looks without the launcher's lock, for up to a minute (found in the review of #300)."""
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    w.run()
+    find, busy, maps = w.find_map, [False], [T.make_map(made=5)] if newer else w.maps
+
+    def slow(*x, **kw):
+        if not busy[0]:
+            busy[0] = True
+            if meanwhile == "put back":
+                w.run("--stock")
+            else:
+                w.maps = maps if "newer" in meanwhile else w.maps
+                T.write(w.runtime, b"runtime 2")
+                w.run()
+            busy[0] = "done"
+            w.maps = maps
+        return find(*x, **kw)
+    w.mp.setattr(im.Build.__init__, "__defaults__", (slow,))
+    cinder.refresh_map(a, BUILD, 1_800_000_000)
+    assert busy == ["done"] and w.state()["map_checked"] == 1_800_000_000
+    assert w.state().get("patched", False) == (meanwhile != "put back")
+    assert (cinder.needs_build(a, cinder.load_config(), BUILD) is None) == (
+        meanwhile == "patched with the newer map" or meanwhile == "patched anew" and not newer)
+    for _ in range(3):
+        w.run()
+        assert w.started[-1] == (exe_of(w), "patched") and not w.state().get("undone")
+
+
 # --- Discord's own checksums and package
 
 def discord_server(files, latest="2.0.101989"):
@@ -640,7 +671,7 @@ def test_damaged_files_are_fetched_only_after_a_yes(w, damage):
     urls = w.serve(T.STOCK)
     w.answer = 7        # No
     w.run()
-    assert not urls and "aren't Discord's own any more" in w.boxes[0]
+    assert not urls and ("is missing" if damage == "exe gone" else "aren't Discord's own any more") in w.boxes[0]
     if damage == "exe gone":
         assert len(w.started) == 1 and "missing" in w.boxes[1]
     else:
@@ -731,12 +762,235 @@ def test_a_start_while_cinder_updates_itself(w, monkeypatch, vpcore):
     monkeypatch.undo()
 
 
+class Busy:
+    """Another start of Cinder at work on Discord: it holds launcher.lock (really) until wait() is over."""
+
+    def __init__(self, w, monkeypatch, tries=2):
+        self.left, self.w = tries, w
+        self.held = contextlib.ExitStack()
+        self.held.enter_context(cinder.launcher_lock())
+        # what the other one does to Discord meanwhile: half and half
+        T.write(os.path.join(w.src, T.DLL), T.STOCK[T.DLL])
+        self.before = w.started[:]
+        real = cinder.single_instance
+
+        def lock(path, timeout=900):
+            if path.endswith("launcher.lock") and self.left:
+                assert w.started == self.before, "Discord was started while another start was working on it"
+                assert w.kind() == "other", "Discord's files were changed while another start was working on them"
+                self.left -= 1
+                if timeout and not self.left:
+                    self.done()
+                else:
+                    raise TimeoutError("another Cinder launcher is still running")
+            return real(path, timeout)
+        monkeypatch.setattr(cinder, "single_instance", lock)
+
+    def done(self):
+        self.left = 0
+        T.write(os.path.join(self.w.src, T.DLL), T.patched(T.DLL))
+        self.held.close()
+
+
+@pytest.mark.parametrize("again", [True, False])
+def test_the_last_resort_waits_for_another_start(w, monkeypatch, again):
+    """Waited 15 minutes for the other start, and it is still working on Discord."""
+    w.run()
+    other = Busy(w, monkeypatch, tries=3)       # launch(), then the window twice
+    w.answer = {"without Cinder": cinder.IDYES, "Try again": cinder.IDRETRY if again else 2}
+    monkeypatch.setattr(cinder, "message_box", lambda text, flags, timeout=None:
+                        w.boxes.append(text) or next(v for k, v in w.answer.items() if k in text))
+    w.run()
+    assert "Try again now?" in w.boxes[1]
+    if again:
+        assert w.started[-1] == (exe_of(w), "stock") and len(w.started) == 2
+    else:
+        assert w.started == other.before
+    other.held.close()
+
+
+@pytest.mark.parametrize("flag", [(), ("--retry",), ("--force",)])
+@pytest.mark.parametrize("stock", [True, False])
+def test_the_crash_question_waits_for_another_start(w, monkeypatch, stock, flag):
+    """The answer may come minutes later: the watcher can be at work on Discord by then."""
+    class Crashed:
+        def wait(self, timeout):
+            return 0xC0000005
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime, *flag])
+    w.own_paths()
+    with cinder.launcher_lock():
+        cinder.launch(a)
+    assert cinder.confirm_start((Crashed(), *a.started[1:]), a) == 0xC0000005 and w.boxes == []
+    other = Busy(w, monkeypatch, tries=1)
+    w.answer = cinder.IDYES if stock else 7
+    monkeypatch.setattr(cinder, "start_detached", lambda exe, args=(): w.start(exe, args) or Fine())
+    cinder.confirm_start((Crashed(), *a.started[1:]), a)
+    assert other.left == 0 and len(w.started) == 2 and w.started[-1] == (exe_of(w), "stock" if stock else "patched")
+    assert w.with_cinder[-1] != stock and len(w.boxes) == 1     # one question, and nothing said twice
+
+
+class Fine:
+    def wait(self, timeout):
+        raise cinder.subprocess.TimeoutExpired("Discord.exe", timeout)
+
+
+@pytest.mark.parametrize("ends", ["well", "with the lock free", "never"])
+def test_discord_opens_after_cinders_update_when_that_is_patching_it(w, monkeypatch, ends):
+    w.run()
+    monkeypatch.setattr(updater, "load_state", lambda paths: {"state": "applying"})
+    monkeypatch.setattr(updater, "lock_held", lambda path: True)
+    other = Busy(w, monkeypatch, tries=1)
+    a = ["--source", w.source, "--out", w.out, "--runtime", w.runtime]
+    w.own_paths()
+    assert cinder.main([*a, "--", "discord://-/channels/@me"]) == 0
+    assert w.started == other.before and "opens when that is done" in w.boxes[-1]
+    other.done()
+    if ends == "with the lock free":            # a second click, after the patching but before the end
+        assert cinder.main([*a, "--", "discord://two"]) == 0
+        assert len(w.started) == 2 and not w.with_cinder[-1]
+    # the applier's end
+    app = []
+    monkeypatch.setattr(cinder, "start_detached", lambda exe, args=(): app.append((exe, list(args))))
+    monkeypatch.setattr(updater, "apply_update", lambda *x, **kw: 0)
+    b = cinder.parse_args(a)
+    b.apply_update, b.restart, b.discord_build, b.roll_back, b.wait_pid = "1.1.0", False, None, False, 0
+    if ends == "never":                         # killed; the next update is hours later
+        real = cinder.time.time
+        monkeypatch.setattr(cinder.time, "time", lambda: real() + 3 * 3600)
+    assert cinder.apply_update(b) == 0
+    assert app == ([(os.path.join(w.home, "app", "Cinder.exe"), ["--", "discord://-/channels/@me"])] if ends == "well" else [])
+    app.clear()
+    cinder.apply_update(b)
+    assert app == []                            # once
+
+
 def test_the_last_resort_start_is_without_cinder(w, monkeypatch):
     """The launcher itself fails: Discord is offered without Cinder, and that is what starts."""
     w.run()
     monkeypatch.setattr(cinder, "launch", lambda a: 1 / 0)
     w.run()
-    assert w.started[-1] == (exe_of(w), "stock") and not w.with_cinder[-1]
+    assert w.started[-1] == (exe_of(w), "stock") and not w.with_cinder[-1] and len(w.boxes) == 1
+    # and where that can't be had, it isn't claimed
+    w.damage("a dll changed")
+    w.run()
+    assert "Some of its files are still changed" in w.boxes[-1] and not w.with_cinder[-1]
+
+
+# --- found in the review of 601c81c9
+
+@pytest.mark.parametrize("lost", ["the record", "all but the second copy of it"])
+def test_in_place_off_and_the_record_lost(w, monkeypatch, lost):
+    """Whatever still says that Cinder was here counts, not the record alone."""
+    def lose():
+        w.config(in_place=True)
+        w.run()
+        w.damage("record gone")
+        if lost != "the record":
+            os.remove(os.path.join(w.src, "vp-symbols.json"))
+            os.remove(os.path.join(w.src, "vpcore.dll"))
+            os.remove(w.path("launcher-state.json"))
+        assert w.kind() == "patched"
+    lose()
+    w.config(paused="2.0.101989")
+    w.run()
+    assert w.started[-1] == (exe_of(w), "stock") and "started without Cinder" in w.boxes[-1]
+    lose()
+    w.config()                                      # a copy needs stock files too, before it is made
+    sources = []
+    monkeypatch.setattr(cinder, "run_patcher", lambda *a, **k: sources.append(w.kind()) or (False, "no"))
+    w.run()
+    assert sources == ["stock"] and w.started[-1] == (exe_of(w), "stock")
+    lose()
+    assert w.run("--unpatch") == 0 and w.kind() == "stock"
+
+
+def test_a_stock_discord_doesnt_hold_up_a_copy(w, monkeypatch):
+    """Patched in place once, long undone: a copy is built while Discord is open, as before."""
+    w.run()
+    assert w.run("--unpatch") == 0
+    copies = []
+    monkeypatch.setattr(cinder, "run_patcher", lambda *a, **k: copies.append(1) or (False, "no"))
+    w.procs = {1: exe_of(w)}
+    w.run()
+    assert copies == [1]
+
+
+@pytest.mark.parametrize("yes", [True, False])
+@pytest.mark.parametrize("how", ["--stock", "paused", "crashed", "no runtime", "launcher failed"])
+def test_discord_exe_is_gone(w, monkeypatch, how, yes):
+    """Every way to a Discord without Cinder offers to get it back; a No says how else."""
+    w.run()
+    w.damage("exe gone")
+    w.serve(T.STOCK)
+    args = ["--stock"] if how == "--stock" else []
+    if how == "paused":
+        w.config(in_place=True, paused="2.0.101989")
+    elif how == "crashed":
+        crash_twice(w)
+    elif how == "no runtime":
+        os.remove(w.runtime)
+    elif how == "launcher failed":
+        monkeypatch.setattr(cinder, "launch", lambda a: 1 / 0)
+    monkeypatch.setattr(cinder, "message_box", lambda text, flags, timeout=None:
+                        w.boxes.append(text) or (cinder.IDYES if yes or "launcher error" in text else 7))
+    w.run(*args)
+    asked = [b for b in w.boxes if "Download it again from Discord?" in b]
+    assert len(asked) == 1 and "discord.com" in asked[0]
+    if yes:
+        assert w.started[-1] == (exe_of(w), "stock") and len(w.started) == 2
+    else:
+        assert len(w.started) == 1 and "Reinstall Discord from discord.com" in w.boxes[-1]
+        assert not any("started without Cinder" in b for b in w.boxes)
+
+
+@pytest.mark.parametrize("secs", ["a moment", "for good"])
+def test_a_launcher_json_in_use_loses_nothing(w, monkeypatch, secs):
+    """An antivirus or install.ps1 has it open."""
+    w.config(in_place=True, pin=BUILD, updates="off", check_update="x.ps1")
+    before, real, n = T.read(w.path("launcher.json")), open, []
+
+    def busy(p, *x, **k):
+        if str(p).endswith("launcher.json") and (secs == "for good" or len(n) < 6):
+            n.append(1)
+            raise PermissionError(13, "in use", p)
+        return real(p, *x, **k)
+    w.run()
+    a = cinder.parse_args(["--unpatch", "--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    with monkeypatch.context() as m:
+        m.setattr("builtins.open", busy)
+        m.setattr(cinder.shutil, "copyfile", lambda *x: pytest.fail("in use is not damaged"))
+        rc = cinder.unpatch(a)
+    now = json.loads(T.read(w.path("launcher.json")))
+    if secs == "for good":
+        assert rc == updater.EXIT_BUSY and T.read(w.path("launcher.json")) == before and w.kind() == "patched"
+    else:
+        assert rc == 0 and now == {"pin": BUILD, "updates": "off", "check_update": "x.ps1"} and w.kind() == "stock"
+    assert not os.path.exists(w.path("launcher.json.damaged"))
+
+
+def test_cinders_update_is_looked_for_without_its_library(w, monkeypatch):
+    """It is what brings the library back."""
+    class Stop(Exception):
+        pass
+    w.run()
+    os.remove(w.runtime)
+    rounds = []
+    monkeypatch.setattr(cinder, "idle", mock.Mock(side_effect=Stop))
+    monkeypatch.setattr(cinder.buildinfo, "FROZEN", True)
+    monkeypatch.setattr(cinder, "update_round", lambda *a: rounds.append(1))
+    monkeypatch.setattr(updater, "clean_stages", lambda p: None)
+    with pytest.raises(Stop):
+        cinder.watch(cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime]))
+    assert rounds == [1]
+
+
+def test_putting_the_files_back_shows_a_window_once(w, monkeypatch):
+    titles = []
+    monkeypatch.setattr(cinder, "with_progress", lambda title, text, fn: titles.append(text) or fn())
+    w.run()
+    w.run("--stock")
+    w.run("--stock")
+    assert [t for t in titles if "Discord's own files back" in t] == ["Putting Discord's own files back..."]
 
 
 # --- crashes at start
