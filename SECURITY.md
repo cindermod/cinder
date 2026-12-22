@@ -124,6 +124,9 @@ If anything below is not true, that is a vulnerability: please report it.
   check in Cinder's copy of Discord. `install.ps1` turns this on (`-Gate Leave` leaves the check as it
   is), and it only takes effect on versions the patch was made for (`gate` in `install/compat.json`).
   Linux and macOS have no such patch.
+- **Krisp's signature check:** Krisp, Discord's noise suppression, only runs in a program signed by Discord, and
+  Cinder's copy no longer is. On Windows the patcher makes that one check in the copy's `discord_media_core.dll`
+  always pass, so noise suppression keeps working. It changes no other signature check.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
