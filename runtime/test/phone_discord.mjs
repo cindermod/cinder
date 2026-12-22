@@ -22,7 +22,7 @@ export const ICON_NAMES = ["Copy", "Link", "Trash", "Flag", "Reaction", "Pencil"
     "PlusLarge", "At", "Quote", "Pause", "CheckmarkLarge", "CheckmarkSmall", "XSmall", "Shield", "CircleInformation", "ScreenStream", "LinkExternalSmall", "SuperReaction", "DoubleCheckmark", "Upload"];
 const LOADED_ICONS = new Set(["Copy", "Link", "Trash", "Flag", "Reaction"]);   // what the message sheet uses itself
 
-const MINE = /^(core|menu\.(?!element)|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline)/;
+const MINE = /^(core|menu\.(?!element)|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.messageHeader|text\.authorName|slot\.message|message\.click)/;
 export const others = more => ({
     ...Object.fromEntries([...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)].filter(id => !MINE.test(id))
         .map(id => [id, new Proxy({}, { get: () => () => undefined })])),
