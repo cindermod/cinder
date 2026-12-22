@@ -126,13 +126,15 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     const ends = ["/channels/1/typing", "/science", "/metrics/v2"].map(url => http(p).post({ url, body: {} }).then(r => r.status));
     check("typing and tracking are stopped at once, and nobody is told", [await Promise.all(ends), server.sent.length, d.alerts.length], [[204, 204, 204], 0, 0]);
     const upload = () => http(p).post({ url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } });
-    check("a file isn't, and the user is asked", [await upload().catch(e => e.status), server.sent.length, d.alerts.length], [403, 0, 1]);
+    const waiting = upload();
+    await round(p);
+    check("a file isn't, and the user is asked", [await isOpen(waiting), server.sent.length, d.alerts.length], [true, 0, 1]);
     check("other requests go out", [(await http(p).post({ url: "/channels/1/pins" })).status, server.sent.length], [200, 1]);
     d.alerts[0].buttons[0].onPress();
     await round(p);
-    await upload();
+    await waiting;
     const name = server.sent.at(-1).body.files[0].filename;
-    ok("tried again: with another name", name !== "my name.png" && /\.png$/.test(name), name);
+    ok("tried again: it goes on by itself, with another name", name !== "my name.png" && /\.png$/.test(name), name);
     // Switched off by the user, by hand: that is their word.
     const q = await start(api(), { plugins: ["silentTyping"], crashed: ["SilentTyping"], discord: d.files });
     q.setPlugin("SilentTyping", false);
@@ -197,7 +199,7 @@ const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.
     ok("its headers stay there", p.crossed.some(c => c.includes("DELETE /users/@me/guilds/:id")) && !SECRET.test(p.crossed.join()));
 }
 {   // ---- http.request: AnonymiseFileNames, with the message the file is for ----
-    const server = api(), sent = [];
+    const server = api(placed), sent = [];
     const p = await start(server, {
         plugins: ["anonymiseFileNames", "textReplace"],
         settings: { AnonymiseFileNames: { method: 1, consistent: "file" }, TextReplace: { stringRules: [{ id: "1", name: "", find: "a", replace: "aa", onlyIfIncludes: "" }], regexRules: [] } },
@@ -214,7 +216,7 @@ const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.
     const alone = { filename: "my name.png", id: "0" };
     p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "" }, true, { attachmentsToUpload: [alone] });
     check("also a file without text", [alone.filename, sent[1][1].content], ["file.png", ""]);
-    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename }] } });
+    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename, uploaded_filename: "0c5e/file.png" }] } });
     check("the message's request isn't changed a second time", server.sent[1].body.content, "aa");
 }
 {   // ---- http.url and http.response: NoBlockedMessages and BetterSearch ----

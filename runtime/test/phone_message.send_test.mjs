@@ -120,7 +120,7 @@ const plain = sent => () => ({ default: {
 }
 {   // ---- a fault of Cinder's own: the saved settings decide, whatever the runtime said ----
     const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
-    const NOTE = "Not sent: Cinder didn't answer, and a plugin protects something in your messages. Try again, or switch that plugin off.";
+    const NOTE = "Not sent: AnonymiseFileNames protects file names, but Cinder didn't answer. You can switch it off in Cinder's settings.";
     const begin = async (options = {}) => {
         const sent = [], toasts = [];
         const p = await startPhone({ plugins: ["anonymiseFileNames", ...OMW.plugins], settings: OMW.settings, ...options, discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput, [TOAST]: () => ({ showToast(t) { toasts.push(t.text); } }) } });
@@ -174,7 +174,7 @@ const plain = sent => () => ({ default: {
     check("both wait", [sent.length, toasts.length], [0, 0]);
     p.discord.fire(5000);
     for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
-    check("each is held once", [sent.length, toasts.length], [0, 2]);
+    check("each is held, with one question for the chat", [sent.length, toasts.length], [0, 1]);
 }
 {   // ---- message.cancel is there whenever message.send is ----
     const p = await startPhone({ client: ["message.send"] }), both = () => ["message.send", "message.cancel"].map(p.state);

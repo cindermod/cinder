@@ -20,14 +20,36 @@ export function rename(file, name) {
     });
 }
 
-// An upload as it went out, and Discord's answer to it.
+// The user wants this one message sent although its files keep their names, so their uploads may go too: each once, in this
+// channel, and until the message itself has gone. Never saved, and for two minutes at most.
+let passes;   // { channel, names, until }
+export const pass = (channel, names) => { passes = names.length ? { channel, names: [...names], until: Date.now() + 120000 } : undefined; };
+export const endPass = channel => { if (passes && passes.channel === channel) passes = undefined; };
+export function mayPass(channel, names) {
+    if (!passes || passes.channel !== channel || Date.now() > passes.until || !names.length) return false;
+    const left = [...passes.names];
+    for (const n of names) { const at = left.indexOf(n); if (at < 0) return false; left.splice(at, 1); }
+    passes.names = left;
+    return true;
+}
+// Whether all of these are uploaded already, so what happens to their names is settled.
+export const areUploaded = files => files.length > 0 && files.every(f => places.has(f.uploadedFilename));
+
+// An upload as it went out, and Discord's answer to it. The place itself says best which file it
+// is for: it ends with the name. Else its id does, if no other has it. A place that could be for several files belongs to
+// none, and what uses it is held later.
+const alike = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 export function uploaded(body, answer) {
     const files = body && body.files, given = answer && answer.attachments;
     if (!Array.isArray(files) || !Array.isArray(given)) return;
-    given.forEach((place, i) => {
+    given.forEach(place => {
         if (!place || typeof place.upload_filename !== "string") return;
-        const file = files.find(f => f && place.id !== undefined && String(f.id) === String(place.id)) || files[i];
-        if (!file || typeof file.filename !== "string") return;
+        const end = alike(place.upload_filename.split("/").pop());
+        const known = files.filter(f => f && typeof f.filename === "string");
+        const byName = known.filter(f => alike(f.filename) === end), one = given.filter(p => p && p.id === place.id).length === 1;
+        const byId = known.filter(f => one && place.id !== undefined && String(f.id) === String(place.id));
+        const file = byName.length && byName.every(f => f.filename === byName[0].filename) ? byName[0] : byId.length === 1 ? byId[0] : known.length === 1 ? known[0] : undefined;
+        if (!file) return;
         places.set(place.upload_filename, file.filename);
         if (places.size > LIMIT) places.delete(places.keys().next().value);
     });

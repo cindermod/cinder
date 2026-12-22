@@ -13,6 +13,17 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Make no sense on a phone | 15 |
 | **All** | **119** |
 
+## What plugins protect
+
+While such a plugin is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)).
+
+| Word | What waits | Plugins |
+| --- | --- | --- |
+| file names | An upload, and a message, an edit, a forum post or a command with a file. | AnonymiseFileNames |
+| message text | Every message and every edit. | - |
+| typing | The sign that you are typing. | SilentTyping |
+| tracking | What Discord reports about its use. | NoTrack |
+
 ## Today
 
 What Discord’s React Native client on iOS has now, counted from the files in this repository. "Works" means that every part a plugin needs is there. It doesn’t mean that somebody has tried it on a phone.
