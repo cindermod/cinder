@@ -1230,10 +1230,14 @@ def update(root):
 
 # ------------------------------------------------------------------ status and doctor
 
+SHARE_HINT = "For a summary to share, run cinder --doctor --share."
+
+
 def status(root):
     conf = load_conf(root)
     if not conf:
         print("Cinder is not installed (run install-linux.sh from a checkout).")
+        print(SHARE_HINT)
         return 1
     print(f"Cinder {conf.get('version', '?')}{'  [dev: loads the checkout build]' if conf.get('dev') else ''}")
     print(f"  launcher   {launcher_path(conf)}")
@@ -1275,6 +1279,7 @@ def status(root):
     print(f"  running    {'yes' if ok and discord_running(ph) else 'no'}")
     print_health(root)
     print(f"  logs       {os.path.join(root, 'vpcore.log')}, {os.path.join(root, 'launcher.log')}")
+    print(SHARE_HINT)
     return 0
 
 
@@ -1398,6 +1403,7 @@ def doctor(root):
               "\nInstall the missing programs with your distribution's package manager.")
     else:
         print("\nEverything Cinder can use is there.")
+    print(SHARE_HINT)
     return 0
 
 
@@ -1448,10 +1454,10 @@ def main():
         return install(a, root)
     if a.uninstall:
         return uninstall(root, a.purge, a.force)
-    if a.status or a.doctor:
-        result = status(root) if a.status else doctor(root)
-        print("For a summary to share, run cinder --doctor --share.")
-        return result
+    if a.status:
+        return status(root)
+    if a.doctor:
+        return doctor(root)
     if a.update:
         return update(root)
 
