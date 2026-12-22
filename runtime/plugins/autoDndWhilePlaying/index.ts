@@ -23,18 +23,26 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { accountGeneration } from "cinder/stores";
-import { RestAPI, UserStore } from "@webpack/common";
+import { FluxDispatcher, RestAPI, UserStore } from "@webpack/common";
 
 const logger = new Logger("AutoDNDWhilePlaying");
 const SETTLE_MS = 3000;
 
-let savedStatus: string | null = null;
-let lastStatus: string | null = null;   // the synced status setting, as last seen (null: not known yet)
+let savedStatus: string | null = null;  // what to put back; null once you picked something yourself
+let lastStatus: string | null = null;   // the synced status setting, as last seen or written (null: not known)
+let shown: string | null = null;        // the status in the last presence that went out
 let playing = false, timer: any = null, seenPresence = false;
-let fetching: Promise<void> | null = null;
-let gen = accountGeneration();   // the account all of the above is about
+
+// Every question to Discord takes a moment, and its answer counts only if nothing moved meanwhile. A
+// decision (apply) therefore changes nothing above until its write goes out, and it is dropped when one
+// of these is no longer what it was at its start:
+let gen = accountGeneration();   // the account all of this is about
+let login = 0;                   // sign-ins (IDENTIFY), a reconnect of the same account too
+let choice = 0;                  // status changes that weren't this plugin's: what you picked last always wins
+let deciding: object | null = null;   // the decision at work
+
 // From IDENTIFY to its READY nobody has said yet whose connection it is: nothing is decided or written
-// then, only the last presence that went out is kept (identified), and that a decision was due (owed).
+// then, only the last presence that went out is kept (identified), and that a decision is due (owed).
 let connecting = false, identified: any = null, owed = false;
 
 // Whether another account is in than the one all of the above is about: then it is forgotten.
@@ -42,8 +50,7 @@ function switched() {
     if (gen === accountGeneration()) return false;
     gen = accountGeneration();
     if (savedStatus) logger.info("another account: the status to put back is forgotten");
-    savedStatus = lastStatus = null;
-    fetching = null;
+    savedStatus = lastStatus = shown = deciding = null;
     clearTimeout(timer);
     timer = null;
     playing = owed = false;
@@ -51,11 +58,12 @@ function switched() {
 }
 
 function identify(presence: any) {
+    login++;
     connecting = true;
     identified = presence ?? null;
-    if (timer) owed = true;
+    if (timer || deciding) owed = true;
     clearTimeout(timer);
-    timer = null;
+    timer = deciding = null;
 }
 
 function ready() {
@@ -126,26 +134,34 @@ export function encodeStatus(status: string) {
     return btoa(String.fromCharCode(...field(STATUS, field(1, field(1, str)))));
 }
 
-// Vencord's handleUserSettingsChange: a status picked meanwhile is not put back later.
-function seeStatus(status: string) {
-    if (status !== lastStatus) {
-        lastStatus = status;
-        savedStatus = null;
-    }
+// The status in a USER_SETTINGS_PROTO_UPDATE, undefined when it doesn't say.
+function updatedStatus(e: any): string | undefined {
+    if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return undefined;
+    // A partial update leaves out what did not change; a full one leaves out defaults.
+    return statusOf(e.settings.proto) || (e.partial ? undefined : "online");
 }
 
-// Written only as the account it is meant for: Discord is asked first whose requests these are, as
-// between a sign-out and the next READY they may already go out as somebody else. Any doubt, and it is
-// dropped.
-async function setStatus(status: string) {
+// Vencord's handleUserSettingsChange: a status picked meanwhile is not put back later.
+function seeStatus(status: string) {
+    if (status === lastStatus) return;
+    if (lastStatus !== null) choice++;   // (else it was only not known yet)
     lastStatus = status;
-    const from = gen, me = UserStore.getCurrentUser()?.id;
+    savedStatus = null;
+}
+
+// You went invisible and the setting hasn't come back from Discord yet: the presence is there first.
+const hidden = () => shown === "invisible" && lastStatus !== "invisible";
+
+// Whether requests go out as the account Cinder knows. Between a sign-out and the next IDENTIFY they may
+// already go out as somebody else, so a status is read and written only after a yes to this.
+async function isMe() {
+    const me = UserStore.getCurrentUser()?.id;
+    const as = (await RestAPI.get({ url: "/users/@me" }))?.body?.id;
+    return !!me && as === me;
+}
+
+async function write(status: string) {
     try {
-        const as = (await RestAPI.get({ url: "/users/@me" }))?.body?.id;
-        if (!me || as !== me || connecting || from !== accountGeneration()) {
-            if (from === gen) savedStatus = lastStatus = null;
-            return logger.info("not the account this status is for: dropped");
-        }
         const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings: encodeStatus(status) } });
         logger.info(`status set to ${status} (HTTP ${r?.status})`);
     } catch (e) {
@@ -153,48 +169,71 @@ async function setStatus(status: string) {
     }
 }
 
-// The status setting from Discord's settings API, when READY did not carry it.
-function fetchStatus() {
-    const from = gen;
-    const mine: Promise<void> = fetching ??= RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
-        if (from !== accountGeneration()) return;   // the account before this one's
-        const proto = r?.body?.settings;
-        if (typeof proto !== "string") return logger.info("settings-proto/1 has no settings in it");
-        if (lastStatus === null) seeStatus(statusOf(proto) || "online");   // an update meanwhile wins
-        logger.info(`status setting fetched: ${lastStatus}`);
-    }, e => logger.error("Failed to fetch the status setting", e)).finally(() => { if (fetching === mine) fetching = null; });
-    return mine;
-}
-
 // Vencord's RUNNING_GAMES_CHANGE handler, on the detected state once it has settled.
 async function apply() {
     timer = null;
     if (switched()) return;
-    const from = gen;
-    if (lastStatus === null) {
-        logger.info("status setting not known yet, fetching it");
-        await fetchStatus();
-        if (timer || from !== accountGeneration()) return;   // the state changed meanwhile: that run decides
-        if (connecting) { owed = true; return; }
-        if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
-    }
-    const status = lastStatus, target = settings.store.statusToSet;
-    if (playing) {
-        if (status === target) logger.info(`playing: already ${status}`);
-        else if (status === "invisible") logger.info("playing: invisible, left alone");
-        else {
-            logger.info(`playing: ${status} -> ${target}`);
-            savedStatus = status;
-            await setStatus(target);
+    if (connecting) { owed = true; return; }
+    const run = deciding = { login, choice };
+    // (a timer: the game began or ended meanwhile, and that decision is the one that counts)
+    const stands = () => deciding === run && !timer && !connecting && login === run.login && choice === run.choice && gen === accountGeneration();
+    try {
+        if (lastStatus === null) {
+            // READY did not carry it.
+            logger.info("status setting not known yet, fetching it");
+            const proto = (await RestAPI.get({ url: "/users/@me/settings-proto/1" }))?.body?.settings;
+            const mine = await isMe();
+            if (!stands()) return;
+            if (!mine) { owed = true; return; }
+            if (lastStatus === null && typeof proto === "string") {   // (an update meanwhile wins)
+                lastStatus = statusOf(proto) || "online";
+                logger.info(`status setting fetched: ${lastStatus}`);
+            }
+            if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
         }
-    } else if (savedStatus) {
-        const toRestore = savedStatus;
-        savedStatus = null;
-        if (status !== toRestore) {
-            logger.info(`stopped playing: ${status} -> ${toRestore}`);
-            await setStatus(toRestore);
-        } else logger.info(`stopped playing: already ${status}`);
-    } else logger.info(`stopped playing: nothing to put back (${status})`);
+        const status = lastStatus as string, target = playing ? settings.store.statusToSet as string : savedStatus;
+        const what = playing ? "playing" : "stopped playing";
+        if (!target) return logger.info(`${what}: nothing to put back (${status})`);
+        if (status === target) {
+            if (!playing) savedStatus = null;
+            return logger.info(`${what}: already ${status}`);
+        }
+        if (playing && status === "invisible") return logger.info("playing: invisible, left alone");
+        const mine = await isMe();
+        if (!stands() || hidden()) return logger.info(`${what}: something changed meanwhile, nothing written`);
+        if (!mine) {
+            owed = true;
+            return logger.info(`${what}: not the account this status is for, nothing written`);
+        }
+        logger.info(`${what}: ${status} -> ${target}`);
+        savedStatus = playing ? savedStatus ?? status : null;
+        lastStatus = target;
+        await write(target);
+    } catch (e) {
+        owed = true;   // for the next READY
+        logger.error("Failed to ask Discord before a status change", e);
+    } finally {
+        if (deciding === run) deciding = null;
+    }
+}
+
+// The plugin is switched off while it holds the status: put back, unless you pick one meanwhile. Its own
+// handlers no longer run then, so this listens for itself.
+async function putBack(status: string, ours: string | null) {
+    const account = gen;
+    let picked = false;
+    const watch = (e: any) => { const now = updatedStatus(e); if (now && now !== ours) picked = true; };
+    FluxDispatcher.subscribe("USER_SETTINGS_PROTO_UPDATE", watch);
+    try {
+        const mine = await isMe();
+        if (!mine || picked || account !== accountGeneration()) return logger.info("stopped: something changed meanwhile, nothing written");
+        logger.info(`stopped: ${ours} -> ${status}`);
+        await write(status);
+    } catch (e) {
+        logger.error("Failed to ask Discord before a status change", e);
+    } finally {
+        FluxDispatcher.unsubscribe("USER_SETTINGS_PROTO_UPDATE", watch);
+    }
 }
 
 function see(presence: any, from: string) {
@@ -203,6 +242,7 @@ function see(presence: any, from: string) {
         return;
     }
     switched();
+    if (typeof presence?.status === "string") shown = presence.status;
     if (!presence || !Array.isArray(presence.activities)) return;
     const now = presence.activities.some((a: any) => a?.type === 0);
     const types = presence.activities.map((a: any) => a?.type).join(",") || "none";
@@ -236,12 +276,14 @@ export default definePlugin({
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
             switched();
-            if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
-            const status = statusOf(e.settings.proto);
-            // A partial update leaves out what did not change; a full one leaves out defaults.
-            if (status) seeStatus(status);
-            else if (!e.partial) seeStatus("online");
-            else return;
+            const status = updatedStatus(e);
+            if (!status) return;
+            if (connecting) {   // whose it is isn't known: nothing of before counts any more
+                choice++;
+                savedStatus = lastStatus = null;
+                return;
+            }
+            seeStatus(status);
             logger.info(`status setting updated: ${lastStatus}`);
         },
     },
@@ -258,11 +300,8 @@ export default definePlugin({
         switched();
         // The status this plugin changed goes back (as when the game stops): with savedStatus kept,
         // the next start's first status update would only forget it.
-        if (savedStatus && !connecting) {   // (not while it is open whose status it would be)
-            logger.info(`stopped: ${lastStatus} -> ${savedStatus}`);
-            void setStatus(savedStatus);
-        }
-        savedStatus = null;
+        if (savedStatus && !connecting && !hidden()) void putBack(savedStatus, lastStatus);   // (not while it is open whose status it would be)
+        savedStatus = deciding = shown = null;
         connecting = owed = false;
         clearTimeout(timer);
         timer = null;

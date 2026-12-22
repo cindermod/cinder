@@ -9,6 +9,8 @@ const stored = new Map();
 let now = 1000;
 const patches = [], logs = [];
 let signedIn = "1", restAs = null;   // whose requests go out: the account signed in, or (between two) another
+let hold = null, broken = false;   // hold(url): requests whose answer waits for letGo(); broken: no network
+const held = [];
 let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
 const C = bootCinder({
     now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
@@ -16,10 +18,11 @@ const C = bootCinder({
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
         const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
-        setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(res), ""));
+        const answer = () => globalThis.__cinderRestDone(id, broken ? "0" : "200", broken ? "" : JSON.stringify(res), broken ? "no network" : "");
+        if (hold?.(url)) held.push(answer); else setImmediate(answer);
         return true;
     },
-});
+}, { allowErrors: /Failed to ask Discord before a status change/ });   // (the test without a network)
 const { default: Plugin, statusOf, encodeStatus } = await bundle("plugins/autoDndWhilePlaying/index.ts");
 C.sync();
 
@@ -227,5 +230,121 @@ check("switched off between sign-in and READY", [await playingAs("1"), (await id
 enabled = true; C.syncOne("AutoDNDWhilePlaying");
 
 check("switched off after a switch", [await playingAs("1"), (ready("2", "idle"), patches.length = 0, enabled = false, C.syncOne("AutoDNDWhilePlaying"), await flush(), patches.filter(p => p.startsWith("PATCH ")).length)], [["dnd"], 0]);
+
+// ---- answers that come late: a decision changes nothing until it is written, and doesn't count when the
+// login or your choice changed since
+const letGo = async () => { hold = null; for (const f of held.splice(0)) f(); await flush(); };
+const patched = list => list.filter(x => x !== "GET");
+const written = () => patches.filter(p => p.startsWith("PATCH ")).map(p => statusOf(JSON.parse(p.slice(p.indexOf("{"))).settings));
+const whose = u => u === "/users/@me";
+const gameEnds = async () => { const set = await playingAs("1"); await presence("dnd", []); return set; };   // online is due back
+
+check("account 1's game ends", await gameEnds(), ["dnd"]);
+hold = whose; await after(3000);
+await identify("dnd", []); await letGo();
+ready("1", "dnd");
+check("a reconnect while Discord is asked whose requests these are: online is put back after READY", patched(await after(3000)), ["online"]);
+
+check("the same, but READY is there before the answer", await gameEnds(), ["dnd"]);
+hold = whose; await after(3000);
+await identify("dnd", []); ready("1", "dnd"); patches.length = 0; await letGo();
+check("... the old answer writes nothing", written(), []);
+check("... the new decision does, once", patched(await after(3000)), ["online"]);
+
+restart(); ready("1", "online");
+await presence("online", [GAME]);
+hold = whose; await after(3000);
+await identify("online", [GAME]); await letGo(); ready("1", "online");
+check("a reconnect as the game's status is about to be set: set after READY", patched(await after(3000)), ["dnd"]);
+setting("dnd"); await presence("dnd", []);
+check("... and online put back", patched(await after(3000)), ["online"]);
+
+for (const pick of ["invisible", "idle", "online"]) {
+    restart(); ready("1", "idle"); await presence("idle", [GAME]); await after(3000); setting("dnd"); await presence("dnd", []);
+    hold = whose; await after(3000);
+    setting(pick); patches.length = 0; await letGo();
+    check(`${pick} picked while Discord is asked, a status due back: not overwritten`, [written(), patched(await after(3000))], [[], []]);
+    await presence(pick, [GAME]);
+    check(`... and it is the one to start from at the next game`, patched(await after(3000)), pick === "invisible" ? [] : ["dnd"]);
+}
+restart(); ready("1", "online"); await presence("online", [GAME]);
+hold = whose; await after(3000);
+setting("invisible"); patches.length = 0; await letGo();
+check("invisible picked while the game's status is about to be set: not overwritten", [written(), patched(await after(3000))], [[], []]);
+
+check("invisible is in the presence, the setting isn't back from Discord yet", await gameEnds(), ["dnd"]);
+hold = whose; await after(3000);
+await presence("invisible", []); patches.length = 0; await letGo();
+check("... nothing is written", [written(), patched(await after(3000))], [[], []]);
+setting("invisible");
+
+check("another setting changes while Discord is asked", await gameEnds(), ["dnd"]);
+hold = whose; await after(3000);
+setting(null, true); setting("dnd"); patches.length = 0; await letGo();
+check("... that is no choice: online is put back", written(), ["online"]);
+
+check("the game begins again while Discord is asked", await gameEnds(), ["dnd"]);
+hold = whose; await after(3000);
+await presence("dnd", [GAME]); patches.length = 0; await letGo();
+check("... stays on dnd", [written(), patched(await after(3000))], [[], []]);
+await presence("dnd", []);
+check("... and online comes back at its end", patched(await after(3000)), ["online"]);
+
+// To account 1 and back before its READY, while account 2's setting is being fetched.
+restart(); ready("2");
+remote = "idle"; restAs = "1";                    // the request goes out as 1 already: 1's setting
+await presence("online", [GAME]);
+hold = u => u.includes("settings-proto"); await after(3000);
+await identify("online", [GAME]); await letGo();
+restAs = null; remote = "online";
+await identify("online", [GAME]); ready("2");
+const setOn2 = patched(await after(3000));
+setting("dnd"); await presence("dnd", []);
+check("to another account and back while the setting is fetched: 2 gets back what was its own", [setOn2, patched(await after(3000))], [["dnd"], ["online"]]);
+
+restart(); ready("2");
+remote = "idle"; restAs = "1";
+await presence("online", [GAME]);
+check("fetched as somebody else, answered before the sign-in: not taken", patched(await after(3000)), []);
+restAs = null; remote = "online";
+await identify("online", [GAME]); ready("2");
+const own = patched(await after(3000));
+setting("dnd"); await presence("dnd", []);
+check("... back on 2: its own", [own, patched(await after(3000))], [["dnd"], ["online"]]);
+
+check("switched off while it holds the status", await playingAs("1"), ["dnd"]);
+hold = whose; patches.length = 0;
+enabled = false; C.syncOne("AutoDNDWhilePlaying"); await flush();
+setting("invisible"); await letGo();
+check("... and invisible picked while Discord is asked: not overwritten", written(), []);
+enabled = true; C.syncOne("AutoDNDWhilePlaying");
+check("switched off while Discord is asked", await gameEnds(), ["dnd"]);
+hold = whose; await after(3000);
+enabled = false; C.syncOne("AutoDNDWhilePlaying"); patches.length = 0; await letGo();
+check("... put back, once", written(), ["online"]);
+enabled = true; C.syncOne("AutoDNDWhilePlaying");
+
+check("no network as the game ends", await gameEnds(), ["dnd"]);
+broken = true;
+check("... nothing is written", patched(await after(3000)), []);
+broken = false;
+await identify("dnd", []); ready("1", "dnd");
+check("... and online put back once connected again", patched(await after(3000)), ["online"]);
+
+// To another account and back at every step.
+for (const [name, step] of Object.entries({
+    "right after the game began": async () => { await presence("online", [GAME]); },
+    "in the 3 s": async () => { await presence("online", [GAME]); now += 1500; C.tick(); await flush(); },
+    "when it is set": async () => { await presence("online", [GAME]); await after(3000); setting("dnd"); },
+    "right after the game ended": async () => { await presence("online", [GAME]); await after(3000); setting("dnd"); await presence("dnd", []); },
+    "when it is put back": async () => { await presence("online", [GAME]); await after(3000); setting("dnd"); await presence("dnd", []); await after(3000); setting("online"); },
+})) for (const slow of [0, 10000]) {
+    restart(); restAs = null; ready("1", "online"); await presence("online", []); await step();
+    patches.length = 0; restAs = "2"; await identify("idle", []); await after(slow);
+    const before = written();
+    restAs = null; ready("2", "idle"); const on2 = patched(await after(3000));
+    await identify("online", []); ready("1", "online");
+    check(`a switch ${name}, READY after ${slow} ms, and back: nothing is written`, [before, on2, patched(await after(3000))], [[], [], []]);
+}
 
 done();
