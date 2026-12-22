@@ -17,9 +17,11 @@ Pure stdlib. Part of the prebuilt patch-map pipeline (docs/patch-maps.md, issue 
 """
 import argparse
 import hashlib
+import http.client
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.request
 
@@ -108,21 +110,68 @@ def mark_new(builds, state):
     return {**state, "seen": sorted(seen | {key_of(b) for b in builds})}
 
 
-def download(build, out_dir, opener=urllib.request.urlopen):
-    """Download a build's full.distro into out_dir and check package_sha256. Returns the path."""
+def _open(req):
+    return urllib.request.urlopen(req, timeout=60)        # a silent connection ends, and is resumed
+
+
+def _hash_into(h, path):
+    """The file's bytes into h; returns how many (0 when there is no file)."""
+    n = 0
+    try:
+        with open(path, "rb") as f:
+            while chunk := f.read(1 << 20):
+                h.update(chunk)
+                n += len(chunk)
+    except FileNotFoundError:
+        pass
+    return n
+
+
+def download(build, out_dir, opener=_open, tries=4, wait=time.sleep):
+    """Download a build's full.distro into out_dir and check package_sha256. Returns the path.
+
+    What is there already in <name>.distro.part (a download that was cut off, now or in an earlier
+    run) is continued with a Range request. A lost connection is tried again, `tries` times in all.
+    A file that doesn't have the manifest's sha256 is deleted: a continued one is then fetched once
+    more from the start (it may have begun with another package of the same build number), a whole
+    one raises ValueError."""
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"{build['channel']}-{build['platform']}-{build['arch']}-{build['build']}.distro")
-    h = hashlib.sha256()
-    req = urllib.request.Request(build["url"], headers={"User-Agent": USER_AGENT})
-    with opener(req) as r, open(path + ".part", "wb") as f:
-        while chunk := r.read(1 << 20):
-            h.update(chunk)
-            f.write(chunk)
-    if h.hexdigest() != build["package_sha256"].lower():
-        os.remove(path + ".part")
-        raise ValueError(f"{build['url']}: sha256 {h.hexdigest()}, the manifest says {build['package_sha256']}")
-    os.replace(path + ".part", path)
-    return path
+    part, size, want = path + ".part", build.get("size"), build["package_sha256"].lower()
+    left = tries
+    while True:
+        h = hashlib.sha256()
+        have = _hash_into(h, part)
+        continued = have > 0
+        if not (size and have >= size):
+            headers = {"User-Agent": USER_AGENT} | ({"Range": f"bytes={have}-"} if have else {})
+            try:
+                with opener(urllib.request.Request(build["url"], headers=headers)) as r:
+                    if have and getattr(r, "status", None) != 206:       # the server sent it all again
+                        h, have, continued = hashlib.sha256(), 0, False
+                    with open(part, "ab" if have else "wb") as f:
+                        while chunk := r.read(1 << 20):
+                            h.update(chunk)
+                            f.write(chunk)
+                            have += len(chunk)
+                if size and have < size:
+                    raise ConnectionError(f"{build['url']}: cut off at {have} of {size} bytes")
+            except (OSError, http.client.HTTPException) as e:
+                code = getattr(e, "code", 500)           # an HTTPError has one; a lost connection hasn't
+                if code == 416 and continued:            # the server has no such range: start again
+                    os.remove(part)
+                    continue
+                left -= 1
+                if left <= 0 or code < 500:
+                    raise
+                wait(5 * (tries - left))
+                continue
+        if h.hexdigest() == want:
+            os.replace(part, path)
+            return path
+        os.remove(part)
+        if not continued:
+            raise ValueError(f"{build['url']}: sha256 {h.hexdigest()}, the manifest says {build['package_sha256']}")
 
 
 def main(argv=None):

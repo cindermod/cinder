@@ -98,6 +98,63 @@ def test_download_verifies():
         assert sorted(os.listdir(d)) == ["stable-win-x64-2.0.1.distro"]   # nothing half-written left
 
 
+class Server:
+    """Serves body with Range support, and cuts the connection after the given byte counts."""
+
+    def __init__(self, body, cuts=(), ranges=True):
+        self.body, self.cuts, self.ranges, self.asked = body, list(cuts), ranges, []
+
+    def __call__(self, req):
+        start = req.get_header("Range")
+        self.asked.append(start)
+        first = int(start[len("bytes="):-1]) if start and self.ranges else 0
+        if first >= len(self.body):
+            raise urllib.error.HTTPError(req.full_url, 416, "no such range", {}, None)
+        end = first + self.cuts.pop(0) if self.cuts else len(self.body)
+        r = FakeResponse(self.body[first:end])
+        r.status = 206 if start and self.ranges else 200
+        return r
+
+
+def test_download_goes_on_where_it_stopped():
+    body = bytes(range(256)) * 40
+    build = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.1", "size": len(body),
+             "package_sha256": hashlib.sha256(body).hexdigest(), "url": "https://example.invalid/full.distro"}
+    waits = []
+    with tempfile.TemporaryDirectory() as d:
+        server = Server(body, cuts=[100, 200])
+        assert open(dm.download(build, d, server, wait=waits.append), "rb").read() == body
+        assert server.asked == [None, "bytes=100-", "bytes=300-"] and len(waits) == 2
+    with tempfile.TemporaryDirectory() as d:                # a server that ignores ranges sends all of it again
+        assert open(dm.download(build, d, Server(body, [100], ranges=False), wait=waits.append), "rb").read() == body
+    part = "stable-win-x64-2.0.1.distro.part"
+    with tempfile.TemporaryDirectory() as d:                # it never gets through: what came stays for the next run
+        try:
+            dm.download(build, d, Server(body, [10] * 9), tries=3, wait=waits.append)
+            assert False, "a connection that keeps breaking fails"
+        except ConnectionError:
+            pass
+        assert os.path.getsize(os.path.join(d, part)) == 30
+        assert open(dm.download(build, d, Server(body)), "rb").read() == body
+    for size in (len(body), None):                          # the rest of another package: from the start again
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, part), "wb") as f:
+                f.write(b"x" * (len(body) if size is None else 50))
+            assert open(dm.download({**build, "size": size}, d, Server(body)), "rb").read() == body
+
+
+def test_download_gives_up_on_a_refusal():
+    def refuse(req):
+        raise urllib.error.HTTPError(req.full_url, 404, "gone", {}, None)
+    with tempfile.TemporaryDirectory() as d:
+        try:
+            dm.download({"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.1", "package_sha256": "0",
+                         "url": "https://example.invalid/x"}, d, refuse, wait=lambda s: 1 / 0)
+            assert False
+        except urllib.error.HTTPError:
+            pass
+
+
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
