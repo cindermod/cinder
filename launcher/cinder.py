@@ -348,6 +348,28 @@ def run_key(build_dir):
                      str(info.get("patcher_sha256") or "-")[:16]))
 
 
+def starts_file():
+    """Where Cinder in Discord counts starts that ended right away (runtime/core/starts.h). It is always
+    in %LOCALAPPDATA%\\Cinder, for every channel."""
+    return os.path.join(LOCAL, "Cinder", "starts" + ("" if CHANNEL == "stable" else f"-{CHANNEL}") + ".txt")
+
+
+def runtime_off():
+    """True when Cinder set nothing up in the Discord that started last: it ended right after starting
+    twice before."""
+    try:
+        with open(starts_file(), encoding="utf-8", errors="replace") as f:
+            return "off 1" in f.read(4096).splitlines()
+    except OSError:
+        return False
+
+
+def forget_starts():
+    """The user tries Cinder again: also for the count kept inside Discord."""
+    with contextlib.suppress(OSError):
+        os.remove(starts_file())
+
+
 def is_crash_exit(rc):
     """A Discord exit code that means it crashed: an NTSTATUS error/warning (0xC0000005 access
     violation, 0xC0000409 fail-fast, 0x80000003 breakpoint...), abort() (3) or Rust's panic (101).
@@ -685,6 +707,7 @@ def launch(a):
     if getattr(a, "retry", False):
         log.info("--retry: forgetting remembered build failures and crashes")
         update_state(lambda st: (st["failed"].clear(), st["crashes"].clear()))
+        forget_starts()
     update_state(tidy_state)
     cfg = load_config()
     name = pick_build(a.source, cfg)
@@ -781,6 +804,7 @@ def launch(a):
             return 0
         log.info("crashed %d times at start, trying with Cinder again (asked)", crash["count"])
         update_state(lambda st: st["crashes"].pop(key, None))
+        forget_starts()
     update_state(lambda st: st.pop("stock_started", None))
     a.started = (start_detached(exe, a.discord_args), key, src, exe)
     return 0
@@ -810,6 +834,10 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
         except subprocess.TimeoutExpired:
             if update_state(lambda st: st["crashes"].pop(key, None)):
                 log.info("Discord with Cinder is running after %d s: crash count cleared", secs)
+            if runtime_off():       # it runs, but without Cinder: that says nothing good about this release
+                log.info("Cinder stays off in this Discord, which ended right after starting before")
+                retry_shortcut(True)
+                return None
             retry_shortcut(False)
             if buildinfo.FROZEN and updater.confirmed(updater.Paths(CINDER_HOME)):
                 log.info("the new Cinder release started Discord: the previous one (app.prev) is removed")
@@ -838,6 +866,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
             return rc
         log.info("crashed %d times at start, trying with Cinder again (asked)", n)
         update_state(lambda st: st["crashes"].pop(key, None))
+        forget_starts()
         proc = start_detached(exe, a.discord_args)
     return rc
 
