@@ -90,7 +90,7 @@ The example checks the same file against five simulated profiles. Windows and Li
 
 When the checkout includes `runtime/test/phone.mjs`, the same command also runs [a fake phone](phone_test.mjs). It loads the example into a temporary in-memory plugin list, sends an invented draft through the phone bridge, removes the send feature and brings it back. Look for the changed text and the return of the saved preference. To see the individual assertions, add `-v` to the command. The neighboring suites check the host contract, failure handling and timing rules. For the full JavaScript suite run `node runtime/test/run_all.mjs`.
 
-The feature table is generated from `runtime/host/contract.json`. On a checkout without that file the routine check compares the ordered IDs with the runtime. See [how to regenerate and check the whole table](features.md#keep-the-reference-current) with a contract from a phone checkout.
+The feature table is generated from `runtime/host/contract.json`. On a checkout without that file the routine check compares the ordered IDs and desktop function requirements with the runtime. See [how to regenerate and check the whole table](features.md#keep-the-reference-current) with a contract from a phone checkout.
 
 | If you see this | Check first |
 |---|---|
