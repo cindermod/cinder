@@ -245,7 +245,7 @@ All default-enabled plugins except CrashHandler are web/browser-only builds; non
 | NoOnboardingDelay (`noOnboardingDelay`) | Skip onboarding delay animation | D | 1 | UI_INJECT | UI-only. |
 | NoServerEmojis (`noServerEmojis`) | Hide server emojis from autocomplete | D | 1 | UI_INJECT | Autocomplete UI. |
 | NoTypingAnimation (`noTypingAnimation`) | Disable typing dots animation | D | 1 | UI_INJECT | Render-only. |
-| oneko (`oneko`) | Cat follows the mouse | D | 1 | UI_INJECT | Overlay DOM. |
+| oneko (`oneko`) | Cat follows the mouse | D | 1 | UI_INJECT | Overlay DOM. **Done on Windows (`runtime/plugins/oneko`):** a click-through window of Cinder's own. |
 | PlainFolderIcon (`plainFolderIcon`) | Plain folder icons | D | 1 | UI_INJECT | Render-only. |
 | SortFriendRequests (`sortFriendRequests`) | Sort friend requests by date | D | 1 | UI_INJECT | Friends UI. |
 | SuperReactionTweaks (`superReactionTweaks`) | Super reaction defaults and playback limit | D | 1 | UI_INJECT | Picker UI and animation. |
