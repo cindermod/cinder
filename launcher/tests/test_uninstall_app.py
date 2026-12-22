@@ -63,7 +63,10 @@ def remove(request, top):
         r = subprocess.run(cmd(app, running), env=dict(env, T_APP=app, T_PS1=str(ROOT / "install/install.ps1")), capture_output=True,
                            text=True, errors="replace", timeout=60)
         assert r.returncode == 0 and r.stdout.strip(), r.stdout + r.stderr
-        return r.stdout.strip().replace(app, "APP")
+        said = r.stdout.strip().replace(app, "APP")
+        if said.startswith("LEFT APP: ") and " more" not in said:   # (Windows' own order of names isn't Python's)
+            said = "LEFT APP: " + ", ".join(sorted(said[len("LEFT APP: "):].split(", ")))
+        return said
     run.exe = request.param == "installer.cpp"
     return run
 
