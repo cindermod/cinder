@@ -15,7 +15,7 @@ const textOf = t => nodes(t).map(x => x.s ?? "").join("");
 
 const SEND = 1n << 10n | 1n << 11n | 1n << 18n, EMBED = 1n << 14n;
 async function session({ enter = true, modalWorks = true, premium = 0 } = {}) {
-    const stored = new Map(), slots = new Map(), opened = [], closed = [], toasts = [], off = new Set();
+    const stored = new Map([["Cinder.welcomeSeen", "true"]]), slots = new Map(), opened = [], closed = [], toasts = [], off = new Set();
     const C = bootCinder({
         now: () => now, pluginEnabled: n => !off.has(n),
         settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => { stored.set(`${p}.${k}`, v); return true; },
