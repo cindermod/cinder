@@ -21,7 +21,10 @@ export default cinder => {
         const dispatcher = cinder.value(cinder.find("Dispatcher.tsx"), "default");
         const done = () => setTimeout(() => { handled = true; }, 0);
         if (dispatcher && typeof dispatcher.subscribe === "function") {
-            if (!listening) dispatcher.subscribe("CONNECTION_OPEN", done);
+            if (!listening) {
+                dispatcher.subscribe("CONNECTION_OPEN", done);
+                dispatcher.subscribe("CHANNEL_SELECT", action => { if (action && typeof action.guildId === "string") cinder.post("opened", action.guildId); });
+            }
             listening = true;
         } else setTimeout(done, 5000);
     }

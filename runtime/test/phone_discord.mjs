@@ -90,7 +90,9 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         ...Object.fromEntries(ICON_NAMES.flatMap(name => [
             [`npm:asset-${name}`, () => ({ asset: name }), []],
             [`${ICONS}${name}Icon.tsx`, () => ({ [`${name}Icon`]: props => jsx("Icon", { ...props, name }) }),
-                ["npm:react", "npm:jsx", TOKENS, "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]],
+                // Nearly all have these six; this one doesn't.
+                name === "Embed" ? ["npm:react", "npm:react-native", "npm:jsx", TOKENS, "k", "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]
+                    : ["npm:react", "npm:jsx", TOKENS, "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]],
         ].map(([path, make, deps]) => [path, [make, deps, LOADED_ICONS.has(name) ? undefined : "lazy"]]))),
 
         "design/components/Text/native/Text.tsx": () => ({ Text }),

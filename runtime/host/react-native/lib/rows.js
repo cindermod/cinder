@@ -21,6 +21,8 @@ const ROW = "modules/messages/native/renderer/MessageWithContent.tsx";
 const AGAIN = "modules/messages/native/hooks/useRelativeTimestampUpdates.tsx";
 const CONSTANTS = "modules/messages/native/renderer/RowGeneratorConstants.tsx";
 const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "embeds"];
+const NAVIGATION = "modules/main_tabs_v2/RootNavigationRef.native.tsx";
+const BACK = 500;                  // ms after another screen came on top, until the chat is there again
 const SOON = 30, BLOCKED = 1000;   // ms. Several answers make one update; Discord also tries again after a second
 
 let shared;
@@ -30,7 +32,7 @@ function create(cinder) {
     const parts = [];
     const drawn = new WeakMap();       // the data of a message -> { id, record, message, theme, before }
     const messages = new WeakMap();    // Discord's record -> the message as plugins get it. A changed one is a new record.
-    const lists = new Map();           // a chat's ChatManager -> { send, due: ids }
+    const lists = new Map();           // a chat's ChatManager -> { send, active, due: ids, sent: ids }
     let rowHook, againHook, theme, timer;
     const ready = () => !!(rowHook && againHook);
     const wanted = () => parts.some(p => p.wanted());
@@ -81,12 +83,37 @@ function create(cinder) {
 
     // Called by each chat whenever React draws it. A chat that is gone, or empties itself to show another
     // channel, has no rows; one that is still there comes here again.
-    function remember({ chatManager, onRefresh }) {
+    function remember({ chatManager, onRefresh, isActive }) {
         if (!chatManager || typeof chatManager.getPreviousRows !== "function" || typeof onRefresh !== "function") return cinder.report("chat");
         const list = lists.get(chatManager);
-        if (list) { list.send = onRefresh; return; }
+        if (list) {
+            list.send = onRefresh;
+            if (isActive && !list.active) back();   // a sheet was over it
+            list.active = isActive;
+            return;
+        }
         for (const other of [...lists.keys()]) if (!shown(other).length) lists.delete(other);
-        lists.set(chatManager, { send: onRefresh, due: new Set() });
+        lists.set(chatManager, { send: onRefresh, active: isActive, due: new Set(), sent: new Set() });
+    }
+    const soon = () => { if (timer === undefined) timer = setTimeout(update, SOON); };
+
+    // What is sent to a chat below another screen gets lost, and Discord doesn't say so. Plugins are switched on
+    // and off on such a screen. So what was sent is sent once more when the user has gone somewhere.
+    let navigation;
+    function back() {
+        for (const list of lists.values()) {
+            for (const id of list.sent) list.due.add(id);
+            list.again = list.due.size > 0;
+            list.sent.clear();
+            if (list.again) soon();
+        }
+    }
+    function follow() {
+        if (navigation) return;
+        const get = cinder.value(cinder.find(NAVIGATION), "getRootNavigationRef");
+        navigation = typeof get === "function" && get();
+        if (!navigation || typeof navigation.addListener !== "function") return;
+        try { navigation.addListener("state", () => { setTimeout(back, BACK); }); } catch (e) { cinder.report("chat"); }
     }
     const shown = manager => manager.getPreviousRows() || [];
 
@@ -108,6 +135,7 @@ function create(cinder) {
 
     function update() {
         timer = undefined;
+        follow();
         const { Changeset } = cinder.find(CONSTANTS) || {};
         const changeType = Changeset && Changeset.UPDATE;
         let waiting = false;
@@ -122,7 +150,11 @@ function create(cinder) {
             });
             // False: Discord holds back changes at the moment, for example while the list moves.
             if (typeof changeType === "number" && out.length && list.send(out) === false) waiting = true;
-            else list.due.clear();
+            else {
+                if (!list.again) for (const id of list.due) list.sent.add(id);
+                list.again = false;
+                list.due.clear();
+            }
         } catch (e) { list.due.clear(); cinder.report("chat"); }
         if (waiting) timer = setTimeout(update, BLOCKED);
     }
@@ -136,7 +168,7 @@ function create(cinder) {
         },
         again(ids) {
             for (const list of lists.values()) for (const id of ids) list.due.add(id);
-            if (timer === undefined) timer = setTimeout(update, SOON);
+            soon();
         },
         ask() {
             for (const manager of lists.keys()) try {
