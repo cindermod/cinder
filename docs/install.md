@@ -352,7 +352,8 @@ whether another disk is mounted in it. If one is, or if that cannot be found out
 
 On Linux `--uninstall` and `--purge` delete files in the data folder only when something in it proves that it is
 Cinder's: `linux.json`, `installer-undo`, `install.conf` from an install, an `app` or `runtime` of Cinder's, or
-`.cinder-folder`. An install writes that last one, and an uninstall that keeps the settings leaves it there. A
+`.cinder-folder`. An install writes that last one, and an uninstall that keeps the settings leaves it there.
+`cinder --update` starts the `install.sh` in the data folder only with such a proof too. A
 custom folder (`CINDER_DATA_DIR`, or a link in the default place) with other files and no such proof is refused, also
 by an install. Settings kept by an older Cinder have no proof: the message gives the `touch` command that adds it.
 

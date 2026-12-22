@@ -2184,6 +2184,8 @@ def update(root):
     script = os.path.join(src or "", "install-linux.sh")
     one_line = os.path.join(root, "install.sh")   # saved by install/install.sh (release installs)
     if not src and os.path.isfile(one_line):
+        if not is_cinders(root):   # (it could be another program's install.sh)
+            sys.exit(f"cinder: nothing in {root} shows that it is Cinder's, so its install.sh was not started. {mark_advice(root)}")
         os.execvp("sh", ["sh", one_line, "--update"])
     if not src or not os.path.isfile(script):
         sys.exit("cinder: the checkout Cinder was installed from is gone; run install-linux.sh from a new one")

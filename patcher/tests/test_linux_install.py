@@ -943,6 +943,25 @@ def test_uninstall_hands_off_to_the_one_line_installer():
         assert os.path.isfile(conf) and os.path.isfile(one_line)   # install.sh removes them itself, after its last step
 
 
+def test_update_starts_only_cinders_install_sh():
+    from unittest import mock
+
+    class Started(Exception):
+        pass
+    with temp_home() as h:
+        one_line = write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n# another program's\n")
+        with mock.patch.object(linux.os, "execvp", side_effect=Started) as started:
+            said = refused(linux.update, h.root)
+            assert "was not started" in said and "touch -- " in said and not started.called, said
+            linux.mark(h.root)
+            try:
+                linux.update(h.root)
+                raise AssertionError("not started")
+            except Started:
+                pass
+            assert started.call_args.args == ("sh", ["sh", one_line, "--update"])
+
+
 def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
     with temp_home() as h:
         px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
