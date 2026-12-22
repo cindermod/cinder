@@ -72,7 +72,7 @@ def key_here(env=None):
     """Where this user has the map signing key, or None. It isn't opened."""
     env = os.environ if env is None else env
     given = env.get("CREDENTIALS_DIRECTORY")
-    for path in ([os.path.join(given, mapkey.CREDENTIAL)] if given else []) + [mapkey.default_path()]:
+    for path in ([os.path.join(given, mapkey.CREDENTIAL)] if given else []) + [mapkey.default_path(), mapkey.note_path()]:
         if os.path.lexists(path):
             return path
     return "$CINDER_MAP_SIGNING_KEY" if env.get("CINDER_MAP_SIGNING_KEY") else None
