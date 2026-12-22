@@ -24,6 +24,7 @@ alignas(8) static uint8_t g_pane[0x1000];
 static uint8_t g_exe[0x100];
 static std::string g_box;         // the message box
 static bool g_readable = true;    // whether the pane is the view Cinder knows
+static int g_reads = 0;
 static std::map<std::string, int> g_symbols;
 static std::map<std::string, int64_t> g_fields;
 
@@ -36,6 +37,7 @@ bool cinder_js_refuse_send(const std::string&, uint64_t) { return false; }
 bool cinder_js_has_command(const std::string& t) { return t == "/preview" || t.rfind("/preview ", 0) == 0; }
 std::string ui_inject_draft() { return "/preview stale"; }   // must not be what decides
 bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out) {
+    g_reads++;
     if (!g_readable || pane != g_pane || cx != kCx) return false;
     *out = g_box;
     return true;
@@ -48,15 +50,18 @@ static uint32_t& kind_() { return *(uint32_t*)(g_pane + kKind); }
 // Phoenix's two functions.
 static int64_t g_chose = -1;
 static bool g_sent = false;
-static void __fastcall phoenix_enter(uint8_t* pane, void* window, uint64_t cx) {
+constexpr uint64_t kEnterLeaves = 0x1122334455667788, kMoveLeaves = 0x99aabbccddeeff01;
+static uint64_t __fastcall phoenix_enter(uint8_t* pane, void* window, uint64_t cx) {
     CHECK(pane == g_pane && window == (void*)g_exe && cx == kCx);
-    if (state_() != 2 && index_() < kRows) { g_chose = (int64_t)index_(); return; }
+    if (state_() != 2 && index_() < kRows) { g_chose = (int64_t)index_(); return kEnterLeaves; }
     if (state_() != 2) g_sent = true;
     state_() = 2;
+    return kEnterLeaves;
 }
-static void __fastcall phoenix_move(uint8_t* pane, int64_t delta, uint64_t cx) {
+static uint64_t __fastcall phoenix_move(uint8_t* pane, int64_t delta, uint64_t cx) {
     CHECK(pane == g_pane && cx == kCx);
     if (state_() != 2) index_() = (index_() + kRows + (uint64_t)delta) % kRows;
+    return kMoveLeaves;
 }
 
 static std::map<void*, std::pair<void*, bool>> g_hooks;
@@ -77,13 +82,13 @@ static bool hooked(const char* name) {
 // Phoenix opens the picker for the text: the first row is highlighted.
 static void type(const char* text, uint32_t kind = '/') { g_box = text; state_() = 0; kind_() = kind; index_() = 0; }
 static void arrow(int64_t delta) {
-    ((void(__fastcall*)(uint8_t*, int64_t, uint64_t))g_hooks.at(cinder_symbol_opt("picker_move")).first)(g_pane, delta, kCx);
+    CHECK(((uint64_t(__fastcall*)(uint8_t*, int64_t, uint64_t))g_hooks.at(cinder_symbol_opt("picker_move")).first)(g_pane, delta, kCx) == kMoveLeaves);
 }
 // 'c' + row: Phoenix chose it; 's': the picker is closed and the text sent on
 static std::string press_enter() {
     g_chose = -1;
     g_sent = false;
-    ((void(__fastcall*)(uint8_t*, void*, uint64_t))g_hooks.at(cinder_symbol_opt("picker_enter")).first)(g_pane, g_exe, kCx);
+    CHECK(((uint64_t(__fastcall*)(uint8_t*, void*, uint64_t))g_hooks.at(cinder_symbol_opt("picker_enter")).first)(g_pane, g_exe, kCx) == kEnterLeaves);
     return g_chose >= 0 ? "c" + std::to_string(g_chose) : g_sent ? "s" : "-";
 }
 
@@ -146,7 +151,9 @@ int main() {
     // The pickers for a chosen command's options, /gif, /sticker, mentions and emoji.
     for (uint32_t kind : {1u, 2u, 3u, 7u, 0xeu, (uint32_t)'@', (uint32_t)':'}) {
         type("/preview a", kind);
-        CHECK(press_enter() == "c0");
+        g_reads = 0;
+        arrow(1);
+        CHECK(press_enter() == "c1" && g_reads == 0);   // their text is not even read
     }
     // Closed: nothing is written.
     type("/preview a");

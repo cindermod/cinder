@@ -100,20 +100,21 @@ class Image:
         return [I(beg + k, *line.partition(" ")[::2]) for k, line in enumerate(self.funcs[beg]) if beg + k < end]
 
 
-def picker(funcs, **kw):
+def picker(funcs, args={}, **kw):
     img = Image(funcs, **kw)
     sites = {}
     for f in funcs:
         for x in img.disasm(f, f + 0x400):
             if x.mnemonic == "call" and x.op_str.startswith("0x"):
                 sites.setdefault(int(x.op_str, 16), []).append(x.address)
-    saved = P._call_sites, P.pattern_copies
+    saved = P._call_sites, P.pattern_copies, P._stack_args
+    P._stack_args = lambda img, f: args.get(f, 4)       # 4: nothing from the stack
     P._call_sites = lambda img, f: sites.get(f, [])
     P.pattern_copies = lambda img, name: [{"submit_classify": CLASSIFY, "autocomplete_enter": COMMIT}[name]]
     try:
         return P._picker(img)
     finally:
-        P._call_sites, P.pattern_copies = saved
+        P._call_sites, P.pattern_copies, P._stack_args = saved
 
 
 def refused(why, funcs, **kw):
@@ -161,6 +162,12 @@ def test_nothing_highlighted_has_to_close_and_send():
     refused(no, changed(ENTER, "mov qword ptr [rbx + 0x980], 2", "mov qword ptr [rbx + 0x980], 1"))
     refused(no, changed(ENTER, "call qword ptr [rip + 0x100]", "nop"))
     refused("picker_enter: expected 1, found 2", {**build(), FAR: enter()})
+
+
+def test_the_hooks_pass_on_the_registers_only():
+    for n in (5, None):        # None: a prologue _stack_args can't read
+        refused("picker_enter: 0x4000 reads more", build(), args={ENTER: n})
+        refused("picker_move: 0x5000 reads more", build(), args={MOVE: n})
 
 
 def test_the_table():

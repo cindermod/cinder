@@ -3434,6 +3434,9 @@ def _picker(img):
             or not any(re.match(rf"dword ptr \[\w+ \+ {kind:#x}\], ", o) for o in cmps) \
             or not any(op == "mov" and re.match(rf"\w+, qword ptr \[\w+ \+ {index:#x}\]$", o) for op, o in ops):
         raise PatchError(f"picker_move: {move:#x} does not move the picker's highlighted row")
+    for name, fn in (("picker_enter", enter), ("picker_move", move)):    # the hooks pass on three
+        if _stack_args(img, fn) != 4:
+            raise PatchError(f"{name}: {fn:#x} reads more than the registers' arguments ({_stack_args(img, fn)})")
     cache.update(enter=enter, move=move, state=state, index=index, kind=kind)
     return cache
 

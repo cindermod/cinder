@@ -92,8 +92,10 @@ bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
 // the rest. Not after the arrow keys: then the row was chosen on purpose. Tab and a click are not
 // touched, and neither are the pickers for a command's options (their kind is not "/").
 // docs/composer-submit-research.md section 8.
-using PickerEnter = void (__fastcall*)(uint8_t* pane, void* window, uint64_t cx);
-using PickerMove = void (__fastcall*)(uint8_t* pane, int64_t delta, uint64_t cx);
+// Both give back what Phoenix's function left in the register: they return nothing today, but a neighbour
+// in the same table returns a bool.
+using PickerEnter = uint64_t (__fastcall*)(uint8_t* pane, void* window, uint64_t cx);
+using PickerMove = uint64_t (__fastcall*)(uint8_t* pane, int64_t delta, uint64_t cx);
 PickerEnter g_orig_enter = nullptr;
 PickerMove g_orig_move = nullptr;
 int64_t g_picker_state = kNoField, g_picker_index = kNoField, g_picker_kind = kNoField;
@@ -118,20 +120,22 @@ bool highlight_nothing(uint8_t* pane) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-void __fastcall picker_move_hook(uint8_t* pane, int64_t delta, uint64_t cx) {
-    g_orig_move(pane, delta, cx);
+uint64_t __fastcall picker_move_hook(uint8_t* pane, int64_t delta, uint64_t cx) {
+    const uint64_t r = g_orig_move(pane, delta, cx);
     std::string text;
     uint64_t row = 0;
-    // The text is read from the pane itself, which also checks that this is the pane we know.
-    if (!pane || !ui_inject_pane_text(pane, cx, &text) || !lists_commands(pane, &row)) return;
-    g_moved_text = text;
-    g_moved_row = row;
+    // Only the "/" picker's text is read. Reading it also checks that this is the pane we know.
+    if (pane && lists_commands(pane, &row) && ui_inject_pane_text(pane, cx, &text)) {
+        g_moved_text = text;
+        g_moved_row = row;
+    }
+    return r;
 }
 
-void __fastcall picker_enter_hook(uint8_t* pane, void* window, uint64_t cx) {
+uint64_t __fastcall picker_enter_hook(uint8_t* pane, void* window, uint64_t cx) {
     std::string text;
     uint64_t row = 0;
-    if (pane && ui_inject_pane_text(pane, cx, &text) && lists_commands(pane, &row)) {
+    if (pane && lists_commands(pane, &row) && ui_inject_pane_text(pane, cx, &text)) {
         const bool chosen = !text.empty() && text == g_moved_text && row == g_moved_row;
         g_moved_text.clear();
         const size_t i = text.find_first_not_of(" \t\r\n");
@@ -142,7 +146,7 @@ void __fastcall picker_enter_hook(uint8_t* pane, void* window, uint64_t cx) {
                 vp_log("composer: Cinder command, the command picker's row %s", ok ? "skipped" : "could not be skipped");
         }
     }
-    g_orig_enter(pane, window, cx);
+    return g_orig_enter(pane, window, cx);
 }
 
 // Both or neither: without the arrow keys a bot command with a Cinder command's name could no longer be
