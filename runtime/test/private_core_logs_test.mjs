@@ -125,7 +125,7 @@ for (const f of ["core/vpcore.cpp", "platform/mac/main_mac.cpp"]) {
     check(`${f}: only the time and the cleaned line are written`, [...s.matchAll(/(?:fprintf\(g_log, |fwrite\()([^,]+)/g)].map(m => m[1]).sort(), ['"%02d:%02d:%02d.%03d "', "line"]);
 }
 // A second Discord doesn't touch the log: it would say what is in it for the first one, which goes on writing.
-for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "flock(fd", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "flock(lock", "open_log(cinder_dir())"]]) {
+for (const [f, only, open] of [["core/vpcore.cpp", "CreateMutexW(", "open_log(g_dir"], ["core/vpcore.cpp", "cinder_take_lock(", "open_log(dir.wstring()"], ["platform/mac/main_mac.cpp", "cinder_take_lock(", "open_log(cinder_dir())"]]) {
     const s = source(f);
     ok(`${f}: the log is opened after ${only}`, s.includes(only) && s.indexOf(open) > s.indexOf(only));
 }

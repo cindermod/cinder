@@ -20,6 +20,7 @@
 #include <io.h>
 #pragma comment(lib, "advapi32.lib")
 #else
+#include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -147,10 +148,29 @@ inline bool cinder_log_restart(int fd, const std::string& name, bool show_ids, b
     return true;
 }
 
+// Whether another Cinder writes to the same log now. alone: none. beside: one may (PTB beside stable, on Windows). unknown:
+// the lock or mutex that says so couldn't be had.
+enum class CinderLogUse { alone, beside, unknown };
+
+#ifndef _WIN32
+// The lock of this Cinder's folder, which goes with the process: a second Phoenix (a discord:// link opens one) hands its
+// arguments to the running one and exits.
+enum class CinderLock { mine, others, failed };
+inline CinderLock cinder_take_lock(const std::filesystem::path& file) {
+    int fd = open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+    if (fd < 0) return CinderLock::failed;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) return CinderLock::mine;   // (kept open)
+    const int why = errno;
+    close(fd);
+    return why == EWOULDBLOCK ? CinderLock::others : CinderLock::failed;
+}
+#endif
+
 // Opens Cinder's own log in its folder, after starting every old one there again. nullptr: something else is in its
-// place. alone: no other Cinder writes to this log now (PTB beside stable does). If one may, a line that says it shows ids
-// stays, as that one may still write them. refused: what nobody writes to, by its name under the folder. A channel's folder is there once, and not its logs.
-inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* own, bool show_ids, bool alone, std::vector<std::string>* refused) {
+// place, or use is unknown: then every log stays exactly as it is, as another Cinder may be writing to it. If one is beside
+// this one, a line that says the log shows ids stays, as that one may still write them. refused: what nobody writes to, by its name under the folder. A channel's folder is there once, and not its logs.
+inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* own, bool show_ids, CinderLogUse use, std::vector<std::string>* refused) {
+    if (use == CinderLogUse::unknown) return nullptr;
     CinderLogGot got = CinderLogGot::none;
     cinder_logs([&](const std::string& name) {
         if (name == own) return;
@@ -167,7 +187,7 @@ inline FILE* cinder_log_open(const std::filesystem::path& folder, const char* ow
     });
     int fd = cinder_log_open_fd(folder, own, true, &got);
     if (fd < 0) return nullptr;
-    if (!cinder_log_restart(fd, own, show_ids, show_ids || alone, true)) {
+    if (!cinder_log_restart(fd, own, show_ids, show_ids || use == CinderLogUse::alone, true)) {
 #ifdef _WIN32
         _close(fd);
 #else

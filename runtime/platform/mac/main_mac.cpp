@@ -169,7 +169,7 @@ bool g_log_ids = false;   // log-ids.txt is there: ids are shown
 void open_log(const std::filesystem::path& dir) {
     if (FILE* f = fopen((dir / "log-ids.txt").c_str(), "rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
-    g_log = cinder_log_open(dir, "cinder.log", g_log_ids, true, &refused);
+    g_log = cinder_log_open(dir, "cinder.log", g_log_ids, CinderLogUse::alone, &refused);
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
 
@@ -190,8 +190,7 @@ __attribute__((constructor)) void cinder_ctor() {
     // Phoenix is single-instance: a second process hands its arguments over and exits. Only the
     // first one gets Cinder (Windows: the Local\CinderCore mutex), and the log: a second one would start it
     // again, and say what is in it for the first one, which goes on writing.
-    int lock = open((cinder_dir() / "cinder.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0600);
-    const bool first = lock >= 0 && flock(lock, LOCK_EX | LOCK_NB) == 0;
+    const bool first = cinder_take_lock(cinder_dir() / "cinder.lock") == CinderLock::mine;
     if (first) open_log(cinder_dir());
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     g_start_main = first;

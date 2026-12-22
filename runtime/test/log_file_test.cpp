@@ -21,9 +21,9 @@ static void put(const fs::path& p, const std::string& t) { std::ofstream(p, std:
 static const std::string NOTE = std::string(cinder_log_note(false)) + "\n", MINE = "12:00 my own letter\n";
 
 // Opens vpcore.log in the folder and writes a line. What was refused, or "no log".
-static std::string run(const fs::path& folder, bool ids = false, bool alone = true) {
+static std::string run(const fs::path& folder, bool ids = false, CinderLogUse use = CinderLogUse::alone) {
     std::vector<std::string> refused;
-    FILE* f = cinder_log_open(folder, "vpcore.log", ids, alone, &refused);
+    FILE* f = cinder_log_open(folder, "vpcore.log", ids, use, &refused);
     if (f) { fprintf(f, "line\n"); fclose(f); }
     std::string out = f ? "written" : "no log";
     for (const auto& r : refused) out += " " + r;
@@ -57,9 +57,21 @@ int main(int argc, char** argv) {
         fs::path d = folder();
         const std::string shows = std::string(cinder_log_note(true)) + "\n";
         check("it says that it shows ids", {run(d, true), text(d / "vpcore.log")}, "written|" + shows + "line\n");
-        check("and goes on saying it while the first one may write them", {run(d, false, false), text(d / "vpcore.log")}, "written|" + shows + "line\nline\n");
+        check("and goes on saying it while the first one may write them", {run(d, false, CinderLogUse::beside), text(d / "vpcore.log")}, "written|" + shows + "line\nline\n");
         check("alone it starts again", {run(d), text(d / "vpcore.log")}, "written|" + NOTE + "line\n");
-        check("showing ids is said at once", {run(d, true, false), text(d / "vpcore.log")}, "written|" + shows + "line\n");
+        check("showing ids is said at once", {run(d, true, CinderLogUse::beside), text(d / "vpcore.log")}, "written|" + shows + "line\n");
+    }
+    {   // nobody knows whether another Cinder writes: nothing changes, not even an old log
+        fs::path d = folder();
+        const std::string shows = std::string(cinder_log_note(true)) + "\n", old = "2026-12-22 12:00:01,250 INFO old\n";
+        put(d / "vpcore.log", shows + "ids\n"); put(d / "launcher.log", old);
+        for (bool ids : {false, true})
+            check("without the lock the log stays", {run(d, ids, CinderLogUse::unknown), text(d / "vpcore.log"), text(d / "launcher.log")}, "no log|" + shows + "ids\n|" + old);
+#ifndef _WIN32
+        auto lock = [](const fs::path& p) { const CinderLock l = cinder_take_lock(p); return std::string(l == CinderLock::mine ? "mine" : l == CinderLock::others ? "others" : "failed"); };
+        fs::create_directory(d / "odd.lock");
+        check("the lock: a folder in its place, taken, taken already", {lock(d / "odd.lock"), lock(d / "core.lock"), lock(d / "core.lock")}, "failed|mine|others");
+#endif
     }
     {   // a symbolic link
         fs::path d = folder(), letter = d / "letter.txt";

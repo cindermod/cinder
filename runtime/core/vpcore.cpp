@@ -56,10 +56,10 @@ bool cinder_log_refused() { return g_log_refused; }
 
 // After the check that this is the only Cinder here: a second one would start the log again, and say what is in it for the
 // first one, which goes on writing.
-static void open_log(const std::wstring& dir, bool alone) {
+static void open_log(const std::wstring& dir, CinderLogUse use) {
     if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
     std::vector<std::string> refused;
-    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, alone, &refused);
+    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
     g_log_refused = !g_log;
     for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
 }
@@ -448,12 +448,12 @@ static DWORD WINAPI vp_main(LPVOID self) {
         return 0;
     }
     if (!g_dir.empty()) {
-        bool alone = true;   // the channels share one log
+        CinderLogUse use = core_mutex ? CinderLogUse::alone : CinderLogUse::unknown;   // the channels share one log
         for (int i = 0; i < 3; i++) {
             if (i == core) continue;
-            if (HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, kCores[i])) { alone = false; CloseHandle(h); }
+            if (HANDLE h = OpenMutexW(SYNCHRONIZE, FALSE, kCores[i])) { if (core_mutex) use = CinderLogUse::beside; CloseHandle(h); }
         }
-        open_log(g_dir, alone);
+        open_log(g_dir, use);
     }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
@@ -725,11 +725,11 @@ __attribute__((constructor)) static void cinder_linux_init() {
     if (!ours) return;
     bool second = false;
     if (std::filesystem::path dir = plat::data_dir(); !dir.empty()) {
-        // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
-        // arguments to the running client and exits. The lock goes with the process.
-        int fd = open((dir / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) { close(fd); second = true; }
-        if (!second) open_log(dir.wstring(), true);
+        // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log
+        // is left as it is.
+        const CinderLock lock = cinder_take_lock(dir / "core.lock");
+        second = lock == CinderLock::others;
+        if (!second) open_log(dir.wstring(), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
     }
     load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
