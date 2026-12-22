@@ -138,6 +138,9 @@ pub struct Found {
     pub fields: Fields,
     /// (symbol name or "fields", why): the finders' errors, then the scan's notes (Scan::note).
     pub errors: Vec<(String, String)>,
+    /// (symbol name, why) for the symbols this build does not have (Miss::Absent): left out of
+    /// `errors` and of the map, as phxpatch does; `check` shows why.
+    pub absent: Vec<(String, String)>,
     /// Per finder (symbol name, or "fields #k"): (start, seconds) from the start of the scan.
     pub times: Vec<(String, f64, f64)>,
 }
@@ -333,14 +336,14 @@ pub fn scan(img: &crate::image::Elf, only: Option<&[String]>, index_first: bool,
         drop(lent);
     }
     drop(on);
-    let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), times };
+    let mut found = Found { symbols: Vec::new(), fields: Vec::new(), errors: Vec::new(), absent: Vec::new(), times };
     for (i, slot) in syms.into_iter().enumerate() {
         let (r, t) = slot.expect("every symbol ran");
         let name = todo[i].0;
         found.times.push((name.to_string(), t.0, t.1));
         match r {
             Ok(rva) => found.symbols.push((name.to_string(), rva, s.head(rva))),
-            Err(Miss::Absent(_)) => {}
+            Err(Miss::Absent(m)) => found.absent.push((name.to_string(), m)),
             Err(Miss::Error(m)) => found.errors.push((name.to_string(), m)),
         }
     }
