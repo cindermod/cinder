@@ -1,6 +1,6 @@
 # Write one plugin for desktop and phone
 
-Build **DraftPrefix**, a plugin that adds `[Note]` or `[Question]` to text you send. Turn it on from a message menu or the plugin settings. It leaves existing messages alone. The tests use invented messages in memory and need no Discord account.
+Build **DraftPrefix**, a plugin that adds `[Note]` or `[Question]` to text you send. Enable DraftPrefix in Plugins first. Then turn the prefix on from the message menu or its settings. It leaves existing messages alone. The tests use invented messages in memory and need no Discord account.
 
 The same TypeScript file runs on each host that offers the message hook. A **host** is the part of Cinder that connects JavaScript to a particular client. A Windows desktop and a phone can expose different features even when both use ARM64. Choose the feature you need. Let the host choose how to render it.
 
@@ -87,6 +87,8 @@ At the deadline, completed changes survive. An unfinished ordinary handler loses
 So a missing `message.cancel` only means that this host can't promise to hold a message at Enter. The hook still runs on the request, and a cancel there still counts. See [`onBeforeMessageSend`](../writing-plugins.md) and the [cancellation tests](../../runtime/test/cancel_test.mjs).
 
 ## 4. Check the behavior without a client
+
+For a quick compatibility table, [check a single plugin file](checking.md). This executes the file, so review unfamiliar code first. Use the tests below to check what the example actually does.
 
 ```sh
 node runtime/test/run_all.mjs portable_plugin host_test privacy_test later_test cancel_test
