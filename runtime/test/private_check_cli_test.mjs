@@ -154,12 +154,22 @@ const missing = path.join(dir, "gone", NAME), wrong = [["--range", `${NAME}..HEA
 check("errors have a sentence of their own", wrong.map(a => run(a)).map(e => [e.code, e.text.trim().split("\n").length]), wrong.map(() => [2, 1]));
 check("also those of the title check", [run(["--range", `${NAME}..HEAD`], TITLE).code, run(["--file", missing], TITLE).code], [2, 2]);
 check("outside a repository", run(["--staged"], CHECK, dir).code, 2);
-const link = path.join(dir, "link");
-let linked = true;
-try { fs.symlinkSync(TOOLS, link, "junction"); } catch { linked = false; }
-if (linked) {
-    check("started through a link", run(["--message", file], path.join(link, "private-check.mjs")).code, 1);
-    fs.unlinkSync(link);   // only the link: the temporary folder is removed at the end
-}
+// Both ends of the link are in the temporary folder. Another program makes it: Node lets a test that is kept in its folder make none.
+const target = path.join(dir, "copy"), marker = path.join(target, "marker.txt"), holder = tempDir();
+fs.mkdirSync(target);
+fs.copyFileSync(CHECK, path.join(target, "private-check.mjs"));
+fs.writeFileSync(marker, "here");
+const makeLink = link => {
+    const r = process.platform === "win32" ? start("cmd", ["/d", "/c", "mklink", "/J", link, target], dir) : start("ln", ["-s", target, link], dir);
+    return [r.status, fs.lstatSync(link).isSymbolicLink(), fs.existsSync(path.join(link, "marker.txt"))];
+};
+const link = path.join(dir, "link"), inside = path.join(holder, "link");
+check("two links to the copy", [makeLink(link), makeLink(inside)], [[0, true, true], [0, true, true]]);
+check("started through a link", run(["--message", file], path.join(link, "private-check.mjs")).code, 1);
+// Taking away a link, or a folder with one in it (as the clean-up of a test does), leaves alone what it leads to.
+fs.unlinkSync(link);
+check("the link is gone, its target isn't", [fs.existsSync(link), fs.readFileSync(marker, "utf8")], [false, "here"]);
+fs.rmSync(holder, { recursive: true, maxRetries: 5 });
+check("the same for a folder with a link in it", [fs.existsSync(holder), fs.readdirSync(target).sort(), fs.readFileSync(marker, "utf8")], [false, ["marker.txt", "private-check.mjs"], "here"]);
 check("no part of a detail is in any output", [leaks, runs > 20], [0, true]);
 done();

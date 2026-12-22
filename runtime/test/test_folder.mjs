@@ -16,8 +16,11 @@ export function makeFolder() {
         TEMP: tmp, TMP: tmp, TMPDIR: tmp,
     };
     for (const d of Object.values(env)) fs.mkdirSync(d, { recursive: true });
-    const flags = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${root}`, "--allow-child-process", "--allow-worker",
-        "--disable-warning=SecurityWarning", "--disable-warning=ExperimentalWarning"];   // (they warn about the flags themselves)
+    // Node warns about the permission flags themselves. Newer ones hand the flags on to every Node a test starts, but not
+    // these two, so they are in NODE_OPTIONS too: a test that compares all a program prints would find four warnings in it.
+    const quiet = ["--disable-warning=SecurityWarning", "--disable-warning=ExperimentalWarning"];
+    env.NODE_OPTIONS = [process.env.NODE_OPTIONS, ...quiet].filter(Boolean).join(" ");
+    const flags = ["--permission", "--allow-fs-read=*", `--allow-fs-write=${root}`, "--allow-child-process", "--allow-worker", ...quiet];
     if (process.allowedNodeEnvironmentFlags.has("--allow-net")) flags.push("--allow-net");   // (Node 25 and later ask for it)
     return {
         flags,
