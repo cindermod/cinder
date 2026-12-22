@@ -39,6 +39,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 #pragma comment(lib, "user32.lib")
@@ -89,7 +90,8 @@ struct State {
     RECT btn[kBtnCount]{};
     int hot = -1, down = -1;
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
-    std::wstring status, phoenix, installed, version;
+    std::wstring status, installed, version;
+    std::wstring phoenix, phoenix_dir;   // "2.0.7 (Cinder's own copy)", empty: none; and its folder
     bool status_error = false, status_ok = false;
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
@@ -136,28 +138,6 @@ std::wstring widen(const std::string& s) {
     std::wstring w(n, 0);
     MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), w.data(), n);
     return w;
-}
-
-// Newest complete Discord Phoenix folder (%LOCALAPPDATA%\Discord\phoenix-<a.b.c>, DiscordPTB with
-// DiscordPTB.exe, ...), as "a.b.c".
-std::wstring find_phoenix(int ch) {
-    std::wstring dir = local_app() + L"\\" + kDiscordDir[ch] + L"\\";
-    WIN32_FIND_DATAW fd;
-    HANDLE h = FindFirstFileW((dir + L"phoenix-*").c_str(), &fd);
-    if (h == INVALID_HANDLE_VALUE) return {};
-    std::wstring best;
-    unsigned long long best_v = 0;
-    do {
-        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
-        std::wstring name = fd.cFileName;
-        unsigned a = 0, b = 0, c = 0;
-        if (swscanf_s(name.c_str(), L"phoenix-%u.%u.%u", &a, &b, &c) != 3) continue;
-        if (!exists(dir + name + L"\\" + kDiscordExe[ch])) continue;
-        unsigned long long v = ((unsigned long long)a << 40) | ((unsigned long long)b << 32) | c;
-        if (v >= best_v) { best_v = v; best = name.substr(8); }
-    } while (FindNextFileW(h, &fd));
-    FindClose(h);
-    return best;
 }
 
 // ---- payload --------------------------------------------------------------------------------
@@ -394,6 +374,170 @@ void start_watcher(const std::wstring& exe, const std::wstring& dir) {
     }
 }
 
+// ---- launcher.json --------------------------------------------------------------------------
+// One JSON object, written by install.ps1 and the launcher. This installer needs three strings of it
+// and changes one, so everything else in the file stays as it is.
+std::string read_text(const std::wstring& path) {
+    std::string s;
+    HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (f == INVALID_HANDLE_VALUE) return s;
+    char buf[4096];
+    DWORD n = 0;
+    while (s.size() < (1u << 20) && ReadFile(f, buf, sizeof buf, &n, nullptr) && n > 0) s.append(buf, n);
+    CloseHandle(f);
+    return s.compare(0, 3, "\xEF\xBB\xBF") == 0 ? s.substr(3) : s;
+}
+
+// The text of the value of a member of the outermost object: s[from, to). The last one counts when a
+// name is there twice, as in Python.
+bool json_member(const std::string& s, const std::string& name, size_t* from, size_t* to) {
+    auto space = [&](size_t i) { while (i < s.size() && strchr(" \t\r\n", s[i])) i++; return i; };
+    auto after_string = [&](size_t i) {   // i at the opening quote
+        for (i++; i < s.size() && s[i] != '"'; i++) if (s[i] == '\\') i++;
+        return std::min(i + 1, s.size());
+    };
+    bool found = false;
+    size_t i = space(0);
+    if (i >= s.size() || s[i] != '{') return false;
+    for (i = space(i + 1); i < s.size() && s[i] == '"'; i = space(i + 1)) {
+        size_t end = after_string(i);
+        std::string key = s.substr(i + 1, end - i - 2);
+        i = space(end);
+        if (i >= s.size() || s[i] != ':') return found;
+        size_t value = i = space(i + 1), last = i;
+        for (int depth = 0; i < s.size() && (depth || (s[i] != ',' && s[i] != '}'));) {
+            if (s[i] == '"') { last = i = after_string(i); continue; }
+            if (s[i] == '{' || s[i] == '[') depth++;
+            if (s[i] == '}' || s[i] == ']') depth--;
+            if (!strchr(" \t\r\n", s[i++])) last = i;
+        }
+        if (i >= s.size()) return false;   // cut off
+        if (key == name) { *from = value; *to = last; found = true; }
+        if (s[i] != ',') break;
+    }
+    return found;
+}
+
+std::wstring json_string(const std::string& s, const std::string& name) {
+    size_t a, b;
+    if (!json_member(s, name, &a, &b) || b - a < 2 || s[a] != '"') return {};
+    std::wstring raw = widen(s.substr(a + 1, b - a - 2)), out;
+    for (size_t i = 0; i < raw.size(); i++) {
+        if (raw[i] != L'\\' || i + 1 >= raw.size()) { out += raw[i]; continue; }
+        wchar_t c = raw[++i];
+        if (c == L'u' && i + 4 < raw.size()) { out += (wchar_t)wcstoul(raw.substr(i + 1, 4).c_str(), nullptr, 16); i += 4; }
+        else out += c == L'n' ? L'\n' : c == L't' ? L'\t' : c == L'r' ? L'\r' : c == L'b' ? L'\b' : c == L'f' ? L'\f' : c;
+    }
+    return out;
+}
+
+std::wstring launcher_json(int ch) { return cinder_home(ch) + L"\\launcher.json"; }
+
+// "source": the Phoenix folder the launcher uses, when it is not Discord's own.
+bool set_launcher_source(int ch, const std::wstring& dir) {
+    std::string s = read_text(launcher_json(ch)), v = "\"";
+    if (s.empty() && !exists(launcher_json(ch))) s = "{}";
+    int n = WideCharToMultiByte(CP_UTF8, 0, dir.data(), (int)dir.size(), nullptr, 0, nullptr, nullptr);
+    std::string d(n, 0);
+    WideCharToMultiByte(CP_UTF8, 0, dir.data(), (int)dir.size(), d.data(), n, nullptr, nullptr);
+    for (char c : d) { if (c == '\\') v += c; v += c; }   // a path has no quotes or control characters
+    v += '"';
+    size_t a, b;
+    if (json_member(s, "source", &a, &b)) s.replace(a, b - a, v);
+    else {
+        size_t open = s.find_first_not_of(" \t\r\n");
+        if (open == std::string::npos || s[open] != '{') return false;   // not an object: left alone
+        size_t next = s.find_first_not_of(" \t\r\n", open + 1);
+        s.insert(open + 1, "\"source\": " + v + (next != std::string::npos && s[next] == '}' ? "" : ", "));
+    }
+    std::wstring tmp = launcher_json(ch) + L".new";
+    make_dirs(cinder_home(ch));
+    return write_file(tmp, (const uint8_t*)s.data(), s.size()) && MoveFileExW(tmp.c_str(), launcher_json(ch).c_str(), MOVEFILE_REPLACE_EXISTING);
+}
+
+// ---- Phoenix --------------------------------------------------------------------------------
+std::wstring discord_dir(int ch) { return local_app() + L"\\" + kDiscordDir[ch]; }
+
+bool same_folder(const std::wstring& a, const std::wstring& b) {
+    auto full = [](const std::wstring& p) {
+        wchar_t out[MAX_PATH * 2];
+        DWORD n = GetFullPathNameW(p.c_str(), MAX_PATH * 2, out, nullptr);
+        std::wstring r = n && n < MAX_PATH * 2 ? std::wstring(out, n) : p;
+        while (!r.empty() && (r.back() == L'\\' || r.back() == L'/')) r.pop_back();
+        return r;
+    };
+    return _wcsicmp(full(a).c_str(), full(b).c_str()) == 0;
+}
+
+// Newest complete Phoenix in a folder (phoenix-<a.b.c> with Discord.exe, DiscordPTB.exe, ...), as "a.b.c".
+std::wstring newest_phoenix(std::wstring dir, int ch) {
+    if (dir.empty()) return {};
+    dir += L"\\";
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"phoenix-*").c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return {};
+    std::wstring best;
+    unsigned long long best_v = 0;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) continue;
+        std::wstring name = fd.cFileName;
+        unsigned a = 0, b = 0, c = 0;
+        if (swscanf_s(name.c_str(), L"phoenix-%u.%u.%u", &a, &b, &c) != 3) continue;
+        if (!exists(dir + name + L"\\" + kDiscordExe[ch])) continue;
+        unsigned long long v = ((unsigned long long)a << 40) | ((unsigned long long)b << 32) | c;
+        if (v >= best_v) { best_v = v; best = name.substr(8); }
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+    return best;
+}
+
+// The Phoenix the launcher will use, and its folder: the one launcher.json names while it is there,
+// else Discord's own, else the copy install.ps1 downloaded into Cinder's folder (its marker file says
+// so). Never a folder that only happens to be called phoenix.
+struct Phoenix { std::wstring version, dir, whose; };
+Phoenix find_phoenix(int ch) {
+    std::wstring named = json_string(read_text(launcher_json(ch)), "source"), own = cinder_home(ch) + L"\\phoenix";
+    auto marked = [](const std::wstring& dir) { return exists(dir + L"\\.cinder-phoenix"); };
+    for (const std::wstring& dir : {named, discord_dir(ch), own}) {
+        std::wstring v = newest_phoenix(dir, ch);
+        if (v.empty()) continue;
+        if (same_folder(dir, discord_dir(ch))) return {v, dir, L"installed by Discord"};
+        if (marked(dir)) return {v, dir, L"Cinder's own copy"};
+        if (dir == named) return {v, dir, L"in " + dir};
+    }
+    return {};
+}
+
+// The launcher looks in Discord's own folder unless launcher.json names another: make sure it uses the
+// one shown here (Cinder's own copy, after launcher.json went away; Discord's, when the folder
+// launcher.json names is gone).
+void remember_phoenix() {
+    if (S.phoenix_dir.empty()) return;
+    std::wstring named = json_string(read_text(launcher_json(S.channel)), "source");
+    if (!same_folder(named.empty() ? discord_dir(S.channel) : named, S.phoenix_dir)) set_launcher_source(S.channel, S.phoenix_dir);
+}
+
+// An install.ps1 install that opens Discord's links in Cinder (launcher.json url_handler): Discord
+// points discord:// at its own exe each time it starts, which is Cinder's build. The watcher puts it
+// back every round (launcher/cinder.py reassert_url_handler), but it is stopped here and starts again
+// only after the patch. As there: only over a value that points into Cinder's folder.
+void restore_url_handler() {
+    std::string cfg = read_text(launcher_json(S.channel));
+    std::wstring home = cinder_home() + L"\\";
+    for (auto [name, sub] : {std::pair{"url_handler", L"Software\\Classes\\discord\\shell\\open\\command"},
+                             std::pair{"url_icon", L"Software\\Classes\\discord\\DefaultIcon"}}) {
+        std::wstring want = json_string(cfg, name);
+        wchar_t now[2048];
+        DWORD n = sizeof now;
+        if (want.empty() || RegGetValueW(HKEY_CURRENT_USER, sub, nullptr, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) continue;
+        std::wstring is = now;
+        bool ours = std::search(is.begin(), is.end(), home.begin(), home.end(),
+                                [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }) != is.end();
+        if (want != is && ours)
+            RegSetKeyValueW(HKEY_CURRENT_USER, sub, nullptr, REG_SZ, want.c_str(), (DWORD)((want.size() + 1) * sizeof(wchar_t)));
+    }
+}
+
 // ---- work (runs on a worker thread) ---------------------------------------------------------
 void post_status(const std::wstring& s) { PostMessageW(S.wnd, kMsgStatus, 0, (LPARAM) new std::wstring(s)); }
 void post_percent(int pct) { PostMessageW(S.wnd, kMsgPercent, (WPARAM)pct, 0); }
@@ -485,6 +629,8 @@ std::wstring do_install(bool desktop) {
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
     for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
     DeleteFileW((cinder_home() + L"\\update.json").c_str());
+    remember_phoenix();
+    restore_url_handler();
 
     post_status(L"Adding Cinder to the Start Menu...");
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
@@ -606,14 +752,16 @@ DWORD WINAPI worker(LPVOID p) {
 
 void refresh() {
     // Offer the channels whose Discord is installed, and any with a Cinder to repair or remove.
-    for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).empty() || !installed_version(c).empty();
+    for (int c = 0; c < kChannels; c++) S.offered[c] = !find_phoenix(c).version.empty() || !installed_version(c).empty();
     if (!S.offered[S.channel]) {   // the default (stable) when nothing else is: the "not installed" message
         int first = 0;
         while (first < kChannels && !S.offered[first]) first++;
         S.channel = first < kChannels ? first : 0;
         S.offered[S.channel] = true;
     }
-    S.phoenix = find_phoenix(S.channel);
+    Phoenix p = find_phoenix(S.channel);
+    S.phoenix = p.version.empty() ? L"" : p.version + L" (" + p.whose + L")";
+    S.phoenix_dir = p.dir;
     S.installed = installed_version(S.channel);
     S.version = payload_version();
 }

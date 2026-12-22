@@ -312,6 +312,12 @@ default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a m
 script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
 it cannot be undone. `--keep-phoenix` always keeps it.
 
+**CinderInstaller.exe** downloads nothing and uses the Phoenix the installed launcher uses: the folder
+`launcher.json` names (`source`) while a Phoenix is in it, else Discord's own, else the copy
+install.ps1 downloaded into Cinder's folder (it has the marker). Its window says which: "installed by
+Discord", "Cinder's own copy" or "in <folder>". When the launcher would look elsewhere (`launcher.json`
+is gone, or the folder it names is), the installer writes that one value.
+
 ## Discord's access gate
 
 Phoenix shows "No Access" to accounts Discord has not let in.
@@ -589,6 +595,10 @@ What several files need is kept in one place where they can share code:
   and `install-linux.sh` (`pkgs_for`) are standalone shell, so they keep their own
   copies, and `patcher/tests/test_pkg_hints.py` runs them with each package manager stubbed and
   compares the results.
+
+CinderInstaller.exe's choice of Phoenix, and what it writes to `launcher.json` and `discord://`:
+`installer\tests\phoenix_test.cmd` (Windows with Visual Studio's C++ tools; temp folders and a registry
+key of its own).
 
 ### A real install from local files (testing only)
 
