@@ -3,6 +3,9 @@
 Start with [the two-minute test](#your-first-plugin), [add a menu action](#add-a-message-menu-action)
 or [port a Vencord plugin](#port-a-vencord-plugin). You can do all three without opening Discord.
 
+To write one that also runs on a phone, follow [one plugin for desktop and phone](portable-plugin/README.md): a setting, a send hook and a menu
+action, with a test on made-up hosts.
+
 ## Your first plugin
 
 Run commands from the repository root with Node.js and npm installed. The first three steps use a
@@ -43,6 +46,11 @@ These are the steps behind those commands and how to try the result in Discord.
    before relying on context menus, slash commands or toasts.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
+   People share that file when they ask for help: never log what somebody typed or received, names or ids.
+   An error is logged as its kind, a status number and the place in the code. Its text can have an address or a
+   piece of an answer in it, so only what the JavaScript engine itself says is there ("cannot read property of
+   undefined"), without the name. The place in the code leads to that. The same goes for a thrown text or an object after the first
+   text of `console.warn` and `console.error`. While you try something out, `console.log` shows objects whole.
 
 A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
 (see the table below).
@@ -314,7 +322,7 @@ Imports use Vencord's paths. What exists:
 | `@api/Http` | `addHttpInterceptor("request" \| "response" \| "block" \| "url", "METHOD /route", fn)` (Cinder only, see below) |
 | `@api/Assets` | `addAssetOverride(path, replacement)` / `removeAssetOverride(path)` / `assetOverridesSupported()` / `assetOverridesPlatformSupported()` (Cinder only, Windows only): another file in place of one of Phoenix's embedded assets, by path (`"lottie/icons/Gif.json"`, `"rive/GlowButton.riv"`). `replacement` is another embedded path (`"lottie/icons/Gift.json"` or `{ path }`, in the same asset folder as `path`, else the asset loads as it is) or the file's contents as text (`{ data: "<svg ...>" }`: text assets such as SVG or lottie JSON only, not binary files; up to 8 MiB). An override belongs to the plugin that added it: another plugin's `removeAssetOverride` leaves it, and where two plugins override one path the later add wins. Phoenix keeps an icon it has drawn (per path and size), so an override reaches what is drawn after it is in: icons already on screen change after a restart. A native plugin that has to be in from the first frame registers in C++ instead: `static AssetOverride x{"PluginName", path, replacement};` (`core/asset_overrides.h`), in place when that plugin is on at Discord's start, so turning it on or off shows after a restart |
 | `@api/LoadingQuotes` | `setLoadingQuotes(id, quotes, { discord })` / `removeLoadingQuotes(id)` / `loadingQuotesSupported()` / `loadingQuotesPlatformSupported()` (Cinder only, Windows only: the last says whether this platform can show them at all): the quotes Phoenix's connecting screen shows in its "Did you know" tip. Every source's quotes go in one pool (plus Discord's own tips when a source passes `discord: true`); a pick stays the same for the whole screen. Use your plugin's name as `id`: the pool is saved in settings.json and shown at the next start before plugins run, then only for sources whose plugin is on. Plain text, up to 1000 quotes of 1000 bytes. `setLoadingQuotes` returns false on a build without the hook |
-| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` and their own timers included, for up to 5 s while the request waits; other plugins' JS waits meanwhile (their timers don't run then), so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` keeps the message from being sent (see `onBeforeMessageSend` below). `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
+| `@api/MessageEvents` | `addMessagePreSendListener`, `addMessagePreEditListener` (and the remove functions), as in Vencord. Async listeners are awaited, `fetch` and their own timers included, for up to 5 s while the request waits; other plugins' JS waits meanwhile (their timers don't run then), so keep it to opt-in work like Translate's auto-translate. `{ cancel: true }` keeps the message from being sent (see `onBeforeMessageSend` below, and [slow handlers](portable-plugin/README.md#slow-handlers) for other hosts). `addMessageClickListener(fn)` gets the clicks `onMessageClick` gets (see below) |
 | `@api/Upload` | `openFile({ title })` (the Windows Open dialog: `{ name, data: ArrayBuffer }` or `null`), `uploadFiles(channelId, files)`, `sendFiles(channelId, files, content, extra)`, `addFilesToMessage(channelId, messageId, files)`, `fetchMessage(channelId, messageId)`, `contentTypeOf(name)` (Cinder only; files are `{ name, data }` or `File`s) |
 | `@api/MessageDecorations` | `addMessageDecoration(id, fn)`, `removeMessageDecoration(id)` (text after the time in a message's header, see below) |
 | `@api/Badges` | `addProfileBadge(badge)`, `removeProfileBadge(badge)`, `BadgePosition` (profile badges: `description`, `iconSrc`, `link`, `position`, `shouldShow({ userId, guildId })`, `getBadges(...)`; `name`, `rarity` (`BadgeRarity`) and `largeIconSrc` are used in "Your badges", the list that opens when you click a badge on your own profile). `iconSrc` must be on `cdn.discordapp.com` or be a Discord badge icon hash; `component` and `onClick` are not supported. `guildId` is the open server (Phoenix fetches profiles without one). Badges show when Phoenix next fetches the profile |
@@ -391,6 +399,10 @@ that is still waiting, a `fetch` answer that arrives later, or a listener it for
 `setTimeout` or `setInterval` from that code returns an id but never fires, so a poll loop ends
 there (`vpcore.log` has a debug line for each). Only `stop()` itself can set timers then. A timer
 that `stop()` set runs, but it cannot set another.
+
+A setting that does nothing is worse than a missing one, and `runtime/test/deadsettings_test.mjs` fails for it. For one of
+Vencord's that Cinder can't do yet, write why: `unavailable: "Not on Cinder yet: ..."`. Its page then shows it disabled, with
+that sentence. One that has no meaning here is better left out.
 
 Settings code (`onChange`, `hidden()`, `disabled()`, a `COMPONENT` setting) also runs while the
 plugin is off. It counts as the plugin's only while the plugin is on; otherwise its timers belong to
@@ -489,6 +501,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   disabled at the ends). Each click closes the menu, as Phoenix's items do: no dragging. `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
+- Taking one of Phoenix's stock items out of `children` hides it. Report, Copy ID, and items about safety
+  or blocked users always stay. Name the ids in `hidesMenuItems: ["edit", "reply"]` as well: on a phone the
+  plugin's settings then say "This plugin hides: edit, reply", and it can hide nothing else there.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
   (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server

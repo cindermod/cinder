@@ -27,7 +27,7 @@ const C = bootCinder({
     toast: (m) => { toasts.push(String(m)); return true; },
     pluginEnabled: name => enabled.get(name) ?? false,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { without: ["runJobs", "waitIO"], allowErrors: /listener failed|http req:|boom/ });
+}, { without: ["runJobs", "waitIO"], allowErrors: /listener failed|Listener encountered|http (req|block):|boom/ });
 check("a host that answers later", [C.host.has("wait"), C.host.full()], [false, true]);
 
 const gates = {};
