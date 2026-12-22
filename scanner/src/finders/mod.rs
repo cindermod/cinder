@@ -151,7 +151,7 @@ pub struct Registry {
 /// What to look for in this kind of build.
 pub fn registry(img: &dyn crate::image::Image) -> Registry {
     match img.system() {
-        "win-x64" => Registry { symbols: windows::symbols(), fields: &[], tables: Some(&windows::TABLES), check: windows::check },
+        "win-x64" => Registry { symbols: windows::symbols(), fields: windows::fields::FIELDS, tables: Some(&windows::TABLES), check: windows::check },
         _ => Registry { symbols: SYMBOLS, fields: FIELDS, tables: None, check: |_, _, _| Ok(()) },
     }
 }
@@ -196,6 +196,19 @@ fn look(s: &Scan, name: &str, finder: Finder) -> (R<u64>, Option<Fallback>) {
     match found.and_then(|rva| guarded(name, || (registry(s.img).check)(s, name, rva)).map(|_| rva)) {
         Ok(rva) => (Ok(rva), fallback),
         Err(m) => (Err(m), None),
+    }
+}
+
+/// `look`, once per scan: a field finder may ask for a symbol before its turn.
+fn looked(s: &Scan, name: &str, finder: Finder) -> (R<u64>, Option<Fallback>) {
+    s.memo(&format!("symbol/{name}"), || Ok(look(s, name, finder))).map_or_else(|m| (Err(m), None), |r| (*r).clone())
+}
+
+/// The symbol as the map will have it: by its finder or a rule, and checked.
+pub fn resolve(s: &Scan, name: &str) -> R<u64> {
+    match registry(s.img).symbols.iter().find(|x| x.0 == name) {
+        Some(x) => looked(s, name, x.2).0,
+        None => Err(Miss::Error(format!("cinder-scan does not look for {name}"))),
     }
 }
 
@@ -327,7 +340,7 @@ pub fn scan(img: &dyn crate::image::Image, only: Option<&[String]>, index_first:
     let run = |job: Job| -> (Done, (f64, f64)) {
         let t = std::time::Instant::now();
         let d = match job {
-            Job::Sym(i) => { let (r, fallback) = look(&s, todo[i].0, todo[i].2); Done::Sym(r, fallback) }
+            Job::Sym(i) => { let (r, fallback) = looked(&s, todo[i].0, todo[i].2); Done::Sym(r, fallback) }
             Job::Fields(k) => Done::Fields(guarded("fields", || (fields[k].0)(&s))),
         };
         (d, ((t - t_scan).as_secs_f64(), t.elapsed().as_secs_f64()))

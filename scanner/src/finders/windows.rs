@@ -21,12 +21,15 @@ use std::sync::{Arc, OnceLock};
 
 pub mod clicks;
 pub mod field_state;
+pub mod fields;
 pub mod menu;
 pub mod modal;
 pub mod picture;
+pub mod plugins;
 pub mod runtime;
 pub mod settings;
 pub mod ui;
+pub mod user_menu;
 
 pub const TABLES: Tables = Tables { patterns: crate::tables::win_x64::PATTERNS, anchors: crate::tables::win_x64::ANCHORS, arch: &patterns::X64 };
 
@@ -89,8 +92,14 @@ const LAST: &[Symbol] = &[
     ("theme_tokens_json", "data", modal::data_symbol),
     ("click_msg_edit_handler", "clicks", clicks::symbol),
     ("click_msg_reply_handler", "clicks", clicks::symbol),
+    ("reset_composer", "composer", plugins::symbol),
+    ("msg_text_build", "message text", plugins::symbol),
     ("ui_site_settings_footer", "sites", ui::site),
     ("rust_alloc", "runtime", runtime::symbol),
+    ("menu_user_kind_build", "user menu", user_menu::symbol),
+    ("menu_user_build_guild", "user menu", user_menu::symbol),
+    ("menu_user_build_members", "user menu", user_menu::symbol),
+    ("char_counter_props", "char counter", plugins::symbol),
     ("modal_open", "modal", modal::symbol),
     ("modal_close", "modal", modal::symbol),
     ("client_mods_false", "data", modal::data_symbol),
@@ -101,6 +110,16 @@ const LAST: &[Symbol] = &[
 
 /// phxpatch's NATIVE_FALLBACKS that are ported: what finds a symbol where its pattern fits nothing.
 const FALLBACKS: &[(&str, Finder)] = &[
+    ("channel_list_item", plugins::symbol),
+    ("char_counter_render", plugins::symbol),
+    ("dm_order_rebuild", plugins::symbol),
+    ("dm_order_update", plugins::symbol),
+    ("dm_sort_key", plugins::symbol),
+    ("hover_bar_render", plugins::symbol),
+    ("menu_user_build", user_menu::symbol),
+    ("menu_user_collect", user_menu::symbol),
+    ("rich_text_set_text", plugins::symbol),
+    ("spotify_auto_pause_poll", plugins::symbol),
     ("click_hitbox_is_hovered", clicks::symbol),
     ("entity_read_rich_text", clicks::symbol),
     ("paint_svg", ui::symbol),
@@ -147,12 +166,11 @@ pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
 
 /// The NATIVE_FALLBACKS that are not: where their pattern fits nothing, phxpatch may still find them.
 const NOT_PORTED: &[&str] = &[
-    "channel_list_item", "char_counter_render", "composer_plus_clicked", "dm_order_rebuild", "dm_order_update", "dm_row_render", "dm_sort_key",
-    "header_author_name", "header_time_build", "hover_bar_render", "member_row_a", "member_row_b", "member_row_c", "menu_chain_icon",
+    "composer_plus_clicked", "dm_row_render", "header_author_name", "header_time_build", "member_row_a", "member_row_b", "member_row_c", "menu_chain_icon",
     "menu_chain_item_new", "menu_chain_push", "menu_chain_set_click", "menu_finish", "menu_guild_click", "menu_guild_finish", "menu_guild_item_new",
-    "menu_profile_actions_build", "menu_role_item", "menu_role_open", "menu_user_build", "menu_user_collect", "message_notice_new",
-    "profile_roles_section", "reset_composer", "rich_text_set_text", "rtc_panel_text", "shown_notice_clear", "shown_notice_dismiss_click",
-    "spotify_auto_pause_poll", "voice_name_leaf", "volume_to_slider_position",
+    "menu_profile_actions_build", "menu_role_item", "menu_role_open", "message_notice_new",
+    "profile_roles_section", "rtc_panel_text", "shown_notice_clear", "shown_notice_dismiss_click",
+    "voice_name_leaf", "volume_to_slider_position",
 ];
 
 /// `_native_symbols`: a symbol by its pattern, else by its fallback.

@@ -1,5 +1,5 @@
 """Checks cinder-scan against the Python scan on a Windows build: the map it writes must be, byte for
-byte, the one phxpatch.py's finders give for the same symbols, at every thread count.
+byte, the one phxpatch.py's finders and fields.py give for the same symbols, at every thread count.
 
     python scanner/tests/golden_win.py <cinder-scan> <Discord.exe> [--only a,b] [--threads "1 4 19"]
         [--map <map.json>] [--patcher <folder>] [--save <map.json>]
@@ -7,8 +7,8 @@ byte, the one phxpatch.py's finders give for the same symbols, at every thread c
 The reference is a live run of the Python scan (--patcher: the folder with phxpatch.py, default this
 checkout's; it needs patcher/requirements-scan.txt), or with --map a map made earlier: a
 vp-symbols.json, a published patch map, or what --save wrote. The build is checked against the
-hash a patch map names. --only compares those symbols, else every symbol cinder-scan looks for on this
-build (it has no fields for Windows yet, so none are compared); a symbol the reference has and cinder-scan does not look for,
+hash a patch map names. --only compares those symbols and no fields, else every symbol cinder-scan
+looks for on this build and the fields; a symbol the reference has and cinder-scan does not look for,
 or says it has no finder for yet, is counted, not compared. Prints each symbol and field that
 differs, with both sides' reason for one not found, the symbols an anchor rule found (cinder-scan
 names those under "fallbacks" in its map, which Python's has no place for), and the time and peak
@@ -26,7 +26,6 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
-FIELDS = False    # whether cinder-scan looks for the fields of a Windows build
 NOT_YET = "cinder-scan does not have phxpatch's finder yet"
 
 
@@ -148,11 +147,11 @@ def main(argv):
         why = {m["name"]: m.get("why") or m.get("error") for m in ref.get("missing", []) if isinstance(m, dict)}
         # a published map lists its symbols by name: only their order is taken from cinder-scan
         want = {n: known[n] for n in (names if "files" in ref else known) if n in known and n in names}
-        fields = {} if a.only or not FIELDS else {n: ref["fields"][n] for n in (got["fields"] if "files" in ref else ref["fields"]) if n in ref["fields"]}
-        fields |= {} if a.only or not FIELDS else {n: v for n, v in ref["fields"].items() if n not in fields}
+        fields = {} if a.only else {n: ref["fields"][n] for n in (got["fields"] if "files" in ref else ref["fields"]) if n in ref["fields"]}
+        fields |= {} if a.only else {n: v for n, v in ref["fields"].items() if n not in fields}
         print(f"reference: {a.map}, {len(known)} symbols, {len(set(known) - set(names))} of them not looked for here")
     else:
-        want, fields, why = python_scan(os.path.abspath(a.patcher), a.exe, names, FIELDS and not a.only)
+        want, fields, why = python_scan(os.path.abspath(a.patcher), a.exe, names, not a.only)
     if a.save:
         with open(a.save, "w", encoding="utf-8", newline="") as f:
             f.write(map_text(got["version"], want, fields))

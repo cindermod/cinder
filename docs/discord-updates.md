@@ -100,7 +100,8 @@ displacements and immediates dropped, grown until it is unique in that function.
 the same window is found in the same (matched) function and the operand is read there. Fields
 that live only in stack-built values (for example the menu item's label and id) have no such
 instruction; the runtime learns those from the values themselves (a known id such as "reply" is
-an inline SmolStr, a label is a static SmolStr) and stops when they do not fit.
+an inline SmolStr, a label is a static SmolStr) and stops when they do not fit. `cinder-scan` reads
+the same windows from its own copy: run `python scanner/gen_tables.py` after changing them.
 
 ## Finding functions on a new build
 

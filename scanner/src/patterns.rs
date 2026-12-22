@@ -375,6 +375,30 @@ fn rip_operand(cs: &Capstone, x: &capstone::Insn) -> Option<(i64, std::ops::Rang
     Some((m.disp() + x.address() as i64 + x.bytes().len() as i64, at))
 }
 
+/// An instruction with its first memory operand's offset and its first immediate.
+pub struct Detailed<'a> { pub mnemonic: &'a str, pub op_str: &'a str, pub disp: Option<i64>, pub imm: Option<i64> }
+
+/// Calls `f` with each x64 instruction of `code`, which lies at `at`, until it returns false or the
+/// code cannot be decoded.
+pub fn detailed(code: &[u8], at: u64, mut f: impl FnMut(Detailed) -> bool) -> R<()> {
+    DETAIL.with(|cs| {
+        let ins = cs.disasm_all(code, at).map_err(|e| Miss::Error(format!("capstone: {e}")))?;
+        for x in ins.iter() {
+            let d = cs.insn_detail(x).map_err(|e| Miss::Error(format!("capstone: {e}")))?;
+            let (mut disp, mut imm) = (None, None);
+            for op in d.arch_detail().x86().into_iter().flat_map(|d| d.operands().collect::<Vec<_>>()) {
+                match op.op_type {
+                    arch::x86::X86OperandType::Mem(m) => { disp.get_or_insert(m.disp()); }
+                    arch::x86::X86OperandType::Imm(i) => { imm.get_or_insert(i); }
+                    _ => {}
+                }
+            }
+            if !f(Detailed { mnemonic: x.mnemonic().unwrap_or(""), op_str: x.op_str().unwrap_or(""), disp, imm }) { break; }
+        }
+        Ok(())
+    })
+}
+
 impl Arch for X64 {
     fn branch_target(&self, s: &Scan, at: u64) -> Option<u64> {
         let b = s.img.bytes(at, 5)?;
