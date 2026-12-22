@@ -79,6 +79,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc public var openLink: ((URL) -> Void)?
     /// Shows a web page in a browser view inside the app.
     @objc public var openPage: ((URL) -> Void)?
+    /// Shows a screen (a UIViewController) of a system feature above what is there. false when there is nothing to show it on.
+    @objc public var present: ((NSObject) -> Bool)?
     /// What the plugins can do here changed. Any thread.
     var onChange: (() -> Void)?
     /// An element tree for the settings, by its place. "" when it is gone. Any thread.
@@ -186,6 +188,10 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         let wake: @convention(block) () -> Void = { [weak self] in self?.thread.tick(in: 0) }
         let get: @convention(block) (String, String) -> String? = {
             if $0 == "Cinder", $1 == "changeMessages" { return String(store.changesMessages) }
+            #if DEBUG || CINDER_TEST
+            // To look at the welcome again, for one start and without changing what is saved: launch with -Cinder.test.welcome YES
+            if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: "Cinder.test.welcome") { return nil }
+            #endif
             // Whoever saw the welcome of an earlier version has seen it.
             if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: CinderRuntime.welcome) { return "true" }
             return store.value($0, $1).flatMap(JSON.text)
@@ -388,6 +394,7 @@ final class SystemLink: NSObject, CinderFeatureHost {
     func tree(_ slot: String, _ tree: String) { host?.onTree?(slot, tree) }
     var openLink: ((URL) -> Void)? { host?.openLink }
     var openPage: ((URL) -> Void)? { host?.openPage }
+    var present: ((NSObject) -> Bool)? { host?.present }
 }
 
 /// The settings screen itself (Settings.swift).
