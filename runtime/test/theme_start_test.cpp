@@ -4,9 +4,28 @@
 #include <windows.h>
 static ULONGLONG g_now = 1000;
 #define GetTickCount64() g_now
-#include "ui/themes.cpp"
-#include <cstdarg>
+
+// The data folder: a new one in the temporary folder, made by make_data() and removed by remove_data(). What themes.cpp does
+// with folders goes through here, and nothing outside of that one is touched, whatever themes.cpp asks for.
 #include <cstdio>
+#include <cstdlib>
+#include <string>
+static std::wstring g_data;
+static bool g_no_data = false;     // as when the system doesn't name a data folder
+static int g_outside = 0;          // calls for a place outside of g_data
+static bool inside(const wchar_t* p) {
+    bool in = !g_data.empty() && std::wstring(p).rfind(g_data + L"\\", 0) == 0;
+    g_outside += !in;
+    return in;
+}
+static BOOL create_folder(const wchar_t* p, LPSECURITY_ATTRIBUTES sa) { return inside(p) && CreateDirectoryW(p, sa); }
+static HANDLE find_first(const wchar_t* p, WIN32_FIND_DATAW* fd) { return inside(p) ? FindFirstFileW(p, fd) : INVALID_HANDLE_VALUE; }
+#define CreateDirectoryW create_folder
+#define FindFirstFileW find_first
+#include "ui/themes.cpp"
+#undef CreateDirectoryW
+#undef FindFirstFileW
+#include <cstdarg>
 
 static int g_checks = 0, g_failed = 0;
 static const char* g_case = "";
@@ -55,7 +74,11 @@ static bool g_field = true;
 int64_t cinder_field_opt(const char*, int64_t absent) { return g_field ? 0xc24 : absent; }
 nlohmann::json cinder_setting(const char*, const char*) { return nullptr; }
 bool cinder_setting_set(const char*, const char*, const nlohmann::json&) { return true; }
-std::wstring native_page_cinder_dir() { return {}; }
+std::wstring native_page_cinder_dir() {
+    if (g_no_data) return {};
+    if (g_data.empty()) { printf("FAIL: the test has no data folder\n"); exit(1); }
+    return g_data;
+}
 void native_page_request_redraw() {}
 static Resolve g_detour = nullptr;
 static int g_hooks = 0;
@@ -102,7 +125,20 @@ static void between_frames() { auto q = std::move(g_queue); g_queue.clear(); for
 static uint32_t shown(int i) { return table_of(g_mana.tag, g_mana.table)[i]; }
 static int logged(const char* s) { int n = 0; for (auto& l : g_log) n += l.find(s) != std::string::npos; return n; }
 
+static void make_data() {
+    wchar_t tmp[MAX_PATH + 1];
+    DWORD n = GetTempPathW(MAX_PATH + 1, tmp);
+    std::wstring dir = n && n <= MAX_PATH ? std::wstring(tmp) + L"cinder-theme-start-" + std::to_wstring(GetCurrentProcessId()) + L"-" + std::to_wstring(__rdtsc()) : L"";
+    if (dir.empty() || !CreateDirectoryW(dir.c_str(), nullptr)) { printf("FAIL: no temporary folder\n"); exit(1); }   // also when it exists
+    g_data = dir;
+}
+// Both are empty, or they stay: nothing is deleted with its contents.
+static bool remove_data() {
+    return !g_data.empty() && RemoveDirectoryW((g_data + L"\\themes").c_str()) && RemoveDirectoryW(g_data.c_str());
+}
+
 int main() {
+    make_data();
     g_blob = "{\"colors\": {";
     for (int i = 0; i < 200; i++) {
         char b[80];
@@ -249,6 +285,15 @@ int main() {
     reset("started twice", false, true);
     init(); init();
     check(g_hooks == 1 && logged("themes: ready") == 1, "the second does nothing");
+
+    check(g_outside == 0, "only the data folder is used");
+    reset("no data folder", false, true);
+    g_no_data = true;
+    discord(); init(); frame(); between_frames();
+    check(themes_dir().empty() && g_outside == 0, "no folder is made or read, at the root of the drive least of all");
+    check(themes_ready() && shown(kColor) == kMine, "a plugin's colours work without it");
+    g_no_data = false;
+    check(remove_data(), "the test's folder is gone, with nothing left in it");
 
     printf("theme_start_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;
