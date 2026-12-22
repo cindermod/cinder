@@ -132,6 +132,8 @@ static bool prehook(void* fn, bool stack, const std::vector<uint64_t>& mem, int 
 }
 static void settings(nlohmann::json s) { g_settings = std::move(s); g_gen++; }
 static void enable(bool on) { g_enabled = on; g_gen++; }
+// Phoenix squares the volume it is given: `got` leaves `share` of the amplitude that `vol` would.
+static bool leaves(float got, float vol, float share) { return got >= 0 && std::fabs(got * got - vol * vol * share) < 1e-6f; }
 static uint32_t bits(float f) { uint32_t u; memcpy(&u, &f, 4); return u; }
 
 // Calls the hook with distinct patterns in every argument; true when Phoenix's player got each
@@ -226,11 +228,22 @@ int main() {
     const float odd = 0.3333333432674408f;
     CHECK(forwards(p, odd, &got) && bits(got) == bits(odd));            // 100: bit for bit Phoenix's
     CHECK(forwards(p, 1.7f, &got) && bits(got) == bits(1.7f));          // (not clamped either)
+    // Phoenix squares the volume, so half the amplitude is the square root of a half.
     settings({{"notificationVolume", 50}});
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
+    CHECK(forwards(p, 1.0f, &got) && std::fabs(got - 0.70710678f) < 1e-6f);
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f));
     CHECK(forwards(p, 0.0f, &got) && got == 0.0f);
+    settings({{"notificationVolume", 25}});
+    CHECK(forwards(p, 1.0f, &got) && got == 0.5f);
     settings({{"notificationVolume", 25.5}});
-    CHECK(forwards(p, 1.0f, &got) && std::fabs(got - 0.255f) < 1e-6f); // the slider is not whole
+    CHECK(forwards(p, 1.0f, &got) && leaves(got, 1.0f, 0.255f));       // the slider is not whole
+    // Whatever Phoenix's own volume is (up to 1), the share is the setting's: the limit of 1 is not
+    // in the way, and it is never louder than Phoenix's.
+    for (int pct = 1; pct < 100; pct++) {
+        settings({{"notificationVolume", pct}});
+        for (float vol : {0.05f, 0.3f, 0.8f, 1.0f})
+            CHECK(forwards(p, vol, &got) && leaves(got, vol, pct / 100.0f) && got < vol);
+    }
     settings({{"notificationVolume", 0}});
     CHECK(forwards(p, 0.8f, &got) && got == 0.0f);
     settings({{"notificationVolume", 90}});
@@ -250,18 +263,18 @@ int main() {
 
     // Read again only when the settings change.
     settings({{"notificationVolume", 50}});
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f));
     g_settings = {{"notificationVolume", 25}};
     g_reads = 0;
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f && g_reads == 0);
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f) && g_reads == 0);
     g_gen++;
-    CHECK(forwards(p, 0.8f, &got) && got == 0.2f && g_reads == 2);
+    CHECK(forwards(p, 0.8f, &got) && got == 0.4f && g_reads == 2);
     enable(false);
     CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f));
     g_reads = 0;
     CHECK(forwards(p, 0.8f, &got) && bits(got) == bits(0.8f) && g_reads == 0);   // off is cached too
     enable(true);
-    CHECK(forwards(p, 0.8f, &got) && got == 0.2f);
+    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
 
     // The setting changes while one sound reads it, and another sound plays with the new one: the
     // first one's late, old answer is not kept.
@@ -270,10 +283,10 @@ int main() {
     g_during_read = [] {
         settings({{"notificationVolume", 25}});
         float other = -1;
-        CHECK(forwards(g_play_hook, 0.8f, &other) && other == 0.2f);
+        CHECK(forwards(g_play_hook, 0.8f, &other) && other == 0.4f);
     };
-    CHECK(forwards(p, 0.8f, &got) && got == 0.4f && !g_during_read);
-    CHECK(forwards(p, 0.8f, &got) && got == 0.2f);
+    CHECK(forwards(p, 0.8f, &got) && leaves(got, 0.8f, 0.5f) && !g_during_read);
+    CHECK(forwards(p, 0.8f, &got) && got == 0.4f);
 
     // The ring's command and the call sounds' stacks, with every other byte set to something.
     g_hooks = installed;
@@ -283,16 +296,22 @@ int main() {
     for (uint64_t i = 0; i < 16; i++) words.push_back(0xc1c2c3c4c5c6c700ull + i);
     std::vector<uint64_t> ring = words;
     ring[0] = 0x8000000000000000ull;
-    struct { void* fn; bool stack; std::vector<uint64_t> mem; int at; } sounds[] = {
-        {g_send_fn, false, ring, 0x18}, {g_shot_fn, true, words, 0x48}, {g_loop_fn, true, words, 0x28}};
+    // squared: as the player's, the square root of the setting. The ring's is taken as linear until it
+    // is measured (native.cpp for_ring).
+    struct { void* fn; bool stack; std::vector<uint64_t> mem; int at; bool squared; } sounds[] = {
+        {g_send_fn, false, ring, 0x18, false}, {g_shot_fn, true, words, 0x48, true}, {g_loop_fn, true, words, 0x28, true}};
     const float nan = std::numeric_limits<float>::quiet_NaN();
     for (auto& s : sounds) {
         settings({{"notificationVolume", 50}});
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), s.at, &got) && got == 0.4f);
+        auto half = [&](float vol) { return s.squared ? leaves(got, vol, 0.5f) : got == vol * 0.5f; };
+        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), s.at, &got) && half(0.8f));
+        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 1.0f), s.at, &got) && half(1.0f));
         CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.0f), s.at, &got) && got == 0.0f);   // the silent loop
-        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 3.0f), s.at, &got) && got == 1.5f);   // half of Phoenix's, not capped
+        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 3.0f), s.at, &got) && half(3.0f));     // half of Phoenix's, not capped
         CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, -0.5f), s.at, &got) && got == 0.0f);
         CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, nan), s.at, &got) && got == 0.0f);
+        settings({{"notificationVolume", 25}});
+        CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), s.at, &got) && got == (s.squared ? 0.4f : 0.2f));
         settings({{"notificationVolume", 0}});
         CHECK(prehook(s.fn, s.stack, with(s.mem, s.at, 0.8f), s.at, &got) && got == 0.0f);
         settings({{"notificationVolume", 100}});
