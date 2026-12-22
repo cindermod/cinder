@@ -3,7 +3,7 @@
 After each failure all of the user's own files still exist whole, at their place or in backup/, with their modes;
 "uninstalled" is only said when that is so; and the next uninstall finishes. Temp folders only.
 """
-import contextlib, io, os, stat, sys
+import contextlib, io, os, re, stat, sys
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -148,7 +148,7 @@ def test_every_step_of_an_uninstall():
 
 THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
           "app/patcher/__pycache__/keep.cpython-notes.pyc", "app/patcher/__pycache__/keep.pyc",
-          "launcher.log/child.txt", "health.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
+          "launcher.log/child.txt", "health.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/say.hello", "runtime/more/b.txt",
           "app.prev/patcher/also mine.txt", "updates/a list.txt", "updates/0.9.0 notes/c.txt")
 
 
@@ -167,6 +167,29 @@ def test_the_app_lists_its_modules():
         assert there and linux.our_modules(app) == there
         mine = t.write(os.path.join(app, "patcher", "my_notes.py"), "mine")
         assert mine not in linux.our_files(app) and os.path.join(app, "patcher", "linux.py") in linux.our_files(app)
+
+
+def test_a_name_from_mktemp_is_known_too():
+    """What a killed launcher or install.sh leaves in Cinder's folder. Read from both, so that a new one is seen here."""
+    with open(os.path.join(t.PATCHER, "linux.py"), encoding="utf-8") as f:
+        assert re.findall(r'mktemp "\$rt/([^"]+)"', f.read()) == ["say.XXXXXX"]
+    with open(os.path.join(os.path.dirname(t.PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+        sh = f.read()
+    assert re.findall(r'mktemp "\$\(dirname "\$1"\)/([^"]+)', sh) == [".log.XXXXXX", ".$(basename "]
+    beside = re.findall(r'write_file "\$state_dir/([^"]+)"', sh)
+    assert beside == ["update-request.json"]
+    ours = ["runtime/say.aB3xYz", ".log.aB3xYz", *(f".{n}.aB3xYz" for n in beside)]
+    theirs = [".log.my notes", ".log.aB3xYz.txt", "runtime/say.hello"]
+    with t.temp_home() as h:
+        setup(h)
+        with contextlib.redirect_stderr(io.StringIO()):
+            install(h)
+        for name in ours + theirs:
+            t.write(os.path.join(h.root, *name.split("/")), "x")
+        rc, said = uninstall(h, purge=False)
+        assert rc == 0, said
+        there = [n for n in ours + theirs if os.path.exists(os.path.join(h.root, *n.split("/")))]
+        assert there == theirs, there
 
 
 def test_a_file_beside_the_users_own_is_never_written_over():
