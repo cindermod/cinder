@@ -26,6 +26,9 @@ export default definePlugin({
     tags: ["Voice", "Utility"],
     authors: [Devs.Nuckyz],
 
+    // For hosts that read choices (phones).
+    choices: { "calls.idle": "stay" },
+
     start() {
         Native?.setCamp?.(true);
     },

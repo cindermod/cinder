@@ -41,6 +41,45 @@ On Windows, `runtime\build.cmd` compiles every file again, several at a time (`C
 as many as the cores and free memory allow). `runtime\build.cmd dev` keeps the objects and compiles only
 what changed. Both reuse QuickJS while its sources, the compiler and the flags are the same.
 
+## Windows on ARM64: `runtime\build.cmd arm64`
+
+```
+runtime\build.cmd              x64: runtime\out\vpcore.dll (MinHook)
+runtime\build.cmd arm64        ARM64: runtime\out\arm64\vpcore.dll (Detours)
+runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-detours\vpcore.dll
+```
+
+- **Tools.** The ARM64 build needs the Visual Studio component "MSVC Build Tools for ARM64/ARM64EC
+  (Latest)" (`Microsoft.VisualStudio.Component.VC.Tools.ARM64`; it brings the ARM64 CRT), and the
+  Windows SDK's ARM64 libraries (installed with the SDK). An x64 machine cross-compiles
+  (`vcvarsamd64_arm64.bat`), an ARM64 one builds natively (`vcvarsarm64.bat`). Without the
+  component the build stops and names it. To add it (an admin terminal):
+  `"C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "C:\Program Files\Microsoft Visual Studio\18\Community" --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --quiet --norestart`
+- **Without changing Visual Studio.** Set `CINDER_MSVC_ARM64` to an ARM64 MSVC folder of the same version as the installed x64 tools (it needs `bin\Hostx64\arm64` and `lib\arm64`, e.g. copied from a machine that has the component). On an x64 machine, `build.cmd arm64` then takes the compiler and libraries from there, and the headers and the SDK from `vcvars64.bat`.
+- **Hooks.** MinHook is x86/x64 only. The ARM64 build links Microsoft Detours
+  (`runtime/third_party/detours`, a submodule: `git submodule update --init`) behind MinHook's
+  API: `runtime/platform/win_arm64/include/MinHook.h` and `minhook_detours.cpp`, so the rest of
+  the runtime calls the same functions. Detours patches a target when its hook is created; to keep
+  MinHook's create-then-enable model, the detour is a per-hook gate (`ldr x16, cell; br x16`)
+  whose pointer cell holds the trampoline while the hook is off and the detour while it is on, and
+  enabling or disabling swaps that pointer. `runtime\test\minhook_detours_test.cmd` runs the
+  layer's tests on x64; `minhook_detours_test.cmd arm64` builds them for ARM64 (and runs them on an
+  ARM64 machine), the only check of the gate's ARM64 encoding.
+- **What runs.** Every Phoenix hook is written for the x64 Rust ABI (a result pointer as the
+  first argument, where AArch64 Rust passes it in x8, and x64 code stubs), so on ARM64
+  `core/vpcore.cpp` loads the symbol map, starts the hook library, settings, the settings window
+  and the crash log, and installs no Phoenix hook (`vpcore.log`: "Windows ARM64: Phoenix hooks
+  are not ported yet"). JS plugins run: each native that reaches Phoenix waits for its part's
+  install and answers "not available" until it is ported. Plugins' `native.cpp` (patches and
+  helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
+  ones in `runtime/platform/mac/`.
+- **The patch map.** A win arm64 map's entry loader (`.vpload`, `patcher/winarm64_patch.py`)
+  loads `vpcore.dll` from Discord's folder; see `docs/patch-maps.md`.
+- **Checking without the tools.** `x64-detours` builds the same sources with the ARM64 build's
+  hook layer, on x64. An ARM64 front-end check of a file is clang-tidy's parse (Visual Studio's
+  LLVM): `clang-tidy -checks=-*,cert-dcl58-cpp core\crashlog.cpp -- --target=aarch64-pc-windows-msvc -std=c++20 -fms-compatibility -fms-extensions -I. -Iplatform\win_arm64\include -Ithird_party\json -Ithird_party\quickjs`
+  from `runtime`, after `vcvars64.bat` (for the headers).
+
 ## Sanitizers: `CINDER_SANITIZE`
 
 ```

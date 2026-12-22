@@ -15,7 +15,7 @@
  */
 
 import { definePluginSettings } from "@api/Settings";
-import { Devs } from "@utils/constants";
+import { Devs, IS_MOBILE } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
 
 // native.cpp reads the first two (unset: Vencord's default, hidden).
@@ -28,13 +28,14 @@ const settings = definePluginSettings({
     },
     hideMessageRequestsCount: {
         type: OptionType.BOOLEAN,
-        description: "Hide message requests count (on Cinder: left out of the requests total, the Message Requests row still has its badge)",
+        description: IS_MOBILE ? "Hide message requests count" : "Hide message requests count (on Cinder: left out of the requests total, the Message Requests row still has its badge)",
         default: true,
         restartNeeded: true
     },
     hidePremiumOffersCount: {
         type: OptionType.BOOLEAN,
-        description: "Hide nitro offers count (no effect on Cinder yet)",
+        description: "Hide nitro offers count",
+        unavailable: "Not on Cinder yet: the offers still count.",
         default: true,
         restartNeeded: true
     }
@@ -43,9 +44,15 @@ const settings = definePluginSettings({
 export default definePlugin({
     name: "NoPendingCount",
     // Vencord's says "incoming friend requests, message requests, and nitro offers": see above.
-    description: "Removes the ping count of incoming friend requests, and leaves message requests out of the requests total. The Message Requests row and nitro offers keep their counts.",
+    description: IS_MOBILE ? "Removes the counts of friend requests and message requests. The ways to them stay." : "Removes the ping count of incoming friend requests, and leaves message requests out of the requests total. The Message Requests row and nitro offers keep their counts.",
     tags: ["Notifications", "Appearance"],
     authors: [Devs.amia],
 
-    settings
+    settings,
+
+    // For hosts that read choices (phones). There the row of friend requests loses its line with the numbers.
+    choices: {
+        "requests.friendCount": () => settings.store.hideFriendRequestsCount && "hidden",
+        "requests.messageCount": () => settings.store.hideMessageRequestsCount && "hidden",
+    },
 });
