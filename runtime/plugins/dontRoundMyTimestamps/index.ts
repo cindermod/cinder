@@ -21,4 +21,7 @@ export default definePlugin({
     description: "Always rounds relative timestamps down, so 7.6y becomes 7y instead of 8y",
     authors: [Devs.Lexi],
     tags: ["Appearance", "Utility"],
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "time.rounding": "down" },
 });

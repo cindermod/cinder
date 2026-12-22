@@ -16,7 +16,8 @@
  *   subscription and Twitch emojis) and Vencord's links;
  * - on the way in, fake emoji and sticker links are shown as the real emoji or sticker, with
  *   Vencord's rules (one link, or any with transformCompoundSentence) on the message as it arrives.
- * Stream quality: Phoenix picks the quality from the same Nitro flag; whether Discord's media
+ * Stream quality: Phoenix picks the quality from the same Nitro flag, so Vencord's own switch for it
+ * (enableStreamQualityBypass) isn't here; whether Discord's media
  * servers accept it is up to them. Not yet: animated (APNG) stickers, which Vencord sends as a GIF
  * upload, are left as stickers. The "can't embed links here" question comes for the emojis of a message
  * typed in the message box, where Cinder can keep it there. An edit, a sticker and a message that
@@ -78,12 +79,6 @@ const settings = definePluginSettings({
         description: "Whether to transform fake stickers and emojis in compound sentences (sentences with more content than just the fake emoji or sticker link)",
         type: OptionType.BOOLEAN,
         default: false
-    },
-    enableStreamQualityBypass: {
-        description: "Allow streaming in nitro quality",
-        type: OptionType.BOOLEAN,
-        default: true,
-        restartNeeded: true
     },
     useHyperLinks: {
         description: "Whether to use hyperlinks when sending fake emojis and stickers",
@@ -403,14 +398,19 @@ export default definePlugin({
                 if (realPremiumType !== 2) { d.premium_type = 2; return d; }
             }
         },
-        GUILD_CREATE(d: any) { indexStickers(d?.id, d?.stickers); },
-        INITIAL_GUILD(d: any) { indexStickers(d?.id, d?.stickers); },
-        GUILD_STICKERS_UPDATE(d: any) {
-            for (const [id, st] of stickers) if (st.guild_id === d.guild_id) stickers.delete(id);
-            indexStickers(d.guild_id, d.stickers);
-        },
         MESSAGE_CREATE(d: any) { if (transformIncoming(d)) return d; },
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
+    },
+
+    // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
+    // is parsed for its stickers.
+    flux: {
+        INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
+        GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
+        GUILD_STICKERS_UPDATE(e: any) {
+            for (const [id, st] of stickers) if (st.guild_id === e.guildId) stickers.delete(id);
+            indexStickers(e.guildId, e.stickers);
+        },
     },
 
     httpRequest: {
