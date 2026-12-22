@@ -650,7 +650,7 @@ def start_stock(src, a, why, tell=False, retry=False):
         if update_state(due):
             again = "\n\nTo try with Cinder again: Start Menu > Cinder (try again)." if retry else ""
             notes = getattr(a, "notes", None)
-            text = f"Discord started without Cinder: {why}.{again}\n\nDetails: {LOG_PATH}"
+            text = f"Discord started without Cinder: {why}.{again}{a.log_details}"
             if notes is None:
                 message_box(text, MB_OK | MB_ICONINFORMATION)
             else:
@@ -754,7 +754,7 @@ def launch(a):
             ans = message_box(
                 f"Cinder could not patch Discord {ver}.\n\n{why}\n\n"
                 f"The modded client was not started. Start stock (unmodded) Discord Phoenix instead?\n"
-                f"{later}\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONWARNING)
+                f"{later}{a.log_details}", MB_YESNO | MB_ICONWARNING)
             if ans == IDYES:
                 if known:
                     update_state(lambda st: st["failed"].__setitem__(dst, {"key": known["key"], "stock": True, "at": stamp()}))
@@ -774,7 +774,7 @@ def launch(a):
         if crash.get("stock"):
             start_stock(src, a, why, tell=True, retry=True)
             return 0
-        if ask_crash_fallback(ver, crash["count"]):
+        if ask_crash_fallback(a, ver, crash["count"]):
             update_state(lambda st: st["crashes"].get(key, {}).__setitem__("stock", True))
             start_stock(src, a, why, retry=True)
             return 0
@@ -785,13 +785,13 @@ def launch(a):
     return 0
 
 
-def ask_crash_fallback(ver, count):
+def ask_crash_fallback(a, ver, count):
     """True: start Discord without Cinder (and keep doing so until Discord or Cinder updates)."""
     return message_box(
         f"Discord {ver} closed {count} times right after starting with Cinder.\n\n"
         f"Start Discord without Cinder?\n\n"
         f"Yes: Discord starts without Cinder until Discord or Cinder updates (or Start Menu > Cinder (try again)).\n"
-        f"No: try with Cinder once more.\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONWARNING) == IDYES
+        f"No: try with Cinder once more.{a.log_details}", MB_YESNO | MB_ICONWARNING) == IDYES
 
 
 def confirm_start(started, a, secs=CONFIRM_SECS):
@@ -831,7 +831,7 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
         if n < CRASH_LIMIT:
             return rc
         ver = os.path.basename(src).removeprefix("phoenix-")
-        if ask_crash_fallback(ver, n):
+        if ask_crash_fallback(a, ver, n):
             update_state(lambda st: st["crashes"].get(key, {}).__setitem__("stock", True))
             start_stock(src, a, f"Discord {ver} closed {n} times right after starting with Cinder", retry=True)
             return rc
@@ -1251,6 +1251,7 @@ def parse_args(argv):
     ap.add_argument("--roll-back", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     a.discord_args = extra
+    a.log_details = f"\n\nDetails: {LOG_PATH}"
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
     a.app_access = True if (a.app_access or a.gate_only) else config_app_access(cfg)
     return a
@@ -1295,13 +1296,16 @@ def expand_brotli_cli(args):
     return 0
 
 
-def storage_failure(a, resource):
+def storage_failure(a, path, error):
     """Offer the official build without needing a log, lock, or launcher-state write."""
     if a.build_only or a.watch or a.install_shortcut or (a.apply_update and not a.restart):
         return 1
     if not a.stock:
-        text = (f"Cinder could not open its {resource}. Check your free disk space and make sure "
-                f"Cinder can write to this folder\n{CINDER_HOME}\n\nStart Discord without Cinder?")
+        reason = error.strerror or str(error) or type(error).__name__
+        text = (f"Cinder can't start right now. It couldn't open this file for writing.\n"
+                f"{error.filename or path}\n{reason}\n\n"
+                "Your settings and plugins are still there. Once the file is writable, "
+                "open Cinder again.\n\nOpen Discord without Cinder this time?")
         if message_box(text, MB_YESNO | MB_ICONWARNING) != IDYES:
             return 1
     try:
@@ -1326,8 +1330,12 @@ def main(argv=None):
     a = parse_args(argv)
     try:
         setup_logging()
-    except OSError:
-        return storage_failure(a, "log file")
+    except OSError as e:
+        if a.stock or a.install_shortcut or a.apply_update:
+            return storage_failure(a, LOG_PATH, e)
+        # A log failure should not stop startup, the watcher or its background builds.
+        # Each still needs its usual lock.
+        a.log_details = ""
     log.info("cinder launcher: %s", " ".join(argv))
     try:
         if a.install_shortcut:
@@ -1347,7 +1355,7 @@ def main(argv=None):
                 raise   # another launcher is running, not a storage error
             except OSError as e:
                 log.error("could not open launcher.lock: %s", e)
-                return storage_failure(a, "lock file")
+                return storage_failure(a, os.path.join(CINDER_HOME, "launcher.lock"), e)
             rc = launch(a)
         show_notes(a)
         if a.started and not a.build_only:
@@ -1359,11 +1367,11 @@ def main(argv=None):
         if a.build_only or a.watch or (a.apply_update and not a.restart):   # nobody asked for Discord
             return 1
         if getattr(a, "started", None):   # Discord is already on its way
-            message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\nDetails: {LOG_PATH}", MB_OK | MB_ICONERROR)
+            message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}{a.log_details}", MB_OK | MB_ICONERROR)
         else:
             # Never no Discord: offer it without Cinder.
             if message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}\n\n"
-                           f"Start Discord without Cinder?\n\nDetails: {LOG_PATH}", MB_YESNO | MB_ICONERROR) == IDYES:
+                           f"Start Discord without Cinder?{a.log_details}", MB_YESNO | MB_ICONERROR) == IDYES:
                 with contextlib.suppress(Exception):
                     name = buildinfo.pick_version(a.source)
                     if name:

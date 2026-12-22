@@ -672,14 +672,82 @@ def test_launcher_error_offers_discord_without_cinder(tmp_path):
             mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)):
         assert cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime]) == 1
     assert "without Cinder" in boxes[0] and started == [os.path.join(e.src_dir, "Discord.exe")]
+    assert "launcher.log" in boxes[0]
+
+
+def _launch_without_log(e):
+    """The launcher lock still works when just the log is unavailable."""
+    home = os.path.dirname(e.state)
+    args = ["discord://test", "--channel", "ptb"]
+    with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+            mock.patch.object(cinder, "CINDER_HOME", home), mock.patch.object(cinder, "STATE_PATH", e.state), \
+            mock.patch.object(cinder, "setup_logging", side_effect=PermissionError("log in use")), \
+            mock.patch.object(cinder, "single_instance", wraps=cinder.single_instance) as lock, \
+            mock.patch.object(cinder, "installing_now", return_value=False), \
+            mock.patch.object(cinder, "run_patcher", e.fake_patcher), \
+            mock.patch.object(cinder, "with_progress", lambda title, text, fn: fn()), \
+            mock.patch.object(cinder, "retry_shortcut"), mock.patch.object(cinder, "refresh_map"), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: e.boxes.append(text) or e.answer), \
+            mock.patch.object(cinder, "start_detached", return_value=None) as start:
+        rc = cinder.main(["--source", e.source, "--out", e.out, "--runtime", e.runtime, "--", *args])
+        lock.assert_any_call(os.path.join(home, "launcher.lock"))
+        if start.called:
+            e.started.append(start.call_args.args[0])
+            start.assert_called_once_with(e.started[-1], args)
+        assert all("launcher.log" not in box and "Details:" not in box for box in e.boxes)
+        return rc
+
+
+def test_log_failure_alone_still_launches_cinder(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    assert _launch_without_log(e) == 0
+    assert e.started == [os.path.join(e.build, "Discord.exe")]
+    assert not e.patcher_calls and not e.boxes and not e.state_now().get("stock_started")
+
+
+def test_log_failure_keeps_the_real_launch_error_and_offers_stock(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "fixture failed")
+    assert _launch_without_log(e) == 1
+    assert len(e.boxes) == 1 and "fixture failed" in e.boxes[0] and "stock" in e.boxes[0]
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")]
+
+
+def test_log_failure_omits_log_from_unexpected_errors(tmp_path):
+    for started in (False, True):
+        e = Env(tmp_path)
+
+        def fail(a):
+            a.started = started
+            raise RuntimeError("fixture error")
+
+        with mock.patch.object(cinder, "launch", fail):
+            assert _launch_without_log(e) == 1
+        assert len(e.boxes) == 1 and "fixture error" in e.boxes[0]
+        if started:
+            assert not e.started and "Start Discord" not in e.boxes[0]
+        else:
+            assert e.started == [os.path.join(e.src_dir, "Discord.exe")]
+
+
+def test_log_failure_omits_log_from_crash_prompt_and_followup_note(tmp_path):
+    e = Env(tmp_path)
+    _built(e)
+    write(e.state, json.dumps({"crashes": {cinder.run_key(e.build): {"count": cinder.CRASH_LIMIT}}}))
+    assert _launch_without_log(e) == 0
+    assert _launch_without_log(e) == 0
+    assert len(e.boxes) == 2 and "closed" in e.boxes[0] and "without Cinder" in e.boxes[1]
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")] * 2
 
 
 def _storage_failure(e, failure, *args, start_error=None):
     """Run main with an inaccessible log or lock and a read-only fallback to the pinned build."""
     make_install(e.source, "2.0.8")
     e.configure(source=e.source, pin="phoenix-2.0.7")
+    log_error = OSError(28, "disk full") if failure in ("log", "both") else None
     with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
-            mock.patch.object(cinder, "setup_logging", side_effect=OSError(28, "disk full") if failure == "log" else None), \
+            mock.patch.object(cinder, "setup_logging", side_effect=log_error), \
             mock.patch.object(cinder, "single_instance") as lock, \
             mock.patch.object(cinder, "update_state") as state, mock.patch.object(cinder, "launch") as launch, \
             mock.patch.object(cinder, "installing_now", return_value=False), \
@@ -691,6 +759,8 @@ def _storage_failure(e, failure, *args, start_error=None):
         launch.assert_not_called()
         if failure == "log":
             lock.assert_not_called()
+        else:
+            lock.assert_called_once()
         if start.called:
             start.assert_called_once_with(os.path.join(e.src_dir, "Discord.exe"), ["discord://test", "--channel", "ptb"])
         assert all("launcher.log" not in box and "Details:" not in box for box in e.boxes)
@@ -704,18 +774,40 @@ def test_stock_needs_no_writable_log_lock_or_state(tmp_path):
         assert e.boxes == []
 
 
-def test_launch_offers_stock_when_log_or_lock_is_unwritable(tmp_path):
-    for failure in ("log", "lock"):
+def test_launch_offers_stock_when_lock_is_unwritable_with_or_without_logging(tmp_path):
+    for failure in ("both", "lock"):
         for answer in (cinder.IDYES, 7):
             e = Env(tmp_path)
             e.answer = answer
             assert _storage_failure(e, failure) == (1, answer == cinder.IDYES)
             assert len(e.boxes) == 1
-            assert "disk space" in e.boxes[0] and "Start Discord without Cinder?" in e.boxes[0]
+            assert os.path.join(cinder.CINDER_HOME, "launcher.lock") in e.boxes[0]
+            assert "read only" in e.boxes[0] and "settings and plugins" in e.boxes[0]
+            assert "open Cinder again" in e.boxes[0] and "without Cinder this time?" in e.boxes[0]
+
+
+def test_locked_log_keeps_watcher_and_builds_running_without_prompts(tmp_path):
+    e = Env(tmp_path)
+    for mode, routine in [("--watch", "watch"), ("--build-only", "launch")]:
+        with mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "CONFIG_PATH", e.config), \
+                mock.patch.object(cinder, "setup_logging", side_effect=PermissionError("log in use")), \
+                mock.patch.object(cinder, "single_instance") as lock, \
+                mock.patch.object(cinder, "message_box") as prompt, \
+                mock.patch.object(cinder, routine, return_value=0) as run:
+            def complete(a):
+                a.started = None
+                return 0
+            run.side_effect = complete
+            assert cinder.main([mode]) == 0
+            run.assert_called_once()
+            assert run.call_args.args[0].log_details == ""
+            if mode == "--build-only":
+                lock.assert_called_once()
+            prompt.assert_not_called()
 
 
 def test_storage_failure_is_silent_for_background_launches(tmp_path):
-    for args in (["--watch"], ["--build-only"], ["--apply-update", "1.2.3"], ["--install-shortcut"]):
+    for args in (["--apply-update", "1.2.3"], ["--install-shortcut"]):
         e = Env(tmp_path)
         assert _storage_failure(e, "log", *args) == (1, False)
         assert not e.boxes
@@ -893,6 +985,7 @@ def test_stock_flag(tmp_path):
     e = Env(tmp_path)
     assert e.run("--stock") == 0
     assert e.patcher_calls == [] and e.started == [os.path.join(e.src_dir, "Discord.exe")]
+    assert e.state_now().get("stock_started")
 
 
 def test_watch_runs_the_update_check_once_per_new_build(tmp_path):
