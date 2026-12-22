@@ -721,7 +721,7 @@
         let fns = [];
         for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-        for (const [who, fn, self, o] of protectFirst(fns)) {
+        for (const [who, fn, self, o] of protectFirst(fns)) {   // (MessageEvents adds no block)
             try { if (runAs(o, fn, self, info) === true) return true; } catch (e) {
                 report(`${who} http ${key}`, e);
                 // A protecting plugin that fails (SilentTyping): blocked, never sent without it. This
@@ -1571,8 +1571,21 @@
     const laterTold = new Set();
     // What a plugin protects (definePlugin({ protects })), or "" for one that protects nothing.
     const protects = o => { const v = o && byName.get(o)?.protects; return typeof v === "string" && v ? v : ""; };
-    // Protecting plugins first (stable): [who, fn, self, owner] lists of handlers.
-    const protectFirst = fns => [...fns.filter(f => protects(f[3])), ...fns.filter(f => !protects(f[3]))];
+    // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
+    // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
+    const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
+    // Every protecting handler before every ordinary one, of both kinds (stable).
+    const protectFirst = fns => [...fns.filter(guards), ...fns.filter(f => !guards(f))];
+    // The first protecting handler from job.i on that hasn't finished and is still on: at the time
+    // limit it counts as failed (it may never have had its turn).
+    function unguarded(job) {
+        for (let i = job.i; i < job.fns.length; i++) {
+            const f = job.fns[i];
+            if (f[3] && !byName.get(f[3])?.started) continue;   // switched off meanwhile: doesn't count
+            if (guards(f)) return f;
+        }
+        return null;
+    }
     // A protecting plugin failed or ran out of time on a request. True when the request must not be
     // sent (a host that can stop it: the message stays where the user typed it); else it is logged
     // and the request goes on without that plugin's changes, as before.
@@ -1724,9 +1737,13 @@
         };
         entry.timer = timerApi.setTimeout(() => {
             if (entry.done) return;
-            // The one at work now loses its changes; what finished before it stays.
-            const o = job.running ?? job.fns[job.i]?.[3];
-            if (protects(o) && protectFailed(o, job.key, "took too long")) return finish("CANCEL");
+            // The one at work now loses its changes; what finished before it stays. A protecting one
+            // that hasn't finished (at work, or not even started) counts as failed.
+            const g = unguarded(job);
+            if (g) {
+                const o = protects(job.running) ? job.running : (protects(g[3]) ? g[3] : (job.running ?? g[0]));
+                if (protectFailed(o, job.key, "took too long")) return finish("CANCEL");
+            }
             console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; sent with the changes that were done`);
             finish(sofar(job));
         }, LATER_MS);
