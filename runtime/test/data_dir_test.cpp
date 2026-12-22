@@ -34,8 +34,11 @@ static fs::path given(const fs::path& p) {
 int main() {
 #ifdef _WIN32
     const fs::path tag = L"cinder-data-dir-test-" + std::to_wstring(GetCurrentProcessId());
-    const char* roots[] = {"C:\\", "C:/", "C:\\.", "C:\\a\\..", "\\\\server\\share", "\\\\server\\share\\", "\\\\?\\C:\\", "C:", "C:data", "\\", "\\data"};
-    const char* fine[] = {"C:\\data", "C:/Users/a/AppData/Local/Cinder", "\\\\server\\share\\data", "\\\\?\\C:\\data"};
+    const char* roots[] = {"C:\\", "C:/", "C:\\.", "C:\\a\\..", "\\\\server\\share", "\\\\server\\share\\", "\\\\?\\C:\\", "\\\\?\\C:\\a\\..",
+                           "\\\\?\\UNC\\server\\share", "\\\\?\\UNC\\server\\share\\", "\\\\?\\unc\\server\\share\\a\\..", "\\\\?\\UNC\\server",
+                           "\\\\.\\C:\\data", "\\\\?\\Volume{1}\\data", "\\\\?\\GLOBALROOT\\Device\\Disk1\\data", "C:", "C:data", "\\", "\\data"};
+    const char* fine[] = {"C:\\data", "C:/Users/a/AppData/Local/Cinder", "\\\\server\\share\\data", "\\\\?\\C:\\data",
+                          "\\\\?\\UNC\\server\\share\\data", "\\\\?\\unc\\server\\share\\data\\"};
 #else
     const fs::path tag = "cinder-data-dir-test-" + std::to_string(getpid());
     const char* roots[] = {"/", "//", "/.", "/a/..", "/../"};

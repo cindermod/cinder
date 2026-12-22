@@ -14,11 +14,23 @@ namespace plat {
 inline bool safe_base(const std::filesystem::path& dir) {
     const std::filesystem::path d = dir.lexically_normal();
     if (!d.is_absolute()) return false;
-    int parts = 0;   // (counted here: the rest of \\?\C:\ is a path with a root of its own)
-    for (const auto& p : d) parts += !p.empty() && p != d.root_name() && p != d.root_directory();
+    int parts = 0;   // below the root name: "C:", "\\\\server" or "\\\\?"
+    std::filesystem::path first;
+    for (const auto& p : d) {
+        if (p.empty() || p == d.root_name() || p == d.root_directory()) continue;
+        if (!parts++) first = p;
+    }
 #ifdef _WIN32
-    // \\server\share and \\?\C:\ are roots as well: their first part still belongs to the root.
-    if (d.root_name().native().starts_with(L"\\\\")) parts--;
+    // Of \\server\share, \\?\C:\ and \\?\UNC\server\share the first parts still belong to the root.
+    const std::wstring name = d.root_name().native(), next = first.native();
+    if (name == L"\\\\?") {
+        if (_wcsicmp(next.c_str(), L"UNC") == 0) parts -= 3;
+        else if (next.size() == 2 && next[1] == L':') parts -= 1;
+        else return false;   // volumes by number, devices
+    } else if (name.size() != 2 || name[1] != L':') {
+        if (!name.starts_with(L"\\\\") || name == L"\\\\.") return false;
+        parts -= 1;
+    }
 #endif
     return parts > 0;
 }
