@@ -14,14 +14,14 @@ function run(...args) {
     return child;
 }
 
-function report(file, exit = 0) {
+function report(file, exit = 0, hints = []) {
     const { status, stdout, stderr } = run("--json", file);
     check(file + " exit", status, exit);
     if (!stdout) throw new Error(file + " produced no report\n" + stderr);
     const result = JSON.parse(stdout);
     check(file + " ok", result.ok, exit === 0);
     ok(file + " diagnostics", result.diagnostics.every(d => d.code && d.message), stdout);
-    if (!exit) check(file + " no errors", result.diagnostics, []);
+    if (!exit) check(file + " expected hints only", result.diagnostics.map(d => d.code), hints);
     return result;
 }
 
@@ -69,8 +69,59 @@ check("a start error is isolated to one host", statuses(fails), { ...all, linux:
 const keys = report(fixture("Shortcuts", 'requires: ["keys"], start() {}'));
 check("unsupported hosts stay off", statuses(keys), { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
 
-const patch = report(fixture("SourcePatch", 'patches: [{ find: "menu", replacement: { match: /abc/, replace: "def" } }]'), 1);
-check("source patches affect the exit code", patch.diagnostics.map(d => d.code), ["webpack-patch"]);
+const unknown = report(fixture("Typo", 'requires: ["message.sent"], start() {}'), 1);
+ok("unknown feature is named", unknown.diagnostics.some(d => d.code === "invalid-requires" && d.message.includes("message.sent")));
+check("a typo is an error even on desktop", unknown.profiles.map(p => p.status),
+    ["error", "error", "error", "error", "error", "skipped"]);
+
+function select(name, definition) {
+    return fixture(name, "settings, start() { void settings.store.mode; }", `
+        import { definePluginSettings } from "@api/Settings";
+        import { OptionType } from "@utils/types";
+        const settings = definePluginSettings({
+            mode: { type: OptionType.SELECT, description: "Mode", ${definition} }
+        });
+    `);
+}
+for (const [name, definition] of [
+    ["WrongKey", 'choices: [{ label: "Quiet", value: 0 }]'],
+    ["NoOptions", "options: []"],
+    ["MissingValue", 'options: [{ label: "Quiet" }]'],
+]) {
+    const invalid = report(select(name, definition), 1);
+    ok(name + " identifies the select", invalid.diagnostics.some(d => d.code === "invalid-select" && d.message.includes("mode")));
+}
+const valid = report(select("NumericSelect", 'options: [{ label: "Quiet", value: 0, default: true }, { label: "Loud", value: 1 }]'));
+check("zero is a valid option value", statuses(valid), all);
+
+// The checker supplies a refusing fetch stand-in. A refusal is distinct from a plugin bug.
+const request = 'fetch("https://example.invalid/rules")';
+for (const [name, hook] of [
+    ["Rules", `async start() { await ${request}; }`],
+    ["BackgroundRules", `start() { ${request}.catch(e => console.error("offline", e)); }`],
+]) {
+    const offline = report(fixture(name, hook), 0, ["missing-requires"]);
+    check(name + " is limited after a refused request", offline.profiles.map(p => p.status),
+        ["limited", "limited", "limited", "limited", "limited", "skipped"]);
+    ok(name + " explains the missing network", offline.profiles.filter(p => p.status === "limited").every(p =>
+        /network/i.test(p.reason) && p.details.some(d => d.code === "offline-fetch")));
+}
+for (const [name, failure] of [["ThenThrow", 'throw new Error("other")'], ["ThenLog", 'console.error("other")']]) {
+    const result = report(fixture(name, `async start() { try { await ${request}; } catch { } ${failure}; }`), 1);
+    check(name + " cannot hide another error behind the refusal", result.diagnostics.map(d => d.code), ["start"]);
+}
+
+const patch = report(fixture("SourcePatch", 'patches: [{ find: "menu", replacement: { match: /abc/, replace: "def" } }]'), 0, ["webpack-patch"]);
+ok("a source patch alone cannot promise working behavior", patch.profiles.filter(p => p.status !== "skipped")
+    .every(p => p.status === "limited" && p.details.some(d => d.code === "webpack-patch")));
+const finder = report(fixture("Finder", 'start() { findByPropsLazy("startTyping"); }', 'import { findByPropsLazy } from "@webpack";'));
+ok("a placeholder identifies the missing lookup", finder.profiles.filter(p => p.status !== "skipped")
+    .every(p => p.status === "limited" && /findByProps.*startTyping/.test(p.reason) && p.details.some(d => d.code === "webpack-placeholder")));
+report(fixture("ReadElsewhere", 'settings', `
+    import { definePluginSettings } from "@api/Settings";
+    import { OptionType } from "@utils/types";
+    const settings = definePluginSettings({ active: { type: OptionType.BOOLEAN, description: "Active", default: true } });
+`), 0, ["unused-setting"]);
 
 const syntax = report(fixture("Truncated", "start("), 1);
 check("syntax failure, no partial simulation", [syntax.diagnostics[0].code, syntax.profiles], ["compile", []]);

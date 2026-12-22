@@ -16,6 +16,7 @@ process.stdin.on("end", () => {
         run(bootstrap);
         run(`prepareProbe(${JSON.stringify(profile)}, ${JSON.stringify(names)})`);
         run(core);
+        run("attachProbe()");
         run(bundle);
         // Keep thenables, getters and serialization in the child context. Only a primitive
         // string crosses out. There is no live event source once the microtasks have drained.

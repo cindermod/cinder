@@ -1,10 +1,13 @@
 // Plain script inside the checker VM. The caller creates both arguments in this realm,
-// then loads cinder.js, the boot modules and the plugin before calling runProbe().
+// then loads cinder.js, calls attachProbe(), loads the boot modules and the plugin
+// and finally calls runProbe().
 "use strict";
 
 globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     let now = 0, loggedError = false;
     const settings = new Map();
+    const placeholders = new Set();
+    const missing = "[webpack] not available on Phoenix: ";
     const noop = () => undefined;
     const native = globalThis.__native = Object.create(null);
     // Desktop derives capabilities from function presence. On the small iOS profiles
@@ -13,7 +16,12 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
     else if (info.features.toast === "yes") native.toast = noop;
     Object.assign(native, {
         hostInfo: () => JSON.stringify(info),
-        log(level) { if (level === "error") loggedError = true; },
+        log(level, text) {
+            if (level === "error") loggedError = true;
+            // @webpack can resolve some finders. Report only the ones it actually stubs.
+            if (level === "warn" && typeof text === "string" && text.startsWith(missing) && placeholders.size < 8)
+                placeholders.add(text.slice(missing.length, missing.length + 120));
+        },
         now: () => now, wake: noop,
         pluginEnabled: name => globalThis.__cinder.plugins.some(p => p.name === name),
         settingGet: (name, key) => settings.get(name)?.[key],
@@ -30,6 +38,57 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         settingsGen: noop, optionState: noop, dataLoad: noop, dataSave: noop, dataKeepBad: noop,
         nativeHelpers: () => "[]", nativeCall: noop,
     });
+
+    // Keep Cinder's request validation and the phone stand-in's feature notes.
+    // Only a request reaching the offline native stub gets this exemption. Record
+    // the actual rejection before handing the promise to plugin code, so a new
+    // error (even with the same message) or an unrelated log still fails.
+    let refusals = 0;
+    const offline = new WeakSet();
+    globalThis.attachProbe = function attachProbe() {
+        const stub = native.fetch, request = globalThis.fetch, logError = console.error;
+        native.fetch = (...args) => {
+            stub(...args);
+            refusals++;
+            return false;
+        };
+        globalThis.fetch = (...args) => {
+            const before = refusals;
+            const pending = request(...args);
+            if (refusals !== before) pending.catch(error => offline.add(error));
+            return pending;
+        };
+        console.error = (...args) => {
+            if (args.some(arg => offline.has(arg)) && !args.some(arg => arg instanceof Error && !offline.has(arg))) return;
+            logError(...args);
+        };
+    };
+
+    function validate(C, p) {
+        const problems = [];
+        const known = new Set(C.host.features());
+        if (p.requires !== undefined && !Array.isArray(p.requires)) {
+            problems.push({ code: "invalid-requires", message: 'Use an array of feature names, e.g. requires: ["message.send"].' });
+        } else for (const feature of p.requires ?? []) {
+            // Plugin-specific native hooks have an open namespace in cinder.js.
+            if (typeof feature === "string" && (known.has(feature) || /^hook\.[\w-]+(?:\.[\w-]+)*$/.test(feature))) continue;
+            const what = typeof feature === "string" ? JSON.stringify(feature.slice(0, 80)) : "a non-string value";
+            problems.push({ code: "invalid-requires", message: "Unknown feature in requires: " + what +
+                ". Use a name from docs/portable-plugin/features.md." });
+        }
+        for (const [key, def] of Object.entries(p.settings?.def ?? {})) {
+            if (def?.type !== C.OptionType.SELECT) continue;
+            const { options } = def;
+            const valid = option => typeof option?.label === "string" && option.label.trim() &&
+                (typeof option.value === "string" || typeof option.value === "boolean" || Number.isFinite(option.value)) &&
+                (option.default === undefined || typeof option.default === "boolean");
+            if (!Array.isArray(options) || !options.length || !Array.from(options).every(valid)) {
+                problems.push({ code: "invalid-select", message: 'Select "' + key.slice(0, 80) +
+                    '" needs a nonempty options array (not choices). Give each option a label and value, e.g. { label: "Note", value: "note" }.' });
+            }
+        }
+        return problems;
+    }
 
     // Let short timers and promise continuations run without a real event loop.
     // Leave anything still pending to the caller's independent deadline.
@@ -59,6 +118,8 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         if (typeof p.name !== "string" || !p.name.trim())
             return error("plugin-name", "Give the plugin a nonempty name.");
         name = p.name;
+        const problems = validate(C, p);
+        if (problems.length) return { name, status: "error", reason: problems[0].message, diagnostics: problems };
 
         // Cinder reports async start failures via its logger. Keep the return value
         // too, so we can wait for initialization before trying a send.
@@ -69,7 +130,8 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         };
         try {
             C.sync();
-            await settle(C, started);
+            try { await settle(C, started); }
+            catch (e) { if (!offline.has(e)) throw e; }
             if (p.cinderFailed || loggedError || (!p.started && C.host.usable(p))) throw new Error();
         } catch {
             return error("start", "Check start() and the hooks it registers. Startup failed or logged an error.");
@@ -94,6 +156,12 @@ globalThis.prepareProbe = function prepareProbe(info, nativeNames) {
         }
 
         const diagnostics = C.host.notes(p).map(message => ({ code: "feature", message }));
+        if (p.started && Array.isArray(p.patches) && p.patches.length) diagnostics.push({ code: "webpack-patch", message:
+            "Cinder ignores webpack source patches. Check that a supported hook provides the same behavior." });
+        for (const finder of placeholders) diagnostics.push({ code: "webpack-placeholder", message:
+            finder + " returned a placeholder. Use a supported Cinder store or hook." });
+        if (refusals) diagnostics.unshift({ code: "offline-fetch", message:
+            "This check has no network access. Verify fetch and the code that uses its response separately." });
         const absent = Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string" && !C.host.has(f)) : [];
         if (absent.length) diagnostics.unshift({ code: "required-feature", message:
             "Requires " + absent.join(", ") + ". Choose a profile with support for these features." });

@@ -30,7 +30,11 @@ The desktop profiles use the runtime's function-based fallback with simulated fu
 
 - The checker loads Cinder's JavaScript core, its startup modules and the plugin. It requests activation with default settings, then checks the result and host notes.
 - When available, it calls the registered `onBeforeMessageSend` hook with an invented text draft. It waits for startup and this callback, advancing short timers for up to five simulated seconds or 64 turns. It reports promises that remain pending. A real network reply, user click or client event cannot arrive in this simulation.
-- Static checks flag common webpack code searches and source patches, unguarded feature calls in `start()` without matching `requires`, and settings with no visible reader. These are hints. Dynamic access, indirect calls and settings consumed by native code need manual review.
+- An unknown feature such as `requires: ["message.sent"]` fails with `invalid-requires`. Use `message.send` for the outgoing message hook. A [known requirement](features.md) such as `keys` can legitimately leave the plugin off on both iOS profiles.
+- For `OptionType.SELECT`, supply a nonempty `options` list with a label and value for every item. For example, `options: [{ label: "Quiet", value: 0, default: true }, { label: "Loud", value: 1 }]` is valid. Using `choices` instead produces `invalid-select`. See the [complete setting in DraftPrefix](index.ts).
+- If startup needs `fetch`, the checker refuses the request. **Starts with less** and `offline-fetch` mean the network-dependent behavior still needs a separate test. If the plugin catches that refusal and then throws a different error, startup fails.
+- A profile can report **Starts with less** when a plugin uses a source patch or a webpack lookup returns a placeholder. For example, `findByPropsLazy("startTyping")` can return a stand-in that does nothing. Look for `webpack-placeholder` in the profile and replace the lookup with a supported hook or store.
+- Static checks flag common webpack code searches and source patches, unguarded feature calls in `start()` without matching `requires`, and settings with no visible reader. These hints alone leave the exit code at 0. For an unused setting, check whether a native component reads it.
 - A pass leaves rendering, live event delivery, other callbacks, dynamically registered listeners, and behavior with different settings for separate tests. For example, DraftPrefix starts with its prefix switched off. Run `node runtime/test/run_all.mjs portable_plugin` to check the switch, menu and changed text.
 
 ## Use it in CI
@@ -39,12 +43,12 @@ The desktop profiles use the runtime's function-based fallback with simulated fu
 node runtime/tools/check-plugin.mjs --json docs/portable-plugin/index.ts
 ```
 
-Standard output contains one JSON object. `ok` is the overall result. `diagnostics` lists issues with a code and a suggested fix. Each entry in `profiles` includes `id`, `label`, `status`, `reason` and `details`. The status is one of `starts`, `limited`, `off`, `error` or `skipped`. A compile error can leave the list empty.
+Standard output contains one JSON object. Use `ok` for the overall result. `diagnostics` can include hints even when `ok` is true. Each entry in `profiles` includes `id`, `label`, `status`, `reason` and `details`. The status is one of `starts`, `limited`, `off`, `error` or `skipped`. Look in the row's `details` for limitations such as `offline-fetch`. A compile error can leave the list empty.
 
 | Exit | Meaning |
 |---|---|
 | 0 | At least one profile starts and there are no blocking diagnostics or errors. Optional limitations and unsupported profiles are allowed. |
-| 1 | Compilation, a static check or a profile failed, or no profile could start the plugin. |
+| 1 | Compilation, a plugin definition or a profile failed a check, or no profile could start the plugin. |
 | 2 | Check the arguments, Node version or file path. |
 
 A CI job targeting one host should check that row explicitly. For example, a keyboard-only plugin can pass overall while staying off on both iOS profiles.
