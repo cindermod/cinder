@@ -1048,22 +1048,34 @@ def test_a_newer_click_is_not_replaced_by_the_one_given_back():
 
 def test_a_click_given_back_without_links_never_replaces_a_newer_one():
     older, newer = {"action": "install", "version": "0.15.0", "build": NEW}, {"action": "check"}
-    link = os.link
-    for when in ("none", "before", "at the last moment", "after"):
+    link, exists = os.link, os.path.exists
+    for when in ("none", "before", "after the link failed", "just before it is written", "after"):
         h, asked = Home(), []
 
         def no_links(src, dst):
             asked.append(dst)
-            if when == "at the last moment":
+            if when == "after the link failed":
                 U.write_json(h.paths.request, newer)
             raise PermissionError(1, "Operation not permitted")
+
+        def looked(path):   # (a look at whether there is one is not enough: the click comes right after it)
+            there = exists(path)
+            if when == "just before it is written" and path == h.paths.request:
+                U.write_json(h.paths.request, newer)
+            return there
+
+        def opened(path, *args, **kwargs):
+            if when == "just before it is written" and path == h.paths.request and not exists(path):
+                U.write_json(h.paths.request, newer)
+            return open(path, *args, **kwargs)
         if when == "before":
             U.write_json(h.paths.request, newer)
-        os.link = no_links
+        os.link, os.path.exists, U.open = no_links, looked, opened
         try:
             U.give_back_request(h.paths, older)
         finally:
-            os.link = link
+            os.link, os.path.exists = link, exists
+            del U.open
         if when == "after":
             U.write_json(h.paths.request, newer)
         assert asked == [h.paths.request], when
