@@ -149,7 +149,8 @@ def downloads(h):
 
 
 def newer(h, now=None):
-    """The watcher finds 0.16.0 while 0.15.0 is downloaded and Discord is open."""
+    """The watcher's round after "Check for updates" (h.request): it finds 0.16.0, while 0.15.0 is downloaded
+    and Discord is open."""
     return h.tick(t.Web("0.16.0"), procs={42: os.path.join(h.paths.builds, "x", "Discord.exe")}, now=now)
 
 
@@ -161,6 +162,7 @@ def check_downloads(h, where):
     if st["state"] == "staged":
         assert updater._verified_stage(h.paths, st), (where, st)
     for later in (1e10, 2e10):      # and the next checks
+        h.request("check")
         newer(h, later)
     updater.clean_stages(h.paths)
     st = h.state()
@@ -172,6 +174,7 @@ def test_a_new_download_that_cannot_be_recorded():
     """Only the write that says "staged" fails: once, or as long as this round lasts."""
     for times in (1, 99):
         h, real, left = home(), updater.write_json, [times]
+        h.request("check")
 
         def write(path, value):
             if path == h.paths.state and value.get("state") == "staged" and value.get("latest") == "0.16.0" and left[0]:
@@ -187,6 +190,7 @@ def test_a_new_download_that_cannot_be_recorded():
 
 def test_every_step_of_a_newer_download():
     h = home()
+    h.request("check")
     with mock.patch.object(updater.time, "sleep", lambda s: None):
         steps = faults.count(h.dir, lambda: newer(h, 1e9))
         check_downloads(h, "no failure")
@@ -198,6 +202,7 @@ def test_every_step_of_a_newer_download():
                 if os.name == "nt" and not (mode == "rest" and step.startswith("replace ")):
                     continue
                 h = home()
+                h.request("check")
                 with faults.Faults(h.dir, n, mode) as f:
                     newer(h, 1e9)
                 if f.hit:
