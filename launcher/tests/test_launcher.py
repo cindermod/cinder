@@ -697,6 +697,70 @@ def test_stock_started_by_cinder_is_noted_and_cleared(tmp_path):
     assert "stock_started" not in e.state_now()
 
 
+def test_the_waiting_window_speaks_of_another_window_only_when_there_is_one(tmp_path):
+    e = Env(tmp_path)
+    for n in (0, 1):
+        said = []
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "show_window", lambda title: n), \
+             mock.patch.object(cinder, "discord_procs", lambda a: {}), \
+             mock.patch.object(cinder, "wait_window", lambda text, button, look: said.append(text) or "closed"):
+            assert cinder.wait_here(e.args(), e.src_dir, lambda: False) == "closed"
+        assert "already getting Discord ready" in said[0] and ("Another Cinder window" in said[0]) == bool(n)
+
+
+def test_a_stock_start_that_fails_leaves_no_marker(tmp_path):
+    for before in (None, {"at": "x", "pid": 4711}):     # nor does it take away what an earlier one left
+        d = tmp_path / ("marked" if before else "none")
+        os.mkdir(d)
+        e = Env(d)
+        a, tries = e.args("--stock"), []
+
+        def denied(exe, args=()):
+            tries.append(exe)
+            raise PermissionError(13, "Access is denied", exe)
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "start_detached", denied):
+            if before:
+                cinder.update_state(lambda st: st.__setitem__("stock_started", before))
+            try:
+                cinder.launch(a)
+                raise AssertionError("not told")
+            except PermissionError:
+                pass
+        assert tries == [os.path.join(e.src_dir, "Discord.exe")] and e.state_now().get("stock_started") == before
+
+
+def test_no_to_an_old_crash_question_leaves_the_other_launchers_marker(tmp_path):
+    """While the question is open, another launcher opens stock Discord; then the answer is No."""
+    e = Env(tmp_path)
+    _built(e)
+    e.run()
+    e.confirm(0xC0000409)
+    with mock.patch.object(cinder, "STATE_PATH", e.state):     # crashed twice, and that start ended before it asked
+        cinder.update_state(lambda st: [c.__setitem__("count", 2) for c in st["crashes"].values()])
+    n, running, marker = len(e.started), {}, {"at": "x", "pid": 4711}
+
+    def asked(*a):
+        running[4711] = os.path.join(e.src_dir, "Discord.exe")
+        cinder.update_state(lambda st: st.__setitem__("stock_started", marker))
+        return False
+    with mock.patch.object(cinder, "ask_crash_fallback", asked), mock.patch.object(cinder, "discord_procs", lambda a: dict(running)):
+        e.run()
+    assert running and len(e.started) == n and e.state_now().get("stock_started") == marker
+
+
+def test_the_stock_marker_goes_only_when_its_discord_is_gone(tmp_path):
+    for now, stays in (("stock", True), ("build", False), ("gone", False)):    # what runs as its pid when Cinder opens one
+        os.mkdir(tmp_path / now)
+        e = Env(tmp_path / now)
+        _built(e)
+        with open(e.state, "w") as f:
+            json.dump({"stock_started": {"at": "x", "pid": 4711}}, f)
+        exe = {"stock": os.path.join(e.src_dir, "Discord.exe"), "build": os.path.join(e.build, "Discord.exe")}.get(now)
+        with mock.patch.object(cinder, "discord_procs", lambda a: {4711: exe} if exe and e.started else {}):
+            e.run()
+        assert len(e.started) == 1 and ("stock_started" in e.state_now()) == stays, now
+
+
 # ---------------------------------------------------------------- watch mode
 
 class _Stop(Exception):

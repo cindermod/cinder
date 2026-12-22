@@ -184,6 +184,13 @@ class World:
     def go(self, what="go"):
         T.write(os.path.join(self.dir, what))
 
+    def marker(self):
+        """Whether launcher-state.json says that a stock Discord started by Cinder has discord://."""
+        try:
+            return "stock_started" in json.loads(read_text(os.path.join(self.dir, "Cinder", "launcher-state.json")))
+        except FileNotFoundError:
+            return False
+
     def discord(self, *kinds):
         """[(open, handed or crash, folder, arguments)] of every Discord that was started."""
         d, rows = os.path.join(self.dir, "seen"), []
@@ -253,15 +260,18 @@ def test_five_quick_clicks_give_one_window_and_one_discord(w):
 
 def test_the_waiting_window_opens_discord_without_cinder(w):
     p = w.first("--", LINK)
-    other = "discord://-/channels/9/9"
-    assert w.done(w.start("--", other, press="stock")) == 0 and p.poll() is None
-    assert w.notes("windows") == ["progress", "waiting"]
+    other, third = "discord://-/channels/9/9", "discord://-/channels/3/3"
+    window = w.waiting("--", other, press="stock", when="press")
+    w.done(w.start("--", third))
+    w.go("press")
+    assert w.done(window) == 0 and p.poll() is None
+    assert w.notes("windows") == ["progress", "waiting"] and w.marker()
+    assert w.settled(2) == [("open", w.stock, other), ("handed", w.stock, third)]       # not only when the patch is through
     w.until("closed", 2)        # the progress window doesn't stay on top of that Discord either
     assert p.poll() is None
     w.go()
     w.done(p)
-    w.until("discord", 2)
-    assert w.settled() == [("open", w.stock, other), ("handed", w.stock, LINK)] and not w.notes("boxes")
+    assert w.settled(3)[2:] == [("handed", w.stock, LINK)] and not w.notes("boxes")
 
 
 def test_the_waiting_window_goes_when_discord_opens_and_a_click_then_is_for_that_discord(w):
@@ -336,6 +346,7 @@ def test_a_discord_that_cannot_be_started_is_never_taken_for_open(w, why, where)
     w.go("press")
     w.until("boxes")
     assert "could not be opened without Cinder" in w.notes("boxes")[0] and not w.discord("open")
+    assert not w.marker()       # nothing was opened, so nothing took discord://
     if why != "broken":
         os.remove(os.path.join(w.dir, "crash"))
     w.go()
@@ -376,6 +387,22 @@ def test_an_old_question_about_crashes(w, asked):
     w.go("answer")
     w.done(asker)
     assert [r for r in w.settled(4) if r[0] == "open"] == [("open", w.cinder, ""), ("open", w.stock, "")]
+    assert w.marker()           # it is about the stock Discord that is open, whatever was answered here
+    w.quit()
+    w.done(w.start())
+    w.settled(5)
+    assert not w.marker()       # and goes with the next Discord with Cinder
+
+
+def test_a_start_that_only_hands_over_leaves_the_marker(w):
+    """Discord with Cinder, started while the stock one is open, hands over and ends."""
+    w.go()
+    w.done(w.start("--build-only"))
+    w.done(w.start("--stock"))
+    w.settled()
+    time.sleep(cinder.READY_SECS)
+    w.done(w.start("--", LINK))
+    assert [r[0] for r in w.settled(2)] == ["open", "handed"] and w.marker()
 
 
 def test_without_windows_a_box_asks(w):
@@ -410,8 +437,8 @@ def test_many_starts_at_the_same_moment(w):
     w.done(w.start("--build-only"))
     os.remove(os.path.join(w.dir, "go"))
     for n in range(ROUNDS):
-        shutil.rmtree(w.dir + "/Cinder", ignore_errors=True)
-        shutil.rmtree(os.path.join(w.dir, "seen"))
+        for f in ("Cinder", "seen"):    # a fresh start; the last round's are kept
+            os.rename(os.path.join(w.dir, f), os.path.join(w.dir, f"{f}-{n}"))
         os.mkdir(os.path.join(w.dir, "seen"))
         for f in ("press", "go", "windows", "busy"):
             if os.path.exists(os.path.join(w.dir, f)):
@@ -422,9 +449,9 @@ def test_many_starts_at_the_same_moment(w):
             ps = [w.start(), *(w.start("--", x) for x in links)]
         else:                       # a patch is on its way; then both buttons, or --stock five times, at once
             os.remove(os.path.join(w.cinder, "build.json"))
-            ps = [w.first(press="stock", when="press"), w.waiting("--", links[0], press="stock", when="press")]
-            ps += [w.start(*(["--stock"] if kind == "stock" else []), "--", x) for x in links[1:]]
-            w.go("press")
+            ps = [w.first(press="stock", when="press"), w.waiting(press="stock", when="press")]
+            ps += [w.start("--", x) for x in links] if kind == "buttons" else [w.start("--stock", "--", x) for x in links]
+            w.go("press")       # (the two with the buttons have no link: a second Discord would show as one without)
             w.until("discord")
             time.sleep(0.3)
             w.go()
