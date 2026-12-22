@@ -530,7 +530,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
   files yet, so there `options.messageReference` and `options.stickerIds` read as none and
   `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read
-  there, that listener is asked again on the request, which knows it. Setting the reply target or
+  there, that listener is asked again on the request, which knows it; a `{ cancel: true }` given
+  only there can't stop the message on Windows yet (it is logged), so a plugin that protects the
+  files can't hold back a message with files there for now. Setting the reply target or
   the stickers can't be done at Enter either: such a listener is asked again on the request, and the
   ones after it run only there. A listener is also asked again when its plugin was switched off and on, and all
   of them when Discord's request carries other text than was typed. A listener with side effects (a
