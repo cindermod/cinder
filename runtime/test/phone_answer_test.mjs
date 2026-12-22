@@ -77,32 +77,61 @@ const TAGS = { CustomCommands: { tagsList: { hey: { name: "hey", message: "Hello
     check("nothing failed", it.errors(), [[], [], []]);
 }
 {   // ---- only answers ----
-    const it = await start([]), { p } = it, { sendBotMessage } = p.shim("@api/Commands");
-    let tap;
-    p.C.definePlugin({ name: "Loud", description: "", authors: [], required: true, commands: [{ name: "wait", description: "x", inputType: 0, execute: (_, ctx) => new Promise(r => { tap = () => { sendBotMessage(ctx.channel.id, { content: "late answer" }); r(); }; }) }],
-        contextMenus: { message(c) { c.push({ type: "MenuItem", props: { id: "tap", label: "Tap", action: () => sendBotMessage("1", { content: "tapped" }) } }); } }, start() { sendBotMessage("1", { content: "PRIVATE by itself" }); } });
-    p.C.syncOne("Loud");
+    // As in a plugin's built file, an await is a .then().
+    const it = await start([]), { p } = it, { sendBotMessage } = p.shim("@api/Commands"), { FluxDispatcher } = p.shim("@webpack/common");
+    const say = (content, channel = "1") => sendBotMessage(channel, { content }), left = () => it.screen.all("ScrollView").length, go = {};
+    const until = name => new Promise(r => { go[name] = r; }), wait = async s => { for (let i = 0; i < s; i++) { p.tick(1000); await p.settle(); } };
+    let action = () => { };
+    const plugin = (name, more) => { p.C.definePlugin({ name, description: "", authors: [], required: true, ...more }); p.C.syncOne(name); };
+    plugin("Loud", {
+        commands: [{ name: "wait", description: "x", inputType: 0, execute: () => until("wait").then(() => { say("late answer"); }) }, { name: "act", description: "x", inputType: 0, execute: () => action() }],
+        contextMenus: { message(c) { c.push({ type: "MenuItem", props: { id: "tap", label: "Tap", action: () => action() } }); } },
+        start() { say("PRIVATE by itself"); FluxDispatcher.subscribe("MESSAGE_CREATE", ({ message }) => { say(`PRIVATE ${message.content}`); }); },
+    });
+    const tap = async now => { p.C.messageMenu("Loud", JSON.stringify({ id: "9", channel_id: "1", content: "x", author: { id: "5", username: "a" } })); p.C.menuAction("Loud", "tap"); if (now) await arrives(); await it.rest(); };
+    const arrives = async () => { p.C.flux("MESSAGE_CREATE", JSON.stringify({ t: "MESSAGE_CREATE", op: 0, d: { id: "77", channel_id: "1", content: "hello", author: { id: "5", username: "a" } } })); await it.rest(); };
     await it.rest();
-    check("what a plugin says by itself isn't shown", it.screen.all("ScrollView").length, 0);
-    p.C.runAs("Loud", () => { sendBotMessage("1", { content: "PRIVATE again" }); });
-    await it.rest();
-    check("that is said once, without the text", [p.log.filter(l => l.includes("by itself")).length, p.log.some(l => SECRET.test(l))], [1, false]);
+    check("what a plugin says by itself isn't shown", left(), 0);
+    await arrives();
+    check("that is said once, without the text", [left(), p.log.filter(l => l.includes("by itself")).length, p.log.some(l => SECRET.test(l))], [0, 1, false]);
     await it.type("/wait");
-    for (let i = 0; i < 40; i++) { p.tick(1000); await p.settle(); }
-    p.C.runAs("Loud", () => tap());
-    await it.rest();
+    await arrives();
+    check("a message that arrives while its command runs: not shown either", left(), 0);
+    await wait(40); go.wait(); await it.rest();
     ok("a command that takes long may still answer", it.text().includes("late answer"), it.text());
     await it.press("Close");
-    for (let i = 0; i < 11; i++) { p.tick(1000); await p.settle(); }   // so that only the tap counts
-    JSON.parse(p.C.messageMenu("Loud", JSON.stringify({ id: "9", channel_id: "1", content: "x", author: { id: "5", username: "a" } })));
-    p.C.menuAction("Loud", "tap");
-    await it.rest();
+    action = () => { say("tapped"); }; await tap();
     ok("an entry of a menu", it.text().includes("tapped"), it.text());
+    await arrives();
+    ok("a message right after the tap isn't shown", !it.text().includes("PRIVATE") && left() === 1, it.text());
     await it.press("Close");
-    for (let i = 0; i < 11; i++) { p.tick(1000); await p.settle(); }
-    p.C.runAs("Loud", () => { sendBotMessage("1", { content: "much later" }); });
-    await it.rest();
-    check("but not for ever", it.screen.all("ScrollView").length, 0);
+    action = () => { }; await tap(true);
+    check("nor one in the same moment", left(), 0);
+    action = () => { until("soon").then(() => { say("a bit later"); }); }; await tap();
+    await wait(5); go.soon(); await it.rest();
+    ok("what the tap started may answer", it.text().includes("a bit later"), it.text());
+    await it.press("Close");
+    action = () => { setTimeout(() => { say("after a timer"); }, 3000); }; await tap(); await wait(4); await it.rest();
+    ok("after a timer too", it.text().includes("after a timer"), it.text());
+    await it.press("Close");
+    action = () => { until("late").then(() => { say("much later"); }); }; await tap();
+    await wait(11); go.late(); await it.rest();
+    check("but not for ever", left(), 0);
+    action = () => { until("after").then(() => { say("after it"); }); }; await it.type("/act");
+    await wait(11); go.after(); await it.rest();
+    check("nor long after a command is over", left(), 0);
+    action = () => { for (let i = 1; i <= 9; i++) say(`number ${i}`); }; await tap();
+    check("three for one tap", it.text().match(/number \d/g), ["number 3", "number 2", "number 1"]);
+    await it.press("Close all");
+    action = () => { const id = setInterval(() => { say("again"); }, 1000); setTimeout(() => clearInterval(id), 5000); }; await tap(); await wait(6); await it.rest();
+    check("something that repeats is no answer", left(), 0);
+    action = () => { say("for another chat", "2"); }; await tap();
+    check("only for the chat it was tapped in", left(), 0);
+    // Another plugin that works because of it.
+    plugin("Other", { flux: { CHANNEL_PINS_UPDATE() { say("PRIVATE of another"); } } });
+    action = () => { FluxDispatcher.dispatch({ type: "CHANNEL_PINS_UPDATE", channelId: "1" }); }; await tap();
+    check("only that plugin", left(), 0);
+    check("nothing private in the log", p.log.filter(l => SECRET.test(l)), []);
 }
 {   // ---- a button of a plugin at the message box ----
     const it = await start(["previewMessage"]), { p } = it;
@@ -137,13 +166,45 @@ const TAGS = { CustomCommands: { tagsList: { hey: { name: "hey", message: "Hello
     check("the same account connects again: it stays", left(), 1);
     p.C.storeFeed("READY", READY("8")); await it.rest();
     check("another account: gone", left(), 0);
-    // The answer comes when the user is already somewhere else.
-    p.C.definePlugin({ name: "Slow", description: "", authors: [], required: true, commands: [{ name: "slow", description: "x", inputType: 0, execute: async (_, ctx) => { await new Promise(r => { it.answer = r; }); p.shim("@api/Commands").sendBotMessage(ctx.channel.id, { content: "for chat 1" }); } }] });
-    p.C.syncOne("Slow"); p.C.paneChannel("1");
-    await it.rest();
-    p.C.runCommand("/slow", "1"); await it.rest();
-    p.C.paneChannel("2"); it.answer(); await it.rest();
-    check("an answer for a chat that the user has left isn't shown in another", left(), 0);
+}
+{   // ---- the answer comes when the user is already somewhere else ----
+    const opened = [];
+    const it = await start([], { system: { navigate: { go(path) { opened.push(path); return true; } } } }), { p } = it, left = () => it.screen.all("ScrollView").length;
+    const { sendBotMessage } = p.shim("@api/Commands"), done = [];
+    p.C.definePlugin({ name: "Slow", description: "", authors: [], required: true, commands: [{ name: "slow", description: "x", inputType: 0, execute: (_, ctx) => new Promise(r => { done.push(r); }).then(text => { if (text) sendBotMessage(ctx.channel.id, { content: text }); }) }] });
+    p.C.syncOne("Slow");
+    const READY = id => ({ user: { id, username: "me" }, session_id: "s", guilds: [], private_channels: ["1", "2", "3"].map(c => ({ id: c, type: 1, recipient_ids: ["5"] })), users: [{ id: "5", username: "a" }], relationships: [] });
+    const chat = async id => { p.C.paneChannel(id); it.chat.go(id); await it.rest(); };
+    p.C.storeFeed("READY", READY("7")); await chat("2"); await chat("1");
+    await it.type("/slow"); await it.type("/slow"); await it.type("/slow");
+    await chat("2");
+    done[0]("PRIVATE one"); await it.rest();
+    ok("it only says that it is done", it.text().includes("/slow is done") && !SECRET.test(it.text()), it.text());
+    check("with nothing to copy", it.screen.all("Pressable").some(b => it.screen.text(b.children) === "Copy"), false);
+    done[1]("PRIVATE two"); await it.rest();
+    check("once", it.text().match(/is done/g).length, 1);
+    await chat("3");
+    ok("in the next chat too", it.text().includes("/slow is done"), it.text());
+    await it.press("Go back to its answer");
+    check("the way back", [...opened, ...it.p.sent ?? []].some(x => JSON.stringify(x).includes("/channels/@me/1")), true);
+    await chat("1");
+    ok("there they are", it.text().includes("PRIVATE one") && it.text().includes("PRIVATE two") && !it.text().includes("is done"), it.text());
+    await chat("2"); await chat("1");
+    check("they go like every other answer", left(), 0);
+    await chat("2"); done[2](""); await it.rest();
+    check("without an answer there is nothing to say", left(), 0);
+    await chat("1"); await it.type("/slow"); await chat("2"); done[3]("PRIVATE three"); await it.rest();
+    await it.press("Close"); await chat("1");
+    check("closed: it doesn't come back", left(), 0);
+    await it.type("/slow"); await it.type("/slow"); await chat("2"); done[4]("PRIVATE four"); await it.rest();
+    check("it waits", left(), 1);
+    p.C.storeFeed("READY", READY("8")); await it.rest();
+    check("another account: gone", left(), 0);
+    await chat("1");
+    check("also in the same chat", left(), 0);
+    done[5]("PRIVATE five"); await it.rest();
+    check("nor does it see what the first one asked for", left(), 0);
+    ok("nothing in the log", !p.log.some(l => SECRET.test(l)));
 }
 {   // ---- where it is ----
     const it = await start(["silentTyping"]), place = () => { const s = it.screen.all("View").map(v => [].concat(v.props.style).find(x => x && x.bottom !== undefined)?.bottom).filter(b => b !== undefined); return s[0]; };
@@ -186,12 +247,13 @@ const TAGS = { CustomCommands: { tagsList: { hey: { name: "hey", message: "Hello
     p.C.runCommand("/silenttype value:true", "1"); for (let i = 0; i < 4; i++) { p.tick(60); await p.settle(); }
     check("shown there, with what is in it", seen.map(([name, id, channel, who, tree]) => [name, id, channel, who, JSON.stringify(tree).includes("Silent typing enabled!")]), [["show", "1", "1", "Cinder", true]]);
     p.C.runCommand("/silenttype value:true", "3"); for (let i = 0; i < 4; i++) { p.tick(60); await p.settle(); }
-    check("not for a chat that isn't open", seen.length, 1);
+    check("not for a chat that isn't open: only that it is done", seen.slice(1).map(x => [x[0], x[2], x[3], JSON.stringify(x[4]).includes("enabled")]), [["show", "", "/silenttype is done", false]]);
+    seen.length = 1;
     p.host.from(0, "answer", "closed", '["1"]');
     p.C.paneChannel("2"); await p.settle();
     check("closed there: nothing more to hide", seen.length, 1);
     p.C.runCommand("/silenttype value:false", "2"); for (let i = 0; i < 4; i++) { p.tick(60); await p.settle(); }
     p.C.paneChannel("1"); await p.settle();
-    check("and it is told to hide it when the user goes", seen.at(-1), ["hide", "2"]);
+    check("and it is told to hide it when the user goes", seen.at(-1), ["hide", "3"]);
 }
 done();

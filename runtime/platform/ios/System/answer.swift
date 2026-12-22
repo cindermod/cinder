@@ -16,8 +16,8 @@ final class AnswerFeature: NSObject, CinderFeature {
         let host = host
         switch name {
         case "show":
-            guard args.count == 4, let title = args[2] as? String, let window = (host as? SystemLink)?.window else { return false }
-            Task { @MainActor in AnswerNote.shared.show(AnswerNote.Answer(id: id, title: title, tree: tree), host: host, window: window) }
+            guard args.count == 4, let channel = args[1] as? String, let title = args[2] as? String, let window = (host as? SystemLink)?.window else { return false }
+            Task { @MainActor in AnswerNote.shared.show(AnswerNote.Answer(id: id, title: title, copies: !channel.isEmpty, tree: tree), host: host, window: window) }
         case "tree": Task { @MainActor in AnswerNote.shared.change(id, tree) }
         case "hide": Task { @MainActor in AnswerNote.shared.hide(id) }
         default: return false
@@ -28,7 +28,7 @@ final class AnswerFeature: NSObject, CinderFeature {
 
 @MainActor
 private final class AnswerNote: ObservableObject, TreeOwner {
-    struct Answer: Identifiable { let id: String, title: String; var tree: TreeNode? }
+    struct Answer: Identifiable { let id: String, title: String, copies: Bool; var tree: TreeNode? }
     static let shared = AnswerNote()
     /// The message box with one line in it, and how long a note stays where nobody says that the chat was left.
     private static let box: CGFloat = 60, stays: UInt64 = 120
@@ -94,7 +94,7 @@ private struct AnswerView: View {
                 Text("Only you can see this").font(.caption).foregroundStyle(.secondary)
                 Spacer()
                 if several { Button("Close all") { note.close(note.answers.map(\.id)) } } else if let one = note.answers.first {
-                    Button("Copy") { note.copy(one.id) }
+                    if one.copies { Button("Copy") { note.copy(one.id) } }
                     close("Close", [one.id])
                 }
             }
@@ -118,7 +118,7 @@ private struct AnswerView: View {
                         Text(answer.title).font(.headline).lineLimit(1)
                         Spacer()
                         if several {
-                            Button("Copy") { note.copy(answer.id) }.accessibilityLabel("Copy the answer of \(answer.title)")
+                            if answer.copies { Button("Copy") { note.copy(answer.id) }.accessibilityLabel("Copy the answer of \(answer.title)") }
                             close("Close the answer of \(answer.title)", [answer.id])
                         }
                     }

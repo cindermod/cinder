@@ -498,7 +498,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
   returns; other commands send what they want themselves (`sendMessage`), and
   `sendBotMessage(channelId, { content })` shows a message only you see. On a phone it can come as a note above the message
-  box, and only as an answer to a command or a tap of the user. An `ATTACHMENT` option is
+  box, and only from the code that a command or a tap of the user started. An `ATTACHMENT` option is
   named on its own (`/petpet image`, or `image:`): when the command runs, the system Open dialog asks
   for the file (one dialog per option; cancelling one cancels the command, and files over 25 MB
   are refused), and `execute` finds it as on Discord,

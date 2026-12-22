@@ -2,7 +2,8 @@
 // (js/cinder/answers.js). What is in it comes as the slot "answer:<id>", as in a window (modal.js).
 //
 // To the client, or to the system where the client has no place for it:
-//   show(id, channelId, name, tree)   several can be there. Only while that chat is on screen, if it knows that
+//   show(id, channelId, name, tree)   several can be there. Only while that chat is on screen, if it knows that.
+//                                     channelId "": in any chat, and there is nothing to copy (an answer waits elsewhere)
 //   tree(id, tree)                    drawn again
 //   hide(id)
 // From it: closed(id), copy(id), click(id, button)

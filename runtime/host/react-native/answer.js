@@ -45,7 +45,7 @@ export default cinder => {
         const style = useStyles(), keyboard = useKeyboard();
         const { bottom } = cinder.value(cinder.find(INSETS), "default")();
         React.useEffect(() => { redraw = again; again({}); return () => { if (redraw === again) redraw = () => { }; }; }, []);
-        const here = box(), shown = here ? answers.filter(a => a.channelId === here.channelId) : [];
+        const here = box(), shown = here ? answers.filter(a => !a.channelId || a.channelId === here.channelId) : [];
         if (!shown.length) return null;
         const Text = part("Text"), Pressable = part("PressableOpacity"), Close = icon("XSmall");
         const button = (label, onPress, say) => h(Pressable, { onPress, accessibilityRole: "button", accessibilityLabel: say, hitSlop: 8 }, h(Text, { variant: "body-sm/semibold", color: "text-link" }, label));
@@ -54,10 +54,10 @@ export default cinder => {
         const note = h(RN.View, { style: style.note, accessibilityLiveRegion: "polite" },
             h(RN.View, { style: style.line }, h(RN.View, { style: style.grow }, h(Text, { variant: "body-xs/medium", color: "text-muted" }, "Only you can see this")),
                 several ? button("Close all", () => close(shown)) : null,
-                several ? null : button("Copy", () => cinder.post("copy", shown[0].id)), several ? null : cross(() => close(shown), "Close")),
+                several || !shown[0].channelId ? null : button("Copy", () => cinder.post("copy", shown[0].id)), several ? null : cross(() => close(shown), "Close")),
             h(RN.ScrollView, { style: { maxHeight: RN.Dimensions.get("window").height * HIGHEST }, keyboardShouldPersistTaps: "handled" }, shown.map(a => h(RN.View, { key: a.id, style: style.answer },
                 h(RN.View, { style: { flexDirection: "row", alignItems: "center", gap: 16 } }, h(RN.View, { style: style.grow }, h(Text, { variant: "body-md/semibold", color: "text-strong", lineClamp: 1 }, a.name)),
-                    several ? button("Copy", () => cinder.post("copy", a.id), `Copy the answer of ${a.name}`) : null, several ? cross(() => close([a]), `Close the answer of ${a.name}`) : null),
+                    several && a.channelId ? button("Copy", () => cinder.post("copy", a.id), `Copy the answer of ${a.name}`) : null, several ? cross(() => close([a]), `Close the answer of ${a.name}`) : null),
                 h(Boundary, { instead: h(Text, { variant: "body-sm/medium", color: "text-muted" }, "This can't be shown here. You can copy it.") }, a.tree ? h(Tree, { cinder, node: a.tree, on, panel: style.panel }) : null)))));
         return h(cinder.value(cinder.find(OVERLAY), "default") || RN.View, { pointerEvents: "box-none", style: RN.StyleSheet.absoluteFill },
             h(RN.View, { style: [style.area, { bottom: (keyboard || bottom) + BOX }], pointerEvents: "box-none" }, note));

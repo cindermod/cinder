@@ -224,10 +224,12 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 
 **Answers only you see** (`answer`)
 - A plugin calls `sendBotMessage` of `@api/Commands` as on desktop. Where `gateway.inject` works for it, the message goes into the chat. Where it doesn’t, the same text comes in a note above the message box, with “Only you can see this”, a button to copy it and one to close it. The plugin can’t tell the difference and does nothing for it.
-- Only as an answer to the user: while a command of that plugin runs, and for 10 seconds after a command or a tap on something of that plugin. What a plugin says by itself isn’t shown; the log says that once, without the text.
-- It belongs to the open chat. It goes away when the user opens another one or switches the account, and an answer for a chat that the user has already left isn’t shown.
+- Only the code that the user’s command or tap started may answer it. That is carried along as the owner is (`js/cinder.js`, `takeAnswer`), also over an `await` or a `setTimeout`. What else the plugin does at the same time, such as hearing of a message, isn’t part of it, and neither is an interval. What a plugin says by itself isn’t shown; the log says that once, without the text.
+- One command or tap allows three answers, in the chat and the account it came from: a command while it runs and for 10 seconds after, a tap for 10 seconds.
+- An answer goes away when the user opens another chat or switches the account.
+- If the user is in another chat by the time the answer comes, a note there says only “/petpet is done”, with a way back. The answer waits in its own chat until the user is there, closes that note, or switches the account.
 - Several stand below each other in one list that scrolls, the newest first, at most 20.
-- The text goes to the note and nowhere else: it isn’t sent, saved or logged. That includes the reason when a command fails.
+- The text goes to the note and nowhere else: it isn’t sent, saved or logged. When a command fails, the log gets the kind of error and where it was, on desktop too; the reason is only in the answer.
 - It shows what `Parser` makes of the markdown (lists, headings, code, quotes, lines in bold), the title and fields of an embed, and the names of files. Its first five links stand below the text, where they can be tapped. Copy gives the text as the plugin wrote it.
 - The client’s half is asked first (`react-native/answer.js`), then the system’s (`System/answer.swift`), for a client that has no place for it. The system’s goes away after two minutes, because it may not hear that the chat was left.
 

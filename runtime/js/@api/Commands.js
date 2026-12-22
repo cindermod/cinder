@@ -55,8 +55,7 @@ export function unregisterCommand(name) {
 // there, it comes as a note above the message box, if it answers the user's own command or tap (cinder/answers.js).
 const toldAlone = new Set();
 let lastId = 0n;   // two in one millisecond are still two messages
-export function sendBotMessage(channelId, message) { return botMessage(channelId, message, C.mayAnswer(C.currentOwner())); }
-function botMessage(channelId, message, isAnswer) {
+export function sendBotMessage(channelId, message) {
     const now = Date.now(), id = BigInt(SnowflakeUtils.fromTimestamp(now));
     lastId = id > lastId ? id : lastId + 1n;
     const msg = {
@@ -67,8 +66,8 @@ function botMessage(channelId, message, isAnswer) {
         ...message,
     };
     if (C.host.full() && globalThis.__native.answerNeeded()) {
-        const o = C.currentOwner();
-        if (isAnswer) showAnswer(channelId, msg);
+        const o = C.currentOwner(), ask = C.takeAnswer(channelId);
+        if (ask) showAnswer(channelId, msg, ask.name);
         else if (!toldAlone.has(o)) {
             toldAlone.add(o);
             console.info(`[${o}] showed something in the chat by itself: here Cinder can only show what answers the user's own command or tap`);
@@ -218,8 +217,7 @@ C.runCommand = (text, channelId) => {
     const channel = ChannelStore.getChannel(channelId) ?? { id: channelId };
     const guildId = channel.guild_id ?? null;
     const ctx = { channel, guild: guildId ? (GuildStore.getGuild(guildId) ?? { id: guildId }) : null };
-    C.commandRuns(entry.owner, true);
-    C.runAs(entry.owner, () => Promise.resolve().then(async () => {
+    C.asked(entry.owner, `/${command.name}`, String(channelId), () => C.runAs(entry.owner, () => Promise.resolve().then(async () => {
         const args = parseArgs(command, rest);
         // ATTACHMENT options: their files first. This module's own awaits run unowned, so execute()
         // is chained with .then (callbacks run under the owner they were added under).
@@ -241,9 +239,9 @@ C.runCommand = (text, channelId) => {
     }).catch(err => {
         const msg = `An Error occurred while executing command "${command.name}"`;
         const reason = err instanceof Error ? err.stack || err.message : String(err);
-        // The reason can have what the user typed in it. On a phone nothing of that goes into the log.
-        console.error(msg, C.host.full() ? err?.name ?? "" : err);
-        botMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` }, true);
-    }).finally(() => C.commandRuns(entry.owner, false)));
+        // The reason can have what the user typed in it: the log gets the kind of error and where it was.
+        console.error(msg, err instanceof Error ? [err.name, ...(err.stack ?? "").split("\n").filter(l => /^\s+at /.test(l))].join("\n") : typeof err);
+        sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
+    }).finally(C.askOver)), true);
     return true;
 };

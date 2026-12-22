@@ -6,7 +6,7 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const dialogs = [];   // open dialogs' ids, answered with answer()
 const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
-    { allowErrors: /still using its file/ });
+    { allowErrors: /executing command "hold" string$/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };

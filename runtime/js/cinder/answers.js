@@ -1,17 +1,21 @@
 // What only the user sees (sendBotMessage) on a host that can't put it into the chat: a note above the message box,
 // with the same text, a way to copy it and a way to close it (docs/host-contract.md, "Answers only you see").
-// Only as an answer to the user's own command or tap (C.mayAnswer): a plugin can't put notes there by itself.
+// Only as an answer to the user's own command or tap (js/cinder.js takeAnswer): a plugin can't put notes there by itself.
+// It is for the chat it was asked in. When the user is in another one by then, a short "/petpet is done" says so, with
+// a way back, and the answer waits there.
 // The text goes to the host and nowhere else, and is never logged.
 import { copyToClipboard } from "@utils/clipboard";
 import { FluxDispatcher } from "@webpack/common";
 import { Parser } from "cinder/markdown";
-import { ChannelStore, SelectedChannelStore } from "cinder/stores";
+import { accountGeneration, SelectedChannelStore } from "cinder/stores";
 import { addSlotRenderer, removeSlotRenderer, renderAll } from "cinder/ui";
 
 const C = globalThis.__cinder, N = globalThis.__native;
 const LIMIT = 20;            // the oldest goes first
-const open = new Map();      // id -> { slot, render, text, channelId }
-let count = 0, watching = false;
+const open = new Map();      // id -> { slot, render, text, channelId }. channelId "": it says that an answer waits
+const waiting = new Map();   // channel -> { note: id, messages }
+let account;                 // whose they are
+let count = 0;
 
 // All that a note can show of a message, as text.
 function textOf({ content, embeds, attachments }) {
@@ -37,28 +41,53 @@ function remove(id) {
     removeSlotRenderer(a.slot, a.render);
 }
 const hide = id => { remove(id); N.answerHide(id); };
-// They belong to the chat that is open. Another account has none open at first.
-const leave = C.unowned(() => { for (const [id, a] of [...open]) if (a.channelId !== SelectedChannelStore.getChannelId()) hide(id); });
-C.answerClosed = id => remove(String(id));
+// The user is in another chat, or has another account.
+const moved = C.unowned(() => {
+    const here = C.openChat(), other = account !== accountGeneration();
+    if (other) waiting.clear();
+    if (other || here !== undefined) for (const [id, a] of [...open]) if (other || a.channelId && a.channelId !== here) hide(id);
+    const w = waiting.get(here);
+    if (!w) return;
+    waiting.delete(here);
+    hide(w.note);
+    for (const m of w.messages) put(here, m);
+});
+C.answerClosed = id => {
+    remove(String(id));
+    for (const [channelId, w] of waiting) if (w.note === String(id)) waiting.delete(channelId);
+};
 C.answerCopy = id => { const a = open.get(String(id)); if (a) copyToClipboard(a.text); };
 
-/** Shows it. False when the host can't, or when the user has gone to another chat. */
-export function showAnswer(channelId, message) {
-    const text = textOf(message), here = SelectedChannelStore.getChannelId();
-    if (!text || here && String(here) !== String(channelId)) return false;
-    if (!watching) {
-        watching = true;
-        FluxDispatcher.subscribe("CHANNEL_SELECT", leave);
-        SelectedChannelStore.addChangeListener(leave);
-    }
-    const id = String(++count), slot = `answer:${id}`, name = message.author?.global_name ?? message.author?.username ?? "Cinder";
-    const guildId = ChannelStore.getChannel(channelId)?.guild_id;
-    // Nobody's: it stays when its plugin is switched off.
-    const render = C.unowned(() => C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } }, Parser.parse(text, false, { guildId }), linksOf(text)));
+// One note. false when the host can't.
+function show(channelId, name, text, content) {
+    const id = String(++count), slot = `answer:${id}`;
+    const render = C.unowned(() => C.h("div", { style: { display: "flex", flexDirection: "column", gap: 4 } }, content()));   // nobody's: it stays when its plugin goes off
     addSlotRenderer(slot, render);
     renderAll();   // the tree is there before the host draws the note
-    if (!N.answerShow(id, String(channelId), name)) { removeSlotRenderer(slot, render); return false; }
-    open.set(id, { slot, render, text, channelId: String(channelId) });
-    while (open.size > LIMIT) hide(open.keys().next().value);
-    return true;
+    if (!N.answerShow(id, channelId, name)) { removeSlotRenderer(slot, render); return false; }
+    open.set(id, { slot, render, text, channelId });
+    while (open.size > LIMIT) { const oldest = open.keys().next().value; N.answerHide(oldest); C.answerClosed(oldest); }
+    return id;
+}
+function put(channelId, message) {
+    const text = textOf(message), guildId = C.channelGuild(channelId);
+    return !!text && !!show(channelId, message.author?.global_name ?? message.author?.username ?? "Cinder", text, () => [Parser.parse(text, false, { guildId }), linksOf(text)]);
+}
+const back = channelId => C.openUrl(`https://discord.com/channels/${C.channelGuild(channelId) ?? "@me"}/${channelId}`);
+
+/** Shows it, or keeps it for when the user is back in that chat. about: what is answered, such as "/petpet". */
+export function showAnswer(channelId, message, about) {
+    channelId = String(channelId);
+    if (!account && account !== 0) {
+        FluxDispatcher.subscribe("CHANNEL_SELECT", moved);
+        SelectedChannelStore.addChangeListener(moved);
+    }
+    if (account !== accountGeneration()) { moved(); account = accountGeneration(); }
+    const here = C.openChat();
+    if (here === undefined || here === channelId) return put(channelId, message);
+    const w = waiting.get(channelId);
+    if (w) { w.messages = [...w.messages, message].slice(-LIMIT); return true; }
+    const note = show("", `${about} is done`, "", () => C.h("div", { onClick: () => { back(channelId); }, style: { color: "var(--text-link)" } }, "Go back to its answer"));
+    if (note) waiting.set(channelId, { note, messages: [message] });
+    return !!note;
 }
