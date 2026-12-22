@@ -12,6 +12,7 @@ final class PrivacyTests: XCTestCase {
         func value(_ account: String) -> String? { all[account] }
         func set(_ account: String, _ value: String?) -> Bool { if broken { return false }; all[account] = value; return true }
         func removeAll() -> Bool { if broken { return false }; all = [:]; return true }
+        var accounts: [String]? { all.keys.sorted() }
     }
     private final class Lines: @unchecked Sendable {
         private let lock = NSLock()
@@ -73,7 +74,7 @@ final class PrivacyTests: XCTestCase {
         secrets.broken = true
         var store = SettingsStore(defaults: defaults, secrets: secrets)
         XCTAssertEqual(store.value("Translate", "deeplApiKey") as? String, key)
-        XCTAssertFalse(store.keepsSecrets)
+        XCTAssertEqual(store.secretState("Translate", "deeplApiKey"), .notSaved)
         XCTAssertTrue(saved(defaults).contains(key), "it isn't lost while the keychain doesn't take it")
         secrets.broken = false
         store = SettingsStore(defaults: defaults, secrets: secrets)
@@ -92,9 +93,35 @@ final class PrivacyTests: XCTestCase {
         let store = SettingsStore(defaults: defaults, secrets: secrets)
         store.set("Translate", "deeplApiKey", key)
         XCTAssertEqual(store.value("Translate", "deeplApiKey") as? String, key, "until the app closes")
-        XCTAssertFalse(store.keepsSecrets)
+        XCTAssertEqual(store.secretState("Translate", "deeplApiKey"), .notSaved)
         XCTAssertFalse(saved(defaults).contains(key), "never in the plain settings instead")
         XCTAssertNil(SettingsStore(defaults: defaults, secrets: secrets).value("Translate", "deeplApiKey"))
+    }
+
+    /// Cleared or changed while the keychain takes nothing: what it still has must not come back.
+    func testAnOldSecretNeverComesBack() throws {
+        for new in ["", "another-made-up-key"] {
+            let defaults = try newDefaults(), secrets = Secrets()
+            var store = SettingsStore(defaults: defaults, secrets: secrets)
+            store.set("Translate", "deeplApiKey", key)
+            XCTAssertEqual(store.secretState("Translate", "deeplApiKey"), .kept)
+            secrets.broken = true
+            store.set("Translate", "deeplApiKey", new)
+            XCTAssertEqual(store.value("Translate", "deeplApiKey") as? String, new)
+            XCTAssertEqual(store.secretState("Translate", "deeplApiKey"), new.isEmpty ? .notDeleted : .notSaved, "and the page doesn't say that it is gone")
+            store = SettingsStore(defaults: defaults, secrets: secrets)   // the next start, still broken
+            XCTAssertNil(store.value("Translate", "deeplApiKey"))
+            XCTAssertEqual(store.secretState("Translate", "deeplApiKey"), .notDeleted)
+            XCTAssertEqual(secrets.all.count, 1)
+            secrets.broken = false
+            store = SettingsStore(defaults: defaults, secrets: secrets)   // and one where it works
+            XCTAssertNil(store.value("Translate", "deeplApiKey"))
+            XCTAssertEqual(store.secretState("Translate", "deeplApiKey"), .kept)
+            XCTAssertEqual(secrets.all, [:], "deleted by itself")
+            store.set("Translate", "deeplApiKey", key)
+            XCTAssertEqual(SettingsStore(defaults: defaults, secrets: secrets).value("Translate", "deeplApiKey") as? String, key, "a new one works")
+            for text in [key, "another-made-up-key"] { XCTAssertFalse(saved(defaults).contains(text)) }
+        }
     }
 
     func testTheRealKeychain() throws {
@@ -102,10 +129,12 @@ final class PrivacyTests: XCTestCase {
         guard chain.set("a", "1") else { throw XCTSkip("this build may not use the keychain") }
         XCTAssertTrue(chain.set("a", "2") && chain.set("b", "3"))
         XCTAssertEqual([chain.value("a"), chain.value("b"), chain.value("c")], ["2", "3", nil])
+        XCTAssertEqual(chain.accounts?.sorted(), ["a", "b"])
         XCTAssertTrue(chain.set("a", nil) && chain.set("a", nil))
         XCTAssertNil(chain.value("a"))
         XCTAssertTrue(chain.removeAll() && chain.removeAll())
         XCTAssertNil(chain.value("b"))
+        XCTAssertEqual(chain.accounts, [])
     }
 
     // MARK: the log
@@ -156,47 +185,69 @@ final class PrivacyTests: XCTestCase {
 
     // MARK: reset
 
-    func testAResetDeletesEverything() throws {
+    /// The files of this app, and of `folder`, that have one of these texts in them.
+    private func files(with texts: [String], _ folder: URL) -> [String] {
+        [URL(fileURLWithPath: NSHomeDirectory()), folder].flatMap { root -> [String] in
+            let all = FileManager.default.enumerator(at: root, includingPropertiesForKeys: nil)?.compactMap { $0 as? URL } ?? []
+            return all.filter { file in (try? Data(contentsOf: file)).map { data in texts.contains { data.range(of: Data($0.utf8)) != nil } } ?? false }.map(\.path)
+        }
+    }
+
+    /// Everything Cinder can store is there first. Then nothing of it is, wherever one looks.
+    func testAResetLeavesNothing() throws {
         let defaults = try newDefaults(), secrets = Secrets(), folder = newFolder(), system = Lines()
-        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for name in ["react-native.plist", "phoenix.plist", "running"] { try Data(name.utf8).write(to: folder.appendingPathComponent(name)) }
-        defaults.set(Data(#"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"hello"}"#.utf8), forKey: "Cinder.iOS.plugins.v1")
-        defaults.set(true, forKey: CinderRuntime.welcome)
-        defaults.set(["same": 3], forKey: "Cinder.iOS.messages")
+        let other = "another-made-up-key", marks = [message, id, key, other]
         defaults.set("Discord's", forKey: "SomethingElse")
-        let host = newHost(defaults, secrets, system, folder: folder)
+        let trail = Trail(file: folder.appendingPathComponent("running"))
+        let names = Set(Bundled.info.plugins.map(\.name))
+        let host = CinderHost(defaults: defaults, trail: trail, secrets: secrets, folder: folder, log: CinderLog(names: names) { system.add("\($0) \($1)") })
+        XCTAssertEqual(host.stored, [], "nothing without a reason")
         let session = host.connect("test", features: ["message.send"]) { _, _, _ in }
         host.state(session, "message.send", "yes")
+
+        // What Cinder itself stores.
+        host.store.set("TextReplace", "enabled", true)
+        host.store.set("TextReplace", "stringRules", [["id": "1", "name": message, "find": "/hi", "replace": "hello", "onlyIfIncludes": ""]])
+        host.changed("TextReplace", "stringRules")
         XCTAssertEqual(host.phoenixMessage(session, "/hi", "1"), "hello")
         host.store.changesMessages = false
         host.store.set("Translate", "deeplApiKey", key)
+        host.store.set("Translate", "kagiSession", other)
+        secrets.broken = true
+        host.store.set("Translate", "kagiSession", "")
+        secrets.broken = false
         host.crashes.switched("TextReplace", on: true)
+        trail.did(plugin: Trail.id("TextReplace"), feature: Trail.id("toast"))
         // A plugin's own data, and more that waits to be saved while the reset comes.
-        XCTAssertNotNil(host.evaluate("const D = __phone.load('@api/DataStore'); D.set('list', '\(message)'); __native.dataSave(JSON.stringify({ a: '\(message)' })); console.error('\(message)')"))
-        XCTAssertTrue(FileManager.default.fileExists(atPath: folder.appendingPathComponent("datastore.json").path))
+        XCTAssertNotNil(host.evaluate("const D = __phone.load('@api/DataStore'); D.set('list', '\(message)'); __native.dataSave(JSON.stringify({ a: '\(message) \(id)' })); console.error('\(message)')"))
+        // What the loader stores, earlier versions did, and later ones may.
+        for key in [CinderRuntime.welcome, "Cinder.iOS.messages", "Cinder.iOS.host", "Cinder.iOS.hooking", "Cinder.iOS.plugins.v1", "Cinder.later"] { defaults.set(Data(message.utf8), forKey: key) }
+        for name in ["react-native.plist", "phoenix.plist", "later"] { try Data(message.utf8).write(to: folder.appendingPathComponent(name)) }
+        XCTAssertEqual(host.stored, ["Cinder.crashes", "Cinder.iOS.changeMessages", "Cinder.iOS.host", "Cinder.iOS.hooking", "Cinder.iOS.messages", "Cinder.iOS.plugins.v1",
+                                     "Cinder.iOS.secrets", "Cinder.iOS.secretsOutdated", "Cinder.iOS.welcomeSeen", "Cinder.later", "Cinder.settings",
+                                     "keychain: Translate.deeplApiKey", "keychain: Translate.kagiSession",
+                                     "file: datastore.json", "file: later", "file: phoenix.plist", "file: react-native.plist", "running"])
+        XCTAssertFalse(files(with: marks, folder).isEmpty, "the search finds them")
 
         let told = expectation(forNotification: CinderHost.forgot, object: host), done = expectation(description: "done")
         host.forget { XCTAssertTrue($0); done.fulfill() }
         wait(for: [told, done], timeout: 30)
-        XCTAssertEqual(saved(defaults), "")
-        XCTAssertEqual(defaults.string(forKey: "SomethingElse"), "Discord's")
+        XCTAssertEqual(host.stored, [])
         XCTAssertEqual(secrets.all, [:])
-        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: folder.path), ["running"])
+        XCTAssertEqual(defaults.string(forKey: "SomethingElse"), "Discord's")
         XCTAssertFalse(host.log.lines.contains { $0.text.contains(message) })
 
         // It goes on as after an installation, also after the time in which data would have been saved.
         XCTAssertNil(host.phoenixMessage(session, "/hi", "1"))
         XCTAssertFalse(host.running.contains("TextReplace"))
         Thread.sleep(forTimeInterval: 0.6)
-        XCTAssertEqual(host.evaluate("String(__native.dataLoad())"), "null")
-        XCTAssertFalse(FileManager.default.fileExists(atPath: folder.appendingPathComponent("datastore.json").path))
-        host.store.set("TextReplace", "enabled", true)
-        host.store.set("TextReplace", "stringRules", [["id": "1", "name": "", "find": "/new", "replace": "works", "onlyIfIncludes": ""]])
-        host.changed("TextReplace", "stringRules")
-        XCTAssertEqual(host.phoenixMessage(session, "/new /hi", "1"), "works /hi")
-        _ = host.store.forget()
+        XCTAssertEqual(host.stored, [])
+        // The system writes the defaults to their file a little later.
+        defaults.synchronize()
+        for _ in 0..<50 where !files(with: marks, folder).isEmpty { Thread.sleep(forTimeInterval: 0.2) }
+        XCTAssertEqual(files(with: marks, folder), [])
 
-        // And the next start finds nothing old.
+        // The next start finds nothing old, and what is new works.
         let next = newHost(defaults, secrets, system, folder: folder)
         XCTAssertNil(next.store.value("Translate", "deeplApiKey"))
         XCTAssertTrue(next.changesMessages)
@@ -204,6 +255,44 @@ final class PrivacyTests: XCTestCase {
         XCTAssertFalse(next.isOn("TextReplace"))
         XCTAssertFalse(CinderRuntime(host: next).welcomeSeen)
         XCTAssertEqual(next.evaluate("String(__native.dataLoad())"), "null")
+        host.store.set("TextReplace", "enabled", true)
+        host.store.set("TextReplace", "stringRules", [["id": "1", "name": "", "find": "/new", "replace": "works", "onlyIfIncludes": ""]])
+        host.changed("TextReplace", "stringRules")
+        XCTAssertEqual(host.phoenixMessage(session, "/new /hi", "1"), "works /hi")
+    }
+
+    /// It never says that all is gone when it isn't, or when that can't be told.
+    func testAResetThatDoesntWork() throws {
+        func reset(_ host: CinderHost) -> Bool? {
+            let done = expectation(description: "done")
+            var gone: Bool?
+            host.forget { gone = $0; done.fulfill() }
+            wait(for: [done], timeout: 30)
+            return gone
+        }
+        let defaults = try newDefaults(), secrets = Secrets(), folder = newFolder(), files = FileManager.default
+        let host = newHost(defaults, secrets, Lines(), folder: folder)
+        XCTAssertEqual(reset(host), true, "no folder yet: nothing to delete")
+
+        host.store.set("Translate", "deeplApiKey", key)
+        secrets.broken = true
+        XCTAssertEqual(reset(host), false)
+        XCTAssertEqual(host.stored, ["keychain: Translate.deeplApiKey"])
+        XCTAssertNil(host.store.value("Translate", "deeplApiKey"), "but it isn't used any more")
+        secrets.broken = false
+        XCTAssertEqual(reset(host), true)
+
+        try files.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(message.utf8).write(to: folder.appendingPathComponent("datastore.json"))
+        addTeardownBlock { try? files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path) }
+        try files.setAttributes([.posixPermissions: 0], ofItemAtPath: folder.path)       // can't be listed
+        XCTAssertEqual(reset(host), false)
+        XCTAssertEqual(host.stored, ["files"])
+        try files.setAttributes([.posixPermissions: 0o500], ofItemAtPath: folder.path)   // listed, but not changed
+        XCTAssertEqual(reset(host), false)
+        XCTAssertEqual(host.stored, ["file: datastore.json"])
+        try files.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        XCTAssertEqual(reset(host), true)
     }
 
     // MARK: the web

@@ -280,6 +280,16 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     // MARK: reset
 
+    /// What is in Cinder's folder, but for "running". None when there is no folder; an error when it can't be read.
+    private func files() throws -> [String] {
+        do { return try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "running" } }
+        catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) { return [] }
+    }
+    /// The names of everything Cinder has stored on this device. What can't be looked at counts as there.
+    var stored: [String] {
+        store.stored + ((try? files().sorted().map { "file: " + $0 }) ?? ["files"]) + (trail.remembers ? ["running"] : [])
+    }
+
     /// Deletes everything Cinder has stored: the settings of this and of earlier versions, the secrets, the plugins'
     /// data, the crash notes and the log. Then the runtime starts as after an installation. Any thread; done gets
     /// false when something couldn't be deleted.
@@ -295,14 +305,13 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             self.system = [:]
             self.lock.withLock { self.live = false; self.options = [:] }
 
-            var gone = self.store.forget()
+            self.store.forget()
             self.crashes.forget()
             self.trail.forget()
             // "running" is what Cinder is doing now. It holds nothing of an earlier start.
-            for file in (try? FileManager.default.contentsOfDirectory(at: self.folder, includingPropertiesForKeys: nil)) ?? [] where file.lastPathComponent != "running" {
-                do { try FileManager.default.removeItem(at: file) } catch { gone = false }
-            }
+            for file in (try? self.files()) ?? [] { try? FileManager.default.removeItem(at: self.folder.appendingPathComponent(file)) }
             self.log.clear()
+            let gone = self.stored.isEmpty   // looked up, not taken from what the calls above said
             NotificationCenter.default.post(name: Self.forgot, object: self)
             if ran { self.start() }
             self.onChange?()

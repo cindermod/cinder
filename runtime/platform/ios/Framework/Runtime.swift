@@ -94,7 +94,7 @@ import Combine
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
     func isSecret(_ plugin: String, _ key: String) -> Bool { store.isSecret(plugin, key) }
-    var keepsSecrets: Bool { store.keepsSecrets }
+    func secretState(_ plugin: String, _ key: String) -> SettingsStore.SecretState { store.secretState(plugin, key) }
     func set(_ plugin: String, _ key: String, _ value: Any) {
         objectWillChange.send()
         store.set(plugin, key, value)
