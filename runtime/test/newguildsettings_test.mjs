@@ -8,7 +8,7 @@ const stored = new Map(), asked = [];
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => { stored.set(`${p}.${k}`, v); return true; },
-    rest: (method, path, body) => { asked.push([method, path, body && JSON.parse(body)]); return true; },
+    rest: (_id, method, path, body) => { asked.push([method, path, body && JSON.parse(body)]); return true; },
 });
 const { default: P } = await bundle("plugins/newGuildSettings/index.tsx", { imports: BOOT_IMPORTS });
 C.sync();
