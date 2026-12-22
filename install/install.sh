@@ -894,11 +894,39 @@ fetch() {
       [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
       if need curl; then
          by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
-      else by_deadline wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
+      else wget_https "$f_url" "$f_dest"; fi
       return
    fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
-   else wget -q --https-only -O "$f_dest" "$f_url"; fi
+   else wget_https "$f_url" "$f_dest"; fi
+}
+
+# wget_https URL DEST: only follows https redirects, as curl does with --proto-redir. wget takes one step
+# at a time (--max-redirect=0) and says with -S where the next one is.
+wget_https() {
+   wh_url=$1 wh_n=0
+   while [ "$wh_n" -lt 10 ]; do
+      wh_n=$((wh_n + 1))
+      if [ -n "${net_by:-}" ]; then
+         wh_left=$((net_by - $(date +%s)))
+         [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+         by_deadline wget -q -S --https-only --max-redirect=0 --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
+      else wget -q -S --https-only --max-redirect=0 -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      wh_rc=$?
+      [ "$wh_rc" = 0 ] && return 0
+      cat "$work/wget.txt" >>"$log"
+      wh_to=$(tr -d '\r' <"$work/wget.txt" | sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
+      case $wh_to in
+         '') return "$wh_rc" ;;
+         https://*) wh_url=$wh_to ;;
+         //*) wh_url=https:$wh_to ;;
+         /*) wh_host=${wh_url#https://} wh_url=https://${wh_host%%/*}$wh_to ;;
+         *) vlog "redirected to $wh_to (not https)"; return 1 ;;
+      esac
+      vlog "GET $wh_url"
+   done
+   vlog "too many redirects"
+   return 1
 }
 
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only

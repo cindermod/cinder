@@ -797,7 +797,7 @@ function Fixture([string]$Url) {
 # @{ file } to read, or @{ url; fetch } to download (fetch: the address to ask, the URL itself, or
 # with CINDER_TEST_WEB=1 in a dry run the fixture as a file:// URI, so tests go through the web path).
 function Resolve-Source([string]$Url) {
-    if ($Url -match '^https://') {
+    if ($Url -match '^https://' -or ($Url -match '^http://' -and (Url-Ok $Url))) {
         if ($DryRun -and $env:CINDER_FIXTURES) {
             $f = Fixture $Url
             if ($env:CINDER_TEST_WEB -eq '1') { return @{ url = $Url; fetch = ([Uri]$f).AbsoluteUri } }
@@ -809,22 +809,45 @@ function Resolve-Source([string]$Url) {
     throw "refusing $Url (not https)"
 }
 
+# https. For tests also http on this computer, with CINDER_ALLOW_LOCAL=1.
+function Url-Ok([Uri]$Url) {
+    return $Url.Scheme -eq 'https' -or ($Url.Scheme -eq 'http' -and $env:CINDER_ALLOW_LOCAL -eq '1' -and
+        @('127.0.0.1', 'localhost') -contains $Url.Host)
+}
+
+# The response for an address of Resolve-Source. Only follows https redirects, one at a time, the same
+# in Windows PowerShell 5.1 and PowerShell 7.
+function Open-Url([string]$Url, [string]$Method = 'GET') {
+    $u = [Uri]$Url
+    if ($u.IsFile) { $r = [Net.WebRequest]::Create($u); $r.Method = $Method; return $r.GetResponse() }   # (CINDER_TEST_WEB)
+    for ($hop = 0; $hop -lt 10; $hop++) {
+        if (-not (Url-Ok $u)) { throw "redirected to $u (not https)" }
+        $r = [Net.WebRequest]::Create($u)
+        $r.Method = $Method; $r.UserAgent = 'cinder-install'; $r.AllowAutoRedirect = $false
+        $resp = $r.GetResponse()
+        if (@(301, 302, 303, 307, 308) -notcontains [int]$resp.StatusCode) { return $resp }
+        $to = $resp.Headers['Location']
+        $resp.Close()
+        if (-not $to) { throw "$u redirects to nowhere" }
+        $u = [Uri]::new($u, $to)
+        Log "GET $u"
+    }
+    throw "too many redirects from $Url"
+}
+
 function Get-Text([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return [IO.File]::ReadAllText($src.file) }
     Log "GET $Url"
-    $wc = New-Object Net.WebClient
-    $wc.Headers['User-Agent'] = 'cinder-install'
-    try { return $wc.DownloadString($src.fetch) } finally { $wc.Dispose() }
+    $resp = Open-Url $src.fetch
+    try { return (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $resp.Close() }
 }
 
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
     try {
-        $r = [Net.WebRequest]::Create($src.fetch); $r.Method = 'HEAD'
-        if ($r -is [Net.HttpWebRequest]) { $r.UserAgent = 'cinder-install' }
-        $resp = $r.GetResponse(); $n = $resp.ContentLength; $resp.Close(); return $n
+        $resp = Open-Url $src.fetch 'HEAD'; $n = $resp.ContentLength; $resp.Close(); return $n
     } catch { return 0 }
 }
 
@@ -837,11 +860,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file); if (-not $Size) { $Size = $in.Length } }
         else {
             Log "GET $Url"
-            $req = [Net.WebRequest]::Create($src.fetch)
-            if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'cinder-install'; $req.AllowAutoRedirect = $true }
-            $resp = $req.GetResponse()
-            # https (file only for a CINDER_TEST_WEB dry run)
-            if ($resp.ResponseUri.Scheme -ne ([Uri]$src.fetch).Scheme) { throw "redirected to $($resp.ResponseUri) (not https)" }
+            $resp = Open-Url $src.fetch
             if (-not $Size -and $resp.ContentLength -gt 0) { $Size = $resp.ContentLength }
             $in = $resp.GetResponseStream()
         }
