@@ -132,6 +132,12 @@ const clean = it => [it.p.failed, it.p.log.filter(l => /^(error|warn)/.test(l) &
     check("a plugin's page", ["ViewRaw", "NoTrack", "MessageLogger", "ReviewDB", "AnonymiseFileNames"].map(n => !!about(n).reads), [true, false, false, false, true]);
     check("who reads now, and who would", p.C.readers().filter(x => ["ViewRaw", "Translate"].includes(x.name)), [{ name: "Translate", on: false }, { name: "ViewRaw", on: true }], v => JSON.stringify([...v].sort((a, b) => a.name < b.name ? -1 : 1)));
 }
+{   // ---- on, but it can't start ----
+    const it = await phone(["viewRaw"]), { p } = it;
+    p.C.definePlugin({ name: "Later", description: "", authors: [], required: true, readsMessages: true, start() { throw Error("not today"); } });
+    p.C.syncOne("Later");
+    check("the settings count it all the same", [p.C.plugins.find(x => x.name === "Later").started, p.C.readers().find(x => x.name === "Later")], [false, { name: "Later", on: true }]);
+}
 {   // ---- a plugin that protects something in messages counts ----
     const it = await phone(["anonymiseFileNames", "noTrack"], { settings: { AnonymiseFileNames: { anonymiseByDefault: true, method: 1, consistent: "photo" } } }), { p } = it;
     check("AnonymiseFileNames reads messages, NoTrack doesn't", ["AnonymiseFileNames", "NoTrack"].map(n => p.C.readsMessages(n)), [true, false]);

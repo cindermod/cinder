@@ -98,8 +98,8 @@ import Combine
 
     /// How many plugins run.
     public var active: [String] { status.filter(\.value.started).keys.sorted() }
-    /// The ones of them that read what is in messages.
-    var reading: [String] { let on = Set(active); return Bundled.info.plugins.filter { $0.reads == true && on.contains($0.name) }.map(\.name).sorted() }
+    /// The plugins that read what is in messages and that the user has on, also one that hasn't started (yet).
+    var reading: [String] { Bundled.info.plugins.filter { $0.reads == true && isAvailable($0) && isOn($0) }.map(\.name).sorted() }
 
     /// A plugin's own elements are made only while its page is open.
     func open(_ plugin: String, _ open: Bool) { tell("expanded", [plugin, open]) }
