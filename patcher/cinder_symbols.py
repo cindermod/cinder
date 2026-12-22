@@ -259,9 +259,10 @@ GROUPS = [
         ("menu_search_result_build", "wm", ""),
         ("context_menu_open", "w", ""),
     ]),
-    ("Channel list: channel names and rows (ui/channel_list.cpp)", [
+    ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
         ("channel_list_item", "wm", ""),
+        ("channel_list_click", "w", ""),               # ui/channel_click.cpp
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "w", ""),                       # volumeBooster
