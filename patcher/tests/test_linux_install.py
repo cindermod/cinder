@@ -1032,6 +1032,11 @@ def test_a_cinder_installed_with_sudo_can_be_removed():
         write(os.path.join(shared, "x"), "")
         with mock.patch.object(linux.os, "stat", roots(shared)):
             assert "chown" not in linux.folder_problem(shared)      # (a folder of the system's, by mistake)
+        link = os.path.join(h.home, "data", "cinder")               # (the default folder is a link to a new disk of root's)
+        os.makedirs(os.path.dirname(link))
+        os.symlink(shared, link)
+        with mock.patch.object(linux.os, "stat", roots(link)), mock.patch.dict(os.environ, {"XDG_DATA_HOME": os.path.dirname(link)}):
+            assert linux.default_data_dir() == link and "chown" not in linux.folder_problem(link)
         # the script: `id` and `stat` say what they would say there
         shims = os.path.join(h.home, "shims")
         write(os.path.join(shims, "id"), "#!/bin/sh\necho ${SHIM_ID:-1000}\n", 0o755)
@@ -1044,6 +1049,8 @@ def test_a_cinder_installed_with_sudo_can_be_removed():
         assert rc == 1 and f"sudo chown -R -- 1000:1000 '{h.root}'" in said, said
         rc, said = installer(h, "--uninstall", "--yes", PATH=path, CINDER_DATA_DIR=shared)
         assert rc == 1 and "chown" not in said, said
+        rc, said = installer(h, "--uninstall", "--yes", PATH=path, XDG_DATA_HOME=os.path.dirname(link))
+        assert rc == 1 and "chown" not in said and "not yours" in said, said
 
 
 def test_a_purge_of_one_folder_leaves_another_install_whole():

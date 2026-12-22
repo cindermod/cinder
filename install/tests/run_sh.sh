@@ -133,6 +133,11 @@ has linux-alongside "2.0.20261217224052.105 (build id; not installed by this scr
 other_phx=$fix/home-linux-phoenix/Applications/discord-phoenix/bin/discord-phoenix
 run linux-repair-other    linux x86_64  home-linux-installed  0 --repair --yes --phoenix "$other_phx"
 has linux-repair-other "Remove the copy of Discord's app Cinder no longer uses"
+# An app with Cinder's marker in a place Cinder doesn't know is the user's copy: used, and it says so.
+rm -rf "$out/home-linux-copy"; mkdir -p "$out/home-linux-copy"; cp -R "$out/home-linux-installed/.local/opt/cinder-phoenix" "$out/home-linux-copy/Discord-good"
+run linux-copy-uninstall  linux x86_64  home-linux-copy       0 --uninstall --yes --phoenix "$out/home-linux-copy/Discord-good"
+has linux-copy-uninstall "~/Discord-good is a copy, or was moved there: Cinder uses it, but doesn't update or remove it"
+lacks linux-uninstall "is a copy, or was moved there"
 run linux-repair-keep     linux x86_64  home-linux-installed  0 --repair --yes --keep-phoenix --phoenix "$other_phx"
 lacks linux-repair-keep "Remove the copy of Discord's app Cinder no longer uses"
 run linux-repair-same     linux x86_64  home-linux-installed  0 --repair --yes
@@ -717,16 +722,19 @@ if [ "$(uname -s)" = Linux ]; then
       printf 'ok    %-26s put back before the uninstall\n' killed-uninstall
    else printf 'FAIL  %-26s left: %s\n' killed-uninstall "$(ls -A "$out/home-killed-uninstall/.local/opt" | tr '\n' ' ')"; fail=$((fail + 1)); fi
    # cinder-phoenix.old is the user's, also a copy of the app with Cinder's marker in it: it stays where it is, and it is
-   # not taken for the downloaded app. Only with the unpack folder of a killed older installer beside it is it moved back.
-   for fo_n in foreign copy killed; do
+   # not taken for the downloaded app. Only with the finished unpack folder of a killed older installer beside
+   # it is it moved back, not when an unpack was only stopped.
+   for fo_n in foreign copy killed stopped; do
       fo="$sw/old-$fo_n/opt"; mkdir -p "$fo/cinder-phoenix.old/bin"; cp "$elf" "$fo/cinder-phoenix.old/bin/discord-phoenix"
+      echo mine >"$fo/cinder-phoenix.old/notes"
       [ "$fo_n" = foreign ] || printf 'old\npinned\n' >"$fo/cinder-phoenix.old/.cinder-phoenix"
-      [ "$fo_n" != killed ] || mkdir "$fo/.cinder-phoenix.cinder-new"
+      case $fo_n in killed | stopped) mkdir -p "$fo/.cinder-phoenix.cinder-new/bin" ;; esac
+      [ "$fo_n" != killed ] || printf 'new\npinned\n' >"$fo/.cinder-phoenix.cinder-new/.cinder-phoenix"
       fo_own=$(sh -c '. "$1"; os=linux dry_run= dir_arg= phx_owned= prev_owned= prev_phoenix= owned_default=$2/cinder-phoenix home=$2/none
          state_dir=$2/none phoenix_arg=$2/cinder-phoenix.old; [ "$3" != killed ] || phoenix_arg=; unset CINDER_PHOENIX
          phoenix_leftovers; find_phoenix; printf %s "$phx_owned"' sh "$out/install-lib.sh" "$fo" "$fo_n")
       case $fo_n in killed) fo_want=cinder-phoenix fo_wown=$fo/cinder-phoenix ;; *) fo_want=cinder-phoenix.old fo_wown= ;; esac
-      if [ "$(ls -A "$fo")" = "$fo_want" ] && [ "$fo_own" = "$fo_wown" ]; then printf 'ok    %-26s %s\n' "old-$fo_n" "$fo_want is there"
+      if [ "$(ls -A "$fo")" = "$fo_want" ] && [ "$fo_own" = "$fo_wown" ] && [ "$(cat "$fo/$fo_want/notes")" = mine ]; then printf 'ok    %-26s %s\n' "old-$fo_n" "$fo_want is there"
       else printf 'FAIL  %-26s left: %s; owned: %s\n' "old-$fo_n" "$(ls -A "$fo" | tr '\n' ' ')" "$fo_own"; fail=$((fail + 1)); fi
    done
    # An app moved aside that cannot be deleted (rm leaves it): the step fails instead of moving the folder inside it.

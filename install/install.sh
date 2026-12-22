@@ -845,7 +845,7 @@ check_state_dir() {
    # default folder may have another mode, and be a link to an empty folder or to Cinder's: linux.py makes that private.)
    sd_me=$(id -u)
    sd_who=$(stat -c '%u' -- "$state_dir" 2>/dev/null) sd_owner=$(stat -Lc '%u' -- "$state_dir" 2>/dev/null)
-   if [ "$sd_owner" = 0 ] && [ "$sd_me" != 0 ] && { [ "$state_dir" = "$data_home/cinder" ] || cinders_proof "$state_dir"; }; then   # (linux.py's roots_advice)
+   if [ "$sd_owner" = 0 ] && [ "$sd_me" != 0 ] && [ ! -L "$state_dir" ] && { [ "$state_dir" = "$data_home/cinder" ] || cinders_proof "$state_dir"; }; then   # (linux.py's roots_advice. sudo makes no link, and one can lead to a whole disk)
       state_dir=
       die "$sd_was belongs to root. Nothing was changed. If Cinder was installed with sudo, make the folder yours again, then try again: sudo chown -R -- $sd_me:$(id -g) $(sh_quote "$sd_real"). Otherwise choose another folder (CINDER_DATA_DIR)."
    fi
@@ -1529,7 +1529,7 @@ phoenix_offers() {
 
 # Phoenix installs: sets phx (binary or app), phx_version, phx_owned (folder this script made), phx_how.
 find_phoenix() {
-   phx='' phx_version='' phx_owned='' phx_how='' phx_channel='' phx_foreign=''
+   phx='' phx_version='' phx_owned='' phx_how='' phx_channel='' phx_foreign='' phx_copy=''
    if [ "$os" = linux ]; then
       # A --phoenix that names no Phoenix is a mistake to say, not a reason to take another one or
       # download one (linux.py stops the same way).
@@ -1550,13 +1550,14 @@ find_phoenix() {
       fi
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
-         # (a copy the user made of the app has the marker too)
-         if [ -f "$root/.cinder-phoenix" ] && { [ "${root%.old}" = "$root" ] || [ "$root" = "$prev_owned" ]; }; then
+         # (a copy the user made of the app has the marker too: only the places this script knows are its own)
+         if [ -f "$root/.cinder-phoenix" ] && { same_folder "$root" "$(phoenix_home)" || same_folder "$root" "$prev_owned" || same_folder "$root" "$owned_default"; }; then
             phx_owned=$root
             phx_version=$(sed -n 1p "$root/.cinder-phoenix")
             phx_channel=$(sed -n 2p "$root/.cinder-phoenix")
          else
             phx_version=$(linux_phoenix_build "$phx") phx_foreign=1
+            [ ! -f "$root/.cinder-phoenix" ] || phx_copy=$root
          fi
       fi
    else
@@ -1666,7 +1667,8 @@ phoenix_leftovers() {
    pl_old=$(phoenix_aside "$pl_t")
    if there "$pl_t"; then clear_old "$pl_old" || :
    elif cinders_phoenix "$pl_old"; then mv "$pl_old" "$pl_t"
-   elif cinders_phoenix "$pl_t.old" && [ -d "$(phoenix_stage "$pl_t")" ]; then mv "$pl_t.old" "$pl_t"   # (an older installer's name)
+   elif cinders_phoenix "$pl_t.old" && [ -f "$(phoenix_stage "$pl_t")/.cinder-phoenix" ]; then
+      mv "$pl_t.old" "$pl_t"   # (an older installer's name. It wrote that file right before its first rename: an unpack that was only stopped has none)
    fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
@@ -1911,6 +1913,7 @@ show_facts() {
       [ "$ba" = unknown ] && ba=''
       fact "Discord Phoenix" "${phx_version:-?}${phx_foreign:+ (build id; not installed by this script)}${phx_channel:+ ($phx_channel)}${ba:+, $ba}"
       fact "  where" "$(tilde "$phx") ($phx_how${phx_owned:+, installed by Cinder})"
+      [ -z "$phx_copy" ] || say "  Discord's app in $(tilde "$phx_copy") is a copy, or was moved there: Cinder uses it, but doesn't update or remove it. To let Cinder do that: --dir $(sh_quote "$phx_copy")"
    else
       fact "Discord Phoenix" "${c_warn}not found${c_reset}"
    fi

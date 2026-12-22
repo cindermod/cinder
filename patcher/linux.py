@@ -187,9 +187,9 @@ def link_gone_advice(root):
 
 def roots_advice(root):
     """The folder is root's: an install with sudo can have made it so (install.sh says the same). The command only for
-    one that is surely Cinder's: CINDER_DATA_DIR can name a folder of the system's."""
+    one that is surely Cinder's: CINDER_DATA_DIR can name a folder of the system's, and a link can lead to a whole disk."""
     try:
-        sure = os.path.normpath(root) == os.path.normpath(default_data_dir()) or proof(root)
+        sure = not os.path.islink(root) and (os.path.normpath(root) == os.path.normpath(default_data_dir()) or proof(root))
     except OSError:   # (closed to everybody else)
         sure = False
     if not sure:

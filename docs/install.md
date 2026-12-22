@@ -368,7 +368,7 @@ only with such a proof too.
 With two installs in two folders, the `cinder` command and the menu entries belong to the last one. An uninstall of
 the other one stops and says so, with the commands for both. It goes on when the last one's folder holds no Cinder any
 more, but not when its disk may only be away. An install with sudo is refused. `--uninstall` as root works only in root's own
-home. A data folder of root's in your home needs `sudo chown -R` first, and the message gives the command.
+home. A data folder of root's in your home needs `sudo chown -R` first, and the message gives the command (not for a link, which can lead to a whole disk).
 
 On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
@@ -419,7 +419,9 @@ half done:
   is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
   before it looks for a Phoenix. Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
   yours and stays, also a copy of the app (older installers used that name for the swap: it is moved back only
-  when the app is missing and their unpack folder is there). A package counts as a Phoenix when its binary is found as for an installed one
+  when the app is missing and their finished unpack folder is there). An app with the marker counts as Cinder's only in
+  `--dir`, the recorded folder or the default one. Anywhere else (you copied or moved it) Cinder uses it and says so, but
+  doesn't update or remove it until `--dir` names it. A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.
