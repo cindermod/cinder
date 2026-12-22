@@ -177,6 +177,20 @@ for (const info of [PHONE, DESKTOP("windows")]) for (const kind of ["message", "
     check("a desktop core draws no icon or label of a menu", drawn, 0);
 }
 
+{   // ---- hidesMenuItems: the rows a plugin says it hides ----
+    const odd = { get hidesMenuItems() { throw Error("no"); } };
+    for (const [name, info, shows] of [["a phone", PHONE, true], ["a desktop core", DESKTOP("windows"), false]]) {
+        const { C } = await start(info), define = (name, more) => C.definePlugin(Object.defineProperties({ name, description: "", authors: [], start() { } }, Object.getOwnPropertyDescriptors(more)));
+        const ids = ["edit", "reply", "edit", "report", "copy-id", "no-such-row", 5];
+        define("Hides", { hidesMenuItems: ids });
+        define("Odd", odd);
+        define("None", {});
+        ids.push("delete");
+        check(`${name}: known rows, each once, never one that must stay, as they were at first`, ["Hides", "Odd", "None", "nobody"].map(n => [...C.hidesRows(n)]), [["edit", "reply"], [], [], []]);
+        check(`${name}: ${shows ? "in" : "not in"} what the settings get`, JSON.parse(C.describe()).filter(p => ["Hides", "Odd", "None"].includes(p.name)).map(p => p.hides ?? null), [shows ? ["edit", "reply"] : null, null, null]);
+    }
+}
+
 // ---- elements: windows, settings, slots ----
 const elements = h => h("div", { style: { padding: 4 } },
     h("span", {}, h("svg", { width: 16, height: 16, fill: "#ff0000", viewBox: "0 0 1 1" }), " after"),
