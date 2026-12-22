@@ -14,7 +14,8 @@ import { makeFilter } from "../gateway.mjs";
 import { bare, leftOut, looked, together } from "../looks.mjs";
 import { around } from "./lib/blocks.js";
 import { marks } from "./lib/marks.js";
-import { rows, settle } from "./lib/rows.js";
+import { missing } from "./lib/note.js";
+import { ROW, rows, settle } from "./lib/rows.js";
 import { taps } from "./lib/taps.js";
 
 const CHANNELS = "stores/ChannelStore.tsx", USERS = "stores/UserStore.tsx", USER = "records/UserRecord.tsx";
@@ -25,6 +26,7 @@ const AGAIN = 2000;     // ms between two looks at them while something is held 
 // A row is made while the user scrolls. What takes longer than this is counted, and after a few of them everything
 // that hides nothing is left out for a while.
 const SLOW = 4, TIMES = 5, PAUSE = 60000;
+const MOST = 2000;      // messages whose looks are put together ahead. More, and it starts over
 
 export default cinder => {
     const rowsOf = rows(cinder), done = settle(cinder), pick = makeFilter(list);
@@ -53,6 +55,8 @@ export default cinder => {
     }
     const changed = ids => { at = 0; if (ids) for (const id of ids) merged.delete(id); else merged.clear(); settings(); rowsOf.remake(ids); };
     const lookOf = id => {
+        if (!layers.size) return undefined;
+        if (merged.size > MOST) merged.clear();
         if (!merged.has(id)) merged.set(id, together([...layers].filter(([name]) => on.has(name)).map(([, l]) => l.looks.get(id))));
         return merged.get(id);
     };
@@ -176,7 +180,14 @@ export default cinder => {
     const layer = name => { if (!layers.has(name)) layers.set(name, { looks: new Map(), rule: null }); return layers.get(name); };
     return {
         late: true,
-        module(exports, info) { done(info, rowsOf.look(exports, info), look(exports, info)); },
+        module(exports, info) {
+            // Then nothing can be held back. Whoever counts on it is told.
+            if (info.path === ROW && typeof cinder.value(exports, "generateMessageRowData") !== "function") {
+                const names = [...new Set(["pictures", "nsfw pictures"].flatMap(what => cinder.protectors(what)).map(g => g.name))];
+                if (names.length) missing(cinder, names, "Cinder can't change what it shows. Update Cinder, or don't count on it until then.");
+            }
+            done(info, rowsOf.look(exports, info), look(exports, info));
+        },
         on: {
             looks(name, entries, all) {
                 const { looks } = layer(name), ids = new Set(entries.map(([id]) => id));

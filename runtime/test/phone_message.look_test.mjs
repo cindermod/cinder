@@ -2,6 +2,7 @@
 // changes: Discord's own message is compared after every step. SEEDS=100 for more rounds of the random test.
 import { startPhone } from "./phone.mjs";
 import { makeChat, message as made, N, R } from "./phone_chat.mjs";
+import { makeDiscord } from "./phone_discord.mjs";
 import { api } from "./phone_http.mjs";
 import { click, others } from "./phone_messages.mjs";
 import { looked, lookFrom, leftOut, together } from "../host/looks.mjs";
@@ -61,7 +62,7 @@ function discord() {
 }
 const start = async (options = {}, chat = discord()) => {
     const server = options.server ?? api();
-    const p = await startPhone({ ...options, system: { ...others("gateway", "http", "rest", "message.look", "slot.message"), ...options.system }, discord: { ...chat.files, ...server.modules, ...options.discord } });
+    const p = await startPhone({ ...options, system: { ...others("gateway", "http", "rest", "message.look", "slot.message"), ...options.system }, discord: { ...options.discord, ...chat.files, ...server.modules } });
     const D = p.discord.r(GATEWAY).default;
     p.rest = async () => { for (let i = 0; i < 6; i++) await p.settle(); };
     // Some time passes, for what waits to update rows.
@@ -89,13 +90,14 @@ const ALL = [["what is on 1", "what is on 2"], ["SHOCKING"], ["wave"], 1], BLURR
     const p = await start({ plugins: ["blurNsfw"], settings: { BlurNSFW: { ignoredChannels: "8" } } }), { chat } = p;
     const own = await p.channel([raw(1, FULL), raw(2, { channel_id: "3", ...FULL }), raw(3, { channel_id: "4", attachments: [file(3)] }), raw(4, { channel_id: "5", attachments: [file(4)] }),
         raw(5, { channel_id: "6", attachments: [file(5)] }), raw(6, { channel_id: "7", attachments: [file(6)] }), raw(7, { channel_id: "8", attachments: [file(7)] }),
-        raw(8, { attachments: [file(8, { flags: 8 }), file(9, { filename: "SPOILER_x.png" })] }), raw(9, { message_snapshots: [{ message: { content: "", attachments: [file(10)] } }] })]);
+        raw(8, { attachments: [file(8, { flags: 8 }), file(9, { filename: "SPOILER_x.png" })] }), raw(9, { message_snapshots: [{ message: { content: "", attachments: [file(10)] } }] }), raw(10, { channel_id: "99", attachments: [file(11)] })]);
     check("ready, and it runs", [p.state("message.look"), p.status("BlurNSFW").started, fine(p)], ["yes", true, [[], [], []]]);
     check("an NSFW channel: its pictures are spoilers that say nothing, everything else stays", seen(p, 1), BLURRED);
     check("another channel", seen(p, 2), ALL);
     check("a thread is as its channel", [seen(p, 3)[0], seen(p, 6)[0]], [[HIDDEN], ["what is on 6"]]);
     check("a private chat has no such mark", seen(p, 4)[0], ["what is on 4"]);
     check("a channel that doesn't say: in doubt blurred", seen(p, 5)[0], [HIDDEN]);
+    check("a channel Discord doesn't know, too", seen(p, 10)[0], [HIDDEN]);
     check("a channel the user left out", seen(p, 7)[0], ["what is on 7"]);
     check("a spoiler of the sender's stays as it is", seen(p, 8)[0], ["spoiler: what is on 8", "spoiler: what is on 9"]);
     check("a forwarded picture", chat.row(id(9)).forwarded, [{ files: [{ url: "https://cdn/10.png", spoiler: true, says: "Hidden picture" }] }]);
@@ -158,6 +160,21 @@ const ALL = [["what is on 1", "what is on 2"], ["SHOCKING"], ["wave"], 1], BLURR
         check("the user's way out: switched off", [seen(p, 1), seen(p, 2)], [ALL, ALL]);
     }
 }
+{   // ---- the runtime has said what is hidden, and then it dies ----
+    const p = await start({ plugins: ["hideMedia", "blurNsfw"] }), { chat } = p, m = raw(1, FULL), wait = () => { const end = Date.now() + 520; while (Date.now() < end); };
+    const own = await p.channel([m, raw(2, FULL)]);
+    click(p, "HideMedia", "vc-hide-media", m);
+    await p.draw();
+    globalThis.__link.send = () => false;
+    chat.set([...own, record(raw(3, FULL))]);
+    check("what it said still counts, also for a new message", [seen(p, 1), seen(p, 3)], [NONE, BLURRED]);
+    p.setPlugin("HideMedia", false);
+    p.setPlugin("BlurNSFW", false);
+    wait();
+    chat.set([...own]);
+    await p.draw();
+    check("and the user's switch, without it", [seen(p, 1), seen(p, 2)], [ALL, ALL]);
+}
 {   // ---- both: one shows, the other still hides ----
     const p = await start({ plugins: ["blurNsfw", "hideMedia"] }), m = raw(1, FULL);
     await p.channel([m]);
@@ -219,6 +236,11 @@ const ALL = [["what is on 1", "what is on 2"], ["SHOCKING"], ["wave"], 1], BLURR
         && !Object.hasOwn(chat.answers, "getMessageByReference") && chat.answers.getMessageByReference === getMessageByReference);
     ok("nor its messages", chat.screen().messages.every((x, i) => x === own[i]));
     check("the entries are gone", [click(p, "ValidUser", "vc-validuser", m), click(p, "ValidReply", "vc-validreply", reply)], [false, false]);
+    chat.people.set(WHO, { id: WHO, username: "Zoe of Discord's" });
+    chat.set([record(m), ...own.slice(1)]);
+    check("once Discord knows them, its own name counts", words(p, 1).includes("@Zoe of Discord's"), true);
+    chat.people.clear();
+    chat.set(own);
     p.setPlugin("ValidUser", false);
     p.setPlugin("ValidReply", false);
     await p.draw();
@@ -271,6 +293,17 @@ const ALL = [["what is on 1", "what is on 2"], ["SHOCKING"], ["wave"], 1], BLURR
     chat.set([...own]);
     check("the changed record is made once", new Set(chat.made.filter(m => m.id === id(7))).size, 1);
 }
+{   // ---- a long session ----
+    const p = await start({ plugins: ["dearrow"] }), { chat } = p, m = n => made(`5${String(n).padStart(17, "0")}`, { channel_id: "1" });
+    await p.channel([raw(1, FULL)]);
+    looks(p, "Dearrow").set(id(1), { embeds: [{ index: 0, url: VIDEO, title: "calm" }] });
+    await p.draw();
+    const one = record(raw(1, FULL));
+    for (let n = 0; n < 5000; n += 50) chat.set([one, ...Array.from({ length: 50 }, (_, i) => m(n + i))]);
+    chat.set([one]);
+    await p.draw();
+    check("after thousands of messages it is still drawn differently", [seen(p, 1)[1], fine(p)], [["calm"], [[], [], []]]);
+}
 {   // ---- Discord holds changes back, or another screen is over the chat ----
     const p = await start({ plugins: ["hideMedia"] }), { chat } = p;
     await p.channel([raw(1, FULL)]);
@@ -298,10 +331,11 @@ const ALL = [["what is on 1", "what is on 2"], ["SHOCKING"], ["wave"], 1], BLURR
     for (const path of [`${R}MessageWithContent.tsx`, `${N}hooks/useRelativeTimestampUpdates.tsx`, `${N}MessagesHandlers.tsx`]) {
         const chat = discord();
         chat.files[path] = [() => ({ other: 1 }), [], "lazy"];
-        const p = await start({ plugins: ["blurNsfw"] }, chat);
+        const other = makeDiscord(), p = await start({ plugins: ["blurNsfw"], discord: other.files }, chat);
         for (const x of Object.keys(chat.files)) p.discord.r(x);
         await p.rest();
         check(`${path.split("/").at(-1)}: missing, and the plugin says so`, [p.state("message.look"), p.status("BlurNSFW").state], ["missing", "no"]);
+        check("told, where nothing can be held back", other.alerts.map(a => [a.title, a.text.includes("BlurNSFW") && a.text.includes("what it shows")]), path.includes("MessageWithContent") ? [["Not protected", true]] : []);
     }
 }
 {   // ---- the rules by themselves ----

@@ -26,7 +26,7 @@
 //   list.ask()                 a part has begun to want something: change() runs for every row there is
 import { messageOf } from "./message.js";
 
-const ROW = "modules/messages/native/renderer/MessageWithContent.tsx";
+export const ROW = "modules/messages/native/renderer/MessageWithContent.tsx";
 const AGAIN = "modules/messages/native/hooks/useRelativeTimestampUpdates.tsx";
 const CONSTANTS = "modules/messages/native/renderer/RowGeneratorConstants.tsx";
 const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "textColor", "embeds", "referencedMessage"];
