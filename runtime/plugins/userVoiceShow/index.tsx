@@ -7,25 +7,36 @@
 /*
  * Cinder port of Vencord's UserVoiceShow (Devs.Nuckyz, Devs.LordElias).
  *
- * Phoenix has no slot next to names in messages, profiles or the member list, so while
- * "showInMessages" is on, a message whose author is in a voice channel gets a menu item saying
+ * In the member list an icon after the name says that somebody is in a voice channel (with a lock when
+ * you can't join it, or their mute or deafen state). Hovering it says where, on Windows.
+ * Phoenix has no slot next to names in messages or profiles, so while "showInMessages" is on, a message whose author is in a voice channel gets a menu item saying
  * where, with the same rules as Vencord's indicator and tooltip: "In Voice Chat: <channel>
  * (<server>)" with who else is there, "In a hidden voice channel" when you cannot see it (only
  * while ShowHiddenChannels is on, otherwise nothing is shown), a lock when you cannot see or
  * join it, and the author's mute/deafen state. Opening or joining the channel from there needs
- * Phoenix's navigation, which Cinder cannot drive yet. The profile and member list settings are
- * kept for Vencord settings compatibility; Phoenix has no place for them yet.
+ * Phoenix's navigation, which Cinder cannot drive yet.
  */
 
 import { definePluginSettings, Settings } from "@api/Settings";
+import { PhoenixIcon } from "@components/PhoenixIcon";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, GuildStore, Menu, PermissionsBits, PermissionStore, RelationshipStore, UserStore, VoiceStateStore } from "@webpack/common";
+import { ChannelStore, GuildStore, Menu, PermissionsBits, PermissionStore, RelationshipStore, Tooltip, UserStore, VoiceStateStore } from "@webpack/common";
+
+// Rows only ask again when something says so. Calls change often, so at most three times a second.
+let timer: any = 0;
+function redraw() {
+    timer ||= setTimeout(() => {
+        timer = 0;
+        (globalThis as any).__native.decorationsChanged?.();
+    }, 300);
+}
 
 const settings = definePluginSettings({
     showInUserProfileModal: {
         type: OptionType.BOOLEAN,
         description: "Show a user's Voice Channel indicator in their profile next to the name",
+        unavailable: "Not on Cinder yet: there is no place for it in Discord's profiles.",
         default: true,
         restartNeeded: true
     },
@@ -33,13 +44,12 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Show a user's Voice Channel indicator in the member and DMs list",
         default: true,
-        restartNeeded: true
+        onChange: redraw
     },
     showInMessages: {
         type: OptionType.BOOLEAN,
-        description: "Show a user's Voice Channel indicator in messages",
-        default: true,
-        restartNeeded: true
+        description: "Show a user's Voice Channel indicator in the menu of their messages",
+        default: true
     }
 });
 
@@ -92,6 +102,24 @@ export default definePlugin({
     tags: ["Voice", "Appearance", "Friends"],
     authors: [Devs.Nuckyz, Devs.LordElias],
     settings,
+
+    start: redraw,
+    stop() {
+        timer = 0;   // Cinder clears the plugin's timers itself
+        (globalThis as any).__native.decorationsChanged?.();
+    },
+    flux: {
+        VOICE_STATE_UPDATES() { if (settings.store.showInMemberList) redraw(); },
+    },
+
+    renderMemberListDecorator({ user }: any) {
+        const indicator = settings.store.showInMemberList && user?.id ? VoiceChannelIndicator(user.id) : null;
+        return indicator && (
+            <Tooltip text={indicator.label}>
+                {(props: any) => <PhoenixIcon {...props} name={indicator.icon} size={16} aria-label="in voice" />}
+            </Tooltip>
+        );
+    },
 
     contextMenus: {
         message(children, { message }) {
