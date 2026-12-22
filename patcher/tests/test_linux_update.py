@@ -945,6 +945,8 @@ def test_the_staged_release_stays_until_the_new_one_is_recorded():
             U.write_json = write_json
         assert failed and _updates(h) == ["0.15.0"], (how, _updates(h))
         assert LU.staged(h.paths, "0.15.0", NEW) and staged_build(h) == NEW, how
+        U.clean_stages(h.paths, validate=LU.staged_latest)      # (the next start)
+        assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW), how
         LU.stage(h.paths, w.manifest, BASE, w.open)
         assert LU.staged(h.paths, "0.15.0", REPLACEMENT) and _updates(h) == ["0.15.0"], how
 

@@ -1426,6 +1426,21 @@ def rolled_back(paths, st, version, a):
     _warn("%s", why)
 
 
+def _receipted(paths, st, validate):
+    """The version of the complete stage that update.json's receipt belongs to, or None. After a download that
+    could not be recorded that is the one from before, though "latest" names the new one by then."""
+    receipt = st.get("stage_sha256")
+    for name in os.listdir(paths.updates) if receipt and os.path.isdir(paths.updates) else ():
+        try:
+            record = os.path.join(paths.updates, name, "staged.json")
+            if VERSION_RE.fullmatch(name) and os.path.isfile(record) and _digest(record) == receipt and \
+                    validate(paths, dict(st, latest=name, latest_build=read_json(record).get("build") or name)):
+                return name
+        except OSError:
+            continue
+    return None
+
+
 def clean_stages(paths, *, validate=staged_latest):
     """Prune abandoned stages at startup. Never wait for or disturb a live download."""
     try:
@@ -1436,6 +1451,8 @@ def clean_stages(paths, *, validate=staged_latest):
             # that exact, complete build without changing the state or granting approval.
             if st.get("state") == "checking" and validate(paths, st):
                 keep = st.get("latest")
+            if st.get("state") in ("downloading", "failed"):
+                keep = _receipted(paths, st, validate)
             a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
             _prune_stages(paths, (keep, a.get("version")))
     except TimeoutError:

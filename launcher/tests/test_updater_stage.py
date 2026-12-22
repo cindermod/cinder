@@ -244,6 +244,8 @@ def test_the_folder_is_the_one_the_record_names(how, stays):
     from unittest.mock import patch
     h = Home()
     staged_015(h)
+    # what a check leaves before it downloads the same release again under another build
+    updater.save_state(h.paths, dict(h.state(), latest="0.15.0", latest_build="0.15.0+other"))
     w, load, write_json, written, failed = Web(build="0.15.0+other"), updater.json.load, updater.write_json, [], []
 
     def last_write(path, obj):
@@ -266,9 +268,26 @@ def test_the_folder_is_the_one_the_record_names(how, stays):
         except OSError:
             ok = False
     assert written and bool(failed) == stays and ok == stays
-    assert updater.staged(h.paths, "0.15.0", "0.15.0+other" if stays else "0.15.0+def")
-    updater.clean_stages(h.paths)     # (the next start)
-    assert listing(h) == ["0.15.0"]
+    for start in (False, True):
+        if start:
+            updater.clean_stages(h.paths)
+        assert listing(h) == ["0.15.0"] and updater.staged(h.paths, "0.15.0", "0.15.0+other" if stays else "0.15.0+def"), start
+        assert updater._digest(os.path.join(h.paths.stage("0.15.0"), "staged.json")) == h.state()["stage_sha256"], start
+    # the next download goes in as usual, and only that one is left
+    updater.stage(h.paths, w.manifest, TAG, w.open)
+    assert listing(h) == ["0.15.0"] and updater.staged(h.paths, "0.15.0", "0.15.0+other")
+
+
+def test_cleanup_keeps_no_other_stage_after_a_failed_download():
+    h = Home()
+    staged_015(h)
+    updater.save_state(h.paths, dict(h.state(), state="failed", latest="0.16.0", latest_build="0.16.0+x"))
+    os.makedirs(os.path.join(h.paths.updates, "0.16.0", "app"))
+    updater.clean_stages(h.paths)
+    assert listing(h) == ["0.15.0"]                         # the receipt's
+    os.remove(os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe"))
+    updater.clean_stages(h.paths)
+    assert listing(h) == []                                 # no longer complete
 
 
 def test_cleanup_respects_active_download_and_unrelated_folders():
