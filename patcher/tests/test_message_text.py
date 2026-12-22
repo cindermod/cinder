@@ -50,7 +50,7 @@ class Image:
     def disasm(self, beg, end):
         def split(line):
             op, _, args = line.partition(" ")
-            return ("rep movsq", args.partition(" ")[2]) if op == "rep" else (op, args)
+            return (f"rep {args.partition(' ')[0]}", args.partition(" ")[2]) if op == "rep" else (op, args)
         return [I(beg + k, *split(line)) for k, line in enumerate(self.funcs[beg])]
 
 
