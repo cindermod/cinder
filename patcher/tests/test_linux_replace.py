@@ -95,7 +95,7 @@ def test_a_file_of_the_users_in_app_survives_installs():
         assert tree(os.path.join(root, "app.kept"))["notes.txt"] == "mine"
         assert install(home, root) == "" and sorted(os.listdir(root)) == ["app", "app.kept", "app.kept-2"]
         code, said = uninstall(root, purge=True)                          # nor does an uninstall delete them
-        assert not code and sorted(os.listdir(root)) == ["app.kept", "app.kept-2"] and "app.kept" in said, said
+        assert not code and sorted(os.listdir(root)) == [linux.MARKER, "app.kept", "app.kept-2"] and "app.kept" in said, said
 
 
 def test_a_folder_that_never_was_cinders_stops_the_install():
@@ -236,7 +236,7 @@ def test_a_purge_needs_a_proof():
             subprocess.run(["sh", "-c", next(x for x in said.splitlines() if x.startswith("touch -- "))], check=True, timeout=30)   # (it is the user's word now)
             os.environ["CINDER_INSTALLER"] = "1"                                                # (else install.sh does the work)
             code, said = uninstall(root, purge=True)
-        assert not code and sorted(os.listdir(root)) == ["install.sh", "runtime"], (said, os.listdir(root))
+        assert not code and sorted(os.listdir(root)) == [linux.MARKER, "install.sh", "runtime"], (said, os.listdir(root))
 
 
 def test_what_proves_a_folder():
@@ -324,7 +324,7 @@ def test_a_record_with_another_name_is_the_users():
         for n in ("linux.json.my copy.tmp", "linux.json.ABCDEFGH.tmp", "linux.json.abcdefghi.tmp", "linux.json.ab12cd3_.tmp"):
             write(os.path.join(root, n))
         assert not uninstall(root, purge=True)[0]
-        assert sorted(os.listdir(root)) == ["linux.json.ABCDEFGH.tmp", "linux.json.abcdefghi.tmp", "linux.json.my copy.tmp"]
+        assert sorted(os.listdir(root)) == [linux.MARKER, "linux.json.ABCDEFGH.tmp", "linux.json.abcdefghi.tmp", "linux.json.my copy.tmp"]
 
 
 def test_an_uninstall_that_keeps_nothing_leaves_no_proof():
@@ -342,7 +342,7 @@ def test_a_link_called_updates_is_the_users():
         os.symlink(away, os.path.join(root, "updates"))
         linux.remove_folder(root, "updates", [])                          # as install() does
         assert os.path.islink(os.path.join(root, "updates")) and os.path.isfile(kept)
-        assert not uninstall(root, purge=True)[0] and os.listdir(root) == ["updates"] and os.path.isfile(kept)
+        assert not uninstall(root, purge=True)[0] and sorted(os.listdir(root)) == [linux.MARKER, "updates"] and os.path.isfile(kept)
 
 
 def test_no_list_of_mounts_means_leave_it():

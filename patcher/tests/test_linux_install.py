@@ -512,7 +512,7 @@ def test_uninstall_keeps_what_a_second_try_needs():
                         linux.uninstall(h.root, purge=purge, force=True)
                 finally:
                     os.environ.pop("CINDER_INSTALLER") if old is None else os.environ.__setitem__("CINDER_INSTALLER", old)
-                assert sorted(os.listdir(h.root)) == ([] if purge else [linux.MARKER]) + (["backup"] if how == "in the way" else []) + \
+                assert sorted(os.listdir(h.root)) == [linux.MARKER] + (["backup"] if how == "in the way" else []) + \
                     ["install.conf", "install.sh", "installer-undo"], (how, purge)
                 assert open(os.path.join(h.root, "installer-undo")).read() == line
                 assert os.path.isfile(backup) == (how == "in the way") and says in err.getvalue()
@@ -639,7 +639,7 @@ def test_only_what_cinder_makes_is_deleted():
         if os.name != "nt":
             os.symlink(os.path.dirname(outside), os.path.join(h.root, "themes"))
         code, said = quiet_uninstall(h, purge=True)
-        assert code is None and sorted(os.listdir(h.root)) == ["backup", "keys", "notes.txt", "venv"]
+        assert code is None and sorted(os.listdir(h.root)) == [linux.MARKER, "backup", "keys", "notes.txt", "venv"]
         assert "backup, keys, notes.txt, venv" in said
         assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
 
@@ -940,7 +940,7 @@ def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
                 with contextlib.redirect_stderr(io.StringIO()):
                     fake_install(h, checkout=False)
                     assert linux.uninstall(h.root, purge=True, force=True) == 0
-                assert [n for n in os.listdir(h.root) if n != "install.sh"] == [] if os.path.isdir(h.root) else True, os.listdir(h.root)
+                assert [n for n in os.listdir(h.root) if n not in ("install.sh", linux.MARKER)] == [] if os.path.isdir(h.root) else True, os.listdir(h.root)
     with temp_home() as h:                                          # the same files in a folder of another name prove nothing
         for name, text in (("install.sh", INSTALLER), ("settings.json", settings), ("vpcore.log", "vpcore loaded: pid=1\n")):
             write(os.path.join(h.home, "Downloads", name), text)
@@ -1024,6 +1024,39 @@ def test_a_purge_that_could_not_finish_still_knows_the_folder():
             with contextlib.redirect_stderr(io.StringIO()):
                 assert linux.uninstall(h.root, purge=True, force=True) == 0
             assert not os.path.exists(h.root), name
+
+
+def test_an_uninstall_that_left_a_file_of_the_users_can_be_repeated_and_installed_over():
+    """A whole install with files of the user's in its folder. The uninstall leaves them, and after it the folder is still
+    known: a second uninstall, install.sh and a new install go on, and the files stay."""
+    if not sys.platform.startswith("linux"):
+        return
+    for purge in (False, True):
+        with temp_home() as h:
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+            theirs = [write(os.path.join(h.root, *n.split("/")), "mine") for n in ("notes.txt", "runtime/song.mp3")]
+            for again in range(2):
+                with contextlib.redirect_stderr(io.StringIO()):
+                    for _ in range(2):
+                        assert linux.uninstall(h.root, purge=purge, force=True) == 0, (purge, again)
+                        assert sorted(os.listdir(h.root)) == [linux.MARKER, "notes.txt", "runtime"] and linux.proof(h.root), os.listdir(h.root)
+                for args in (("--uninstall", "--yes"), ("--uninstall", "--purge", "--yes")):
+                    rc, said = installer(h, *args)
+                    assert rc == 0 and "Nothing to do" in said, (args, said)
+                rc, said = installer(h, "--yes")                    # (it goes on until there is no release)
+                assert "holds other files" not in said, said
+                for name in ("install.log", "progress.txt", "progress-detail.txt"):     # (what these runs wrote)
+                    with contextlib.suppress(FileNotFoundError):
+                        os.remove(os.path.join(h.root, name))
+                assert [open(p).read() for p in theirs] == ["mine", "mine"]
+                with contextlib.redirect_stderr(io.StringIO()):
+                    fake_install(h, checkout=False)
+            for p in theirs:
+                os.remove(p)
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert linux.uninstall(h.root, purge=True, force=True) == 0
+            assert not os.path.exists(h.root)                       # (without them nothing is left)
 
 
 def test_a_shell_without_patterns_sees_the_files_too():

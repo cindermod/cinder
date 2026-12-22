@@ -313,7 +313,8 @@ def test_the_last_report_survives_what_it_cannot_read():
 
 
 def test_a_file_of_the_users_in_app_or_runtime_stays():
-    """In its place, under the folder's own name, whatever step fails; and the log names it."""
+    """In its place, under the folder's own name, whatever step fails; and the log names it. However often it is repeated, the
+    uninstall finishes: the folder stays known as Cinder's as long as a file is left in it."""
     def before(h):
         users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
@@ -334,7 +335,7 @@ def test_a_file_of_the_users_in_app_or_runtime_stays():
         assert sum(os.path.join(*n.split("/")) in said for n in named) >= min(10, len(named)), (where, said)
         left = sorted(os.path.relpath(os.path.join(d, n), h.root).replace(os.sep, "/") for d, dirs, files in os.walk(h.root)
                       for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
-        assert left == sorted([*THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
+        assert left == sorted([linux.MARKER, *THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
     every_step(before, lambda h: uninstall(h), after)
 
 

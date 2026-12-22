@@ -2988,6 +2988,9 @@ remove_installer_files() {
    [ -z "${unproven:-}" ] || { echo "nothing in $state_dir shows that it is Cinder's, so nothing in it was deleted"; return 0; }
    # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras,
    # with this script and install.conf, which the next try needs)
+   if [ "$os" = linux ] && [ -z "$dry_run" ] && [ -d "$state_dir" ] && ! there "$state_dir/.cinder-folder"; then
+      (: >"$state_dir/.cinder-folder") 2>/dev/null   # (before install.conf goes, which can be the last proof)
+   fi
    # (the ones with .new and .tmp: written beside a file and renamed over it, left when that was cut short)
    # (this script last: a second try starts from it)
    for f in paused install.log progress-detail.txt install.conf.new install.conf.tmp install.sh.tmp installer-undo.new install.conf install.sh; do
@@ -2999,7 +3002,9 @@ remove_installer_files() {
    if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
    if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ] && own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
    # a second try, after the first one removed the app: only empty folders are left
-   if [ "$os" = linux ] && [ -z "$dry_run" ] && [ "$(ls -A "$state_dir" 2>/dev/null)" = .cinder-folder ]; then rm -f "$state_dir/.cinder-folder"; fi   # (nothing was kept)
+   # (as at the end of linux.py's uninstall: with a file still there, the folder has to be known the next time)
+   if [ "$os" = linux ] && [ -z "$dry_run" ] && [ -d "$state_dir" ] &&
+      [ -z "$(cd "$state_dir" 2>&1 && find . ! -type d ! -path ./.cinder-folder 2>&1 || echo x)" ]; then rm -f "$state_dir/.cinder-folder"; fi
    if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then rmdir "$state_dir" 2>/dev/null; fi
    return 0
 }

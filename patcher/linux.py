@@ -317,12 +317,14 @@ def proof(root):
 def is_cinders(root):
     """May Cinder use and delete its files in this data folder? With a proof, or when there is nothing to lose in it.
     install.sh's cinders_folder agrees."""
-    if not os.path.isdir(root) or proof(root):
-        return True
-    # nothing but empty folders
+    return not os.path.isdir(root) or proof(root) or only_folders(root)
+
+
+def only_folders(root, but=None):
+    """Is nothing in root but empty folders, and the file called but? What cannot be read counts as something."""
     blind = []
     for d, dirs, files in os.walk(root, onerror=blind.append):
-        if files or any(os.path.islink(os.path.join(d, n)) for n in dirs):
+        if [n for n in files if d != root or n != but] or any(os.path.islink(os.path.join(d, n)) for n in dirs):
             return False
     return not blind
 
@@ -2279,12 +2281,14 @@ def uninstall(root, purge, force):
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
-    if left and proven:
-        mark(root)   # (linux.json goes now)
+    if proven:
+        mark(root)   # (linux.json goes now, and the first try to write it can have failed)
     remove_ours(root, (SECOND_TRY & mine) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
     remove_parts(root, names)
     remove_empty(root)   # what is still in them is the user's
-    if not left and (purge or os.path.isdir(root) and os.listdir(root) == [MARKER]):   # (the last proof goes last)
+    # The proof goes last, and only when no file is left. With one of the user's still there, a second uninstall or a new
+    # install would otherwise take the folder for another program's.
+    if not left and only_folders(root, MARKER):
         remove_ours(root, {MARKER}, left)
     # (also a folder with the name of one of Cinder's files: it isn't one)
     theirs = not_ours(root) + sorted(n for n in here if os.path.isdir(os.path.join(root, n)) and

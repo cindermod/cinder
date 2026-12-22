@@ -147,8 +147,12 @@ SHIM
 
    case="the rest of an app, and a file of the user's in it"; home_with rest; rm "$d/app/patcher/linux.py"
    : >"$d/app/patcher/keep.py"; : >"$d/app/libcinder.so"; printf 'mine\n' >"$d/app/notes.txt"
-   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log)" = ./app/notes.txt ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log | sort | tr '\n' ' ')" = "./.cinder-folder ./app/notes.txt " ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place, and the folder is still known"
    says "Cinder did not put it there: app/notes.txt"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: uninstalled again, it isn't refused"; says "Nothing to do"
+
+   case="an empty folder of the user's"; home_with emptydir; rm -rf "$d/app"; mkdir "$d/mine"
+   uninstall "$script"; [ $? = 0 ] && [ -d "$d/mine" ] && [ -z "$(find "$d" ! -type d ! -name install.log)" ]; ok $? "$case: it stays, and no file"
 
    # linux.py is gone already: `cinder` is only started when it is the one Cinder wrote, for this folder. Each
    # made-up program writes down how it was called.

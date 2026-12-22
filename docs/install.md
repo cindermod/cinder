@@ -353,7 +353,8 @@ whether another disk is mounted in it. If one is, or if that cannot be found out
 On Linux an install, `--uninstall` and `--purge` touch a data folder with files in it only when something proves that
 it is Cinder's. Without a proof they stop before the first change. That holds for the default folder too, because
 another program can be called cinder. These are proofs:
-- `.cinder-folder`. An install writes it, and an uninstall that keeps the settings leaves it there.
+- `.cinder-folder`. An install writes it. An uninstall, also with `--purge`, leaves it there as long as a file is left in
+  the folder (your settings, or a file that isn't Cinder's), so that a second uninstall or a new install isn't refused.
 - `installer-undo`, `install.conf` with `discord_build=`, or an `app` or `runtime` with Cinder's own files.
 - a downloaded release in `updates`, in a folder called like its version. Links do not count.
 - `linux.json` with the fields an install writes, and about this folder. The name alone counts for nothing.
