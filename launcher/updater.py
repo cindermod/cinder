@@ -41,6 +41,7 @@ RETRY_EVERY = 1800   # after a failed check or download, or a failed install (tr
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
+EXIT_BUSY = 3        # --build-only, Discord patched in place: Discord is open; the watcher patches it later
 OS_ARCH = ("windows", "x86_64")
 MODES = ("notify", "auto", "off")   # the first is the default
 USER_AGENT = "cinder-updater"
@@ -619,19 +620,21 @@ def process_paths():
     return out
 
 
-def busy(paths, procs=None, ignore=()):
+def busy(paths, procs=None, ignore=(), discord_dirs=()):
     """Paths of processes that keep an update from going in: Discord started from builds\\, and any
-    other process running from app\\ (a launcher still watching the Discord it started)."""
+    other process running from app\\ (a launcher still watching the Discord it started).
+    discord_dirs: Discord's own folder too, where Cinder patches it in place."""
     procs = process_paths() if procs is None else procs
-    dirs = [os.path.normcase(os.path.abspath(d)) + os.sep for d in (paths.builds, paths.app)]
+    # realpath: Windows reports a process's real path, also when %LOCALAPPDATA% is a junction or short
+    dirs = [os.path.normcase(os.path.realpath(d)) + os.sep for d in (paths.builds, paths.app, *discord_dirs)]
     return sorted(p for pid, p in procs.items()
-                  if pid not in ignore and any(os.path.normcase(os.path.abspath(p)).startswith(d) for d in dirs))
+                  if pid not in ignore and any(os.path.normcase(os.path.realpath(p)).startswith(d) for d in dirs))
 
 
 # ---------------------------------------------------------------- the watcher's round
 
 def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, procs=None, now=None,
-         handoff_wait=10, ask=None):
+         handoff_wait=10, ask=None, discord_dirs=()):
     """One round of the watcher. Returns "exit" when the watcher must stop (the applier runs).
     discord_build: the current Discord build, also while Cinder is paused for it.
     ask(approval): asks the user, while Cinder is paused for that build, whether to install a
@@ -756,7 +759,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None
     if held_off(st, version, now) and not st.get("restart"):
         return None   # a transient failure: try again later (or now, when the user asks to restart)
-    if busy(paths, procs, ignore={my_pid}):
+    if busy(paths, procs, ignore={my_pid}, discord_dirs=discord_dirs):
         return None   # Discord with Cinder is open: it goes in once it closes
     n = attempts(st, version)
     if n >= APPLY_TRIES:
@@ -987,7 +990,7 @@ def set_display_version(build):
 
 
 def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=False, discord_build=None,
-                 roll_back_only=False):
+                 roll_back_only=False, discord_dirs=()):
     """Swap in a staged release, patch Discord with it, roll back when that fails. Runs from the
     staged copy (updates\\<v>\\app\\Cinder.exe --apply-update). run(cmd) -> exit code; start(exe,
     args) starts a process on its own. Returns 0 when the new release is in, 1 otherwise.
@@ -1005,7 +1008,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
             with file_lock(paths.lock, timeout=30):
                 if roll_back_only:
                     return _finish_rollback(paths, version)
-                rc, discord_open = _apply(paths, version, run, procs, discord_build)
+                rc, discord_open = _apply(paths, version, run, procs, discord_build, discord_dirs)
                 return rc
         except TimeoutError:
             _warn("another installer holds update.lock; Cinder %s waits", version)
@@ -1033,7 +1036,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
             _warn("could not start %s: %s", app_exe, e)
 
 
-def _apply(paths, version, run, procs, discord_build):
+def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
     """apply_update under update.lock. Returns (exit code, whether Discord was open)."""
     st = load_state(paths)
     if st.get("state") in UNFINISHED:   # app.prev may be the only good release: never swapped over
@@ -1047,7 +1050,7 @@ def _apply(paths, version, run, procs, discord_build):
         return 1, False
     old = installed_build(paths)
     app_exe = os.path.join(paths.app, "Cinder.exe")
-    if busy(paths, procs):
+    if busy(paths, procs, discord_dirs=discord_dirs):
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)
         if attempts(st, version):   # not a failed try
             st["attempts"]["count"] -= 1
@@ -1083,7 +1086,9 @@ def _apply(paths, version, run, procs, discord_build):
         rc = -1
     last = {"version": version, "from": old, "at": now_iso(), "discord": discord_build}
     final = True
-    if rc == 0:
+    if rc == EXIT_BUSY:
+        _log("Discord is open: Cinder %s is in, and patches Discord once it closes", version)
+    if rc in (0, EXIT_BUSY):
         set_installed(paths, s.get("build") or version)
         with contextlib.suppress(OSError):
             shutil.copyfile(os.path.join(paths.stage(version), "install.ps1"), paths.script)
@@ -1130,7 +1135,7 @@ def _apply(paths, version, run, procs, discord_build):
     save_state(paths, st)
     if final:
         shutil.rmtree(paths.stage(version), ignore_errors=True)
-    return (0 if rc == 0 else 1), False
+    return (0 if rc in (0, EXIT_BUSY) else 1), False
 
 
 def already_back(paths, a):

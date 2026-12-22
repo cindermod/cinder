@@ -56,6 +56,14 @@ class InPlaceError(Exception):
     """Not done, and Discord's files are as they were unless the message says otherwise."""
 
 
+class InUse(InPlaceError):
+    """Discord runs, or another run is busy with the folder: nothing was changed, try again later."""
+
+
+class OtherMap(InPlaceError):
+    """Patched with another map: restore() it first."""
+
+
 class NotOurs(InPlaceError):
     """Files under Cinder's names that aren't known to be Cinder's (names) are in the way. They stay;
     set_aside() moves them, when the user wants that."""
@@ -303,7 +311,7 @@ class _Run:
                 fcntl.flock(self.f, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except OSError as e:
             self.f.close()
-            raise InPlaceError("Cinder is already changing this Discord build") from e
+            raise InUse("Cinder is already changing this Discord build") from e
         try:
             self._remove_leftovers()
         except BaseException:
@@ -430,7 +438,7 @@ def _need_unlocked(paths):
         except OSError as e:
             if _no_right(p):
                 raise InPlaceError(f"Windows doesn't let Cinder change {name}: this user has no right to") from e
-            raise InPlaceError(f"{name} is in use or can't be written; close Discord first ({e.strerror or e})") from e
+            raise InUse(f"{name} is in use or can't be written; close Discord first ({e.strerror or e})") from e
 
 
 def _need_readable(paths):
@@ -634,7 +642,7 @@ def _patch(run, folder, m, edits, add):
     if old is None or not _same_files(old, files):
         # patched by another map (another Cinder), or by this one without its record
         if old is not None and check(folder, old)["state"] != "stock":
-            raise InPlaceError("this build is already patched differently: restore it first")
+            raise OtherMap("this build is already patched differently: restore it first")
         if any(state[rel] == PATCHED for rel in files):
             raise NeedsReinstall(f"Discord is patched, but Cinder's record of how to undo that ({RECORD_NAME}) is missing", folder, exe_ok)
     bad = [rel for rel, s in state.items() if s in (OTHER, MISSING)]
@@ -840,11 +848,80 @@ def _restore(run, folder, rec, stock):
             **{n: "kept: not Cinder's" for n in kept}}
 
 
-def unload(folder, stock=()):
+def _is_ours(folder, name, rec, known):
+    """Whether the file under one of Cinder's names has a sha256 that the record, or the caller's own
+    memory of what it put there, gives for it."""
+    have = _sha_or_none(_path(folder, name))
+    return have is not None and any(have in ((d or {}).get(name) or ()) for d in (rec and rec["added"], known))
+
+
+def put_stock(folder, stock, members, known=None):
+    """The way out of NeedsReinstall: put Discord's own files in from its official package.
+
+    stock: {rel: sha256} of the build's files, from outside the record (Discord's installer.db).
+    members: (rel, binary file) pairs, read once, in any order; only files that aren't stock yet are
+    taken, and only when their sha256 is the stock one. Nothing is changed unless every such file was
+    in members. known: {name: [sha256]} of Cinder's own files, when the caller knows them although the
+    record is gone. Returns {rel: "replaced"}, and {name: "kept: ..."} for files under Cinder's names that
+    can't be told to be its own: Discord never loads them, now that its exe is stock."""
+    _discords_names(stock)
+    with _Run(folder) as run:
+        try:
+            rec = load_record(folder)
+        except NeedsReinstall:
+            rec = None
+        bad = set(not_stock(folder, stock))
+        ready = set()
+        # as in a restore: what loads Cinder goes first
+        order = sorted(bad, key=lambda rel: ("/" in rel, not rel.lower().endswith(".exe"), rel))
+        try:
+            with _io("putting stock files back"):
+                # what goes away afterwards too: a held one is found out before the first change
+                own = [n for n in ADDED if _is_ours(folder, n, rec, known)] + ([RECORD_NAME] if rec else [])
+                in_use = [_path(folder, rel) for rel in (*bad, *own)]
+                _need_unlocked(in_use)
+                for rel, src in members if bad else ():
+                    if rel not in bad or rel in ready:
+                        continue
+                    os.makedirs(os.path.dirname(_path(folder, rel)), exist_ok=True)
+
+                    def write(f, src=src):
+                        h = hashlib.sha256()
+                        while b := src.read(CHUNK):
+                            h.update(b)
+                            f.write(b)
+                        return h.hexdigest()
+                    if run.write(_path(folder, rel), write) != stock[rel].lower():
+                        raise WrongBytes(f"{rel}: Discord's package has another file than this build")
+                    ready.add(rel)
+                    if ready == bad:
+                        break
+                if ready != bad:
+                    raise InPlaceError(f"not in Discord's package: {', '.join(sorted(bad - ready))}")
+                _need_unlocked(in_use)
+                for rel in order:
+                    run.put(_path(folder, rel))
+                kept = {}
+                for n in ADDED:
+                    if _is_ours(folder, n, rec, known):
+                        _drop(_path(folder, n))
+                    elif os.path.lexists(_path(folder, n)):
+                        kept[n] = "kept: Cinder can't tell whether it is its own"
+                if rec:
+                    _drop(os.path.join(folder, RECORD_NAME))
+                elif os.path.lexists(os.path.join(folder, RECORD_NAME)):
+                    kept[RECORD_NAME] = "kept: unreadable"
+        finally:
+            run.clean()
+    return {**{rel: "replaced" for rel in order}, **kept}
+
+
+def unload(folder, stock=(), known=None):
     """The last resort when restore() can't be done, for example on a full disk: take only Cinder's
     own files out, which needs no space. Discord's patched exe then starts without Cinder. The record
     stays, so restore() can finish later. NotOurs when a file under one of Cinder's names is left.
-    stock: the names of Discord's own files, if known: none of them is ever taken for Cinder's."""
+    stock: the names of Discord's own files, if known: none of them is ever taken for Cinder's.
+    known: as in put_stock()."""
     _discords_names(stock)
     with _Run(folder):
         try:
@@ -853,7 +930,7 @@ def unload(folder, stock=()):
             rec, why = None, e.why
         with _io("removing Cinder's files"):
             _discords_names(signed_stock(rec) if rec else ())
-            mine = [_path(folder, n) for n, shas in (rec or {"added": {}})["added"].items() if _sha_or_none(_path(folder, n)) in shas]
+            mine = [_path(folder, n) for n in ADDED if _is_ours(folder, n, rec, known)]
             _need_unlocked(mine)
             for p in mine:
                 _drop(p)

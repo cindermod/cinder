@@ -7,6 +7,8 @@ replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 import hashlib, json, os, sys, time, unittest
 from unittest import mock
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import real_home  # noqa: E402,F401  (first: no test reaches the real Cinder and Discord folders)
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import cinder  # noqa: E402
 import buildinfo  # noqa: E402

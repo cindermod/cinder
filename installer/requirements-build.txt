@@ -3,4 +3,4 @@
 -r ../patcher/requirements-scan.txt
 pyinstaller
 pillow
-brotli
+brotli>=1.2
