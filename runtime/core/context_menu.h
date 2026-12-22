@@ -48,7 +48,7 @@ bool context_menu_install();
 std::vector<MenuItem> context_menu_message_items(uint64_t message_id);
 
 // Phoenix icon enum value for a name, -1 if unknown.
-int phoenix_icon(const std::string& name);
+int phoenix_icon(const std::string& icon);
 
 // Turns a freshly built stock item (Phoenix's 0x210-byte menu item, with an Rc<dyn Fn> click closure
 // at +0x10) into `item`: label, id (at most 23 bytes, inline), icon, danger, disabled, and a click

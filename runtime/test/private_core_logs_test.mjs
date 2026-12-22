@@ -18,7 +18,7 @@ const FINE = [/^MH_StatusToString\(\w+\)$/, /^k[A-Z]\w*(\[\w+\](\.name)?)?$/, /^
 // a theme, or that somebody typed or received: log how many or how long instead.
 const KNOWN = {
     "core/asset_overrides.cpp": ["why"],
-    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()"],
+    "core/context_menu.cpp": ["c.id.c_str()", "p.plugin.c_str()", "id", "expected", "item.id.c_str()", "icon.c_str()"],
     "core/crashlog.cpp": ["at"],
     "core/experiments.cpp": ["n.data()", "expov::kOverrides[i].name"],
     "core/gateway_events.cpp": ["name.c_str()", "v[i].first.c_str()"],
