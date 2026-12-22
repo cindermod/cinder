@@ -483,6 +483,19 @@
    "android": "same"
   },
   {
+   "id": "composer.stickerToDraft",
+   "name": "stickers in the message box",
+   "what": "Put a sticker picked in the sticker picker into the message box instead of sending it.",
+   "functions": [],
+   "calls": [
+    "stickerToDraft"
+   ],
+   "phones": "no",
+   "reactNative": "Not looked at yet: it needs the same choice in Discord’s picker on phones.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "slot.chatbar",
    "name": "buttons next to the message box",
    "what": "Buttons next to the message box.",
@@ -546,6 +559,19 @@
    ],
    "reactNative": "modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there.",
    "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "channel.click",
+   "name": "tapping channels",
+   "what": "A click on a channel in a server’s channel list, which a plugin can take over.",
+   "functions": [],
+   "calls": [
+    "channelClick"
+   ],
+   "phones": "no",
+   "reactNative": "None. A tap on a voice channel already shows a preview before joining.",
+   "size": "S",
    "android": "same"
   },
   {
@@ -634,6 +660,19 @@
    ],
    "reactNative": "Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages.",
    "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "message.authorColor",
+   "name": "the colour of message authors",
+   "what": "The colour of the author’s name on a message.",
+   "functions": [],
+   "calls": [
+    "userColor"
+   ],
+   "phones": "no",
+   "reactNative": "Not built yet: the name’s colour is in the data of the row (lib/rows.js).",
+   "size": "S",
    "android": "same"
   },
   {

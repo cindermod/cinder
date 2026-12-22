@@ -175,6 +175,15 @@ const timeout = () => { now += 4500; C.tick(); };
     gates.guard?.ok(); await settled();
     check("4: ... and its late answer changes nothing", answers.length, 1);
 
+    // a protecting plugin failing on another request (NoTrack on /science): dropped, but no toast
+    reset();
+    const was = Guard.httpRequest;
+    Guard.httpRequest = { "POST /science"() { throw new Error("boom"); } };
+    only(); only("Guard");
+    check("4: a protecting handler that fails on another request: CANCEL", C.http("req:POST /science", "/science", 0, '{"events":[1]}'), "CANCEL");
+    check("4: ... without a toast (only messages show one)", toasts, []);
+    Guard.httpRequest = was;
+
     // SilentTyping's block fails: the typing request is blocked anyway
     only("SilentTyping"); reset();
     Typing.settings.store.isEnabled = true;
