@@ -1,126 +1,163 @@
-// What plugins add to the rows of Discord's lists, for the features that change one (text.memberRow.js is a
-// short example). A list can have thousands of rows, so:
-//   - While no running plugin wants anything, a hooked row does one comparison and is Discord's own.
-//   - What a plugin adds is an element of its own inside Discord's row. When an answer comes, only that element
-//     is drawn again, not the row and not the list.
-//   - A row that gets reused for another user or channel has another key, so it never shows the old one's.
-//   - Whatever fails, the row is what Discord made.
-import { drawn } from "./drawn.js";
-import { Parts, words } from "./parts.js";
-import { ui } from "./ui.js";
+// The rows of messages in a chat, for everything plugins add to them. Used by text.messageHeader.js,
+// text.authorName.js and slot.message.js, which share one hook and one update for a row.
+//
+// A row is a native view. React Native gives it data, as JSON, that generateMessageRowData makes for each
+// message, and nothing else: so plugins can only change what is in that data. Discord makes the data of every
+// message in the chat again at each change, but sends only the rows that changed (its ChatManager compares).
+// To draw a row again without a change of Discord's, this goes the way Discord itself goes to keep
+// "5 minutes ago" right: useRelativeTimestampUpdates has the rows on screen, and a function that sends some.
+//
+//   const list = rows(cinder);
+//   list.look(exports, info)   for module(): true once both are hooked, false when they aren't as expected
+//   list.add({ wanted(), change(shown, { id, message, record, theme }) })
+//        wanted()   whether there is anything to add at all. While no part wants to, rows aren't touched.
+//        change()   shown: the fields in FIELDS, as Discord made them and the parts before this one changed them.
+//                   Returns the ones that are to be different.
+//   list.again(ids)            draw the rows of these messages again
+//   list.ask()                 a part has begun to want something: change() runs for every row there is
+import { messageOf } from "./message.js";
 
-// changed(): after every new answer, for what React doesn't draw.
-export function rows(cinder, changed = () => { }) {
-    const watching = new Map();   // key -> the elements that show it
-    const lists = new Set();
-    let reported = false;
-    const names = drawn(cinder, keys => { changed(); for (const key of keys) for (const look of [...watching.get(key) || []]) look(); },
-        { inUse: key => watching.has(key), more: () => { for (const again of [...lists]) again(); } });
+const ROW = "modules/messages/native/renderer/MessageWithContent.tsx";
+const AGAIN = "modules/messages/native/hooks/useRelativeTimestampUpdates.tsx";
+const CONSTANTS = "modules/messages/native/renderer/RowGeneratorConstants.tsx";
+const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "embeds"];
+const SOON = 30, BLOCKED = 1000;   // ms. Several answers make one update; Discord also tries again after a second
 
-    // The answer for this key, inside an element of ours. The element is drawn again when it changes.
-    function useAnswer(key, ...question) {
-        const { React } = ui(cinder);
-        const [, redraw] = React.useState(0);
-        const answer = names.get(key, ...question);
-        const shown = React.useRef();
-        shown.current = answer;
-        React.useEffect(() => {
-            const look = () => { if (names.last(key) !== shown.current) redraw(n => n + 1); };
-            if (!watching.has(key)) watching.set(key, new Set());
-            const all = watching.get(key);
-            all.add(look);
-            look();   // it may have come since
-            return () => { all.delete(look); if (!all.size && watching.get(key) === all) watching.delete(key); };
-        }, [key]);
-        return answer;
+let shared;
+export const rows = cinder => shared || (shared = create(cinder));
+
+function create(cinder) {
+    const parts = [];
+    const drawn = new WeakMap();       // the data of a message -> { id, record, message, theme, before }
+    const messages = new WeakMap();    // Discord's record -> the message as plugins get it. A changed one is a new record.
+    const lists = new Map();           // a chat's ChatManager -> { send, due: ids }
+    let rowHook, againHook, theme, timer;
+    const ready = () => !!(rowHook && againHook);
+    const wanted = () => parts.some(p => p.wanted());
+
+    function asPlugin(record, guildId) {
+        if (!messages.has(record)) {
+            const message = messageOf(record, { guild_id: guildId });
+            for (const e of message.embeds) delete e.content_scan_version;
+            // When it was written: MessageLatency compares it with the id.
+            if (/^\d+$/.test(record.nonce)) message.nonce = String(record.nonce);
+            messages.set(record, message);
+        }
+        return messages.get(record);
     }
 
-    // Text of plugins after a name.
-    function After({ id, question }) {
-        const answer = useAnswer(id, ...question);
-        const { h, Boundary } = ui(cinder);
-        return answer ? h(Boundary, { key: id }, h(Parts, { cinder, answer })) : null;
+    // Sets the fields of a message to Discord's own with what the plugins add. Any number of times: it
+    // always starts from Discord's. If a part fails, what it would have changed stays as Discord made it.
+    function draw(data, record, look) {
+        let row = drawn.get(data);
+        if (!row) {
+            if (!data || !record || !record.author || data.id !== record.id) return false;
+            const before = {};
+            for (const f of FIELDS) if (f in data) before[f] = data[f];
+            row = { id: data.id, record, message: asPlugin(record, data.guildId), theme: look, before };
+            drawn.set(data, row);
+        }
+        const next = Object.assign({}, row.before);
+        for (const part of parts) {
+            if (!part.wanted()) continue;
+            try { Object.assign(next, part.change(next, row)); } catch (e) { cinder.report("row"); }
+        }
+        Object.assign(data, next);
+        return true;
     }
 
-    // An element of Discord's that VoiceOver and TalkBack read as one, with a text of its own: it gets what
-    // plugins add. say(label, words) makes the new text.
-    function Labelled({ id, question, element, say }) {
-        const answer = useAnswer(id, ...question);
-        const { accessibilityLabel: label } = element.props;
-        return answer && typeof label === "string" ? ui(cinder).React.cloneElement(element, { accessibilityLabel: say(label, words(answer)) }) : element;
+    function hookRow(exports) {
+        const generate = cinder.value(exports, "generateMessageRowData");
+        if (typeof generate !== "function") return false;
+        cinder.replace(exports, "generateMessageRowData", function (item, options, look) {
+            const row = generate.apply(this, arguments);
+            theme = look;
+            if (!wanted() || !ready()) return row;
+            try { draw(row.message, item.message, look); } catch (e) { cinder.report("row"); }
+            return row;
+        });
+        return true;
     }
 
-    function failed() {
-        if (!reported) cinder.report("rows");
-        reported = true;
+    // Called by each chat whenever React draws it. A chat that is gone, or empties itself to show another
+    // channel, has no rows; one that is still there comes here again.
+    function remember({ chatManager, onRefresh }) {
+        if (!chatManager || typeof chatManager.getPreviousRows !== "function" || typeof onRefresh !== "function") return cinder.report("chat");
+        const list = lists.get(chatManager);
+        if (list) { list.send = onRefresh; return; }
+        for (const other of [...lists.keys()]) if (!shown(other).length) lists.delete(other);
+        lists.set(chatManager, { send: onRefresh, due: new Set() });
+    }
+    const shown = manager => manager.getPreviousRows() || [];
+
+    function hookAgain(exports) {
+        const use = cinder.value(exports, "default");
+        if (typeof use !== "function") return false;
+        cinder.replace(exports, "default", function (options) {
+            try { remember(options); } catch (e) { cinder.report("chat"); }
+            return use.apply(this, arguments);
+        });
+        return true;
+    }
+
+    // The message of a row that was made while nobody wanted anything.
+    function recordOf(manager, id) {
+        const held = manager.getPreviousMessages && manager.getPreviousMessages();
+        return held && held._map ? held._map[id] : undefined;
+    }
+
+    function update() {
+        timer = undefined;
+        const { Changeset } = cinder.find(CONSTANTS) || {};
+        const changeType = Changeset && Changeset.UPDATE;
+        let waiting = false;
+        for (const [manager, list] of [...lists]) try {
+            if (!list.due.size) continue;
+            const all = shown(manager), out = [];
+            if (!all.length) { lists.delete(manager); continue; }
+            all.forEach((row, index) => {
+                const data = row && row.message;
+                if (!data || !list.due.has(data.id) || !draw(data, recordOf(manager, data.id), theme)) return;
+                out.push(Object.assign({}, row, { index, changeType }));
+            });
+            // False: Discord holds back changes at the moment, for example while the list moves.
+            if (typeof changeType === "number" && out.length && list.send(out) === false) waiting = true;
+            else list.due.clear();
+        } catch (e) { list.due.clear(); cinder.report("chat"); }
+        if (waiting) timer = setTimeout(update, BLOCKED);
     }
 
     return {
-        names, on: names.on, useAnswer, After, Labelled, failed,
-        h: (...args) => ui(cinder).h(...args),
-
-        // Replaces a component that a module exports, with or without memo(). change(tree, props) returns the new
-        // tree, or nothing when this isn't what it looks for. It may not use hooks: it doesn't always run.
-        // false: the module has no such component.
-        component(exports, name, change, wanted = () => names.wants()) {
-            const original = cinder.value(exports, name);
-            const memo = !!original && typeof original === "object";
-            const draw = memo ? cinder.value(original, "type") : original;
-            if (typeof draw !== "function" || draw.prototype && draw.prototype.isReactComponent) return false;
-            const changed = function (props) {
-                const tree = draw.apply(this, arguments);
-                if (!wanted()) return tree;
-                try { return change(tree, props) || tree; } catch (e) { failed(); return tree; }
-            };
-            cinder.replace(exports, name, memo ? Object.assign({}, original, { type: changed }) : changed);
-            return true;
+        add(part) { parts.push(part); },
+        look(exports, { path }) {
+            if (path === ROW && rowHook === undefined) rowHook = hookRow(exports);
+            else if (path === AGAIN && againHook === undefined) againHook = hookAgain(exports);
+            return rowHook === false || againHook === false ? false : ready() || undefined;
         },
-
-        // The list that has the rows, a component too. Rows that were drawn while no plugin wanted anything never
-        // asked, so when that changes the list starts anew. That is right after a plugin was switched on.
-        list(exports, name) {
-            const original = cinder.value(exports, name);
-            const memo = !!original && typeof original === "object";
-            if (!ui(cinder).React || typeof (memo ? cinder.value(original, "type") : original) !== "function") return;
-            const List = props => {
-                const { React, h } = ui(cinder);
-                const [key, again] = React.useState(0);
-                React.useEffect(() => {
-                    const more = () => again(n => n + 1);
-                    lists.add(more);
-                    return () => { lists.delete(more); };
-                }, []);
-                return h(original, Object.assign({}, props, { key }));
-            };
-            cinder.replace(exports, name, memo ? Object.assign({}, original, { type: List }) : List);
+        again(ids) {
+            for (const list of lists.values()) for (const id of ids) list.due.add(id);
+            if (timer === undefined) timer = setTimeout(update, SOON);
+        },
+        ask() {
+            for (const manager of lists.keys()) try {
+                for (const row of shown(manager)) if (row && row.message) draw(row.message, recordOf(manager, row.message.id), theme);
+            } catch (e) { cinder.report("chat"); }
         },
     };
 }
 
-// ---- finding a place in what Discord drew -----------------------------------------------------------------
-const isElement = e => !!e && typeof e === "object" && !Array.isArray(e) && !!e.props;
-
-// Finds the first element for which test(props, element) holds, and returns the tree with change(element) in
-// its place. undefined when there is none. depth: how many elements it may be inside of.
-export function put(cinder, tree, test, change, depth = 6) {
-    if (Array.isArray(tree)) {
-        for (let i = 0; i < tree.length; i++) {
-            const one = put(cinder, tree[i], test, change, depth);
-            if (one) return tree.slice(0, i).concat([one], tree.slice(i + 1));
-        }
-        return undefined;
-    }
-    if (!isElement(tree)) return undefined;
-    if (test(tree.props, tree)) return change(tree);
-    const children = depth > 0 ? put(cinder, tree.props.children, test, change, depth - 1) : undefined;
-    return children && ui(cinder).React.cloneElement(tree, { children });
+// Discord loads the parts of a chat when one is first opened, so they are never missing before that. A minute
+// after it, what hasn't come isn't in this Discord.
+const CHAT = "modules/messages/native/MessagesRenderer.tsx", LATEST = 60000;
+export function settle(cinder) {
+    let found;
+    // states: true, false or undefined for each part the feature needs
+    return ({ path }, ...states) => {
+        found = states.includes(false) ? false : states.every(Boolean);
+        if (states.includes(false)) cinder.missing(); else if (found) cinder.ready();
+        else if (path === CHAT) setTimeout(() => { if (!found) cinder.missing(); }, LATEST);
+    };
 }
 
-// The box in which a name is the first of several things: the one whose first child is this. element goes to
-// the end of it, first (if any) right behind the name.
-export const beside = (cinder, tree, isName, element, first) => put(cinder, tree,
-    p => Array.isArray(p.children) && isElement(p.children[0]) && isName(p.children[0].props),
-    box => {
-        const [name, ...rest] = box.props.children;
-        return ui(cinder).React.cloneElement(box, { children: [name, first, ...rest, element].filter(Boolean) });
-    });
+// A text of plugins in words: { parts: ["12 ms ", { icon }] }. A row has no place for pictures in a line.
+export const words = answer => answer ? answer.parts.filter(p => typeof p === "string").join("").trim() : "";

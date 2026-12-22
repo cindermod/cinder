@@ -2,13 +2,13 @@
 // label is a box with the name, the owner's crown, the server tag and so on; what plugins add goes to its end,
 // and a crown that Discord leaves out goes behind the name.
 // Other lists of people use the same row, without a guildId. Theirs stay as they are.
-import { beside, rows } from "./lib/rows.js";
+import { beside, lists } from "./lib/lists.js";
 import { ui } from "./lib/ui.js";
 
 const LISTS = "modules/main_tabs_v2/native/shared_components/user_list/";
 
 export default cinder => {
-    const row = rows(cinder);
+    const row = lists(cinder);
 
     function Crown({ guildId, userId }) {
         const owner = row.useAnswer(`crown ${guildId}`, "crown", guildId);

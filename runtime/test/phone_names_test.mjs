@@ -2,6 +2,7 @@
 // color.user.js, with TypingTweaks' and RoleColorEverywhere's normal files on the small Discord of phone_lists.mjs.
 import { startPhone } from "./phone.mjs";
 import { makeLists, PATHS } from "./phone_lists.mjs";
+import { makeChat, message, R as ROWS } from "./phone_chat.mjs";
 import { contrast } from "../host/react-native/lib/colour.js";
 import { check, done, ok } from "./harness.mjs";
 
@@ -88,22 +89,37 @@ const coloured = root => root.all("RNText").map(t => [root.text([t]), t.props.st
     const sections = lists.drawn.Section;
     lists.scroll("members", 0); lists.state.groups = [...lists.state.groups];
     check("titles aren't drawn more often", lists.drawn.Section, sections);
-
+}
+{   // ---- mentions, in the rows of a chat ----
     const text = content => ({ type: "text", content });
     const mention = (userId, name) => ({ type: "mention", userId, guildId: "g1", channelId: "c1", content: [text(`@${name}`)] });
     const role = { type: "mention", roleId: "r1", guildId: "g1", color: 1, colorString: "#000001", roleColor: 1, content: [text("@Admins")] };
-    const message = { id: "m1", tree: [text("hi "), mention("2", "ann"), { type: "strong", content: [mention("3", "bob"), text("!")] }, { type: "list", items: [[mention("7", "ann")]] }, mention("4", "cat"), role, { type: "mention", content: [text("@everyone")], guildId: "g1" }] };
-    const parse = () => p.discord.r(PATHS.markup).parseMessageMarkup(message).content;
-    const was = JSON.stringify(message.tree);
-    check("the first time Discord's own", JSON.stringify(parse()), was);
-    await p.settle();
-    const now = parse();
-    check("then in colour", [now[1].colorString, now[1].color, now[1].roleColor, now[2].content[0].colorString, now[3].items[0][0].colorString], [RED, 0xe74c3c, 0xe74c3c, GREEN, GREEN]);
+    const tree = [text("hi "), mention("2", "ann"), { type: "strong", content: [mention("3", "bob"), text("!")] }, { type: "list", items: [[mention("7", "ann")]] }, mention("4", "cat"), role, { type: "mention", content: [text("@everyone")], guildId: "g1" }];
+    const lists = makeLists({ users: USERS });
+    const chat = makeChat({ guildId: "g1" });
+    // phone_chat.mjs makes plain texts; here a message has a parsed text of its own.
+    const path = `${ROWS}MessageWithContent.tsx`, [rowOf, deps = []] = [chat.files[path]].flat();
+    chat.files[path] = [(...a) => {
+        const { generateMessageRowData: make } = rowOf(...a);
+        return { generateMessageRowData(item, ...rest) { const row = make(item, ...rest); if (item.message.tree) row.message.content = item.message.tree; return row; } };
+    }, deps];
+    Object.assign(lists.files, chat.files);
+    const p = await start(lists, { plugins: ["roleColorEverywhere"] });
+    const later = async () => { await p.settle(); p.discord.fire(1000); await p.settle(); };
+    const was = JSON.stringify(tree);
+    chat.open(p, "c1", [message("10", { tree }), message("11")]);
+    check("at once, as Discord made it", JSON.stringify(chat.row("10").content), was);
+    chat.sent.length = 0;
+    await later();
+    check("only that row is sent again", chat.sent, [["10"]]);
+    const now = chat.row("10").content;
+    check("in the colour of each user's role", [now[1].colorString, now[1].color, now[1].roleColor, now[2].content[0].colorString, now[3].items[0][0].colorString], [RED, 0xe74c3c, 0xe74c3c, GREEN, GREEN]);
     check("the others stay", [now[4].color, now[5].colorString, now[6].color], [undefined, "#000001", undefined]);
-    check("Discord's own copy isn't touched", JSON.stringify(message.tree), was);
-    ok("the same tree until something changes", parse() === now);
-    lists.state.theme = "light";
-    ok("another theme, another shade", parse()[2].content[0].colorString !== GREEN);
+    check("Discord's own copy isn't touched", JSON.stringify(tree), was);
+    p.shim("cinder/ui").addSlotRenderer("message:10", () => p.C.h("div", {}, "below"));
+    p.tick(400); await later(); await later();
+    const both = JSON.stringify(chat.row("10").content);
+    ok("together with what another plugin puts below the message", both.includes("below") && both.includes(RED), both);
 
     // Readable in both themes
     for (const theme of ["dark", "light"]) {
@@ -111,11 +127,14 @@ const coloured = root => root.all("RNText").map(t => [root.text([t]), t.props.st
         const behind = theme === "light" ? "#ffffff" : "#1c1d22";
         for (const c of ["#010101", "#111111", "#ffff00", "#f1c40f", "#0000ff", "#ffffff", "#e74c3c"]) {
             p.C.plugins.find(x => x.name === "RoleColorEverywhere").userColor = () => c;
-            await p.change();
-            const shown = parse()[1].colorString;
+            await p.change(); await later();
+            const shown = JSON.stringify(chat.row("10").content).match(/"mention","userId":"2".*?"colorString":"(#\w+)"/)[1];
             ok(`${c} can be read in a ${theme} theme: ${shown}`, contrast(shown, behind) >= 2.9, String(contrast(shown, behind)));
         }
     }
+    p.setPlugin("RoleColorEverywhere", false);
+    p.tick(60); await later();
+    ok("switched off: no colours", !JSON.stringify(chat.row("10").content).includes('"userId":"2","guildId":"g1","channelId":"c1","content":[{"type":"text","content":"@ann"}],"color"'));
 }
 {   // ---- users who don't want role colours in names ----
     const lists = makeLists({ users: USERS, roleStyle: "dot", channels: [{ id: "c3", type: "voice", name: "Lounge", users: ["2"] }] });

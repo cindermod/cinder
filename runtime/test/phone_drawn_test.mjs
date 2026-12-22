@@ -23,7 +23,7 @@ async function client(options) {
     };
     p.draw = async () => {   // everything on its way arrives
         await p.settle();
-        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers" || name === "wanted") p.row(id).on[name](...args); else if (name === "set") p.sets.push([id, name, ...args]);
+        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers") p.row(id).on.answers(...args); else if (name === "set") p.sets.push([id, name, ...args]);
     };
     p.sets = [];
     p.change = async () => { globalThis.__native.requestRedraw(); p.tick(60); await p.draw(); };
@@ -85,6 +85,20 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     q.row("text.messageHeader").get("10", MESSAGE);
     await q.draw();
     check("an error is nothing to draw", q.row("text.messageHeader").get("10", MESSAGE), undefined);
+}
+{   // ---- a client that is told whether anybody adds anything ----
+    const posts = [], again = [];
+    let started = 0;
+    const row = drawn({ post: (...a) => posts.push(a) }, keys => again.push(...keys), { started: () => started++, onlyWords: true });
+    const sent = async () => { await null; return posts.splice(0); }, m = { id: "1" };
+    row.get("1", m); row.get("2", m);
+    check("it asks at first", await sent(), [["rows", [["1", m], ["2", m]], true]]);
+    row.on.answers([["1", { parts: ["a"] }]]);
+    row.on.wanted(false);
+    check("nobody: what was shown goes, and the runtime forgets", [again, row.get("1", m), await sent(), row.wanted], [["1", "1"], undefined, [["forget", ["1", "2"]]], false]);
+    row.on.wanted(true);
+    row.get("1", m);
+    check("somebody again", [started, await sent()], [1, [["rows", [["1", m]], true]]]);
 }
 {   // ---- the author's name; pictures in a text ----
     const p = await client();
@@ -155,12 +169,10 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     check("switched off: no crown, without being asked", p.row("text.memberRow").get("crown", "crown", "2"), undefined);
 
     p.shim("@api/MemberListDecorators").addMemberListDecorator("test", ({ type, user, isOwner }) => `${type} ${user.id} ${isOwner}`);
-    p.tick(60); await p.draw();
     check("a member", text(await ask("text.memberRow", "m5", "text", "2", "5", true)), "guild 5 true");
     check("a private chat", text(await ask("text.dmRow", "7", "7", "5")), "dm 5 false");
     p.C.channelById = id => ({ id, guild_id: "2" });
     p.C.plugins.push({ name: "T", started: true, channelListName: (c, name) => `${name}!`, typingDecorate: t => t.toUpperCase(), userColor: (kind, { name }) => kind === "mention" && name === "@ann" ? 0x00ff10 : undefined });
-    await p.change();
     check("a channel", text(await ask("text.channelRow", "8", "8", "general")), "general!");
     check("rows of both kinds", globalThis.__native.channelListRows(), 3);
     check("the typing text", text(await ask("text.typing", "t", "some", "ann is typing")), "ANN IS TYPING");

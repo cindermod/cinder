@@ -500,7 +500,7 @@
     "messageTopSlot"
    ],
    "calls": [],
-   "reactNative": "RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own.",
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't.",
    "size": "L",
    "android": "same"
   },
@@ -544,7 +544,7 @@
    "calls": [
     "messageClick"
    ],
-   "reactNative": "modules/double_tap_to_react/native: a double tap.",
+   "reactNative": "modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there.",
    "size": "M",
    "android": "same"
   },
@@ -556,7 +556,7 @@
    "calls": [
     "messageDecoration"
    ],
-   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does.",
    "size": "M",
    "android": "same"
   },
@@ -568,7 +568,7 @@
    "calls": [
     "messageAuthorName"
    ],
-   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
+   "reactNative": "The same as text.messageHeader.",
    "size": "S",
    "android": "same"
   },
@@ -632,7 +632,7 @@
    "calls": [
     "userColor"
    ],
-   "reactNative": "Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in parseMessageMarkup.",
+   "reactNative": "Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages.",
    "size": "M",
    "android": "same"
   },

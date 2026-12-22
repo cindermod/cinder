@@ -1,12 +1,12 @@
 // The rows of the private chats: MessagesItemChannelBase({ channel }) is the row, which VoiceOver reads as one
 // text, and MessagesItemChannelContent({ channel }) what is right of the picture, with the name in a box that
 // also has the server tag. Only chats with one person: a group has no user that plugins could mean.
-import { beside, put, rows } from "./lib/rows.js";
+import { beside, lists, put } from "./lib/lists.js";
 
 const LIST = "modules/main_tabs_v2/native/tabs/messages/";
 
 export default cinder => {
-    const row = rows(cinder);
+    const row = lists(cinder);
     // Records of Discord's know this themselves.
     const about = channel => channel && channel.isDM() && { id: channel.id, question: [channel.id, channel.getRecipientId()] };
     return {

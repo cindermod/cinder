@@ -1,7 +1,7 @@
 // The rows of a server's channels: TextChannel({ channel }) draws its name itself. Voice channels, stages and
 // threads are a ChannelItem({ channel }), which hands a BaseChannelName({ name }) to BaseChannelItem.
 import { Renamed } from "./lib/parts.js";
-import { put, rows } from "./lib/rows.js";
+import { lists, put } from "./lib/lists.js";
 import { ui } from "./lib/ui.js";
 
 const TEXT = "modules/channel_list_v2/native/items/TextChannel.tsx";
@@ -9,7 +9,7 @@ const OTHERS = "modules/guild_sidebar/native/ChannelItem.tsx";
 const LIST = "modules/channel_list_v2/native/RedesignChannelList.tsx";
 
 export default cinder => {
-    const row = rows(cinder);
+    const row = lists(cinder);
     let found = false;
 
     // In place of the text with the name.
