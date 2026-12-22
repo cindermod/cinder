@@ -2,9 +2,9 @@
 // All names here are made up. What counts as an ending: fileTypes_test.mjs.
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
-const C = bootCinder({ now: () => 1000 });
+const saved = new Map();
+bootCinder({ now: () => 1000, settingGet: (p, k) => saved.get(`${p}.${k}`), settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); return true; } });
 const { default: Plugin } = await bundle("plugins/anonymiseFileNames/index.ts");
-C.registerPlugin(Plugin);
 const store = Plugin.settings.store;
 store.method = 1;   // Consistent
 store.consistent = "file";
