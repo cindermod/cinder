@@ -165,6 +165,15 @@ def test_interrupted_check_keeps_only_the_complete_current_build():
             assert st["state"] == "staged"
 
 
+def test_interrupted_check_after_a_failed_newer_download_keeps_the_older_one():
+    h, w = Home(), Web()
+    updater.check(h.paths, h.cfg, h.record, "2.0.7", opener=w.open, now=1000)
+    staged_015(h)
+    updater.save_state(h.paths, dict(h.state(), state="checking", latest="0.16.0", latest_build="0.16.0+new"))
+    updater.clean_stages(h.paths)
+    assert listing(h) == ["0.15.0"]
+
+
 def test_the_next_start_after_a_failed_download_leaves_nothing():
     h, w = Home(), Web()
     w.files["install.ps1"] = b"broken"
