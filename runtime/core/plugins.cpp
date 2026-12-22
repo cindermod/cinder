@@ -70,6 +70,13 @@ void cinder_log_native_patches_skipped(const char* why) {
     vp_log("native plugin code off (%s): patches of %s; helpers of %s", why, names.empty() ? "none" : names.c_str(),
            helpers.empty() ? "none" : helpers.c_str());
 }
+bool cinder_plugin_has_native(const std::string& plugin) {
+    for (const NativePatch* n : native_patches())
+        if (n->install && plugin == n->plugin) return true;
+    for (const NativeHelper* h : native_helpers())
+        if (plugin == h->plugin) return true;
+    return false;
+}
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 
 json cinder_default_settings() {
