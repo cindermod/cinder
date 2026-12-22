@@ -1619,9 +1619,23 @@ function Proto-Before {
     return $null
 }
 
+# The default value of a key under discord://, and the keys above it as far as nothing else is in them.
+# (Remove-ItemProperty cannot remove a default value)
+function Remove-ProtoValue([string]$Key) {
+    $k = (Get-Item -LiteralPath $Key).OpenSubKey('', $true)
+    try { $k.DeleteValue('', $false) } finally { $k.Close() }
+    while ($Key -ine $script:ProtoRoot) {
+        $k = Get-Item -LiteralPath $Key; $more = $k.SubKeyCount + $k.ValueCount; $k.Close()
+        if ($more) { return }
+        Remove-Item -LiteralPath $Key
+        $Key = Split-Path $Key
+    }
+}
+
 # discord:// back to what it was before Cinder, wherever it points into Cinder's folder now: the
 # handler a Replace install set, or the one Discord's exe registered from Cinder\builds. A value
-# anything else wrote since (Discord's own install) stays.
+# anything else wrote since (Discord's own install) stays: the command and the icon are looked at one by
+# one, and without anything to put back only the one that points here goes.
 function Restore-Protocol {
     $n = Proto-Now
     $cmdOurs = Into-Cinder $n.command; $iconOurs = Into-Cinder $n.icon
@@ -1632,17 +1646,25 @@ function Restore-Protocol {
         if ($own -and -not $own.args) { $b = @{ command = "`"$($own.target)`" --url -- `"%1`""; icon = "`"$($own.target)`",0"; existed = $true } }
     }
     if (-not $b -or -not $b.existed) {
-        Act "remove the discord:// handler (it points into $(Short $script:CinderHome), and there was none before Cinder or Discord is not installed)" {
-            Remove-Item -LiteralPath $script:ProtoRoot -Recurse -Force }
+        $which = @($(if ($cmdOurs) { 'command' }), $(if ($iconOurs) { 'icon' }) | Where-Object { $_ }) -join ' and '
+        Act "remove the discord:// $which (it points into $(Short $script:CinderHome), and there was none before Cinder or Discord is not installed)" {
+            if ($cmdOurs) { Remove-ProtoValue $script:ProtoKey }
+            if ($iconOurs) { Remove-ProtoValue $script:ProtoIcon }
+            # nothing below it any more, and no value of anybody else's: what is left only says "a link", and opens nothing
+            $root = Get-Item -LiteralPath $script:ProtoRoot
+            $more = $root.SubKeyCount -or ($root.GetValueNames() | Where-Object { $_ -notin '', 'URL Protocol' })
+            $root.Close()
+            if (-not $more) { Remove-Item -LiteralPath $script:ProtoRoot }
+        }
         return
     }
     if ($cmdOurs) {
         if ($null -ne $b.command) { Act "restore discord:// to $($b.command)" { Set-ItemProperty -LiteralPath $script:ProtoKey -Name '(default)' -Value $b.command } }
-        else { Act "remove the discord:// command (it points into $(Short $script:CinderHome))" { Remove-Item -LiteralPath (Split-Path $script:ProtoKey) -Recurse -Force } }
+        else { Act "remove the discord:// command (it points into $(Short $script:CinderHome))" { Remove-ProtoValue $script:ProtoKey } }
     }
     if ($iconOurs) {
         if ($null -ne $b.icon) { Act "restore the discord:// icon to $($b.icon)" { Set-ItemProperty -LiteralPath $script:ProtoIcon -Name '(default)' -Value $b.icon } }
-        else { Act "remove the discord:// icon (it points into $(Short $script:CinderHome))" { Remove-Item -LiteralPath $script:ProtoIcon -Recurse -Force } }
+        else { Act "remove the discord:// icon (it points into $(Short $script:CinderHome))" { Remove-ProtoValue $script:ProtoIcon } }
     }
 }
 
@@ -1760,7 +1782,8 @@ function Do-Uninstall {
     Banner 'uninstall - windows'
     Find-Phoenix
     Show-Facts
-    $left = (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command)
+    $left = (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command) -or (Into-Cinder (Proto-Now).icon) -or
+        $null -ne (Get-RegValue $script:UninstallKey 'UninstallString')   # (all that an uninstall that stopped at its last step left)
     if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not $script:Record.Count -and -not $left) {
         Section 'Nothing to do'; Say '  Cinder is not installed.'; return
     }
@@ -1787,7 +1810,7 @@ function Do-Uninstall {
     Run-Step $sRm { Remove-Cinder }
     if ($removeOwned) {
         Run-Step $sPx {
-            if (-not (Test-Path -LiteralPath (Join-Path $owned '.cinder-phoenix'))) { "$owned has no Cinder marker; left alone"; return }
+            if (-not (Test-Path -LiteralPath (Join-Path $owned '.cinder-phoenix') -PathType Leaf)) { "$owned has no Cinder marker; left alone"; return }
             Remove-OwnedPhoenix $owned
         }
     }
@@ -1803,14 +1826,18 @@ function Do-Uninstall {
 
 # A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
 # folder (-Dir can be any folder) stays, and then the folder too.
+# With -Dir that is a folder the user chose, so the name alone does not make something Cinder's: Discord's builds and
+# install-state are folders, the marker is a file, and none of them is a link.
 function Remove-OwnedPhoenix([string]$Folder) {
+    if (Is-Link $Folder) { $script:StayedInPhoenix = "$Folder (it is a link)"; return }
     # (the marker last: without it a second try would leave the folder alone)
     foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
         if ($e.Name -notmatch '^phoenix-\d+\.\d+\.\d+(\.[a-z]+(-\d+)?)?$' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
+        if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
     }
     Remove-EmptyFolder $Folder
-    if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name }) -join ', ') }
+    if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name } | Sort-Object) -join ', ') }
 }
 
 # Deletes a folder only when nothing is in it.
@@ -1839,6 +1866,10 @@ $CinderData = 'settings.json', 'settings.json.*', 'datastore.json', 'datastore.j
     'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
 $script:StayedBehind = ''
 $script:StayedInPhoenix = ''
+
+function Is-Link([string]$Path) {
+    try { return [bool]([IO.File]::GetAttributes($Path) -band [IO.FileAttributes]::ReparsePoint) } catch { return $false }
+}
 
 function Remove-Cinder {
     $n = $script:LnkName
@@ -1869,18 +1900,40 @@ function Remove-Cinder {
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
-            Where-Object { $_ -notin 'install.ps1', 'install.json', 'ptb', 'canary', 'phoenix' -and -not $DryRun }) -join ', ')
+            Where-Object { $_ -notin 'install.ps1', 'install.json', 'ptb', 'canary', 'phoenix' -and -not $DryRun } | Sort-Object) -join ', ')
     }
 }
 
 # What a second try needs, once nothing is left to do: the record, this script's own copy (it may be what is
 # running) and, last of all, the entry in Windows' settings that starts it.
+# Windows' settings start this script through the entry, so there is never an entry without its script. The record goes
+# first (a second try does without), then the entry, then the script, and when the script stays its entry comes back.
 function Remove-UninstallEntry {
-    foreach ($f in 'install.json', 'install.ps1') {
-        $p = Join-Path $script:CinderHome $f
-        if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
+    $json = Join-Path $script:CinderHome 'install.json'; $ps = Join-Path $script:CinderHome 'install.ps1'
+    if (Test-Path -LiteralPath $json) { Act "remove $json" { Remove-Item -LiteralPath $json -Force } }
+    $entry = $null
+    if (Test-Path -LiteralPath $script:UninstallKey) {
+        $k = Get-Item -LiteralPath $script:UninstallKey
+        $entry = @($k.GetValueNames() | ForEach-Object { @{ name = $_; value = $k.GetValue($_, $null, 'DoNotExpandEnvironmentNames'); kind = $k.GetValueKind($_) } })
+        $k.Close()
+        Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force }
     }
-    if (Test-Path -LiteralPath $script:UninstallKey) { Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force } }
+    if (Test-Path -LiteralPath $ps) {
+        try { Act "remove $ps" { Remove-Item -LiteralPath $ps -Force } }
+        catch {
+            $why = $_.Exception.Message
+            if ($null -ne $entry) {
+                try {
+                    Act "put $($script:UninstallKey) back" {
+                        New-Item -Path $script:UninstallKey -Force | Out-Null
+                        $k = (Get-Item -LiteralPath $script:UninstallKey).OpenSubKey('', $true)
+                        try { foreach ($v in $entry) { $k.SetValue($v.name, $v.value, $v.kind) } } finally { $k.Close() }
+                    }
+                } catch { throw "$why. Everything else of Cinder is gone, also from the apps in Windows' settings: delete $ps yourself" }
+            }
+            throw $why
+        }
+    }
     if ($Purge) { Remove-EmptyFolder $script:CinderHome }
 }
 

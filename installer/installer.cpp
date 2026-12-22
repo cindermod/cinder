@@ -41,6 +41,7 @@
 #include <atomic>
 #include <cstdint>
 #include <cstring>
+#include <regex>
 #include <string>
 #include <vector>
 
@@ -647,20 +648,44 @@ std::vector<std::wstring> taken_shortcuts() {
     return out;
 }
 
-// discord:// opens something in this Cinder's folder (Cinder.exe, or a build: Discord registers itself).
-bool link_taken() {
+bool contains(const std::wstring& in, const std::wstring& what) {   // in any case
+    return std::search(in.begin(), in.end(), what.begin(), what.end(), [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }) != in.end();
+}
+
+// discord:// opens something in this Cinder's folder (Cinder.exe, or a build: Discord registers itself), or has its
+// icon from there. Either can be somebody else's by now, so each is looked at, and changed, on its own.
+const std::wstring kLink = L"Software\\Classes\\discord", kLinkCommand = kLink + L"\\shell\\open\\command", kLinkIcon = kLink + L"\\DefaultIcon";
+bool link_taken(const std::wstring& key) {
     wchar_t now[2048];
     DWORD n = sizeof now;
-    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\discord\\shell\\open\\command", nullptr, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) return false;
-    auto has = [&](std::wstring what) {
-        std::wstring is = now;
-        return std::search(is.begin(), is.end(), what.begin(), what.end(), [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }) != is.end();
-    };
+    if (RegGetValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) return false;
+    auto has = [&](const std::wstring& what) { return contains(now, what); };
     return has(cinder_home() + L"\\") && !(S.channel == 0 && (has(cinder_home() + L"\\ptb\\") || has(cinder_home() + L"\\canary\\")));
 }
 
+// How many keys are in a key, and values other than these; -1 without the key.
+int reg_left(const std::wstring& key, std::initializer_list<const wchar_t*> but = {}) {
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) != ERROR_SUCCESS) return -1;
+    DWORD keys = 0, values = 0;
+    RegQueryInfoKeyW(k, nullptr, nullptr, nullptr, &keys, nullptr, nullptr, &values, nullptr, nullptr, nullptr, nullptr);
+    for (const wchar_t* n : but)
+        if (values && RegQueryValueExW(k, n, nullptr, nullptr, nullptr, nullptr) == ERROR_SUCCESS) values--;
+    RegCloseKey(k);
+    return (int)(keys + values);
+}
+
+// Removes the default value of a key under discord://, and the keys above it as far as nothing else is in them.
+void remove_link(std::wstring key) {
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, key.c_str(), L"");
+    for (; key.size() > kLink.size() && reg_left(key) == 0; key.resize(key.rfind(L'\\')))
+        if (RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str()) != ERROR_SUCCESS) return;
+    // (what is left then only says "a link", and opens nothing)
+    if (reg_left(kLink, {L"", L"URL Protocol"}) == 0) RegDeleteKeyW(HKEY_CURRENT_USER, kLink.c_str());
+}
+
 // Gives Discord whatever still opens Cinder: its shortcuts start its own exe again, and so does
-// discord:// (without Discord that key goes). Returns what could not be done, one line each.
+// discord:// (without Discord Cinder's part of it goes). Returns what could not be done, one line each.
 std::wstring give_back() {
     std::wstring left;
     Own own = discord_own();
@@ -669,17 +694,50 @@ std::wstring give_back() {
         make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
     }
     if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
-    if (link_taken()) {
-        const wchar_t* key = L"Software\\Classes\\discord";
-        if (own.target.empty() || !own.args.empty()) RegDeleteTreeW(HKEY_CURRENT_USER, key);   // Discord registers it again when it starts
+    for (const std::wstring& key : {kLinkCommand, kLinkIcon}) {
+        if (!link_taken(key)) continue;
+        if (own.target.empty() || !own.args.empty()) remove_link(key);   // Discord registers it again when it starts
         else {
-            std::wstring cmd = L"\"" + own.target + L"\" --url -- \"%1\"", icon = L"\"" + own.target + L"\",0";
-            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\discord\\shell\\open\\command", nullptr, REG_SZ, cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
-            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\discord\\DefaultIcon", nullptr, REG_SZ, icon.c_str(), (DWORD)((icon.size() + 1) * sizeof(wchar_t)));
+            std::wstring to = L"\"" + own.target + (key == kLinkCommand ? L"\" --url -- \"%1\"" : L"\",0");
+            RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), nullptr, REG_SZ, to.c_str(), (DWORD)((to.size() + 1) * sizeof(wchar_t)));
         }
-        if (link_taken()) left += L"\ndiscord:// links still open Cinder: they could not be changed.";
+        if (link_taken(key)) left += L"\ndiscord:// links still open Cinder: they could not be changed.";
     }
     return left;
+}
+
+// The last of an uninstall: the record, the entry in Windows' settings, and install.ps1, which that entry starts for an
+// install made by it. Never an entry without what it starts: when install.ps1 stays, its entry comes back.
+std::wstring remove_entry(const std::wstring& home) {
+    std::wstring stuck = delete_files(home, L"install.json"), key = uninstall_key();
+    if (!stuck.empty()) return stuck;
+    struct Value { std::wstring name; DWORD type; std::vector<BYTE> data; };
+    std::vector<Value> values;
+    HKEY k;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, KEY_READ, &k) == ERROR_SUCCESS) {
+        wchar_t name[256];
+        std::vector<BYTE> data(65536);
+        for (DWORD i = 0;; i++) {
+            DWORD n = 256, size = (DWORD)data.size(), type = 0;
+            LSTATUS rc = RegEnumValueW(k, i, name, &n, nullptr, &type, data.data(), &size);
+            if (rc == ERROR_NO_MORE_ITEMS) break;
+            if (rc == ERROR_SUCCESS) values.push_back({name, type, {data.begin(), data.begin() + size}});
+            else if (rc != ERROR_MORE_DATA) break;
+        }
+        RegCloseKey(k);
+    }
+    LSTATUS entry = RegDeleteKeyW(HKEY_CURRENT_USER, key.c_str());
+    if (entry != ERROR_SUCCESS && entry != ERROR_FILE_NOT_FOUND) return L"\nits line in Windows' apps list";
+    stuck = delete_files(home, L"install.ps1");
+    if (!stuck.empty() && entry == ERROR_SUCCESS)
+        for (const Value& v : values) RegSetKeyValueW(HKEY_CURRENT_USER, key.c_str(), v.name.c_str(), v.type, v.data.data(), (DWORD)v.data.size());
+    return stuck;
+}
+
+// A build's folder, "phoenix-2.0.9" or "phoenix-2.0.10.partial" (as install.ps1's Remove-OwnedPhoenix).
+bool is_build_name(const std::wstring& name) {
+    static const std::wregex re(LR"(phoenix-[0-9]+\.[0-9]+\.[0-9]+(\.[a-z]+(-[0-9]+)?)?)", std::regex::icase);
+    return std::regex_match(name, re);
 }
 
 std::wstring do_uninstall(bool purge) {
@@ -707,11 +765,19 @@ std::wstring do_uninstall(bool purge) {
     if (exists(home + L"\\install.ps1") && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install(purge);
     std::wstring left = script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
-    // Back where the uninstall entry in Windows' settings names it, so that it can start a second try.
+    // Back where the uninstall entry in Windows' settings names it, so that it can start a second try. Also when this
+    // copy ran from elsewhere and the one in app is gone, or when the script took the entry with it.
     auto back_in_app = [&] {
-        if (last == app) return;
-        make_dirs(app);
-        if (!MoveFileExW(last.c_str(), self.c_str(), 0)) CopyFileW(last.c_str(), self.c_str(), TRUE);
+        std::wstring exe = in_app ? self : app + L"\\CinderInstaller.exe";
+        wchar_t starts[2048] = L"";
+        DWORD n = sizeof starts;
+        bool entry = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, starts, &n) == ERROR_SUCCESS;
+        if (entry && !in_app && !contains(starts, exe)) return;   // (it starts install.ps1, which is still there)
+        if (!exists(exe)) {
+            make_dirs(app);
+            if (!in_app || !MoveFileExW(last.c_str(), exe.c_str(), 0)) CopyFileW((in_app ? last : self).c_str(), exe.c_str(), TRUE);
+        }
+        if (!entry) register_uninstall(exe, payload_version());
     };
     if (!left.empty()) {
         back_in_app();
@@ -732,6 +798,11 @@ std::wstring do_uninstall(bool purge) {
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
         gone(known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk", false);
     auto is_folder = [](const std::wstring& p) { DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY); };
+    // really a folder, or a file: not a link to one
+    auto is = [](const std::wstring& p, bool folder) {
+        DWORD a = GetFileAttributesW(p.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_REPARSE_POINT) && folder == ((a & FILE_ATTRIBUTE_DIRECTORY) != 0);
+    };
     for (const wchar_t* d : kOurDirs)
         if (is_folder(home + L"\\" + d)) gone(home + L"\\" + d, true);   // (a file of that name is not Cinder's)
     RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
@@ -745,11 +816,12 @@ std::wstring do_uninstall(bool purge) {
             if (std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, name.c_str()); })) {
                 // (a folder called settings.json, or a file called themes, is somebody else's)
                 if (folder == (name == L"userplugins" || name == L"themes")) gone(path, folder);
-            } else if (folder && name == L"phoenix" && exists(path + L"\\.cinder-phoenix")) {
-                // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there
+            } else if (name == L"phoenix" && is(path, true) && is(path + L"\\.cinder-phoenix", false)) {
+                // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there (folders,
+                // and the marker is a file; anything else with such a name, or a link, is not from them)
                 size_t before = stuck.size();
                 for (const auto& [part, sub] : entries(path)) {
-                    if (sub && (matches(L"phoenix-*.*.*", part.c_str()) || part == L"install-state")) gone(path + L"\\" + part, true);
+                    if (is(path + L"\\" + part, true) && (is_build_name(part) || part == L"install-state")) gone(path + L"\\" + part, true);
                 }
                 if (stuck.size() == before) {   // (the marker last: without it a second try would leave the folder alone)
                     gone(path + L"\\.cinder-phoenix", false);
@@ -762,14 +834,11 @@ std::wstring do_uninstall(bool purge) {
     }
     if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
     // Last of all what a second try needs: the record, the script and the entry in Windows' settings.
-    if (stuck.empty())
-        for (const wchar_t* f : {L"install.json", L"install.ps1"}) stuck += delete_files(home, f);
+    if (stuck.empty()) stuck = remove_entry(home);
     if (!stuck.empty()) {
         back_in_app();
         return L"!" + lnk_name() + L" is not completely uninstalled. These could not be removed, mostly because a program still uses them. Close it, then uninstall again." + stuck;
     }
-    LSTATUS entry = RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
-    if (entry != ERROR_SUCCESS && entry != ERROR_FILE_NOT_FOUND) stayed += L"\nIts line in Windows' apps list could not be removed.";
     if (in_app) {
         // This installer's own file goes once this process has exited (or all of app, when it could
         // not be moved out of it). The helper waits on its pid (a fixed delay lost the race whenever
