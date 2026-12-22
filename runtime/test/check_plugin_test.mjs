@@ -2,7 +2,7 @@
 import { spawnSync } from "node:child_process";
 import { copyFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { check, done, ok, R, tempDir } from "./harness.mjs";
+import { check, done, NATIVE_NAMES, ok, R, tempDir } from "./harness.mjs";
 
 const cwd = tempDir();
 const cli = join(R, "tools/check-plugin.mjs");
@@ -68,6 +68,20 @@ check("a start error is isolated to one host", statuses(fails), { ...all, linux:
 
 const keys = report(fixture("Shortcuts", 'requires: ["keys"], start() {}'));
 check("unsupported hosts stay off", statuses(keys), { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+
+// Older desktop cores lack the helper. Exercise the public API when it is present.
+if (NATIVE_NAMES.has("serverMenus")) {
+    const menus = report(fixture("ServerMenus", `
+        requires: ["menu.guild"],
+        start() {
+            if (hasServerMenus() !== (hostPlatform() === "windows")) throw new Error("wrong menu fallback");
+        }`, `
+        import { hasServerMenus } from "@api/ContextMenu";
+        import { hostPlatform } from "cinder/host";
+    `));
+    check("server menus on Windows, fallback on Linux and macOS", statuses(menus),
+        { ...all, "ios-react-native": "off", "ios-phoenix": "off" });
+}
 
 const unknown = report(fixture("Typo", 'requires: ["message.sent"], start() {}'), 1);
 ok("unknown feature is named", unknown.diagnostics.some(d => d.code === "invalid-requires" && d.message.includes("message.sent")));
