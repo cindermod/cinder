@@ -13,6 +13,17 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Make no sense on a phone | 15 |
 | **All** | **119** |
 
+## What plugins protect
+
+While such a plugin is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)).
+
+| Word | What waits | Plugins |
+| --- | --- | --- |
+| file names | An upload, and a message, an edit, a forum post or a command with a file. | AnonymiseFileNames |
+| message text | Every message and every edit. | - |
+| typing | The sign that you are typing. | SilentTyping |
+| tracking | What Discord reports about its use. | NoTrack |
+
 ## Today
 
 What Discord’s React Native client on iOS has now, counted from the files in this repository. "Works" means that every part a plugin needs is there. It doesn’t mean that somebody has tried it on a phone.
@@ -96,7 +107,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does. |
 | `menu.channel` | 3 | 2 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `composer.text` | 3 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
-| `redraw` | 3 | 0 | S | Nothing. The runtime’s half does it alone. |
+| `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
 | `slot.message` | 2 | 1 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
 | `files.pick` | 2 | 0 | S | Nothing. The system’s file and photo picker; the messages are in features/files.pick.js. |
 | `http.block` | 2 | 0 | S | Discord’s HTTP module. |
@@ -200,7 +211,7 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | ViewIcons | `menu.user` `menu.guild` `menu.channel` `modal` `gateway.events` | - | Same as on desktop. | same |
 | ViewRaw | `menu.message` `modal` `clipboard` `toast` `gateway.events` | `menu.user` `menu.channel` `menu.guild` `menu.role` | Same as on desktop. | same |
 | VoiceDownload | `menu.message` `links` | - | Same as on desktop. | same |
-| WhoReacted | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| WhoReacted | `menu.message` `rest` `toast` `gateway.events` | `redraw` `notify` | Same as on desktop. | same |
 
 ## Plugins that need a hook of their own
 

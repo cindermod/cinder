@@ -754,10 +754,17 @@
         const route = key.slice(6);
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
         let fns = [];
+        saw = [];
         for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
         for (const [who, fn, self, o] of protectFirst(fns)) {   // (MessageEvents adds no block)
-            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) {
+            try {
+                const r = runAs(o, fn, self, info);
+                if (r === true) return true;
+                // Nobody waits for an answer here, so a promise is none.
+                if (isThenable(r)) { r.then(() => { }, () => { }); throw new Error("a block handler must answer at once"); }
+                if (protects(o)) saw.push(o);
+            } catch (e) {
                 report(`${who} http ${key}`, e);
                 // A protecting plugin that fails (SilentTyping): blocked, never sent without it. This
                 // host can stop the request: that is what it asked for.
@@ -1641,7 +1648,7 @@
     // the answer is the body after the last one that finished (MessageEvents also after each of its
     // listeners: info.progress). Only a failure in Cinder itself before any handler finished
     // answers Discord's original. A cancel that finished stands. Plugins that protect something
-    // (definePlugin({ protects: "file names" }): AnonymiseFileNames, SilentTyping, NoTrack) run
+    // (definePlugin({ protects: ["file names"] }): AnonymiseFileNames, SilentTyping, NoTrack) run
     // first, before slow ones such as Translate; when one of them fails or runs out of time, the
     // request is never sent without it where the host can stop it (CANCEL, with a toast: the
     // message stays in the box), and on a host that can't (the desktop core) it is sent as today,
@@ -1657,8 +1664,24 @@
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
     const laterTold = new Set();
-    // What a plugin protects (definePlugin({ protects })), or "" for one that protects nothing.
-    const protects = o => { const v = o && byName.get(o)?.protects; return typeof v === "string" && v ? v : ""; };
+    // What a plugin protects, as text, or "" for one that protects nothing. definePlugin({ protects: [...] }) has words
+    // of a fixed list (host/contract.json, "protects"). On a phone they decide what waits when the plugin can't answer.
+    const protects = o => { const v = o && byName.get(o)?.protects; return Array.isArray(v) ? v.join(", ") || "something" : typeof v === "string" ? v : v ? "something" : ""; };
+    // The protecting plugins that have seen the request which was answered last, to the end. An answer alone doesn't
+    // say that: it is the same when nobody was asked.
+    let saw = [];
+    // The protecting plugin that failed on it, so it isn't sent; "" when it was stopped on purpose. quiet: the client asks
+    // the user itself, so there is no toast.
+    let failed = "", quiet = false;
+    // Whether this body has something in it that the plugin protects. One that only protects files has nothing to do with
+    // a message without any, whatever it does. Anything unclear counts as protected.
+    const WORDS = new Set(["file names", "typing", "tracking"]);
+    function concerns(o, job) {
+        const words = byName.get(o)?.protects;
+        if (!job?.json || !MESSAGE_KEYS.has(job.key) || !Array.isArray(words) || !words.length || !words.every(w => WORDS.has(w))) return true;
+        const files = JSON.parse(job.first)?.attachments;
+        return files !== undefined && !(Array.isArray(files) && !files.length);
+    }
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
     const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
@@ -1677,13 +1700,15 @@
     // A protecting plugin failed or ran out of time on a request. True when the request must not be
     // sent (a host that can stop it: the message stays where the user typed it); else it is logged
     // and the request goes on without that plugin's changes, as before.
-    function protectFailed(o, key, why) {
+    function protectFailed(o, key, why, job) {
         const what = protects(o) || "something";
+        if (!concerns(o, job)) return false;
         if (hostFull() && !key.startsWith("res:")) {
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
             // A toast for a message only (it stays in the box, to send again); a typing or tracking
             // request that is dropped says nothing on screen.
-            if (MESSAGE_KEYS.has(key)) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
+            if (job) job.failed = o;
+            if (MESSAGE_KEYS.has(key) && !job?.quiet) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
@@ -1694,6 +1719,8 @@
         const res = key.startsWith("res:");
         const route = key.slice(4);
         let fns = [];
+        saw = [];
+        failed = "";
         for (const p of plugins) {
             const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
             if (fn) fns.push([p.name, fn, p, p.name]);
@@ -1708,7 +1735,7 @@
         // snap: the body after the last handler that finished, as sent; first: the same before any.
         const first = json ? JSON.stringify(body) : text;
         const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null,
-            i: 0, resumed: false, wait: null, over: false };
+            i: 0, resumed: false, wait: null, over: false, saw: [], failed: "", quiet };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
         info.isAnswered = () => job.over;
@@ -1722,6 +1749,8 @@
         info.running = o => { if (!job.over) job.running = o ?? null; };
         const out = runHttp(job);
         if (out === LATER || queued) return later(job, out);
+        saw = job.saw;
+        failed = job.failed;
         job.over = true;   // answered: a promise left out starts nothing more
         return out;
     }
@@ -1761,14 +1790,14 @@
             let r;
             try { r = runAs(o, fn, self, work, job.info); } catch (e) {
                 report(`${who} http ${job.key}`, e);
-                if (protects(o) && protectFailed(o, job.key, "failed")) return "CANCEL";
+                if (protects(o) && protectFailed(o, job.key, "failed", job)) return "CANCEL";
                 continue;
             }
             if (isThenable(r)) {
                 if (hostHas("wait")) {
                     const got = settleHere(r, `${who} http ${job.key}`);
                     if (!got.done || got.failed) {
-                        if (protects(o) && protectFailed(o, job.key, got.failed ? "failed" : "took too long")) return "CANCEL";
+                        if (protects(o) && protectFailed(o, job.key, got.failed ? "failed" : "took too long", job)) return "CANCEL";
                         // MessageEvents: its listeners that finished still count (info.progress)
                         if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
                         job.partial = job.running = null;
@@ -1808,13 +1837,15 @@
         if (why) {
             console.warn(`[${who}] http ${job.key}: what it made of it can't be sent (${why}); left out`);
             const f = job.fns[job.i], by = f && guards(f) ? protects(f[3]) ? f[3] : who : null;
-            if (by && protectFailed(by, job.key, "made something of it that can't be sent")) return "CANCEL";
+            if (by && protectFailed(by, job.key, "made something of it that can't be sent", job)) return "CANCEL";
             // MessageEvents: up to its last listener that made something that can be sent
             if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
             job.partial = job.running = null;
             return undefined;
         }
         commit(job, r, work);
+        const by = job.fns[job.i]?.[3];
+        if (protects(by)) job.saw.push(by);
         return undefined;
     }
 
@@ -1841,6 +1872,8 @@
             if (entry.done) return;
             entry.done = job.over = true;
             entry.answer = answer;
+            entry.saw = job.saw;
+            entry.failed = job.failed;
             timerApi.clear(entry.timer);
             flushLater(q);
         };
@@ -1851,7 +1884,7 @@
             const g = unguarded(job);
             if (g) {
                 const o = protects(job.running) ? job.running : (protects(g[3]) ? g[3] : (job.running ?? g[0]));
-                if (protectFailed(o, job.key, "took too long")) return finish("CANCEL");
+                if (protectFailed(o, job.key, "took too long", job)) return finish("CANCEL");
             }
             console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; sent with the changes that were done`);
             finish(sofar(job));
@@ -1871,7 +1904,7 @@
             if (failed) {
                 report(`${who} http ${job.key}`, r);
                 const by = job.running ?? o;
-                if (protects(by) && protectFailed(by, job.key, "failed")) out = "CANCEL";
+                if (protects(by) && protectFailed(by, job.key, "failed", job)) out = "CANCEL";
                 else if (job.partial !== null) {   // MessageEvents: the listeners that finished count
                     job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first;
                 }
@@ -1893,6 +1926,8 @@
         if (!list) return;
         while (list.length && list[0].done) {
             const e = list.shift();
+            saw = e.saw;
+            failed = e.failed;
             try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
         }
         if (!list.length) laterQueues.delete(q);
@@ -2089,6 +2124,9 @@
         // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
         // came, without any handler's changes (never half changed), and that is logged.
         // A handler may also return a promise (an answer from the network): see httpBody.
+        saw: () => [...saw],
+        failed: () => failed,
+        quiet(on) { quiet = !!on; },
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);

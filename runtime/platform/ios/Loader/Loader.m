@@ -35,6 +35,7 @@ static CinderLoader *loader;
 @property(nonatomic) CinderMessagesState messages;  // main thread only
 @property(nonatomic) NSInteger skipsLeft;    // launches after this one that leave messages alone
 @property(nonatomic) BOOL composer;
+@property(nonatomic) BOOL absent;    // nothing of Cinder is in Discord's React Native client in this start
 @property(nonatomic, copy) CinderTransform transform;  // nil when the user has switched it off
 @end
 
@@ -76,6 +77,7 @@ static CinderLoader *loader;
         loader.host[@"reactNative"] = @[@"skipped"];
         if (on) loader.messages = CinderMessagesStateSkipped;
         loader.skipsLeft = watch.skipsLeft;
+        loader.absent = YES;
         os_log_error(loader.log, "a start did not finish, leaving React Native alone this time");
         return;
     }
@@ -102,6 +104,7 @@ static CinderLoader *loader;
     });
     if (!hooked) {
         if (on) loader.messages = CinderMessagesStateUnsupported;
+        loader.absent = YES;
         os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
     }
 }
@@ -237,7 +240,23 @@ static NSString *word(NSString *text) {
         CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
                           ^{ [self count:@"draft"]; });
         [self cinder];
+        [self sayAbsent];
     });
+}
+
+// A plugin that says it protects something must not say so while nothing of Cinder runs. Nothing can be held back then, so
+// the user hears it, once in each such start. Phoenix has its own (Phoenix.m).
+- (void)sayAbsent {
+    if (!self.absent || [self phoenixLoaded]) return;
+    self.absent = NO;
+    NSArray<NSString *> *on = CinderHost.shared.protectors;
+    if (!on.count) return;
+    NSString *text = [NSString stringWithFormat:@"%@ %@ on, but Cinder isn’t running in this start of Discord%@. Nothing is protected until it runs again.",
+                      [on componentsJoinedByString:@", "], on.count == 1 ? @"is" : @"are", self.skipsLeft || self.messages == CinderMessagesStateSkipped ? @", because Discord closed unexpectedly" : @""];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Not protected" message:text preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cinder’s settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showSettings]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [[self topController] presentViewController:alert animated:YES completion:nil];
 }
 
 // Discord opens PhoenixFatClient with dlopen, and only when it starts that client.
