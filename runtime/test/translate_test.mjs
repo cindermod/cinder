@@ -45,7 +45,7 @@ reset(); answers.push(google("de", "x"));
 await Translate.translate("sent", "hallo");
 check("sent: the sent languages", requests[0].url, googleUrl("de", "ja", "hallo"));
 reset(); answers.push({ status: 500, json: {} });
-check("google error: thrown", await run(Translate.translate("received", "x")), { threw: 'Failed to translate "x" (auto -> en)\n500 ' });
+check("google error: thrown", await run(Translate.translate("received", "x")), { threw: "Failed to translate (auto -> en): 500" });
 check("google error: Vencord's toast", toasts, [["Something went wrong. If this issue persists, please check the console or ask for help in the support server.", 2]]);
 
 // ---- DeepL ------------------------------------------------------------------------------------
@@ -74,7 +74,7 @@ check("deepl 456: Google with Google's codes", requests[1].url, googleUrl("auto"
 await Translate.translate("received", "x");
 check("deepl 456: the quota toast once", toasts, [["Deepl API quota exceeded. Falling back to Google Translate", 2]]);
 reset(); answers.push(new Error("offline"));
-check("deepl can't connect: thrown", await run(Translate.translate("received", "x")), { threw: "Failed to connect to DeepL API: Error: offline" });
+check("deepl can't connect: thrown", await run(Translate.translate("received", "x")), { threw: "Failed to connect to DeepL API" });
 s.deeplApiKey = "";
 reset(); answers.push(google("fr", "c"));
 check("deepl without a key: Google", (await Translate.translate("received", "x")).text, "c");
