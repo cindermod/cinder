@@ -5,7 +5,12 @@ data; nothing is started, killed or registered. Runs anywhere:
 """
 import os, plistlib, sys
 
-sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import pytest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(HERE)), "patcher", "tests"))
+sys.path.insert(0, os.path.dirname(HERE))
+import faults  # noqa: E402
 import mac_takeover as tk  # noqa: E402
 
 SRC = "/Users/u/Library/Application Support/discord"
@@ -275,6 +280,9 @@ def test_takeover_off_records_the_choice(tmp_path, monkeypatch):
 RESTORE, TAKEN = tk.login_items_restore, tk.login_items_taken
 
 
+APPLY = tk.login_items_apply
+
+
 class Mac:
     """A Mac where everything was taken over: the login item for real in temp folders, links and Dock faked."""
 
@@ -440,6 +448,57 @@ def test_a_record_that_does_not_read_back_stops_the_takeover(tmp_path, monkeypat
     except OSError as e:
         assert "read back" in str(e)
     assert m.handler == before and open(m.plist, "rb").read() == m.original
+
+
+@pytest.mark.parametrize("what", ["on", "off"])
+@pytest.mark.parametrize("mode", faults.MODES)
+def test_every_step_fails_once(tmp_path, monkeypatch, what, mode):
+    """The login item's original is always there whole (in place or in the backup folder), "ok" is only said when
+    it is so, and the next takeover_off gives everything back."""
+    def run(n):
+        """(the Mac, its folder, the steps so far, did it say ok)"""
+        folder = tmp_path / f"{n}"
+        folder.mkdir()
+        m = Mac(folder, monkeypatch)
+        if what == "on":
+            m.finish()
+            for f in os.listdir(m.backups) if os.path.isdir(m.backups) else ():
+                os.remove(os.path.join(m.backups, f))
+            os.remove(tk.STATE_PATH)
+            m.dock = {"persistent-apps": [tile(m.discord)]}
+            m.handler = "com.example.browser"
+            os.makedirs(os.path.join(m.app, "Contents", "MacOS"))
+            open(os.path.join(m.app, "Contents", "MacOS", "Cinder"), "w").close()
+            os.makedirs(os.path.join(m.app, tk.LINK_REL))
+            monkeypatch.setattr(tk, "lsregister", lambda app: None)
+            monkeypatch.setattr(tk, "_run", lambda *a, **k: None)
+            monkeypatch.setattr(tk, "login_items_apply", lambda state, app: APPLY(state, app, (m.discord,), m.agents, m.backups))
+        ok = None
+        with faults.Faults(str(folder), n, mode) as f:
+            try:
+                ok = (tk.takeover_on(m.app, start_agent=False) if what == "on" else tk.takeover_off())[0]
+            except OSError:
+                ok = False
+        monkeypatch.setattr(tk, "login_items_apply", APPLY)
+        return m, f, ok
+    n, tried = 0, 0
+    while True:
+        n += 1
+        m, f, ok = run(n)
+        if len(f.steps) < n:
+            break
+        if mode == "half" and not f.hit:
+            continue
+        tried += 1
+        where = f"{what}, {mode}, step {n}: {f.steps[n - 1]}"
+        have = [p for p in (m.plist, m.backup) if os.path.isfile(p) and open(p, "rb").read() == m.original]
+        assert have, where
+        if ok and what == "off":
+            assert have[0] == m.plist and m.handler != tk.LINK_ID, where
+        ok, lines = tk.takeover_off()
+        assert ok and open(m.plist, "rb").read() == m.original and m.handler != tk.LINK_ID, (where, lines)
+        assert tk.load_state() == {"enabled": False}, where
+    assert tried >= 2, tried
 
 
 def test_names_in_the_record_are_never_paths(tmp_path, monkeypatch):

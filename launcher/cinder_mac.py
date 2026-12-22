@@ -866,8 +866,11 @@ def main(argv=None):
         if a.takeover == "status":
             lines, ok = takeover.takeover_status(), True
         else:
-            ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
-                         takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+            try:
+                ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
+                             takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+            except OSError as e:   # the record or a backup could not be written: it stopped there
+                ok, lines = False, [f"! stopped halfway: {e}. Fix that, then do it again"]
         for line in lines:
             log.info("  %s", line)
             print(line)

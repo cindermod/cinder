@@ -91,6 +91,52 @@ if [ "$(uname -s)" = Linux ]; then
       chmod u+w "$d/backup/bin"
    fi
 
+   # Every step that changes something in the home fails once: alone, with all later ones, or the script is
+   # killed there. The user's own file is always there whole, "done" is only said when it is, and the next
+   # uninstall finishes.
+   mkdir -p "$tmp/shim"
+   for c in rm mv cp chmod mkdir find; do
+      real=$(command -v "$c")
+      cat >"$tmp/shim/$c" <<SHIM
+#!/bin/sh
+case " \$* " in *"\$STEP_HOME/"*)
+   n=\$((\$(cat "\$STEP_COUNT") + 1)); echo "\$n" >"\$STEP_COUNT"
+   if [ "\$n" = "\$STEP_FAIL" ] || { [ "\$STEP_FAIL" -gt 0 ] && [ "\$n" -gt "\$STEP_FAIL" ] && [ "\$STEP_MODE" = rest ]; }; then
+      [ "\$STEP_MODE" != killed ] || kill -9 "\$PPID"
+      exit 1
+   fi ;;
+esac
+exec $real "\$@"
+SHIM
+      chmod 755 "$tmp/shim/$c"
+   done
+   own() { [ "$(cat "$1" 2>/dev/null)" = "#!/bin/sh
+# the user's own" ] && [ "$(stat -c %a "$1")" = 700 ]; }
+   with_steps() {   # FAIL MODE COMMAND...
+      STEP_FAIL=$1 STEP_MODE=$2 STEP_HOME=$h STEP_COUNT=$tmp/count; export STEP_FAIL STEP_MODE STEP_HOME STEP_COUNT
+      shift 2; echo 0 >"$tmp/count"
+      sp=$PATH; PATH=$tmp/shim:$PATH; "$@"; ws_rc=$?; PATH=$sp
+      return "$ws_rc"
+   }
+   for what in repair uninstall; do
+      for mode in once rest killed; do
+         n=0 bad='' tried=0
+         while :; do
+            n=$((n + 1)); home_with "s-$what-$mode-$n"; chmod 700 "$bak"
+            if [ "$what" = repair ]; then with_steps "$n" "$mode" repair; else with_steps "$n" "$mode" uninstall "$script"; fi
+            rc=$?
+            [ "$(cat "$tmp/count")" -ge "$n" ] || break
+            tried=$n
+            own "$cmd" || own "$bak" || bad="$bad $n:lost"
+            if [ "$rc" = 0 ] && [ "$what" = uninstall ]; then own "$cmd" && [ ! -e "$d" ] || bad="$bad $n:not-done"; fi
+            if [ "$rc" = 0 ] && [ "$what" = repair ]; then own "$bak" && grep -q cinder-install "$cmd" && grep -qF "$bak" "$d/installer-undo" || bad="$bad $n:not-in"; fi
+            uninstall "$script"; own "$cmd" && [ ! -e "$bak" ] && [ ! -e "$d/installer-undo" ] || bad="$bad $n:afterwards"
+            [ "$n" -lt 60 ] || break
+         done
+         [ -z "$bad" ] && [ "$tried" -gt 3 ]; ok $? "$what, each of its $tried steps fails ($mode)${bad:+:$bad}"
+      done
+   done
+
    case="linux.py could not remove everything"; home_with stuck; echo 'import sys; sys.exit(1)' >"$d/app/patcher/linux.py"
    uninstall "$script"; [ $? != 0 ] && [ -f "$d/install.sh" ] && [ -f "$d/install.conf" ]; ok $? "$case: the script stays for a second try"
    : >"$d/app/patcher/linux.py"; uninstall "$d/install.sh"; [ $? = 0 ] && [ ! -e "$d/install.sh" ]; ok $? "$case: the second try finishes"

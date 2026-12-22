@@ -560,8 +560,7 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
         except OSError as e:
             log.warning("login item %s: could not save or change it: %s", name, e)
             continue
-        backup = os.path.join(backups, name)
-        rec[name] = {"backup": backup}
+        rec[name] = {"backup": os.path.join(backups, name)}
         changed.append(name)
     return changed
 
@@ -604,7 +603,8 @@ def login_items_restore(state, app, agents=LAUNCH_AGENTS, backups=BACKUP_DIR, ho
             continue   # changed or removed since: that stays, and the original in the backup folder too
         try:
             if d is None:
-                raise OSError(f"{path} cannot be read or is something else: move it away")
+                raise OSError(f"{path} cannot be read or is something else: " +
+                              (f"put {backup} in its place" if good else "move it away"))
             if good:
                 with open(backup, "rb") as f:
                     _write_plist_file(path, f.read())
@@ -660,8 +660,21 @@ def _write_plist_file(path, data):
             os.remove(tmp)
         except OSError:
             pass
-        with open(path, "wb") as f:
-            f.write(data)
+        old = None
+        if os.path.isfile(path):
+            with open(path, "rb") as f:
+                old = f.read()
+        try:
+            with open(path, "wb") as f:
+                f.write(data)
+        except OSError:
+            if old is not None:   # never half of it: what was there again, as far as that works
+                try:
+                    with open(path, "wb") as f:
+                        f.write(old)
+                except OSError:
+                    pass
+            raise
 
 
 # ---------------------------------------------------------------- on / off / status
@@ -776,11 +789,9 @@ def _set_aside(path):
     for n in range(100):
         to = f"{path}.broken" + (f"-{n}" if n else "")
         if not os.path.lexists(to):
-            try:
-                os.rename(path, to)
-            except OSError:
-                pass
+            os.rename(path, to)   # (OSError: then nothing is written over it)
             return
+    raise OSError(f"{path} cannot be read, and there are too many set aside beside it")
 
 
 def record_lost(state, app):

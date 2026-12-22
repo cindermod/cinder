@@ -1888,22 +1888,20 @@ keep_once() {
       ko=$2; [ "$ko_n" = 0 ] || ko=$2.kept-$ko_n
       ko_n=$((ko_n + 1))
       if there "$ko"; then keep_same "$1" "$ko" && return 0; continue; fi
-      if [ -L "$1" ]; then ln -s "$(readlink "$1")" "$ko" || return 1
-      elif (set -C; : >"$ko") 2>/dev/null; then   # (set -C: only when nothing has the name)
-         cat "$1" >"$ko" && chmod "$(keep_mode "$1")" "$ko" || { rm -f "$ko"; return 1; }
-      else there "$ko" && continue; return 1; fi
-      keep_same "$1" "$ko" && return 0
-      rm -f "$ko"   # this run's own, unfinished
+      # With its mode (this very file goes back), and under another name until it is whole: one that was
+      # cut short never looks like a backup.
+      rm -f "$2.part"
+      (umask 077; cp -pP "$1" "$2.part") && keep_same "$1" "$2.part" && mv "$2.part" "$ko" && return 0
+      rm -f "$2.part"
       return 1
    done
    return 1
 }
-keep_mode() { if [ -x "$1" ]; then echo 755; else echo 644; fi; }
 
 linux_mode() {
    # Switching modes or reinstalling: put back what the last install's extras replaced. Only now,
    # after linux.py succeeded: a failed install keeps the old mode's extras and its undo list.
-   undo_extras
+   undo_extras || { fail_step; return 1; }
    launcher=$bindir/cinder
    apps=$data_home/applications
    undo=$state_dir/installer-undo
@@ -1917,13 +1915,14 @@ linux_mode() {
                echo "could not save your own $cmd, so nothing was changed: check that $state_dir is writable"; fail_step; return 1; }
          fi
       fi
-      write_file "$cmd" 755 "#!/bin/sh
+      # (noted first: what the list does not name could stay behind)
+      add_undo "remove	$cmd	cinder-install" && write_file "$cmd" 755 "#!/bin/sh
 # cinder-install: \`discord\` starts Discord with Cinder (install.sh --mode replace)
-exec $(sh_quote "$launcher") \"\$@\""
-      add_undo "remove	$cmd	cinder-install"
+exec $(sh_quote "$launcher") \"\$@\"" || {
+         echo "could not write $cmd: check that its folder and $state_dir are writable"; fail_step; return 1; }
    else
       entry=$apps/dev.inimi.Cinder.desktop
-      write_file "$entry" 644 "[Desktop Entry]
+      add_undo "remove	$entry	X-Cinder=true" && write_file "$entry" 644 "[Desktop Entry]
 Type=Application
 Name=Cinder
 Comment=Discord with Cinder
@@ -1932,8 +1931,7 @@ TryExec=$launcher
 Icon=com.discord.libdiscord
 Categories=Network;InstantMessaging;
 Terminal=false
-X-Cinder=true"
-      add_undo "remove	$entry	X-Cinder=true"
+X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
    fi
    return 0
@@ -1945,7 +1943,9 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 write_file() {
    if [ -n "$dry_run" ]; then vlog "would write $1 (mode $2)"; return 0; fi
    mkdir -p "$(dirname "$1")"
-   printf '%s\n' "$3" >"$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1"
+   printf '%s\n' "$3" >"$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1" && return 0
+   rm -f "$1.new"
+   return 1
 }
 
 add_undo() {
@@ -1992,7 +1992,10 @@ undo_line_ok() {
 
 undo_extras() {
    undo=$state_dir/installer-undo
-   undo_lines >"$work/undo.lines"
+   # (a list that did not get written whole, with a full disk, is not an empty one)
+   { undo_lines && echo end; } >"$work/undo.all" && [ "$(tail -n 1 "$work/undo.all")" = end ] && sed '$d' "$work/undo.all" >"$work/undo.lines" &&
+      [ "$(wc -l <"$work/undo.all")" -eq $(($(wc -l <"$work/undo.lines") + 1)) ] || {
+      echo "could not read $undo or write to $work, so nothing was put back: is the disk full?"; return 1; }
    if [ ! -s "$work/undo.lines" ]; then
       [ -e "$undo" ] && act rm -f "$undo"
       return 0
@@ -2017,6 +2020,8 @@ undo_extras() {
          remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
          restore)
             if grep -qxF -- "$b" "$not_removed"; then ue_rc=1
+            elif there "$a" && keep_same "$a" "$b"; then   # (it was saved, but nothing took its place)
+               act rm -f "$a" || { ue_rc=1; undo_why "could not remove $a: check that its folder is writable"; }
             elif there "$a" && ! there "$b"; then
                { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || { ue_rc=1; undo_why "could not put $b back from $a: check that its folder is writable"; }
             elif [ -n "${undo_all:-}" ] && there "$a"; then
@@ -2026,13 +2031,15 @@ undo_extras() {
             fi ;;
       esac
       # (word for word: a line that is not understood stays as it is)
-      [ "$ue_rc" = 0 ] || printf '%s\n' "$line" >>"$left"
-   done
+      [ "$ue_rc" = 0 ] || printf '%s\n' "$line" >>"$left" || ue_lost=1
+      [ -z "${ue_lost:-}" ]   # (what the loop ends with)
+   done || {
+      echo "could not note what is left to put back, so all of $undo stays: is the disk full?"; return 1; }
    if [ -s "$left" ]; then
       echo "could not put back everything the installer changed; what is left stays in $undo"
       # (for the summary: this runs in a step, whose output only goes to the log)
       printf '%s\n' "$undo" >"$work/undo.failed"
-      if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo"; fi
+      if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo" || rm -f "$undo.new"; fi   # (else the whole list stays)
    else
       [ -e "$undo" ] && act rm -f "$undo"
    fi
@@ -2046,9 +2053,9 @@ undo_extras() {
 undo_lines() {
    undo=$state_dir/installer-undo
    ul=$work/undo.whole ul_t=$(printf '\t')
-   : >"$ul"
+   : >"$ul" || return 1
    if [ -f "$undo" ]; then
-      if [ -n "$(tail -c 1 "$undo")" ]; then sed '$d' "$undo"; else cat "$undo"; fi | grep -v '^[[:space:]]*$' >"$ul" || :
+      if [ -n "$(tail -c 1 "$undo")" ]; then sed '$d' "$undo"; else cat "$undo"; fi | grep -v '^[[:space:]]*$' >"$ul" || [ $? = 1 ] || return 1   # (1: no such line)
    fi
    ul_cmd=$bindir/discord ul_bak=$state_dir/backup/bin/discord ul_entry=$data_home/applications/dev.inimi.Cinder.desktop
    if [ -n "${undo_all:-}" ] && there "$ul_bak" && ! grep -qF "restore$ul_t$ul_bak$ul_t" "$ul"; then
@@ -2058,6 +2065,7 @@ undo_lines() {
    [ -n "${undo_all:-}" ] || return 0
    undo_line_for "$ul_cmd" cinder-install
    undo_line_for "$ul_entry" X-Cinder=true
+   return 0
 }
 undo_line_for() {
    if [ ! -L "$1" ] && ours "$1" "$2" && ! grep -qF "remove$ul_t$1$ul_t" "$ul"; then printf 'remove\t%s\t%s\n' "$1" "$2"; fi
@@ -2219,7 +2227,7 @@ do_uninstall() {
 # CINDER_INSTALLER=1: linux.py's --uninstall would otherwise hand off to the saved install.sh (as
 # `cinder --uninstall` does), back to this.
 linux_uninstall() {
-   undo_extras
+   undo_extras || { fail_step; return 1; }
    if [ -f "$state_dir/app/patcher/linux.py" ]; then
       set -- --uninstall --force
       [ -n "$purge" ] && set -- "$@" --purge
@@ -2239,7 +2247,10 @@ mac_takeover_left() {
       [ -f "$tl_i" ] && LC_ALL=C tr -d '\000' <"$tl_i" | LC_ALL=C grep -aqF 'Applications/Cinder.app' && return 0
    done
    if ! there "$tl"; then
-      for tl_i in "$state_dir"/takeover/*; do there "$tl_i" && return 0; done
+      for tl_i in "$state_dir"/takeover/*; do
+         case $tl_i in *.kept-*|*.part) continue ;; esac   # (added beside an original: nothing to give back)
+         there "$tl_i" && return 0
+      done
       return 1
    fi
    grep -qE '"(url_prev|dock|login_items)":|"enabled": *true' "$tl" 2>/dev/null && return 0
@@ -2262,21 +2273,23 @@ mac_uninstall() {
 remove_owned_phoenix() {
    if [ "$os" = linux ]; then
       [ -f "$1/.cinder-phoenix" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
-      act rm -rf "$1" "$(phoenix_stage "$1")" "$(phoenix_package "$1")"
+      # (the marker last: without it a second try would not touch the folder)
+      act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" &&
+         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
    else
       m=$(dirname "$1")/.cinder-phoenix
       [ -f "$m" ] && [ "$(sed -n 3p "$m")" = "$(basename "$1")" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
-      act rm -rf "$1"
-      act rm -f "$m"
+      act rm -rf "$1" && act rm -f "$m"
    fi
 }
 
 remove_installer_files() {
    # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras,
    # with this script and install.conf, which the next try needs)
-   for f in install.sh install.conf paused install.log progress-detail.txt; do
+   # (this script last: a second try starts from it)
+   for f in paused install.log progress-detail.txt install.conf install.sh; do
       case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
-      [ -e "$state_dir/$f" ] && act rm -f "$state_dir/$f"
+      if [ -e "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
    done
    # a second try, after the first one removed the app: only empty folders are left
    if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then rmdir "$state_dir/backup/bin" "$state_dir/backup" "$state_dir" 2>/dev/null; fi

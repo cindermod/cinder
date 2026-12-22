@@ -46,7 +46,7 @@ downloads Phoenix to, then a search of the usual places (~/Applications, ~/.loca
 ~/opt, /opt, ~/Downloads, ~), the newest binary first. install.sh picks by the same rules. When the
 chosen install is gone (moved or replaced), the launcher finds it again and rewrites itself.
 """
-import argparse, contextlib, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
+import argparse, contextlib, filecmp, fnmatch, glob, hashlib, json, os, re, shlex, shutil, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(HERE)
@@ -1144,11 +1144,42 @@ def write_launcher(conf, root):
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
         log(f"saved your own {launcher} as {keep.keep(launcher, os.path.join(root, 'backup', 'bin'), 'cinder')}")
-    with open(launcher + ".new", "w") as f:
-        f.write(body)
-    os.chmod(launcher + ".new", 0o755)
-    os.replace(launcher + ".new", launcher)
+    put_file(launcher, body, 0o755)
     return launcher
+
+
+def put_file(path, text, mode=None):
+    """The whole file, or what was there before."""
+    new = path + ".new"
+    try:
+        with open(new, "w") as f:
+            f.write(text)
+        if mode:
+            os.chmod(new, mode)
+        os.replace(new, path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.remove(new)
+        raise
+
+
+def same_file(a, b):
+    """The same content, or links with the same text."""
+    if os.path.islink(a) or os.path.islink(b):
+        return os.path.islink(a) and os.path.islink(b) and os.readlink(a) == os.readlink(b)
+    return os.path.isfile(a) and os.path.isfile(b) and filecmp.cmp(a, b, shallow=False)
+
+
+def give_back(saved, path, what):
+    """The user's own file from its backup to where it was. The backup goes only with that."""
+    if os.path.lexists(path):
+        if not same_file(saved, path):
+            raise OSError(f"something else is {what} now: move it away to get your own back, or delete {saved} to keep it")
+        os.remove(saved)   # (it was saved, but nothing took its place)
+        return
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    shutil.move(saved, path)
+    log(f"restored {path}")
 
 
 def is_ours(path):
@@ -1195,11 +1226,7 @@ def remove_desktop(root, names, conf_lost=False):
             if os.path.lexists(saved):   # (a link too, dangling or not: it was the user's)
                 if os.path.isdir(saved) and not os.path.islink(saved):
                     raise OSError(f"its backup {saved} is a folder")
-                if os.path.lexists(path):
-                    raise OSError(f"something else is there now: move it away to get your own back, or delete {saved} to keep it")
-                os.makedirs(apps, exist_ok=True)
-                shutil.move(saved, path)
-                log(f"restored {path}")
+                give_back(saved, path, "there")
         except OSError as e:
             log(f"could not put back {path}: {e}")   # (is_ours reads a file it cannot open as not ours)
             left.append(name)
@@ -1223,11 +1250,8 @@ def write_desktop(root, launcher, conf):
         if os.path.lexists(path) and not is_ours(path):
             keep.keep(path, backup, name)
     for name in names:
-        path = os.path.join(apps, name)
-        body = (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf))
-        with open(path + ".new", "w") as f:
-            f.write(body)
-        os.replace(path + ".new", path)
+        put_file(os.path.join(apps, name),
+                 (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf)))
     subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) \
         if shutil.which("update-desktop-database") else None
     if shutil.which("xdg-mime"):
@@ -1370,24 +1394,17 @@ def undo_installer_extras(root):
                 backup, target = parts[1], parts[2]
                 if parts[2] in not_removed:
                     raise OSError(f"{target} could not be removed, so {backup} cannot go back there")
-                if os.path.lexists(backup) and os.path.lexists(target):
-                    raise OSError(f"something else is at {target} now: move it away to get your own back, or "
-                                  f"delete {backup} to keep it")
                 if not os.path.lexists(backup) and not os.path.lexists(target):
                     raise OSError(f"the backup of {target} is gone ({backup}): put it back yourself")
                 if os.path.lexists(backup):
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    shutil.move(backup, target)
-                    log(f"restored {target}")
+                    give_back(backup, target, f"at {target}")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
             failed.insert(0, line)
             if parts[0] == "remove" and len(parts) == 3:
                 not_removed.add(parts[1])
     if failed:
-        with open(path + ".new", "w") as f:
-            f.write("".join(line + "\n" for line in failed))
-        os.replace(path + ".new", path)
+        put_file(path, "".join(line + "\n" for line in failed))
     elif os.path.lexists(path):
         os.remove(path)
     return failed
@@ -1507,6 +1524,7 @@ def uninstall(root, purge, force):
     if not conf.get("source") and os.path.isfile(one_line) and not os.environ.get("CINDER_INSTALLER"):
         os.execvpe("sh", ["sh", one_line, "--uninstall"] + (["--purge"] if purge else []),
                    dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
+    by_installer = bool(os.environ.get("CINDER_INSTALLER"))
     owned = owned_phoenix(root)
     # What could not be undone keeps its line in installer-undo and its backup (the user's own
     # files the installer moved aside), and the script that can try again, also with --purge.
@@ -1524,20 +1542,32 @@ def uninstall(root, purge, force):
     remove_ours(root, ((ours - {"app"}) | (OURS_FILES & here)) - keep - SECOND_TRY, left)
     if purge:
         remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
-    remove_empty(os.path.join(root, "backup"))   # what is still in it was the user's and could not be put back
     if not left:
         remove_ours(root, ours & {"app"}, left)
-    if left:
-        log(f"not completely uninstalled: {', '.join(left)} in {root} could not be removed. Then uninstall again.")
+    # (without this program in app nobody can try again: then the rest goes too, and it says what stayed)
+    if left and (left != ["app"] or os.path.isfile(os.path.join(root, "app", "patcher", "linux.py"))):
+        log(f"not completely uninstalled: {', '.join(left)} in {root} could not be removed. Look at why, then uninstall again.")
         return 1
-    # last (after app, this program) what a second try starts from
+    # Last what a second try starts from. The installer's own files are the installer's to remove, after its last step.
     launcher = launcher_path(conf)
     if not conf and not os.path.isfile(launcher):
         launcher = shutil.which("cinder") or launcher
-    remove_ours(root, (SECOND_TRY & here) - keep, left)
-    if is_our_launcher(launcher):
-        os.remove(launcher)
-        log(f"removed {launcher}")
+    own = os.path.join(root, "backup", "bin", "cinder")   # (write_launcher)
+    try:
+        if is_our_launcher(launcher):
+            os.remove(launcher)
+            log(f"removed {launcher}")
+        if os.path.lexists(own):
+            give_back(own, launcher, f"at {launcher}")
+    except OSError as e:
+        log(f"could not remove {launcher} or put your own back there: {e}")
+        left.append(launcher)
+    remove_ours(root, (SECOND_TRY & here) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
+    remove_empty(os.path.join(root, "backup"))   # what is still in it was the user's and could not be put back
+    if left:
+        log(f"Cinder is uninstalled, but this could not be removed or put back (in {root}): {', '.join(left)}. "
+            "Do that yourself.")
+        return 1
     if not purge:
         log(f"kept your settings, themes and user plugins in {root} (--purge removes them)")
     else:
@@ -1548,11 +1578,12 @@ def uninstall(root, purge, force):
         rest = sorted(os.listdir(root)) if os.path.isdir(root) else []
         log(f"removed Cinder's files in {root} (settings, themes, user plugins, logs)"
             + (f"; left there, not Cinder's or still needed: {', '.join(rest)}" if rest else ""))
-    log("uninstalled; Phoenix itself was never modified")
+    log("uninstalled; Phoenix itself was never modified" if not keep else
+        "Cinder is removed, but not everything it changed was put back (above); Phoenix itself was never modified")
     if owned:
         log(f"the copy of Discord's app the one-line installer downloaded stays in {owned} "
             "(delete that folder to remove it)")
-    return 0
+    return 1 if keep and not by_installer else 0   # (install.sh says itself what its list still holds)
 
 
 def install_conf(root, *, bounded=False):

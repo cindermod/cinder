@@ -9,39 +9,48 @@ import os
 import shutil
 
 LIMIT = 1000   # names tried beside the first
+PART = ".part"
 
 
 def keep(src, folder, name):
-    """A copy of the file (or the link itself) at src in folder: as name, or beside it as name.kept-1, -2, ...
-    when another one has that name. Nothing new is written when the same content is there already. Returns
-    the copy's path."""
+    """A copy of the file (or the link itself) at src in folder, with its mode: as name, or beside it as
+    name.kept-1, -2, ... when another one has that name. Nothing new is written when the same content is there
+    already. Returns the copy's path. It is written as name.part first: one that was cut short never looks
+    like a backup."""
     os.makedirs(folder, exist_ok=True)
     want = _content(src)
+    part = os.path.join(folder, name + PART)
     for n in range(LIMIT):
         path = os.path.join(folder, name + (f".kept-{n}" if n else ""))
         if os.path.lexists(path):
             if _same(path, want):
                 return path
             continue
+        if os.path.lexists(part):   # a run that was cut short
+            os.remove(part)
         try:
-            _write_new(path, want)
-        except FileExistsError:   # another one was quicker: never over it
-            continue
-        try:
-            if not _same(path, want):
-                raise OSError(f"the backup {path} does not read back as it was written")
+            _write_new(part, want)
             if want[0] == "file":
-                shutil.copystat(src, path)
+                shutil.copystat(src, part)
+            if not _same(part, want):
+                raise OSError(f"the backup {path} does not read back as it was written")
+            if os.path.lexists(path):   # another one was quicker: never over it
+                os.remove(part)
+                continue
+            os.rename(part, path)
         except OSError:
-            os.remove(path)   # this run's own, unfinished
+            try:
+                os.remove(part)
+            except OSError:
+                pass
             raise
         return path
     raise OSError(f"too many backups of {name} in {folder}")
 
 
 def is_original(name):
-    """The first backup of its name, not one added beside it."""
-    return ".kept-" not in name
+    """The first backup of its name, not one added beside it or cut short."""
+    return ".kept-" not in name and not name.endswith(PART)
 
 
 def _content(path):
@@ -60,14 +69,9 @@ def _same(path, want):
 
 def _write_new(path, want):
     if want[0] == "link":
-        os.symlink(want[1], path)   # fails when something is there
+        os.symlink(want[1], path)
         return
-    with open(path, "xb") as f:     # the same
-        try:
-            f.write(want[1])
-            f.flush()
-            os.fsync(f.fileno())
-        except OSError:
-            f.close()
-            os.remove(path)
-            raise
+    with os.fdopen(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o600), "wb") as f:
+        f.write(want[1])
+        f.flush()
+        os.fsync(f.fileno())
