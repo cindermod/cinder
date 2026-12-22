@@ -705,6 +705,21 @@ progress_bar() {
 
 # ===================================================================== system
 
+# CINDER_DATA_DIR as the folder everything is written to and deleted from: a full path, and neither the
+# root, the home folder nor one above it (linux.py's unsafe_base says the same).
+check_state_dir() {
+   while :; do case $state_dir in ?*/) state_dir=${state_dir%/} ;; *) break ;; esac; done
+   sd_real=$(cd "$state_dir" 2>/dev/null && pwd -P) || sd_real=$state_dir
+   sd_home=$(cd "$home" 2>/dev/null && pwd -P) || sd_home=$home
+   sd_bad=
+   case $state_dir in /*) ;; *) sd_bad=1 ;; esac
+   case $sd_real in / | //) sd_bad=1 ;; esac
+   case "${sd_home%/}/" in "$sd_real"/*) sd_bad=1 ;; esac
+   [ -z "$sd_bad" ] && return 0
+   sd_bad=$state_dir state_dir=   # (no install.log there either)
+   die "CINDER_DATA_DIR has to be the full path of a folder of its own, not '$sd_bad'"
+}
+
 detect_system() {
    os=${CINDER_TEST_OS:-}
    if [ -z "$os" ]; then
@@ -722,6 +737,7 @@ detect_system() {
       [ -n "${CINDER_TEST_HOME:-}" ] && data_home=$home/.local/share
       state_dir=${CINDER_DATA_DIR:-$data_home/cinder}
       [ -n "${CINDER_TEST_HOME:-}" ] && state_dir=$data_home/cinder
+      [ -n "${CINDER_DATA_DIR:-}" ] && [ -z "${CINDER_TEST_HOME:-}" ] && check_state_dir
       owned_default=$home/.local/opt/cinder-phoenix
       bindir=$home/.local/bin
    else
@@ -2092,6 +2108,9 @@ do_uninstall() {
    show_facts
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
+   # (linux.py refuses this too; here before the first step has changed anything)
+   [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
+      die "$(tilde "$state_dir") is a link, and --purge does not delete through a link. Nothing was removed. Uninstall without --purge, then delete the folder it leads to and the link yourself."
    remove_owned=
    if [ -n "$prev_owned" ] && [ -z "$keep_phoenix" ]; then
       # Asked, Remove is the default. Without a terminal to ask on (--yes, `cinder --uninstall` from a

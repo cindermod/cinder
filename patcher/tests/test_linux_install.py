@@ -639,6 +639,61 @@ def test_a_link_to_an_unrelated_or_missing_folder_is_refused():
             assert not os.path.exists(real)
 
 
+def test_purge_does_not_delete_through_a_link():
+    if os.name != "posix":
+        return
+    with temp_home() as h:
+        real = linked_folder(h, 0o700)
+        with contextlib.redirect_stderr(io.StringIO()):
+            fake_install(h, checkout=True)
+        write(os.path.join(real, "settings.json"), "{}")
+        before, saved = sorted(os.listdir(real)), linux.discord_running
+        linux.discord_running = lambda p: False
+        try:
+            said = refused(run_main, "--purge")
+            assert "Nothing was removed" in said and os.path.realpath(real) in said, said
+            assert sorted(os.listdir(real)) == before and os.path.islink(h.root)
+            os.environ["CINDER_DATA_DIR"] = h.root + "/"      # (with the slash it no longer looks like a link)
+            assert "Nothing was removed" in refused(run_main, "--purge")
+            with contextlib.redirect_stderr(io.StringIO()):
+                assert run_main("--uninstall") == 0
+        finally:
+            linux.discord_running = saved
+        assert os.path.isfile(os.path.join(real, "settings.json")) and os.path.islink(h.root)
+        assert not os.path.exists(os.path.join(real, "linux.json"))
+
+
+def test_purge_says_so_when_something_stays():
+    from unittest.mock import patch
+    with temp_home() as h:
+        write(os.path.join(h.root, "settings.json"), "{}")
+        err = io.StringIO()
+        with patch.object(linux.shutil, "rmtree"), contextlib.redirect_stderr(err):
+            assert linux.uninstall(h.root, purge=True, force=True) == 1
+        assert "could not remove all of" in err.getvalue() and f"removed {h.root}" not in err.getvalue()
+
+
+def test_the_root_and_the_home_folder_are_never_the_data_folder():
+    from unittest.mock import patch
+
+    def touched(*a, **k):
+        raise AssertionError(f"touched {a}")
+    with temp_home() as h:
+        write(os.path.join(h.home, "photo.jpg"), "")
+        top = os.path.abspath(os.sep)
+        for bad in (top, h.home, os.path.dirname(h.home), os.path.join(h.home, "x", os.pardir), "", ".", "data"):
+            assert linux.unsafe_base(bad), bad
+        assert linux.unsafe_base(h.root) is None and linux.unsafe_base(h.home + "-too") is None
+        # (nothing here may delete or write, should the check ever be lost)
+        with patch.multiple(linux.shutil, rmtree=touched), patch.multiple(linux.os, remove=touched, makedirs=touched, replace=touched):
+            for bad in (h.home, h.home + "/", "data"):
+                os.environ["CINDER_DATA_DIR"] = bad
+                for option in ("--install", "--uninstall", "--purge", "--update", "--status", "--rescan", "--scan-only", "--relink"):
+                    assert "CINDER_DATA_DIR has to be" in refused(run_main, option), (bad, option)
+                assert "CINDER_DATA_DIR has to be" in refused(linux.uninstall, bad, True, True)
+        assert os.path.isfile(os.path.join(h.home, "photo.jpg"))
+
+
 def test_install_refuses_a_shared_folder_without_a_traceback():
     if os.name != "posix":
         return

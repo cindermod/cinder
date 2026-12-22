@@ -81,7 +81,8 @@ RELINK_SECS = 120   # how long after a stock start --relink keeps Cinder's disco
 
 
 def data_dir():
-    return os.environ.get("CINDER_DATA_DIR") or default_data_dir()
+    d = os.environ.get("CINDER_DATA_DIR")
+    return (d.rstrip("/") or "/") if d else default_data_dir()   # ("link/" would hide that it is a link)
 
 
 def default_data_dir():
@@ -139,6 +140,17 @@ def folder_advice(root, owned, linked=False):
     return ("Cinder needs a private data folder. If only Cinder uses this folder, run\n"
             f"chmod 700 -- {shlex.quote(root)}\nthen restart Discord. If it is shared, choose a new "
             "folder for CINDER_DATA_DIR and reinstall Cinder.")
+
+
+def unsafe_base(root):
+    """Why root can never be Cinder's folder, or None. Everything Cinder writes and deletes is named from
+    it, --purge deletes all of it, and a relative one is another folder in every working directory."""
+    if not os.path.isabs(root):
+        return f"CINDER_DATA_DIR has to be a full path, not {root!r}."
+    real, home = os.path.realpath(root), os.path.realpath(os.path.expanduser("~"))
+    if os.path.dirname(real) == real or (home + os.sep).startswith(real + os.sep):
+        return f"CINDER_DATA_DIR has to be a folder of its own, not {root} (your home folder or one above it)."
+    return None
 
 
 def link_gone_advice(root):
@@ -1451,6 +1463,13 @@ def undo_installer_extras(root):
 
 
 def uninstall(root, purge, force):
+    problem = unsafe_base(root)
+    if problem:
+        sys.exit(f"cinder: {problem}")
+    if purge and os.path.islink(root):
+        sys.exit(f"cinder: {root} is a link to {os.path.realpath(root)}, and --purge does not delete through a link. "
+                 "Nothing was removed. Run cinder --uninstall (it keeps settings, themes, user plugins and logs), then "
+                 "delete that folder and the link yourself.")
     conf = load_conf(root)
     if conf.get("phoenix") and discord_running(conf["phoenix"]) and not force:
         sys.exit("cinder: quit Discord first (Cinder would put its discord:// handler back), or pass --force")
@@ -1489,6 +1508,9 @@ def uninstall(root, purge, force):
                 f"removed {root} (settings, themes, user plugins, logs)")
         else:
             shutil.rmtree(root, ignore_errors=True)
+            if os.path.lexists(root):
+                log(f"could not remove all of {root}: settings, plugins or logs are still there")
+                return 1
             log(f"removed {root} (settings, themes, user plugins, logs)")
     else:
         for d in {"app", "runtime", "venv", "backup"} - keep:
@@ -1788,6 +1810,9 @@ def main():
         a.uninstall = True
 
     root = data_dir()
+    problem = unsafe_base(root)   # before anything is written or deleted
+    if problem:
+        sys.exit(f"cinder: {problem}")
     if a.install:
         return install(a, root)
     if a.uninstall:
