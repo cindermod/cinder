@@ -14,14 +14,13 @@
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { endingOf } from "cinder/fileTypes";
 
 const enum Methods {
     Random,
     Consistent,
     Timestamp,
 }
-
-const tarExtMatcher = /\.tar\.\w+$/;
 
 const settings = definePluginSettings({
     anonymiseByDefault: {
@@ -65,9 +64,7 @@ function anonymise(originalFileName: string) {
     if (!settings.store.anonymiseByDefault || typeof originalFileName !== "string") return originalFileName;
     if (renamed.has(originalFileName)) return renamed.get(originalFileName)!;
 
-    const tarMatch = tarExtMatcher.exec(originalFileName);
-    const extIdx = tarMatch?.index ?? originalFileName.lastIndexOf(".");
-    const ext = extIdx !== -1 ? originalFileName.slice(extIdx) : "";
+    const ext = endingOf(originalFileName);   // only what says which kind of file it is
 
     const newFilename = (() => {
         switch (settings.store.method) {
