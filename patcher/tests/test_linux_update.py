@@ -877,10 +877,15 @@ def test_the_bundle_carries_the_shared_updater():
 def test_a_fresh_install_drops_self_update_state_but_the_self_update_keeps_it():
     sys.path.insert(0, os.path.join(PATCHER, "tests"))
     import test_linux_install as T
-    for keep in (False, True):
+    # (older: a Cinder from before the self-update, installed over a newer one and uninstalled, knew app and not these. No app.prev
+    # either, once an update's old app was gone)
+    for keep, older in ((False, False), (False, True), (True, False)):
         with T.temp_home() as th:
-            write(os.path.join(th.root, "app.prev", "libcinder.so"), b"\x7fELF old")
+            if not older:
+                write(os.path.join(th.root, "app.prev", "libcinder.so"), b"\x7fELF old")
+                write(os.path.join(th.root, "app.prev", "patcher", "linux.py"), "# old")
             write(os.path.join(th.root, "updates", "0.15.0", "staged.json"), "{}")
+            write(os.path.join(th.root, "updates", "0.15.0", "bundle", "patcher", "linux.py"), "# staged")
             for f in ("update.json", "update-request.json", "linux.json.prev"):
                 write(os.path.join(th.root, f), "{}")
             if keep:
@@ -900,6 +905,7 @@ def test_a_fresh_install_leaves_what_is_not_cinders_in_the_updates_places():
     import test_linux_install as T
     with T.temp_home() as th:
         theirs = [write(os.path.join(th.root, d, "x", "notes.txt"), "mine") for d in ("app.prev", "updates")]
+        linux.mark(th.root)   # (Cinder's folder, with files of the user's in it; without a proof nothing is installed there)
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             T.fake_install(th, checkout=False)

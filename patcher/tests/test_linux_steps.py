@@ -153,7 +153,7 @@ def test_every_step_of_an_uninstall():
 def test_every_step_of_an_uninstall_that_keeps_the_settings():
     """A later --purge finishes it. Only when the proof could not be written does it ask first."""
     def before(h):
-        setup(h)
+        users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
             install(h)
 
