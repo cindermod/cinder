@@ -34,6 +34,7 @@
 #include "ui/ui_inject.h"
 
 #include "core/log.h"
+#include "core/log_clean.h"
 std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::string& keys);   // core/js.cpp
 
 namespace {
@@ -215,7 +216,8 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
     }
     if (phase != kPhaseBubble || (p.clicks < 2 && !back)) return;
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+                 {"ctrl", (GetKeyState(VK_CONTROL) & 0x8000) != 0}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
+                 {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
     if (res.empty()) return;
@@ -549,7 +551,7 @@ void click_actions_run_later(const std::string& res) {
     } catch (const std::exception& e) {
         // They still run on the next mouse move after the settle (the user's own); 2 s later they're dropped.
         static std::atomic<bool> told{false};
-        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", e.what());
+        if (!told.exchange(true)) vp_log("clicks: couldn't start the settle timer (%s), keybind commands wait for a mouse move", cinder_error_kind(e).c_str());
     }
 #else
     (void)post_in; (void)at;

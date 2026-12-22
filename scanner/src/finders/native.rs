@@ -14,11 +14,14 @@ pub struct Native {
     fields: Fields,
     /// `cache["_text_error"]`: why the optional text field parts were not found.
     text_error: Option<String>,
+    /// `cache["_option_error"]`: why ui_select_option_new_str alone was not found.
+    option_error: Option<String>,
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     let n = find(s)?;
     if let Some(&(_, v)) = n.syms.iter().find(|p| p.0 == name) { return Ok(v); }
+    if let (OPTION_NEW, Some(e)) = (name, &n.option_error) { return Err(Miss::Error(e.clone())); }
     // Python raises KeyError here (the text part failed); report its error instead.
     match &n.text_error {
         Some(e) => Err(Miss::Error(e.clone())),
@@ -131,6 +134,38 @@ fn lx_most_called(s: &Scan, cands: impl IntoIterator<Item = u64>, what: &str) ->
     let set: BTreeSet<u64> = cands.into_iter().collect();
     if set.is_empty() { miss!("{what}: not found"); }
     Ok(pymax(set.iter().copied(), |f| s.lx_ncallers(f)).unwrap())
+}
+
+const OPTION_NEW: &str = "ui_select_option_new_str";
+
+/// `_lx_takes_two_strs(ins)`: whether a SelectOption constructor has the arguments Cinder passes
+/// (SelOptNewStr in native_page.cpp: out rdi, value rsi and rdx, label rcx and r8). It keeps the
+/// label's length from r8 and hands it on as a &str's length, in rdx. Its twin for a label that is a
+/// SharedString already takes a pointer to that in rcx, and would read Cinder's text as one.
+fn takes_two_strs(body: &[Ins]) -> bool {
+    body.iter().take(20).filter(|x| x.mnemonic == "mov").filter_map(|x| x.op_str.strip_suffix(", r8"))
+        .any(|len| body.iter().any(|x| x.mnemonic == "mov" && x.op_str == format!("rdx, {len}")))
+}
+
+/// `_lx_code(ins)`: a function's code without what differs between two copies of it: its own
+/// address in jumps, and distances to data. Calls keep their targets.
+fn code_of(body: &[Ins]) -> Vec<String> {
+    let start = body.first().map_or(0, |x| x.address);
+    body.iter().map(|x| match parse_int(&x.op_str) {
+        Some(to) if x.mnemonic != "call" && x.op_str.starts_with("0x") => format!("{} +{:#x}", x.mnemonic, (to as u64).wrapping_sub(start)),
+        _ if x.op_str.contains("[rip") => format!("{} [rip]", x.mnemonic),
+        _ => format!("{} {}", x.mnemonic, x.op_str),
+    }).collect()
+}
+
+/// `_lx_one_function(cands, what)`: of candidates (address, code, callers) the most called one, when
+/// all of them are copies of one function (generic code is compiled more than once). Otherwise a
+/// miss: how often a function is called says nothing about which one it is.
+fn one_function(cands: Vec<(u64, Vec<String>, usize)>, what: &str) -> R<u64> {
+    if cands.is_empty() { miss!("{what}: not found"); }
+    let kinds: BTreeSet<&Vec<String>> = cands.iter().map(|c| &c.1).collect();
+    if kinds.len() > 1 { miss!("{what}: {} different functions fit", kinds.len()); }
+    Ok(pymax(cands.into_iter().map(|c| (c.0, c.2)), |c| c.1).unwrap().0)
 }
 
 /// The function around a call site if it is under 0x100 bytes and moves a 0x88-byte value (a
@@ -405,9 +440,13 @@ fn search(s: &Scan) -> R<Native> {
     // past 0x400 (only Select is that large); its setters follow it.
     let (sel_any, sel_size) = lx_type_into_any(s, "leyline::hosted::select::Select", "ui_select")?;
     o.sym("ui_select_into_any", sel_any);
-    let Some(&inner_new) = s.lx_direct(&s.lx_body(switch_new, None)?).first() else {
-        miss!("ui_select_new: Switch::new has no calls") // Python: IndexError
-    };
+    // Select::new calls Switch::new's second callee, the builder of the inner part that takes the id
+    // (the first builds the default style, a helper Select::new does not call on 2.0.102033).
+    let sw_calls = s.lx_direct(&s.lx_body(switch_new, None)?);
+    if sw_calls.len() < 2 {
+        miss!("ui_select_new: Switch::new has fewer than 2 calls");
+    }
+    let inner_new = sw_calls[1];
     let mut news = Vec::new();
     let select_new = |&site: &u64| -> R<Option<u64>> {
         let Some(fe) = s.lx_fn(site) else { return Ok(None) };
@@ -456,19 +495,26 @@ fn search(s: &Scan) -> R<Native> {
     o.sym("ui_select_value", value);
     o.sym("ui_select_options", options);
     // SelectOption::new(out, value: &str, label: &str): both converted to SharedStrings, value at
-    // +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8.
+    // +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8. The twin that takes
+    // the label as a SharedString looks the same but for its arguments, and is the most called one
+    // since 2.0.101989.
     if opt_size < 8 { miss!("ui_select_option_new_str: option size {}", pyhex(opt_size)); } // Python: OverflowError
     let mut pat = b"\x66\xc7\x83".to_vec();
     pat.extend_from_slice(&le32(opt_size - 8, "ui_select_option_new_str: option size - 8")?);
     pat.extend_from_slice(b"\xff\xff");
     let mut so = Vec::new();
     let fs: Vec<u64> = s.lx_scan(&esc(&pat), Some(0x140), None).into_keys().collect();
-    let oks = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x28], xmm0")
-        && body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x40], xmm0")));
-    for (&f, ok) in fs.iter().zip(oks) {
-        if ok? { so.push(f); }
+    let codes = par_map(s.img.pool(), &fs, |&f| s.lx_body(f, None).map(|body| (body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x28], xmm0")
+        && body.iter().any(|x| x.op_str == "xmmword ptr [rbx + 0x40], xmm0") && takes_two_strs(&body)).then(|| code_of(&body))));
+    for (&f, code) in fs.iter().zip(codes) {
+        if let Some(code) = code? { so.push((f, code, s.lx_ncallers(f))); }
     }
-    o.sym("ui_select_option_new_str", lx_most_called(s, so, "ui_select_option_new_str")?);
+    // Missed alone: the functions after it don't depend on it.
+    let mut option_error = None;
+    match one_function(so, OPTION_NEW) {
+        Ok(f) => o.sym(OPTION_NEW, f),
+        Err(e) => option_error = Some(e.msg().to_string()),
+    }
     o.field("ui_select_size", sel_size);
     o.field("ui_select_option_size", opt_size);
     o.field("ui_select_slot", lx_rc_slot(s, sel_size, "ui_select on_change")?);
@@ -479,7 +525,7 @@ fn search(s: &Scan) -> R<Native> {
         o.field("ui_text_error", 1);
         text_error = Some(e.msg().to_string());
     }
-    Ok(Native { syms: o.s, fields: o.f, text_error })
+    Ok(Native { syms: o.s, fields: o.f, text_error, option_error })
 }
 
 /// `_lx_button_style(img, new, size)`: the Button style fields Phoenix's call sites write right
@@ -725,18 +771,90 @@ fn linux_native_text(s: &Scan, o: &mut Out) -> R<()> {
         for u in inner {
             if s.lx_ncallers(u) < 1000 { continue; }
             let head: Vec<Ins> = s.disasm(u, u + 0x40)?.into_iter().take(16).collect();
-            let lo = head.iter().any(|x| x.mnemonic == "mov" && x.op_str == "dword ptr [rsp], esi");
-            let hi = head.iter().any(|x| x.mnemonic == "mov" && rmatch(r"^dword ptr \[rsp \+ 4\], e[a-z]+$", &x.op_str).is_some());
-            if lo && hi && head.iter().any(|x| x.op_str == "ecx, edx") { notify.insert(u); }
+            if stores_id_pair(&head) { notify.insert(u); }
         }
     }
     o.sym("ui_app_notify", one(notify, "ui_app_notify")?);
     Ok(())
 }
 
+/// `_lx_stores_id_pair`: App::notify's head stores the entity id pair it gets in esi, edx to the
+/// stack: `mov dword ptr [rsp], esi; mov dword ptr [rsp + 4], r32`, r32 being edx or a copy of it
+/// (2.0.102033 copies it to ecx first; 2.0.102086 stores edx itself and copies it to ebp).
+fn stores_id_pair(head: &[Ins]) -> bool {
+    let movs = || head.iter().filter(|x| x.mnemonic == "mov");
+    let hi: BTreeSet<&str> = movs().filter_map(|x| x.op_str.strip_prefix("dword ptr [rsp + 4], "))
+        .filter(|r| r.len() > 1 && r.starts_with('e') && r[1..].bytes().all(|c| c.is_ascii_lowercase())).collect();
+    let copied = |r: &str| r == "edx" || movs().any(|x| x.op_str.strip_suffix(", edx") == Some(r));
+    movs().any(|x| x.op_str == "dword ptr [rsp], esi") && !hi.is_empty()
+        && (hi.iter().any(|r| copied(r)) || head.iter().any(|x| x.op_str == "ecx, edx"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Instructions from "address mnemonic operands" lines.
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.trim().lines().map(|l| {
+            let mut p = l.trim().splitn(3, ' ');
+            let address = u64::from_str_radix(p.next().unwrap(), 16).unwrap();
+            Ins { address, size: 4, mnemonic: p.next().unwrap().into(), op_str: p.next().unwrap_or("").into() }
+        }).collect()
+    }
+
+    // SelectOption::new(out, value: &str, label: &str) and its twin with a SharedString label, as on
+    // stable 2.0.101686 and 2.0.101989 (shortened).
+    const STRS: &str = "10 push rbx\n14 mov r14, r8\n18 mov r15, rcx\n1c mov rbx, rdi\n20 call 0x900\n24 mov rsi, r15\n\
+                        28 mov rdx, r14\n2c call 0x900\n30 lea rax, [rip + 0x500]\n34 je 0x3c\n38 mov rax, rbx\n3c ret";
+    const TWIN: &str = "50 push rbx\n54 mov r14, rcx\n58 mov rbx, rdi\n5c call 0x900\n60 mov rax, qword ptr [r14 + 0x10]\n64 ret";
+
+    #[test]
+    fn select_option_takes_the_label_as_text() {
+        assert!(takes_two_strs(&code(STRS)));
+        assert!(!takes_two_strs(&code(TWIN)));
+        // r8 kept for something else than a &str's length
+        assert!(!takes_two_strs(&code("10 mov r14, r8\n14 mov qword ptr [rbx], r14\n18 ret")));
+        assert!(!takes_two_strs(&[]));
+    }
+
+    #[test]
+    fn one_function_takes_copies_and_misses_on_two_kinds() {
+        let a = code_of(&code(STRS));
+        // the same function compiled a second time, at 0x110: its jump and its distance to the data differ
+        let copy = code_of(&code(&STRS.replace("10 push", "110 push").replace("je 0x3c", "je 0x13c").replace("0x500", "0x400")));
+        assert_eq!(a, copy);
+        let other = code_of(&code(&STRS.replace("28 mov rdx, r14\n2c call 0x900", "28 mov rdx, r14\n2c call 0x908")));
+        assert_ne!(a, other);
+        assert_eq!(one_function(vec![(0x10, a.clone(), 18), (0x110, copy.clone(), 43)], "x"), Ok(0x110));
+        assert_eq!(one_function(vec![(0x10, a.clone(), 1)], "x"), Ok(0x10));
+        assert_eq!(one_function(vec![(0x10, a, 1), (0x110, copy, 2), (0x210, other, 500)], "x"),
+                   Err(Miss::Error("x: 2 different functions fit".into())));
+        assert_eq!(one_function(vec![], "x"), Err(Miss::Error("x: not found".into())));
+    }
+
+    /// The first 16 instructions of `hex`.
+    fn head(hex: &str) -> Vec<Ins> {
+        use capstone::prelude::*;
+        let code: Vec<u8> = (0..hex.len()).step_by(2).map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap()).collect();
+        let cs = Capstone::new().x86().mode(arch::x86::ArchMode::Mode64).build().unwrap();
+        let insns = cs.disasm_all(&code, 0x1000).unwrap();
+        insns.iter().take(16)
+            .map(|x| Ins { address: x.address(), size: x.len() as u8, mnemonic: x.mnemonic().unwrap().into(), op_str: x.op_str().unwrap().into() }).collect()
+    }
+
+    /// The heads patcher/tests/test_canary_drift.py checks the Python with.
+    #[test]
+    fn app_notify_stores_its_id_pair() {
+        // 2.0.102086: six pushes, sub rsp, 0xc8; mov ebp, edx; ..; mov [rsp], esi; mov [rsp + 4], edx
+        let yes = ["554157415641554154534881ecc800000089d54189f74989fd89342489542404",
+                   "89d1893424894c2404"];   // 2.0.102033: mov ecx, edx; mov [rsp], esi; mov [rsp + 4], ecx
+        for hex in yes { assert!(stores_id_pair(&head(hex)), "{hex}"); }
+        let no = ["5541565348837f4800757589d589f34989fe48c74748ffffffff",   // the ids kept in ebx, ebp
+                  "4156534883ec284c89cb4d89c14989c889d189f24889fe4c8d7424104c89",   // mov ecx, edx, no stores
+                  "893424895c2404"];   // the high half from a register that is not edx
+        for hex in no { assert!(!stores_id_pair(&head(hex)), "{hex}"); }
+    }
 
     #[test]
     fn max_unique_misses_on_a_tie() {

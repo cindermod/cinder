@@ -16,7 +16,7 @@ except ImportError:                                  # imported as patcher.map_n
 PATCHES = {
     "crash-reports-off": "crash reports off (Discord's mod scan, injected.rs, only runs to tag them)",
     "krisp-host-check": "Krisp's 'exe signed by Discord' check always passes (the patched exe is not signed)",
-    "app-access": "unlocks the new app for test accounts",
+    "app-access": "opens Discord's access gate",
     "entry-loader": "loads Cinder (vpcore.dll) from the app folder at startup; without the DLL Discord starts unmodded",
 }
 
@@ -72,6 +72,7 @@ FIELDS = {
     "ui_select_option_size": "leyline Select: size of one SelectOption",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
+    "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
     "ui_redraw_msg": "the window message that only draws (a value, not an offset)",
     "ui_redraw_token": "window RcBox: offset of the token the redraw handler compares first",
     "listeners_mouse_down": "gpui Window: offset of the mouse-down listener Vec",

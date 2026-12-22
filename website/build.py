@@ -15,7 +15,6 @@ OUTPUT = HERE / 'public'
 PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
 SOURCE = REPO / 'runtime' / 'plugins'
 UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
-SYSTEMS = ('Windows', 'macOS', 'Linux')
 
 
 def table(title):
@@ -47,15 +46,20 @@ def ratings(mark, note):
     return win, mac, linux
 
 
+def plugin_key(folder):
+    # The progress table and library links use the plugin's declared name.
+    return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
+
+
 def catalog():
     rows = {r[0].lower(): r for r in table('Plugins')}
     records = []
     for folder in sorted(SOURCE.iterdir(), key=lambda p: p.name.lower()):
         if not any((folder / f'index.{ext}').is_file() for ext in ('ts', 'tsx', 'js', 'jsx')):
             continue
-        row = rows.get(folder.name.lower())
+        row = rows.get(plugin_key(folder))
         if row:
-            name, mark, _, description, note = row
+            name, mark, description, note = row
         elif folder.name == 'updater':
             name, mark = 'Updater', '➖'
             description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'
@@ -139,7 +143,7 @@ def plugin_authors(records):
     for path in sorted(SOURCE.glob('*/index.*')):
         if path.suffix not in ('.js', '.jsx', '.ts', '.tsx'):
             continue
-        plugin = names[path.parent.name.lower()]
+        plugin = names[plugin_key(path.parent)]
         seen.add(plugin)
         source = path.read_text(encoding='utf-8')
         match = re.search(r'^\s*authors:\s*\[(.*?)\]', source, re.M | re.S)

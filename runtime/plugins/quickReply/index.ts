@@ -31,7 +31,7 @@
 // OFFSCREEN_AFTER messages, not on every press). The jump goes through MessageActions.jumpToMessage
 // (Phoenix's discord:// handler); the reply or edit then starts once the view has moved, and so do
 // those of presses until then (Cinder waits for it, ui/key_settle.h, and drops them if the channel
-// changes first). Where message clicks are off (2.0.101989 for now) the keys are left to Phoenix.
+// changes first). Where message clicks are off the keys are left to Phoenix.
 // As Vencord, the keys work wherever focus is in the window, not only in the chat box.
 
 import { plugins as Plugins, isPluginEnabled } from "@api/PluginManager";
@@ -41,6 +41,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { Message } from "@vencord/discord-types";
 import { MessageFlags } from "@vencord/discord-types/enums";
 import { ChannelStore, FluxDispatcher as Dispatcher, MessageActions, MessageStore, MessageTypeSets, PermissionsBits, PermissionStore, RelationshipStore, SelectedChannelStore, UserStore } from "@webpack/common";
+import { PRIMARY_KEY, primaryKey } from "cinder/keys";
 
 let currentlyReplyingId: string | null = null;
 let currentlyEditingId: string | null = null;
@@ -112,23 +113,24 @@ function reset() {
 export default definePlugin({
     name: "QuickReply",
     authors: [Devs.fawn, Devs.Ven, Devs.pylix],
-    description: "Reply to (ctrl + up/down) and edit (ctrl + shift + up/down) messages via keybinds",
+    description: `Reply to (${PRIMARY_KEY} + up/down) and edit (${PRIMARY_KEY} + shift + up/down) messages via keybinds`,
     tags: ["Chat", "Shortcuts"],
     settings,
 
     // Its keys only start replies and edits: left to Phoenix where those can't run.
     keybindsNeedMessageClicks: true,
     keybinds: [
-        { key: "ArrowUp", ctrl: true },
-        { key: "ArrowDown", ctrl: true },
-        { key: "ArrowUp", ctrl: true, shift: true },
-        { key: "ArrowDown", ctrl: true, shift: true },
+        // primary: Cmd on macOS, Ctrl elsewhere (Vencord: IS_MAC ? metaKey : ctrlKey).
+        { key: "ArrowUp", primary: true },
+        { key: "ArrowDown", primary: true },
+        { key: "ArrowUp", primary: true, shift: true },
+        { key: "ArrowDown", primary: true, shift: true },
     ],
 
     onKeyDown(e: KeyboardEvent) {
         const isUp = e.key === "ArrowUp";
         if (!isUp && e.key !== "ArrowDown") return;
-        if (!e.ctrlKey || e.altKey) return;
+        if (!primaryKey(e) || e.altKey) return;
 
         if (e.shiftKey)
             nextEdit(isUp);

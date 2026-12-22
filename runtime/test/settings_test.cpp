@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -442,12 +443,38 @@ static void snapshot(const std::filesystem::path& path, const std::string& mode)
     CHECK(preserved);
 }
 
+// This test deletes its folder, so it is always one made here, with a name nobody else has: in the
+// folder given (which has to be new or empty) or in the temporary folder.
+static std::filesystem::path own_folder(const char* given) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    fs::path base = given ? fs::path(given) : fs::temp_directory_path(ec);
+    if (!ec && given) {
+        fs::create_directories(base, ec);
+        if (!ec && !fs::is_empty(base, ec) && !ec) {
+            fprintf(stderr, "%s is not empty: name a new or an empty folder\n", given);
+            exit(2);
+        }
+    }
+    std::random_device rd;
+    char name[48];
+    snprintf(name, sizeof name, "cinder-settings-test-%08x%08x", (unsigned)rd(), (unsigned)rd());
+    if (ec || !fs::create_directory(base / name, ec)) {   // false: the name is taken, so not ours
+        fprintf(stderr, "cannot make a folder in %s: %s\n", base.string().c_str(), ec ? ec.message().c_str() : "the name is taken");
+        exit(2);
+    }
+    return base / name;
+}
+
 int main(int argc, char** argv) {
     namespace fs = std::filesystem;
-    fs::path dir = argc > 1 ? fs::path(argv[1]) : fs::temp_directory_path() / "cinder-settings-test";
-    fs::create_directories(dir);
-    fs::path path = dir / "settings.json";
-    if (argc == 3) {
+    if (argc == 3) {   // one step of settings_test.sh, in the folder that script made for it: nothing here deletes it
+        if (!*argv[1]) {
+            fprintf(stderr, "no folder given\n");
+            return 2;
+        }
+        const fs::path dir = argv[1], path = dir / "settings.json";
+        fs::create_directories(dir);
         if (std::string(argv[2]) == "restart") {
             cinder_settings_init(path);
             CHECK(cinder_setting("Test", "name") == "saved");
@@ -465,10 +492,8 @@ int main(int argc, char** argv) {
         printf("%s: %d checks, %d failed\n", argv[2], g_checks, g_failed);
         return g_failed ? 1 : 0;
     }
-    if (!fs::is_empty(dir)) {
-        printf("Use an empty directory for the settings test.\n");
-        return 1;
-    }
+    const fs::path dir = own_folder(argc > 1 ? argv[1] : nullptr);
+    const fs::path path = dir / "settings.json";
 
     // first run: the defaults are written
     cinder_settings_init(path);
@@ -583,6 +608,10 @@ int main(int argc, char** argv) {
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "pending");
 
+    std::error_code ec;
+    fs::remove_all(dir, ec);
+    if (ec) printf("could not delete %s: %s\n", dir.string().c_str(), ec.message().c_str());
+    CHECK(!ec);
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

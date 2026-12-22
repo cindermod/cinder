@@ -105,6 +105,7 @@ export default definePlugin({
     description: "Add online friend count or server count in the server list",
     tags: ["Servers", "Appearance"],
     authors: [Devs.Rini],
+    requires: ["slot.serverList"],
     dependencies: ["ServerListAPI"],
     settings,
 
