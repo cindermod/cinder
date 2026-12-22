@@ -919,6 +919,36 @@ def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable
         assert h.apply(now=2000 + 2 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
 
 
+def test_the_staged_release_stays_until_the_new_one_is_recorded():
+    # update.json cannot be written at the very end, or the write is lost
+    for how in ("full disk", "lost"):
+        h = Home("auto")
+        h.tick(Web(), now=1000)
+        write_json, failed = U.write_json, []
+
+        def last_write(path, obj):
+            if path == h.paths.state and obj.get("state") == "staged":
+                failed.append(how)
+                if how == "full disk":
+                    raise OSError(28, "No space left on device")
+                return None
+            return write_json(path, obj)
+        w = Web(build=REPLACEMENT)
+        U.write_json = last_write
+        try:
+            LU.stage(h.paths, w.manifest, BASE, w.open)
+        except OSError as e:
+            assert "could not save the download" in str(e)
+        else:
+            raise AssertionError(f"{how}: said to be staged")
+        finally:
+            U.write_json = write_json
+        assert failed and _updates(h) == ["0.15.0"], (how, _updates(h))
+        assert LU.staged(h.paths, "0.15.0", NEW) and staged_build(h) == NEW, how
+        LU.stage(h.paths, w.manifest, BASE, w.open)
+        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) and _updates(h) == ["0.15.0"], how
+
+
 def test_the_next_start_cleans_a_download_cut_short():
     h = Home("auto")
     h.tick(Web(), now=1000)

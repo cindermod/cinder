@@ -217,6 +217,27 @@ def test_failed_swap_preserves_previous_build_and_cleans_workspace():
         assert updater.staged(h.paths, "0.15.0", "0.15.0+def")
 
 
+@pytest.mark.parametrize("how", ["full disk", "lost"])
+def test_the_old_stage_stays_until_the_new_one_is_recorded(how):
+    from unittest.mock import patch
+    h = Home()
+    staged_015(h)
+    before, w, write_json = h.state()["stage_sha256"], Web(build="0.15.0+other"), updater.write_json
+
+    def last_write(path, obj):
+        if path == h.paths.state and obj.get("state") == "staged":
+            if how == "full disk":
+                raise OSError(28, "No space left on device")
+            return None
+        return write_json(path, obj)
+    with patch.object(updater, "write_json", last_write), pytest.raises(OSError, match="could not save the download"):
+        updater.stage(h.paths, w.manifest, TAG, w.open)
+    assert listing(h) == ["0.15.0"] and h.state()["stage_sha256"] == before
+    assert updater.staged(h.paths, "0.15.0", "0.15.0+def")
+    updater.stage(h.paths, w.manifest, TAG, w.open)
+    assert listing(h) == ["0.15.0"] and updater.staged(h.paths, "0.15.0", "0.15.0+other")
+
+
 def test_cleanup_respects_active_download_and_unrelated_folders():
     h = Home()
     marker = os.path.join(h.paths.updates, "other", "files")

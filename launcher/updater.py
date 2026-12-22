@@ -688,7 +688,7 @@ def new_stage(paths, version, *, receipt=False):
             os.makedirs(work)
         except (FileExistsError, PermissionError) as e:
             raise OSError("An unfinished download is in use. Close programs using it and try again.") from e
-        moved = False
+        moved = placed = False
         try:
             yield work
             extra = {"stage_sha256": _digest(os.path.join(work, "staged.json"))} if receipt else {}
@@ -697,12 +697,23 @@ def new_stage(paths, version, *, receipt=False):
                 _rename(dest, old)
                 moved = True
             _rename(work, dest)
+            placed = True
+            # The stage from before goes only once update.json is on the disk and names this one:
+            # with the old record neither of them would be a complete download.
+            saved = update_state(paths, lambda st: st.update(state="staged", error=None, **extra) or True)
+            now = read_json(paths.state)
+            if not saved or now.get("state", "downloading") == "downloading" or any(now.get(k) != v for k, v in extra.items()):
+                raise OSError("could not save the download in update.json")
         except BaseException:
+            if placed:
+                try:
+                    _rename(dest, work)
+                except OSError:   # (in use: what can go goes, to make room for the one from before)
+                    shutil.rmtree(dest, ignore_errors=True)
             shutil.rmtree(work, ignore_errors=True)
             if moved:
                 _rename(old, dest)
             raise
-        update_state(paths, lambda st: st.update(state="staged", error=None, **extra))
         _prune_stages(paths, (version,))
 
 
