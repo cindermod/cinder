@@ -926,9 +926,9 @@ def test_the_exe_goes_away_right_before_it_is_started(w, monkeypatch, args, upda
     w.run(*args)
     if updated:
         assert w.started[-1][0] == os.path.join(new, "Discord.exe") and len(w.started) == 2
-        assert not any("launcher error" in b for b in w.boxes)
+        assert not any("ran into a problem" in b for b in w.boxes)
     else:
-        assert len(w.started) == 1 and "launcher error" in w.boxes[-1]
+        assert len(w.started) == 1 and "ran into a problem" in w.boxes[-1]
 
 
 def test_the_doctor_looks_at_the_build_that_is_patched_in_place(w):
@@ -991,7 +991,7 @@ def test_an_antivirus_that_changes_its_mind_later(w, monkeypatch, code):
         real(exe, args)
     monkeypatch.setattr(cinder, "start_detached", start)
     w.run()
-    assert w.started == [(exe_of(w), "stock")] and len(w.boxes) == 1 and "launcher error" not in w.boxes[0]
+    assert w.started == [(exe_of(w), "stock")] and len(w.boxes) == 1 and "ran into a problem" not in w.boxes[0]
     w.run("--build-only")
     assert w.kind() == "stock"
     w.run()
@@ -1108,7 +1108,7 @@ def test_discord_updates_itself_in_the_middle_of_a_start(w, monkeypatch, how):
     said = [b for b in w.boxes if "missing" in b or "Download" in b]
     if how == "keeps moving":
         # it gives up looking, and says what it sees: not a launcher error
-        assert 4 <= len(moves) < 9 and w.boxes and not any("launcher error" in b for b in w.boxes)
+        assert 4 <= len(moves) < 9 and w.boxes and not any("ran into a problem" in b for b in w.boxes)
     else:
         assert said == [] and w.started[-1][0] == os.path.join(new[0], "Discord.exe") and len(w.started) == 2
 
@@ -1151,7 +1151,7 @@ def test_discord_exe_is_gone(w, monkeypatch, how, yes):
     elif how == "launcher failed":
         monkeypatch.setattr(cinder, "launch", lambda a: 1 / 0)
     monkeypatch.setattr(cinder, "message_box", lambda text, flags, timeout=None:
-                        w.boxes.append(text) or (cinder.IDYES if yes or "launcher error" in text else 7))
+                        w.boxes.append(text) or (cinder.IDYES if yes or "ran into a problem" in text else 7))
     w.run(*args)
     asked = [b for b in w.boxes if "Download it again from Discord?" in b]
     assert len(asked) == 1 and "discord.com" in asked[0]

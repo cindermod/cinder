@@ -221,7 +221,7 @@ function Menu([string]$Title, [int]$Default, [string[]]$Options) {
         Say ("{0}: {1} (default)" -f $Title, $Options[$Default - 1])
         return $Default
     }
-    W ''; W $Title 'White' -NoNewline; W '  (arrows, Enter)' 'DarkGray'
+    W ''; W $Title 'White' -NoNewline; W '  (Use arrow keys, then Enter)' 'DarkGray'
     $pick = $Default
     $top = [Console]::CursorTop
     Set-Cursor $false
@@ -251,7 +251,7 @@ function Menu([string]$Title, [int]$Default, [string[]]$Options) {
 
 function Confirm([string]$Question) {
     if (-not $script:Interactive) { return $true }
-    W ''; W $Question 'White' -NoNewline; W ' [Y/n] ' 'DarkGray' -NoNewline
+    W ''; W $Question 'White' -NoNewline; W ' [Y/n] (Enter for yes) ' 'DarkGray' -NoNewline
     $a = [Console]::ReadLine()
     return ($a -eq '' -or $a -match '^(y|yes)$')
 }
@@ -666,7 +666,7 @@ function Detect-System {
     switch ($a) {
         'AMD64' { $script:Arch = 'x86_64' }
         'ARM64' { $script:Arch = 'aarch64' }
-        default { Fail "Cinder has no build for $a Windows" }
+        default { Fail "Cinder is unavailable for Windows on $a." }
     }
     $script:ArchHow = 'PROCESSOR_ARCHITECTURE'
     $script:Record = To-Hash (Read-Json $script:RecordPath)
@@ -753,7 +753,7 @@ function Find-Phoenix {
             break
         }
     }
-    if ($Phoenix -and $script:PhxHow -ne '-Phoenix') { Fail "no Phoenix build (phoenix-<version>\$($script:AppExe)) in $Phoenix" }
+    if ($Phoenix -and $script:PhxHow -ne '-Phoenix') { Fail "Could not find phoenix-<version>\$($script:AppExe) in $Phoenix. Check the folder you chose." }
     if ($script:Phx) {
         $pf = Join-Path $script:Phx "phoenix-$($script:PhxVersion)"
         $pa = Pe-Arch (Join-Path $pf (App-Exe $pf))
@@ -875,7 +875,7 @@ function Load-Manifest {
     Check-Base
     try { $script:Man = (Get-Text (Join-Url 'manifest.json')) | ConvertFrom-Json }
     catch { Fail "could not read the Cinder manifest at $(Join-Url 'manifest.json'): $($_.Exception.Message)" }
-    if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'that is not a Cinder manifest (schema 1)' }
+    if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'Setup stopped because the release file is not a valid Cinder manifest (schema 1).' }
     $script:Release = $script:Man.version
     $script:ReleaseBuild = $script:Man.build
     Log "manifest: Cinder $($script:Release) ($($script:ReleaseBuild))"
@@ -946,13 +946,13 @@ function Choose-Phoenix {
     Detail-Section 'Discord Phoenix'
     if ($DownloadPhoenixAllowed -ne 1) {
         if ($script:Phx) { return }
-        Fail "Discord's new desktop app isn't installed. Install it, open it once, then run this again (or pass -Phoenix)."
+        Fail "Setup could not find Discord's new desktop app. Install it and open it once, then run this installer again. If it is already installed, use -Phoenix to specify its folder."
     }
-    if (-not $script:Phx) { Log-Or-Say "  No Phoenix install found. Cinder can download it from Discord's own servers." }
+    if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
-    if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "found no download of Discord's new app for $($script:OsArch) (Discord's servers or the manifest)" }
+    if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
-    $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel (install Discord yourself, then run this again)' })
+    $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel and install Discord yourself, then rerun this installer' })
     # The default: with -Channel, that channel's latest build; else the pinned build (the one this
     # release was tested with) if Cinder supports it, else the newest build Cinder supports.
     $pinOk = $offers | Where-Object { $_.Pinned -and $_.Supported } | Select-Object -First 1
@@ -970,7 +970,7 @@ function Choose-Phoenix {
     } else { $pick = [array]::IndexOf($offers, $ok) + 1 }
     if ($pick -eq $labels.Count) {
         if ($script:Phx) { return }
-        if (-not ($offers | Where-Object { $_.Supported })) { Fail "found no build of Discord's new app that Cinder $($script:Release) supports yet" }
+        if (-not ($offers | Where-Object { $_.Supported })) { Fail "Cinder $($script:Release) does not yet support any available version of Discord's new app." }
         Fail "cancelled: Cinder needs Discord's new desktop app"
     }
     # the build Cinder already has: nothing to download
@@ -1018,7 +1018,7 @@ function Expand-Brotli([string]$In, [string]$Out) {
         }
         default {
             if (-not $script:AppZip) {
-                throw "no brotli decoder for Discord's package: Cinder.exe from the release is not downloaded (or install PowerShell 7: winget install Microsoft.PowerShell)"
+                throw "Setup needs a Brotli decoder to unpack Discord. Run the installer again or install PowerShell 7 with winget install Microsoft.PowerShell."
             }
             # a windowed app: the exit code says how it went, its message (if any) comes from stderr
             $exe = Join-Path (Stage-App $script:AppZip) 'Cinder.exe'
@@ -1054,7 +1054,7 @@ function Stage-App([string]$Zip) {
         if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         [IO.Compression.ZipFile]::ExtractToDirectory($Zip, $stage)
-        if (-not (Test-Path -LiteralPath (Join-Path $stage 'Cinder.exe'))) { throw 'no Cinder.exe in the download' }
+        if (-not (Test-Path -LiteralPath (Join-Path $stage 'Cinder.exe'))) { throw 'The download is missing Cinder.exe. Run the installer again.' }
         $script:AppStage = $stage
     }
     return $stage
@@ -1071,11 +1071,11 @@ function Install-Phoenix([string]$Package) {
     $tarExe = Join-Path $env:SystemRoot 'System32\tar.exe'
     if (-not (Test-Path -LiteralPath $tarExe)) { $tarExe = 'tar' }
     Wait-Process-Ticking (Start-Process $tarExe -ArgumentList '-x', '-f', "`"$tar`"", '-C', "`"$un`"", '--strip-components=1', 'files' -NoNewWindow -PassThru) 'unpacking (tar)'
-    if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "no $(App-Exe $un) in Discord's package" }
+    if (-not (Test-Path -LiteralPath (Join-Path $un (App-Exe $un)))) { throw "The Discord download is missing $(App-Exe $un). Run the installer again." }
     $target = if ($Dir) { $Dir } elseif ($script:PhxOwned) { $script:PhxOwned } else { $script:OwnedDefault }
     if ((Test-Path -LiteralPath $target) -and -not (Test-Path -LiteralPath (Join-Path $target '.cinder-phoenix')) -and
         (Get-ChildItem -LiteralPath $target -Force | Select-Object -First 1)) {
-        throw "$target has files Cinder did not put there; not touching it (use -Dir)"
+        throw "$target contains other files. Setup left them untouched. Use -Dir to choose an empty folder."
     }
     $dest = Join-Path $target "phoenix-$($o.Version)"
     Act "create $target and move the unpacked Phoenix to $dest" {
@@ -1121,8 +1121,8 @@ function Do-Install {
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
         Section 'Not available yet'
-        Say "  Cinder $($script:Release) has no build for $($script:OsArch) yet."
-        if ($script:Arch -eq 'aarch64') { Say '  (The runtime and the patcher are x64-only today.)' }
+        Say "  Cinder $($script:Release) is not available for $($script:OsArch) yet."
+        if ($script:Arch -eq 'aarch64') { Say '  This release requires an x64 PC.' }
         throw [System.OperationCanceledException]::new('not available')
     }
     $app = Asset 'app'; $rt = Asset 'runtime'
@@ -1154,7 +1154,7 @@ function Do-Install {
             $def = if ($prev -eq 'Alongside') { 2 } else { 1 }
             $c = Menu 'Open Cinder when you open Discord?' $def @(
                 'Yes (recommended)',
-                'No, make Cinder its own app and leave Discord as it is')
+                'No, keep Cinder separate and leave Discord unchanged')
             $mode = @('Replace', 'Alongside')[$c - 1]
         } elseif ($prev) { $mode = $prev }
         else { $mode = 'Replace' }
@@ -1187,8 +1187,8 @@ function Do-Install {
     if ($script:WantPhoenix) { $sPdl = Step "Download Discord's new app from Discord" }
     $sApp = Step "Download Cinder $($script:Release)"
     if ($script:WantPhoenix) { $sPin = Step "Set up Discord's new app" }
-    $sClose = Step 'Close Discord with Cinder, if it is open'
-    $sRt = Step 'Download the rest of Cinder'
+    $sClose = Step 'Close Discord if it is running with Cinder'
+    $sRt = Step 'Download the Cinder runtime'
     $sSelf = Step "Download Cinder's updater"
     $sPut = Step 'Install Cinder'
     $sLnk = Step $(if ($takes) { 'Make Discord open with Cinder' } else { 'Add Cinder to the Start Menu' })
@@ -1208,6 +1208,7 @@ function Do-Install {
         Say ''; Say "  Cinder will download Discord's new desktop app from Discord$size first."
     }
 
+    Dry-Downloads @($app, $rt, $self)
     Draw-Plan 'Installing'
     $pkg = Join-Path $script:Work 'phoenix.distro'
     if ($script:WantPhoenix) { Download-Step $sPdl $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha }
@@ -1250,7 +1251,7 @@ function Do-Install {
     $lines = @("Cinder $($script:Release) is ready$dr")
 
     $lines += $(if ($tookLnk) { 'Open Discord from the Start Menu or the taskbar, as always.' } else { "Open `"$($script:LnkName)`" from the Start Menu." })
-    if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app; after that it opens with Cinder." }
+    if ($fresh -and $script:WantPhoenix) { $lines += "Log in once in Discord's new app to finish setup." }
     $lines += "To update: $update"
     $lines += "To remove: Settings > Apps > Installed apps > $($script:LnkName)"
     $lines += "(Windows 10: Settings > Apps > Apps & features > $($script:LnkName))"
@@ -1265,14 +1266,14 @@ function Gate-Note([string]$Mode, [bool]$Takes, [bool]$Regular, [bool]$GateWorks
     Section 'Good to know'
     # "can't change that" only where it is true: on a build where the launcher's app-access patch
     # works (compat gate: true, gate Open) the note says nothing about it either way.
-    $t = "Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only. " +
+    $t = "Cinder needs Discord's new desktop app. Only some accounts have access. " +
         "If yours isn't one of them yet, Discord shows `"No Access`" after you log in." +
         $(if (-not $GateWorks) { " On this version of Discord, Cinder can't change that." } else { '' })
     # The regular Discord, only when there is one. Replace points its shortcuts (when there are
     # any) and discord:// links at Cinder until Cinder is uninstalled.
     if ($Regular) {
         $t += $(if ($Takes) { ' Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.' }
-            elseif ($Mode -eq 'Replace') { ' Your regular Discord stays installed; Discord links (discord://) open Cinder until you uninstall it.' }
+            elseif ($Mode -eq 'Replace') { ' Your regular Discord stays installed. Discord links (discord://) open Cinder until you uninstall Cinder.' }
             else { ' Your regular Discord keeps working either way.' })
     }
     Say-Para $t
@@ -1288,6 +1289,19 @@ function Say-Para([string]$Text) {
     if ($line) { Say "  $line" }
 }
 
+# What a dry run downloads (these files of Cinder's, and Discord's app when this run needs it), said
+# before it starts.
+function Dry-Downloads([object[]]$Files, [bool]$Phoenix = [bool]$script:WantPhoenix) {
+    if (-not $DryRun) { return }
+    $what = @()
+    $n = 0; foreach ($f in $Files) { if ($f) { $n += [long]$f.size } }
+    if ($n) { $what += "Cinder ($(Human $n))" }
+    if ($Phoenix) { $what += "Discord's app ($(if ($script:PickPhx.Size) { Human $script:PickPhx.Size } else { 'size unknown' }))" }
+    Say ''
+    Say "  Dry run: this downloads $($what -join ' and ') into a temporary folder,"
+    Say '  checks it and deletes it again. Nothing else on this system changes.'
+}
+
 # What will happen, in a few plain lines, before the one question.
 function Plain-Plan([string]$Mode, [bool]$Takes) {
     Section 'Cinder will'
@@ -1297,8 +1311,8 @@ function Plain-Plan([string]$Mode, [bool]$Takes) {
     }
     if ($Takes) { Say "  $($G.dot) open whenever you open Discord or a Discord link" }
     elseif ($Mode -eq 'Replace') { Say "  $($G.dot) be in your Start Menu as `"Cinder`", and open Discord links" }
-    else { Say "  $($G.dot) be its own app in your Start Menu; your regular Discord stays as it is" }
-    Say "  $($G.dot) start with Windows, to get ready again after each Discord update"
+    else { Say "  $($G.dot) be its own app in your Start Menu and leave Discord unchanged" }
+    Say "  $($G.dot) run in the background when you sign in to handle Discord updates"
     if ($script:WantPhoenix) { Say "  $($G.dot) ask you to log in to Discord once, in the new app" }
 }
 
@@ -1561,14 +1575,14 @@ function First-Build {
     while (-not $p.HasExited -and $sw.Elapsed.TotalMinutes -lt 15) {
         $t = $null
         try { $t = [IO.File]::ReadAllText($prog) } catch { }
-        if ($t -and $t.Contains("`t")) { $pc, $tx = $t.Split("`t", 2); Tick ("{0}  {1}%" -f $tx, $pc) } else { Tick 'starting the patcher' }
+        if ($t -and $t.Contains("`t")) { $pc, $tx = $t.Split("`t", 2); Tick ("{0}  {1}%" -f $tx, $pc) } else { Tick 'preparing Cinder for Discord' }
         Scan-Poll
         Start-Sleep -Milliseconds 100
     }
     $p.WaitForExit()
     Scan-End
     Start-Process $exe -ArgumentList '--watch' -WorkingDirectory $script:AppDir -WindowStyle Hidden | Out-Null
-    if ($p.ExitCode -ne 0) { throw "patching this Discord version failed; Cinder is installed. Details: $($script:CinderHome)\launcher.log" }
+    if ($p.ExitCode -ne 0) { throw "Cinder is installed, but setup for this version of Discord failed. See $($script:CinderHome)\launcher.log" }
 }
 
 # How the first build patched Discord (docs/patch-maps.md): with a signed patch map (CINDER_MAP_URL,
@@ -1627,12 +1641,12 @@ function Do-Uninstall {
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
-        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" 1 @('Remove it too (your Discord login and data stay)', 'Keep it')
+        $c = Menu "Cinder downloaded Discord's new app to $(Short $owned)" 1 @('Remove this copy too (keep your Discord login and data)', 'Keep it')
         $removeOwned = ($c -eq 1)
     }
     $script:Steps.Clear()
-    $sClose = Step 'Close Discord with Cinder, if it is open'
-    $sEntry = Step "Give Discord back its shortcuts and links"
+    $sClose = Step 'Close Discord if it is running with Cinder'
+    $sEntry = Step "Restore Discord shortcuts and links"
     $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
     Draw-Plan 'Uninstalling'
@@ -1705,7 +1719,7 @@ function Do-CheckUpdate {
         if ($all.Count) { $offered = $all[-1].Version }
     }
     $target = if ($offered) { $offered } else { $current }
-    if (-not $target) { Say 'Could not tell which Discord build is installed.'; return }
+    if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     if ($target -eq $script:Record['skipped']) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     if (-not $Gui) {
         Section 'Discord update check'
@@ -1734,7 +1748,7 @@ function Do-CheckUpdate {
                 if ($script:InstalledVersion -ne $script:ReleaseBuild) {
                     if ($script:LCfg['updates'] -eq 'off') {
                         # the watcher runs this hidden: the reason Discord stays without Cinder goes in a window
-                        $t = "Discord $target needs Cinder $($script:Release), but Cinder updates are off, so Cinder stays paused.`n`nRun the Cinder installer (or install.ps1 -Update) to install it, or turn updates on in launcher.json (`"updates`")."
+                        $t = "Discord $target needs Cinder $($script:Release). Cinder is paused because updates are off.`n`nRun the Cinder installer or install.ps1 -Update. You can also turn on updates in launcher.json (`"updates`")."
                         if (Needs-NewCinder $script:InstalledVersion $c.cinder) { Say $t; Gui-Note $t }
                         else { Say "Cinder $($script:Release) is out; updates are off (launcher.json `"updates`"), so it is not installed." }
                     }
@@ -1753,10 +1767,10 @@ function Do-CheckUpdate {
         return
     }
     if ($target -eq $script:LCfg['paused']) { Say "Discord ${target}: still waiting for a Cinder release that supports it (Cinder is paused)."; return }
-    $q = "Discord $target is not supported by Cinder yet (newest release: $($script:Release))."
+    $q = "Discord $target is not yet supported by Cinder $($script:Release)."
     if ($Gui) { $choice = Gui-Choice $q } else {
         Say $q
-        $choice = Menu 'What now?' 1 @(
+        $choice = Menu 'How should Cinder handle this update?' 1 @(
             "Update Discord, pause Cinder until it supports $target (recommended)",
             "Skip this Discord update for now (keep Discord $current with Cinder)",
             'Update Discord and uninstall Cinder')
@@ -1776,7 +1790,7 @@ function Do-CheckUpdate {
                     # Cinder's own copy is enough: the launcher keeps it after Discord removed its folder
                     $cfg['pin'] = $built.Name; Save-Json $script:LauncherCfg $cfg
                     Say "Skipped: Cinder keeps starting Discord $($built.Version) until it supports $target. You're asked again in two weeks."
-                } else { Say 'Skipped, but the older Discord build is gone: Cinder tries the new one and falls back to stock Discord.' }
+                } else { Say 'The previous Discord version is missing. Cinder will try the new version. If that fails, Discord will open without Cinder.' }
             } else { Say "Skipped: Discord's new app stays at $current, with Cinder." }
         }
         3 {
@@ -1801,6 +1815,7 @@ function Update-OwnedPhoenix {
     }
     $b = Step "Set up Discord's new app"
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
+    Dry-Downloads @($app) $true
     Draw-Plan "Updating Discord's new app"
     $pkg = Join-Path $script:Work 'phoenix.distro'
     Download-Step $a $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
@@ -1828,7 +1843,7 @@ function Gui-Choice([string]$Text) {
         $f.Text = 'Cinder'; $f.Width = 520; $f.Height = 210; $f.StartPosition = 'CenterScreen'; $f.TopMost = $true
         $f.FormBorderStyle = 'FixedDialog'; $f.MaximizeBox = $false; $f.MinimizeBox = $false
         $l = New-Object Windows.Forms.Label
-        $l.Text = "$Text`n`nPause: Discord updates and runs without Cinder until Cinder supports it.`nSkip: keep this Discord with Cinder for now.`nUninstall: remove Cinder."
+        $l.Text = "$Text`n`nPause Cinder and use the new Discord version without plugins for now.`nSkip the update to keep your current version for now.`nUninstall Cinder and update Discord."
         $l.SetBounds(14, 12, 480, 100); $f.Controls.Add($l)
         $i = 0; $picked = @{ n = 1 }   # a reference the button closures share
         foreach ($t in 'Pause Cinder', 'Skip update', 'Uninstall Cinder') {
