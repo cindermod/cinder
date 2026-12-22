@@ -176,7 +176,9 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         let log: @convention(block) (String, String) -> Void = { level, text in Self.write(level, text) }
         let wake: @convention(block) () -> Void = { [weak self] in self?.thread.tick(in: 0) }
         let get: @convention(block) (String, String) -> String? = {
-            if $0 == "Cinder" { return $1 == "changeMessages" ? String(store.changesMessages) : nil }
+            if $0 == "Cinder", $1 == "changeMessages" { return String(store.changesMessages) }
+            // Whoever saw the welcome of an earlier version has seen it.
+            if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: CinderRuntime.welcome) { return "true" }
             return store.value($0, $1).flatMap(JSON.text)
         }
         let all: @convention(block) (String) -> String? = { store.plugin($0).flatMap(JSON.text) }

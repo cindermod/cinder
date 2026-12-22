@@ -16,7 +16,6 @@
 #import "Phoenix.h"
 #import "PhoenixClient.h"
 
-static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHost = @"Cinder.iOS.host";
 static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed words, never text or ids
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
@@ -215,7 +214,7 @@ static CinderLoader *loader;
         }
         CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
                           ^{ [self count:@"draft"]; });
-        [self showWelcome];
+        [self cinder];
     });
 }
 
@@ -242,27 +241,6 @@ static CinderLoader *loader;
         [self describeHost];
     }
     return self.client;
-}
-
-// If the app died while the welcome was coming up, the next launch leaves it out once.
-- (void)showWelcome {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    static BOOL tried;
-    if (tried) return;
-    tried = YES;
-    if ([defaults boolForKey:kStarting]) {
-        [defaults removeObjectForKey:kStarting];
-        os_log_error(self.log, "the last start did not finish, skipping the welcome once");
-        return;
-    }
-    UIViewController *top = [self topController];
-    UIViewController *welcome = [[self cinder] welcomeControllerIfNeeded];
-    if (!top || !welcome) { os_log(self.log, "welcome not needed"); return; }
-    [defaults setBool:YES forKey:kStarting];
-    [top presentViewController:welcome animated:YES completion:^{ os_log(self.log, "welcome shown"); }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        [defaults removeObjectForKey:kStarting];
-    });
 }
 
 - (void)openSettings:(UILongPressGestureRecognizer *)hold {
