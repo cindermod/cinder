@@ -219,7 +219,8 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 People share the log, so it never has the name of a user plugin's file, nor the text of an error that a plugin throws. An
 error has its kind, a reason if it is a known one, and the line: `user plugin 3 of 5: TypeError, not a function`, then
 `at user plugin 3 of 5:12`. The number counts the `.js` files and the folders with an `index.js` by name; on Windows
-`dir /b /on` lists them that way (Explorer puts folders first and sorts numbers its own way). A plugin that didn't load is
+`dir /b` lists them that way (Explorer puts folders first and sorts numbers its own way). It belongs to that start of
+Discord: after you add or remove a file, an older log counts differently. A plugin that didn't load is
 also the one that is missing on the Plugins page.
 
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins

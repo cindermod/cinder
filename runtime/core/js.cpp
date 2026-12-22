@@ -46,6 +46,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/error_log.h"
 #include "core/user_modules.h"
 #include "core/flux_slices.h"
 #include "core/health.h"
@@ -154,50 +155,18 @@ void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 // runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
 bool g_interrupted = false;
 
-// What may be in the log of an error, or "" when it can't be said: its kind, a reason from a fixed list and the places in
-// our own files (js/cinder.js errorText). Never its text: a plugin's can have anything in it, and the engine's has the
-// name of whatever was asked for. loading: a file was being read, so a SyntaxError is about the code.
-std::string error_words(JSValueConst e, bool loading, bool* core) {
-    JSValue global = JS_GetGlobalObject(g_ctx), cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
-    *core = JS_IsObject(cinder);
-    JSValue f = *core ? JS_GetPropertyStr(g_ctx, cinder, "errorText") : JS_UNDEFINED;
-    std::string out;
-    if (JS_IsFunction(g_ctx, f)) {
-        // The call that failed may have used up its time, and reading an error can run a plugin's code.
-        const uint64_t deadline = g_deadline;
-        const bool interrupted = g_interrupted;
-        g_deadline = plat::now_ms() + 50;
-        JSValue args[] = {JS_DupValue(g_ctx, e), JS_NewBool(g_ctx, loading)};
-        JSValue r = JS_Call(g_ctx, f, cinder, 2, args);
-        g_deadline = deadline;
-        g_interrupted = interrupted;
-        if (JS_IsException(r)) JS_FreeValue(g_ctx, JS_GetException(g_ctx));
-        else if (const char* s = JS_ToCString(g_ctx, r)) { out = s; JS_FreeCString(g_ctx, s); }
-        JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, args[0]);
-    }
-    JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
-    return out;
-}
+ErrorLog g_error_log;   // what may be in the log of an error, under g_mu
 
 void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
-    bool core = false;
-    const std::string words = error_words(e, loading, &core);
-    if (core) {
-        vp_log("js: %s: %s", where, words.empty() ? "an error that can't be read" : words.c_str());
-        JS_FreeValue(g_ctx, e);
-        return;
-    }
-    // cinder.js itself didn't get to its end: no plugin has run yet, and all of this is our own.
-    const char* msg = JS_ToCString(g_ctx, e);
-    std::string stack;
-    if (JS_IsObject(e)) {
-        JSValue st = JS_GetPropertyStr(g_ctx, e, "stack");
-        if (const char* s = JS_ToCString(g_ctx, st)) { stack = s; JS_FreeCString(g_ctx, s); }
-        JS_FreeValue(g_ctx, st);
-    }
-    vp_log("js: %s: %s %s", where, msg ? msg : "?", stack.c_str());
-    if (msg) JS_FreeCString(g_ctx, msg);
+    // The call that failed may have used up its time, and reading an error can run a plugin's code.
+    const uint64_t deadline = g_deadline;
+    const bool interrupted = g_interrupted;
+    g_deadline = plat::now_ms() + 50;
+    const std::string line = g_error_log.line(g_ctx, e, loading);
+    g_deadline = deadline;
+    g_interrupted = interrupted;
+    vp_log("js: %s: %s", where, line.c_str());
     JS_FreeValue(g_ctx, e);
 }
 
@@ -1416,7 +1385,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         else {
             JSValue r = JS_Eval(g_ctx, core.c_str(), core.size(), "js/cinder.js", JS_EVAL_TYPE_GLOBAL);
             if (JS_IsException(r)) log_exception("js/cinder.js");
-            else core_ok = true;
+            else { core_ok = true; g_error_log.core_ran(g_ctx); }
             JS_FreeValue(g_ctx, r);
         }
     }
