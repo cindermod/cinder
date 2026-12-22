@@ -172,5 +172,5 @@ MessageActions.jumpToMessage({ channelId: "t2", messageId: "601" });
 MessageActions.jumpToMessage({ channelId: "t4", messageId: "1" });
 MessageActions.jumpToMessage({ channelId: "t5", messageId: "1" });
 check("a jump into a thread goes to its server; an unknown channel to the DM route, logged once",
-    [navigated, logs.filter(l => l.includes("isn't known, opening it as a DM"))], [["/channels/g1/t2/601", "/channels/@me/t4/1", "/channels/@me/t5/1"], ["jumpToMessage: channel t4 isn't known, opening it as a DM"]]);
+    [navigated, logs.filter(l => l.includes("isn't known, opening it as a DM"))], [["/channels/g1/t2/601", "/channels/@me/t4/1", "/channels/@me/t5/1"], ["jumpToMessage: a channel isn't known, opening it as a DM"]]);
 done();

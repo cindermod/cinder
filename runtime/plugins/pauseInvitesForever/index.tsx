@@ -76,7 +76,7 @@ async function disableInvites(q: Question) {
         });
         showNotification({ title: name, body: "Invites paused indefinitely" });
     } catch (e: any) {
-        logger.error("Pausing invites failed:", e?.message ?? e);
+        logger.error("Pausing invites failed:", e);
         showNotification({ title: name, body: `Could not pause invites${e?.body?.message ? `: ${e.body.message}` : ""}` });
     }
 }
