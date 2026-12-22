@@ -30,9 +30,10 @@
  * Vencord's patch that shows your own buttons.
  * Profiles are kept in Cinder's settings; a Vencord settings import does not carry them over.
  *
- * On phones the host shows it (host "activity.own"): it takes ownActivity below, lets nothing through that isn't in
- * the saved profiles, and hands it to Discord's client as LOCAL_ACTIVITY_UPDATE. Discord itself leaves it out while
- * activity sharing is off. No pictures there: finding them takes requests that are closed on phones.
+ * On phones the host shows it (host "activity.own"): it makes the activity itself, from the saved profile that is
+ * selected, and hands it to Discord's client as LOCAL_ACTIVITY_UPDATE. Discord leaves it out while activity sharing is
+ * off. No pictures there: finding them takes requests that are closed on phones. Each account has its own profiles
+ * there, so what one typed never shows on another.
  */
 
 import { isPluginEnabled } from "@api/PluginManager";
@@ -42,7 +43,7 @@ import { Logger } from "@utils/Logger";
 import { requestRedraw } from "@utils/misc";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
-import { RestAPI } from "@webpack/common";
+import { RestAPI, UserStore } from "@webpack/common";
 import { hostHas } from "cinder/host";
 
 import { RPCSettings } from "./RpcSettings";
@@ -89,6 +90,11 @@ export interface RpcProfile extends ActivityConfig {
     label: string;
 }
 
+interface Saved {
+    profiles?: RpcProfile[];
+    selectedProfileId?: string;
+}
+
 export const settings = definePluginSettings({
     enablePresence: {
         type: OptionType.BOOLEAN,
@@ -109,12 +115,21 @@ export const settings = definePluginSettings({
     profiles?: RpcProfile[];
     selectedProfileId?: string;
     externalAssets?: Record<string, string>;
+    accounts?: Record<string, Saved>;   // phones
 }>();
 
 // Cinder: private settings (keys not in the definition) are read and written through
 // settings.store; settings.plain only has the defined ones.
 const plain = <T,>(v: T): T => v == null ? v : JSON.parse(JSON.stringify(v));
-export const getProfiles = (): RpcProfile[] => plain(settings.store.profiles) ?? [];
+// On phones those of the account that is signed in, else the ones of this computer.
+const me = () => UserStore.getCurrentUser()?.id;
+const saved = (): Saved => onPhone ? settings.store.accounts?.[me() ?? ""] ?? {} : settings.store;
+export function save(changes: Saved) {
+    const id = me();
+    if (!onPhone) Object.assign(settings.store, changes);
+    else if (id) settings.store.accounts = { ...plain(settings.store.accounts), [id]: { ...plain(saved()), ...changes } };
+}
+export const getProfiles = (): RpcProfile[] => plain(saved().profiles) ?? [];
 
 function migrateProfiles() {
     const legacy = settings.store as any;
@@ -146,12 +161,12 @@ function migrateProfiles() {
 
 export function selectedProfile() {
     const profiles = getProfiles();
-    const { selectedProfileId } = settings.store;
+    const { selectedProfileId } = saved();
     return profiles.find(profile => profile.id === selectedProfileId) ?? profiles[0];
 }
 
 export function selectProfile(id: string | undefined) {
-    settings.store.selectedProfileId = id;
+    save({ selectedProfileId: id });
     if (isPluginEnabled("CustomRPC")) {
         setRpc();
     }
@@ -274,18 +289,12 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
         activity.state_url = stateURL;
     }
 
-    if (buttonOneText) {
-        activity.buttons = [
-            buttonOneText,
-            buttonTwoText
-        ].filter(isTruthy);
-
-        activity.metadata = {
-            button_urls: [
-                buttonOneURL,
-                buttonTwoURL
-            ].filter(isTruthy)
-        };
+    // Cinder: a button is its label and its link. Vencord drops empty ones one by one, so that a label could
+    // get the other button's link.
+    const buttons = [[buttonOneText, buttonOneURL], [buttonTwoText, buttonTwoURL]].filter(b => b.every(isTruthy));
+    if (buttons.length) {
+        activity.buttons = buttons.map(b => b[0]);
+        activity.metadata = { button_urls: buttons.map(b => b[1]) };
     }
 
     if (imageBig) {
@@ -409,21 +418,20 @@ let revision = 0;
 let current: any = null;
 
 export async function setRpc(disable = !settings.store.enablePresence) {
+    if (onPhone) return void requestRedraw();   // the host looks at the settings again
     const currentRevision = ++revision;
     const profile = selectedProfile();
     let activity: any;
     if (!disable && profile) {
         try {
-            activity = await createActivity(onPhone ? { ...profile, imageBig: undefined, imageSmall: undefined } : profile);
+            activity = await createActivity(profile);
         } catch (error) {
-            // Nothing of what the user typed.
-            logger.error("Failed to publish the profile", onPhone ? "" : error);
+            logger.error("Failed to publish the profile", error);
         }
     }
 
     if (currentRevision === revision) {
         current = activity ?? null;
-        if (onPhone) requestRedraw();   // the host asks for ownActivity again
     }
 }
 
@@ -442,13 +450,13 @@ export default definePlugin({
     settings,
 
     start() {
-        migrateProfiles();
+        if (!onPhone) migrateProfiles();
         return setRpc();
     },
     stop: () => setRpc(true),
 
-    // For phones (runtime/host/features/activity.own.js).
-    ownActivity: () => current,
+    // Phones make it themselves (runtime/host/features/activity.own.js).
+    ownActivity: true,
 
     flux: onPhone ? undefined : {
         // Vencord: START_SESSION. A new session starts its "since Discord open" time again.

@@ -261,7 +261,7 @@
    "modal"
   ],
   "phone": "Texts, links, buttons, party and time. No pictures: they would need requests to Discord that are closed on phones.",
-  "note": "Everyone who can see your profile sees this. It shows what you type here and nothing else from your phone. Discord’s “Share your activity” has to be on. There are no pictures on phones."
+  "note": "Everyone who can see your profile sees this. It shows what you type here and nothing else from your phone. Each account on this phone has its own. Discord’s “Share your activity” has to be on. There are no pictures on phones."
  },
  "dearrow": {
   "verdict": "as-is",

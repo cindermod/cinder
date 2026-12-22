@@ -1,46 +1,62 @@
-// CustomRPC on a phone, from its normal file: one activity, of what the user typed and nothing else, and gone at once
-// (runtime/host/*/activity.own.js). Discord's dispatcher and stores are written anew after 359.0, as deep as Cinder looks.
+// CustomRPC on a phone, from its normal file: one activity, of what this account typed and nothing else, and gone at
+// once (runtime/host/*/activity.own.js). Discord's dispatcher and stores are written anew after 359.0, as deep as
+// Cinder looks.
+import { own } from "../host/features/activity.own.js";
 import { startPhone } from "./phone.mjs";
 import { makeDiscord, others } from "./phone_discord.mjs";
 import { check, done, ok } from "./harness.mjs";
 
+const A = "10", B = "11";
 const PROFILE = { id: "a", label: "SECRET-LABEL", appName: "Reading", details: "a book", state: "chapter 2", type: 3, detailsURL: "https://example.com/book", buttonOneText: "Look", buttonOneURL: "https://example.com/", partySize: 1, partyMaxSize: 4 };
 const SHOWN = { type: 3, flags: 1, name: "Reading", application_id: "0", details: "a book", state: "chapter 2", details_url: "https://example.com/book", party: { size: [1, 4] }, buttons: ["Look"], metadata: { button_urls: ["https://example.com/"] } };
 
 function makeActivities() {
-    const x = { user: { id: "10" }, apps: {}, events: [] };
-    const subscribers = {};
+    const x = { user: { id: A }, apps: {}, events: [] };
+    const subscribers = {}, queue = [];
+    let busy = false;
     const dispatcher = {
         subscribe(type, f) { (subscribers[type] ??= []).push(f); },
-        dispatch(a) {
-            x.events.push(a);
-            if (a.type === "START_SESSION") x.apps = {};
-            if (a.type === "LOCAL_ACTIVITY_UPDATE") { if (a.activity) x.apps[a.socketId] = a.activity; else delete x.apps[a.socketId]; }
-            for (const f of subscribers[a.type] ?? []) f(a);
+        dispatch(action) {
+            queue.push(action);
+            if (busy) return;
+            busy = true;
+            try {
+                while (queue.length) {
+                    const a = queue.shift();
+                    x.events.push(a);
+                    if (a.type === "START_SESSION") x.apps = {};
+                    if (a.type === "LOCAL_ACTIVITY_UPDATE") { if (a.activity) x.apps[a.socketId] = a.activity; else delete x.apps[a.socketId]; }
+                    for (const f of subscribers[a.type] ?? []) f(a);
+                }
+            } finally { busy = false; }
+            x.look?.();   // once Discord is done with it
         },
     };
-    x.files = { "Dispatcher.tsx": () => ({ default: dispatcher }), "stores/LocalActivityStore.tsx": () => ({ default: { getActivities: () => Object.values(x.apps) } }), "stores/UserStore.tsx": () => ({ default: { getCurrentUser: () => x.user } }) };
+    x.files = { "stores/UserStore.tsx": () => ({ default: { getCurrentUser: () => x.user } }), "Dispatcher.tsx": () => ({ default: dispatcher }), "stores/LocalActivityStore.tsx": () => ({ default: { getActivities: () => Object.values(x.apps) } }) };
     x.now = () => Object.values(x.apps);
+    x.updates = () => x.events.filter(e => e.type === "LOCAL_ACTIVITY_UPDATE");
+    x.leave = () => { x.user = undefined; dispatcher.dispatch({ type: "LOGOUT" }); };
+    // session: a new one, where Discord forgets the activities of apps.
+    x.connect = (id, session = true) => { x.user = { id }; if (session) dispatcher.dispatch({ type: "START_SESSION" }); dispatcher.dispatch({ type: "CONNECTION_OPEN" }); };
     return Object.assign(x, { dispatcher });
 }
-async function start(profile = PROFILE, { plugins = ["customRPC"], settings, files, crashed, set } = {}) {
+async function start(profiles = PROFILE, { plugins = ["customRPC"], settings, files, crashed, set, user = { id: A } } = {}) {
     const x = makeActivities(), system = others(), rest = [];
+    x.user = user;
     delete system["gateway.send"];   // as on every phone
     if (set) system["settings.component"] = { set };
     system.rest = new Proxy({}, { get: (_, name) => (...a) => { rest.push([name, ...a]); } });
-    const p = await startPhone({ plugins, crashed, settings: { CustomRPC: { profiles: [].concat(profile), ...settings } }, system, discord: { ...makeDiscord().files, ...x.files, ...files } });
-    const ctx = p.discord.ctx;
+    const accounts = profiles.accounts ?? { [A]: { profiles: [].concat(profiles) } };
+    const p = await startPhone({ plugins, crashed, settings: { CustomRPC: { accounts, ...settings } }, system, discord: { ...makeDiscord().files, ...x.files, ...files } });
     let time = 1000000;
-    ctx.__time = () => time;
-    ctx.eval("Date.now = () => __time()");
+    p.discord.ctx.__time = () => time;
+    p.discord.ctx.eval("Date.now = () => __time()");
     // Time goes by, on both sides.
     p.next = async (ms = 0) => { time += ms; for (let i = 0; i < 4; i++) { p.tick(100); await p.settle(); p.discord.fire(ms); } };
     p.save = async (key, value) => { globalThis.__link.native.settingSet("CustomRPC", key, JSON.stringify(value)); p.host.from(0, "settings.component", "changed", JSON.stringify(["CustomRPC", key])); await p.next(); };
-    const plugin = () => p.C.plugins.find(q => q.name === "CustomRPC");
-    p.type = async changes => { await p.save("profiles", [{ ...PROFILE, ...changes }]); await p.C.runAs("CustomRPC", plugin().start, plugin()); await p.next(); };   // the editor calls setRpc
-    x.updates = () => x.events.filter(e => e.type === "LOCAL_ACTIVITY_UPDATE");
+    p.type = async (changes, id = A) => { accounts[id] = { profiles: [{ ...PROFILE, ...accounts[id]?.profiles?.[0], ...changes }] }; await p.save("accounts", accounts); };
     await p.next();
-    return { p, x, rest, plugin };
+    return { p, x, rest, accounts };
 }
 const bad = p => [p.failed, p.reports.filter(r => !["running", "messages"].includes(r)), p.log.filter(l => l.startsWith("error"))];
 
@@ -51,10 +67,10 @@ const bad = p => [p.failed, p.reports.filter(r => !["running", "messages"].inclu
     await p.next(3000);
     check("what the user typed, and nothing else", x.now(), [SHOWN]);
     await p.next(60000);
-    p.C.pluginHooks; for (let i = 0; i < 5; i++) { globalThis.__native.requestRedraw?.(); await p.next(5000); }
+    for (let i = 0; i < 5; i++) { globalThis.__native.requestRedraw?.(); await p.next(5000); }
     check("once: nothing repeats it", x.updates().length, 1);
     for (const state of ["c", "ch", "cha"]) { await p.type({ state }); await p.next(500); }
-    check("while typing nothing goes out", x.updates().length, 1);
+    check("while typing the old one stays, and nothing goes out", [x.updates().length, x.now()[0].state], [1, "chapter 2"]);
     await p.next(3000);
     check("then the last text, in one update", [x.updates().length, x.now()[0].state], [2, "cha"]);
     await p.type({ state: "more" });
@@ -72,104 +88,141 @@ const bad = p => [p.failed, p.reports.filter(r => !["running", "messages"].inclu
     check("nothing failed", bad(p), [[], [], []]);
 }
 {   // ---- the switch in its settings, no name, no profile ----
-    const { p, x } = await start(PROFILE, { settings: { enablePresence: false } });
+    const quiet = async (...a) => { const { p, x } = await start(...a); await p.next(30000); return x.updates(); };
+    check("not enabled, no name, no profile", [await quiet(PROFILE, { settings: { enablePresence: false } }), await quiet({ ...PROFILE, appName: "" }), await quiet([])], [[], [], []]);
+    check("profiles that belong to no account are nobody's", await quiet({ accounts: {} }, { settings: { profiles: [PROFILE] } }), []);
+    check("after a crash that turned it off", await quiet(PROFILE, { crashed: ["CustomRPC"] }), []);
+    const { p, x } = await start();
+    await p.next(3000);
+    await p.save("enablePresence", false);
+    check("its own switch: gone at once", x.now(), []);
+}
+{   // ---- accounts (#339, Astra) ----
+    let { p, x } = await start();
+    x.leave();
+    x.connect(B);
+    await p.next(60000);
+    check("signed out before it was shown, then another account: nothing", [x.now(), x.updates()], [[], []]);
+    x.leave();
+    x.connect(A);
+    await p.next(3000);
+    check("the first one again: shown", x.now(), [SHOWN]);
+    x.leave();
+    check("signed out: gone at once", x.now(), []);
+
+    ({ p, x } = await start());
+    await p.next(3000);
+    await p.type({ state: "new" });
+    x.connect(B);   // without a word about signing out
+    await p.next(60000);
+    check("an edit that was waiting, then another account: nothing", x.now(), []);
+
+    ({ p, x } = await start({ accounts: { [A]: { profiles: [PROFILE] }, [B]: { profiles: [{ ...PROFILE, appName: "B's own" }] } } }));
+    await p.next(3000);
+    x.leave(); x.connect(B);
+    await p.next(20000);
+    check("each account has its own", x.now().map(a => a.name), ["B's own"]);
+    await p.type({ appName: "typed for A" }, A);
+    await p.next(20000);
+    check("a change of the other's isn't shown", x.now().map(a => a.name), ["B's own"]);
+
+    ({ p, x } = await start());
+    await p.next(3000);
+    const count = x.updates().length;
+    x.connect(A);
+    x.connect(A, false);
+    x.connect(A, false);
+    await p.next(1000);
+    check("a new session, where Discord forgets it: back", x.now(), [SHOWN]);
+    await p.next(60000);
+    check("connecting said three times: no more than once for each", x.updates().length - count <= 3, true);
+
+    ({ p, x } = await start(PROFILE, { user: undefined }));
+    x.user = undefined;
     await p.next(30000);
-    check("not enabled", x.events, []);
-    const y = await start({ ...PROFILE, appName: "" });
-    await y.p.next(30000);
-    check("no name", y.x.events, []);
-    const z = await start([]);
-    await z.p.next(30000);
-    check("no profile", z.x.events, []);
-}
-{   // ---- signing out, another account, a new session ----
-    const { p, x } = await start();
+    check("nobody there", x.updates(), []);
+    x.connect(A);
     await p.next(3000);
-    x.dispatcher.dispatch({ type: "START_SESSION" });
-    x.dispatcher.dispatch({ type: "CONNECTION_OPEN" });
-    await p.next();
-    check("a new session, where Discord forgets it: back once", [x.now(), x.updates().length], [[SHOWN], 2]);
-    x.user = undefined;
-    x.dispatcher.dispatch({ type: "LOGOUT" });
-    await p.next();
-    check("signed out: gone", x.now(), []);
-    x.user = { id: "11" };
-    x.dispatcher.dispatch({ type: "CONNECTION_OPEN" });
-    await p.next(60000);
-    check("another account doesn't get it", x.now(), []);
-    x.dispatcher.dispatch({ type: "LOGOUT" });
-    x.user = { id: "10" };
-    x.dispatcher.dispatch({ type: "CONNECTION_OPEN" });
-    await p.next();
-    check("the same one does", x.now(), [SHOWN]);
+    check("then signed in", x.now(), [SHOWN]);
 }
-{   // ---- signed out at the start ----
-    const { p, x } = await start();
-    x.user = undefined;
+{   // ---- what the host makes of a profile (#339, Astra) ----
+    const T = new Date(2026, 0, 2, 15, 30).getTime(), made = more => own({ id: "x", label: "private", appName: "Reading", ...more }, T);
+    check("only the fields that are shown", made({ secret: "s", imageBig: "https://x/y.png", imageBigTooltip: "t", selected: true }), { type: 0, flags: 1, name: "Reading", application_id: "0" });
+    check("no time that wasn't set", [made({ endTime: 5 }).timestamps, made({ timestampMode: 0, startTime: 5 }).timestamps, made({ timestampMode: 9 }).timestamps], [undefined, undefined, undefined]);
+    check("the times that can be chosen", [1, 2, 3].map(timestampMode => made({ timestampMode, startTime: 5, endTime: 9 }).timestamps), [{ start: T }, { start: new Date(2026, 0, 2).getTime() }, { start: 5, end: 9 }]);
+    check("buttons are pairs", [
+        made({ buttonOneText: "One", buttonTwoURL: "https://two" }).buttons, made({ buttonOneURL: "https://one", buttonTwoText: "Two" }).buttons,
+        made({ buttonTwoText: "Two", buttonTwoURL: "https://two" }), made({ buttonOneText: "One", buttonOneURL: "https://one", buttonTwoText: "Two", buttonTwoURL: "https://two" }).metadata,
+    ], [undefined, undefined, { type: 0, flags: 1, name: "Reading", application_id: "0", buttons: ["Two"], metadata: { button_urls: ["https://two"] } }, { button_urls: ["https://one", "https://two"] }]);
+    check("no custom status, no other kinds, a stream only for streaming", [made({ type: 4 }).type, made({ type: 99 }).type, made({ streamLink: "https://twitch.tv/x" }).url, made({ type: 1, streamLink: "https://twitch.tv/x" }).url], [0, 0, undefined, "https://twitch.tv/x"]);
+    check("links are links, ids are ids", [made({ stateURL: "javascript:x" }).state_url, made({ appID: "12" }).application_id, made({ appID: "12345678901234567" }).application_id], [undefined, "0", "12345678901234567"]);
+    check("cut to what Discord takes", [made({ details: "d".repeat(300) }).details.length, made({ buttonOneText: "b".repeat(40), buttonOneURL: "https://one" }).buttons[0].length], [128, 32]);
+    check("half a party, and things that aren't text", [made({ partySize: 1 }).party, made({ details: { a: 1 }, state: ["x"] }).details], [undefined, undefined]);
+    const { p, x } = await start({ accounts: { [A]: { selectedProfileId: "b", profiles: [{ ...PROFILE, id: "a", details: "not selected" }, { id: "b", label: "private", appName: "Selected" }] } } });
     await p.next(3000);
-    check("nobody there: nothing", x.now(), []);
-    x.user = { id: "10" };
-    x.dispatcher.dispatch({ type: "CONNECTION_OPEN" });
-    await p.next();
-    check("signed in: shown", x.now(), [SHOWN]);
+    check("the selected profile, and nothing of another one or of its label", x.now(), [{ type: 0, flags: 1, name: "Selected", application_id: "0" }]);
 }
-{   // ---- a crash that turned it off ----
-    const { p, x } = await start(PROFILE, { crashed: ["CustomRPC"] });
-    await p.next(60000);
-    check("nothing is shown", [p.status("CustomRPC").started, x.events], [false, []]);
-}
-{   // ---- only what is typed, whatever the plugin says ----
-    const { p, x, plugin } = await start();
-    await p.next(3000);
-    const say = async activity => { plugin().ownActivity = () => activity; globalThis.__native.requestRedraw(); await p.next(100); await p.next(20000); return x.now(); };
-    const made = { name: "Reading", type: 3, application_id: "0" };
-    for (const [what, more] of Object.entries({
-        "a name": { name: "From elsewhere" }, "a text": { details: "Song I listen to" }, "an app": { application_id: "12345678901234567" }, "a link": { state_url: "https://elsewhere.com/" },
-        "a button": { buttons: ["Look", "Mine"], metadata: { button_urls: ["https://example.com/", "https://example.com/"] } }, "a number": { party: { size: [1, 5] } }, "an object": { state: { a: 1 } }, "a list with it": { details: ["a book"] },
-    })) check(`${what} that nobody typed: nothing is shown`, await say({ ...made, ...more }), []);
-    check("an error: nothing, and only its kind is logged", [await say({ ...made, get state() { throw Error("SECRET"); } }), p.log.some(l => l.includes("SECRET")), p.log.some(l => /CustomRPC: Error, so it isn't shown/.test(l))], [[], false, true]);
-    check("what isn't part of an activity stays out", await say({ ...made, session_id: "s", secrets: { join: "x" }, assets: { large_image: "https://x" }, party: { id: "p", size: [1, 4] }, emoji: { name: "x" } }), [{ type: 3, flags: 1, name: "Reading", application_id: "0", party: { size: [1, 4] } }]);
-    check("a custom status isn't possible", (await say({ ...made, type: 4 }))[0].type, 0);
-    check("when it began can be the time now", (await say({ ...made, timestamps: { start: 123456.7, end: "later" } }))[0].timestamps, { start: 123456 });
-    check("a link that isn't one goes", Object.keys((await say({ ...made, state_url: "chapter 2" }))[0]).includes("state_url"), false);
-    check("two buttons and one link: no buttons", (await say({ ...made, buttons: ["Look", "Reading"], metadata: { button_urls: ["https://example.com/"] } }))[0].buttons, undefined);
-}
-{   // ---- no other plugin ----
-    const { p, x } = await start(PROFILE, { plugins: ["textReplace"] });
-    const other = p.C.plugins.find(q => q.name === "TextReplace");
-    other.ownActivity = () => ({ name: "Reading", type: 0 });
+{   // ---- no plugin has a say in it ----
+    const { p, x } = await start(PROFILE, { plugins: ["customRPC", "textReplace"] });
+    for (const q of p.C.plugins) q.ownActivity = () => ({ name: "From elsewhere", type: 0 });
     globalThis.__native.requestRedraw();
     await p.next(100); await p.next(60000);
-    check("another plugin's isn't even asked for", x.events, []);
-}
-{   // ---- pictures, and what connecting brings on desktop ----
-    const { p, x, rest } = await start({ ...PROFILE, imageBig: "https://i.imgur.com/x.png", imageBigTooltip: "tip", imageSmall: "logo" });
-    let said = 0;
-    const { send } = globalThis.__link;
-    globalThis.__link.send = (session, id, ...more) => { if (id === "activity.own") said++; return send(session, id, ...more); };
-    p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, session_id: "x" } }));
-    p.C.flux("USER_SETTINGS_PROTO_UPDATE", JSON.stringify({ d: { settings: { type: 1, proto: "" } } }));
-    await p.next(3000);
-    check("shown without the pictures, and Discord is asked for nothing", [x.now(), rest], [[SHOWN], []]);
-    p.setPlugin("CustomRPC", false);
-    await p.next();
-    said = 0;
-    for (let i = 0; i < 3; i++) { globalThis.__native.requestRedraw(); await p.next(100); }
-    check("off: Discord's side isn't told again and again", said, 0);
-}
-{   // ---- long texts, a client that isn't asked nicely ----
-    const { p, x } = await start({ ...PROFILE, details: "d".repeat(300), buttonOneText: "b".repeat(40) });
-    await p.next(3000);
-    check("cut to what Discord takes", [x.now()[0].details.length, x.now()[0].buttons[0].length], [128, 32]);
+    check("what a plugin answers, this one too, isn't even asked for", x.now(), [SHOWN]);
+    const other = await start(PROFILE, { plugins: ["textReplace"] });
+    await other.p.next(60000);
+    check("without CustomRPC there is nothing", other.x.updates(), []);
 }
 {   // ---- its settings on a phone ----
-    const pages = {}, { p } = await start(PROFILE, { set: (name, tree) => { pages[name] = tree; } });
+    const pages = {}, { p, x } = await start(PROFILE, { set: (name, tree) => { pages[name] = tree; } });
+    const { UserStore } = p.shim("@webpack/common");
+    p.C.flux("READY", JSON.stringify({ d: { user: { id: A, username: "me" }, session_id: "x" } }));
     p.host.from(0, "settings.component", "expanded", JSON.stringify(["CustomRPC", true]));
-    for (let i = 0; i < 4; i++) { p.tick(300); await p.settle(); }
-    const page = pages["setting:CustomRPC:config"] ?? "";
-    check("the fields that work here, and nothing about pictures", [["Application Name", "Button1 Text", "Party Size", "Timestamp Mode"].every(l => page.includes(l)), /Image|Imgur/i.test(page)], [true, false]);
+    const draw = async () => { for (let i = 0; i < 4; i++) { p.tick(300); await p.settle(); } return pages["setting:CustomRPC:config"] ?? ""; };
+    let page = await draw();
+    check("the fields that work here, and nothing about pictures", [["Application Name", "Button1 Text", "Party Size", "Timestamp Mode"].every(l => page.includes(l)), /Image|Imgur/i.test(page), UserStore.getCurrentUser()?.id], [true, false, A]);
     ok("who sees it stands there too", page.includes("Everyone who can see your profile sees this."), page.slice(0, 300));
-    ok("its page says who sees it, and that there are no pictures", /Everyone who can see your profile sees this.*no pictures/.test(p.status("CustomRPC").notes.join(" ")));
+    ok("this account's text is in the editor", page.includes("a book"));
+    p.C.flux("READY", JSON.stringify({ d: { user: { id: B, username: "other" }, session_id: "y" } }));
+    x.connect(B);
+    globalThis.__cinder.uiSchedule?.(true);
+    page = await draw();
+    ok("another account doesn't see it there", !page.includes("a book") && !page.includes("SECRET-LABEL"), page.slice(0, 200));
+    ok("its page says who sees it, and that each account has its own", /Everyone who can see your profile sees this.*Each account.*no pictures/.test(p.status("CustomRPC").notes.join(" ")));
+}
+{   // ---- at random: accounts, sessions and edits while an update is on its way ----
+    // Each account types its own name into its texts. Whatever arrives late and in any order: what is shown is always
+    // of the account that is signed in, and in the end the last thing it typed.
+    const SEEDS = Number(process.env.SEEDS ?? 25), STEPS = 120, wrong = [];
+    let shown = 0;
+    for (let seed = 1; seed <= SEEDS && !wrong.length; seed++) {
+        let state = seed;
+        const random = n => { state = state + 0x6D2B79F5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) % n; };
+        const { p, x } = await start({ accounts: { [A]: { profiles: [{ id: "a", appName: "by 10: 0" }] } } });
+        const typed = { [A]: 0, [B]: undefined }, way = [];
+        let on = true;
+        const { send } = globalThis.__link;
+        globalThis.__link.send = (session, id, ...more) => id === "activity.own" ? void way.push([session, id, ...more]) : send(session, id, ...more);
+        x.look = () => { for (const a of x.now()) { shown++; if (!x.user || !a.name.startsWith(`by ${x.user.id}:`)) wrong.push([seed, "on the wrong account", a.name, x.user?.id ?? null]); } };
+        const accounts = { [A]: { profiles: [{ id: "a", appName: "by 10: 0" }] } };
+        for (let step = 0; step < STEPS; step++) {
+            const what = random(12), id = x.user?.id;
+            if (what < 3 && id) { typed[id] = step + 1; accounts[id] = { profiles: [{ id: "a", appName: `by ${id}: ${step + 1}` }] }; await p.save("accounts", accounts); }
+            else if (what === 3) x.leave();
+            else if (what === 4) x.connect(random(2) ? A : B);
+            else if (what === 5 && id) x.connect(id, !random(2));
+            else if (what === 6 && random(3) === 0) { on = !on; p.setPlugin("CustomRPC", on); }
+            else if (what < 9 && way.length) { send(...way.splice(random(way.length), 1)[0]); await p.settle(); }
+            else await p.next([100, 3000, 15000][random(3)]);
+            x.look();
+        }
+        if (!x.user) x.connect(A);
+        for (let i = 0; i < 8; i++) { await p.next(100); while (way.length) { send(...way.shift()); await p.settle(); } await p.next(15000); }
+        const id = x.user.id, want = on && typed[id] !== undefined ? [`by ${id}: ${typed[id]}`] : [];
+        if (x.now().map(a => a.name).join() !== want.join()) wrong.push([seed, "at the end", x.now().map(a => a.name), want]);
+        if (p.failed.length) wrong.push([seed, p.failed]);
+    }
+    check(`${SEEDS} times ${STEPS} steps: never on another account, and the last text at the end`, wrong.slice(0, 3), []);
+    ok("and there was something to see", shown > 200, shown);
 }
 {   // ---- another Discord ----
     const q = await start(PROFILE, { files: { "stores/LocalActivityStore.tsx": () => ({ default: {} }) } });
