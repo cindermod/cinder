@@ -121,8 +121,9 @@ def test_no_value_anywhere_makes_it_fail():
                     m = v
                 answer = s.why_not(name, m)
                 assert answer is None or isinstance(answer, str)
-                fine = at in (("missing",),) and v == [] or at[:1] == ("fields",) and (v in (0, -1) and type(v) is int or at == ("fields",) and v == {})
-                assert bool(answer) != bool(fine) or at == ("edits",) and v == [] and system == LINUX, (at, v, answer)
+                fine = (at == ("signature",) and v is None or at == ("missing",) and v == [] or at == ("fields",) and v == {}
+                        or at == ("edits",) and v == [] and system == LINUX or len(at) == 2 and at[0] == "fields" and type(v) is int and abs(v) < 2)
+                assert (answer is None) == bool(fine), (at, v, answer)
 
 
 def test_symbols_are_ones_cinder_knows():
@@ -214,8 +215,8 @@ def test_the_same_patch_in_more_places():
     assert "crash" in _changed(lambda m, e: moved(e["crash-reports-off 1"], 5))                     # the two aren't one place any more
     assert "crash" in _changed(lambda m, e: e["crash-reports-off 0"].update(file=CLIPS))
     for i in (0, 1):                                                                              # one kind twice
-        a, b = s.CRASH[i], s.CRASH[1 - i]
-        assert "crash" in _changed(lambda m, e: e[f"crash-reports-off {1 - i}"].update(old=a[0].hex(), new=a[1].hex()) or b)
+        old, new = s.CRASH[i]
+        assert "crash" in _changed(lambda m, e: e[f"crash-reports-off {1 - i}"].update(old=old.hex(), new=new.hex()))
 
 
 def test_an_address_belongs_to_its_place_in_the_file():
@@ -227,7 +228,8 @@ def test_an_address_belongs_to_its_place_in_the_file():
     assert _changed(lambda m, e: moved(e["krisp-host-check 4"], 0x100)) is None
     assert "header" in _changed(lambda m, e: e["krisp-host-check 4"].update(rva="0x100", offset="0x100"))
     assert _changed(lambda m, e: [moved(e[f"crash-reports-off {i}"], 0x4000000 - 0x2000100 + 0x1000000) for i in (0, 1)])           # over Discord's start
-    assert _changed(lambda m, e: [moved(e[f"crash-reports-off {i}"], 0x8FF1100 - 0x2000100) for i in (0, 1)])                       # over the signature
+    into_the_end = lambda by: _changed(lambda m, e: [moved(e[f"crash-reports-off {i}"], by - 0x2000100) for i in (0, 1)])           # noqa: E731
+    assert into_the_end(0x8FF11DB) is None and "behind the end" in into_the_end(0x8FF11DC)          # the second one ends where the file does
 
 
 def test_the_whole_header_change_or_none():
