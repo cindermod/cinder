@@ -30,6 +30,7 @@ Details go to ~/Library/Application Support/Cinder/launcher.log.
 Usage:
   python3 launcher/cinder_mac.py [--source DIR] [--out DIR] [--force] [--build-only] [--stock]
                                  [discord://URL..] [-- discord args]
+  python3 launcher/cinder_mac.py --doctor [--share]
   python3 launcher/cinder_mac.py --takeover on|off|status [--app CINDER.app]
   python3 launcher/cinder_mac.py --redirect-watch [--app CINDER.app] [--source DIR]
 Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
@@ -105,13 +106,17 @@ PAUSED_PATH = os.path.join(CINDER_HOME, "paused")
 INSTALL_SH = os.path.join(CINDER_HOME, "install.sh")
 
 
+def paused_build(path=None):
+    with open(path or PAUSED_PATH, encoding="utf-8") as f:
+        v = f.readline().strip()   # Linux writes the binary's stat on line 2
+    return buildinfo.folder_name(v) if v else None
+
+
 def is_paused(name, path=None):
     try:
-        with open(path or PAUSED_PATH, encoding="utf-8") as f:
-            v = f.readline().strip()   # (Linux writes the binary's stat on line 2; macOS leaves it empty)
+        return name is not None and paused_build(path) == name
     except OSError:
         return False
-    return bool(v) and name is not None and buildinfo.folder_name(v) == name
 
 
 def check_update(script=None, runner=subprocess.run):
@@ -743,6 +748,55 @@ def launch_checked(a):
     return 0
 
 
+def doctor_report(a):
+    """Read local state only. The shared formatter is the sole source of public text."""
+    try:
+        name, _ = find_source(a.source, STOCK_HOSTS)
+        found = bool(name)
+    except (Blocked, OSError, ValueError, AttributeError):
+        name, found = None, None
+    try:
+        version = plist_version(os.path.dirname(CONTENTS) if FROZEN else a.app)
+    except (ValueError, TypeError, AttributeError, OSError):
+        version = None
+    active = prepared = None
+    if name:
+        prepared = os.path.isfile(os.path.join(a.out, name, APP, BINARY))
+        try:
+            paused = paused_build()
+            if paused and buildinfo.parse_version(paused):
+                active = paused != name
+        except FileNotFoundError:
+            active = True
+        except (OSError, ValueError):
+            pass
+    checks = {
+        "Discord found": found,
+        "Runtime found": os.path.isfile(a.runtime),
+        "Prepared copy present": prepared,
+        "Launcher active": active,
+    }
+    import support_report
+    report = support_report.render(CINDER_HOME, "macOS", checks=checks, version=version,
+                                   build=name.removeprefix("phoenix-") if name else None)
+    if not a.share:
+        report += (f"\nCinder folder: {CINDER_HOME}\nDiscord folder: {a.source}\nBuilds: {a.out}"
+                   f"\nRuntime: {a.runtime}\nLauncher log: {LOG_PATH}"
+                   "\nRun Cinder with --doctor --share to preview a report without paths or plugin names. Nothing is sent.")
+    return report
+
+
+def doctor_output(text, status=0):
+    try:
+        if sys.stdout is None:   # A windowed launcher may still inherit the terminal's fd 1.
+            os.write(1, (text.rstrip() + "\n").encode("utf-8"))
+        else:
+            print(text.rstrip())
+    except (OSError, ValueError):
+        return 1
+    return status
+
+
 def parse_args(argv):
     argv = list(argv)
     extra = []
@@ -752,7 +806,14 @@ def parse_args(argv):
     # LaunchServices may add -psn_0_12345 when starting the app from Finder.
     argv = [x for x in argv if not x.startswith("-psn_")]
     argv, urls = takeover.split_urls(argv)   # from Cinder Link or the redirect watcher
-    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
+    diagnostic = any(x.partition("=")[0] in ("--doctor", "--share") for x in argv)
+    # Help includes local paths, and standard argparse errors can quote private arguments.
+    ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.",
+                                 epilog="Use --doctor for local diagnostics or --doctor --share for a support report.",
+                                 add_help=not diagnostic, allow_abbrev=not diagnostic, exit_on_error=not diagnostic)
+    if diagnostic:
+        ap.add_argument("--doctor", action="store_true")
+        ap.add_argument("--share", action="store_true")
     ap.add_argument("--source", default=DEFAULT_SOURCE, help="Discord's per-user folder (read only)")
     ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
     ap.add_argument("--runtime", default=DEFAULT_RUNTIME, help="libcinder.dylib to bundle")
@@ -764,7 +825,13 @@ def parse_args(argv):
                     help="Open Cinder when Discord opens: switch on / off, or show what is set")
     ap.add_argument("--redirect-watch", action="store_true", help=argparse.SUPPRESS)   # the LaunchAgent
     ap.add_argument("--app", default=takeover.INSTALLED_APP, help=argparse.SUPPRESS)   # Cinder.app (tests)
-    a = ap.parse_args(argv)
+    if diagnostic:
+        a, unknown = ap.parse_known_args(argv)
+        if unknown or not a.doctor:
+            raise argparse.ArgumentError(None, "invalid diagnostic arguments")
+    else:
+        a = ap.parse_args(argv)
+        a.doctor = a.share = False
     a.discord_args = extra
     a.urls = urls
     return a
@@ -772,7 +839,15 @@ def parse_args(argv):
 
 def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
-    a = parse_args(argv)
+    try:
+        a = parse_args(argv)
+    except argparse.ArgumentError:
+        return doctor_output("Usage: cinder --doctor [--share]", 2)
+    if a.doctor:
+        try:
+            return doctor_output(doctor_report(a))
+        except Exception:
+            return doctor_output("Cinder could not prepare a diagnostic report.", 1)
     if a.redirect_watch:
         setup_logging(REDIRECT_LOG)
         try:

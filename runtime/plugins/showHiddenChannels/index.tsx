@@ -98,10 +98,18 @@ const big = (v: any) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 const now = () => globalThis.__native?.now?.() ?? Date.now();
 const clone = (o: any) => JSON.parse(JSON.stringify(o));
 
-function canView(channel: any, guild: { id: string; ownerId?: string; roles: Record<string, any>; }, me: string, myRoles: string[]) {
-    if (guild.ownerId === me) return true;
+// serverPerms: your permissions in the server before a channel's overwrites, worked out for its first
+// channel and kept for the others (each pass makes its own guild object, for one user's roles).
+type Info = { id: string; ownerId?: string; roles: Record<string, any>; serverPerms?: bigint; };
+function serverPerms(guild: Info, myRoles: string[]) {
     let perms = big(guild.roles[guild.id]?.permissions);
     for (const r of myRoles) perms |= big(guild.roles[r]?.permissions);
+    return perms;
+}
+
+function canView(channel: any, guild: Info, me: string, myRoles: string[]) {
+    if (guild.ownerId === me) return true;
+    let perms = guild.serverPerms ??= serverPerms(guild, myRoles);
     if (perms & ADMINISTRATOR) return true;
     const ows: any[] = channel.permission_overwrites ?? [];
     const everyone = ows.find(o => o.id === guild.id);
@@ -190,8 +198,7 @@ function guildInfo(g: any) {
 function revealGuild(g: any, me: string, myRoles: string[]) {
     if (!g?.channels) return false;
     const info = guildInfo(g);
-    const states: any[] = g.voice_states ?? [];
-    const hasUsers = (id: string) => states.some(v => v.channel_id === id);
+    const hasUsers = occupied(() => (g.voice_states ?? []).map((v: any) => v?.channel_id));
     let any = false;
     for (const c of g.channels) any = reveal(c, info, me, myRoles, hasUsers) || any;
     return any;
@@ -199,14 +206,13 @@ function revealGuild(g: any, me: string, myRoles: string[]) {
 
 const rolesFromStore = (guildId: string, me: string) => GuildMemberStore.getMember(guildId, me)?.roles ?? [];
 
-// Which of a guild's channels have someone connected, from the stores.
-function storeHasUsers(guildId: string) {
+// Whether someone is connected to a channel. The channels of everyone in voice are only listed when
+// the filter asks, and once.
+function occupied(list: () => string[]) {
     let ids: Set<string> | undefined;
-    return (id: string) => {
-        ids ??= new Set(Object.values(VoiceStateStore.getVoiceStates(guildId)).map((v: any) => v?.channelId).filter(Boolean));
-        return ids.has(id);
-    };
+    return (id: string) => (ids ??= new Set(list())).has(id);
 }
+const storeHasUsers = (guildId: string) => occupied(() => Object.values(VoiceStateStore.getVoiceStates(guildId)).map((v: any) => v?.channelId));
 
 // A channel record from Cinder's ChannelStore as Discord sends it (no helpers, no Cinder fields).
 function rawChannel(ch: any) {
@@ -669,9 +675,7 @@ export default definePlugin({
         const g = d?.guild_id && GuildStore.getGuild(d.guild_id);
         if (!me || !g) return;
         const info = { id: g.id, ownerId: g.owner_id, roles: g.roles ?? {} };
-        const states = VoiceStateStore.getVoiceStates(g.id);
-        const hasUsers = (id: string) => Object.values(states).some((v: any) => v?.channelId === id);
-        return reveal(d, info, me, rolesFromStore(g.id, me), hasUsers) ? d : undefined;
+        return reveal(d, info, me, rolesFromStore(g.id, me), storeHasUsers(g.id)) ? d : undefined;
     },
 
     // Vencord shows the lock screen in place of the chat, with no message box; Phoenix keeps its box,

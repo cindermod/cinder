@@ -99,6 +99,23 @@ def patcher_data():
     return out
 
 
+# Packages PyInstaller would freeze although Cinder never uses them: only optional imports
+# inside numpy (yaml in numpy.__config__.show, charset_normalizer in numpy.f2py) and the standard
+# library and numpy.testing (pywin32: logging.handlers' NTEventLogHandler, which falls back without
+# it, and numpy.testing's memory helper) lead there.
+# requests is not frozen today; it is listed so a future optional import cannot pull it in. tkinter
+# stays: the launcher's dialogs use it.
+EXCLUDED = ("yaml", "requests", "urllib3", "charset_normalizer", "pywintypes", "pythoncom", "win32api",
+            "win32con", "win32evtlog", "win32evtlogutil", "win32pdh", "winerror")
+
+
+def excluded():
+    out = []
+    for name in EXCLUDED:
+        out += ["--exclude-module", name]
+    return out
+
+
 def freeze(icon):
     need_requirements()
     need_brotli()
@@ -110,7 +127,7 @@ def freeze(icon):
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
                     "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
                     "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519",
-                    *patcher_data(),
+                    *patcher_data(), *excluded(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
 
@@ -160,12 +177,17 @@ def main():
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    from installer_runtime import runtime_stamp
+    payload = b"CNDRLZMS" + struct.pack("<Q", len(raw)) + lzms(raw)
     with open(os.path.join(OUT, "payload.lz"), "wb") as f:
-        f.write(b"CNDRLZMS" + struct.pack("<Q", len(raw)) + lzms(raw))
+        f.write(payload)
+    with open(os.path.join(OUT, "runtime.stamp"), "wb") as f:
+        f.write(runtime_stamp(raw, payload))
     ver = version()
     open(os.path.join(OUT, "version.txt"), "w").write(ver)
     with open(os.path.join(OUT, "installer.rc"), "w") as f:
-        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n')
+        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n')
         f.write('1 24 "../manifest.xml"\n')
     script = os.path.join(OUT, "compile.cmd")
     with open(script, "w") as f:

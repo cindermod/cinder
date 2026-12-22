@@ -3,7 +3,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
-import contextlib, io, os, subprocess, sys, tempfile, types
+import contextlib, io, os, shutil, subprocess, sys, tempfile, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
@@ -212,6 +212,45 @@ def test_launcher_keeps_odd_paths_as_they_are():
         assert "linux.py --install" in open(launcher).read()   # how uninstall() knows the launcher
 
 
+def test_the_check_before_a_start_gets_the_data_folder():
+    """install.sh --check-update looks in $CINDER_DATA_DIR: in the default folder it would find no install
+    and check nothing when Cinder's data is elsewhere."""
+    if os.name == "nt":
+        return   # (runs the launcher with sh)
+    with temp_home() as h:
+        del os.environ["CINDER_DATA_DIR"]       # as for a start from the menu
+        data, out = os.path.join(h.home, "else where"), os.path.join(h.home, "out")
+        write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
+        ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
+        conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        subprocess.run(["sh", linux.write_launcher(conf, data)], capture_output=True, timeout=30)
+        assert open(out).read() == f"{data} --check-update --gui\n"
+
+
+def test_the_installer_names_everything_that_is_missing_at_once():
+    """A Linux with neither Python, tar nor a brotli decoder: one message, before anything is changed."""
+    if not sys.platform.startswith("linux"):
+        return
+    script = os.path.join(os.path.dirname(PATCHER), "install", "install.sh")
+    with temp_home() as h:
+        tools, release = os.path.join(h.home, "bin"), os.path.join(h.home, "release")
+        os.makedirs(tools)
+        for n in ("sh", "awk", "sed", "grep", "cut", "head", "tail", "tr", "sort", "wc", "cat", "cp", "mv", "rm", "mkdir", "mktemp",
+                  "date", "uname", "dirname", "basename", "stat", "od", "sha256sum", "sleep", "find", "id", "chmod", "touch", "env"):
+            os.symlink(shutil.which(n), os.path.join(tools, n))
+        for n in ("apt-get", "curl"):       # no package manager runs, and nothing is asked of the network
+            write(os.path.join(tools, n), "#!/bin/sh\nexit 7\n", 0o755)
+        write(os.path.join(release, "manifest.txt"), "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
+            f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nphoenix\tlinux-{a}\t2.0.1\t5\t{'0' * 64}\t"
+            f"https://stable.dl2.discordapp.net/distro/phoenix/stable/linux/x64/2.0.1/full.distro\t1\n" for a in ("x86_64", "aarch64")))
+        env = {"HOME": h.home, "PATH": tools, "CINDER_ALLOW_LOCAL": "1", "CINDER_BASE_URL": release, "TMPDIR": h.home}
+        r = subprocess.run([shutil.which("sh"), script, "--yes"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60)
+        said = r.stdout + r.stderr
+        assert r.returncode == 1 and "Cinder needs: python3 python3-venv tar. Install it with: sudo apt install python3 python3-venv tar" in said, said
+        assert os.listdir(h.root) in ([], ["install.log"]), os.listdir(h.root)
+
+
 def test_undo_keeps_what_it_could_not_undo():
     """installer-undo keeps the lines that failed (and uninstall keeps the backups they name);
     the ones that worked are gone from it."""
@@ -372,6 +411,32 @@ def run_main(*argv):
         return e.value
     finally:
         sys.argv, os.execvpe = saved_argv, saved_exec
+
+
+def test_status_and_doctor_run_to_the_end():
+    """Nothing else runs `cinder --doctor` here: a name left over from the Python scanner's packages
+    made it end in a NameError on every install."""
+    def printed(option):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main(option) == 0
+        return out.getvalue()
+
+    running = linux.discord_running
+    linux.discord_running = lambda phoenix: False   # it reads /proc, which macOS and Windows lack
+    try:
+        for checkout in (True, False):
+            with temp_home() as h:
+                fake_install(h, checkout)
+                assert h.root in printed("--status")
+                out = printed("--doctor")
+                assert "ok    the scanner: " in out and f"ok    Discord (Phoenix): {h.home}" in out, out
+        with temp_home() as h:   # nothing installed: it says what is missing
+            linux.REPO = os.path.join(h.home, "nowhere")
+            out = printed("--doctor")
+            assert "MISS  the scanner: cinder-scan (reinstall Cinder)" in out and "MISS  Discord (Phoenix)" in out, out
+    finally:
+        linux.discord_running = running
 
 
 def test_uninstall_hands_off_to_the_one_line_installer():
