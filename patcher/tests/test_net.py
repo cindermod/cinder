@@ -2,6 +2,7 @@
 way gets a request. The certificates and the key are made-up ones nobody trusts; their issuer "ca" is
 trusted only where a test says so."""
 import http.server
+import logging
 import os
 import re
 import socket
@@ -36,6 +37,11 @@ def serve(tmp_path):
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             serve.hits.append(self.path)
+            if serve.redirect:
+                self.send_response(302)
+                self.send_header("Location", serve.redirect)
+                self.end_headers()
+                return
             self.send_response(200)
             self.end_headers()
             self.wfile.write(b"hello")
@@ -43,10 +49,12 @@ def serve(tmp_path):
         def log_message(self, *args):
             pass
 
-    def serve(name):
-        (tmp_path / "server.pem").write_text(CERTS[name] + KEY)
+    def serve(name):        # None: plain http
         ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-        ctx.load_cert_chain(tmp_path / "server.pem")
+        if name:
+            (tmp_path / "server.pem").write_text(CERTS[name] + KEY)
+            ctx.load_cert_chain(tmp_path / "server.pem")
+            ctx.set_alpn_protocols(["http/1.1"])
         family, _, _, _, address = socket.getaddrinfo("localhost", 0, type=socket.SOCK_STREAM)[0]
 
         class Server(http.server.ThreadingHTTPServer):
@@ -55,16 +63,19 @@ def serve(tmp_path):
 
             def finish_request(self, request, client):      # in the connection's own thread
                 request.settimeout(20)
+                if not name:
+                    return super().finish_request(request, client)
                 try:
                     with ctx.wrap_socket(request, server_side=True) as s:
+                        serve.spoke = s.selected_alpn_protocol()
                         super().finish_request(s, client)
                 except OSError:         # the client hung up: that is what most tests want
                     pass
         s = Server(address[:2], Handler)
         servers.append(s)
         threading.Thread(target=s.serve_forever, daemon=True).start()
-        return f"https://localhost:{s.server_address[1]}/x"
-    serve.hits = []
+        return f"http{'s' if name else ''}://localhost:{s.server_address[1]}/x"
+    serve.hits, serve.redirect, serve.spoke = [], None, None
     yield serve
     for s in servers:
         s.shutdown()
@@ -81,7 +92,7 @@ def test_a_right_certificate_is_accepted(serve, trust):
     """The control: with its issuer trusted this server is fine, so the others are refused for their own fault."""
     with net.build_opener(ctx=trusting_the_test_issuer()).open(serve("good"), timeout=20) as r:
         assert r.read() == b"hello"
-    assert serve.hits == ["/x"]
+    assert serve.hits == ["/x"] and serve.spoke == "http/1.1"
 
 
 @pytest.mark.parametrize("bad", BAD)
@@ -115,6 +126,54 @@ def test_the_user_reads_what_to_do(serve, tmp_path, monkeypatch):
     assert not re.search(r"SSL|urlopen|CERTIFICATE|Errno", st["error"])
 
 
+@pytest.mark.parametrize("url", ["http://example.invalid/x", "HTTP://example.invalid/x", "http://127.0.0.1@example.invalid/x",
+                                 "http://localhost.example.invalid/x", "ftp://example.invalid/x",
+                                 "file:///" + os.path.abspath(__file__).replace(os.sep, "/")])
+def test_an_address_has_to_be_https(url):
+    with pytest.raises(OSError, match="not https"):
+        net.urlopen(url, timeout=5)
+    with pytest.raises(OSError, match="not https"):
+        mapapply._get(url, 100, time.monotonic() + 5)
+
+
+def test_so_has_every_address_it_leads_to(serve):
+    """Here an https server points to an http one, on this computer or elsewhere."""
+    plain = serve(None)
+    for there in (plain, "http://example.invalid/x", "ftp://example.invalid/x"):
+        serve.redirect, serve.hits[:] = there, []
+        for redirects in (None, updater._HttpsOnly("https://localhost/x")):
+            with pytest.raises(OSError, match="redirected to .* .not https"):
+                net.build_opener(redirects, ctx=trusting_the_test_issuer()).open(serve("good"), timeout=20)
+        assert serve.hits == ["/x", "/x"]       # the https server alone
+
+
+def test_an_https_redirect_is_followed(serve):
+    end = serve("good")
+    first = serve("good")
+    serve.redirect = end + "2"
+
+    class Once(net.HttpsOnly):
+        def redirect_request(self, *args):
+            serve.redirect = None
+            return super().redirect_request(*args)
+    with net.build_opener(Once(), ctx=trusting_the_test_issuer()).open(first, timeout=20) as r:
+        assert r.read() == b"hello"
+    assert serve.hits == ["/x", "/x2"]
+
+
+def test_this_computer_may_be_asked_over_http(serve):
+    assert net.urlopen(serve(None), timeout=20).read() == b"hello"
+
+
+def test_a_missing_truststore_is_in_the_log_once(monkeypatch, caplog):
+    monkeypatch.setattr(net.sys, "platform", "win32")
+    monkeypatch.setitem(sys.modules, "truststore", None)
+    monkeypatch.setattr(net, "_said", set())
+    with caplog.at_level(logging.WARNING, logger="cinder"):
+        assert [net.context().verify_mode for _ in range(3)] == [ssl.CERT_REQUIRED] * 3
+    assert len(caplog.records) == 1 and "truststore" in caplog.text
+
+
 def test_other_errors_keep_their_own_words():
     e = OSError("disk full")
     assert not net.untrusted(e) and net.why(e) == "disk full"
@@ -140,7 +199,7 @@ def test_nothing_opens_a_url_past_net():
             if name.endswith(".py") and name != "net.py":
                 with open(os.path.join(REPO, folder, name), encoding="utf-8") as f:
                     for i, line in enumerate(f, 1):
-                        if re.search(r"urllib\.request\.(urlopen|build_opener|HTTPSHandler)|http\.client|import requests|"
+                        if re.search(r"urllib\.request\.(urlopen|build_opener|HTTPSHandler|urlretrieve)|from urllib|http\.client|import requests|"
                                      r"_create_unverified|CERT_NONE|check_hostname", line):
                             found.append(f"{folder}/{name}:{i}: {line.strip()}")
     assert found == []

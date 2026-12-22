@@ -1,5 +1,6 @@
-"""Every https request of Cinder's Python side goes through here: the updater, the hosted patch maps,
-Discord's packages. (Nothing else in launcher/ or patcher/ opens a URL: patcher/tests/test_net.py.)
+"""Every request of Cinder's Python side goes through here: the updater and the hosted patch maps. (Nothing
+else in launcher/ or patcher/ opens a URL: patcher/tests/test_net.py.) Addresses are https, also after a
+redirect. Only this computer itself (LOCAL) may be asked over http, for tests.
 
 On Windows the system itself decides whether a server's certificate is good (truststore). Python's own ssl
 only reads the root certificates that are in the Windows store at that moment, and Windows puts most of
@@ -10,10 +11,15 @@ fetches it, and it also knows the roots a company adds for its proxy.
 The check is never switched off. Without truststore (a checkout whose Python lacks it), and on every other
 system, it is Python's own, as before.
 """
+import logging
 import ssl
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
+
+LOCAL = ("127.0.0.1", "localhost")
+_said = set()       # what the log has already
 
 UNTRUSTED = ("This PC could not make sure that the server is the real one: check its date and time, install the system "
              "updates and try again (on a company or school network, ask its administrator).")
@@ -21,25 +27,63 @@ UNTRUSTED = ("This PC could not make sure that the server is the real one: check
 
 def context():
     """A client context that checks the certificate and the server's name."""
-    if sys.platform == "win32":
-        try:
-            import truststore
-        except ImportError:     # (a frozen Cinder.exe always has it: installer/build.py)
-            pass
-        else:
-            ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)     # (checks both unless told otherwise)
-            ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-            return ctx
-    return ssl.create_default_context()
+    ctx = _windows_context() if sys.platform == "win32" else None
+    if ctx is None:
+        ctx = ssl.create_default_context()
+    # as urllib sets up a context of its own
+    ctx.set_alpn_protocols(["http/1.1"])
+    ctx.post_handshake_auth = True
+    return ctx
 
 
-def build_opener(*handlers, ctx=None):
-    """urllib.request.build_opener with that check."""
-    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx or context()), *handlers)
+def _windows_context():
+    """truststore's context, or None where it can't be loaded."""
+    try:
+        import truststore       # (a frozen Cinder.exe always has it: installer/build.py)
+        ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)     # (checks both unless told otherwise)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+        return ctx
+    except Exception as e:      # noqa: BLE001  (whatever it is: Python's own check takes over)
+        why = f"{type(e).__name__}: {e}"
+        if why not in _said:
+            _said.add(why)
+            logging.getLogger("cinder").warning(
+                "https: Windows can't check certificates for Cinder (%s). Python does it, and may refuse good "
+                "servers on a new PC", why)
+        return None
+
+
+def is_https(url):
+    p = urllib.parse.urlsplit(url)
+    return p.scheme == "https" and bool(p.hostname)
+
+
+class HttpsOnly(urllib.request.HTTPRedirectHandler):
+    """Refuses every address that isn't https, asked for or redirected to. http stays possible to this
+    computer itself, and from there only to itself."""
+
+    def default_open(self, req):        # (called before a request of any kind, also one after a redirect)
+        if not (is_https(req.full_url) or self.local(req.full_url)):
+            raise urllib.error.URLError(f"refusing {req.full_url} (not https)")
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not (is_https(newurl) or self.local(newurl) and self.local(req.full_url)):
+            raise urllib.error.URLError(f"redirected to {newurl} (not https)")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+    @staticmethod
+    def local(url):
+        p = urllib.parse.urlsplit(url)
+        return p.scheme == "http" and p.hostname in LOCAL
+
+
+def build_opener(redirects=None, ctx=None):
+    """An opener with these checks. redirects: an HttpsOnly of the caller's."""
+    return urllib.request.build_opener(urllib.request.HTTPSHandler(context=ctx or context()), redirects or HttpsOnly())
 
 
 def urlopen(request, timeout):
-    """urllib.request.urlopen with that check."""
+    """urllib.request.urlopen with these checks."""
     return build_opener().open(request, timeout=timeout)
 
 

@@ -131,9 +131,9 @@ If anything below is not true, that is a vulnerability: please report it.
   header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
   paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
   `%5c`.
-- **Connections:** the installer, the launcher and the map lookup use https only and check the server's
-  certificate each time. On Windows the system itself does that check. It is never switched off or
-  retried without it.
+- **Connections:** the updater and the map lookup use https only, also after a redirect, and check the
+  server's certificate each time (`patcher/net.py`). On Windows the system itself does that check. It is
+  never switched off or retried without it. Only this computer itself may be asked over http, for tests.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 - **Updates ask first:** the release manifest is not signed yet, so its sums are only as

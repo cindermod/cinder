@@ -241,18 +241,17 @@ def local_ok():
 
 # ---------------------------------------------------------------- fetching (https only)
 
-class _HttpsOnly(urllib.request.HTTPRedirectHandler):
-    """Follows redirects to https only, and keeps the chain (chain[0] is the URL asked for)."""
+class _HttpsOnly(net.HttpsOnly):
+    """Keeps the chain of redirects (chain[0] is the URL asked for)."""
 
     def __init__(self, url):
         super().__init__()
         self.chain = [url]
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith("https://"):
-            raise urllib.error.URLError(f"redirected to {newurl} (not https)")
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
         self.chain.append(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return new
 
 
 def named_url(chain):

@@ -36,7 +36,7 @@ FORMAT = 1
 SIG_PREFIX = "ed25519:"
 MAP_URL_ENV = "CINDER_MAP_URL"
 # The hosted map tree (docs/patch-maps.md, "Hosted maps"): <base>/index.json and <base>/<name>.json.
-# CINDER_MAP_URL overrides it (an http(s) URL not ending in .json is another base; "off" turns
+# CINDER_MAP_URL overrides it (an https URL not ending in .json is another base; "off" turns
 # remote maps off).
 DEFAULT_MAP_BASE = "https://cinder.inimi.dev/maps"
 # Seconds for the whole hosted lookup (index and maps). Without a map Linux scans for a few seconds, Windows
