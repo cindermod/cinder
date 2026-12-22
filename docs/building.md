@@ -74,7 +74,8 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
   ones in `runtime/platform/mac/`.
 - **Ported hooks.** `runtime/platform/win_arm64/` holds the ports, starting with the gateway
-  (`gateway_arm64.cpp`, from `platform/mac/gateway_mac.cpp`). Their call and hook thunks
+  (`gateway_arm64.cpp`, from `platform/mac/gateway_mac.cpp`) and the REST traffic hooks
+  (`http_arm64.cpp`, from `http_mac.cpp`). Their call and hook thunks
   (`abi_arm64.asm`, assembled with `armasm64`: a result pointer goes to x8, the arguments from x0)
   let the detours keep the Windows shape. `CINDER_ARM64_HOOKS` chooses what they do: unset or
   `off` installs nothing; `passthru` hooks the same functions, only forwards, and logs counts and

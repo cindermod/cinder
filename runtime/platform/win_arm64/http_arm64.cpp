@@ -1,0 +1,235 @@
+// REST traffic hooks on Windows ARM64: the port of platform/mac/http_mac.cpp (read that and
+// core/http.cpp first; the flow, the route format and the plugin API are the same). Checked against
+// the stock win-arm64 2.0.101989 exe at the map's addresses, not run yet:
+//   - rest_future_poll(x8 = out, x0 = self, x1 = cx) writes Poll<Result<Response>>; Pending = -2
+//     and Err = -1 in qword 0 (as on Windows x64 and macOS).
+//   - rest_encode_body(x8 = out, x0 = json, x1 = opts).
+//   - rest_future_drop(x0 = self) is a plain call; it starts with `mov w8, #state`.
+//   - rest_request builds the future on its stack: Method at +0x00, &Client at +0x18, path at
+//     +0x20/+0x28, `strb wzr` of the state byte at the map's rest_future_size - 8 (0x1f08 here).
+// The response's status (u16 at +0x60) and body (Bytes at +0x68) are the layout of Windows x64 and
+// macOS, not a map field: passthru logs the statuses it reads, which shows whether they hold.
+//
+// CINDER_ARM64_HOOKS (abi_arm64.h): passthru hooks the same three functions, only forwards, and logs
+// routes (ids stripped, as core/http.cpp), statuses and result tags; on lets JS plugins see, block
+// and rewrite bodies.
+#if defined(_M_ARM64)
+#include "platform/win_arm64/abi_arm64.h"
+#include "core/js.h"
+#include "core/symbols.h"
+#include <MinHook.h>
+#include <atomic>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+
+#include "core/log.h"
+
+namespace {
+using Poll = void (*)(int64_t* out, uint8_t* self, void* cx);    // Windows-shaped thunks
+using Encode = void (*)(int64_t* out, void* json, void* opts);
+using Drop = void (*)(uint8_t* self);
+using BytesDrop = void (*)(void* data, const uint8_t* ptr, size_t len);
+Poll g_poll = nullptr;
+Encode g_encode = nullptr;
+Drop g_drop = nullptr;
+bool g_pass = false;
+uint32_t g_state_off = 0;   // generator state byte of the request future (0 = not yet polled)
+uint32_t g_future_size = 0;
+const void* g_static_vtable = nullptr;
+
+struct Req { std::string method, path, route; bool blocked = false; };
+std::mutex g_mu;
+std::unordered_map<uint8_t*, Req> g_reqs;
+thread_local const Req* t_cur = nullptr;
+std::atomic<int> g_logged{0};
+constexpr int kLogLines = 80;   // routes logged per session (route only: ids and query stripped)
+
+const char* kMethods[] = {"OPTIONS", "GET", "POST", "PUT", "DELETE", "HEAD", "TRACE", "CONNECT", "PATCH", "QUERY"};
+
+std::string route_of(const std::string& path) {
+    std::string out;
+    size_t i = 0;
+    while (i < path.size()) {
+        size_t j = path.find('/', i + 1);
+        if (j == std::string::npos) j = path.size();
+        std::string seg = path.substr(i, j - i);
+        bool digits = seg.size() > 1;
+        for (size_t k = 1; k < seg.size() && digits; k++) digits = seg[k] >= '0' && seg[k] <= '9';
+        bool code = out.size() >= 8 && out.compare(out.size() - 8, 8, "/invites") == 0 && seg.size() > 1;
+        out += digits ? "/:id" : code ? "/:code" : seg;
+        i = j;
+    }
+    size_t q = out.find('?');
+    return q == std::string::npos ? out : out.substr(0, q);
+}
+
+// Replacement bodies: Bytes with bytes' STATIC_VTABLE over a buffer that is never freed (see
+// core/http.cpp).
+bool set_bytes(uint64_t* b, const std::string& s) {
+    if (!g_static_vtable) return false;
+    uint8_t* buf = (uint8_t*)malloc(s.size() ? s.size() : 1);
+    if (!buf) return false;
+    memcpy(buf, s.data(), s.size());
+    ((BytesDrop)((void**)b[0])[4])((void*)b[3], (const uint8_t*)b[1], (size_t)b[2]);
+    b[0] = (uint64_t)g_static_vtable;
+    b[1] = (uint64_t)buf;
+    b[2] = s.size();
+    b[3] = 0;
+    return true;
+}
+
+bool read_req(const uint8_t* self, Req* r) {
+    uint64_t head[6];
+    if (!arm64_safe_read(head, self, sizeof head)) return false;
+    uint8_t tag = (uint8_t)head[0];
+    const char* p = (const char*)head[4];
+    size_t n = (size_t)head[5];
+    if (tag > 9 || !p || n == 0 || n > 4096) return false;
+    std::string path(n, '\0');
+    if (!arm64_safe_read(path.data(), p, n) || path[0] != '/') return false;
+    r->method = kMethods[tag];
+    r->path = std::move(path);
+    return true;
+}
+
+bool copy_bytes(const uint64_t* b, std::string* s) {
+    size_t n = (size_t)b[2];
+    if (n > (256u << 20)) return false;
+    s->resize(n);
+    return arm64_safe_read(s->data(), (const void*)b[1], n);
+}
+
+void log_route(const char* what, const std::string& route, int status) {
+    if (g_logged.load() >= kLogLines) return;
+    int n = ++g_logged;
+    if (n > kLogLines) return;
+    const char* end = n == kLogLines ? " (route log ends here)" : "";
+    if (status) vp_log("http: %s%s %s -> %d%s", g_pass ? "passthru " : "", what, route.c_str(), status, end);
+    else vp_log("http: %s%s %s%s", g_pass ? "passthru " : "", what, route.c_str(), end);
+}
+
+void hook_poll(int64_t* out, uint8_t* self, void* cx) {
+    const Req* req = nullptr;
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_reqs.find(self);
+        if (it != g_reqs.end()) req = &it->second;
+    }
+    uint8_t state = 1;
+    if (!req && arm64_safe_read(&state, self + g_state_off, 1) && state == 0) {
+        Req r;
+        if (read_req(self, &r)) {
+            r.route = r.method + " " + route_of(r.path);
+            if (!g_pass) {
+                std::string bkey = "block:" + r.route;
+                r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.path, 0, std::string()) == "BLOCK";
+            }
+            log_route(r.blocked ? "blocked" : "request", r.route, 0);
+            std::lock_guard<std::mutex> lk(g_mu);
+            if (g_reqs.size() < 4096) req = &(g_reqs[self] = std::move(r));
+        } else if (g_pass) {
+            vp_log("http: passthru: a request future did not read as {method, path} (offsets?)");
+        }
+    }
+    // A blocked request is never started: Pending with no waker registered (see core/http.cpp).
+    if (req && req->blocked) {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_reqs.erase(self);
+        out[0] = -2;
+        return;
+    }
+    const Req* prev = t_cur;
+    t_cur = req;
+    g_poll(out, self, cx);
+    t_cur = prev;
+    if (!req || out[0] == -2) return;   // Pending
+
+    if (out[0] != -1) {   // Ready(Ok(response))
+        int status = *(uint16_t*)((uint8_t*)out + 0x60);
+        log_route("response", req->route, status);
+        std::string key = "res:" + req->route;
+        if (!g_pass && cinder_js_wants(key) && status >= 100 && status <= 599) {
+            uint64_t* body = (uint64_t*)((uint8_t*)out + 0x68);
+            std::string text;
+            if (copy_bytes(body, &text)) {
+                std::string res = cinder_js_http(key, req->path, status, text);
+                if (!res.empty()) set_bytes(body, res);
+            }
+        }
+    } else if (g_pass) {
+        log_route("error", req->route, 0);
+    }
+    std::lock_guard<std::mutex> lk(g_mu);
+    g_reqs.erase(self);
+}
+
+void hook_drop(uint8_t* self) {
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        g_reqs.erase(self);
+    }
+    g_drop(self);
+}
+
+void hook_encode(int64_t* out, void* json, void* opts) {
+    g_encode(out, json, opts);
+    const Req* req = t_cur;
+    if (!req || out[0] != -1 || g_pass) return;
+    std::string key = "req:" + req->route;
+    if (!cinder_js_wants(key)) return;
+    if ((uint8_t)out[1] != 1) {   // no body (or a stream): handlers only observe the request
+        cinder_js_http(key, req->path, 0, std::string());
+        return;
+    }
+    uint64_t* body = (uint64_t*)(out + 2);
+    std::string text;
+    if (!copy_bytes(body, &text)) return;
+    std::string res = cinder_js_http(key, req->path, 0, text);
+    if (!res.empty()) set_bytes(body, res);
+}
+
+// The future's state offset: rest_request writes it with `mov wN, #off` ... `strb wzr, [xM, xN]`;
+// rest_future_drop starts with the same `mov w8, #off`. Both must agree with the map's size - 8.
+uint32_t movz_w_imm(const uint8_t* fn, int max_ins, uint32_t min) {
+    for (int i = 0; i < max_ins; i++) {
+        uint32_t w;
+        memcpy(&w, fn + 4 * i, 4);
+        if ((w & 0xffe00000u) == 0x52800000u) {   // movz wN, #imm16
+            uint32_t v = (w >> 5) & 0xffff;
+            if (v >= min) return v;
+        }
+    }
+    return 0;
+}
+}  // namespace
+
+void http_arm64_install() {
+    const Arm64Hooks mode = arm64_hooks_mode();
+    if (mode == Arm64Hooks::off) return;
+    g_pass = mode == Arm64Hooks::passthru;
+    g_static_vtable = arm64_bytes_static_vtable();
+    int64_t size = cinder_field_opt("rest_future_size", kNoField);
+    uint8_t* req = cinder_symbol("rest_request");
+    uint8_t* drop = cinder_symbol("rest_future_drop");
+    if (size != kNoField && size > 8 && size < 0x10000 && req && drop) {
+        uint32_t want = (uint32_t)size - 8;
+        if (movz_w_imm(req, 24, 0x100) == want && movz_w_imm(drop, 2, 0x100) == want) {
+            g_state_off = want;
+            g_future_size = (uint32_t)size;
+        }
+    }
+    if ((!g_static_vtable && !g_pass) || !g_state_off) {
+        vp_log("http: %s not found, REST hooks off",
+               !g_state_off ? "request future state (map field rest_future_size and the code's offset)" : "bytes STATIC_VTABLE");
+        return;
+    }
+    if (!cinder_hook("rest_future_drop", (void*)&hook_drop, (void**)&g_drop)) return;
+    if (!arm64_hook_sret("rest_future_poll", (void*)&hook_poll, (void**)&g_poll)) return;
+    arm64_hook_sret("rest_encode_body", (void*)&hook_encode, (void**)&g_encode);
+    vp_log("http: REST hooks %s (future %#x bytes, state at +%#x)", g_pass ? "in passthru" : "on", g_future_size, g_state_off);
+}
+#endif

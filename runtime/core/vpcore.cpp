@@ -489,6 +489,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     cinder_log_native_patches_skipped("not ported to Windows ARM64 yet");
     // Ported parts (platform/win_arm64): off unless CINDER_ARM64_HOOKS is passthru or on.
     { extern void gateway_arm64_install(); gateway_arm64_install(); }
+    { extern void http_arm64_install(); http_arm64_install(); }
     cinder_js_start();
     return 0;
 #endif

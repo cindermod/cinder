@@ -59,7 +59,7 @@ rem Windows ARM64's ported Phoenix hooks and their call thunks (armasm64: no inl
 if /i "%MACHINE%"=="ARM64" (
   mkdir %O%\obj\arm64
   armasm64 -nologo platform\win_arm64\abi_arm64.asm -o %O%\obj\arm64\abi_arm64.obj >%O%\obj\arm64.log 2>&1 || (type %O%\obj\arm64.log & exit /b 1)
-  cl %CF% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp /Fo:%O%\obj\arm64\ >>%O%\obj\arm64.log 2>&1 || (type %O%\obj\arm64.log & exit /b 1)
+  cl %CF% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp platform\win_arm64\http_arm64.cpp /Fo:%O%\obj\arm64\ >>%O%\obj\arm64.log 2>&1 || (type %O%\obj\arm64.log & exit /b 1)
 )
 set OBJS=
 for /r %O%\obj %%f in (*.obj) do call set OBJS=%%OBJS%% "%%f"
