@@ -1,15 +1,19 @@
 # Unit test of install.ps1's Remove-Cinder: what an uninstall takes along and what stays. Loads the
 # function and its lists from the script's syntax tree and runs them for real on a temp folder and a
 # registry key of its own, so nothing of the installer runs and the real Cinder is not touched.
+# Even so: run it in a VM or the Windows Sandbox, not on a PC with files that matter.
 #   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_uninstall_files.ps1
 Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'Remove-Cinder' }, $true)
-. ([scriptblock]::Create($fn.Extent.Text))
-foreach ($name in 'CinderDirs', 'CinderFiles', 'CinderKeep') {
+foreach ($name in 'Remove-Cinder', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix') {
+    $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    . ([scriptblock]::Create($fn.Extent.Text))
+}
+$DryRun = $false
+foreach ($name in 'CinderDirs', 'CinderFiles', 'CinderData') {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))
 }
@@ -23,11 +27,11 @@ function Check([string]$Name, $Got, $Want) {
 $id = 'cinder-uninstall-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
-$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\x', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json', 'takeover\shortcut-1.lnk',
+$ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\x', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
     'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.a1b2.tmp', 'update.lock',
     'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.a1b2.tmp', 'progress.txt')
-$users = @('datastore.json', 'launcher.log', 'plugins\mine\index.js', 'settings.json', 'themes\a.css')
-$never = @('canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
+$users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
+$never = @('notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
 
 function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
 function Run([string]$Side, [bool]$All) {
@@ -41,7 +45,7 @@ function Run([string]$Side, [bool]$All) {
         New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')
     }
     New-Item -ItemType Directory -Force -Path "$top\outside" | Out-Null; [IO.File]::WriteAllText("$top\outside\source.js", 'x')
-    New-Item -ItemType Junction -Path (Join-Path $script:CinderHome 'plugins\linked') -Value "$top\outside" | Out-Null
+    New-Item -ItemType Junction -Path (Join-Path $script:CinderHome 'userplugins\linked') -Value "$top\outside" | Out-Null
     foreach ($k in 'Run', 'RunOnce', 'Uninstall\Cinder', 'Uninstall\Cinder-ptb') { New-Item -Path "$reg\$k" -Force | Out-Null }
     foreach ($v in 'Cinder', 'Cinder PTB', 'Other') { Set-ItemProperty -LiteralPath "$reg\Run" -Name $v -Value x }
     foreach ($v in 'CinderUpdate', 'CinderUpdate-ptb', 'Other') { Set-ItemProperty -LiteralPath "$reg\RunOnce" -Name $v -Value x }
@@ -50,13 +54,19 @@ function Run([string]$Side, [bool]$All) {
 function Values([string]$Key) { return (((Get-Item -LiteralPath "$reg\$Key").Property | Sort-Object) -join ', ') }
 try {
     Run 'stable' $false
-    Check 'the settings, the log and what is not this Cinder stay' (Left) 'canary datastore.json launcher.log map-signing plugins ptb settings.json themes'
+    Check 'the settings, the log and what is not this Cinder stay' (Left) 'canary datastore.json launcher.log map-signing notes.txt ptb settings.json takeover themes userplugins'
     Check 'its own sign-in entries go, others stay' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder PTB, Other | CinderUpdate-ptb, Other'
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
-    Check 'purge: everything but the signing key and the other channels' (Left) 'canary map-signing ptb'
+    Check 'purge: only what Cinder makes' (Left) 'canary map-signing notes.txt ptb takeover'
+    Check 'and what stayed is named' $script:StayedBehind 'map-signing, notes.txt, takeover'
     Check 'a linked plugin folder is unlinked, not emptied' (Test-Path -LiteralPath "$top\outside\source.js") $true
     Check 'the signing key is whole' (Test-Path -LiteralPath (Join-Path $script:CinderHome 'map-signing\key.dpapi')) $true
+    foreach ($f in 'phoenix-2.0.9\Discord.exe', 'phoenix-2.0.10.partial\x', 'install-state\phoenix.toml', '.cinder-phoenix', 'my films\a.mkv') {
+        $p = Join-Path "$top\own" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')
+    }
+    Remove-OwnedPhoenix "$top\own"
+    Check 'a downloaded Phoenix goes, what else is in its folder stays' ((Get-ChildItem -LiteralPath "$top\own" -Force | ForEach-Object { $_.Name }) -join ' ') 'my films'
     Run 'ptb' $true
     Check 'purge of PTB' (Left) ''
     Check 'PTB''s entries only' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder, Other | CinderUpdate, Other'

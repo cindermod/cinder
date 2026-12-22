@@ -371,7 +371,10 @@ def installed_homes(out):
                      {"kind": "protocol", "key": "HKCU:\\Software\\Classes\\discord\\shell\\open\\command",
                       "old": '"C:\\stock\\Discord.exe" --url -- "%1"', "created": False,
                       "value": f'"{home}\\app\\Cinder.exe" -- "%1"'}]}, indent=2))
-    write(os.path.join(home, "takeover", "shortcut-1.lnk"), b"backup")
+    # Use a real Windows shortcut. A text placeholder is a damaged backup.
+    if os.path.isfile(lnks[0]):
+        os.makedirs(os.path.join(home, "takeover"), exist_ok=True)
+        shutil.copyfile(lnks[0], os.path.join(home, "takeover", "shortcut-1.lnk"))
     os.makedirs(os.path.join(h, "AppData", "Roaming"), exist_ok=True)
     # Cinder's build started since: Discord registered discord:// (command and icon) to that exe
     build_exe = os.path.join(home, "builds", f"phoenix-{PINNED}", "Discord.exe")

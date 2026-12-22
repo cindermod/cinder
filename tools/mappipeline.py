@@ -5,6 +5,7 @@
     python tools/mappipeline.py sign DIR/<name>.json | sign --all DIR [--key-store [PATH]]
     python tools/mappipeline.py key-setup [--key-store PATH]
     python tools/mappipeline.py index DIR
+    python tools/mappipeline.py stale DIR [--json]
     python tools/mappipeline.py publish DIR [DIR ...] --out TREE [--min-status S] [--to user@host:/path]
     python tools/mappipeline.py attest MAP --installed BUILD_DIR --check launch=pass ... --by WHO --cinder VER -o ATT.json
     python tools/mappipeline.py promote MAP --attestation ATT.json [--out DIR]
@@ -20,6 +21,9 @@ fetch: Discord's manifest feed (tools/discord_manifests.py) for the latest build
 platform and arch; for each one an adapter (tools/mapplatforms.py) can scan, the full .distro
 unpacked into WORK/stock, then build unless DIR has its map. Targets that can't be scanned are
 skipped with the reason, and one failure doesn't stop the run.
+
+stale: the maps in DIR (such as the published tree) made by finders that never looked for a symbol this
+checkout's finders know, and the symbols: what to rebuild. No Discord files are needed.
 
 publish: the hostable tree (tools/mappublish.py): index.json and the maps signed with the key in
 patcher/map_pubkey.py, never an unsigned one; --to copies it to the map server.
@@ -53,7 +57,7 @@ sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 import discord_manifests as dm  # noqa: E402
 import ed25519  # noqa: E402
-from mapapply import map_name  # noqa: E402
+from mapapply import made, map_name, not_looked_for  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
@@ -390,9 +394,8 @@ def status(out, channels):
                 yield dict(row, map=local_status(out, row))
 
 
-def unsigned_maps(folder):
-    """[(path, status)] of the unsigned format 1 maps in folder."""
-    out = []
+def folder_maps(folder):
+    """(path, map) of each format 1 map in folder."""
     for fn in sorted(os.listdir(folder)):
         if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
@@ -402,9 +405,20 @@ def unsigned_maps(folder):
                 m = json.load(f)
         except (OSError, ValueError):
             continue
-        if mappublish.is_map(fn, m) and not m.get("signature"):
-            out.append((path, m.get("status")))
-    return out
+        if mappublish.is_map(fn, m):
+            yield path, m
+
+
+def unsigned_maps(folder):
+    """[(path, status)] of the unsigned format 1 maps in folder."""
+    return [(path, m.get("status")) for path, m in folder_maps(folder) if not m.get("signature")]
+
+
+def stale_maps(folder):
+    """[{"name", "made", "not_looked_for"}] of the maps in folder that are stale for this checkout's
+    finders (mapapply.not_looked_for)."""
+    return [{"name": os.path.basename(path), "made": made(m), "not_looked_for": lacks}
+            for path, m in folder_maps(folder) if (lacks := not_looked_for(m))]
 
 
 SKIPPED = "not signed: status "     # sign_all's result for a map whose status is never signed
@@ -468,6 +482,9 @@ def main(argv=None):
     report.add_argument("--out", required=True, help="local maps directory")
     report.add_argument("--channels", default=",".join(CHANNEL_DIRS))
     report.add_argument("--json", action="store_true")
+    st = sub.add_parser("stale", help="the maps in DIR that this checkout's finders know more symbols than (read only)")
+    st.add_argument("dir")
+    st.add_argument("--json", action="store_true")
     p = sub.add_parser("publish", help="the hostable tree: index.json and the signed maps only")
     p.add_argument("dirs", nargs="+", help="folders of maps (unsigned ones are skipped)")
     p.add_argument("--out", required=True, help="the tree to write (what the server serves as /maps)")
@@ -498,6 +515,15 @@ def main(argv=None):
             for r in rows:
                 print(f"{r['channel']:8} {r['platform']:8} {r['arch']:6} {r.get('build', '-'):16} "
                       f"{r.get('map') or r.get('error')}")
+        return 0
+    if a.cmd == "stale":
+        rows = stale_maps(a.dir)
+        if a.json:
+            print(json.dumps(rows, indent=2))
+        else:
+            for r in rows:
+                print(f"{r['name']}: never looked for {', '.join(r['not_looked_for'])}")
+            print(f"{len(rows)} stale map(s) in {a.dir}")
         return 0
     if a.cmd == "publish":
         done, refused = mappublish.publish(a.dirs, a.out, min_status=a.min_status)

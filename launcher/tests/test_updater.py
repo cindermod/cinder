@@ -269,12 +269,15 @@ def test_another_launcher_running_from_app_holds_the_update():
     assert h.state()["state"] == "staged" and h.started == []
 
 
+SHOWN = {"version": "0.15.0", "build": "0.15.0+def"}   # what the Updater page sends with Update now and Restart
+
+
 def test_notify_mode_waits_for_the_user():
     h = Home(mode="notify")
     w = Web()
     assert h.tick(w) is None
     assert h.state()["state"] == "available" and not os.path.exists(h.paths.updates)
-    h.request("install")
+    h.request("install", **SHOWN)
     busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
     assert h.tick(w, procs=busy) is None and h.state()["state"] == "staged"
     assert h.tick(w) == "exit"                           # later, once Discord is closed
@@ -283,7 +286,7 @@ def test_notify_mode_waits_for_the_user():
 def test_restart_request_starts_discord_after_the_update():
     h = Home(mode="notify")
     w = Web()
-    h.request("restart")
+    h.request("restart", **SHOWN)
     assert h.tick(w) == "exit"
     assert "--restart" in h.started[0][1]
 
@@ -532,7 +535,7 @@ def test_an_applier_that_dies_at_once_keeps_the_watcher():
 def test_restart_with_a_staged_release_does_not_wait_for_the_network():
     h = Home(mode="notify")
     w = Web()
-    h.request("install")
+    h.request("install", **SHOWN)
     busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
     assert h.tick(w, procs=busy) is None and h.state()["state"] == "staged"
 
@@ -542,7 +545,7 @@ def test_restart_with_a_staged_release_does_not_wait_for_the_network():
         def open(self, url, timeout=60):
             self.asked.append(url)
             raise OSError("network down")
-    h.request("restart")
+    h.request("restart", **SHOWN)
     assert h.tick(Down()) == "exit" and Down.asked == []
     assert "--restart" in h.started[0][1]
 
@@ -566,7 +569,7 @@ def test_notify_keeps_a_wanted_release_through_a_failed_check():
     h = Home(mode="notify")
     w = Web()
     busy = {42: os.path.join(h.paths.builds, "phoenix-2.0.7", "Discord.exe")}
-    h.request("install")
+    h.request("install", **SHOWN)
     h.tick(w, procs=busy)
     assert h.state()["state"] == "staged" and h.state()["wanted"]
     h.request("check")
@@ -582,7 +585,7 @@ def test_notify_keeps_a_wanted_release_through_a_failed_check():
 def test_notify_keeps_a_wanted_release_through_a_retry_window():
     h, w = _staged_home()
     st = h.state()
-    st.update(mode="notify", wanted=True)
+    st.update(mode="notify", wanted=True, wanted_for=dict(SHOWN))
     updater.save_state(h.paths, st)
     h.cfg["updates"] = "notify"
     updater.apply_update(h.paths, "0.15.0", run=lambda c: 1, start=h.start, procs={})
@@ -684,10 +687,23 @@ def test_a_paused_yes_does_not_follow_discord_to_another_build():
     assert h.started == []
 
 
-def test_an_unscoped_wish_outside_a_pause_still_installs_in_notify_mode():
+def test_a_page_request_without_its_release_installs_nothing_in_notify_mode():
     h = Home(mode="notify")
-    h.request("install")                                              # the Updater page's Update now
-    assert h.tick(Web()) == "exit"
+    w = Web()
+    h.request("install")                                              # (an older page: no release named)
+    assert h.tick(w) is None and w.asked                              # only a check
+    st = h.state()
+    assert st["state"] == "available" and not st.get("wanted") and not os.path.exists(h.paths.updates), st
+    h.request("install", **SHOWN)                                     # the Updater page's Update now
+    assert h.tick(w) == "exit"
+    # a wish left without its release (an older Cinder's) installs nothing either
+    h, w = _staged_home()
+    h.cfg["updates"] = "notify"
+    st = h.state()
+    st.update(wanted=True)
+    st.pop("wanted_for", None)
+    updater.save_state(h.paths, st)
+    assert h.tick(w, now=time.time() + 60) is None and not h.started and not h.state().get("wanted")
 
 
 def test_another_build_of_the_staged_version_is_staged_again_before_it_goes_in():
@@ -913,6 +929,72 @@ def test_the_patch_runs_unpaused_and_a_rollback_pauses_again():
                          start=h.start, procs={})
     assert seen == [{"source": "x"}]                                 # --build-only patches, not "paused"
     assert updater.read_json(h.paths.config) == {"paused": "phoenix-2.0.7", "source": "x"}
+
+
+def test_repause_leaves_missing_damaged_or_edited_config_alone():
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as home:
+        paths = updater.Paths(home)
+        config = Path(home) / "launcher.json"
+        updater.repause(paths, "2.0.7")
+        assert not config.exists()
+        for data in (b"", b'{"source": "x",', b"[]", b"null", b"\xff", b'{"paused":"2.0.8"}'):
+            config.write_bytes(data)
+            updater.repause(paths, "2.0.7")
+            assert config.read_bytes() == data
+        config.write_text('{"source":"changed"}', encoding="utf-8-sig")
+        updater.repause(paths, "2.0.7")
+        assert updater.read_json(paths.config) == {"source": "changed", "paused": "2.0.7"}
+
+
+def test_a_config_with_a_byte_order_mark_is_unpaused_too():
+    h, _ = _staged_home()
+    with open(h.paths.config, "w", encoding="utf-8-sig") as f:
+        f.write('{"paused": "2.0.7", "source": "x"}')
+    seen = []
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: seen.append(updater.read_json(h.paths.config)) or 0,
+                         start=h.start, procs={})
+    assert seen == [{"source": "x"}]
+
+
+def test_interrupted_unpause_has_a_recovery_record():
+    h, _ = _staged_home()
+    cfg = {"paused": "phoenix-2.0.7", "source": "x"}
+    write = updater.write_json
+    write(h.paths.config, cfg)
+
+    def cut(path, value):
+        write(path, value)
+        if path == h.paths.config:
+            raise SystemExit("interrupted immediately after config write")
+
+    with mock.patch.object(updater, "write_json", cut):
+        try:
+            updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={})
+        except SystemExit:
+            pass
+    assert updater.read_json(h.paths.config) == {"source": "x"}
+    assert h.state()["applying"]["paused"] == cfg["paused"]
+    updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, roll_back_only=True)
+    assert updater.read_json(h.paths.config) == cfg
+
+
+def test_failed_pause_record_stops_before_build():
+    h, _ = _staged_home()
+    cfg = {"paused": "phoenix-2.0.7"}
+    updater.write_json(h.paths.config, cfg)
+    save = updater.save_state
+    builds = []
+
+    def fail_record(paths, st):
+        if st.get("applying", {}).get("paused"):
+            return False
+        return save(paths, st)
+
+    with mock.patch.object(updater, "save_state", fail_record):
+        updater.apply_update(h.paths, "0.15.0", run=lambda c: builds.append(c), start=h.start, procs={})
+    assert not builds and updater.read_json(h.paths.config) == cfg
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
 
 
 def test_a_killed_applier_pauses_again():
@@ -1149,6 +1231,127 @@ def test_an_interrupted_swap_is_recovered():
     assert updater.recover(h.paths) and h.read("app", "Cinder.exe") == b"MZ Cinder old"
     assert not updater.recover(h.paths)
 
+
+# ---------------------------------------------------------------- a yes from the page is for the release it showed
+
+class Racing(Web):
+    """A Web whose manifest read runs a step first (the user clicks while the check is under way)."""
+
+    def __init__(self, during, **kw):
+        super().__init__(**kw)
+        self.during = during
+
+    def open(self, url, timeout=60):
+        if url == BASE + "/manifest.json" and self.during:
+            self.during, during = None, self.during
+            during()
+        return super().open(url, timeout)
+
+
+BUSY = {42: "C:/x/phoenix-2.0.7/Discord.exe"}   # (a Discord with Cinder open: nothing installs now)
+
+
+def test_an_install_clicked_during_a_check_is_for_the_offer_on_screen():
+    for request in ({}, SHOWN):   # an older page (no release named), and the page now
+        h = Home(mode="notify")
+        h.tick(Web(), procs=BUSY)   # 0.15.0+def offered, on the Updater page
+        assert h.state()["state"] == "available"
+        # the watcher's check reads the manifest (0.15.0 published again as +new) as the user clicks
+        h.tick(Racing(lambda: h.request("install", **request), build="0.15.0+new"), procs=BUSY,
+               now=time.time() + updater.CHECK_EVERY + 1)
+        assert h.tick(Web(build="0.15.0+new"), now=time.time() + updater.CHECK_EVERY + 2) is None, request
+        st = h.state()
+        assert not st.get("wanted") and st["state"] == "available" and st["latest_build"] == "0.15.0+new", (request, st)
+        assert not h.started and not os.path.exists(h.paths.updates)
+        # the page shows +new now; Update now for it installs it
+        h.request("install", version="0.15.0", build="0.15.0+new")
+        assert h.tick(Web(build="0.15.0+new", zipdata=app_zip(b"newer build")), now=time.time() + updater.CHECK_EVERY + 3) == "exit"
+        assert updater.staged(h.paths, "0.15.0")["build"] == "0.15.0+new"
+
+
+def _wanted_but_not_downloaded():
+    """notify: 0.15.0+def asked for on the page, its download broken (failed, tried again later)."""
+    h = Home(mode="notify")
+    w = Web()
+    w.files["vpcore-windows-x86_64.dll"] = b"X" * len(w.files["vpcore-windows-x86_64.dll"])
+    h.request("install", **SHOWN)
+    assert h.tick(w) is None and h.state()["state"] == "failed" and h.state()["wanted"]
+    return h
+
+
+def test_a_yes_does_not_carry_over_to_a_later_release():
+    h = _wanted_but_not_downloaded()
+    later = Web(version="0.16.0")
+    assert h.tick(later, now=time.time() + updater.RETRY_EVERY + 60) is None
+    st = h.state()
+    assert st["latest"] == "0.16.0" and st["state"] == "available" and not st.get("wanted"), st
+    assert not h.started and updater.staged(h.paths, "0.16.0") is None
+
+
+def test_a_yes_is_not_for_a_republished_build():
+    h = _wanted_but_not_downloaded()
+    again = Web(build="0.15.0+new", zipdata=app_zip(b"newer build"))
+    assert h.tick(again, now=time.time() + updater.RETRY_EVERY + 60) is None
+    st = h.state()
+    assert st["latest_build"] == "0.15.0+new" and st["state"] == "available" and not st.get("wanted"), st
+    assert not h.started and updater.staged(h.paths, "0.15.0") is None
+
+
+def test_a_yes_before_the_first_check_is_kept_for_it():
+    # the page's (no check yet: update.json names nothing)
+    h = Home(mode="notify")
+    h.request("install", **SHOWN)
+    assert h.tick(Web()) == "exit"
+    # ask()'s yes while paused, update.json gone meanwhile (a reinstall): kept for the check too
+    h = _paused_home()
+    h.request("install", **APPROVAL)
+    assert h.tick(Web()) == "exit"
+    # and for another build than that check finds: nothing
+    h = Home(mode="notify")
+    h.request("install", version="0.15.0", build="0.15.0+other")
+    assert h.tick(Web()) is None and not h.started and not h.state().get("wanted")
+
+# ---------------------------------------------------------------- update-request.json, taken once
+
+def _taking(h):
+    d = os.path.dirname(h.paths.request)
+    return sorted(n for n in os.listdir(d) if n.endswith(getattr(updater, "TAKING", ".taking")))
+
+
+def test_an_empty_queue_takes_nothing():
+    h = Home(mode="notify")
+    assert updater.take_request(h.paths) is None and updater.take_request(h.paths, full=True) == (None, {})
+    assert not os.path.exists(h.paths.request) and _taking(h) == []
+
+
+def test_an_install_written_while_an_earlier_check_is_read_is_kept():
+    h = Home(mode="notify")
+    h.request("check")
+    read, clicked = updater.read_json, []
+
+    def click_meanwhile(path):   # the Updater page's Update now, between the read and the removal
+        body = read(path)
+        if os.path.basename(path).startswith("update-request.json") and not clicked:
+            clicked.append(path)
+            h.request("install", **SHOWN)
+        return body
+    updater.read_json = click_meanwhile
+    try:
+        assert updater.take_request(h.paths) == "check"
+    finally:
+        updater.read_json = read
+    assert updater.take_request(h.paths, full=True) == ("install", {"action": "install", **SHOWN})
+    assert not os.path.exists(h.paths.request) and _taking(h) == []
+
+
+def test_a_request_left_taken_by_a_round_that_died_is_cleaned_up():
+    h = Home(mode="notify")
+    old = f"{h.paths.request}.{int(time.time()) - 600 - 5}.dead.taking"
+    new = f"{h.paths.request}.{int(time.time())}.reading.taking"   # another round's, now
+    for p in (old, new):
+        updater.write_json(p, {})
+    assert updater.take_request(h.paths) is None
+    assert not os.path.exists(old) and os.path.exists(new)
 
 if __name__ == "__main__":
     fails = 0

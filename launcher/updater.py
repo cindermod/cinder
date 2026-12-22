@@ -29,7 +29,7 @@ The applier holds update.lock while it swaps app\\ and patches; update.json "app
 what it was doing, so a round after a crash can finish the rollback (handoff_rollback). Between the
 swap's two renames there is no app\\ and nothing that could look: way_back() covers that moment.
 """
-import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
+import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -86,7 +86,7 @@ class Paths:
 
 def read_json(path):
     try:
-        with open(path, encoding="utf-8") as f:
+        with open(path, encoding="utf-8-sig") as f:   # (an editor may have added the mark: still a whole file)
             v = json.load(f)
     except (OSError, ValueError):
         return {}
@@ -403,6 +403,8 @@ def save_state(paths, st):
             write_json(paths.state, st)
     except OSError as e:
         _warn("could not save %s: %s", paths.state, e)
+        return False
+    return True
 
 
 def update_state(paths, fn):
@@ -454,14 +456,35 @@ def held_off(st, version, now):
     return until > now and (who is None or who == version)
 
 
-def take_request(paths, full=False):
+TAKING = ".taking"     # update-request.json.<time>.<id>.taking: a request a round has taken
+TAKING_STALE = 600    # seconds: one this old was left by a round that died while reading it
+
+
+def take_request(paths, full=False, now=None):
     """The runtime's request ("check", "install", "restart"), removed once read; None if none.
-    full: (action, the request as read), for the scope an approval names (approval_of)."""
-    req = read_json(paths.request)
-    if not req and not os.path.exists(paths.request):
-        return (None, {}) if full else None
+    full: (action, the request as read), for the scope an approval names (approval_of).
+    The file is first renamed to a name of this round's own (atomic): a request the runtime writes
+    while it is read stays in update-request.json for the next round instead of being removed
+    unread. Taken files left by a round that died (by the time in their name) are removed."""
+    now = time.time() if now is None else now
+    d, base = os.path.split(paths.request)
     with contextlib.suppress(OSError):
-        os.remove(paths.request)
+        for name in os.listdir(d):
+            if name.startswith(base + ".") and name.endswith(TAKING):
+                with contextlib.suppress(ValueError, OSError):
+                    if now - int(name[len(base) + 1:].split(".")[0]) > TAKING_STALE:
+                        os.remove(os.path.join(d, name))
+    mine = f"{paths.request}.{int(now)}.{uuid.uuid4().hex}{TAKING}"
+    try:
+        os.replace(paths.request, mine)
+    except OSError:   # none waiting (or being written just now: the next round takes it)
+        return (None, {}) if full else None
+    try:
+        req = read_json(mine)
+    finally:
+        with contextlib.suppress(OSError):
+            os.remove(mine)
+    req = req if isinstance(req, dict) else {}
     a = req.get("action")
     a = a if a in ("check", "install", "restart") else None
     return (a, req) if full else a
@@ -824,16 +847,36 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
             return None
         check(paths, cfg, record, discord_build, opener, now)   # "off" still answers Check for Updates
         return None
-    if req in ("install", "restart"):
-        st["wanted"] = True   # notify mode: the user asked for this update; it goes in when Discord closes
+    fresh = False   # a yes this round: tested after this round's check (which may be the first)
+    if req in ("install", "restart") and mode == "auto":
+        st["wanted"] = True   # (auto installs anyway; the wish also lets a restart through a hold-off)
         scope = {k: req_body.get(k) for k in ("version", "build", "discord")}
         if all(isinstance(v, str) and v for v in scope.values()):
-            st["wanted_for"] = scope   # a yes to ask(): for that release and Discord build only
+            st["wanted_for"] = scope
         else:
             st.pop("wanted_for", None)
         if req == "restart":
             st["restart"] = True
         save_state(paths, st)
+    elif req in ("install", "restart"):
+        # notify mode: a yes is for the release it names, exactly its build: the Updater page and
+        # its notices send the version and build they showed, ask() also the Discord build. One that
+        # names none is a yes to nothing (update.json may have changed since it was drawn: a check
+        # can find another build meanwhile) and only starts a check.
+        scope = {k: req_body.get(k) for k in ("version", "build")}
+        if all(isinstance(v, str) and v for v in scope.values()):
+            d = req_body.get("discord")
+            if isinstance(d, str) and d:
+                scope["discord"] = d   # a yes to ask(): for that Discord build too
+            st["wanted"] = True   # it goes in when Discord closes
+            st["wanted_for"] = scope
+            if req == "restart":
+                st["restart"] = True
+            save_state(paths, st)
+            fresh = True
+        else:
+            _log("an %s request that names no release: nothing is installed for it, checking", req)
+            req = "check"
     # Paused for this Discord build (stock Discord runs, with no Updater page): the release
     # manifest is not signed yet, so in notify mode only a yes to ask() for this very release and
     # Discord build installs. A wish without that scope (left by an older Cinder) or for another
@@ -843,22 +886,33 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
     paused = str(cfg.get("paused") or "").removeprefix("phoenix-")
     paused_here = bool(paused) and paused == discord_build and mode != "auto"
 
-    # A scoped wish (a yes to ask()) is checked in notify mode also once the pause no longer matches
-    # (Discord moved on to another build while the question was open); an unscoped one outside a
-    # pause is the Updater page's and stays as it is.
+    # In notify mode a wish counts only while it is for the release update.json names: exactly its
+    # version and build, and the Discord build when it names one (a yes to ask(), which while
+    # paused must name it). One without its release (left by an older Cinder) or for another
+    # release or build is dropped; the page then shows the new offer (ask() asks again).
+    def approved(st):
+        wf = st.get("wanted_for")
+        if not st.get("wanted") or not isinstance(wf, dict):
+            return False
+        a = approval_of(st, discord_build)
+        if paused_here:
+            return wf == a
+        return wf.get("version") == a["version"] and wf.get("build") == a["build"] \
+            and wf.get("discord", a["discord"]) == a["discord"]
+
     def drop_unapproved(st):
-        scoped = paused_here or (mode != "auto" and st.get("wanted_for"))
-        if scoped and st.get("wanted") and st.get("wanted_for") != approval_of(st, discord_build):
+        if mode != "auto" and (st.get("wanted") or st.get("wanted_for")) and not approved(st):
             for k in ("wanted", "wanted_for", "restart"):
                 st.pop(k, None)
             save_state(paths, st)
 
-    drop_unapproved(st)
+    if not fresh:
+        drop_unapproved(st)
     every = RETRY_EVERY if st.get("state") == "failed" else CHECK_EVERY
     # A complete stage that is wanted waits only for Discord to close: no check in between (a
     # failed or newer check must not hold up a restart the user asked for, with Discord closed).
     ready = st.get("state") == "staged" and st.get("latest") and staged_latest(paths, st) \
-        and (mode == "auto" or st.get("wanted")) and not held_off(st, st["latest"], now)
+        and (mode == "auto" or approved(st)) and not held_off(st, st["latest"], now)
     due = req == "check" or (not ready and (req is not None or now - float(st.get("checked_at") or 0) >= every))
     m = fbase = None
     if due or st["state"] == "checking":
@@ -870,7 +924,7 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         st["asked"] = approval   # one question per release and Discord build, also when the answer is no
         save_state(paths, st)
         ask(approval)
-    want = mode == "auto" or bool(st.get("wanted"))
+    want = mode == "auto" or approved(st)
     if st.get("state") == "available" and want and not st.get("error") and m:
         try:
             stage(paths, m, fbase, opener)
@@ -1263,20 +1317,21 @@ def set_installed(paths, build):
     set_display_version(paths, build)
 
 
-def unpause(paths, s):
+def unpause(paths, s, st):
     """launcher.json "paused" (Cinder waits for a release that supports this Discord build) goes when
     the release being installed lists that build. Returns the value removed (for repause), or None."""
-    try:
-        cfg = read_json(paths.config)
-        raw = cfg.get("paused")
-        p = str(raw or "").removeprefix("phoenix-")
-        if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
-            del cfg["paused"]
-            write_json(paths.config, cfg)
-            _log("Cinder supports Discord %s now: no longer paused", p)
-            return raw
-    except OSError as e:
-        _warn("could not update launcher.json: %s", e)
+    cfg = read_json(paths.config)
+    raw = cfg.get("paused")
+    p = str(raw or "").removeprefix("phoenix-")
+    if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
+        # A crash after the config write must still leave a usable rollback record.
+        st["applying"]["paused"] = raw
+        if not save_state(paths, st):
+            raise OSError("could not save the previous pause for rollback")
+        del cfg["paused"]
+        write_json(paths.config, cfg)
+        _log("Cinder supports Discord %s now: no longer paused", p)
+        return raw
     return None
 
 
@@ -1285,11 +1340,18 @@ def repause(paths, raw):
     if not raw:
         return
     try:
-        cfg = read_json(paths.config)
+        # unpause() removed one key from an existing object. A missing file or
+        # a partial write during rollback is not an empty configuration.
+        with open(paths.config, encoding="utf-8-sig") as f:
+            cfg = json.load(f)
+        if not isinstance(cfg, dict):
+            raise ValueError("expected an object")
+        if "paused" in cfg:  # someone changed it after unpause()
+            return
         cfg["paused"] = raw
         write_json(paths.config, cfg)
-    except OSError as e:
-        _warn("could not update launcher.json: %s", e)
+    except (OSError, ValueError) as e:
+        _warn("could not restore the pause in launcher.json: %s", e)
 
 def set_display_version(paths, build):
     """Apps & Features shows the installed version (install.ps1 Register-Cinder wrote the key)."""
@@ -1382,11 +1444,9 @@ def _apply(paths, version, run, procs, discord_build):
     save_state(paths, st)
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
-    was_paused = unpause(paths, s)
-    if was_paused:   # an applier killed during the patch: the rollback (_finish_rollback) pauses again
-        st["applying"]["paused"] = was_paused
-        save_state(paths, st)
+    was_paused = None
     try:
+        was_paused = unpause(paths, s, st)
         rc = run([app_exe, "--build-only"])
     except Exception as e:   # the patch's own process could not run, or ran too long
         _warn("--build-only: %s", e)

@@ -1,0 +1,126 @@
+# Unit test of install.ps1's Restore-EntryPoints for Discord's shortcuts: the backup goes back; without
+# one the shortcut starts Discord itself; what cannot be put back stays in the record, with the reason.
+# A broken or missing record is not "nothing to do": what really opens Cinder counts. Loads the functions
+# from the script's syntax tree and runs them on real .lnk files in a temp folder and a registry key of
+# its own.
+# Even so: run it in a VM or the Windows Sandbox, not on a PC with files that matter.
+#   powershell -NoProfile -ExecutionPolicy Bypass -File install/tests/test_restore_shortcuts.ps1
+Set-StrictMode -Version 2
+$ErrorActionPreference = 'Stop'
+$ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
+foreach ($name in 'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop') {
+    $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
+    . ([scriptblock]::Create($f.Extent.Text))
+}
+$f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq '$DiscordLnks' }, $true)
+. ([scriptblock]::Create($f.Extent.Text))
+function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }
+function Short([string]$Path) { return $Path }
+function Get-RegValue([string]$Key, [string]$Name) { try { return (Get-ItemProperty -LiteralPath $Key -Name $Name -ErrorAction Stop).$Name } catch { return $null } }
+$DryRun = $false
+$fail = 0
+function Check([string]$Name, $Got, $Want) {
+    if ("$Got" -eq "$Want") { "PASS: $Name" } else { "FAIL: $Name`n   got  $Got`n   want $Want"; $script:fail++ }
+}
+$top = Join-Path ([IO.Path]::GetTempPath()) ('cinder-restore-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
+New-Item -ItemType Directory -Force -Path $top | Out-Null
+$top = (Get-Item -LiteralPath $top).FullName
+$script:AppDir = "$top\Cinder\app"; $script:DiscordDir = "$top\Discord"; $script:AppExe = 'Discord.exe'; $script:LCfg = @{}
+$script:CinderHome = "$top\Cinder"; $script:Side = 'stable'
+$script:ProgramsDir = "$top\programs"; $script:DesktopDir = "$top\desktop"; $script:TaskbarDir = "$top\taskbar"
+$reg = 'HKCU:\Software\' + (Split-Path -Leaf $top)
+$script:ProtoRoot = "$reg\discord"; $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"; $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
+function Url([string]$Command) {
+    foreach ($k in @($script:ProtoKey, $Command), @($script:ProtoIcon, $Command)) { New-Item -Path $k[0] -Force | Out-Null; Set-ItemProperty -LiteralPath $k[0] -Name '(default)' -Value $k[1] }
+}
+function UrlNow { $c = (Proto-Now).command; if ($null -eq $c) { return 'none' }; return $c.Replace("$top\", '') }
+$lnk = "$top\Discord.lnk"; $backup = "$top\Cinder\takeover\shortcut-1.lnk"
+function Put([string]$File) { New-Item -ItemType Directory -Force -Path (Split-Path $File) | Out-Null; [IO.File]::WriteAllText($File, 'x') }
+# a Discord.lnk that Cinder took over, with DISCORD files there, and its backup or not
+function Taken([string[]]$Discord, [bool]$WithBackup) {
+    Get-ChildItem -LiteralPath $top -Force | Remove-Item -Recurse -Force
+    Put "$script:AppDir\Cinder.exe"
+    foreach ($d in $Discord) { Put "$script:DiscordDir\$d" }
+    New-Shortcut $lnk "$script:AppDir\Cinder.exe" '' $script:AppDir 'Discord with Cinder' $null
+    if ($WithBackup) { New-Shortcut $backup 'C:\Windows\notepad.exe' 'before' $top 'the original' $null }
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = $backup }, @{ kind = 'protocol' }) }
+}
+function Now { $s = Read-Shortcut $lnk; return ("$($s.target) $($s.args)".Trim()).Replace("$top\", '') }
+function State { return "$(Now) | kept $(@($script:Record['takeover']).Count) | $($script:NotBack.Count) not back" }
+try {
+    Taken @('Discord.exe') $true; $null = Restore-EntryPoints
+    Check 'the backup goes back' (State) 'C:\Windows\notepad.exe before | kept 0 | 0 not back'
+    Taken @('Discord.exe', 'Update.exe', 'phoenix-2.0.9\Discord.exe') $false; $null = Restore-EntryPoints
+    Check 'no backup: Discord''s own exe' (State) 'Discord\Discord.exe | kept 0 | 0 not back'
+    Taken @('Update.exe') $false; $null = Restore-EntryPoints
+    Check 'only its updater there' (State) 'Discord\Update.exe --processStart Discord.exe | kept 0 | 0 not back'
+    Taken @('phoenix-2.0.9\Discord.exe') $false; $null = Restore-EntryPoints
+    Check 'only the new app there' (State) 'Discord\phoenix-2.0.9\Discord.exe | kept 0 | 0 not back'
+
+    Taken @() $false; $null = Restore-EntryPoints
+    Check 'no backup and no Discord: kept' (State) 'Cinder\app\Cinder.exe | kept 1 | 1 not back'
+    Check 'and it says what to do' ($script:NotBack[0]) "${lnk}: its backup is gone and Discord is not installed: install Discord, or delete this shortcut"
+    Remove-Item -LiteralPath $lnk; $null = Restore-EntryPoints
+    Check 'the second try, the shortcut deleted' (State) ' | kept 0 | 0 not back'
+
+    Taken @('Discord.exe') $true
+    $held = [IO.File]::Open($lnk, 'Open', 'ReadWrite', 'None')
+    try { $null = Restore-EntryPoints } finally { $held.Dispose() }
+    Check 'in use: kept, with its backup' "$(State) | $(Test-Path -LiteralPath $backup)" 'Cinder\app\Cinder.exe | kept 1 | 1 not back | True'
+    $null = Restore-EntryPoints
+    Check 'the second try' (State) 'C:\Windows\notepad.exe before | kept 0 | 0 not back'
+
+    Taken @('Discord.exe') $false; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'mine' $top 'changed since' $null; $null = Restore-EntryPoints
+    Check 'one that no longer points at Cinder stays' (State) 'C:\Windows\notepad.exe mine | kept 0 | 0 not back'
+
+    # opens fine, but is no shortcut that can be read: not known to be Cinder's, so left alone
+    foreach ($how in 'text', 'empty', 'cut off') {
+        Taken @('Discord.exe') $true
+        $bytes = [IO.File]::ReadAllBytes($lnk)
+        $new = @{ 'text' = [byte[]](104, 105); 'empty' = (New-Object byte[] 0); 'cut off' = [byte[]]$bytes[0..90] }[$how]
+        [IO.File]::WriteAllBytes($lnk, $new)
+        $was = [Convert]::ToBase64String([IO.File]::ReadAllBytes($lnk)); $null = Restore-EntryPoints
+        Check "unreadable ($how): left alone, kept, said" "$([Convert]::ToBase64String([IO.File]::ReadAllBytes($lnk)) -ceq $was) | kept $(@($script:Record['takeover']).Count) | $(Test-Path -LiteralPath $backup) | $($script:NotBack[0].Replace("$top\", ''))" 'True | kept 1 | True | Discord.lnk: it cannot be read, so it is not known where it points: delete it if you do not need it'
+    }
+    Taken @('Update.exe') $false; New-Item -ItemType Directory -Force -Path "$script:DiscordDir\Discord.exe" | Out-Null; $null = Restore-EntryPoints
+    Check 'a folder called Discord.exe is not Discord' (State) 'Discord\Update.exe --processStart Discord.exe | kept 0 | 0 not back'
+
+    # a backup that is no shortcut is not written over the live one, and stays
+    foreach ($how in 'empty', 'text', 'points at Cinder') {
+        Taken @('Discord.exe') $true
+        if ($how -eq 'points at Cinder') { New-Shortcut $backup "$script:AppDir\Cinder.exe" '' $top 'x' $null } else { [IO.File]::WriteAllText($backup, $(if ($how -eq 'text') { 'hi' } else { '' })) }
+        $was = [Convert]::ToBase64String([IO.File]::ReadAllBytes($backup)); $null = Restore-EntryPoints
+        Check "a bad backup ($how): nothing is replaced or lost" "$(State) | $([Convert]::ToBase64String([IO.File]::ReadAllBytes($backup)) -ceq $was)" 'Cinder\app\Cinder.exe | kept 1 | 1 not back | True'
+        Move-Item -LiteralPath $backup "$backup.aside"; $null = Restore-EntryPoints
+        Check "moved away ($how): Discord's own" (State) 'Discord\Discord.exe | kept 0 | 0 not back'
+    }
+    # a record that names a file outside Cinder's folder: it can be read, but is not Cinder's to delete
+    Taken @('Discord.exe') $false; New-Shortcut "$top\mine.lnk" 'C:\Windows\notepad.exe' 'mine' $top 'x' $null
+    $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\mine.lnk" }) }; $null = Restore-EntryPoints
+    Check 'a backup outside takeover is not deleted' "$(State) | $(Test-Path -LiteralPath "$top\mine.lnk")" 'C:\Windows\notepad.exe mine | kept 0 | 0 not back | True'
+    # Discord rewrote its shortcut: that stays, and Cinder's old copy goes
+    Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
+    Check 'changed since: the copy goes' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | False'
+
+    # the record is broken or missing (read as empty), or knows only some of them
+    foreach ($record in @{}, @{ takeover = $null }, @{ takeover = @(@{ kind = 'protocol' }) }) {
+        Taken @('Discord.exe') $false
+        foreach ($d in 'programs', 'programs\Discord Inc', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+        foreach ($d in 'programs\Discord Inc', 'taskbar') { New-Shortcut "$top\$d\Discord.lnk" "$script:AppDir\Cinder.exe" '' $top 'x' $null }
+        New-Shortcut "$top\desktop\Discord.lnk" 'C:\Windows\notepad.exe' '' $top 'the user''s' $null
+        [IO.File]::WriteAllText("$top\programs\Discord.lnk", 'not ours, not readable')
+        $script:Record = $record; Url "`"$script:CinderHome\builds\phoenix-2.0.9\Discord.exe`" --url -- `"%1`""
+        $null = Restore-EntryPoints
+        $got = foreach ($d in 'programs\Discord Inc', 'taskbar', 'desktop') { (Read-Shortcut "$top\$d\Discord.lnk").target.Replace("$top\", '') }
+        Check 'no record: whatever opens Cinder opens Discord again' "$($got -join ', ') | $($script:NotBack.Count) not back | $(UrlNow)" 'Discord\Discord.exe, Discord\Discord.exe, C:\Windows\notepad.exe | 0 not back | "Discord\Discord.exe" --url -- "%1"'
+    }
+    Remove-Item -LiteralPath $script:DiscordDir -Recurse -Force; New-Shortcut "$top\taskbar\Discord.lnk" "$script:AppDir\Cinder.exe" '' $top 'x' $null
+    $script:Record = @{}; $null = Restore-EntryPoints
+    Check 'no record and no Discord: not done' "$($script:NotBack.Count) not back | kept $(@($script:Record['takeover']).Count)" '1 not back | kept 1'
+    Url "`"$script:CinderHome\app\Cinder.exe`""; Restore-Protocol
+    Check 'links without Discord: removed' (UrlNow) 'none'
+    Url "`"$script:CinderHome\ptb\app\Cinder.exe`""; Restore-Protocol
+    Check 'links of Cinder PTB stay' (UrlNow) '"Cinder\ptb\app\Cinder.exe"'
+} finally { Remove-Item -LiteralPath $reg -Recurse -Force -ErrorAction SilentlyContinue; Remove-Item -LiteralPath $top -Recurse -Force -ErrorAction SilentlyContinue }
+exit $fail
