@@ -245,7 +245,9 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    // label: for a host whose own buttons have one that is read out (phones).
+    const label = click && typeof p["aria-label"] === "string" ? p["aria-label"] : undefined;
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined, label });
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
