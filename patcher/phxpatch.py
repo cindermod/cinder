@@ -580,10 +580,10 @@ def _gateway_ws(img):
                     and body[j + 2].mnemonic == "mov"):
                 continue
             m1 = re.fullmatch(r"rax, (0x[0-9a-f]+)", body[j + 1].op_str)
-            m2 = re.fullmatch(r"ecx, (\d+)", body[j + 2].op_str)
-            if not m1 or not m2 or not 0x10 <= int(m1.group(1), 16) <= 0x40 or not 5 <= int(m2.group(1)) <= 12:
+            m2 = re.fullmatch(r"ecx, (0x[0-9a-f]+|\d+)", body[j + 2].op_str)   # capstone: 9, then 0xa
+            if not m1 or not m2 or not 0x10 <= int(m1.group(1), 16) <= 0x40 or not 5 <= int(m2.group(1), 0) <= 12:
                 continue
-            base, kinds = int(m1.group(1), 16), int(m2.group(1))
+            base, kinds = int(m1.group(1), 16), int(m2.group(1), 0)
             lea = next((x for x in body[j + 3:j + 8] if x.mnemonic == "lea" and "rip" in x.op_str), None)
             if lea is None:
                 continue
@@ -1334,6 +1334,16 @@ def _rest_future(img):
     return r
 
 
+def sym_rest_future_drop(img):
+    """The drop function in the request future's vtable. Rust leaves that entry 0 for a type with
+    nothing to drop: 0 - ImageBase is no address of the image, and would stop the whole scan where
+    symbols() reads the function's first bytes."""
+    drop = _rest_future(img)["drop"]
+    if not img.text_rva <= drop < img.text_rva + len(img.text):
+        raise PatchError("rest_future_drop: the request future's vtable has no drop function")
+    return drop
+
+
 def sym_rest_request(img):
     """rest_request(&Client, *Method, path ptr, path len, Option<&Value>, &RequestOpts) -> Pin<Box<dyn Future>>:
     the one caller of the function that boxes the future (the only code referencing its vtable)."""
@@ -1747,7 +1757,7 @@ SYMBOLS = [
     ("loading_tip_text", sym_loading_tip_text, "discord.exe"),
     ("rest_encode_body", sym_rest_encode_body, "discord.exe"),
     ("rest_future_poll", lambda img: _rest_future(img)["poll"], "discord.exe"),
-    ("rest_future_drop", lambda img: _rest_future(img)["drop"], "discord.exe"),
+    ("rest_future_drop", sym_rest_future_drop, "discord.exe"),
     ("settings_sidebar", lambda img: _settings(img)["sidebar"], "discord.exe"),
     ("settings_page_vec", lambda img: _settings(img)["vec"], "discord.exe"),
     ("settings_page_icons", lambda img: _settings(img)["icons"], "discord.exe"),
