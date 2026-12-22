@@ -8,13 +8,14 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const stored = new Map();
 let now = 1000;
 const patches = [], logs = [];
+let signedIn = "1", restAs = null;   // whose requests go out: the account signed in, or (between two) another
 let enabled = true, remote = null;   // remote: the status GET settings-proto/1 answers with (null: none)
 const C = bootCinder({
     now: () => now, pluginEnabled: () => enabled, log: (level, msg) => logs.push(String(msg)),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     rest: (id, method, url, body) => {
         patches.push(`${method} ${url} ${body}`);
-        const res = method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
+        const res = method === "GET" && url === "/users/@me" ? { id: restAs ?? signedIn } : method === "GET" && url === "/users/@me/settings-proto/1" ? { settings: remote === null ? undefined : proto(remote) } : {};
         setImmediate(() => globalThis.__cinderRestDone(id, "200", JSON.stringify(res), ""));
         return true;
     },
@@ -26,7 +27,7 @@ const b64 = bytes => Buffer.from(bytes).toString("base64");
 const proto = status => encodeStatus(status);
 const GAME = { type: 0, name: "osu!", application_id: "367827983903490050" };
 const CUSTOM = { type: 4, name: "Custom Status", state: "hi" };
-const flush = () => new Promise(r => setImmediate(r));
+const flush = async () => { for (let i = 0; i < 6; i++) await new Promise(r => setImmediate(r)); };
 // Phoenix sends a presence: what goes out ("same" = unchanged).
 const presence = async (status, activities) => {
     const r = C.intercept("send:3", JSON.stringify({ op: 3, d: { status, since: 0, activities, afk: false } }));
@@ -145,7 +146,7 @@ await presence("online", []);
 check("on again, the game stops: nothing more", await after(3000), []);
 
 // ---- another account signs in while a game runs: nothing of the old one's status is used for it
-const ready = (id, status) => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, user_settings_proto: status && proto(status), guilds: [] } }));
+const ready = (id, status) => { signedIn = id; return C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, user_settings_proto: status && proto(status), guilds: [] } })); };
 const identify = async (status, activities) => {
     C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status, since: 0, activities, afk: false } } }));
     await flush();
@@ -212,6 +213,12 @@ check("... and is made then", await after(3000), ["online"]);
 check("the game ends while account 1 is away", await playingAs("1"), ["dnd"]);
 await identify("dnd", []); ready("1", "dnd");
 check("... its status is put back after READY", await after(3000), ["online"]);
+
+check("the game ends as account 1 signs out", [await playingAs("1"), await presence("dnd", [])], [["dnd"], "same"]);
+restAs = "2";
+check("requests go out as account 2 already, before its sign-in is seen: nothing is written", await after(3000), []);
+restAs = null; ready("2", "invisible");
+check("... nor later", await after(3000), []);
 
 check("switched off between sign-in and READY", [await playingAs("1"), (await identify("idle", []), patches.length = 0, enabled = false, C.syncOne("AutoDNDWhilePlaying"), await flush(), patches.filter(p => p.startsWith("PATCH ")).length)], [["dnd"], 0]);
 enabled = true; C.syncOne("AutoDNDWhilePlaying");

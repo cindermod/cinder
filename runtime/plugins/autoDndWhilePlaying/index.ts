@@ -23,7 +23,7 @@ import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { accountGeneration } from "cinder/stores";
-import { RestAPI } from "@webpack/common";
+import { RestAPI, UserStore } from "@webpack/common";
 
 const logger = new Logger("AutoDNDWhilePlaying");
 const SETTLE_MS = 3000;
@@ -134,9 +134,18 @@ function seeStatus(status: string) {
     }
 }
 
+// Written only as the account it is meant for: Discord is asked first whose requests these are, as
+// between a sign-out and the next READY they may already go out as somebody else. Any doubt, and it is
+// dropped.
 async function setStatus(status: string) {
     lastStatus = status;
+    const from = gen, me = UserStore.getCurrentUser()?.id;
     try {
+        const as = (await RestAPI.get({ url: "/users/@me" }))?.body?.id;
+        if (!me || as !== me || connecting || from !== accountGeneration()) {
+            if (from === gen) savedStatus = lastStatus = null;
+            return logger.info("not the account this status is for: dropped");
+        }
         const r = await RestAPI.patch({ url: "/users/@me/settings-proto/1", body: { settings: encodeStatus(status) } });
         logger.info(`status set to ${status} (HTTP ${r?.status})`);
     } catch (e) {
