@@ -152,6 +152,24 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const ids = new Set([...info.features, ...contract.closed.map(f => f.id)]);
     check("only features there are", info.plugins.flatMap(p => [...p.needs.flat(), ...p.also].filter(f => !ids.has(f))), []);
     const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
+    // Those that have more than one way to do their work: one of them is enough, and without any they are off.
+    const several = {
+        reviewDB: [[["menu.user"], ["menu.guild"]], ["rest", "gateway.events"]],
+        platformIndicators: [[["text.messageHeader"], ["text.memberRow"], ["text.dmRow"], ["http.response"]], ["gateway.events"]],
+        showConnections: [[["menu.message", "http.response"], ["menu.message", "rest"]], ["menu.message"], ["http.response", "rest"]],
+        accountPanelServerProfile: [[["menu.element"], ["menu.user"]], ["gateway.events"]],
+        betterFormatting: [[["message.send"]], ["composer.text", "slot.chatbar"]],
+    };
+    for (const [folder, [enough, ...not]] of Object.entries(several)) {
+        const state = async features => {
+            const p = await startPhone({ plugins: [folder], client: features }), { name } = p.info.plugins[0];
+            for (const f of features) p.client.state(f, "yes");
+            return p.status(name).state;
+        };
+        const each = async lists => { const out = []; for (const l of lists) out.push(await state(l)); return out; };
+        check(`${folder}: with any of these it runs`, await each(enough), enough.map(() => "yes"));
+        check(`${folder}: with none of them it is off`, await each(not), not.map(() => "no"));
+    }
     check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste", "vcNarrator"].map(f => need[f]),
         [["composer.text", "menu.message"], ["hook.gifPicker"], ["signin"], ["activity.own"], ["http.block"], ["http.block", "http.request"], ["cpp"], ["speech"]]);
     const phone = await startPhone({ plugins: ["fakeNitro", "alwaysTrust"], client: [] });

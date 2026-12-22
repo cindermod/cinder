@@ -246,7 +246,7 @@ function OtherUserPlatformIndicators({ user, small = false }: { user: any; small
 export default definePlugin({
     name: "PlatformIndicators",
     description: "Adds platform indicators (Desktop, Mobile, Web...) to users",
-    requires: ["text.messageHeader"],
+    requires: [["text.messageHeader", "text.memberRow", "text.dmRow", "http.response"]],   // messages, lists, and badges in a profile: each on its own
     tags: ["Appearance"],
     authors: [Devs.kemo, Devs.TheSun, Devs.Nuckyz, Devs.Ven],
     dependencies: ["MessageDecorationsAPI", "MemberListDecoratorsAPI"],

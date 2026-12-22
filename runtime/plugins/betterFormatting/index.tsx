@@ -192,7 +192,7 @@ const FormatButton: ChatBarButtonFactory = ({ isMainChat }) => {
 export default definePlugin({
     name: "BetterFormatting",
     description: "Text formats by wrappers when sending: ^^superscript^^, %%smallcaps%%, ##fullwidth##, &&upside down&&, ==varied caps== and more",
-    requires: ["composer.text"],
+    requires: ["message.send"],   // the button only writes the wrappers; without the box it copies them
     authors: [{ name: "Zerebos", id: 249746236008169473n }],
     settings,
     chatBarButton: { icon: FormatIcon, render: FormatButton },

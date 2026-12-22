@@ -783,7 +783,7 @@ export function openReviewsModal(discordId: string, name: string, type: ReviewTy
 export default definePlugin({
     name: "ReviewDB",
     description: "Review other users (Adds a new settings to profiles)",
-    requires: ["menu.user"],
+    requires: [["menu.user", "menu.guild"]],   // reviews of a user, and of a server
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
     settings,

@@ -66,7 +66,7 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
 {   // ---- a way in ----
     const state = async without => { const { p } = await start(["reviewDB"], { without }); const { state, started, missing, without: lost } = p.status("ReviewDB"); return [state, started, missing, lost.filter(f => f.startsWith("menu."))]; };
     check("one of the two menus is enough", [await state(["menu.user"]), await state(["menu.guild"])], [["yes", true, [], ["menu.user"]], ["yes", true, [], ["menu.guild"]]]);
-    check("without both there is no place to open it, and its page says so", await state(["menu.user", "menu.guild"]), ["yes", true, [], ["menu.user", "menu.guild"]]);
+    check("without both there is no place to open it: off, and its page says so", await state(["menu.user", "menu.guild"]), ["no", false, ["menu.user", "menu.guild"], []]);
 }
 {   // ---- a login from somewhere else is neither read nor sent ----
     const { p, asked } = await start(["reviewDB"], { settings: { ReviewDB: { token: "old" } } });

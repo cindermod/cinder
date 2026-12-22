@@ -123,7 +123,7 @@ async function loadConnections(userId: string) {
 export default definePlugin({
     name: "ShowConnections",
     description: "Show connected accounts in user popouts and the DM sidebar",
-    requires: ["http.response"],
+    requires: ["menu.message", ["http.response", "rest"]],   // shown in the menu, from a profile that Discord or this plugin loads
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
     settings,
