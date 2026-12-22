@@ -1161,12 +1161,16 @@ def rolled_back(paths, st, version, a):
     _warn("%s", why)
 
 
-def clean_stages(paths):
+def clean_stages(paths, *, validate=staged_latest):
     """Prune abandoned stages at startup. Never wait for or disturb a live download."""
     try:
         with file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
             st = load_state(paths)
             keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
+            # A manifest check can stop before it replaces the previous target. Preserve
+            # that exact, complete build without changing the state or granting approval.
+            if st.get("state") == "checking" and validate(paths, st):
+                keep = st.get("latest")
             a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
             _prune_stages(paths, (keep, a.get("version")))
     except TimeoutError:

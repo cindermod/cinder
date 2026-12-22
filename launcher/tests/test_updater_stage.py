@@ -96,6 +96,36 @@ def test_the_next_start_cleans_what_a_crash_left_and_keeps_the_staged_release():
     assert listing(h) == ["0.15.0"] and updater.staged(h.paths, "0.15.0", "0.15.0+def")
 
 
+def test_interrupted_check_keeps_only_the_complete_current_build():
+    for damage in (None, "different build", "incomplete"):
+        h, w = Home(), Web()
+        updater.check(h.paths, h.cfg, h.record, "2.0.7", opener=w.open, now=1000)
+        staged_015(h)
+
+        def stop(url, timeout=60):
+            assert h.state()["state"] == "checking"
+            raise SystemExit("check interrupted")
+
+        try:
+            updater.check(h.paths, h.cfg, h.record, "2.0.7", opener=stop, now=2000)
+        except SystemExit as exc:
+            assert str(exc) == "check interrupted"
+        assert h.state()["state"] == "checking"
+        if damage == "different build":
+            updater.save_state(h.paths, dict(h.state(), latest_build="0.15.0+replacement"))
+        elif damage == "incomplete":
+            os.remove(os.path.join(h.paths.stage("0.15.0"), "app", "Cinder.exe"))
+        os.makedirs(os.path.join(h.paths.updates, ".new-0.16.0"))
+        before = h.state()
+        updater.clean_stages(h.paths)
+        assert h.state() == before, "cleanup must not approve or install anything"
+        assert listing(h) == ([] if damage else ["0.15.0"]), damage
+        if not damage:
+            assert updater.staged_latest(h.paths, before)
+            st, _, _ = updater.check(h.paths, h.cfg, h.record, "2.0.7", opener=w.open, now=3000)
+            assert st["state"] == "staged"
+
+
 def test_the_next_start_after_a_failed_download_leaves_nothing():
     h, w = Home(), Web()
     w.files["install.ps1"] = b"broken"
