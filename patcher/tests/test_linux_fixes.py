@@ -22,8 +22,9 @@ PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
 ID = BID.hex()
 NAME = f"linux-x64-{ID}.json"
 # the stand-in scanner finds a at 0x1000, b at 0x1001 and the field f = 8, and misses c
-CORRECT = {"symbol": "a", "scan": "0x1000", "use": {"rva": "0x2000", "head": "4157"}, "why": "it took the caller"}
-ADD = {"symbol": "c", "scan": None, "use": {"rva": "0x3000", "head": "55"}, "why": "not found on this build"}
+H1, H2 = "4157" * 8, "55" * 16
+CORRECT = {"symbol": "a", "scan": "0x1000", "use": {"rva": "0x2000", "head": H1}, "why": "it took the caller"}
+ADD = {"symbol": "c", "scan": None, "use": {"rva": "0x3000", "head": H2}, "why": "not found on this build"}
 OFF = {"symbol": "b", "scan": "0x1001", "use": None, "why": "crashes when a menu opens"}
 FIELD = {"field": "f", "scan": 8, "use": 16, "why": "the struct grew"}
 SCAN = {"version": "linux-x", "symbols": {"a": {"rva": 0x1000, "head": "55"}, "b": {"rva": 0x1001, "head": "41"}},
@@ -45,7 +46,7 @@ def sign(d, seed=SEED):
 def test_a_fix_corrects_adds_and_turns_off_and_leaves_the_scan_alone():
     before = copy.deepcopy(SCAN)
     m, applied = fixes.apply(SCAN, doc(CORRECT, ADD, OFF, FIELD))
-    assert m["symbols"] == {"a": {"rva": 0x2000, "head": "4157"}, "c": {"rva": 0x3000, "head": "55"}}
+    assert m["symbols"] == {"a": {"rva": 0x2000, "head": H1}, "c": {"rva": 0x3000, "head": H2}}
     assert m["fields"] == {"f": 16} and m["version"] == "linux-x"
     assert [a[:2] for a in applied] == [("a", "corrected"), ("c", "added"), ("b", "off"), ("f", "corrected")]
     assert SCAN == before and fixes.apply(SCAN, None) == (SCAN, [])
@@ -74,9 +75,9 @@ def test_before_ends_a_fix_at_a_cinder_version():
 # --- what a file must be
 
 @pytest.mark.parametrize("bad", [
-    {**CORRECT, "use": {"rva": "0x1000", "head": "55"}},        # changes nothing
-    {**CORRECT, "use": {"rva": "0x0", "head": "55"}}, {**CORRECT, "use": {"rva": "0x2000", "head": ""}},
-    {**CORRECT, "use": {"rva": "0x2000", "head": "5"}}, {**CORRECT, "use": {"rva": 0x2000, "head": "55"}},
+    {**CORRECT, "use": {"rva": "0x1000", "head": H1}},        # changes nothing
+    {**CORRECT, "use": {"rva": "0x0", "head": H1}}, {**CORRECT, "use": {"rva": "0x2000", "head": ""}},
+    {**CORRECT, "use": {"rva": "0x2000", "head": H1 + "5"}}, {**CORRECT, "use": {"rva": "0x2000", "head": "55" * 7}}, {**CORRECT, "use": {"rva": 0x2000, "head": H1}},
     {**CORRECT, "scan": 0x1000}, {**CORRECT, "scan": "1000"}, {**CORRECT, "why": " "}, {**CORRECT, "extra": 1},
     {**CORRECT, "symbol": "../a"}, {**CORRECT, "field": "f"}, {**OFF, "scan": None}, {**OFF, "before": "soon"},
     {**FIELD, "use": "0x10"}, {**FIELD, "use": True}, {"symbol": "a"}, "a", None])
@@ -91,7 +92,8 @@ def test_a_file_must_be_signed_and_for_this_build():
     other = {"platform": "linux", "arch": "x64", "id": "0" * 40}
     for d in ({**good, "serial": 2}, doc(CORRECT), sign(doc(CORRECT), b"\1" * 32), sign(doc(CORRECT, build=other)),
               sign(doc(CORRECT, format=2)), sign(doc(CORRECT, kind="x")), sign(doc(CORRECT, serial=0)),
-              sign(doc(CORRECT, serial=True)), sign(doc(CORRECT, CORRECT)), sign(doc(fixes=None)), [], None):
+              sign(doc(CORRECT, serial=True)), sign(doc(CORRECT, CORRECT)), sign(doc(fixes=None)), sign(doc(CORRECT, extra=1)),
+              sign(doc(*({**CORRECT, "symbol": f"s{i}"} for i in range(257)))), [], None):
         with pytest.raises(fixes.FixError):
             fixes.check(d, "linux", "x64", ID, pubkey=PUB)
 
@@ -179,7 +181,7 @@ def test_a_fix_is_used_at_once_and_said(w):
     assert w.start() == {"a": 0x2000, "c": 0x3000}
     assert w.said("[a] corrected by a fix for this Discord build: it took the caller")
     assert w.said("[b] off by a fix") and not w.said("[c] not found")
-    assert "corrected 3 of its answers with signed fixes (a, c, b)" in open(os.path.join(w.rt, "patch-source.txt")).read()
+    assert "    b off: crashes when a menu opens" in open(os.path.join(w.rt, "patch-source.txt")).read()
     cached = json.load(open(w.cache))[ID]["map"]["symbols"]
     assert {n: s["rva"] for n, s in cached.items()} == SCANNED          # the cache holds what the scan said
 
@@ -269,7 +271,7 @@ def test_status_tells_where_the_symbols_come_from(w, capsys):
     linux.save_conf(w.root, {"phoenix": w.phoenix, "version": "test", "runtime": w.runtime})
     linux.status(w.root)
     out = capsys.readouterr().out
-    assert "2 symbols, 1 fields, scanned " in out and "corrected 1 of its answers with signed fixes (a)" in out
+    assert "2 symbols, 1 fields, scanned " in out and "             a corrected: it took the caller\n" in out
 
 
 def test_the_launcher_picks_a_later_fix_up_in_the_background(tmp_path):

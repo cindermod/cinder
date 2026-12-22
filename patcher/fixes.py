@@ -35,7 +35,8 @@ FORMAT, KIND = 1, "cinder-fixes"
 ENV = "CINDER_FIXES"                    # a base URL, a local file (needs no signature: for trying a fix), or "off"
 DEFAULT_BASE = "https://cinder.inimi.dev/fixes"
 MAX_BYTES = 1 << 18
-MAX_HEAD = 64
+MAX_FIXES = 256
+MIN_HEAD, MAX_HEAD = 8, 64               # bytes: enough to tell one function from another
 _ID = re.compile(r"[0-9a-f]{16,128}\Z")
 _NAME = re.compile(r"[a-z][a-z0-9_]{0,95}\Z")
 _HEX = re.compile(r"0x[0-9a-f]{1,16}\Z")
@@ -60,12 +61,14 @@ def check(doc, platform, arch, build_id, signed=True, pubkey=None):
         raise FixError("not a format 1 fixes file")
     if signed and not mapapply.check_signature(doc, mapapply.default_pubkey() if pubkey is None else pubkey):
         raise FixError("the signature doesn't verify")
-    build = doc.get("build")
+    if set(doc) != {"format", "kind", "build", "serial", "fixes", "signature"}:
+        raise FixError("it has fields this Cinder doesn't know, or lacks some")
+    build = doc["build"]
     if not isinstance(build, dict) or not _ID.match(str(build.get("id"))) or \
             [build.get(k) for k in ("platform", "arch", "id")] != [platform, arch, build_id]:
         raise FixError("it is for another Discord build")
-    if not _int(doc.get("serial")) or doc["serial"] < 1 or not isinstance(doc.get("fixes"), list):
-        raise FixError("no serial or no list of fixes")
+    if not _int(doc["serial"]) or doc["serial"] < 1 or not isinstance(doc["fixes"], list) or len(doc["fixes"]) > MAX_FIXES:
+        raise FixError(f"no serial, or no list of at most {MAX_FIXES} fixes")
     seen = set()
     for i, f in enumerate(doc["fixes"]):
         problem = _problem(f)
@@ -97,7 +100,7 @@ def _problem(f):
         ok = (scan is None or isinstance(scan, str) and _HEX.match(scan)) and (use is None or (
             isinstance(use, dict) and set(use) == {"rva", "head"} and isinstance(use["rva"], str)
             and _HEX.match(use["rva"]) and int(use["rva"], 16) and isinstance(use["head"], str)
-            and re.fullmatch(r"(?:[0-9a-f]{2}){1,%d}" % MAX_HEAD, use["head"])))
+            and re.fullmatch(r"(?:[0-9a-f]{2}){%d,%d}" % (MIN_HEAD, MAX_HEAD), use["head"])))
         same = use is not None and scan is not None and int(use["rva"], 16) == int(scan, 16) if ok else False
     else:
         ok = all(v is None or _int(v) for v in (scan, use))

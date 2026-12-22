@@ -61,7 +61,8 @@ linker writes into the binary (`readelf -n`), which takes no time to read. No fi
 - Several versions of Cinder can be wrong in different ways: each wrong answer gets a line of its own.
 - `serial` goes up with every published change. Cinder keeps the newest file it has seen and takes only a
   higher serial, so a server can't bring back an old one. To withdraw a fix, publish the file without it.
-- The signature is the patch maps' key and canonical JSON. One malformed fix refuses the whole file.
+- The signature is the patch maps' key and canonical JSON. One malformed or unknown entry refuses
+  the whole file, as do more than 256 fixes. The runtime compares `head` with the binary before it uses an address.
 
 ## Correct something
 

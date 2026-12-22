@@ -593,7 +593,7 @@ def write_symbols(rt, scan, lookup, wait):
         os.replace(path + ".new", path)
     source = "Cinder scanned this Discord build itself"
     if applied:
-        source += f" and corrected {len(applied)} of its answers with signed fixes ({', '.join(a[0] for a in applied)})"
+        source += " and got fixes for it:" + "".join(f"\n    {name} {what}: {why}" for name, what, why in applied)
     with open(os.path.join(rt, "patch-source.txt"), "w") as f:      # for install.sh and --status
         f.write(source + "\n")
     return m, applied, changed
@@ -1517,7 +1517,7 @@ def status(root):
                 print(f"             off: {name}: {str(err)[:100]}")
             try:   # where the last start's symbols came from (prepare)
                 with open(os.path.join(root, "runtime", "patch-source.txt")) as f:
-                    print(f"  source     {f.readline().strip()}")
+                    print("  source     " + f.read().rstrip().replace("\n    ", "\n             "))
             except OSError:
                 pass
         else:
