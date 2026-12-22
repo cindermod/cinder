@@ -23,15 +23,18 @@
 // A client that isn't React Native (Phoenix), or none of Discord's code: client: ["toast"] gives a
 // client with these features. phone.sent has what it got, phone.client.from(feature, name, ...args) asks
 // the runtime, phone.client.state(feature, "yes").
+//
+// crashed: ["NoTrack"]   names of plugins that are on, but off after a crash
 import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge } = {}) {
+export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge, crashed = [] } = {}) {
     const { modules, info } = await runtime(plugins);
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
+    const off = new Set(crashed);   // by name: on for the user, but off after a crash
     const trail = new Uint32Array(1024), notes = [];   // docs/crash-notes.md
     const log = [], outcomes = [], reports = [], failed = [], sent = [];
     const receivers = new Map();   // session -> fn(feature, name, args)
@@ -54,7 +57,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
                 now: () => now, log: (level, text) => log.push(`${level} ${text}`),
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
-                pluginEnabled: name => on.has(name), wake() { },
+                pluginEnabled: name => on.has(name) && !off.has(name), wake() { },
                 dataLoad: () => saved.get("data"), dataSave: text => { saved.set("data", text); return true; },
             },
     };
@@ -111,6 +114,8 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             report: word => reports.push(word),
             note: id => notes.push(id),
             isOn: name => name === "Cinder" ? saved.get("Cinder.changeMessages") !== "false" : on.has(name),
+            isOff: name => off.has(name),
+            decide(name, again) { off.delete(name); out.setPlugin(name, again); },
             failed: text => failed.push(text),
             ...bridge,
         };

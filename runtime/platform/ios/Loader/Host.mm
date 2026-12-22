@@ -125,6 +125,13 @@ void install(jsi::Runtime &rt, id instance) {
     method(rt, bridge, "isOn", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         return jsi::Value((bool)[CinderHost.shared isOn:string(rt, args, n, 0)]);
     });
+    method(rt, bridge, "isOff", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        return jsi::Value((bool)[CinderHost.shared isOff:string(rt, args, n, 0)]);
+    });
+    method(rt, bridge, "decide", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        if (n > 1 && args[1].isBool()) [CinderHost.shared decide:string(rt, args, n, 0) again:args[1].getBool()];
+        return jsi::Value::undefined();
+    });
     method(rt, bridge, "report", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         NSString *word = string(rt, args, n, 0);
         if ([word isEqualToString:@"running"]) g_status(word); else g_count(word);
