@@ -1,7 +1,9 @@
 // Offline test: feed synthetic gateway frames to the message logger and check what Phoenix gets,
 // the history kept for drawing, the outgoing guard and the settings' defaults.
+#include "core/session_marker.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/plugins.h"
+#include "core/deferred.h"
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
@@ -67,12 +69,14 @@ int main() {
     msglog_open(L"msglog_test.jsonl");
     feed("READY", R"J({"t":"READY","op":0,"d":{"user":{"id":"41"}}})J");
 
+    check(!std::filesystem::exists("msglog_test.jsonl"), "no log created on startup");
     // ---- Defaults (empty settings file): Vencord's -------------------------------------------
     {
         std::ifstream in("..\\index.tsx");
         std::stringstream ss;
         ss << in.rdbuf();
         std::string tsx = ss.str();
+        check(tsx_default(tsx, "logToFile") == "false", "local file logging requires opt-in");
         check(tsx_default(tsx, "logDeletes") == "true" && tsx_default(tsx, "logEdits") == "true" &&
               tsx_default(tsx, "inlineEdits") == "true" && tsx_default(tsx, "ignoreBots") == "true" &&
               tsx_default(tsx, "ignoreSelf") == "false" && tsx_default(tsx, "ignoreUsers") == "\"\"" &&
@@ -181,7 +185,15 @@ int main() {
     // ---- Paint hook live (Windows): red markers for deleted, history still drawn -----------------
     settings("");
     msglog_set_styled(true);
-    const std::string M = "\xE2\x80\x8C", D = "\xEF\xB8\x8E";   // after each word: ZWNJ = old version, VS15 = deleted
+    const auto& M = session_marker::tag(session_marker::Edited);
+    const auto& D = session_marker::tag(session_marker::Deleted);
+    const std::string legacy = "(edited)\xe2\x80\x8c\xef\xb8\x8e";
+    check(!session_marker::matches((const uint8_t*)legacy.data(), legacy.size(), 8, session_marker::Edited),
+          "ordinary Unicode cannot request history styling");
+    check(session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Edited) &&
+          !session_marker::matches((const uint8_t*)M.data(), M.size(), 0, session_marker::Deleted) &&
+          !session_marker::matches((const uint8_t*)M.data(), M.size()-1, 0, session_marker::Edited),
+          "only complete, matching session tags are accepted");
     const std::string HIST = "line" + M + " one" + M + "\nline" + M + " two" + M + " (edited)" + M + "\n";
     create("120", "45", "line one\nline two");
     check(edit("120", "45", "new").empty(), "styled: edit passes through");
@@ -215,6 +227,8 @@ int main() {
     edit("140", "46", "y");
     check(entry("900", "140").is_null(), "ignoreUsers");
 
+    cinder_defer_drain();
+    check(!std::filesystem::exists("msglog_test.jsonl"), "no disk history by default");
     MsgLogStats s = msglog_stats();
     printf("cached=%zu deletes=%zu uncached=%zu edits=%zu parse_errors=%zu rewritten=%zu stripped=%zu\n",
            s.cached, s.deletes_logged, s.deletes_uncached, s.edits_logged, s.parse_errors, s.frames_rewritten, s.outgoing_stripped);
@@ -246,6 +260,12 @@ int main() {
     msg_in("MESSAGE_UPDATE", "910", "15920", "b");
     check(!entry("910", "15920").is_null(), "ignoreChannels: moved out of the category (CHANNEL_UPDATE), logged");
 
+    settings(R"("logToFile":true)");
+    create("995", "44", "before");
+    edit("995", "44", "after");
+    cinder_defer_drain();
+    check(std::filesystem::exists("msglog_test.jsonl") && std::filesystem::file_size("msglog_test.jsonl") > 0,
+          "opt-in saves history");
     printf(fails ? "FAIL\n" : "PASS\n");
     return fails ? 1 : 0;
 }
