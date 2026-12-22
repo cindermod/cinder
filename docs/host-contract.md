@@ -476,6 +476,16 @@ A message in a chat is a native view. Its React Native side is only data, made b
 - A text with `onClick` becomes a link whose target is an object. `lib/taps.js` gets the tap before Discord does.
 - `runtime/test/phone_chat.mjs` is a chat for tests. Like the native list, it only shows what it was sent.
 
+### Messages that look different
+
+BlurNSFW, HideMedia, Dearrow, ValidUser and ValidReply change how a message is drawn, and nothing else (`message.look`, `@api/MessageLooks`). Discord makes a row from its record of a message. For that moment it gets a copy of the record; its list of messages, its stores and the gateway never see it. So there is nothing to put back, and nothing waits for a plugin.
+
+- A plugin says beforehand which messages look different, or "all in NSFW channels". The client has all of it before it draws. A row costs a look into a map, and a copy once per version of a message.
+- Nothing is added, moved or left out one by one: Discord looks up a tapped picture by its place in its own message.
+- While a plugin that protects `pictures` or `NSFW pictures` is on and hasn't said which, they are held back: pictures and files are spoilers, and what can't be one (link previews, stickers, buttons) is behind a link that shows it. That needs no runtime. The way out is switching the plugin off, which the saved settings say.
+- A hidden picture says "Hidden picture" to VoiceOver, never its description. What is left out isn't there for VoiceOver either.
+- If making rows gets slow (4 ms for one, five times), everything that hides nothing pauses for a minute (`look-paused`). What hides stays.
+
 ### Before you open a pull request
 
 - If plugins get the feature through a function they import, it has its place in `IMPORTS` in `runtime/host/needs.mjs`. If they get it through a field of `definePlugin`, in `FIELD_FEATURES` in `runtime/js/cinder.js`.

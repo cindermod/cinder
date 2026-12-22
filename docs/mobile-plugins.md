@@ -93,14 +93,14 @@ A plugin that keeps something private says so in its file with one or more of th
 | AlwaysTrust | Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing. |
 | BetterFormatting | The right click on its button becomes a long press. |
 | BetterRoleContext | Long press on a role in a profile. |
-| BlurNSFW | Shown on tap, like a spoiler, instead of on hover. |
+| BlurNSFW | Shown on tap, like a spoiler, instead of on hover. Blurred from the first moment, also while Cinder doesn’t answer. |
 | CallTimer | Behind the title of the voice panel and of the small bar. The time comes from Discord’s connection, so it starts anew after a move to another channel. |
 | CharacterCounter | “123/2000” while there is text. Close to the limit, Discord’s own counter shows what is left. |
 | CopyEmojiMarkdown | Long press on an emoji. |
 | DisableCallIdle | Only the timer is stopped. The experiment that Discord reads isn’t touched. |
 | GifPaste | Only in chats. |
 | GifProviderSwitcher | Its answers come later ([host-contract.md](host-contract.md)). |
-| HideMedia | The hover button becomes the menu entry it already has. |
+| HideMedia | The hover button becomes the menu entry it already has. While Cinder doesn’t answer, every picture is blurred. |
 | MessageClickActions | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. |
 | MessageLatency | The delay is written after the time (“delay of 3 seconds”), without an icon. |
 | NoMaskedUrlPaste | Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off. |
