@@ -146,5 +146,9 @@ Found something we missed? [Open an issue](https://github.com/cindermod/cinder/i
 Cinder builds on **[Vencord](https://github.com/Vendicated/Vencord)**. Thank you to its
 authors and plugin developers for the code and ideas behind many of these features.
 
+[DiscordPhoenixPatcher](https://github.com/Vendicated/DiscordPhoenixPatcher) showed how to patch Phoenix, and
+[Sunbird](https://github.com/sunbird-tools/sunbird), another mod for Phoenix, taught us a lot about how it works. Our notes in `docs/` name it where a fact came
+from there. Thank you to both.
+
 Cinder is free software under [GNU GPL v3 or later](LICENSE) (`GPL-3.0-or-later`).
 See [third-party credits and licenses](THIRD_PARTY_NOTICES.md) for the other projects it uses.
