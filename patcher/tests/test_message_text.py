@@ -115,10 +115,13 @@ def test_the_sizes_of_what_message_top_cpp_makes():
     assert moved("mov rsi, rcx", "mov r8d, 0x168", "mov rcx, rbx", "call 0x30000", "ret") == 0x168
     assert moved("mov ecx, 0x1c", "mov rdi, rax", "rep movsq qword ptr [rdi], qword ptr [rsi]", "ret") == 0xe0
     assert moved("mov ecx, 0x88", "mov rdi, rax", "rep movsb byte ptr [rdi], byte ptr [rsi]", "ret") == 0x88
+    box = {TEXT: ["lea rcx, [rbp - 0x30]", f"call {OTHER:#x}", "call 0x30000", "ret"],
+           OTHER: ["mov ecx, 0x148", "mov rdi, rax", "rep movsb byte ptr [rdi], byte ptr [rsi]", "ret"]}
+    assert P._moved_bytes(Image(box), TEXT) == 0x148
     # none, two different ones, or a number that is no size of a move
     assert moved("mov r8d, 0x168", "ret") is None
     assert moved("mov r8d, 0x168", "call 0x30000", "mov r8d, 0x100", "call 0x30000") is None
-    assert moved("mov ecx, 0x168", "call 0x30000") is None
+    assert moved("mov ecx, 0x168", "call rax") is None
 
 
 if __name__ == "__main__":

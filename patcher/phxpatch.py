@@ -3021,9 +3021,9 @@ def _node_sizes(img):
     return img._node_api_sizes
 
 
-def _moved_bytes(img, fn):
+def _moved_bytes(img, fn, below=False):
     """The size of the one large struct a small function moves: `mov r8d, N; ..; call memcpy`, or
-    `mov ecx, N; ..; rep movsb` (movsq: N times 8)."""
+    `mov ecx, N; ..; rep movsb` (movsq: N times 8). 2.0.101321's add_cached has its first call do it."""
     ins, sizes = img.disasm(*img.func_of(fn)), set()
     for k, x in enumerate(ins):
         m = re.match(r"(r8d|ecx), (0x[0-9a-f]+)$", x.op_str) if x.mnemonic == "mov" else None
@@ -3035,6 +3035,9 @@ def _moved_bytes(img, fn):
             n *= 8 if move == "rep movsq" else 1
             if n >= 0x80:
                 sizes.add(n)
+    first = next((int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")), None)
+    if not sizes and first is not None and not below:
+        return _moved_bytes(img, first, below=True)
     return _one(sizes, f"node api: the size {fn:#x} moves")
 
 
