@@ -32,7 +32,7 @@ export default definePlugin({
 
     flux: {
         MESSAGE_CREATE({ message, channelId }) {
-            console.log("new message in", channelId, message.content);
+            console.log("a new message with", message.content.length, "characters");
         },
     },
 
@@ -69,6 +69,7 @@ From nothing to a plugin running in Discord, with a test:
    `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
+   People share that file when they ask for help: never log what somebody typed or received, names or ids.
 
 A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
 (see the table below).
