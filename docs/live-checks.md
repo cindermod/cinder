@@ -157,6 +157,8 @@ Clicking avatars and banners is not ported; these are menu items.
 4. Server menu: "View Icon", and "View Banner" for a server with a banner.
 5. Group DM menu: "View Icon" for a group with an icon.
 6. A user with the default avatar: "View Avatar" opens the PNG from `embed/avatars`.
+7. A profile's "..." menu, for a user with a banner: "View Avatar" and "View Banner". Opened in a server
+   where they have a server banner: "View Server Banner" too. No banner looks stretched.
 
 ## Translate
 1. Message menu > "Translate" on a message in another language: the translation shows under the
