@@ -27,6 +27,7 @@
 #include "core/log.h"
 void cinder_import_vencord_file(const std::filesystem::path& dir);   // core/import_vencord.cpp
 void gateway_mac_install();                                          // platform/mac/gateway_mac.cpp
+void gateway_out_install();                                          // the same file
 void http_mac_install();                                             // platform/mac/http_mac.cpp
 void rest_mac_install();                                             // platform/mac/rest_mac.cpp
 void notify_mac_install();                                           // platform/mac/notify_mac.mm
@@ -137,7 +138,7 @@ void install_hooks() {
     // reporter is off.
     if (!g_crash_reports_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return; }
     uint8_t* exe = cinder_exe_base();
-    if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return; }
+    if (MH_STATUS st = MH_Initialize(); st != MH_OK && st != MH_ERROR_ALREADY_INITIALIZED) { vp_log("MH_Initialize failed"); return; }
     vp_log("cinder: Phoenix %s, image %p", *cinder_build() ? cinder_build() : "(unknown version)", (void*)exe);
     gateway_mac_install();
     http_mac_install();
@@ -162,6 +163,8 @@ void cinder_main() {
     }
     cinder_settings_init(cinder_dir() / "settings.json");
     msglog_open(cinder_dir() / "msglog.jsonl");
+    // What Discord sends, before the plugins load: a login that isn't seen isn't filtered (core/js.cpp).
+    if (g_have_map && g_crash_reports_off && MH_Initialize() == MH_OK && !getenv("CINDER_GW_PASSTHRU")) gateway_out_install();
     if (!cinder_js_init(cinder_dir() / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
     cinder_import_vencord_file(cinder_dir());
     vp_log("cinder loaded (macOS): pid=%d exe=%s", (int)getpid(), exe_path().c_str());

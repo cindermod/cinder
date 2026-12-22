@@ -28,6 +28,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
                            const std::string& asked = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
+// A presence (op 2, 3) went out as it came although it should have been changed: logs it and tells the user.
+void cinder_js_presence_unchecked(int op, const char* why);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged.
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);

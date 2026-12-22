@@ -64,11 +64,15 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
     if (!drop) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 3) vp_log("gateway out: op %d not rewritten, its payload's Bytes vtable is not in Phoenix's image", op);
+        if (op == 2 || op == 3) cinder_js_presence_unchecked(op, "its payload can't be replaced on this build");
         return orig(out, self, stream, frame);
     }
 
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
-    if (!buf) return orig(out, self, stream, frame);
+    if (!buf) {
+        if (op == 2 || op == 3) cinder_js_presence_unchecked(op, "out of memory");
+        return orig(out, self, stream, frame);
+    }
     memcpy(buf, res.data(), res.size());
     drop((void*)frame[3], ptr, len);   // drop the old payload
     frame[0] = (uint64_t)g_static_vtable;
@@ -84,7 +88,12 @@ void* __fastcall hook_a(void* out, void* self, void* stream, uint64_t* frame) { 
 void* __fastcall hook_b(void* out, void* self, void* stream, uint64_t* frame) { return call(g_orig_b, out, self, stream, frame); }
 }  // namespace
 
+// Called as early as the hook can go in, before the plugins are loaded: a login it doesn't see isn't filtered. Later calls
+// do nothing.
 void gateway_out_install() {
+    static bool done = false;
+    if (done) return;
+    done = true;
     // static_clone: mov rax,rcx; mov [rcx+8],r8; mov [rcx+16],r9; and qword [rcx+24],0; lea rcx,[rip+STATIC_VTABLE]
     if (uint8_t* clone = cinder_symbol("bytes_static_clone")) {
         // the lea follows the zeroing of the fourth field: at +16 (`and`, 5 bytes) or +19 (`mov`, 8 bytes)

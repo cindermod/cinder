@@ -1,6 +1,7 @@
 // Node test: what a plugin hides is hidden in both commands that carry a presence, IDENTIFY (every new session: the start,
 // another account, a connection that couldn't be resumed) and the presence update.
 // Run: node runtime/test/outgoing_presence_test.mjs (needs npm install in runtime/tools).
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), enabled = new Set(), toasts = [];
@@ -47,16 +48,37 @@ enabled.add("GameActivityToggle");   // on, but not started yet (no sync)
 check("one hasn't started: held, with the other's changes and the token in place", [hold("send:2"), hold("send:3")[0]], [["HOLD", "secret"], "HOLD"]);
 C.presenceHeld(); C.presenceHeld();
 check("said once, with its name", toasts.map(t => /no activity of yours yet: GameActivityToggle wasn't ready to check it/.test(t)), [true]);
+C.presenceUnchecked();
+check("one that went out unchecked is said too", /couldn't check your activity this time, so others may see it/.test(toasts[1]), true);
 C.sync();
 check("started: not held", hold("send:3").startsWith?.("{"), true);
 const real = Ignore.gatewaySend.PRESENCE_UPDATE;
 Ignore.gatewaySend.PRESENCE_UPDATE = () => { throw new Error("boom"); };
 check("one fails: held", hold("send:3")[0], "HOLD");
 Ignore.gatewaySend.PRESENCE_UPDATE = real;
+only(null);
+Ignore.start = () => { throw new Error("boom"); };
+enabled.add("IgnoreActivities"); C.sync();
+check("its start failed: held", [hold("send:2"), hold("send:3")], [["HOLD", ""], ["HOLD", ""]]);
+delete Ignore.start;
+only(null);
+toasts.length = 0; C.presenceUnchecked();
+check("none of them on: nothing to say", toasts, []);
 only("GameActivityToggle");
 check("a plugin that is off doesn't count", hold("send:3").startsWith?.("{"), true);
 Ordinary.gatewaySend = { PRESENCE_UPDATE() { throw new Error("boom"); } };
 enabled.add("Ordinary"); C.sync();
 check("nor one that protects nothing", hold("send:3").startsWith?.("{"), true);
 check("other commands are never held", C.intercept("send:4", JSON.stringify({ op: 4, d: {} })), "");
+// core/js.cpp has their names for a login that comes before the plugins are loaded.
+const here = new URL("..", import.meta.url);
+const named = [.../kPresenceGuards\[\] = \{([^}]*)\}/.exec(readFileSync(new URL("core/js.cpp", here), "utf8"))[1].matchAll(/"(\w+)"/g)].map(m => m[1]).sort();
+const theirs = [];
+for (const dir of readdirSync(new URL("plugins/", here), { withFileTypes: true })) for (const file of ["index.ts", "index.tsx"]) {
+    const path = new URL(`plugins/${dir.name}/${file}`, here);
+    if (!dir.isDirectory() || !existsSync(path)) continue;
+    const text = readFileSync(path, "utf8"), sends = /\n    gatewaySend: \{[^]*?\n    \},/.exec(text)?.[0] ?? "";
+    if (/\n    protects: "/.test(text) && /IDENTIFY|PRESENCE_UPDATE/.test(sends)) theirs.push(/\n    name: "(\w+)"/.exec(text)[1]);
+}
+check("the core knows the plugins that protect a presence by name", named, theirs.sort());
 done();

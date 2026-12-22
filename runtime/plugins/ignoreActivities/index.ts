@@ -105,7 +105,7 @@ export function isActivityNotIgnored(a: { type: number; application_id?: string;
 export default definePlugin({
     name: "IgnoreActivities",
     authors: [Devs.Nuckyz, Devs.Kylie],
-    description: "Ignore activities from showing up on your status ONLY. Pick which ones by type, application id or name below",
+    description: "Ignore activities from showing up on your status ONLY. Pick which ones by type, application id or name below. When Discord connects before this plugin is ready, others see no activity of yours until the next one starts or your status changes.",
     tags: ["Activity", "Privacy", "Customisation"],
     settings,
     protects: "what you play or listen to",   // a presence it couldn't check goes out without activities

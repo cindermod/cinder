@@ -390,6 +390,9 @@ void gateway_inject(std::string frame) {
 }
 
 void gateway_out_install() {
+    static bool done = false;   // (early, before the plugins are loaded: platform/mac/main_mac.cpp)
+    if (done) return;
+    done = true;
     g_static_vtable = static_vtable();
     if (!g_static_vtable) { vp_log("gateway out: bytes STATIC_VTABLE not found, outgoing rewrites off"); return; }
     void* fns[2] = {(void*)&buffer_frame_a, (void*)&buffer_frame_b};

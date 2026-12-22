@@ -387,6 +387,7 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
     g_map_loaded = true;
     if (MH_Initialize() != MH_OK) return;
     g_mh_ready = true;
+    gateway_out_install();   // a login that isn't seen isn't filtered (core/js.cpp cinder_js_gateway_send)
     loading_quotes_install();
     asset_overrides_install();   // before the first frame draws Phoenix's icons
 }
@@ -448,6 +449,9 @@ static DWORD WINAPI vp_main(LPVOID self) {
         // The connecting screen shows its first tip while the plugins below still start: its hook
         // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
         early_hooks((HMODULE)self, exe);
+#elif !defined(__APPLE__)
+        // What Discord sends: a login that isn't seen isn't filtered. (The conditions are those for every hook, below.)
+        if (g_map_early && g_crash_off && MH_Initialize() == MH_OK) { g_mh_ready = true; gateway_out_install(); }
 #endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
@@ -527,7 +531,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
         } else vp_log("inject: gateway_decode_text missing or changed, injection off");
     }
     // Outgoing frames: tungstenite's Frame keeps its payload Bytes {vtable, ptr, len, data} at +0 on
-    // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
+    // both builds (2.0.101652 even drops it inline with those offsets). In already, if it could go in early.
     gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
     // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a

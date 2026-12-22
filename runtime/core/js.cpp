@@ -284,6 +284,10 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
         if (threw) *threw = true;
     } else if (!JS_IsUndefined(r) && !JS_IsNull(r)) {
         if (const char* s = JS_ToCString(g_ctx, r)) { out = s; JS_FreeCString(g_ctx, s); }
+        else {   // (out of memory: an answer that got lost isn't "nothing changed")
+            log_exception(fn);
+            if (threw) *threw = true;
+        }
     }
     for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
@@ -1413,6 +1417,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         g_startup.hold(std::move(on));
         g_loaded_ms = plat::now_ms();
     }
+    g_plugins_loaded.store(true, std::memory_order_release);
     return true;
 }
 
@@ -1779,13 +1784,47 @@ static bool guarded_locked(const std::string& type) {
 // task, so nothing here waits longer, at a login neither.
 constexpr uint32_t kGatewaySendWaitMs = 100, kGatewaySendBudgetMs = 100;
 
+// The hook for what Discord sends is in before the plugins are loaded, and what they are isn't known then: Cinder's own
+// that protect a presence, by name (test/outgoing_presence_test.mjs compares). A user plugin counts once it is loaded.
+constexpr const char* kPresenceGuards[] = {"GameActivityToggle", "IgnoreActivities"};
+static std::atomic<bool> g_plugins_loaded{false};   // cinder_js_init is through: g_js_plugins, g_ctx and the rest may be read
+static std::atomic<bool> g_login_seen{false};       // IDENTIFY came by here since the last READY
+
+// A presence without its activities (core/presence_guard.h): from what the plugins made of it, or, when that can't be read,
+// from Phoenix's own. "" when there are none in it.
+static std::string presence_bare(int op, const std::string& text, const std::string& changed) {
+    std::string to;
+    presence_guard::Bare got = presence_guard::bare(op, changed.empty() ? text : changed, to);
+    if (got == presence_guard::Bare::unreadable && !changed.empty()) got = presence_guard::bare(op, text, to);
+    if (got == presence_guard::Bare::unreadable) cinder_js_presence_unchecked(op, "it can't be read");
+    if (got != presence_guard::Bare::made) return {};
+    vp_log("js: op %d sent without activities: a plugin that protects them couldn't check it", op);
+    post([] { call_cinder("presenceHeld", {}); });
+    return to;
+}
+
+// A presence went out as it came, and Cinder can't help it: said, if a plugin that protects it is on.
+void cinder_js_presence_unchecked(int op, const char* why) {
+    vp_log("js: op %d WENT OUT UNCHECKED (%s)", op, why);
+    post([] { call_cinder("presenceUnchecked", {}); });
+}
+
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
 // As a waiter for the lock it goes before the JS thread's next job (core/js_lock.h). When JS stays busy, or is cut off,
 // the command goes on without the plugins; a presence that one of them protects goes without its activities then
-// (core/presence_guard.h), also when that plugin hasn't started yet or failed (cinder.js: "HOLD").
+// (core/presence_guard.h), also when that plugin isn't loaded or started yet, or failed (cinder.js: "HOLD").
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
+    const std::string type = "send:" + std::to_string(op), text((const char*)frame, len);
+    if (op == 2) g_login_seen = true;
+    if (!g_plugins_loaded.load(std::memory_order_acquire)) {   // still loading, or JS is off
+        std::string res = op == 2 ? presence_guard::identify_full(text) : std::string();
+        bool guarded = false;
+        if (op == 2 || op == 3) for (const char* name : kPresenceGuards) guarded = guarded || cinder_plugin_enabled(name, false);
+        vp_log("js: op %d before the plugins were loaded", op);
+        std::string bare = guarded ? presence_bare(op, text, res) : std::string();
+        return bare.empty() ? res : bare;
+    }
     if (!g_icpt_any || !g_ctx) return {};
-    std::string type = "send:" + std::to_string(op);
     bool guarded = false;
     {
         std::lock_guard<std::mutex> lk(g_flux_mu);
@@ -1794,7 +1833,6 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
         if (!wanted) return {};
         guarded = (op == 2 || op == 3) && guarded_locked(type);
     }
-    const std::string text((const char*)frame, len);
     std::string res;
     bool unchecked = true;
     if (g_mu.lock_for(kGatewaySendWaitMs)) {
@@ -1808,12 +1846,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
     if (res == "DROP") res.clear();   // a command cannot be dropped, only changed
     if (!unchecked) return res;
     if (op == 2 && res.empty()) res = presence_guard::identify_full(text);
-    if (!guarded) return res;
-    std::string bare = presence_guard::bare(op, res.empty() ? text : res);
-    if (bare.empty()) return res;
-    vp_log("js: op %d sent without activities: a plugin that protects them couldn't check it", op);
-    post([] { call_cinder("presenceHeld", {}); });
-    return bare;
+    std::string bare = guarded ? presence_bare(op, text, res) : std::string();
+    return bare.empty() ? res : bare;
 }
 
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
@@ -1858,6 +1892,7 @@ static bool wanted_now(const std::string& type) {
 
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len) {
     if (!g_ctx) return {};
+    if (type == "READY" && !g_login_seen.exchange(false)) cinder_js_presence_unchecked(2, "its login wasn't seen");
     bool ready = js_carries_session(type), held = ready && g_startup.running();
     bool rewrites = false;
     if (!held) {

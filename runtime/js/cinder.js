@@ -2139,6 +2139,13 @@
             if (token !== undefined && frame.d && typeof frame.d === "object") return hold + JSON.stringify({ ...frame, d: { ...frame.d, token } });
             return hold + JSON.stringify(frame);
         },
+        // A presence went out as it came (core/js.cpp): the hook wasn't in yet, or couldn't change it.
+        presenceUnchecked() {
+            const names = plugins.filter(p => guardsSend(p, "send:3") || guardsSend(p, "send:2")).map(p => p.name).join(", ");
+            if (!names) return;
+            console.warn(`presence: sent before ${names} could check it`);
+            try { if (realFn("toast")) N.toast(`${names} couldn't check your activity this time, so others may see it. It is checked again with your next change of status or activity.`, "failure"); } catch { }
+        },
         // The core left the activities out of a presence (see "HOLD"). Said once. They come with the next presence that is
         // checked; Cinder can't send one by itself yet.
         presenceHeld() {
