@@ -14,7 +14,8 @@
  * - "Edit Emoji" opens a dialog of Cinder's with the name, the one thing Discord lets you change
  *   on an emoji that is already there.
  * - "Delete Emoji" asks first, as Vencord does. Where Cinder can't open a window (macOS for now)
- *   it asks for a second click within a few seconds instead.
+ *   it asks in Discord's notice bar, whose button deletes. Where that isn't there either, nothing is
+ *   deleted.
  * In the message menu (Phoenix's does not say which emoji, sticker or image was right-clicked, so
  * each one in the message gets its own item, named):
  * - "Clone :name: to <server>" for each custom emoji in the text (FakeNitro emoji links included),
@@ -35,6 +36,7 @@
  * and the image, forum tag and status emoji menus (none on Phoenix).
  */
 
+import { currentNotice, showNotice } from "@api/Notices";
 import { migratePluginSettings, definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { copyWithToast, getGuildAcronym } from "@utils/discord";
@@ -109,10 +111,22 @@ async function cloneEmoji(id: string, name: string, animated: boolean, guild) {
 type Kind = "Emoji" | "Sticker";
 const urlOf = (kind: Kind, expression, guild) => `/guilds/${guild.id}/${kind === "Emoji" ? "emojis" : "stickers"}/${expression.id}`;
 
-// ---- delete -----------------------------------------------------------------------------------------
-let pendingDelete: { id: string; until: number; } | null = null;
+// Asked again right before anything is written: while a question or dialog was open, the plugin or its
+// setting may have been switched off, the account changed, your rights gone, or the thing itself.
+let running = false;
+function mayWrite(kind: Kind, expression, guild) {
+    const now = GuildStore.getGuild(guild.id);
+    const list = (kind === "Emoji" ? now?.emojis : now?.stickers) ?? [];
+    const it = list.find(e => e.id === expression.id);
+    return running && !!settings.store.editAndDelete && !!it && canManage(now, it);
+}
 
+// ---- delete -----------------------------------------------------------------------------------------
 async function deleteExpression(kind: Kind, expression, guild) {
+    if (!mayWrite(kind, expression, guild)) {
+        showToast(`Nothing was deleted: you can't delete this ${kind.toLowerCase()} now`, Toasts.Type.FAILURE);
+        return;
+    }
     try {
         await RestAPI.del({ url: urlOf(kind, expression, guild) });
         showToast(`${kind} deleted successfully.`, Toasts.Type.SUCCESS);
@@ -121,6 +135,10 @@ async function deleteExpression(kind: Kind, expression, guild) {
         showToast(`Failed to delete ${kind}`, Toasts.Type.FAILURE);
     }
 }
+
+// The question in the notice bar that still counts. Any later question, a stop and the answer itself
+// end it: the button of an older notice then deletes nothing.
+let asked: { id: string; } | null = null;
 
 function askDelete(kind: Kind, expression, guild) {
     const key = `vc-em-delete-${expression.id}`;
@@ -133,16 +151,28 @@ function askDelete(kind: Kind, expression, guild) {
             onConfirm={() => deleteExpression(kind, expression, guild)}
         />
     ), { modalKey: key });
-    if (hasModalOpen(key)) return;
-
-    // No window here: the item has to be chosen twice.
-    if (pendingDelete?.id !== expression.id || Date.now() > pendingDelete.until) {
-        pendingDelete = { id: expression.id, until: Date.now() + 6000 };
-        showToast(`Delete ${expression.name} from ${guild.name}? Choose Delete ${kind} again to confirm.`, Toasts.Type.MESSAGE);
+    if (hasModalOpen(key)) {
+        asked = null;
         return;
     }
-    pendingDelete = null;
-    return deleteExpression(kind, expression, guild);
+
+    if (asked?.id === expression.id && (currentNotice as any)?.question === asked) return;   // it is on screen
+    const question = asked = { id: expression.id };
+    showNotice({
+        message: `Delete ${expression.name} from ${guild.name}?`,
+        buttonText: "Delete",
+        question,
+        callback({ dismiss }) {
+            const counts = asked === question;
+            asked = null;
+            dismiss();
+            if (counts) return deleteExpression(kind, expression, guild);
+        },
+        // No notice bar: the question comes as a system notification, and a click on one is no yes.
+        onNotificationClick() {
+            showToast(`Nothing was deleted: Cinder can't ask in Discord here`, Toasts.Type.FAILURE);
+        }
+    } as any);
 }
 
 // ---- edit -------------------------------------------------------------------------------------------
@@ -166,13 +196,15 @@ function EditModal({ kind, expression, guild, ...modalProps }: any) {
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState<string | undefined>();
 
-    // Only what was changed is checked and sent: an old sticker may break a rule of today.
-    const changed = fields.filter(f => values[f.key].trim() !== before[f.key]);
+    // Only what you changed is checked and sent: a field left alone keeps its spaces, and an old
+    // sticker may break a rule of today.
+    const changed = fields.filter(f => values[f.key] !== before[f.key] && values[f.key].trim() !== before[f.key]);
     const wrong = changed.map(f => f.check(values[f.key].trim())).find(r => r !== true);
 
     async function save() {
         if (saving || wrong) return;
         if (!changed.length) return modalProps.onClose();
+        if (!mayWrite(kind, expression, guild)) return setError(`Nothing was saved: you can't edit this ${kind.toLowerCase()} now`);
         setSaving(true);
         setError(undefined);
         try {
@@ -513,6 +545,9 @@ export default definePlugin({
     tags: ["Emotes", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz, Devs.Kyuuhachi],
     settings,
+
+    start() { running = true; },
+    stop() { running = false; asked = null; },
 
     contextMenus: {
         "message": patchMessageContextMenu,

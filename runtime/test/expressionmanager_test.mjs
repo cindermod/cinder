@@ -14,11 +14,14 @@ function vencordMaxStickerSlots(guild) {
 
 const rests = [], toasts = [], uiSlots = new Map();
 let answer = () => [200, "{}", ""];
-let now = 1000, windows = true;
+let now = 1000, windows = true, bar = true, toastsWork = true, enabled = true;
+const notices = [], notifications = [];
 const stored = new Map();
 delete globalThis.Blob; delete globalThis.File; delete globalThis.FormData;
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, toast: msg => { toasts.push(msg); return true; },
+    now: () => now, pluginEnabled: () => enabled, toast: msg => { if (toastsWork) toasts.push(msg); return toastsWork; },
+    noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; }, noticeClear: () => true,
+    notify: (title, body, id) => { notifications.push({ id, title, body }); return true; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => windows, modalClose: key => C.modalClosed(key),
@@ -172,12 +175,68 @@ await open(stickerItems()[1]);
 await press("Delete");
 check("delete: after the answer", [writes(), modal(), toasts.at(-1)], [[["DELETE", "/guilds/manage/stickers/80", null]], undefined, "Sticker deleted successfully."]);
 
-// Without windows (macOS for now) the item has to be chosen twice.
-rests.length = 0; windows = false;
-await picker("70", "party", "Delete Emoji");
-check("no window: the first choice only asks", [writes(), toasts.at(-1)], [[], "Delete party from Manage (manage only)? Choose Delete Emoji again to confirm."]);
-await picker("70", "party", "Delete Emoji");
-check("no window: the second deletes", writes(), [["DELETE", "/guilds/manage/emojis/70", null]]);
+// A field left alone is not sent, whatever is in it.
+rests.length = 0;
+C.flux("GUILD_STICKERS_UPDATE", JSON.stringify({ op: 0, t: "GUILD_STICKERS_UPDATE", d: { guild_id: "manage", stickers: [{ id: "80", name: "hop", description: "  a hop ", tags: " rabbit ", format_type: 1 }] } }));
+await open(stickerItems()[0]);
+type(0, " jump ");
+await press("Save");
+check("sticker: only the name changed: only the name is sent", writes(), [["PATCH", "/guilds/manage/stickers/80", { name: "jump" }]]);
+rests.length = 0;
+await open(stickerItems()[0]);
+type(1, "  a hop  "); type(1, "  a hop ");
+await press("Save");
+check("sticker: typed and put back: nothing is sent", writes(), []);
+
+// What changed while the question or the dialog was open counts.
+const rights = b => C.flux("GUILD_ROLE_UPDATE", JSON.stringify({ op: 0, t: "GUILD_ROLE_UPDATE", d: { guild_id: "manage", role: { id: "r", permissions: P(b) } } }));
+const switchedOff = [
+    ["the setting off", () => stored.set("ExpressionManager.editAndDelete", false), () => stored.set("ExpressionManager.editAndDelete", true)],
+    ["the right gone", () => rights([]), () => rights([30])],
+    ["the plugin off", () => { enabled = false; C.sync(); }, () => { enabled = true; C.sync(); }],
+];
+for (const [what, off, on] of switchedOff) {
+    rests.length = 0;
+    await picker("70", "party", "Delete Emoji"); off(); await press("Delete"); on(); close();
+    await picker("70", "party", "Edit Emoji"); type(0, "other"); off(); await press("Save"); on(); close();
+    check(`${what} while it was open: nothing is written`, writes(), []);
+}
+
+// Without windows (macOS for now) the notice bar asks, and only its button deletes.
+const pick = () => picker("70", "party", "Delete Emoji");
+const answerNotice = async (n, what = "button") => { C.noticeEvent(String(n.id), what); await settle(); };
+rests.length = 0; notices.length = 0; windows = false;
+await pick(); await pick();
+check("no window: asks in the notice bar, once", [writes(), notices.map(n => [n.message, n.button])], [[], [["Delete party from Manage (manage only)?", "Delete"]]]);
+await answerNotice(notices[0], "close");
+await pick();
+check("no window: dismissed is a no, choosing it again asks again", [writes(), notices.length], [[], 2]);
+await answerNotice(notices[1]);
+check("no window: its button deletes", writes(), [["DELETE", "/guilds/manage/emojis/70", null]]);
+
+// The review's order: no window, then one that is cancelled, then none again.
+rests.length = 0; notices.length = 0;
+await pick();
+windows = true; await pick(); await press("Cancel"); windows = false;
+await pick();
+check("a cancel in between: nothing is deleted", writes(), []);
+await answerNotice(notices[0]);
+check("a cancel in between: the first question's button no longer counts", writes(), []);
+await answerNotice(notices.at(-1));
+check("a cancel in between: the new question's does", [notices.length, writes()], [2, [["DELETE", "/guilds/manage/emojis/70", null]]]);
+
+rests.length = 0; notices.length = 0; toastsWork = false;
+await pick(); await pick();
+check("toasts don't work: the question is in the bar all the same, nothing deleted", [notices.length, writes()], [1, []]);
+enabled = false; C.sync(); await answerNotice(notices[0]); enabled = true; C.sync();
+check("the plugin switched off and on: the old question no longer counts", writes(), []);
+toastsWork = true; bar = false; notices.length = 0;
+for (let i = 0; i < 3; i++) await pick();
+for (const n of notifications) C.notificationClick(n.id);
+await settle();
+check("no window and no notice bar: nothing is deleted, however often it is chosen", writes(), []);
+bar = true;
+
 await picker("70", "party", "Edit Emoji");
 check("no window: edit says so", toasts.at(-1), "Cinder can't open a window here yet");
 
