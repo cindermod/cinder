@@ -174,7 +174,7 @@ const plain = sent => () => ({ default: {
     check("both wait", [sent.length, toasts.length], [0, 0]);
     p.discord.fire(5000);
     for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
-    check("each is held, with one question for the chat", [sent.length, toasts.length], [0, 1]);
+    check("each is held, and the user is told", [sent.length, toasts.length], [0, 2]);
 }
 {   // ---- message.cancel is there whenever message.send is ----
     const p = await startPhone({ client: ["message.send"] }), both = () => ["message.send", "message.cancel"].map(p.state);
