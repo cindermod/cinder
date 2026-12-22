@@ -307,7 +307,7 @@
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
-            lines.push("Not checked: a forum post's title and embeds, a command's suggestions while it is typed, and bots' forms");
+            lines.push("Not checked: a message's poll and embeds, a forum post's title and embeds, a command's suggestions while it is typed, and bots' forms");
         return lines;
     }
     const host = {

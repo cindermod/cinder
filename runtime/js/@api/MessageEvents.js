@@ -579,7 +579,12 @@ const bodyOdd = body => body === "" ? "" : typeof body === "string" ? "not plain
     : !body || typeof body !== "object" || Array.isArray(body) ? "not a JSON object" : "";
 const editOdd = body => bodyOdd(body) || (body && body.content != null && typeof body.content !== "string" ? "a text that isn't text" : "");
 const sendChecked = onSend(guarding), editChecked = onEdit(guarding);
-const guardSend = (body, info) => { const odd = bodyOdd(body); return odd ? hold(SEND_KEY, "a message", odd, body) : sendChecked(body, info); };
+const guardSend = (body, info) => {
+    const odd = bodyOdd(body);
+    if (odd) return hold(SEND_KEY, "a message", odd, body);
+    if (body && typeof body.payload_json === "string") tell(SEND_KEY, "a message", "a message inside payload_json");
+    return sendChecked(body, info);
+};
 const guardEdit = (body, info) => { const odd = editOdd(body); return odd ? hold(EDIT_KEY, "an edit", odd, body, editListeners) : editChecked(body, info); };
 // (the name of the first protecting plugin with a listener, or "")
 const firstGuard = set => { for (const l of set) if (guarding(l)) return C.ownerOf(l); return ""; };
@@ -626,12 +631,14 @@ enterThread.cinderFirst = true;
 // A body in a shape Cinder doesn't know, which might carry a post's text where the listeners don't see
 // it: the kind of the problem, or "". (Never the content: only the kind is logged.)
 const POST_FIELDS = ["content", "attachments", "sticker_ids", "embeds", "message_reference"];
+// (a field that can't carry a text: left out, null, "" or an empty list, as an encoder may write it)
+const empty = v => v == null || v === "" || (Array.isArray(v) && v.length === 0);
 function threadOdd(body) {
     if (body === "" || body == null) return "";   // (a stream; null: cinderGuards' "not JSON", guardThread holds it)
     if (typeof body !== "object") return "not plain JSON";
     if (threadMessage(body)) return "";
     if (body.message !== undefined && body.message !== null) return "its message isn't an object";
-    if (POST_FIELDS.some(k => body[k] !== undefined)) return "a message's fields beside it, not in it";
+    if (POST_FIELDS.some(k => !empty(body[k]))) return "a message's fields beside it, not in it";
     return "";
 }
 const postInThread = inThread(onSend(guarding, THREAD_KEY));
@@ -639,7 +646,10 @@ const guardThread = (body, info) => {
     if (body === "") return hold(THREAD_KEY, "a forum post", "", body);
     if (body === null) return hold(THREAD_KEY, "a forum post", "not plain JSON", body);
     const odd = threadOdd(body);
-    return odd ? hold(THREAD_KEY, "a forum post", odd, body) : postInThread(body, info);
+    if (odd) return hold(THREAD_KEY, "a forum post", odd, body);
+    if (Array.isArray(body)) tell(THREAD_KEY, "a forum post", "a list");
+    else if (body && typeof body.payload_json === "string") tell(THREAD_KEY, "a forum post", "a post inside payload_json");
+    return postInThread(body, info);
 };
 guardThread.cinderProtects = () => firstGuard(sendListeners);
 guardThread.cinderGuards = body => threadMessage(body) || threadOdd(body) ? guardsOf(sendListeners) : [];
@@ -651,6 +661,13 @@ guardThread.cinderChecks = body => body === null || !!(threadMessage(body) || th
 // shape Cinder can't read: held (stopped, or refused on the desktop) while a protecting listener
 // is on, never sent unchecked. Logged once per kind of problem, with the kind only.
 const oddTold = new Set();
+// Shapes Phoenix isn't known to send, that go out unchecked: one line with the kind, while a
+// protecting listener is on (never held: nothing in them is known to be a text).
+function tell(key, what, kind) {
+    if (!firstGuard(sendListeners) || oddTold.has(`${key} ${kind}`)) return;
+    oddTold.add(`${key} ${kind}`);
+    console.warn(`[MessageEvents] ${what} in a shape Cinder doesn't know (${kind}): went out unchecked`);
+}
 // An empty body is one the core can't see (sent as a stream): it can't be held there either, so it
 // is only logged.
 function hold(key, what, kind, body, set = sendListeners) {
@@ -686,16 +703,21 @@ function commandParts(body) {
     if (!body.data || typeof body.data !== "object") return { texts, odd: "no data" };
     let odd = "";
     const walk = (opts, name, depth) => {
-        if (opts === undefined) return;
+        if (opts == null) return;
         if (!Array.isArray(opts)) { odd ||= "options that aren't a list"; return; }
         if (depth > 3) { odd ||= "subcommands deeper than Discord allows"; return; }
         for (const o of opts) {
             if (!o || typeof o !== "object") { odd ||= "an option that isn't an object"; continue; }
-            if (!OPTION_TYPES.has(o.type)) { odd ||= "an option without a known type"; continue; }
+            // (a type Discord adds later: held only when what is in it could be a text)
+            if (!OPTION_TYPES.has(o.type)) {
+                if (!(o.value == null || o.value === "" || typeof o.value === "number" || typeof o.value === "boolean") || o.options != null)
+                    odd ||= "an option without a known type";
+                continue;
+            }
             if (o.type === 1 || o.type === 2) walk(o.options, `${name} ${o.name ?? ""}`, depth + 1);
             else if (o.type === 3) {
                 if (typeof o.value === "string") texts.push({ name, option: String(o.name ?? ""), value: o.value });
-                else odd ||= "a text option whose value isn't text";
+                else if (o.value != null) odd ||= "a text option whose value isn't text";
             }
         }
     };
@@ -707,6 +729,7 @@ function guardCommand(body, info) {
     if (![...sendListeners].some(guarding)) return;
     if (body === "") return hold(COMMAND_KEY, "a slash command", "", body);
     if (body === null) return hold(COMMAND_KEY, "a slash command", "not plain JSON", body);
+    if (Array.isArray(body)) return tell(COMMAND_KEY, "a slash command", "a list");
     const { texts, odd } = commandParts(body);
     if (odd) return hold(COMMAND_KEY, "a slash command", odd, body);
     if (!texts.length) return;

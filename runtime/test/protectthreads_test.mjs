@@ -146,6 +146,30 @@ reset();
     reset();
     check("a forum post whose body the core can't see (a stream): goes out (it can't be held), logged once", [C.http(THREAD, "/channels/5/threads", 0, ""),
         C.http(THREAD, "/channels/5/threads", 0, ""), logs.filter(([l, t]) => l === "warn" && /forum post whose body Cinder can't see/.test(t)).length], ["", "", 1]);
+    reset();
+    // Empty fields carry no text, however an encoder writes them (left out, null, "", []).
+    const sub = options => cmd([{ type: 1, name: "add", options }]);
+    check("empty fields go: a command or a subcommand with options null, a text option with value null or none",
+        [odd(cmd(null)), odd(sub(null)), odd(cmd([{ type: 3, name: "t", value: null }])), odd(cmd([{ type: 3, name: "t" }]))], ["", "", "", ""]);
+    check("... a thread without a message, its message fields null or empty", [
+        C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", content: null, attachments: [] })),
+        C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", content: "", sticker_ids: null, embeds: [], message_reference: null }))], ["", ""]);
+    check("... nobody asked, no note, no line", [pt.seen.length, toasts, warned(/shape Cinder doesn't know/)], [0, [], false]);
+    reset();
+    check("an option of a type Discord adds later: goes with a number, a boolean or nothing in it, held with a text",
+        [odd(cmd([{ type: 12, name: "n", value: 5 }])), odd(cmd([{ type: 12, name: "b", value: true }])), odd(cmd([{ type: 12, name: "e" }])),
+            odd(cmd([{ type: 12, name: "s", value: "my secret" }])), odd(cmd([{ type: 12, name: "g", options: [] }]))], ["", "", "", "{}", "{}"]);
+    reset();
+    // Shapes Phoenix isn't known to send, with nothing in them known to be a text: they go, one line.
+    check("a list as a post's or a command's body, a post or a message inside payload_json: they go, with one line each",
+        [C.http(THREAD, "/channels/5/threads", 0, "[]"), C.http(COMMAND, "/interactions", 0, "[1]"), C.http(COMMAND, "/interactions", 0, "[2]"),
+            C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", payload_json: "{}" })),
+            C.http(SEND, "/channels/1/messages", 0, JSON.stringify({ content: "hi", payload_json: "{}" })) === "{}",
+            logs.filter(([l, t]) => l === "warn" && /went out unchecked/.test(t)).map(([, t]) => t.replace(/^\[MessageEvents\] /, ""))],
+        ["", "", "", "", false, ["a forum post in a shape Cinder doesn't know (a list): went out unchecked",
+            "a slash command in a shape Cinder doesn't know (a list): went out unchecked",
+            "a forum post in a shape Cinder doesn't know (a post inside payload_json): went out unchecked",
+            "a message in a shape Cinder doesn't know (a message inside payload_json): went out unchecked"]]);
 }
 
 reset();
@@ -185,6 +209,9 @@ check("... but not what it doesn't check: a button, a form, suggestions, a threa
         C.http(COMMAND, "/interactions", 0, JSON.stringify({ type: 4, data: { name: "tag", options: [{ type: 3, name: "t", value: "x", focused: true }] } })),
         C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "x", type: 11 })), toasts],
     ["", "", "", "", []]);
+check("... nor empty fields: a command without options, a thread without a message with its fields null",
+    [C.http(COMMAND, "/interactions", 0, JSON.stringify({ type: 2, data: { name: "tag", options: null } })),
+        C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "x", content: null, attachments: [] })), toasts], ["", "", []]);
 reset();
 check("... messages and edits with text still are: a message that isn't plain JSON, an edit whose text isn't text",
     [C.http(SEND, "/channels/1/messages", 0, "--x\r\nhello"), C.http(EDIT, "/channels/1/messages/2", 0, JSON.stringify({ content: 7 }))], ["{}", "{}"]);

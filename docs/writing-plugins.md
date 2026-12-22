@@ -713,7 +713,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   a JSON object, an edit whose `content` isn't text, an option without a type, a command inside
   `payload_json`, a post's text beside its message) is held while a protecting plugin is on, and
   the log says which kind of shape, never what is in it. An edit without text (only hiding embeds)
-  goes as it is. Not checked: a forum post's title,
+  goes as it is, and so do empty fields (`null`, `""`, `[]`): a command without options, a text
+  option left empty, a thread without a message. An option of a type Discord adds later is held
+  only when it could hold a text. Not checked: a message's poll and embeds, a forum post's title,
   tags and embeds, what goes to a bot while a command is typed (its suggestions), and bots' forms.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
