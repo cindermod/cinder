@@ -8,12 +8,14 @@ import os
 enum Bundled {
     struct Plugin: Decodable {
         struct Option: Decodable {
-            struct Choice: Decodable { let label: String; let value: JSON }
+            struct Value: Decodable { let label: String; let value: JSON }
             let key: String, type: Int, description: String
-            let `default`: JSON?, choices: [Choice]?, multiline: Bool?, markers: [Double]?
+            let `default`: JSON?, options: [Value]?, multiline: Bool?, markers: [Double]?
         }
         let folder: String, name: String, description: String, authors: [String]
-        let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
+        let enabledByDefault: Bool, required: Bool, hidden: Bool
+        /// Why it isn't on phones. Not there for one that is.
+        let leftOut: String?
         let options: [Option]
         let hides: [String]?
         let protects: [String]?

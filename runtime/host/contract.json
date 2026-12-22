@@ -1098,6 +1098,11 @@
    "id": "signin",
    "name": "sign-in data",
    "what": "Addresses of Discord’s API that sign in, list logins or give a token, also another service’s. On phones they stay closed to plugins (runtime/host/routes.mjs)."
+  },
+  {
+   "id": "cpp",
+   "name": "the part of it that is written in C++",
+   "what": "A plugin’s own C++ files. They are for Phoenix, so on phones a plugin does without them."
   }
  ]
 }

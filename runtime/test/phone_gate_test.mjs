@@ -13,7 +13,7 @@ const spin = async (p, n = 16) => { for (let i = 0; i < n; i++) { await p.settle
 
 async function begin({ upload = {}, plugins = PROTECTORS, settings, files = {}, ...options } = {}) {
     const server = api(s => { const r = placed(s); return server.reply && /attachments$/.test(s.url) ? server.reply(r) : r; }), up = uploader(upload), d = makeDiscord();
-    const p = await startPhone({ plugins, settings: { SilentTyping: { isEnabled: true }, ...settings }, ...options,
+    const p = await startPhone({ plugins, known: PROTECTORS, settings: { SilentTyping: { isEnabled: true }, ...settings }, ...options,
         discord: { ...d.files, ...server.modules, ...up.modules, [CHAT]: [() => ({ chatInputHandleSendText() { } }), [ACTIONS]], ...files } });
     // Whatever is asked for: until it is over. ms: the time that passes for what waits.
     const end = async (promise, ms = 5000) => {
@@ -198,7 +198,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     calm.p.discord.fire(60000);
     await spin(calm.p);
     check("nobody who has none of them on", calm.d.alerts, []);
-    const other = await begin({ plugins: [], files: { [PATH]: () => ({ fetchIt() { } }), ...filler }, bridge: { isOn: name => name === "Cinder" || name === "IgnoreActivities" } });
+    const other = await begin({ plugins: ["ignoreActivities"], files: { [PATH]: () => ({ fetchIt() { } }), ...filler }, bridge: { isOn: name => name === "Cinder" || name === "IgnoreActivities" } });
     other.p.discord.fire(60000);
     await spin(other.p);
     check("nor somebody who only hides activities, which isn't a request", other.d.alerts, []);
