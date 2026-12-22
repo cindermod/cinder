@@ -89,7 +89,7 @@ class Faults:
         for name, at in (("replace", 1), ("rename", 1), ("remove", 0), ("unlink", 0), ("rmdir", 0), ("mkdir", 0),
                          ("symlink", 1), ("chmod", 0)):
             self._wrap(os, name, at)
-        real_open, real_os_open, real_copy2 = builtins.open, os.open, shutil.copy2
+        real_open, real_os_open, real_copy2, real_fdopen, paths = builtins.open, os.open, shutil.copy2, os.fdopen, {}
 
         def open_(file, mode="r", *a, **k):
             if not isinstance(file, int) and any(c in mode for c in "wax+") and self._inside(file):
@@ -99,15 +99,27 @@ class Faults:
             return real_open(file, mode, *a, **k)
 
         def os_open(path, flags, *a, **k):
-            if flags & os.O_CREAT and self._inside(path, k.get("dir_fd")):
+            made = flags & os.O_CREAT and self._inside(path, k.get("dir_fd"))
+            if made:
                 self._step("create", path)
-            return real_os_open(path, flags, *a, **k)
+            fd = real_os_open(path, flags, *a, **k)
+            paths.pop(fd, None)
+            if made:
+                paths[fd] = path
+            return fd
+
+        def fdopen(fd, mode="r", *a, **k):   # (tempfile.mkstemp's file)
+            path = paths.pop(fd, None)
+            half = path is not None and any(c in mode for c in "wax+") and self._step("write", path)
+            f = real_fdopen(fd, mode, *a, **k)
+            return _Half(f, self._fail) if half else f
 
         def copy2(src, dst, *a, **k):   # (on Windows it does not go through open)
             if os.name == "nt" and self._inside(dst):
                 self._step("copy", dst)
             return real_copy2(src, dst, *a, **k)
         self._patches += [mock.patch.object(builtins, "open", open_), mock.patch.object(os, "open", os_open),
+                          mock.patch.object(os, "fdopen", fdopen),
                           mock.patch.object(shutil, "copy2", copy2)]
         for p in self._patches:
             p.start()

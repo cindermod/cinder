@@ -33,7 +33,7 @@ def install(h):
                  *(f"runtime/{n}" for n in linux.RUNTIME_FILES if not n.endswith(".new"))):
         t.write(os.path.join(h.root, *name.split("/")), "x")
     # app.prev has its own list, with lines nobody may follow; app has none (as before there was one)
-    t.write(os.path.join(h.root, "app.prev", linux.MODULE_LIST), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
+    t.write(os.path.join(h.root, "app.prev", "cinder-modules.txt"), "linux.py\nnet_probe.py\n../../settings.py\n/etc/x.py\n")
     t.write(os.path.join(h.root, "settings.json"), "{}")
     conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"}
     linux.save_conf(h.root, conf)
@@ -78,9 +78,10 @@ def check(h, where, done=False, clean=False):
         left = [os.path.join(d, n) for d, dirs, files in os.walk(h.root) for n in files + (dirs if clean else [])]
         assert left == [], (where, left)
         for folder in (".local/bin", ".local/share/applications"):
-            # (a process that was killed can leave its unfinished copy, under a name of its own)
+            # (killed, or with nothing on the disk to be changed any more: its unfinished copy can stay, under a
+            # name of its own)
             extra = [n for n in os.listdir(os.path.join(h.home, folder)) if f"{folder}/{n}" not in own_files()
-                     and not (where.startswith("killed") and n.endswith(".cinder-new"))]
+                     and not (where.startswith(("killed", "rest")) and n.endswith(".cinder-new"))]
             assert extra == [], (where, extra)
 
 
@@ -146,11 +147,12 @@ def test_every_step_of_an_uninstall():
 
 
 THEIRS = ("app/patcher/my_notes.py", "app/patcher/__pycache__/my_notes.cpython-312.pyc", "app.prev/patcher/fields.py",
-          "launcher.log/child.txt", "settings.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
+          "launcher.log/child.txt", "health.json/child.txt", "update-request.json.mine", "app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt",
           "app.prev/patcher/also mine.txt", "updates/a list.txt", "updates/0.9.0 notes/c.txt")
 
 
 def test_the_known_modules_are_the_ones_shipped():
+    assert linux.MODULE_LIST == "cinder-modules.txt"
     here = {n[:-3] for n in os.listdir(t.PATCHER) if n.endswith(".py")} | {"updater"}
     assert here <= linux.MODULES, sorted(here - linux.MODULES)
 
