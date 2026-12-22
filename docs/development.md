@@ -81,6 +81,9 @@ Run `python launcher\cinder.py --help` for the full list.
 | `--out DIR` | Choose where to keep builds. |
 | `--runtime DLL` | Use a particular runtime build. |
 | `--keep N` | Set how many builds to retain. |
+| `--stock` | Start regular Discord. |
+| `--retry` | Forget remembered failures and crashes, then start with Cinder. |
+| `--doctor` | Show what is installed and exit. Add `--share` for a report without paths or plugin names. |
 | `-- <args>` | Pass the remaining arguments to Discord. |
 
 The temporary `--app-access` option is for test accounts only. It is off by default,
@@ -144,6 +147,7 @@ if Phoenix changes it.
 | `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
 | `cinder --status` | Show paths, versions and the last scan result. |
 | `cinder --doctor` | Check desktop helpers and get package suggestions. |
+| `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
