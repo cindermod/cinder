@@ -181,18 +181,26 @@ const start = async (plugins, options = {}) => {
         [["edit", "reply", "forward", "thread", "pin", "delete", "mark-unread", "apps", "bookmark", "reminder"], undefined]);
     check("nothing failed", [p.failed, p.reports.filter(r => r !== "running")], [[], []]);
 }
+// drop(name, says, ids): a plugin of that name whose hidesMenuItems is says, and which takes ids out of the menu.
+// The next one of the same name takes its place.
+const hider = p => (name, says, ids) => {
+    const old = p.C.plugins.findIndex(x => x.name.startsWith(`${name} `));
+    if (old >= 0) p.C.plugins[old].started = false;
+    const made = p.C.definePlugin({ name: `${name} ${p.C.plugins.length}`, description: "", authors: [], hidesMenuItems: says, contextMenus: { message: c => { for (const g of c) g.props.children = [].concat(g.props.children).filter(i => !ids.includes(i.props.id)); } } });
+    made.started = true;
+    return { made, listed: JSON.parse(p.C.describe()).find(x => x.name === made.name).hides };
+};
 {   // ---- what may be hidden, and what can go wrong ----
-    const { d, p, show } = await start(["quickMention", "viewRaw"]);
-    const plugin = name => p.C.plugins.find(x => x.name === name);
-    const drop = (name, says, ids) => { plugin(name).hidesMenuItems = says; plugin(name).contextMenus.message = c => { for (const g of c) g.props.children = g.props.children.filter(i => !ids.includes(i.props.id)); }; };
+    const { d, p, show } = await start([]);
+    const drop = hider(p);
     d.full = true;
     const gone = async () => { const all = Object.values(TEXTS), left = d.labels(await show(record("1", "a"))).flat(); return all.filter(t => !left.includes(t) && !["Unpin Message", "Bookmark"].includes(t)); };
-    drop("QuickMention", ["reply", "report", "copy-id"], ["reply", "report", "copy-id"]);
-    drop("ViewRaw", ["pin", "bookmark"], ["pin", "bookmark"]);
+    drop("A", ["reply", "report", "copy-id"], ["reply", "report", "copy-id"]);
+    drop("B", ["pin", "bookmark"], ["pin", "bookmark"]);
     check("what either hides is gone; reporting and ids never", await gone(), ["Reply", "Pin Message", "Remove Bookmark"]);
-    drop("ViewRaw", [], ["pin", "delete"]);
+    drop("B", [], ["pin", "delete"]);
     check("a plugin that doesn't say so hides nothing", [await gone(), await gone()], [["Reply"], ["Reply"]]);
-    check("and is told once", p.log.filter(l => l.includes("hidesMenuItems")), ["info [host] menu.message: ViewRaw: pin, delete stays in the menu, because hidesMenuItems doesn't name it"]);
+    check("and is told once", p.log.filter(l => l.includes("hidesMenuItems")), ["info [host] menu.message: B 2: pin, delete stays in the menu, because hidesMenuItems doesn't name it"]);
     const keep = TEXTS["5IEsGx"];
     delete TEXTS["5IEsGx"];   // a Discord with another key for it: the row is there, under the old text
     d.full = false;
@@ -207,16 +215,64 @@ const start = async (plugins, options = {}) => {
     d.odd = false;
     TEXTS["5IEsGx"] = keep;
     const every = ["reply", "copy-text", "copy-link", "delete"];
-    drop("QuickMention", every, every);
+    drop("A", every, every);
     check("if nothing would be left, all of it stays", d.labels(await show(record("1", "a"))), [["Reply"], ["Copy Text", "Copy Message Link"], ["Delete Message"]]);
     p.host.from = (from => (s, id, name, args) => id === "menu.message" ? JSON.stringify({ n: 1, entries: [], hide: 5 }) : from(s, id, name, args))(p.host.from);
     check("nonsense from the runtime: Discord's sheet as it was", [d.labels(await show(record("1", "a"))).flat().length, p.reports.includes("draw")], [4, true]);
 }
 {
-    const { d, p, show } = await start(["quickMention"]);
-    Object.assign(p.C.plugins.find(x => x.name === "QuickMention"), { hidesMenuItems: ["reply"], contextMenus: { message: c => { c[1].props.children.shift(); } } });
+    const { d, p, show } = await start([]);
+    hider(p)("A", ["reply"], ["reply"]);
     p.discord.r("intl/index.native.tsx").intl.string = () => { throw Error("intl"); };
     check("Discord's translations fail", [d.labels(await show(record("1", "a"))).flat().length, p.reports.includes("label")], [4, true]);
+}
+{   // ---- the settings list whatever can hide something ----
+    const { d, p, show } = await start([]);
+    d.full = true;
+    const drop = hider(p), all = ["reply", "pin", "copy-text"];
+    const hides = async () => { const left = d.labels(await show(record("1", "a"))).flat(); return ["Reply", "Pin Message", "Copy Text"].filter(t => !left.includes(t)); };
+    for (const [name, says, listed, gone] of [
+        ["a string", "reply", undefined, []], ["a string with several", "reply,pin,copy-text", undefined, []], ["an object", { reply: true, includes: () => true }, undefined, []], ["a Set", new Set(all), undefined, []],
+        ["true", true, undefined, []], ["nothing", undefined, undefined, []], ["an array with other things in it", [["pin"], null, 5, { toString: () => "copy-text" }, "reply", "reply", "report", "no such row"], ["reply"], ["Reply"]]])
+        check(`hidesMenuItems is ${name}`, [drop("A", says, all).listed, await hides()], [listed, gone]);
+    const ids = ["reply"], { made } = drop("A", ids, all);
+    ids.push("pin"); made.hidesMenuItems = all;
+    check("changed later: the settings and the menu stay the same", [JSON.parse(p.C.describe()).find(x => x.name === made.name).hides, await hides()], [["reply"], ["Reply"]]);
+    check("nothing failed", [p.failed, p.log.filter(l => l.startsWith("error"))], [[], []]);
+}
+{   // ---- labels in other languages, and labels that two rows have ----
+    const { d, p, show } = await start([]);
+    d.full = true;
+    const drop = hider(p), english = { ...TEXTS }, labels = async more => { d.more = more; return d.labels(await show(record("1", "a"))).flat(); };
+    const say = texts => { for (const k of Object.keys(TEXTS)) delete TEXTS[k]; Object.assign(TEXTS, english, texts); };
+    drop("A", ["reply", "delete", "bookmark"], ["reply", "delete", "bookmark"]);
+    const german = { "5IEsGx": "Antworten", xwMqD7: "Nachricht l\u00f6schen", "+78Pfm": "Nachricht melden", zBoHlf: "Nachrichten-ID kopieren", SvXS1Z: "Lesezeichen entfernen" };
+    say(german);
+    let left = await labels();
+    check("German: the right rows go", [Object.values(german).filter(t => left.includes(t)), left.length], [["Nachricht melden", "Nachrichten-ID kopieren"], 11]);
+    const japanese = { "5IEsGx": "\u8fd4\u4fe1", xwMqD7: "\u524a\u9664", SvXS1Z: "\u89e3\u9664" };
+    say(japanese);
+    left = await labels();
+    check("Japanese", [Object.values(japanese).filter(t => left.includes(t)), left.length], [[], 11]);
+    say({ xwMqD7: "Report", "+78Pfm": "Report" });
+    left = await labels();
+    check("deleting and reporting have the same label: both stay", [left.filter(t => t === "Report").length, left.includes("Reply")], [2, false]);
+    say({ "5IEsGx": "Reply", rBIGBL: "Reply" });
+    check("two rows that aren't protected: both stay", (await labels()).filter(t => t === "Reply").length, 2);
+    say({ "39d0Wj": "Reply" });
+    check("a row that isn't in this menu has the label: it stays", (await labels()).filter(t => t === "Reply").length, 1);
+    say({});
+    check("a second row with the label that Cinder doesn't know: both stay", (await labels(["Reply"])).filter(t => t === "Reply").length, 2);
+    check("also when it is deeper in the sheet", (await labels([["Reply"]])).filter(t => t === "Reply").length, 1);
+    say({ tpxJto: "Bookmark", SvXS1Z: "Bookmark" });
+    check("one row with the same label for both of its states is certain", (await labels()).includes("Bookmark"), false);
+    say({ "Bse+F/": "Remove Bookmark" });
+    check("the label of another row that plugins may hide, and that isn't in this menu", (await labels()).includes("Remove Bookmark"), true);
+    say({});
+    const { intl } = p.discord.r("intl/index.native.tsx"), { string } = intl;
+    intl.string = m => { if (m.key === "zBoHlf") throw Error("intl"); return string(m); };
+    check("one label can't be read, so it could be any of them: nothing is hidden", [(await labels()).length, p.reports.includes("label")], [14, true]);
+    intl.string = string;
 }
 {   // ---- every plugin with entries for messages, all on at once ----
     const all = Object.entries((await import("../host/build.mjs")).plugins).filter(([, v]) => v.verdict !== "no" && v.verdict !== "ask" && [...v.needs ?? []].includes("menu.message")).map(([f]) => f);

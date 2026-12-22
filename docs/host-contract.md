@@ -213,7 +213,8 @@ A plugin hides one of Discord's rows in the menu of a message by taking it out o
 - Rows are only hidden, never replaced or disabled. What any plugin hides is gone.
 - If nothing would be left, Discord's menu stays as it was.
 - The menu doesn't say that a row is hidden. The plugin's settings do: `hidesMenuItems` in `definePlugin` names the ids, and on a phone a plugin can hide no others.
-- In React Native a row is recognised by its label in Discord's own translation, which is also how Discord knows which one was tapped.
+- `hidesMenuItems` is an array of ids. It counts as it is when the plugin is defined, and anything else in it is ignored (`hidesRows`): the settings and the menu use the same list.
+- When it isn't certain which row is meant, nothing is hidden. In React Native a row is recognised by its label in Discord's own translation, which is also how Discord knows which one was tapped. A label that two rows have in this language hides neither.
 
 ## Still to do in the shared runtime
 

@@ -706,6 +706,10 @@
     // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
     // already taken replaces that plugin, stopped first, in its place in the load order.
     let reloading = null;
+    // name -> the ids of Discord's rows that it may hide in a menu, as hidesMenuItems named them when it was
+    // defined. Its settings show this list, and a host that has them hides nothing else for it.
+    const hidden = new Map();
+    const hideable = ids => Object.freeze(Array.isArray(ids) ? [...new Set(ids)].filter(id => typeof id === "string" && STOCK_MESSAGE_GROUPS.flat().includes(id) && mayHideRow(id)) : []);
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
         const old = byName.get(p.name);
@@ -718,6 +722,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        hidden.set(p.name, hideable(p.hidesMenuItems));
         reloading?.push(p.name);
         return p;
     }
@@ -1901,7 +1906,7 @@
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
                 // Only for a host that draws the settings itself: which of Discord's rows it can hide.
-                ...(hostFull() && Array.isArray(p.hidesMenuItems) ? { hides: p.hidesMenuItems.filter(mayHideRow) } : {}),
+                ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -2239,7 +2244,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, iconSvg,
+        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

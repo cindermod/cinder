@@ -148,7 +148,9 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
                     self.full ? [["5IEsGx", "I3ltXO", "rBIGBL", "fsBWmS"], ["JrGD7E", "Xrt5Po", "RpE9k7", "PHjkRE", message.pinned ? "Bse+F/" : "CvQ18w", "SvXS1Z", "mJ3P0N", "zBoHlf"], ["xwMqD7", "+78Pfm"]].map((g, i) => g.map(key => row(TEXTS[key], "Copy", i === 2 ? "danger" : undefined)))
                     : [[row("Reply", "Reaction")], [row("Copy Text", "Copy"), row("Copy Message Link", "Link")], [row("Delete Message", "Trash", "danger")]];
                 return jsx(r("modules/app_analytics/useAnalyticsLocations.tsx").AnalyticsLocationProvider, { value: [], children:
-                    jsxs(ActionSheet, { showGradient: true, header: undefined, children: groups.map((g, i) => jsx(Row.Group, { hasIcons: true, children: [...g.map((p, j) => jsx(Row, p, j)), i === 0 && self.odd && jsx("Hint", {}, "hint")] }, i)) }) });
+                    jsxs(ActionSheet, { showGradient: true, header: undefined, children: groups.map((g, i) => jsx(Row.Group, { hasIcons: true, children: [...g.map((p, j) => jsx(Row, p, j)), i === 0 && self.odd && jsx("Hint", {}, "hint"),
+                        // More rows in the last group: a label, or [label] for one inside of something else.
+                        ...i === groups.length - 1 ? (self.more ?? []).map((l, k) => Array.isArray(l) ? jsx("View", { children: jsx(Row, { label: l[0] }) }, `more${k}`) : jsx(Row, { label: l }, `more${k}`)) : []] }, i)) }) });
             },
         }),
         "modules/channel/native/ChannelLongPressActionSheet.tsx": r => {
