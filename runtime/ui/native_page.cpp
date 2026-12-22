@@ -3498,6 +3498,15 @@ bool native_page_new_entity(void* out, void* app, void* window) {
     return true;
 }
 
+// Reads the entity and does nothing with it. Inside a view's render this is what makes gpui draw that
+// view again when the entity is notified: App::notify only reaches the windows that read it.
+void native_page_read_entity(const void* entity, void* app) {
+    if (!g_ready || !g_text_fields || !entity || !app) return;
+    uint32_t id[2];
+    memcpy(id, entity, sizeof id);
+    fn<EntityGet>(F_ENTITY_GET)((uint8_t*)app + 0x28, id[0], id[1]);
+}
+
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open)) { g_expand_cb = fn; }
 void native_page_set_setting_listener(void (*fn)(const std::string& plugin, const std::string& key)) { g_setting_cb = fn; }
 // A plugin option changed elsewhere (the Cinder Settings window): same listener as this page's.

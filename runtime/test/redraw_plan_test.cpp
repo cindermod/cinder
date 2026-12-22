@@ -106,6 +106,28 @@ int main() {
     asker.join();
     CHECK(shown == 20000);
 
+    // Which views: Workspace 1, settings view 2, modals 10 and 11.
+    RedrawViews views;
+    auto notified = [&](bool front_only, bool modal_open, uint64_t ws = 1, uint64_t settings = 2) {
+        std::string s;
+        views.each(front_only, modal_open, ws, settings, [&](uint64_t id) { s += (s.empty() ? "" : " ") + std::to_string(id); });
+        return s;
+    };
+    CHECK(notified(false, false) == "2" && notified(true, false) == "2");   // no modal: the page alone
+    CHECK(notified(true, false, 1, 0).empty());                             // nothing of Cinder's was drawn yet
+    // A modal's own view goes with the Workspace: gpui reuses its last picture otherwise.
+    views.opened(10);
+    CHECK(notified(true, true) == "10 1" && notified(false, true) == "10 1 2");
+    views.opened(11);
+    views.opened(0);
+    CHECK(notified(true, true) == "10 11 1");
+    CHECK(notified(true, true, 0) == "10 11");   // no Workspace handle yet
+    views.closed(10);
+    views.closed(10);
+    CHECK(notified(true, true) == "11 1");
+    views.closed(11);
+    CHECK(notified(true, true) == "1");   // the view is not known: the Workspace is still redrawn
+
     printf("%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;
 }

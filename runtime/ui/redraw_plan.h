@@ -6,6 +6,8 @@
 // tens of milliseconds even on a fast machine. So a change that only Cinder's own page or modal
 // shows asks for that view alone, and a whole-window redraw is for what may show anywhere.
 #include <atomic>
+#include <cstdint>
+#include <vector>
 
 struct RedrawFrame {
     bool window = false;      // force the frame: every view
@@ -56,4 +58,30 @@ private:
     }
     std::atomic<int> window_{0}, page_{0}, front_{0}, pane_{0}, workspace_{0};
     bool narrow_last_ = false;   // UI thread: the last frame redrew views only
+};
+
+// Which views (entity ids, 0: none) to notify for a page or front redraw. UI thread only.
+//
+// Phoenix draws an open modal in a view of its own inside the Workspace, and gpui reuses a view's
+// last picture unless that very view was notified: notifying the Workspace alone draws frames in
+// which the modal stays as it was. That view is the backing entity Cinder opened the modal with, and
+// ui/modal.cpp reads it in every build, or notifying it would do nothing.
+struct RedrawViews {
+    std::vector<uint64_t> modals;   // the open modals' own views
+
+    void opened(uint64_t id) {
+        if (id) modals.push_back(id);
+    }
+    void closed(uint64_t id) { std::erase(modals, id); }
+
+    // front_only: not the settings page under an open modal, which is not built again for a change
+    // in the modal. modal_open: also while the modal's own view is not known.
+    template <class Notify>
+    void each(bool front_only, bool modal_open, uint64_t workspace, uint64_t settings, Notify notify) const {
+        if (modal_open) {
+            for (uint64_t id : modals) notify(id);
+            if (workspace) notify(workspace);
+        }
+        if (settings && !(modal_open && front_only)) notify(settings);
+    }
 };
