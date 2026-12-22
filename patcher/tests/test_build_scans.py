@@ -49,6 +49,7 @@ EXPECTED = {
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "content_props_message_id": 0x1f8,
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
@@ -83,6 +84,7 @@ EXPECTED = {
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "content_props_message_id": 0x1f8,
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -106,6 +108,7 @@ EXPECTED = {
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ringtone_secret_roll": 0x9b7d045,
+            "msg_text_build": 0x7e68cfc,
             "forum_default_layout": 0xcd90610, "forum_default_sort": 0xcd919f0,
             "ui_switch_new": 0xf52a588, "ui_button_new": 0xe7896cf, "ui_select_new": 0xf5133f2,
             "gif_picker_new": 0x2f2e4f7, "gif_picker_view_store": 0x2f31a1b, "gif_picker_chat_pick": 0x615c592,
@@ -130,6 +133,7 @@ EXPECTED = {
         "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "ui_site_account_panel"],
         "derived": {
+            "content_props_message_id": 0x1f8,
             "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,
