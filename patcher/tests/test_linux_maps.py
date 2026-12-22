@@ -6,7 +6,7 @@ test_linux_scan.py's.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_maps.py`.
 """
-import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time
+import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -288,5 +288,8 @@ def test_no_map_and_no_scanner_stops():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
     print("ok")

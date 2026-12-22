@@ -2,15 +2,14 @@
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_load_check.py`.
 """
-import os, stat, sys, tempfile
+import os, stat, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, PATCHER)
 import linux  # noqa: E402
-import pytest  # noqa: E402
 
 # The stand-in ldd is a #! script, which Windows cannot start (a missing ldd reads as "loads fine").
-runs_ldd = pytest.mark.skipif(os.name == "nt", reason="Linux only: the stand-in ldd is a #! script, which Windows cannot run")
+runs_ldd = unittest.skipIf(os.name == "nt", "Linux only: the stand-in ldd is a #! script, which Windows cannot run")
 
 
 def _with_ldd(output, fn):
@@ -54,5 +53,9 @@ def test_a_loadable_runtime_passes():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
+                continue
             print("ok", name)

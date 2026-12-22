@@ -3,7 +3,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
-import glob, hashlib, os, re, subprocess, sys, tempfile
+import glob, hashlib, os, re, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -80,9 +80,11 @@ def fake_tools(t, python=True, py_brotli=False, py_venv=False, decoder=None):
         if real.startswith("/"):
             try:
                 os.symlink(real, os.path.join(d, tool))
-            except OSError as e:   # Windows without Developer Mode: no symlinks for this user
-                import pytest
-                pytest.skip(f"this system cannot make symlinks for the stand-in tools ({e.strerror})")
+            except OSError as e:
+                if getattr(e, "winerror", None) != 1314:   # anything but Windows' missing privilege
+                    raise
+                # Windows without Developer Mode: no symlinks for this user
+                raise unittest.SkipTest(f"this system cannot make symlinks for the stand-in tools ({e.strerror})")
     if python:
         with open(os.path.join(d, "python3"), "w") as f:
             f.write(f"""#!/bin/sh
@@ -212,5 +214,9 @@ def test_patcher_hashes_keep_their_values():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
+                continue
             print("ok", name)
