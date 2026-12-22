@@ -2235,6 +2235,11 @@ do_uninstall() {
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
       "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")"
+   # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
+   if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
+      du_own=$(cd "$state_dir" 2>/dev/null && find app runtime ! -type d 2>/dev/null | head -n 10)
+      [ -z "$du_own" ] || say "  Still in $(tilde "$state_dir"), Cinder did not put it there: $(printf '%s' "$du_own" | tr '\n' ',' | sed 's/,/, /g')"
+   fi
 }
 
 # CINDER_INSTALLER=1: linux.py's --uninstall would otherwise hand off to the saved install.sh (as
@@ -2248,11 +2253,17 @@ linux_uninstall() {
    elif [ -x "$bindir/cinder" ]; then
       act env CINDER_INSTALLER=1 "$bindir/cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
    fi
-   # what an earlier try could not delete completely (linux.py remove_folder: a name only Cinder uses)
-   for lu in app runtime venv; do
-      lu=$state_dir/$lu.cinder-removing
-      if [ -d "$lu" ] && [ ! -L "$lu" ]; then act rm -rf "$lu" || { fail_step; return 1; }; fi
-   done
+   # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
+   # (linux.py APP_LAST), and a venv under a name only Cinder uses.
+   if [ -z "$dry_run" ] && [ ! -L "$state_dir/app" ] && [ ! -L "$state_dir/app/patcher" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
+      for lu in patcher/keep.py patcher/buildinfo.py libcinder.so; do
+         if [ -f "$state_dir/app/$lu" ]; then act rm -f "$state_dir/app/$lu" || { fail_step; return 1; }; fi
+      done
+      rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null
+   fi
+   lu=$state_dir/venv.cinder-removing
+   if [ -d "$lu" ] && [ ! -L "$lu" ]; then act rm -rf "$lu" || { fail_step; return 1; }; fi
+   return 0
 }
 
 # Something of Discord's is still Cinder's: by its record, or, as that can be broken (cut off) or

@@ -25,7 +25,10 @@ def setup(h):
 
 def install(h):
     """What linux.py --install and linux_mode of install.sh make (the part after copying the app)."""
-    t.write(os.path.join(h.root, "app", "patcher", "linux.py"), "x")
+    for name in ("app/patcher/linux.py", "app/patcher/keep.py", "app/patcher/buildinfo.py", "app/patcher/fields.py",
+                 "app/patcher/__pycache__/keep.cpython-312.pyc", "app/VERSION", "app/cinder-scan", "app/libcinder.so",
+                 *(f"runtime/{n}" for n in linux.RUNTIME_FILES if not n.endswith(".new"))):
+        t.write(os.path.join(h.root, *name.split("/")), "x")
     t.write(os.path.join(h.root, "settings.json"), "{}")
     conf = {"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "version": "1", "source": "s"}
     linux.save_conf(h.root, conf)
@@ -133,6 +136,34 @@ def test_every_step_of_an_uninstall():
         assert rc == 0, (where, said)
         check(h, where + ", afterwards", done=True, clean=True)
     every_step(before, lambda h: uninstall(h), lambda h, where, got: after(h, where, got))
+
+
+THEIRS = ("app/notes.txt", "app/patcher/mine.txt", "app/patcher/__pycache__/x.txt", "runtime/a song.mp3", "runtime/more/b.txt")
+
+
+def test_a_file_of_the_users_in_app_or_runtime_stays():
+    """In its place, under the folder's own name, whatever step fails; and the log names it."""
+    def before(h):
+        setup(h)
+        with contextlib.redirect_stderr(io.StringIO()):
+            install(h)
+        for name in THEIRS:
+            t.write(os.path.join(h.root, *name.split("/")), "theirs", 0o644)
+        if os.name != "nt":
+            os.symlink(os.path.join(h.home, ".local"), os.path.join(h.root, "runtime", "link"))
+
+    def after(h, where, got):
+        for _ in range(3):
+            for name in THEIRS:
+                assert same(os.path.join(h.root, *name.split("/")), "theirs", 0o644), (where, name)
+            check(h, where)
+            rc, said = uninstall(h)
+        assert rc == 0, (where, said)
+        assert all(os.path.join(*name.split("/")) in said for name in THEIRS), (where, said)
+        left = sorted(os.path.relpath(os.path.join(d, n), h.root).replace(os.sep, "/") for d, dirs, files in os.walk(h.root)
+                      for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
+        assert left == sorted([*THEIRS] + (["runtime/link"] if os.name != "nt" else [])), (where, left)
+    every_step(before, lambda h: uninstall(h), after)
 
 
 if __name__ == "__main__":

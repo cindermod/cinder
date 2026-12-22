@@ -1475,7 +1475,7 @@ def undo_lines(root, path):
 # the folder can be shared (CINDER_DATA_DIR), and what Cinder does not know is somebody's.
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", STATE}
-REMOVING = ".cinder-removing"   # remove_folder; install.sh linux_uninstall knows it too
+REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
               "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
@@ -1516,27 +1516,71 @@ def remove_ours(root, names, left):
             left.append(name)
 
 
+# What Cinder itself makes in app (copy_app) and runtime (prepare, write_stock, the launcher). In the order an
+# uninstall deletes them: the ones a folder is known by last, so what is left after a failure is still known.
+APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so")
+RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
+                 "stock", "stock.new", "told", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+
+
 def our_folders(root):
-    """app, runtime and venv, each only when it holds what Cinder puts there, and what is left of one that
+    """app, runtime and venv, each only when it holds what Cinder puts there, and what is left of a venv that
     an earlier uninstall could not delete completely."""
     def has(d, *names):
         return any(os.path.isfile(os.path.join(root, d, *n.split("/"))) for n in names)
-    return ({"app"} if has("app", "patcher/linux.py", "libcinder.so") else set()) | \
-        ({"runtime"} if has("runtime", "libcinder.so", "vp-symbols.json", "patch-source.txt", "check-failed") else set()) | \
+    return ({"app"} if has("app", *APP_LAST) else set()) | \
+        ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) else set()) | \
         ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set()) | \
-        {n + REMOVING for n in ("app", "runtime", "venv") if os.path.isdir(os.path.join(root, n + REMOVING))}
+        ({"venv" + REMOVING} if os.path.isdir(os.path.join(root, "venv" + REMOVING)) else set())
+
+
+def our_files(folder):
+    """What Cinder put into its app or runtime folder. Whatever else is in there is somebody's."""
+    if os.path.basename(folder) == "runtime":
+        names = list(RUNTIME_FILES)
+    else:
+        names = [SCANNER, "VERSION"]
+        for sub, pattern in (("patcher", "*.py"), ("patcher/__pycache__", "*.pyc")):
+            d = os.path.join(folder, *sub.split("/"))
+            if not os.path.islink(d) and not os.path.islink(os.path.dirname(d)):
+                names += [f"{sub}/{n}" for n in sorted(fnmatch.filter(os.listdir(d) if os.path.isdir(d) else [], pattern))]
+        if os.path.islink(os.path.join(folder, "patcher")):
+            names = [n for n in names if "/" not in n]
+        names = [n for n in names if n not in APP_LAST] + \
+            [n for n in APP_LAST if "/" not in n or not os.path.islink(os.path.join(folder, "patcher"))]
+    return [p for p in (os.path.join(folder, *n.split("/")) for n in names) if os.path.isfile(p) or os.path.islink(p)]
+
+
+def not_ours(root):
+    """The files left in app and runtime, which Cinder did not put there."""
+    return [os.path.relpath(os.path.join(d, n), root) for f in ("app", "runtime") if not os.path.islink(os.path.join(root, f))
+            for d, dirs, files in os.walk(os.path.join(root, f))
+            for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(d, x))])]
 
 
 def remove_folder(root, name, left):
-    """One of our_folders. It gets a name only Cinder uses first: when it cannot be deleted completely, the next
-    try still knows it, whatever is missing in it by then. left gets what stayed."""
-    if not name.endswith(REMOVING) and not os.path.islink(os.path.join(root, name)):
+    """One of our_folders. From app and runtime only Cinder's own files go, and the folders when they are empty
+    then: a file of the user's stays where it is. A venv is not Cinder's file by file: it gets a name only
+    Cinder uses before it is deleted, so the next try knows what is left of it. left gets what stayed of Cinder's."""
+    path = os.path.join(root, name)
+    if name in ("app", "runtime") and not os.path.islink(path):
+        f = path
         try:
-            if os.path.lexists(os.path.join(root, name + REMOVING)):
-                shutil.rmtree(os.path.join(root, name + REMOVING))
-            os.rename(os.path.join(root, name), os.path.join(root, name + REMOVING))
+            for f in our_files(path):
+                os.remove(f)
         except OSError as e:
-            log(f"could not remove {os.path.join(root, name)}: {e}")
+            log(f"could not remove {f}: {e}")
+            left.append(os.path.relpath(f, root))
+            return
+        remove_empty(path)
+        return
+    if name == "venv" and not os.path.islink(path):
+        try:
+            if os.path.lexists(path + REMOVING):
+                shutil.rmtree(path + REMOVING)
+            os.rename(path, path + REMOVING)
+        except OSError as e:
+            log(f"could not remove {path}: {e}")
             left.append(name)
             return
         name += REMOVING
@@ -1590,8 +1634,8 @@ def uninstall(root, purge, force):
         remove_ours(root, {n for n in here if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)
     if not left and "app" in ours:
         remove_folder(root, "app", left)
-    # (once app is out of its place the `cinder` command cannot try again: then the rest goes too, and it says what stayed)
-    if left and not ("app" in ours and not os.path.lexists(os.path.join(root, "app"))):
+    # (without this program in app the `cinder` command cannot try again: then the rest goes too, and it says what stayed)
+    if left and not ("app" in ours and not os.path.lexists(os.path.join(root, "app", "patcher", "linux.py"))):
         log(f"not completely uninstalled: {', '.join(left)} in {root} could not be removed. Look at why, then uninstall again.")
         return 1
     # Last what a second try starts from. The installer's own files are the installer's to remove, after its last step.
@@ -1612,7 +1656,12 @@ def uninstall(root, purge, force):
     for part in glob.glob(os.path.join(glob.escape(root), "backup", "*", "*" + PART)):   # keep.py, cut short: never a backup
         with contextlib.suppress(OSError):
             os.remove(part)
-    remove_empty(os.path.join(root, "backup"))   # what is still in it was the user's and could not be put back
+    for name in ("backup", "app", "runtime"):   # what is still in them is the user's
+        remove_empty(os.path.join(root, name))
+    theirs = not_ours(root) if not left else []
+    if theirs:
+        log(f"left where they are, as they are not Cinder's (in {root}): {', '.join(theirs[:10])}"
+            + (f" and {len(theirs) - 10} more" if len(theirs) > 10 else ""))
     if left:
         log(f"Cinder is uninstalled, but this could not be removed or put back (in {root}): {', '.join(left)}. "
             "Do that yourself.")
