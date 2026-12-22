@@ -4,10 +4,12 @@
 With CINDER_TEST_INPLACE_BUILD (a stock phoenix-<ver> folder from Discord's public package) and
 CINDER_TEST_INPLACE_MAP (its signed map), the last test also does it on a copy of the real files."""
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import stat
 import struct
 import subprocess
 import sys
@@ -995,6 +997,165 @@ def test_a_read_only_file_is_called_that(app):
         assert tree(app) == before
     finally:
         os.chmod(dll, 0o600)
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+@pytest.mark.parametrize("when", ["before patching", "after patching"])
+def test_a_folder_that_leads_out_of_the_build_is_refused(app, tmp_path, kind, when):
+    """modules is swapped for a link to a folder elsewhere that has the very same files in it."""
+    from test_mapapply import link_folder
+    if when == "after patching":
+        patch(app)
+    copy = read(os.path.join(app, inplace.RECORD_NAME)) if when == "after patching" else b""
+    elsewhere = str(tmp_path / "elsewhere")
+    os.rename(os.path.join(app, "modules"), elsewhere)
+    link_folder(kind, elsewhere, os.path.join(app, "modules"))
+    outside, inside = tree(elsewhere), {n: read(os.path.join(app, n)) for n in os.listdir(app) if n != "modules"}
+    for use in (lambda: patch(app), lambda: inplace.restore(app, HASHES), lambda: inplace.check(app), lambda: inplace.not_stock(app, HASHES)):
+        if when == "before patching" and use.__code__.co_names[-1:] == ("check",):
+            continue
+        try:
+            use()
+        except inplace.InPlaceError as e:
+            assert "outside" in str(e)
+        else:
+            assert when == "before patching" and inplace.load_record(app) is None      # only check(): "no record"
+        assert tree(elsewhere) == outside and {n: read(os.path.join(app, n)) for n in os.listdir(app) if n != "modules"} == inside
+    inplace.clean(app)
+    if copy:
+        os.remove(os.path.join(app, inplace.RECORD_NAME))
+        with pytest.raises(inplace.InPlaceError, match="outside"):
+            inplace.recover_record(app, copy)
+    assert tree(elsewhere) == outside
+
+
+@contextlib.contextmanager
+def held(path, how):
+    """A file as Windows really refuses it: read-only, or open in another program that shares it for
+    nothing ("locked") or only for reading ("scanned", as an antivirus or a backup does)."""
+    if how == "read-only":
+        os.chmod(path, stat.S_IREAD)
+        try:
+            yield
+        finally:
+            for p in [path, *(os.path.join(os.path.dirname(path), n) for n in os.listdir(os.path.dirname(path)))]:
+                if os.path.isfile(p):       # an unreadable record was moved aside meanwhile
+                    os.chmod(p, stat.S_IREAD | stat.S_IWRITE)
+    else:
+        import _winapi
+        handle = _winapi.CreateFile(path, _winapi.GENERIC_READ, 1 if how == "scanned" else 0, 0, _winapi.OPEN_EXISTING, 0, 0)
+        try:
+            yield
+        finally:
+            _winapi.CloseHandle(handle)
+
+
+def cut(app, monkeypatch, use, n):
+    with monkeypatch.context() as mp:
+        stop_after(mp, n)
+        with pytest.raises(PowerCut):
+            use()
+
+
+HELD_OPS = ["patch", "restore", "newer runtime", "finish a patch", "undo a cut patch", "finish a restore", "recover the record"]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own locks and read-only attribute")
+@pytest.mark.parametrize("how", ["read-only", "locked", "scanned"])
+@pytest.mark.parametrize("op", HELD_OPS)
+def test_a_held_file_during_every_operation(app, monkeypatch, op, how):
+    """For each file in turn: the run says which file, nothing is lost, and once the file is free the
+    same step ends exactly where it should. (All real: no simulated errors.)"""
+    pristine, end = app + "-pristine", STOCK_TREE
+    shutil.copytree(app, pristine)
+    names = [EXE, DLL, CLIPS] + ([] if op == "patch" else [*ADD, inplace.RECORD_NAME])
+    told = 0
+    for rel in names:
+        shutil.rmtree(app)
+        shutil.copytree(pristine, app)
+        use = lambda: inplace.restore(app, HASHES)
+        path = os.path.join(app, *rel.split("/"))
+        if op in ("patch", "finish a patch"):
+            use, end = (lambda: patch(app)), PATCHED_TREE
+            if op == "finish a patch":
+                cut(app, monkeypatch, use, 4)       # the record, Cinder's two files and one of Discord's are in
+        elif op == "undo a cut patch":
+            cut(app, monkeypatch, lambda: patch(app), 4)
+        else:
+            patch(app)
+            if op == "newer runtime":
+                use, end = (lambda: patch(app, add=NEWER)), {**PATCHED_TREE, **NEWER}
+            elif op == "finish a restore":
+                cut(app, monkeypatch, use, 1)       # only Discord.exe is back
+            elif op == "recover the record":
+                copy = read(os.path.join(app, inplace.RECORD_NAME))
+                write(os.path.join(app, inplace.RECORD_NAME), b"garbage")
+                use = lambda: (inplace.recover_record(app, copy), inplace.restore(app, HASHES))
+        with held(path, how):
+            try:
+                use()
+            except inplace.InPlaceError as e:
+                told += 1
+                text = str(e)
+                assert os.path.basename(rel) in text and "WinError" not in text, (rel, text)
+                assert ("read-only" in text) == (how == "read-only"), (rel, text)
+                if how == "read-only":
+                    assert "close Discord" not in text, (rel, text)
+        t = tree(app)
+        for r in STOCK:
+            assert t[r] in (STOCK[r], patched(r)), (rel, r)
+        assert t["app.ico"] == b"icon"
+        use()
+        t = tree(app)
+        assert {k: v for k, v in t.items() if k != inplace.RECORD_NAME and ".damaged-" not in k} == end, rel
+        assert not [k for k in t if k.endswith(inplace.TMP_SUFFIX)], rel
+    assert told >= 3        # Discord's own three files at the least
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows' own locks and read-only attribute")
+@pytest.mark.parametrize("how", ["read-only", "locked", "scanned"])
+@pytest.mark.parametrize("op", ["patch", "restore"])
+@pytest.mark.parametrize("stays", [False, True])
+def test_a_file_held_between_two_renames(app, monkeypatch, op, how, stays):
+    """After the last look, before its own rename, a file is locked for real. stays: also while the run
+    is being undone."""
+    if op == "restore":
+        patch(app)
+    use, end = ((lambda: patch(app)), PATCHED_TREE) if op == "patch" else ((lambda: inplace.restore(app, HASHES)), STOCK_TREE)
+    real, open_now = inplace._Run.put, []
+    for rel in (EXE, DLL, CLIPS):
+        def put(run, path, replace=True, rel=rel):
+            if path.endswith(os.path.basename(rel)) and not open_now:
+                hold = held(path, how)
+                hold.__enter__()
+                open_now.append(hold)
+                try:
+                    return real(run, path, replace)
+                finally:
+                    if not stays:
+                        open_now.pop().__exit__(None, None, None)
+            return real(run, path, replace)
+        with monkeypatch.context() as mp:
+            mp.setattr(inplace._Run, "put", put)
+            with pytest.raises(inplace.InPlaceError) as e:
+                use()
+        while open_now:
+            open_now.pop().__exit__(None, None, None)
+        t = tree(app)
+        for r in STOCK:
+            assert t[r] in (STOCK[r], patched(r)), (rel, r)
+        if op == "patch" and not stays:
+            assert t == STOCK_TREE, rel             # undone at once
+        elif len({t[r] == STOCK[r] for r in STOCK}) == 2:       # half and half
+            assert inplace.load_record(app) and "run it again" in str(e.value), (rel, str(e.value))
+        assert os.path.basename(rel) in str(e.value) and "WinError" not in str(e.value), (rel, str(e.value))
+        use()
+        t = tree(app)
+        assert {k: v for k, v in t.items() if k != inplace.RECORD_NAME} == end, rel
+        if op == "patch":
+            inplace.restore(app, HASHES)
+        else:
+            patch(app)
 
 
 def test_the_list_of_unfinished_files_survives_a_cut_while_it_is_written(app, monkeypatch):

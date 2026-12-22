@@ -321,14 +321,26 @@ def test_revocation(monkeypatch):
         mapapply.check_map(m, EXPECT, PUB)
 
 
-def test_destination_escape_is_refused_before_any_writes(tmp_path):
+def link_folder(kind, target, link):
+    """A junction needs no special right on Windows, unlike a symbolic link: the likelier one there."""
+    if kind == "junction":
+        if sys.platform != "win32":
+            pytest.skip("junctions are Windows'")
+        import _winapi
+        _winapi.CreateJunction(str(target), str(link))
+        return
+    try:
+        os.symlink(target, link, target_is_directory=True)
+    except OSError:
+        pytest.skip("directory links unavailable")
+
+
+@pytest.mark.parametrize("kind", ["symlink", "junction"])
+def test_destination_escape_is_refused_before_any_writes(tmp_path, kind):
     src, dst = tmp_path / "source", tmp_path / "dest"
     install(src)
     dst.mkdir()
-    try:
-        (dst / "modules").symlink_to(src, target_is_directory=True)
-    except OSError:
-        pytest.skip("directory links unavailable")
+    link_folder(kind, src, dst / "modules")
     with pytest.raises(mapapply.MapError, match="outside"):
         mapapply.apply_map(make_map()[0], src, pubkey=PUB, out_dir=dst)
     assert not (dst / "Discord.exe").exists()
