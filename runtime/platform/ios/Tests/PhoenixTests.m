@@ -415,6 +415,15 @@ static NSData *g_answer;
     questions[0](CinderChoiceAnyway);
     wait(^BOOL { return over == 1; });
     XCTAssertEqualObjects(g_body, body);
+    // TextReplace has changed the text in the box when it was sent. "Send anyway" sends what was typed.
+    CinderChange *change = CinderMarkChanged(@"/brb you", @"be right back you", @[@"be right back"]);
+    change.removed = @[@"/brb"];
+    put(messages, @{@"content": @"be right back you", @"attachments": withFile[@"attachments"]});
+    sent();
+    wait(^BOOL { return asked() == 1; });
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(parsed(g_body), (@{@"content": @"/brb you", @"attachments": withFile[@"attachments"]}));
     put(messages, withFile);
     sent();
     wait(^BOOL { return asked() == 1; });   // once was once

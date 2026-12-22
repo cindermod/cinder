@@ -333,6 +333,23 @@ static NSString *whyNot(NSURLRequest *request, NSData *body, CinderHold *rules, 
     return why && !letThrough(*channel, NO, NO) ? why : nil;
 }
 
+// The message as the user typed it, for "Send anyway": what the plugins changed in the box right before the send is
+// taken back. nil: the request has it already, or that can't be told.
+static NSData *asTyped(NSURLRequest *request, NSData *body) {
+    @try {
+        if (!messageIn(request) || !body.length || ![request.HTTPMethod isEqualToString:@"POST"]) return nil;
+        NSMutableDictionary *whole = [NSJSONSerialization JSONObjectWithData:body options:NSJSONReadingMutableContainers error:nil];
+        if (![whole isKindOfClass:NSMutableDictionary.class]) return nil;
+        NSMutableDictionary *message = [whole[@"message"] isKindOfClass:NSMutableDictionary.class] ? whole[@"message"] : whole;
+        NSString *text = message[@"content"];
+        CinderChange *change = [text isKindOfClass:NSString.class] && text.length ? earlier(text, message, nil) : nil;
+        NSString *typed = change ? without(change, text) : nil;
+        if (!typed) return nil;
+        message[@"content"] = typed;
+        return [NSJSONSerialization dataWithJSONObject:whole options:NSJSONWritingWithoutEscapingSlashes error:nil];
+    } @catch (NSException *) { return nil; }
+}
+
 // `body` becomes the changed one, or nil when it goes out as it is. `why`: for the user, when a protection isn't running.
 static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransform transform, CinderHold *rules, NSString *__strong *why) {
     NSData *original = *body;
@@ -342,7 +359,10 @@ static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransfor
     *why = whyNot(request, original, rules, &channel);
     if (*why) return FateHold;
     // Its files were let through without the protection, so the message goes as it was written, too.
-    if (channel && messageIn(request) && isAboutFiles(request, original) && letThrough(channel, NO, YES)) return FateGo;
+    if (channel && messageIn(request) && isAboutFiles(request, original) && letThrough(channel, NO, YES)) {
+        *body = asTyped(request, original);
+        return FateGo;
+    }
     @try {
         *body = CinderRewriteMessage(request, original, transform, &cancelled);
         return cancelled ? FateStop : FateGo;
@@ -366,6 +386,7 @@ static void hold(NSURLRequest *request, NSData *body, NSString *why, CinderTrans
             Fate fate = choice == CinderChoiceAnyway ? FateGo : FateStop;
             // The message that belongs to an upload comes later. For a message itself, once is once.
             if (choice == CinderChoiceAnyway && why && uploadIn(request)) letThrough(uploadIn(request), YES, NO);
+            if (choice == CinderChoiceAnyway) changed = asTyped(request, body);
             if (choice == CinderChoiceAgain) {
                 changed = body;
                 fate = fateOf(request, &changed, transform, rules, &next);
