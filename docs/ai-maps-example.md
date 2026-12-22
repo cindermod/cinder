@@ -25,7 +25,7 @@ It read the finders behind these reasons, looked for their clues in the new buil
 | 1 | A first idea for the settings icons, and extra output from four finders | **The idea was wrong.** The output showed where the others went wrong |
 | 2 | Themes, footer, `paint_svg` | All three found. The settings output showed the real place |
 | 3 | Settings again | All six found |
-| 4 | The dropdown | 30 of 32 interface symbols found: they had all hung on this one |
+| 4 | The dropdown | 30 of 31 interface symbols found: they had all hung on this one |
 | 5 to 8 | `ui_app_notify`, the scroll handle, and which dropdown function is the right one | Found, step by step |
 | 9 | Everything together, without the extra output | 29 of 29 found |
 | Handed in | The same patch | Scanned and checked again by the script, and accepted |
@@ -67,7 +67,7 @@ The AI couldn't read that code then. It saw the risk, and its approval begins wi
 
 The id's place comes from the map now, and themes stay off where it isn't known ([#384](https://github.com/cindermod/cinder/pull/384)).
 
-**3. Review the patch.** Several patterns got wider than needed, only the Rust finders had changed and not the Python ones, and it had been tested on this build only. What went into the repository was written again by people's rules, with tests and five builds.
+**3. Review the patch.** Several patterns got wider than needed, only the Rust finders had changed and not the Python ones, and it had been tested on this build only. The finders for the repository are written again, with tests, and have to give the right result on five builds before they go in.
 
 So an approval by the AI is a good first reading. It isn't the last one.
 
