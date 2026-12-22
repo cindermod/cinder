@@ -1416,7 +1416,9 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     $n = 0; $i = 0
     foreach ($s in @(Discord-Shortcuts)) {
         $n++
-        do { $i++; $backup = Join-Path $bk "shortcut-$i.lnk" } while ($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $_.backup -ieq $backup })
+        # (never over a backup that is still there, also one no record names)
+        do { $i++; $backup = Join-Path $bk "shortcut-$i.lnk" } while ((-not $DryRun -and (Test-Path -LiteralPath $backup)) -or
+            ($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $_.backup -ieq $backup }))
         Act "back up $($s.path) to $backup" { New-Item -ItemType Directory -Force -Path $bk | Out-Null; Copy-Item -LiteralPath $s.path $backup -Force }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
