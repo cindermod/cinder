@@ -32,6 +32,7 @@
 #include "ui/native_page.h"
 #include "ui/modal_queue.h"
 #include "ui/redraw_plan.h"
+#include "ui/refresh_gate.h"
 
 #include "core/log.h"
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
@@ -45,8 +46,8 @@ namespace {
 constexpr uintptr_t kHooksRva = 0x1c6d73d8, kOpenSlot = 0x658, kCloseSlot = 0x698;
 constexpr uintptr_t kOpenFnRva = 0x649d330, kCloseFnRva = 0x649b6e0, kOptsVtRva = 0x11624c60;
 constexpr UINT kMsgWork = WM_APP + 77;
-constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3;
-constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79;
+constexpr UINT_PTR kPollTimer = 1, kRetryTimer = 2, kClickTimer = 3, kRefreshTimer = 4;
+constexpr UINT kMsgWheel = WM_APP + 78, kMsgClick = WM_APP + 79, kMsgRefresh = WM_APP + 80;
 const char kModalType[] = "leyline::modal::ModalView";
 const char kKeyPrefix[] = "cinder:";
 
@@ -408,8 +409,12 @@ LRESULT CALLBACK wheel_hook(int code, WPARAM wp, LPARAM lp) {
     return CallNextHookEx(g_wheel_hook, code, wp, lp);
 }
 
+RefreshGate g_refresh_gate;
+void refresh_open_modal(HWND hwnd);   // below
 LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
     if (m == kMsgWork) { drain(); return 0; }
+    if (m == kMsgRefresh) { refresh_open_modal(hwnd); return 0; }
+    if (m == WM_TIMER && wp == kRefreshTimer) { KillTimer(hwnd, kRefreshTimer); refresh_open_modal(hwnd); return 0; }
     if (m == kMsgWheel) { g_wheel_pending = false; native_page_request_redraw(); return 0; }
     if (m == kMsgClick) {   // a new click starts the while again
         g_click_pending = false;
@@ -431,7 +436,13 @@ LRESULT CALLBACK msg_proc(HWND hwnd, UINT m, WPARAM wp, LPARAM lp) {
 bool handoff_ok() { return g_msg_hwnd != nullptr; }
 bool wake() { return g_msg_hwnd && PostMessageW(g_msg_hwnd, kMsgWork, 0, 0) != 0; }
 void start_poll() { g_modal_open = true; SetTimer(g_msg_hwnd, kPollTimer, 250, nullptr); }
-void stop_poll() { g_modal_open = false; KillTimer(g_msg_hwnd, kPollTimer); KillTimer(g_msg_hwnd, kClickTimer); }
+void stop_poll() {
+    g_modal_open = false;
+    KillTimer(g_msg_hwnd, kPollTimer);
+    KillTimer(g_msg_hwnd, kClickTimer);
+    KillTimer(g_msg_hwnd, kRefreshTimer);
+    g_refresh_gate.drop();
+}
 
 // A Cinder modal is drawn inside a cached view, which a forced frame redraws as it was unless
 // something notified it. A setting changed in one of Cinder's callbacks (a switch, a select, the +/-
@@ -441,6 +452,25 @@ void stop_poll() { g_modal_open = false; KillTimer(g_msg_hwnd, kPollTimer); Kill
 // switches use from the same callbacks: every view renders again in the next frame.
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh_win = nullptr;
+
+bool refresh_guarded(void* app) {
+    SEH_TRY { g_refresh_win(app); return true; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+// The same for what changes on its own while the modal is open (modal_refresh_soon): on the UI
+// thread, between frames, as themes.cpp and tooltip.cpp refresh from there. The refresh is only
+// pushed here; the frame asked for runs the update that applies it.
+void refresh_open_modal(HWND hwnd) {
+    if (!g_modal_open.load(std::memory_order_relaxed)) { g_refresh_gate.drop(); return; }
+    const ULONGLONG now = GetTickCount64();
+    if (const uint64_t wait = g_refresh_gate.wait(now)) { SetTimer(hwnd, kRefreshTimer, (UINT)wait, nullptr); return; }
+    g_refresh_gate.begin(now);
+    void* app = g_app.load();
+    if (app && g_refresh_win && !refresh_guarded(app)) {
+        g_refresh_win = nullptr;
+        vp_log("modal: refreshing the windows faulted, an open modal redraws on input only");
+    }
+    native_page_request_redraw();
+}
 void retry_soon() { SetTimer(g_msg_hwnd, kRetryTimer, 100, nullptr); }
 #else
 // GPUI's request-frame closure, FnMut::call_mut(self, &RequestFrameOptions): no entity is leased
@@ -715,6 +745,15 @@ bool modal_run_ui(std::function<void(const void* ws, void* app, void* window)> f
 void modal_refresh_from_event(void* app) {
     if (!app || !g_refresh_win || !g_modal_open.load(std::memory_order_relaxed)) return;
     g_refresh_win(app);
+}
+// From any thread: something shown in the open modal changed with no input (a picture arrived, a
+// component's tree is new). native_page_request_redraw alone forces a frame, in which the modal's
+// cached view is drawn as it was, so it stayed old until a scroll or a hover. False: no modal is
+// open, nothing is done.
+bool modal_refresh_soon() {
+    const bool open = g_msg_hwnd && g_modal_open.load(std::memory_order_relaxed);
+    if (g_refresh_gate.ask(open) && !PostMessageW(g_msg_hwnd, kMsgRefresh, 0, 0)) g_refresh_gate.drop();
+    return open;
 }
 #endif
 

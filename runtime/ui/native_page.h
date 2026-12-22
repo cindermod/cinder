@@ -22,6 +22,9 @@ void native_page_request_redraw();
 // The same when only one of Cinder's own pages or modals shows the change (safe from the same
 // places). On Linux just that view is drawn again, which is much cheaper (ui/modal.cpp).
 void native_page_request_page_redraw();
+// Windows, from any thread: what the open Cinder modal shows changed with no input (ui/modal.cpp).
+// False: none is open.
+bool modal_refresh_soon();
 // Wraps an AnyElement in a vertical flex div; `decorate` may change the div first (listeners).
 void* native_alloc(size_t align, size_t size);
 bool native_page_wrap(void* any, void (*decorate)(uint8_t* div, void* ctx), void* ctx);
