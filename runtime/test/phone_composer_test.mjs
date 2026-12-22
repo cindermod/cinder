@@ -365,7 +365,8 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
         await round(p);
         await round(p);
         check(`${choice}: it goes out by itself, and the box is empty`, [box.sent[1]?.[1].content, chat.text(), box.uploads.get("1")?.length ?? 0], [choice === "Send anyway" ? "omw look" : "omw home look", "", 0]);
-        const name = box.sent[1]?.[2].attachmentsToUpload[0].filename;
+        // Without what marks a file that may go as it is. No request has that (phone_gate_test.mjs).
+        const name = box.sent[1]?.[2].attachmentsToUpload[0].filename.replace(/[\u2061-\u2063]/g, "");
         ok(`${choice}: ${again ? "it runs, and the file has another name" : "the file goes out as it is"}`, box.sent.length === 2 && (name === "my name.png") === !again && p.status("AnonymiseFileNames").started === again, name);
         check("nothing failed", p.failed, []);
     }

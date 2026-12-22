@@ -71,7 +71,7 @@ export default cinder => {
                 if (answer === "again") return attempt();
                 // This one, as it was typed, and its files with their names.
                 cinder.report("anyway-message");
-                pass(channelId, filesOf(options).map(f => f.filename));
+                pass(filesOf(options));
                 handled.add(message);
                 return go(message, options);
             });

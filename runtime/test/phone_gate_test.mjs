@@ -173,6 +173,70 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         check(`${what}: each file has the name of its place`, [b.names().map((n, i) => places[i].upload_filename.endsWith(n)), b.leaks()], [[true, true], []]);
     }
 }
+{   // ---- requests that a plugin makes itself ----
+    const rest = b => b.p.C.runAs("Uploads", () => b.p.shim("@webpack/common").RestAPI);
+    const b = await begin(), files = [{ id: "0", filename: MINE, file_size: 5 }];
+    let place;
+    check("a plugin's own upload: it goes", await b.end(rest(b).post({ url: "/channels/1/attachments", body: { files } }).then(r => { place = r.body.attachments[0].upload_filename; return r; })), 200);
+    check("under another name", [b.leaks(), b.server.sent.length], [[], 1]);
+    check("and its message says the same", [await b.end(rest(b).post({ url: "/channels/1/messages", body: { content: "x", attachments: [{ id: "0", filename: MINE, uploaded_filename: place }] } })), b.leaks(), b.names()], [200, [], [b.server.sent[0].body.files[0].filename]]);
+    const c = await begin({ crashed: ["AnonymiseFileNames"] });
+    check("the plugin that protects names is off after a crash: the user is asked", [await c.end(rest(c).post({ url: "/channels/1/attachments", body: { files } })), c.leaks(), c.d.alerts.length], ["waits", [], 1]);
+    const d = await begin();
+    check("one without files goes as it is", [await d.end(rest(d).post({ url: "/channels/1/messages", body: { content: "from a plugin" } })), d.p.reports.filter(r => /held|blocked|name-set/.test(r))], [200, []]);
+}
+{   // ---- other forms of the same ----
+    const forms = {
+        "a list of files at another address": ["/channels/1/other", { files: [{ filename: MINE }] }],
+        "attachments that are no list": ["/channels/1/messages", { attachments: { 0: { id: "0", filename: MINE } } }],
+        "one attachment": ["/channels/1/messages", { attachments: { id: "0", filename: MINE } }],
+        "an upload whose body is text": ["/channels/1/attachments", JSON.stringify({ files: [{ id: "0", filename: MINE }] })],
+    };
+    for (const [what, [url, body]] of Object.entries(forms)) { const b = await begin(); check(`${what}: waits`, [await b.post(url, body), b.leaks(), b.d.alerts.length], ["waits", [], 1]); }
+    const { pathOf, routeOf } = await import("../host/routes.mjs");
+    check("one address, however it is written", [...new Set(["/channels/1/typing", "/channels/1/typing/", "//channels//1/typing", "/api/v9/channels/1/typing", "https://discord.com/api/v10/channels/1/typing", "HTTPS://CANARY.discord.com/api/channels/1/typing#x", "/channels/1/%74yping?a=1"].map(u => routeOf(pathOf(u))))], ["/channels/:id/typing"]);
+    check("another host's is no route of ours", ["https://example.com/channels/1/typing", "https://discord.com.example.com/science"].map(pathOf), ["https://example.com/channels/1/typing", "https://discord.com.example.com/science"]);
+    check("what a name in it needs stays", pathOf("/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?type=0&x=%2F"), "/channels/1/messages/2/reactions/%F0%9F%91%8D/@me?type=0&x=%2F");
+}
+{   // ---- "Send anyway" belongs to the file, not to its name ----
+    const HIDDEN = /[\u2061-\u2063]/;
+    const b = await begin({ crashed: NAMES }), file = b.up.file(MINE), HTTP = http(b.p);
+    await b.file(file, "look");
+    const press = b.d.alerts.at(-1).buttons.find(x => x.text === "Send anyway");
+    // Right after the answer, before the file's own upload: another one with the same name.
+    press.onPress();
+    const other = HTTP.post({ url: "/channels/1/attachments", body: { files: [{ filename: MINE, id: "0" }] } });
+    other.catch(() => { });
+    await spin(b.p, 40);
+    check("the message goes with its file, another file of the same name waits", [b.contents(), b.server.sent.filter(s => /attachments$/.test(s.url)).length, b.d.alerts.length], [["look"], 1, 2]);
+    ok("what marks the file never leaves", !HIDDEN.test(JSON.stringify(b.server.sent.map(s => s.body))));
+    check("and its name is its own again", file.filename, MINE);
+    // Converted while it uploads.
+    const c = await begin({ crashed: NAMES });
+    await c.file(c.up.file("Anna passport.HEIC", { converted: "Anna passport.jpg" }), "look");
+    await c.answer("Send anyway");
+    check("a converted picture: one question", [c.contents(), c.names(), c.d.alerts.length], [["look"], ["Anna passport.jpg"], 1]);
+    // Two files, one question; and the plugin is switched off in between.
+    const e = await begin({ crashed: NAMES });
+    await e.file(e.up.file(MINE), "look");
+    e.p.setPlugin("AnonymiseFileNames", false);
+    await e.answer("Send anyway");
+    ok("switched off meanwhile: nothing of the mark leaves either", e.contents().length === 1 && !HIDDEN.test(JSON.stringify(e.server.sent.map(s => s.body))));
+}
+{   // ---- a spoiler stays one ----
+    const b = await begin(), secret = "SPOILER_Anna passport.png";
+    await b.file(b.up.file(secret));
+    check("marked, under another name", [b.names().map(n => /^SPOILER_[a-z0-9]{7}\.png$/.test(n)), b.leaks()], [[true], []]);
+    const c = await begin(), f = c.up.file("Anna passport.HEIC", { converted: "Anna passport.jpg" });
+    const { rename } = await import("../host/react-native/lib/filenames.js");
+    rename(f, "abc.HEIC");
+    f.filename = "SPOILER_abc.HEIC";
+    const marked = f.filename;
+    f.filename = "Anna passport.jpg";
+    const converted = f.filename;
+    f.filename = "abc.jpg";
+    check("the user marks it, Discord converts it, the user takes the mark away", [marked, converted, f.filename], ["SPOILER_abc.HEIC", "SPOILER_abc.jpg", "abc.jpg"]);
+}
 {   // ---- what a plugin may say that it protects ----
     const make = more => ({ name: "X", protects: ["file names"], httpRequest: { "POST /channels/:id/attachments": () => { } }, ...more });
     const words = (what, plugin) => { try { return protects(plugin) && "fine"; } catch (e) { return e.message; } };
