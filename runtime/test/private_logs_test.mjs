@@ -19,23 +19,44 @@ const C = bootCinder({
     rest: (...a) => { rests.push(a); return a[2] !== "/off/123456789012345678"; }, fetch: (...a) => { fetches.push(a); return true; },
     dataLoad: () => "{}", dataSave: () => { }, waitIO: () => { skipped += 6000; }, runJobs: () => { }, inject: () => true,
 }, { allowErrors: true });
-const [{ RestAPI }, { default: Translate }, { default: Gifs }, { default: TextReplace }, { default: Hidden }] = await bundle(
-    ["cinder/rest", "plugins/translate/index.tsx", "plugins/gifProviderSwitcher/index.ts", "plugins/textReplace/index.tsx", "plugins/showHiddenChannels"], { imports: BOOT_IMPORTS });
+const [{ RestAPI }, utils, { default: Translate }, { default: Gifs }, { default: TextReplace }, { default: Hidden }] = await bundle(
+    ["cinder/rest", "@utils/Logger", "plugins/translate/index.tsx", "plugins/gifProviderSwitcher/index.ts", "plugins/textReplace/index.tsx", "plugins/showHiddenChannels"], { imports: BOOT_IMPORTS });
 C.sync();
+globalThis.shims = utils;
 const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
 const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.message);
 
-{   // ---- an error of RestAPI and of fetch: most plugins log its message ----
-    const failed = async (path, query) => { const p = said(RestAPI.get({ url: path, query })); globalThis.__cinderRestDone(rests.at(-1)[0], "404", "{}", "not found"); return p; };
-    check("no ids, no query", await failed(`/channels/${ID}/messages/search`, { content: "SECRET" }), "GET /channels/:id/messages/search: not found");
-    check("no invite code", await failed("/invites/SECRET"), "GET /invites/:code: not found");
-    check("what isn't a number stays", await failed("/users/@me/settings-proto/1"), "GET /users/@me/settings-proto/1: not found");
+{   // ---- an error of RestAPI and of fetch: its message is what plugins show, so it has only the route ----
+    const failed = async (path, query, status = "404", error = `error sending request for url (https://discord.com${path}?q=SECRET)`) => {
+        const p = said(RestAPI.get({ url: path, query }));
+        globalThis.__cinderRestDone(rests.at(-1)[0], status, '{"message":"SECRET"}', error);
+        return p;
+    };
+    check("no ids, no query, not what the system says", await failed(`/channels/${ID}/messages/search`, { content: "SECRET" }), "GET /channels/:id/messages/search: status 404");
+    for (const [path, route] of [["/invites/SECRET", "/invites/:id"], ["/guilds/templates/secret", "/guilds/templates/:id"], [`/webhooks/${ID}/SECRET-token`, "/webhooks/:id/:id"], [`/interactions/${ID}/aW50SECRET/callback`, "/interactions/:id/:id/callback"],
+        [`/channels/${ID}/messages/${ID}/reactions/secret/@me`, "/channels/:id/messages/:id/reactions/:id/@me"], ["/entitlements/gift-codes/secret", "/entitlements/gift-codes/:id"], ["/users/@me/relationships", "/users/@me/relationships"]])
+        check(route, await failed(path, undefined, "0"), `GET ${route}: no answer`);
     check("a request that can't be made", await said(RestAPI.get(`/off/${ID}`)), "GET /off/:id: not supported");
     const f = said(fetch("https://site.example/SECRET?q=SECRET#SECRET"));
-    globalThis.__cinderFetchDone(fetches.at(-1)[0], "0", "offline");
-    check("fetch: only the site", await f, "fetch https://site.example: offline");
+    globalThis.__cinderFetchDone(fetches.at(-1)[0], "0", "Could not resolve https://site.example/SECRET");
+    check("fetch: only the site", await f, "fetch https://site.example: failed");
     check("fetch: a bad header", await said(fetch("https://site.example/SECRET", { headers: { a: "x\n" } })), 'fetch https://site.example: bad header "a"');
     check("fetch: no sign-in in the address", await said(fetch("https://me:SECRET@site.example/", { headers: { a: "x\n" } })), 'fetch : bad header "a"');
+}
+{   // ---- what the log makes of it: the kind, a status number, the place in the code ----
+    const line = (level, ...args) => { log.length = 0; console[level](...args); return log.join(); };
+    const e = Object.assign(new TypeError("SECRET"), { status: 404, body: { code: 10003, message: "SECRET" } });
+    ok("an error", /^error it failed: TypeError, status 404, code 10003\n +at /.test(line("error", "it failed:", e)) && !log[0].includes("SECRET"), log[0]);
+    ok("the same without a level, and alone", !line("info", e).includes("SECRET") && !line("log", "x", e).includes("SECRET"));
+    ok("an odd one", !line("error", "x", Object.assign(new Error("SECRET"), { name: "SECRET words", status: "SECRET", code: "SECRET", stack: "Error: SECRET\n  SECRET\n    at https://x/SECRET:1" })).includes("SECRET"), log[0]);
+    check("one that can't be read", line("warn", "x", Object.defineProperty(new Error("SECRET"), "name", { get() { throw e; } })).split("\n")[0], "warn x Error");
+    check("a thrown text, an answer, a list", [line("error", "x", "SECRET"), line("warn", "x", { status: 500, body: "SECRET" }), line("error", "x", ["SECRET"])], ["error x (a text)", "warn x (an answer, status 500)", "error x (an object)"]);
+    check("numbers stay, and what a plugin's author writes while trying something out", [line("error", "x", 5, true, null, ""), line("info", "x", "word", { a: 1 })], ["error x 5 true null ", 'info x word {"a":1}']);
+    const { Logger } = globalThis.shims;
+    log.length = 0;
+    new Logger("P").error("it failed:", e, "SECRET");
+    new Logger("P").warn(e);
+    ok("the same through a Logger", /^error \[P\] it failed: TypeError, status 404/.test(log[0]) && log[0].endsWith("(a text)") && /^warn \[P\] TypeError/.test(log[1]) && !log.join().includes("SECRET"), log.join());
 }
 // Whatever is said about SECRET stays out of the log, and something is logged.
 const quiet = (what, how = /./) => { ok(what, !log.some(l => /SECRET|\d{17}/.test(l)) && log.some(l => how.test(l)), log.join(" | ").slice(0, 400)); log.length = 0; };
@@ -45,17 +66,26 @@ Translate.settings.store.autoTranslate = true;
 for (const [service, key] of [["google"], ["deepl", "deeplApiKey"], ["kagi", "kagiSession"]]) {
     Translate.settings.store.service = service;
     if (key) Translate.settings.store[key] = "key";
-    for (const [what, answer] of [["an error", async () => ({ ok: false, status: 500, statusText: "", text: async () => "SECRET", json: async () => ({ text: "SECRET" }) })], ["no network", async url => { throw new TypeError(`fetch ${/^\w+:..[^/]+/.exec(url)}: offline`); }]]) {
+    const broken = 'SECRET {"translations": SECRET';
+    for (const [what, answer] of [["an error", async () => ({ ok: false, status: 500, statusText: "SECRET", text: async () => "SECRET", json: async () => ({ text: "SECRET" }) })],
+        ["no network, and the system says what was asked", async url => { throw new TypeError(`error sending request for url (${url}) SECRET`); }],
+        ["an answer that is broken", async () => ({ ok: true, status: 200, statusText: "", text: async () => broken, json: async () => JSON.parse(broken) })],
+        ["an answer that is something else", async () => ({ ok: true, status: 200, statusText: "", text: async () => '["SECRET"]', json: async () => ["SECRET"] })],
+        ["a thrown text", async () => { throw "SECRET"; }]]) {
         globalThis.fetch = answer;
         log.length = 0;
         C.http("req:POST /channels/:id/messages", `/channels/${ID}/messages`, 0, JSON.stringify({ content: "SECRET plans" }));
         await settle();
-        quiet(`Translate with ${service}: ${what}`, /listener|Failed|offline/i);
+        quiet(`Translate with ${service}: ${what}`, /listener/i);
     }
 }
 Translate.settings.store.autoTranslate = false;
 
 // ---- GifProviderSwitcher: a search ----
+globalThis.fetch = async url => { throw new TypeError(`error sending request for url (${url}) SECRET`); };
+C.http("res:GET /gifs/trending-gifs", "/gifs/trending-gifs?q=SECRET", 200, "[]");
+await settle();
+quiet("GifProviderSwitcher: offline", /can't be reached/);
 globalThis.fetch = async () => ({ ok: true, status: 200, json: async () => ({ results: ["SECRET"] }) });
 for (const kind of ["search", "suggest", "trending"]) C.http(`res:GET /gifs/${kind}`, `/gifs/${kind}?q=SECRET&media_format=mp4`, 200, JSON.stringify([{ id: "1", src: "https://x/SECRET" }]));
 await settle();
@@ -79,12 +109,13 @@ quiet("ShowHiddenChannels: how many, not which", /by server \(text\/all\) 1\/1/)
 // ---- every log line in plugins/ and js/ ----
 // A value with one of these names may be somebody's. If a new line needs one, log a number or a fixed word instead.
 // If it is harmless, like the name of a plugin, it goes on the list.
-const PRIVATE = /\b(\w*([uU]rl|[cC]ontent|[tT]ext|[nN]ame|[fF]ind|Id)|label|topic|query|path|id|key|title|body|details|tags?)\b(?!\s*\()/;
+const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]ontent|[tT]ext|[nN]ame|[fF]ind|Id)|label|topic|query|path|id|key|title|body|details|tags?)\b(?!\s*\()/;
 const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)"];
 const values = call => {
-    const rest = [...call.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map(m => m[1]);
-    // What is left without its fixed texts: the other arguments.
-    return [...rest, ...call.replace(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"/g, "").split(",")].map(v => v.trim().replace(/\s*\?\?$/, ""));
+    const inside = [...call.matchAll(/\$\{((?:[^{}]|\{[^{}]*\})*)\}/g)].map(m => m[1]);
+    // What is left without its fixed texts: the other arguments. An error alone is fine there: see errorWords in cinder.js.
+    const others = call.replace(/`(?:[^`\\]|\\.)*`|"(?:[^"\\]|\\.)*"/g, "").split(",").filter(v => !/^\s*(e|err|error)\s*$/.test(v));
+    return [...inside, ...others].map(v => v.trim().replace(/\s*\?\?$/, ""));
 };
 const found = [];
 for (const dir of ["plugins", "js"]) for (const file of fs.readdirSync(path.join(R, dir), { recursive: true })) {

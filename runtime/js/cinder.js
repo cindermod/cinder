@@ -9,10 +9,24 @@
     const byName = new Map();
 
     // ---- console / logging -------------------------------------------------------------------
-    const fmt = a => typeof a === "string" ? a
-        : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
+    // People share the log when they ask for help. The text of an error can have anything in it: the address that was
+    // asked, with what somebody typed, or a piece of the answer. So an error is logged as its kind, a status number and
+    // where in the code it was, never with its text. After the first text of a warning or an error comes what went
+    // wrong: a text or an object there may be a thrown text or an answer, so it is only named.
+    const errorWords = e => {
+        let name, status, code, stack;
+        try { name = e.name; status = e.status; code = e.code ?? e.body?.code; stack = e.stack; } catch { }
+        const where = String(stack ?? "").split("\n").filter(l => /^\s*at /.test(l) && !/https?:/.test(l));
+        return [typeof name === "string" && /^[A-Z]\w{0,40}$/.test(name) ? name : "Error", ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
+            + (where.length ? `\n${where.join("\n")}` : "");
+    };
+    const fmt = (a, named) => a instanceof Error ? errorWords(a)
+        : typeof a === "string" ? (named && a ? "(a text)" : a)
+        : named && a && typeof a === "object" ? (Number.isInteger(a.status) ? `(an answer, status ${a.status})` : "(an object)")
         : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // The last look, also for a plugin of the user's own: no ids, and of an address only the site (core/log_clean.h).
+    const clean = s => s.replace(/\d{15,}/g, ":id").replace(/\b(https?:\/\/|discord:\/\/)(?:[^\s/?#@"'<>]*@)?([^\s/?#"'<>]*)[^\s"'<>)]*/gi, "$1$2");
+    const log = level => (...args) => N.log(level, clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")));
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
     function report(where, e) {
@@ -324,7 +338,10 @@
         const f = fetches.get(id);
         if (!f) return;
         fetches.delete(id);
-        if (status === "0") return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${error || "failed"}`));
+        if (status === "0") {
+            // Only a reason of Cinder's own (core/js.cpp). The system's may have the address in it.
+            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^redirect: manual not supported on \w+$/.test(error) ? error : "failed"}`));
+        }
         const headers = new Headers();
         for (const line of rawHeaders.split("\r\n").slice(1)) {
             const i = line.indexOf(":");
