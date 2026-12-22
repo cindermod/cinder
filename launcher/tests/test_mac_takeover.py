@@ -22,7 +22,7 @@ def test_only_discords_own_phoenix_counts():
     for other in (
         "/Applications/Discord.app/Contents/MacOS/Discord",                         # Discord's launcher
         "/Users/u/Library/Application Support/Cinder/builds/phoenix-2.0.101652/Discord.app/Contents/MacOS/Discord",
-        "/Users/u/copy/Discord.app/Contents/MacOS/Discord",                  # a test copy
+        "/Users/you/copy/Discord.app/Contents/MacOS/Discord",                  # a test copy
         SRC + "/app-0.0.427/Discord.app/Contents/MacOS/Discord",                    # the Electron app
         SRC + "/phoenix-2.0.101652.partial/Discord.app/Contents/MacOS/Discord",
         SRC + "/phoenix-2.0.101652/Discord.app/Contents/Frameworks/Discord Helper.app/Contents/MacOS/Discord",

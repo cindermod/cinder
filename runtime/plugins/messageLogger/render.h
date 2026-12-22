@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 #include <cstdint>
 // Paint-time recoloring of marked message lines (deleted = red, old edits = faded). See render.cpp.

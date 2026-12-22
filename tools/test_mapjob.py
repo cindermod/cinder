@@ -7,16 +7,16 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mapjob  # noqa: E402
 import mapkey  # noqa: E402
 import mapapply  # noqa: E402
+import test_mapshape as shapes  # noqa: E402
 
 SEED = mapkey.seed_from_password("job test password")
 PUB = mapkey.public_key(SEED)
 
 
 def a_map(build, status, channel="stable"):
-    return {"format": 1, "status": status,
-            "discord": {"build": build, "platform": "win", "arch": "x64", "channel": channel},
-            "cinder_min": "0.39.0", "files": {"Discord.exe": {"stock_sha256": "ab" * 32, "patched_sha256": "cd" * 32}},
-            "edits": [], "symbols": {}, "fields": {}, "missing": [], "checks": {}, "signature": None}
+    m = shapes.a_map(shapes.WIN, channel, build, status)
+    del m["made"]
+    return m
 
 
 def fake_fetch(made, calls=None):
@@ -91,7 +91,7 @@ def last_run(root):
 
 
 def test_a_fetch_that_raises_is_recorded(tmp_path):
-    # The reviewer, #202: the run used to write exit 0 / no problems to last-run.json and leave the
+    # the run used to write exit 0 / no problems to last-run.json and leave the
     # exception to whoever reads the log
     root = str(tmp_path / "job")
 
@@ -135,14 +135,15 @@ def test_the_job_lists_stale_maps_and_keeps_refreshed_ones(tmp_path, monkeypatch
     import mappipeline as mp
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
     root, names = tmp_path / "job", cinder_symbols.declared("w")
+    found = {names[1]: {"rva": "0x1f00", "head": "90" * 16}}
     job = lambda: mapjob.run(str(root), "0.39.0", key_store="", load_key=lambda p: SEED,   # noqa: E731
-                             fetch=fake_fetch([{**a_map("2.0.1", "verified-static"), "missing": names[1:]}]))
+                             fetch=fake_fetch([{**a_map("2.0.1", "verified-static"), "symbols": found, "missing": names[2:]}]))
     code, s = job()
     assert code == 0 and s["stale"] == {"stable-win-x64-2.0.1.json": names[:1]} == last_run(root)["stale"]
     rebuilt = tmp_path / "rebuilt"
     rebuilt.mkdir()
     with open(rebuilt / "stable-win-x64-2.0.1.json", "w") as f:
-        json.dump({**a_map("2.0.1", "verified-static"), "missing": names, "made": 2000}, f)
+        json.dump({**a_map("2.0.1", "verified-static"), "symbols": found, "missing": names[:1] + names[2:], "made": 2000}, f)
     mp.sign_all(str(rebuilt), SEED)
     mapjob.mappublish.publish([str(rebuilt)], str(root / "tree"))
     code, s = job()
@@ -164,7 +165,7 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     logged = []
     code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
                          log=logged.append)
-    assert code == 4 and s["exit"] == 4                     # the reviewer, #202: the summary said exit 0
+    assert code == 4 and s["exit"] == 4                     # the summary said exit 0
     assert any("last-run.json not written" in p for p in s["problems"])
     assert not (root / "job.lock").exists() and not (root / "last-run.json.part").exists()
     assert any("last-run.json not written" in line for line in logged)

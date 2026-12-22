@@ -1,7 +1,8 @@
 # The scheduled map job (docs/map-schedule.md) as a systemd service, run by cinder-maps.timer.
 # Install (as root, on the map build machine): a dedicated user `runner` owns /srv/map-job;
-# Inimi stores the key as that user once (sudo -u runner python3 tools/mappipeline.py key-setup),
-# then copies these two files to /etc/systemd/system/ and runs `systemctl enable --now cinder-maps.timer`.
+# store the key as that user once (sudo -u runner python3 tools/mappipeline.py key-setup),
+# then copy these two files to /etc/systemd/system/ and run `systemctl enable --now cinder-maps.timer`.
+# Put your map server into --to below.
 [Unit]
 Description=Cinder patch maps: build, verify, sign and publish maps for new Discord builds
 Wants=network-online.target

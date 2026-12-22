@@ -1,6 +1,7 @@
 import { createServer } from 'node:http';
 import { randomBytes, createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { defaults, settings } from './settings.mjs';
 
@@ -173,7 +174,8 @@ export function server({ owner, file, request = fetch }) {
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
-  server({ owner: process.env.CINDER_OWNER_ID, file: '/var/lib/site/history.json' }).listen(
+  // systemd sets STATE_DIRECTORY for a service with StateDirectory=.
+  server({ owner: process.env.CINDER_OWNER_ID, file: join(process.env.STATE_DIRECTORY, 'history.json') }).listen(
     37194,
     '127.0.0.1',
   );
