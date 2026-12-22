@@ -428,14 +428,17 @@ func firstBuildOutcome(dock: Bool) -> String {
 /// What the launcher and this installer make in Cinder's folder, and with "purge" what the runtime keeps
 /// there (as linux.py's DATA_NAMES). Nothing else is deleted: a file Cinder does not know is somebody's.
 let ourFolders = ["builds", "install.tmp", "install.old"], dataFolders = ["userplugins", "themes"]
-// (progress.txt.tmp, and .log.?????? from install.sh: written beside a file and renamed over it, left when that was cut short)
-let ourNames = ["progress.txt", "progress.txt.tmp", ".log.??????", "progress-detail.txt", "stock-allowed", "takeover.json",
-                "takeover.json.*", "build-result.txt", "wait-cancel", "launcher.lock"]
-let dataNames = ["settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
-                 "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
-                 "import-vencord.imported.json", "vpcore.log", "vpcore.log.*", "launcher.log", "launcher.log.*", "install.log",
-                 "install.log.*", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page",
-                 "cinder.log", "cinder.log.*", "redirect.log", "redirect.log.*", "debug-cmd.txt"]
+// The names with something that changes are exactly as Cinder writes them, so that no name somebody gave a file matches:
+// .log.<6 letters or digits> (install.sh, mktemp), takeover.json.broken-<1 to 99> and datastore.json.bad-<unix time>.
+let ourNames = ["progress.txt", "progress.txt.tmp", ".log." + String(repeating: "[0-9A-Za-z]", count: 6), "progress-detail.txt",
+                "stock-allowed", "takeover.json", "takeover.json.tmp", "takeover.json.broken", "takeover.json.broken-[1-9]",
+                "takeover.json.broken-[1-9][0-9]", "build-result.txt", "wait-cancel", "launcher.lock"]
+let dataNames = ["settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp",
+                 "datastore.json.bad-" + String(repeating: "[0-9]", count: 10), "msglog.jsonl", "notification-log.json",
+                 "notification-log.json.tmp", "health.json", "health.json.tmp", "errors.json", "import-vencord.json",
+                 "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log", "launcher.log.1", "install.log",
+                 "install.log.1", "core.lock", "cinder.lock", "vp-symbols.json", "dev-page",
+                 "cinder.log", "cinder.log.1", "redirect.log", "redirect.log.1", "debug-cmd.txt"]
 
 /// Removes the files of Cinder's folder with these names, and these folders. A folder with the name of a file (or the
 /// other way round) is not Cinder's and stays. A link goes itself, never what it points at.
