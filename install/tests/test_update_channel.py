@@ -107,11 +107,47 @@ def test_a_channel_asked_for_by_name(tmp_path, had, asked_for, want):
     assert build(tmp_path, latest=NEWER, phx_channel=had, channel=asked_for, installed_version="0.9.0+new") == (want, [asked_for])
 
 
+NO_APP = {"phx": "", "phx_owned": "", "phx_version": "", "phx_channel": ""}
+OWN_DISCORD = {"phx_owned": "", "phx_channel": ""}
+
+
+@pytest.mark.parametrize("os_", ["linux", "macos"])
+@pytest.mark.parametrize("action", ["install", "repair", "update"])
+@pytest.mark.parametrize("app", [NO_APP, OWN_DISCORD, {}])
+@pytest.mark.parametrize("channel", ["ptb", "canary"])
+def test_a_named_channel_without_a_question_is_that_channel_or_a_stop(tmp_path, os_, action, app, channel):
+    new = {"os_": os_, "action": action, "channel": channel, "latest": NEWER} | app
+    assert build(tmp_path, **new)[0] == f"{NEWER[channel]} {channel}"
+    name = {"ptb": "PTB", "canary": "Canary"}[channel]
+    out = build(tmp_path, stopped=True, unlisted="pause", **new)[0]
+    assert f"Cinder 0.9.0 does not support a current {name} build yet. Nothing was changed." in out and "--channel stable" in out
+    (tmp_path / f"latest-of-{channel}").unlink()
+    out = build(tmp_path, stopped=True, **(new | {"latest": {}}))[0]
+    assert f"Discord named no {name} build" in out
+
+
+def test_an_update_in_a_terminal_asks_nothing_so_it_stops_too(tmp_path):
+    out = build(tmp_path, stopped=True, latest=NEWER, unlisted="pause", channel="canary", tty_in="1", yes="")[0]
+    assert "does not support a current Canary build yet" in out
+
+
+def test_another_channel_may_have_the_older_build(tmp_path):
+    new = {"latest": NEWER, "phx_version": "2.0.500"}
+    assert build(tmp_path, channel="canary", **new)[0] == "2.0.400 canary"
+    assert build(tmp_path, channel="stable", phx_channel="canary", **new)[0] == "2.0.200 pinned"
+
+
+def test_the_menu_starts_at_the_named_channel(tmp_path):
+    tail = "menu() { echo \"starts at $2\"; eval \"$1=$2\"; }\ndo_install"
+    for channel, want in (("canary", "starts at 2\n2.0.400 canary"), ("stable", "starts at 1\n2.0.200 pinned")):
+        assert build(tmp_path, action="install", latest=NEWER, channel=channel, tty_in="1", yes="", mode="replace", tail=tail)[0] == want
+
+
 def test_nothing_older_and_nothing_when_all_is_new(tmp_path):
     assert build(tmp_path, latest=NEWER, phx_version="2.0.200", installed_version="0.9.0+new") == ("Up to date", [])
-    assert build(tmp_path, latest=NEWER, phx_version="2.0.500", channel="canary") == ("", ["canary"])
+    assert build(tmp_path, latest=NEWER, phx_version="2.0.500", phx_channel="canary", channel="canary") == ("", ["canary"])
     (tmp_path / "asked").unlink()
-    assert build(tmp_path, latest=NEWER, phx_version="2.0.500", channel="canary", installed_version="0.9.0+new") == ("Up to date", ["canary"])
+    assert build(tmp_path, latest=NEWER, phx_version="2.0.500", phx_channel="canary", channel="canary", installed_version="0.9.0+new") == ("Up to date", ["canary"])
 
 
 @pytest.mark.parametrize("had,want", [("pinned", "2.0.250 stable"), ("canary", "2.0.400 canary")])
