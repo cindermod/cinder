@@ -100,6 +100,20 @@ Plugins run inside your signed-in client. They can read messages, make requests 
 and send data to other services. For example, a translation plugin can send text to a
 translation provider. Only install plugins you trust.
 
+Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
+
+- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and on a Mac when Discord has
+  updated. Turn the regular check off in the Updater plugin’s settings, or with `cinder --updates off` on Linux.
+- `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
+  turns it off.
+- Discord’s own download servers, when the installer looks for or downloads Phoenix.
+
+These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and
+nothing about your account or messages.
+
+Cinder switches off Discord’s own crash reports in the copy or session it starts. The built-in NoTrack plugin removes
+most of Discord’s analytics. [SECURITY.md](SECURITY.md#what-cinder-contacts) has the details.
+
 Cinder stores settings and logs on your device. Check logs for personal information
 before sharing them. Read [how Cinder handles your data](https://cinder.inimi.dev/security)
 or [report a security issue privately](SECURITY.md).

@@ -148,6 +148,32 @@ If anything below is not true, that is a vulnerability: please report it.
   on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
   --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).
 
+### What Cinder contacts
+
+Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
+
+| Address | When | What the request shows | Turn it off |
+| --- | --- | --- | --- |
+| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (macOS). To download a release | The file's name | The Updater plugin's settings, `cinder --updates off` on Linux |
+| `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
+| `https://discord.com/api/updates` and `https://*.dl2.discordapp.net` | The installer looks for or downloads Phoenix | The version's name | Have Discord install Phoenix |
+
+As with any download, the server also sees your IP address and the name of the program that asks. No account
+data, messages, ids or plugin lists are sent.
+
+Discord goes on talking to its own servers. Cinder changes this:
+
+- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
+  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+  crashes that may be Cinder's fault. There is no setting for it.
+- **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
+  Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.
+- **Connecting:** Cinder asks Discord for the full list of servers and channels, not only for what changed
+  since the last start, because plugins need it.
+
+A plugin you turn on can contact other services. For example, ClearURLs loads its rules from GitHub,
+Translate sends the text to the translator you pick, and Dearrow sends the ids of YouTube videos in embeds.
+
 ### Message history
 
 MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
