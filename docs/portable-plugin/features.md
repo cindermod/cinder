@@ -69,6 +69,7 @@ design. Verify behavior on each client and Discord build you support.
 | `channel.click` | tapping channels | Assumed | Excluded |
 | `text.messageHeader` | text next to the time of a message | Assumed | Check host |
 | `text.authorName` | names on messages | Assumed | Check host |
+| `text.replyName` | names above replies | Assumed | Check host |
 | `text.memberRow` | text in the member list | Assumed | Check host |
 | `text.dmRow` | text in the list of private chats | Assumed | Check host |
 | `text.channelRow` | text in the channel list | Functions | Check host |
@@ -85,6 +86,7 @@ design. Verify behavior on each client and Discord build you support.
 | `loading.quotes` | the loading screen | Functions | Excluded |
 | `keys` | keyboard shortcuts | Functions | Excluded |
 | `voice.elapsed` | the time in a call | Assumed | Check host |
+| `choices` | choices of plugins | Assumed | Check host |
 | `native.lists` | lists inside Discord | Assumed | Check host |
 | `updater` | updating Cinder from inside the app | Functions | Excluded |
 
