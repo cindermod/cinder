@@ -14,7 +14,9 @@
 
 namespace plat {
 namespace {
-// Runs block on the main thread and waits for it (AppKit wants its UI calls there).
+// Runs block on the main thread and waits for it (AppKit wants its UI calls there). Never while the
+// JS lock is held: the main thread waits for that lock when it builds a plugin's menu, and then
+// neither would ever go on.
 void on_main(void (^block)(void)) {
     if ([NSThread isMainThread]) block();
     else dispatch_sync(dispatch_get_main_queue(), block);
@@ -71,38 +73,54 @@ bool file_mtime(const fs::path& path, int64_t& mtime) {
     return true;
 }
 
+// Off the main thread the text is handed over without waiting (see on_main), and true means that.
 bool clipboard_set(const std::string& text) {
-    __block bool ok = false;
     NSString* s = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
     if (!s) return false;
-    on_main(^{
+    bool (^put)(void) = ^bool {
         NSPasteboard* pb = [NSPasteboard generalPasteboard];
         [pb clearContents];
-        ok = [pb setString:s forType:NSPasteboardTypeString];
-    });
-    return ok;
+        bool ok = [pb setString:s forType:NSPasteboardTypeString];
+        if (!ok) vp_log("copy: the clipboard didn't take the text");
+        return ok;
+    };
+    if ([NSThread isMainThread]) return put();
+    dispatch_async(dispatch_get_main_queue(), ^{ (void)put(); });
+    return true;
 }
 
-bool app_focused() {
-    __block bool active = false;
-    on_main(^{ active = [NSApp isActive]; });
-    return active;
-}
+// NSRunningApplication may be asked on any thread, NSApp only on the main one.
+bool app_focused() { return [NSRunningApplication currentApplication].active; }
 
 // The debug command `pointer 1|0` (debug_mac.mm) pins the answer: synthetic moves leave the real
 // pointer wherever it is. -1: ask the window server.
 std::atomic<int> g_debug_pointer{-1};
 
+// The main thread's last answer; each question asks it to look again, without waiting (see on_main).
+// js/cinder/ui.js asks every 200 ms while something is hovered, so it hears of a pointer that left one
+// question later. An older answer says nothing about now: -1.
+std::atomic<int> g_pointer_in{-1};
+std::atomic<uint64_t> g_pointer_at{0};
+std::atomic<bool> g_pointer_asked{false};
+constexpr uint64_t kPointerFreshMs = 350;
+
 int pointer_inside() {
     if (int pinned = g_debug_pointer.load(); pinned >= 0) return pinned;
-    __block int in = -1;
-    on_main(^{
-        if (!NSApp) return;
-        NSPoint p = [NSEvent mouseLocation];
-        NSInteger num = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
-        in = [NSApp windowWithWindowNumber:num] != nil ? 1 : 0;
-    });
-    return in;
+    int last = now_ms() - g_pointer_at.load() <= kPointerFreshMs ? g_pointer_in.load() : -1;
+    if (!g_pointer_asked.exchange(true)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            int in = -1;
+            if (NSApp) {
+                NSPoint p = [NSEvent mouseLocation];
+                NSInteger num = [NSWindow windowNumberAtPoint:p belowWindowWithWindowNumber:0];
+                in = [NSApp windowWithWindowNumber:num] != nil ? 1 : 0;
+            }
+            g_pointer_in = in;
+            g_pointer_at = now_ms();
+            g_pointer_asked = false;
+        });
+    }
+    return last;
 }
 
 bool decode_image(const std::string& bytes, uint32_t& w, uint32_t& h, std::string& rgba) {
