@@ -25,7 +25,7 @@ foreach ($c in $cases) {
     else { "PASS: Needs-NewCinder '$($c[0])' '$($c[1])' = $got" }
 }
 # the -Gui branch uses it to keep "paused" and to ask the updater to check (never to install:
-# the updater asks the user first while the release manifest is unsigned)
+# the updater asks the user first)
 $text = Get-Content -LiteralPath $script -Raw
 # and, with updates off, shows why in a window (the watcher runs it hidden)
 foreach ($want in "if (`$Gui -and (Needs-NewCinder `$script:InstalledVersion `$c.cinder))", "@{ action = 'check'",

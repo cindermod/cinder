@@ -94,6 +94,15 @@ def test_signature_failure_precedes_json_decoding(signed):
             io.BytesIO((signed / url.split("/")[-1]).read_bytes()), url))
 
 
+def test_no_verifier_on_the_machine_is_a_refusal(signed, monkeypatch):
+    def gone(*args, **kwargs):
+        raise FileNotFoundError("ssh-keygen")
+    monkeypatch.setattr(updater.subprocess, "run", gone)
+    with pytest.raises(ValueError, match="requires OpenSSH"):
+        updater.read_manifest("https://example.test", lambda url: (
+            io.BytesIO((signed / url.split("/")[-1]).read_bytes()), url))
+
+
 def test_only_the_verified_offer_can_be_approved(signed):
     paths = updater.Paths(str(signed))
     Path(paths.app).mkdir()
