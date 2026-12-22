@@ -166,6 +166,9 @@ function handlers(p, clicks) {
     return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
 }
 
+// A phone host gets a few fields more. Desktop's trees stay as they are.
+const forPhone = () => !!C.host?.full?.();
+
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
 // marked with a Symbol so the description sent to the native side stays the same. Icons are text
 // runs too (their marker) but are not marked.
@@ -245,7 +248,9 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    // label: only for a phone host, whose own buttons have one that is read out.
+    const label = click && forPhone() && typeof p["aria-label"] === "string" ? p["aria-label"] : undefined;
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined, label });
 }
 
 // <img>: a box of the image's size holding the image's marker (tiny text at its top-left, where
@@ -263,7 +268,9 @@ function convertImg(p, out, clicks) {
     delete st.fullWidth;
     const hd = handlers(p, clicks);
     if (p.onClick) st.pointer = 1;
-    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [] });
+    out.push({ t: "div", dir: "col", st, click: hd?.click ?? 0, ptr: hd?.ptr, hv: hd?.hv, c: m ? [{ t: "text", s: m, st: { size: 2 } }] : [],
+        // Only for a phone host without markers: it draws the picture itself.
+        img: !m && forPhone() && /^(https:|data:image\/)/.test(src) ? src : undefined });
 }
 
 // Renders a tree into the native description: one root node (a column) or null when empty.

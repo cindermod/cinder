@@ -1,0 +1,1257 @@
+{
+ "accountPanelServerProfile": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.user",
+   "navigate",
+   "gateway.events"
+  ],
+  "phone": "No account panel. An entry in your own profile sheet, which needs navigate to open a profile in one server.",
+  "android": "same"
+ },
+ "addAttachments": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "files.pick",
+   "rest",
+   "fetch",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "alwaysExpandRoles": {
+  "verdict": "hook",
+  "hook": "profileRoles",
+  "android": "same",
+  "cpp": {
+   "does": "Turns the “expanded” flag of the profile’s role list around.",
+   "shared": "No. It is a flag inside Discord’s view."
+  }
+ },
+ "alwaysTrust": {
+  "verdict": "hook",
+  "hook": "linkTrust",
+  "android": "same",
+  "cpp": {
+   "does": "Answers yes to “is this domain trusted” and skips the download warning.",
+   "shared": "Yes. A call links.trusted(url) makes it one file."
+  }
+ },
+ "anonymiseFileNames": {
+  "verdict": "as-is",
+  "needs": [
+   "http.request"
+  ],
+  "android": "same"
+ },
+ "autoDndWhilePlaying": {
+  "verdict": "no",
+  "why": "Phones don’t detect running games.",
+  "android": "can't"
+ },
+ "betterFormatting": {
+  "verdict": "as-is",
+  "needs": [
+   "message.send",
+   "slot.chatbar",
+   "composer.text",
+   "menu.element",
+   "toast",
+   "clipboard",
+   "gateway.events"
+  ],
+  "phone": "The right click on its button becomes a long press.",
+  "android": "same"
+ },
+ "betterGifPicker": {
+  "verdict": "hook",
+  "hook": "gifPicker",
+  "android": "same",
+  "cpp": {
+   "does": "Sets the picker’s start page to Favorites.",
+   "shared": "No. State inside Discord’s view."
+  }
+ },
+ "betterRoleContext": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.role",
+   "clipboard",
+   "modal",
+   "gateway.events"
+  ],
+  "phone": "Long press on a role in a profile.",
+  "android": "same"
+ },
+ "betterSearch": {
+  "verdict": "as-is",
+  "needs": [
+   "http.url"
+  ],
+  "android": "same"
+ },
+ "betterSessions": {
+  "verdict": "as-is",
+  "needs": [
+   "signin",
+   "http.response",
+   "rest",
+   "toast",
+   "settings.component",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same",
+  "phone": "Not available: it reads the list of the account’s logins."
+ },
+ "betterUploadButton": {
+  "verdict": "no",
+  "why": "The “+” on phones already opens the picker with one tap.",
+  "android": "can't",
+  "cpp": {
+   "does": "Makes a click upload and a right click open the menu.",
+   "shared": "Not needed on phones."
+  }
+ },
+ "biggerStreamPreview": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.user",
+   "modal",
+   "rest",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "blurNsfw": {
+  "verdict": "as-is",
+  "needs": [
+   "http.response",
+   "gateway.rewrite",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "phone": "Shown on tap, like a spoiler, instead of on hover.",
+  "android": "same"
+ },
+ "callTimer": {
+  "verdict": "hook",
+  "needs": [
+   "voice.elapsed",
+   "gateway.events"
+  ],
+  "hook": "callTimer",
+  "android": "same",
+  "cpp": {
+   "does": "Adds the time to the voice panel’s status text.",
+   "shared": "Yes. The time already comes from JavaScript; a call text.voiceStatus makes it one file."
+  }
+ },
+ "characterCounter": {
+  "verdict": "hook",
+  "hook": "charCounter",
+  "phone": "Phones have a counter near the limit. This shows it always.",
+  "android": "same",
+  "cpp": {
+   "does": "Makes the counter visible and writes “123/2000”.",
+   "shared": "No. It runs per keystroke inside Discord’s view."
+  }
+ },
+ "clearURLs": {
+  "verdict": "as-is",
+  "needs": [
+   "message.send",
+   "fetch"
+  ],
+  "android": "same"
+ },
+ "clientTheme": {
+  "verdict": "ask",
+  "needs": [
+   "theme",
+   "settings.component"
+  ],
+  "why": "Discord sells custom client themes with Nitro. It is also the largest hook for one plugin.",
+  "android": "same"
+ },
+ "copyEmojiMarkdown": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.expression",
+   "clipboard",
+   "toast"
+  ],
+  "phone": "Long press on an emoji.",
+  "android": "same"
+ },
+ "copyFileContents": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "fetch",
+   "clipboard",
+   "toast"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "copyUserURLs": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.user",
+   "clipboard"
+  ],
+  "android": "same"
+ },
+ "customCommands": {
+  "verdict": "as-is",
+  "needs": [
+   "commands",
+   "rest",
+   "gateway.inject",
+   "settings.component",
+   "modal",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "customIdle": {
+  "verdict": "no",
+  "why": "Phones have no idle timer. Leaving the app is what counts.",
+  "android": "can't"
+ },
+ "customRPC": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.send",
+   "rest",
+   "settings.component",
+   "modal",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "dearrow": {
+  "verdict": "as-is",
+  "needs": [
+   "fetch",
+   "menu.message",
+   "http.response",
+   "gateway.rewrite",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "disableCallIdle": {
+  "verdict": "hook",
+  "hook": "callIdle",
+  "phone": "First check that phones end idle calls at all. The hook may only change that check, not the experiment it reads.",
+  "android": "same",
+  "cpp": {
+   "does": "Makes the check for an idle call never say yes.",
+   "shared": "No. One comparison inside Discord."
+  }
+ },
+ "dontRoundMyTimestamps": {
+  "verdict": "hook",
+  "hook": "relativeTime",
+  "android": "same",
+  "cpp": {
+   "does": "Replaces the rounding of relative times with rounding down.",
+   "shared": "Yes. A call text.relativeTime(seconds) makes it one file."
+  }
+ },
+ "experiments": {
+  "verdict": "ask",
+  "needs": [
+   "gateway.rewrite"
+  ],
+  "why": "Turns on features that Discord has not rolled out to the account.",
+  "android": "same"
+ },
+ "expressionManager": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "menu.expression",
+   "rest",
+   "fetch",
+   "modal",
+   "toast",
+   "clipboard",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "fakeNitro": {
+  "verdict": "ask",
+  "needs": [
+   "gateway.rewrite",
+   "http.request",
+   "http.response",
+   "gateway.events"
+  ],
+  "why": "Stands in for paid features.",
+  "android": "same"
+ },
+ "fakeProfileThemes": {
+  "verdict": "ask",
+  "needs": [
+   "http.response",
+   "settings.component",
+   "clipboard",
+   "toast",
+   "gateway.events"
+  ],
+  "why": "Imitates Nitro’s profile themes.",
+  "android": "same"
+ },
+ "favoriteEmojiFirst": {
+  "verdict": "hook",
+  "needs": [
+   "native.lists",
+   "gateway.events"
+  ],
+  "hook": "emojiAutocomplete",
+  "android": "same",
+  "cpp": {
+   "does": "Sorts the rows of the emoji list while typing.",
+   "shared": "Yes, together with NoServerEmojis: a call composer.emojiRows(rows)."
+  }
+ },
+ "forceOwnerCrown": {
+  "verdict": "as-is",
+  "needs": [
+   "text.memberRow",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "friendInvites": {
+  "verdict": "as-is",
+  "needs": [
+   "commands",
+   "rest",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "fullSearchContext": {
+  "verdict": "no",
+  "why": "A long press in search results should already open the full message sheet. Check it once on a phone.",
+  "android": "can't"
+ },
+ "gameActivityToggle": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.send"
+  ],
+  "phone": "Little to hide: phones report hardly any activity.",
+  "android": "same"
+ },
+ "gifPaste": {
+  "verdict": "hook",
+  "needs": [
+   "composer.text"
+  ],
+  "hook": "gifPicker",
+  "android": "same",
+  "cpp": {
+   "does": "Passes “insert” instead of “send” when a GIF is picked.",
+   "shared": "No. One flag inside Discord’s picker."
+  }
+ },
+ "gifProviderSwitcher": {
+  "verdict": "as-is",
+  "needs": [
+   "http.request",
+   "http.response",
+   "fetch",
+   "gateway.rewrite",
+   "gateway.events"
+  ],
+  "phone": "Its answers come later (docs/host-contract.md).",
+  "android": "same"
+ },
+ "greetStickerPicker": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "toast",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "hideMedia": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "http.response",
+   "gateway.rewrite",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "also": [
+   "slot.message"
+  ],
+  "phone": "The hover button becomes the menu entry it already has.",
+  "android": "same"
+ },
+ "ignoreActivities": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.send"
+  ],
+  "android": "same"
+ },
+ "iLoveSpam": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.rewrite",
+   "http.response"
+  ],
+  "android": "same"
+ },
+ "imageLink": {
+  "verdict": "hook",
+  "hook": "imageLink",
+  "android": "same",
+  "cpp": {
+   "does": "Answers no to “hide the text that is only this picture’s link”.",
+   "shared": "No. A question inside Discord’s row builder."
+  }
+ },
+ "implicitRelationships": {
+  "verdict": "as-is",
+  "needs": [
+   "settings.component",
+   "rest",
+   "toast",
+   "navigate",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "jumpToTop": {
+  "verdict": "as-is",
+  "needs": [
+   "slot.chatbar",
+   "rest",
+   "navigate",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "keepCurrentChannel": {
+  "verdict": "as-is",
+  "needs": [
+   "navigate",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "loadingQuotes": {
+  "verdict": "no",
+  "why": "Phones have no loading screen with quotes.",
+  "android": "can't"
+ },
+ "memberCount": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "messageClickActions": {
+  "verdict": "as-is",
+  "needs": [
+   "message.click",
+   "rest",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "phone": "Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace.",
+  "android": "same"
+ },
+ "messageLatency": {
+  "verdict": "as-is",
+  "needs": [
+   "text.messageHeader",
+   "image.inline",
+   "gateway.events"
+  ],
+  "phone": "No hover: the exact time goes into the text.",
+  "android": "same"
+ },
+ "messageLinkEmbeds": {
+  "verdict": "as-is",
+  "needs": [
+   "slot.message",
+   "rest",
+   "navigate",
+   "gateway.events"
+  ],
+  "also": [
+   "settings.component"
+  ],
+  "android": "same"
+ },
+ "messageLogger": {
+  "verdict": "hook",
+  "needs": [
+   "gateway.rewrite",
+   "http.request",
+   "http.response",
+   "menu.message",
+   "menu.channel",
+   "menu.user",
+   "modal",
+   "gateway.events"
+  ],
+  "also": [
+   "slot.message"
+  ],
+  "hook": "deletedLook",
+  "android": "same",
+  "cpp": {
+   "does": "Keeps messages, turns deletes into marked edits, stores the history, colours the marks.",
+   "shared": "Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines."
+  }
+ },
+ "mutualGroupDMs": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "newGuildSettings": {
+  "verdict": "as-is",
+  "needs": [
+   "http.response",
+   "rest",
+   "menu.guild",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "noBlockedMessages": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.rewrite",
+   "http.response",
+   "gateway.events"
+  ],
+  "also": [
+   "http.url"
+  ],
+  "android": "same"
+ },
+ "noF1": {
+  "verdict": "no",
+  "why": "There is no F1 key.",
+  "android": "can't"
+ },
+ "noMaskedUrlPaste": {
+  "verdict": "hook",
+  "hook": "pasteLink",
+  "phone": "First check that phones do this at all.",
+  "android": "same",
+  "cpp": {
+   "does": "Answers “not a link” when pasting over a selection.",
+   "shared": "No. Inside Discord’s editor."
+  }
+ },
+ "noPendingCount": {
+  "verdict": "hook",
+  "hook": "friendBadge",
+  "android": "same",
+  "cpp": {
+   "does": "Answers 0 for the number of friend requests and takes message requests out of the total.",
+   "shared": "No. Two numbers inside Discord."
+  }
+ },
+ "noProfileThemes": {
+  "verdict": "as-is",
+  "needs": [
+   "http.response",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "noReplyMention": {
+  "verdict": "as-is",
+  "needs": [
+   "message.send",
+   "gateway.events"
+  ],
+  "android": "same",
+  "phone": "Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar."
+ },
+ "noServerEmojis": {
+  "verdict": "hook",
+  "needs": [
+   "gateway.events"
+  ],
+  "hook": "emojiAutocomplete",
+  "android": "same",
+  "cpp": {
+   "does": "Filters the rows of the emoji list while typing.",
+   "shared": "Yes, with FavoriteEmojiFirst."
+  }
+ },
+ "noSystemBadge": {
+  "verdict": "hook",
+  "hook": "appBadge",
+  "phone": "The number on the app icon. Discord’s servers also set it with a push, which Cinder can’t see.",
+  "android": "different",
+  "cpp": {
+   "does": "Stops the taskbar and tray badge.",
+   "shared": "No. Each system has its own badge."
+  }
+ },
+ "notificationVolume": {
+  "verdict": "hook",
+  "hook": "soundVolume",
+  "phone": "Only sounds inside the app. The system plays those of notifications.",
+  "android": "same",
+  "cpp": {
+   "does": "Multiplies the volume of each sound Discord plays.",
+   "shared": "No. Each system plays sounds in its own way."
+  }
+ },
+ "noTrack": {
+  "verdict": "as-is",
+  "needs": [
+   "http.block",
+   "http.request"
+  ],
+  "phone": "Discord’s native crash reporter starts before Cinder and is not covered.",
+  "android": "same"
+ },
+ "noTypingAnimation": {
+  "verdict": "hook",
+  "hook": "typingDots",
+  "android": "same",
+  "cpp": {
+   "does": "Makes the dots’ animation answer “not running”.",
+   "shared": "No. Inside Discord’s drawing."
+  }
+ },
+ "onePingPerDM": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.rewrite",
+   "gateway.events"
+  ],
+  "phone": "Only while the app is open. Pushes come from Discord’s servers.",
+  "android": "same"
+ },
+ "openInApp": {
+  "verdict": "as-is",
+  "needs": [
+   "links.hook",
+   "fetch",
+   "toast"
+  ],
+  "android": "different"
+ },
+ "overrideForumDefaults": {
+  "verdict": "hook",
+  "hook": "forumDefaults",
+  "android": "same",
+  "cpp": {
+   "does": "Answers Discord’s two questions for a forum’s defaults with the settings.",
+   "shared": "Yes. A call forum.defaults(channel) makes it one file."
+  }
+ },
+ "pauseInvitesForever": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "permissionsViewer": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.user",
+   "menu.channel",
+   "menu.guild",
+   "modal",
+   "rest",
+   "toast",
+   "clipboard",
+   "gateway.events"
+  ],
+  "also": [
+   "menu.element",
+   "notify"
+  ],
+  "android": "same"
+ },
+ "petpet": {
+  "verdict": "as-is",
+  "needs": [
+   "commands",
+   "files.pick",
+   "image.decode",
+   "fetch",
+   "rest",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "pinDms": {
+  "verdict": "hook",
+  "needs": [
+   "menu.user",
+   "menu.channel",
+   "modal",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "also": [
+   "menu.element"
+  ],
+  "hook": "dmOrder",
+  "android": "same",
+  "cpp": {
+   "does": "Changes the sort key of pinned chats and makes the list sort again.",
+   "shared": "Partly. A call dms.order(ids) leaves a few lines per client."
+  }
+ },
+ "platformIndicators": {
+  "verdict": "as-is",
+  "needs": [
+   "text.memberRow",
+   "text.messageHeader",
+   "http.response",
+   "image.inline",
+   "redraw",
+   "gateway.events"
+  ],
+  "also": [
+   "text.dmRow"
+  ],
+  "android": "same"
+ },
+ "previewMessage": {
+  "verdict": "as-is",
+  "needs": [
+   "slot.chatbar",
+   "composer.text",
+   "commands",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "quickMention": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "composer.text",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "quickReply": {
+  "verdict": "no",
+  "why": "Made of keyboard shortcuts. Phones already reply and edit with a swipe.",
+  "android": "can't"
+ },
+ "readAllNotificationsButton": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "relationshipNotifier": {
+  "verdict": "as-is",
+  "needs": [
+   "http.request",
+   "toast",
+   "navigate",
+   "gateway.events"
+  ],
+  "also": [
+   "notify",
+   "notice"
+  ],
+  "android": "same"
+ },
+ "replaceGoogleSearch": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "links"
+  ],
+  "android": "same"
+ },
+ "replyTimestamp": {
+  "verdict": "hook",
+  "hook": "replyPreview",
+  "android": "same",
+  "cpp": {
+   "does": "Adds the time to the name in a reply’s preview.",
+   "shared": "Yes. A call text.replyName(message, name) makes it one file."
+  }
+ },
+ "reverseImageSearch": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "links"
+  ],
+  "android": "same"
+ },
+ "reviewDB": {
+  "verdict": "as-is",
+  "needs": [
+   "signin",
+   "menu.user",
+   "menu.guild",
+   "modal",
+   "fetch",
+   "links",
+   "toast",
+   "rest",
+   "settings.component",
+   "gateway.events"
+  ],
+  "also": [
+   "notice",
+   "notify"
+  ],
+  "phone": "Not available for now: it signs in to ReviewDB with the Discord account.",
+  "android": "same"
+ },
+ "roleColorEverywhere": {
+  "verdict": "as-is",
+  "needs": [
+   "color.user",
+   "gateway.events"
+  ],
+  "android": "same",
+  "phone": "Needs the members in Cinder’s stores. Many come with the member list, and a phone may ask Discord for less of it. Check that early; names without a known member stay as they are."
+ },
+ "sendTimestamps": {
+  "verdict": "as-is",
+  "needs": [
+   "message.send"
+  ],
+  "also": [
+   "slot.chatbar",
+   "modal",
+   "composer.text",
+   "clipboard"
+  ],
+  "android": "same"
+ },
+ "serverInfo": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.guild",
+   "modal",
+   "rest",
+   "navigate",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "serverListIndicators": {
+  "verdict": "as-is",
+  "needs": [
+   "slot.serverList",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "settings": {
+  "verdict": "as-is",
+  "needs": [
+   "slot.settingsFooter"
+  ],
+  "android": "same"
+ },
+ "shikiCodeblocks": {
+  "verdict": "hook",
+  "needs": [
+   "fetch"
+  ],
+  "also": [
+   "theme"
+  ],
+  "hook": "codeColors",
+  "android": "same",
+  "cpp": {
+   "does": "Recolours the text of code blocks while it is drawn.",
+   "shared": "No. Only the theme download is JavaScript already."
+  }
+ },
+ "showAllMessageButtons": {
+  "verdict": "no",
+  "why": "Phones have no hover bar. The message sheet always shows everything.",
+  "android": "can't",
+  "cpp": {
+   "does": "Adds the extra buttons to the hover bar.",
+   "shared": "Not needed on phones."
+  }
+ },
+ "showConnections": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "http.response",
+   "rest",
+   "clipboard",
+   "links",
+   "toast"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "showHiddenChannels": {
+  "verdict": "as-is",
+  "needs": [
+   "gateway.rewrite",
+   "text.channelRow",
+   "gateway.events"
+  ],
+  "also": [
+   "gateway.send",
+   "http.response",
+   "http.block",
+   "composer.refuse",
+   "modal",
+   "menu.channel",
+   "redraw",
+   "image.inline",
+   "gateway.inject"
+  ],
+  "android": "same"
+ },
+ "showHiddenThings": {
+  "verdict": "as-is",
+  "needs": [
+   "text.messageHeader",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "showMeYourName": {
+  "verdict": "as-is",
+  "needs": [
+   "text.authorName",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "showTimeoutDuration": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "silentMessageToggle": {
+  "verdict": "as-is",
+  "needs": [
+   "slot.chatbar",
+   "message.send",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "silentTyping": {
+  "verdict": "as-is",
+  "needs": [
+   "http.block"
+  ],
+  "also": [
+   "slot.chatbar",
+   "commands",
+   "gateway.inject"
+  ],
+  "android": "same"
+ },
+ "spotifyControls": {
+  "verdict": "as-is",
+  "needs": [
+   "signin",
+   "slot.account",
+   "rest",
+   "menu.element",
+   "modal",
+   "clipboard",
+   "fetch",
+   "links",
+   "gateway.events"
+  ],
+  "phone": "Not available for now: it needs a sign-in token for Spotify.",
+  "android": "same"
+ },
+ "spotifyCrack": {
+  "verdict": "ask",
+  "why": "Stops Discord from pausing your Spotify in calls. Left out of the port.",
+  "android": "same",
+  "cpp": {
+   "does": "Stops Discord from pausing Spotify in calls.",
+   "shared": "No. A task inside Discord."
+  }
+ },
+ "spotifyShareCommands": {
+  "verdict": "as-is",
+  "needs": [
+   "signin",
+   "commands",
+   "rest",
+   "gateway.inject",
+   "gateway.events"
+  ],
+  "phone": "Not available for now: it needs a sign-in token for Spotify.",
+  "android": "same"
+ },
+ "textReplace": {
+  "verdict": "as-is",
+  "needs": [
+   "message.send",
+   "settings.component"
+  ],
+  "android": "same"
+ },
+ "translate": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "slot.message",
+   "fetch",
+   "settings.component",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "slot.chatbar",
+   "message.send",
+   "modal"
+  ],
+  "phone": "Translating before sending answers later (docs/host-contract.md).",
+  "android": "same"
+ },
+ "typingIndicator": {
+  "verdict": "as-is",
+  "needs": [
+   "text.channelRow",
+   "redraw",
+   "image.inline",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "typingTweaks": {
+  "verdict": "as-is",
+  "needs": [
+   "text.typing",
+   "gateway.events"
+  ],
+  "also": [
+   "color.user",
+   "image.inline"
+  ],
+  "android": "same",
+  "cpp": {
+   "does": "Swaps the strings of the typing bar.",
+   "shared": "Yes. The texts already come from JavaScript, so with text.typing it is one file."
+  }
+ },
+ "unindent": {
+  "verdict": "as-is",
+  "needs": [
+   "message.send"
+  ],
+  "android": "same"
+ },
+ "unsuppressEmbeds": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "toast",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "updater": {
+  "verdict": "no",
+  "why": "An app on a phone can’t replace itself. Cinder’s screen shows the version.",
+  "android": "can't"
+ },
+ "userMessagesPronouns": {
+  "verdict": "as-is",
+  "needs": [
+   "text.messageHeader",
+   "http.response",
+   "redraw",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "userVoiceShow": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "validReply": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "gateway.inject",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "validUser": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "gateway.inject",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "vcNarrator": {
+  "verdict": "as-is",
+  "needs": [
+   "speech",
+   "settings.component",
+   "gateway.events"
+  ],
+  "also": [
+   "gateway.send"
+  ],
+  "android": "different",
+  "cpp": {
+   "does": "Speaks through the system’s voices.",
+   "shared": "Yes. With the function speech it is one file on every system."
+  }
+ },
+ "viewIcons": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.user",
+   "menu.guild",
+   "menu.channel",
+   "modal",
+   "gateway.events"
+  ],
+  "android": "same"
+ },
+ "viewRaw": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "modal",
+   "clipboard",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "menu.user",
+   "menu.channel",
+   "menu.guild",
+   "menu.role"
+  ],
+  "android": "same"
+ },
+ "voiceDownload": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "links"
+  ],
+  "android": "same"
+ },
+ "voiceMessages": {
+  "verdict": "no",
+  "why": "Phones record voice messages themselves.",
+  "android": "can't"
+ },
+ "volumeBooster": {
+  "verdict": "hook",
+  "hook": "volume",
+  "phone": "The audio engine may cut anything above its own limit. Check that first.",
+  "android": "same",
+  "cpp": {
+   "does": "Raises the end of the volume slider.",
+   "shared": "No. Inside Discord’s slider."
+  }
+ },
+ "whoReacted": {
+  "verdict": "as-is",
+  "needs": [
+   "menu.message",
+   "rest",
+   "toast",
+   "gateway.events"
+  ],
+  "also": [
+   "notify"
+  ],
+  "android": "same"
+ },
+ "xsOverlay": {
+  "verdict": "no",
+  "why": "Sends notifications to a VR overlay on the same PC.",
+  "android": "can't",
+  "cpp": {
+   "does": "Talks to the overlay over a local socket.",
+   "shared": "Not needed on phones."
+  }
+ }
+}

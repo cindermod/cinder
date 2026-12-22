@@ -1,0 +1,171 @@
+// gateway.events on a phone: Discord's dispatcher -> gateway.json's list -> the stores and plugins.
+import { startPhone } from "./phone.mjs";
+import { check, done, ok } from "./harness.mjs";
+
+const PATH = "modules/gateway/GatewaySocketDispatcher.tsx";
+// Discord's class as far as it matters: every dispatch is queued, with Discord's own object.
+const gateway = got => ({
+    [PATH]: () => ({
+        default: class GatewaySocketDispatcher {
+            receiveDispatch(data, type, analytics) { got.push([type, data, analytics]); return "queued"; }
+        },
+    }),
+});
+const socket = p => { const D = p.discord.r(PATH).default; return new D(); };
+const SECRET = /SECRET/;
+const READY = () => ({
+    v: 9, session_id: "SECRET-session", resume_gateway_url: "wss://SECRET", analytics_token: "SECRET", auth_token: "SECRET", auth_session_id_hash: "SECRET",
+    session_type: "normal", country_code: "SECRET", connected_accounts: [{ id: "1", access_token: "SECRET" }], experiments: [["SECRET"]],
+    user: { id: "10", username: "me", email: "SECRET@example.com", phone: "SECRET", mfa_enabled: true, premium_type: 2, token: "SECRET" },
+    users: [{ id: "20", username: "ann", global_name: "Ann", discriminator: "0" }],
+    guilds: [{
+        id: "30", properties: { id: "30", name: "Club", icon: null, owner_id: "10" }, joined_at: "2026-01-01T00:00:00Z",
+        roles: [{ id: "30", name: "@everyone", color: 0, position: 0 }], channels: [{ id: "31", type: 0, name: "general", position: 0 }, { id: "32", type: 2, name: "Voice", position: 1 }],
+        emojis: [], stickers: [], threads: [],
+    }],
+    merged_members: [[{ user_id: "10", roles: [] }]],
+    private_channels: [{ id: "40", type: 3, name: "Trip", recipient_ids: ["20"] }],
+    relationships: [{ id: "20", type: 1, nickname: null, user_id: "20" }],
+    read_state: { entries: [], partial: false, version: 1 }, user_guild_settings: { entries: [], partial: false, version: 1 },
+    sessions: [{ session_id: "SECRET-session", status: "online", client_info: { client: "mobile", os: "ios", version: 0 }, active: true }],
+});
+// A plugin starts when the phone has all it needs; system: {...} stands in for what others build.
+const started = async (got, extra = {}) => {
+    const p = await startPhone({ ...extra, discord: { ...gateway(got), ...extra.discord } });
+    // What crosses from Discord's engine into the runtime.
+    p.crossed = [];
+    p.host.from = (from => (s, id, name, args) => { if (id === "gateway.events" && name === "event") p.crossed.push(JSON.parse(args)); return from(s, id, name, args); })(p.host.from);
+    p.dispatcher = socket(p);
+    p.receive = async (type, d) => { const r = p.dispatcher.receiveDispatch(d, type, "analytics"); await p.settle(); return r; };
+    return p;
+};
+
+{   // ---- the stores fill from READY; nothing of the sign-in gets through ----
+    const got = [];
+    const p = await started(got);
+    check("ready", [p.state("gateway.events"), p.failed], ["yes", []]);
+    const ready = READY(), before = JSON.stringify(ready);
+    check("Discord's function answers as before", await p.receive("READY", ready), "queued");
+    ok("Discord gets its own object, unchanged, with its other arguments", got[0][1] === ready && got[0][2] === "analytics" && JSON.stringify(ready) === before);
+    const { UserStore, GuildStore, ChannelStore, RelationshipStore, AuthenticationStore, VoiceStateStore } = p.shim("@webpack/common");
+    check("stores", [UserStore.getCurrentUser()?.username, GuildStore.getGuild("30")?.name, ChannelStore.getChannel("31")?.name, RelationshipStore.getRelationshipType("20")], ["me", "Club", "general", 1]);
+    ok("no secret crosses", p.crossed.length === 1 && !SECRET.test(JSON.stringify(p.crossed)));
+    const d = JSON.parse(p.crossed[0][1]).d;
+    check("only names of the list", Object.keys(d).sort(), ["guilds", "merged_members", "private_channels", "read_state", "relationships", "session_id", "sessions", "user", "user_guild_settings", "users"]);
+
+    // This device's voice state is told from another device's.
+    await p.receive("VOICE_STATE_UPDATE", { guild_id: "30", channel_id: "32", user_id: "10", session_id: "SECRET-other", token: "SECRET" });
+    check("in a call on another device", [VoiceStateStore.getVoiceStateForUser("10")?.channelId, p.C.myVoiceElapsed()], ["32", -1]);
+    await p.receive("VOICE_STATE_UPDATE", { guild_id: "30", channel_id: "32", user_id: "10", session_id: "SECRET-session" });
+    ok("in a call on this one", p.C.myVoiceElapsed() >= 0);
+    check("the session has no real name", AuthenticationStore.getSessionId?.(), "this-device");
+
+    await p.receive("VOICE_SERVER_UPDATE", { token: "SECRET", endpoint: "SECRET", guild_id: "30" });
+    await p.receive("STREAM_SERVER_UPDATE", { token: "SECRET", endpoint: "SECRET", stream_key: "SECRET" });
+    await p.receive("SOMETHING_NEW", { id: "SECRET" });
+    check("events that aren't listed stay with Discord", [p.crossed.map(c => c[0]), got.length], [["READY", "VOICE_STATE_UPDATE", "VOICE_STATE_UPDATE"], 6]);
+    ok("still no secret", !SECRET.test(JSON.stringify(p.crossed)));
+    ok("and none in the log", !SECRET.test(p.log.join()) && !p.log.some(l => l.includes("general")));
+}
+{   // ---- a real plugin: RelationshipNotifier, from its normal file ----
+    const shown = [], say = text => { const m = /^Relationship Notifier: (.*)$/.exec(text); if (m) shown.push(m[1]); };
+    // While the app is open: a toast, or the bar for one that can be tapped.
+    const p = await started([], { plugins: ["relationshipNotifier"], system: { toast: { show: say }, navigate: { watch() { } } } });
+    globalThis.__native.notify = (title, body) => say(`${title}: ${body}`);
+    await p.receive("READY", READY());
+    await p.receive("GUILD_DELETE", { id: "30", unavailable: true });
+    check("an outage is no removal", shown, []);
+    await p.receive("GUILD_DELETE", { id: "30" });
+    await p.receive("CHANNEL_DELETE", { id: "40", type: 3 });
+    await p.receive("RELATIONSHIP_REMOVE", { id: "20", type: 1 });
+    check("it says who removed you", shown, ["You were removed from the server Club.", "You were removed from the group Trip.", "ann removed you as a friend."]);
+    p.setPlugin("RelationshipNotifier", false);
+    await p.receive("GUILD_CREATE", READY().guilds[0]);
+    await p.receive("GUILD_DELETE", { id: "30" });
+    check("switched off", shown.length, 3);
+    check("nothing went wrong", p.log.filter(l => l.startsWith("error")), []);
+}
+{   // ---- an event is copied only while something listens to it ----
+    const p = await started([], { plugins: ["newGuildSettings"], system: { "menu.guild": {} } });
+    const count = async (type, d) => { const n = p.crossed.length; await p.receive(type, d); return p.crossed.length - n; };
+    const JOIN = ["GUILD_JOIN_REQUEST_UPDATE", { guild_id: "30", status: "PENDING", request: { user_id: "10" } }], CALL = ["CALL_CREATE", { channel_id: "40", ringing: ["10"] }];
+    check("a plugin that is on names it", await count(...JOIN), 1);
+    p.setPlugin("NewGuildSettings", false);
+    await p.settle();
+    check("off: no more", await count(...JOIN), 0);
+    p.setPlugin("NewGuildSettings", true);
+    await p.settle();
+    check("on again", await count(...JOIN), 1);
+
+    const { FluxDispatcher } = p.shim("@webpack/common");
+    const seen = [], one = a => seen.push(a.type), two = a => seen.push(a.type);
+    check("nobody listens", await count(...CALL), 0);
+    FluxDispatcher.subscribe("CALL_CREATE", one);
+    FluxDispatcher.subscribe("CALL_CREATE", two);
+    await p.settle();
+    check("two listen: one copy", [await count(...CALL), seen.length], [1, 2]);
+    FluxDispatcher.unsubscribe("CALL_CREATE", one);
+    await p.settle();
+    check("one is left", [await count(...CALL), seen.length], [1, 3]);
+    FluxDispatcher.unsubscribe("CALL_CREATE", two);
+    await p.settle();
+    check("none", [await count(...CALL), seen.length], [0, 3]);
+
+    // Discord starts its engine again: the new one gets the list, the old one is over.
+    FluxDispatcher.subscribe("CALL_CREATE", one);
+    const old = p.dispatcher;
+    p.discord = p.startDiscord(gateway([]));
+    p.dispatcher = socket(p);
+    await p.settle();
+    check("the new engine copies it", [p.state("gateway.events"), await count(...CALL), seen.length], ["yes", 1, 4]);
+    check("and nothing else", await count("CALL_UPDATE", CALL[1]), 0);
+    old.receiveDispatch(CALL[1], "CALL_CREATE");
+    await p.settle();
+    check("the old one no longer counts", seen.length, 4);
+}
+{   // ---- READY before the runtime has said what it wants ----
+    const p = await startPhone({ discord: {} });
+    p.discord = p.startDiscord(gateway([]));
+    socket(p).receiveDispatch(READY(), "READY");
+    await p.settle();
+    check("isn't lost", p.shim("@webpack/common").UserStore.getCurrentUser()?.username, "me");
+}
+{   // ---- Cinder fails, Discord doesn't ----
+    const got = [];
+    const p = await started(got);
+    const bad = { get id() { throw Error("no"); }, author: { id: 1n } };
+    await p.receive("MESSAGE_CREATE", bad);
+    await p.receive("MESSAGE_CREATE", null);
+    p.C.flux = () => { throw Error("broken"); };
+    await p.receive("MESSAGE_CREATE", { id: "1" });
+    check("Discord got everything", got.length, 3);
+}
+{   // ---- a Discord without it ----
+    for (const [what, exports] of [["changed", { default: class { receive() { } } }], ["a function that isn't a class", { default: () => { } }], ["gone", null]]) {
+        const p = await startPhone({ discord: { [PATH]: () => exports, ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({ i })])) } });
+        p.discord.fire(60000);
+        check(`${what}: missing`, [p.state("gateway.events"), p.failed], ["missing", []]);
+    }
+    // Something else with the same function, under another path, isn't it.
+    const got = [];
+    const p = await startPhone({ discord: { "modules/other/Socket.tsx": gateway(got)[PATH], "a.tsx": () => ({}) } });
+    check("a lookalike isn't hooked", p.state("gateway.events"), "starting");
+}
+{   // ---- the runtime's half alone, as Discord's Phoenix client uses it ----
+    const p = await startPhone({ client: ["gateway.events"] });
+    p.client.state("gateway.events", "yes");
+    await p.settle();
+    const [feature, name, types] = p.sent[0];
+    ok("told what to copy, once", feature === "gateway.events" && name === "wanted" && types.includes("READY") && types.includes("MESSAGE_CREATE") && p.sent.length === 1, JSON.stringify(p.sent));
+    globalThis.__native.fluxWant("READY");
+    await p.settle();
+    check("what it has already isn't sent again", p.sent.length, 1);
+    globalThis.__native.fluxWant("CALL_CREATE");
+    await p.settle();
+    check("a new one is", [p.sent.length, p.sent[1][2].includes("CALL_CREATE")], [2, true]);
+    p.client.from("gateway.events", "event", "READY", JSON.stringify({ d: { user: { id: "1", username: "me" }, session_id: "this-device" } }));
+    check("event", p.shim("@webpack/common").UserStore.getCurrentUser()?.username, "me");
+    p.client.from("gateway.events", "event", "READY", "{not json");
+    check("a broken frame changes nothing", p.shim("@webpack/common").UserStore.getCurrentUser()?.username, "me");
+}
+done();

@@ -1,0 +1,346 @@
+import Foundation
+import JavaScriptCore
+import MachO
+import os
+
+/// What build.mjs made (runtime/host), linked into this framework by bundle.mjs and project.yml: a
+/// length, JSON with where each module is, and the modules. It is read from the file when needed.
+enum Bundled {
+    struct Plugin: Decodable {
+        struct Option: Decodable {
+            struct Choice: Decodable { let label: String; let value: JSON }
+            let key: String, type: Int, description: String
+            let `default`: JSON?, choices: [Choice]?, multiline: Bool?, markers: [Double]?
+        }
+        let folder: String, name: String, description: String, authors: [String]
+        let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
+        let options: [Option]
+    }
+    struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
+    private struct File: Decodable { let info: Info; let index: [String: [Int]] }
+
+    private static let all: (file: File, header: Data, modules: Data) = {
+        var size: UInt = 0
+        let image = #dsohandle.assumingMemoryBound(to: mach_header_64.self)
+        guard let start = getsectiondata(image, "__TEXT", "__cinder", &size) else { fatalError("Cinder was built without its plugins") }
+        let data = Data(bytesNoCopy: start, count: Int(size), deallocator: .none)
+        let length = data.prefix(4).enumerated().reduce(0) { $0 | Int($1.element) << (8 * $1.offset) }
+        let header = data.subdata(in: 4..<4 + length)
+        guard let file = try? JSONDecoder().decode(File.self, from: header) else { fatalError("Cinder's plugins can't be read") }
+        return (file, header, data.dropFirst(4 + length))
+    }()
+
+    static var info: Info { all.file.info }
+    /// As text, for the runtime.
+    static var header: String { String(decoding: all.header, as: UTF8.self) }
+    static func source(_ name: String) -> String? {
+        guard let at = all.file.index[name] else { return nil }
+        let start = all.modules.startIndex + at[0]
+        return String(decoding: all.modules[start..<start + at[1]], as: UTF8.self)
+    }
+}
+
+/// Any JSON value, as JSONSerialization has it.
+struct JSON: Decodable {
+    let value: Any
+    init(from decoder: Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        if c.decodeNil() { value = NSNull() }
+        else if let v = try? c.decode(Bool.self) { value = v }
+        else if let v = try? c.decode(Double.self) { value = v }
+        else if let v = try? c.decode(String.self) { value = v }
+        else if let v = try? c.decode([JSON].self) { value = v.map(\.value) }
+        else { value = try c.decode([String: JSON].self).mapValues(\.value) }
+    }
+
+    static func text(_ value: Any) -> String? {
+        (try? JSONSerialization.data(withJSONObject: value, options: [.fragmentsAllowed])).map { String(decoding: $0, as: UTF8.self) }
+    }
+    static func value(_ text: String) -> Any? { try? JSONSerialization.jsonObject(with: Data(text.utf8), options: [.fragmentsAllowed]) }
+}
+
+/// The runtime (cinder.js and the plugins that are on) and its link to the rest of the app. It starts
+/// with the first call that needs it. Any thread; runtime/host/kernel.mjs has the other half.
+@objc(CinderHost)
+public final class CinderHost: NSObject, @unchecked Sendable {
+    /// Discord gets its original after this.
+    static let patience: TimeInterval = 5
+
+    @objc public static let shared = CinderHost(defaults: .standard)
+    public let store: SettingsStore
+
+    /// Fixed words about what happened, never anything from Discord.
+    @objc public var onReport: ((String) -> Void)?
+    /// Opens a link outside the app. Not there in an app extension.
+    @objc public var openLink: ((URL) -> Void)?
+    /// Shows a web page in a browser view inside the app.
+    @objc public var openPage: ((URL) -> Void)?
+    /// What the plugins can do here changed. Any thread.
+    var onChange: (() -> Void)?
+    /// An element tree for the settings, by its place. "" when it is gone. Any thread.
+    var onTree: ((String, String) -> Void)?
+
+    private struct Client {
+        let name: String, features: [String]
+        var states: [String: String] = [:]
+        let receive: (String, String, String) -> Void
+    }
+    private let thread = EngineThread(name: "Cinder")
+    private let lock = NSLock()
+    private var clients: [Int: Client] = [:], lastSession = 0, live = false
+    private var isLive: Bool { lock.withLock { live } }
+    // Only on Cinder's thread:
+    private var context: JSContext?, phone: JSValue?, kernel: JSValue?
+    private var system: [String: CinderFeature] = [:]
+    private static let log = Logger(subsystem: "dev.inimi.cinder", category: "runtime")
+
+    public init(defaults: UserDefaults) {
+        store = SettingsStore(defaults: defaults)
+        super.init()
+        thread.onTick { [weak self] in self?.tick() }
+    }
+
+    // MARK: the runtime
+
+    /// Every feature there is, for finding the classes that implement one.
+    @objc public static var featureIds: [String] { Bundled.info.features }
+
+    /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
+    @objc public var changesMessages: Bool { store.changesMessages }
+
+    /// Starts the runtime, so the first message doesn't wait for it.
+    @objc public func prepare() {
+        thread.async { [weak self] in _ = self?.start() }
+    }
+
+    @discardableResult private func start() -> Bool {
+        if context != nil { return phone != nil }
+        let context = JSContext()!
+        self.context = context
+        context.exceptionHandler = { [weak self] context, error in
+            context?.exception = error
+            Self.log.error("\(error?.toString() ?? "", privacy: .private)")
+            self?.onReport?("exception")
+        }
+        let link = JSValue(newObjectIn: context)!
+        link.setValue(["platform": "ios", "arch": "arm64"], forProperty: "info")
+        for id in Bundled.info.features {
+            guard let type = NSClassFromString("CinderSystem_" + id.replacingOccurrences(of: ".", with: "_")) as? CinderFeature.Type else { continue }
+            system[id] = type.init(host: SystemLink(host: self, feature: id))
+        }
+        link.setValue(Array(system.keys).sorted(), forProperty: "system")
+        link.setValue(native(context), forProperty: "native")
+        let source: @convention(block) (String) -> String? = { Bundled.source($0) }
+        let send: @convention(block) (Int, String, String, String) -> Any? = { [weak self] session, feature, name, args in
+            self?.send(session, feature, name, args)
+        }
+        let log: @convention(block) (String, String) -> Void = { level, text in Self.write(level, text) }
+        let report: @convention(block) (String) -> Void = { [weak self] in self?.onReport?($0) }
+        let changed: @convention(block) () -> Void = { [weak self] in self?.onChange?() }
+        for (name, block) in ["source": source, "send": send, "log": log, "report": report, "changed": changed] as [String: Any] {
+            link.setObject(block, forKeyedSubscript: name as NSString)
+        }
+        context.setObject(link, forKeyedSubscript: "__link" as NSString)
+        context.evaluateScript(Bundled.source("start"))
+        let info = context.evaluateScript("JSON").invokeMethod("parse", withArguments: [Bundled.header])?.forProperty("info")
+        let phone = context.objectForKeyedSubscript("__start")?.call(withArguments: [info as Any])
+        guard let phone, phone.isObject else { onReport?("engine"); return false }
+        self.phone = phone
+        kernel = phone.forProperty("host")
+        lock.withLock { live = true }
+        for (session, client) in lock.withLock({ clients }).sorted(by: { $0.key < $1.key }) { connect(session, client) }
+        tick()
+        onChange?()
+        return true
+    }
+
+    private func native(_ context: JSContext) -> JSValue {
+        let native = JSValue(newObjectIn: context)!
+        let store = self.store
+        func add(_ name: String, _ block: Any) { native.setObject(block, forKeyedSubscript: name as NSString) }
+        let now: @convention(block) () -> Double = { Date().timeIntervalSince1970 * 1000 }
+        let log: @convention(block) (String, String) -> Void = { level, text in Self.write(level, text) }
+        let wake: @convention(block) () -> Void = { [weak self] in self?.thread.tick(in: 0) }
+        let get: @convention(block) (String, String) -> String? = {
+            if $0 == "Cinder" { return $1 == "changeMessages" ? String(store.changesMessages) : nil }
+            return store.value($0, $1).flatMap(JSON.text)
+        }
+        let all: @convention(block) (String) -> String? = { store.plugin($0).flatMap(JSON.text) }
+        let set: @convention(block) (String, String, String) -> Bool = {
+            guard let value = JSON.value($2) else { return false }
+            store.set($0, $1, value)
+            return true
+        }
+        let enabled: @convention(block) (String, Bool) -> Bool = { store.isOn($0, byDefault: $1) }
+        let generation: @convention(block) () -> Int = { store.generation }
+        let optionState: @convention(block) (String, String) -> Void = { [weak self] plugin, state in
+            self?.lock.withLock { self?.options[plugin] = JSON.value(state) as? [String: [String]] }
+            self?.onChange?()
+        }
+        // The plugins' own data (@api/DataStore), a file next to the app's other data.
+        let load: @convention(block) () -> Any? = { (try? String(contentsOf: Self.dataFile, encoding: .utf8)) ?? NSNull() }
+        let save: @convention(block) (String) -> Bool = {
+            try? FileManager.default.createDirectory(at: Self.dataFile.deletingLastPathComponent(), withIntermediateDirectories: true)
+            return (try? Data($0.utf8).write(to: Self.dataFile, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])) != nil
+        }
+        for (name, block) in ["now": now, "log": log, "wake": wake, "settingGet": get, "pluginSettings": all, "settingSet": set,
+                              "pluginEnabled": enabled, "settingsGen": generation, "optionState": optionState,
+                              "dataLoad": load, "dataSave": save] as [String: Any] { add(name, block) }
+        return native
+    }
+    private static let dataFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cinder/datastore.json")
+
+    /// What plugins log may hold anything, so the system keeps it out of what others can read.
+    private static func write(_ level: String, _ text: String) {
+        if level == "error" { log.error("\(text, privacy: .private)") } else { log.debug("\(text, privacy: .private)") }
+    }
+
+    private func tick() {
+        guard let next = phone?.forProperty("C")?.invokeMethod("tick", withArguments: [])?.toDouble(), next >= 0 else { return }
+        thread.tick(in: next / 1000)
+    }
+
+    private func send(_ session: Int, _ feature: String, _ name: String, _ args: String) -> Any? {
+        if session == 0 {
+            guard let list = JSON.value(args) as? [Any] else { return nil }
+            return system[feature]?.receive(name, args: list).flatMap(JSON.text)
+        }
+        lock.withLock { clients[session] }?.receive(feature, name, args)
+        return nil
+    }
+
+    #if DEBUG
+    /// For tests: a script in the runtime's world, and its result as text.
+    func evaluate(_ script: String) -> String? {
+        thread.sync(timeout: 30) { [weak self] in
+            guard let self, self.start(), let context = self.context else { return "not started" }
+            context.exception = nil
+            let out = context.evaluateScript(script)
+            return context.exception.map { "threw " + ($0.toString() ?? "") } ?? out?.toString()
+        }
+    }
+    #endif
+
+    // MARK: clients of Discord's
+
+    /// A client started, with these features. `receive(feature, name, args)` is called on Cinder's
+    /// thread with what the runtime sends. Doesn't wait. The number is for the other calls.
+    @objc(connect:features:receive:)
+    public func connect(_ name: String, features: [String], receive: @escaping (String, String, String) -> Void) -> Int {
+        let client = Client(name: name, features: features, receive: receive)
+        let session = lock.withLock { () -> Int in
+            clients = clients.filter { $0.value.name != name }
+            lastSession += 1
+            clients[lastSession] = client
+            return lastSession
+        }
+        thread.async { [weak self] in if self?.phone != nil { self?.connect(session, client) } }
+        return session
+    }
+
+    private func connect(_ session: Int, _ client: Client) {
+        kernel?.invokeMethod("connect", withArguments: [client.name, client.features, session])
+        for (feature, state) in client.states { kernel?.invokeMethod("state", withArguments: [session, feature, state]) }
+    }
+
+    @objc(state:feature:is:)
+    public func state(_ session: Int, _ feature: String, _ state: String) {
+        lock.withLock { clients[session]?.states[feature] = state }
+        thread.async { [weak self] in self?.kernel?.invokeMethod("state", withArguments: [session, feature, state]) }
+    }
+
+    /// Asks the runtime's half of a feature. nil when it has nothing to say, fails or takes too long.
+    @objc(ask:feature:name:args:)
+    public func ask(_ session: Int, _ feature: String, _ name: String, _ args: String) -> String? {
+        return thread.sync(timeout: Self.patience) { [weak self] in
+            guard let self, self.start() else { return nil }
+            return self.from(session, feature, name, args)
+        }
+    }
+
+    /// The same without waiting.
+    @objc(tell:feature:name:args:)
+    public func tell(_ session: Int, _ feature: String, _ name: String, _ args: String) {
+        thread.async { [weak self] in if self?.phone != nil { _ = self?.from(session, feature, name, args) } }
+    }
+
+    private func from(_ session: Int, _ feature: String, _ name: String, _ args: String) -> String? {
+        context?.exception = nil
+        let out = kernel?.invokeMethod("from", withArguments: [session, feature, name, args])
+        guard context?.exception == nil, let out, out.isString else { return nil }
+        return out.toString()
+    }
+
+    // MARK: the settings
+
+    struct Status: Decodable { let state: String, missing: [String], without: [String], started: Bool }
+    private var options: [String: [String: [String]]] = [:]
+    /// The options of a plugin that its own code hides or disables now.
+    func optionState(_ plugin: String) -> (hidden: [String], disabled: [String]) {
+        lock.withLock { (options[plugin]?["hidden"] ?? [], options[plugin]?["disabled"] ?? []) }
+    }
+
+    /// What every plugin can do here now. Starts the runtime.
+    func status(_ done: @escaping ([String: Status]) -> Void) {
+        thread.async { [weak self] in
+            guard let self, self.start() else { return done([:]) }
+            done(self.statusNow())
+        }
+    }
+    private func statusNow() -> [String: Status] {
+        guard let text = phone?.invokeMethod("status", withArguments: [])?.toString() else { return [:] }
+        return (try? JSONDecoder().decode([String: Status].self, from: Data(text.utf8))) ?? [:]
+    }
+
+    /// Call it after changing a setting in the store.
+    func changed(_ plugin: String, _ key: String) {
+        thread.async { [weak self] in
+            guard let self, self.start() else { return }
+            if key != "enabled" { _ = self.from(0, "settings.component", "changed", JSON.text([plugin, key]) ?? "[]") }
+            self.phone?.invokeMethod("sync", withArguments: [])
+            self.onChange?()
+        }
+    }
+
+    /// The names of the plugins that run.
+    @objc public var running: [String] {
+        guard isLive else { return [] }
+        return thread.sync(timeout: Self.patience) { [weak self] in self?.statusNow().filter(\.value.started).keys.sorted() } ?? []
+    }
+}
+
+/// What a system feature gets (Feature.swift).
+final class SystemLink: NSObject, CinderFeatureHost {
+    private weak var host: CinderHost?
+    private let feature: String
+    init(host: CinderHost, feature: String) { self.host = host; self.feature = feature }
+    func ready() {}
+    func missing() {}
+    func call(_ name: String, args: [Any]) -> Any? {
+        JSON.text(args).flatMap { host?.ask(0, feature, name, $0) }.flatMap(JSON.value)
+    }
+    func post(_ name: String, args: [Any]) { if let text = JSON.text(args) { host?.tell(0, feature, name, text) } }
+    func later(_ pending: NSNumber, done: @escaping (Any?) -> Void) { done(nil) }
+    func report(_ word: String) { host?.onReport?(word) }
+    func tree(_ slot: String, _ tree: String) { host?.onTree?(slot, tree) }
+    var openLink: ((URL) -> Void)? { host?.openLink }
+    var openPage: ((URL) -> Void)? { host?.openPage }
+}
+
+/// The settings screen itself (Settings.swift).
+@objc(CinderSystem_settings_pages)
+final class SettingsPagesFeature: NSObject, CinderFeature {
+    init(host: CinderFeatureHost) {}
+    func receive(_ name: String, args: [Any]) -> Any? { nil }
+}
+
+/// A plugin's own elements on its page: the trees go to the settings screen.
+@objc(CinderSystem_settings_component)
+final class SettingsComponentFeature: NSObject, CinderFeature {
+    private let host: CinderFeatureHost
+    init(host: CinderFeatureHost) { self.host = host }
+    func receive(_ name: String, args: [Any]) -> Any? {
+        if name == "set", args.count == 2, let slot = args[0] as? String, let tree = args[1] as? String { (host as? SystemLink)?.tree(slot, tree) }
+        return nil
+    }
+}

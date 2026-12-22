@@ -1,9 +1,11 @@
 import Foundation
 import Combine
 
-/// Only explicitly submitted drafts enter the JS context. No account data or message history.
+/// What Cinder's screens show and change. All of it is in the settings store, so every screen, the
+/// runtime and the hooks agree.
 @MainActor public final class CinderRuntime: ObservableObject {
-    public struct Preferences: Codable, Equatable {
+    /// The two plugins the keyboard and the drafts offer, in short.
+    public struct Preferences: Equatable {
         public var textReplace = false
         public var timestamps = false
         public var find = "/brb"
@@ -11,70 +13,128 @@ import Combine
         public init() {}
     }
 
-    private let defaults: UserDefaults
-    private let context: PluginContext?
+    let host: CinderHost
     private static let welcome = "Cinder.iOS.welcomeSeen"
     @Published public private(set) var welcomeSeen: Bool
-    @Published public private(set) var active: [String] = []
-    @Published public private(set) var error: String?
+    @Published var status: [String: CinderHost.Status] = [:]
+    @Published var trees: [String: TreeNode] = [:]
     @Published public internal(set) var messages = CinderMessagesState.drafts
     @Published public internal(set) var skipsLeft = 0
     @Published public internal(set) var rowLeftOut = false
-    @Published public var changesMessages: Bool {
-        didSet { PluginStore.setChangesMessages(changesMessages, defaults) }
-    }
-    @Published public var preferences: Preferences {
-        didSet {
-            if oldValue != preferences {
-                configure()
-                if error == nil, let data = try? JSONEncoder().encode(preferences) {
-                    defaults.set(data, forKey: PluginStore.key)
-                }
-            }
-        }
-    }
+    private var drafts = 0
 
-    public init(defaults: UserDefaults = .standard) {
-        self.defaults = defaults
-        welcomeSeen = defaults.bool(forKey: Self.welcome)
-        preferences = PluginStore.load(defaults)
-        changesMessages = PluginStore.changesMessages(defaults)
-        do { context = try PluginContext() } catch PluginContext.Failure.plugins {
-            context = nil
-            error = "Cinder could not load its bundled plugins."
-            return
-        } catch {
-            context = nil
-            self.error = "Cinder could not start its JavaScript runtime."
-            return
+    public init(host: CinderHost) {
+        self.host = host
+        welcomeSeen = host.store.defaults.bool(forKey: Self.welcome)
+        host.onChange = { [weak self] in Task { @MainActor in self?.refresh() } }
+        host.onTree = { [weak self] slot, tree in
+            let node = tree.isEmpty ? nil : try? JSONDecoder().decode(TreeNode.self, from: Data(tree.utf8))
+            Task { @MainActor in self?.trees[slot] = node }
         }
-        configure()
     }
+    public convenience init(defaults: UserDefaults = .standard) { self.init(host: CinderHost(defaults: defaults)) }
+
+    private var store: SettingsStore { host.store }
 
     public func completeWelcome() {
         welcomeSeen = true
-        defaults.set(true, forKey: Self.welcome)
+        store.defaults.set(true, forKey: Self.welcome)
     }
 
-    private func configure() {
-        guard let context else { return }
-        do {
-            active = try context.configure(preferences)
-            error = nil
-        } catch PluginContext.Failure.limits {
-            active = []
-            error = "Use up to 64 characters for the shortcut and 256 for the replacement."
-        } catch {
-            active = []
-            self.error = "Plugin setup failed. Your saved settings are unchanged."
+    public var changesMessages: Bool {
+        get { store.changesMessages }
+        set { objectWillChange.send(); store.changesMessages = newValue }
+    }
+
+    // MARK: plugins
+
+    /// Everything but what is only there for desktop to update itself.
+    var plugins: [Bundled.Plugin] { Self.shown }
+    private static let shown = Bundled.info.plugins.filter { !$0.hidden }.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+
+    /// Asks the runtime what the plugins can do here now. It starts with the first question.
+    public func refresh() {
+        host.status { status in Task { @MainActor [weak self] in self?.status = status } }
+    }
+
+    func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
+    func setOn(_ plugin: String, _ on: Bool) { set(plugin, "enabled", on) }
+
+    func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
+    func set(_ plugin: String, _ key: String, _ value: Any) {
+        objectWillChange.send()
+        store.set(plugin, key, value)
+        host.changed(plugin, key)
+    }
+
+    /// What a page says about the parts this phone doesn't have.
+    func notes(_ plugin: Bundled.Plugin) -> [String] {
+        guard let status = status[plugin.name] else { return [] }
+        if status.state == "never" { return ["Not available on this platform"] }
+        return (status.missing + status.without).map { id in
+            "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
+        }
+    }
+    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
+
+    /// How many plugins run.
+    public var active: [String] { status.filter(\.value.started).keys.sorted() }
+
+    /// A plugin's own elements are made only while its page is open.
+    func open(_ plugin: String, _ open: Bool) { tell("expanded", [plugin, open]) }
+    func tap(_ id: Int) { tell("click", [id]) }
+    func type(_ id: String, _ text: String) { tell("input", [id, text]) }
+    private func tell(_ name: String, _ args: [Any]) {
+        host.status { _ in }   // the page also works with every plugin off
+        host.tell(0, "settings.component", name, JSON.text(args) ?? "[]")
+    }
+
+    // MARK: drafts
+
+    public var preferences: Preferences {
+        get {
+            var p = Preferences()
+            p.textReplace = store.isOn("TextReplace", byDefault: false)
+            p.timestamps = store.isOn("SendTimestamps", byDefault: false)
+            if let shortcut = store.shortcut { (p.find, p.replace) = shortcut }
+            return p
+        }
+        set {
+            let old = preferences
+            if store.shortcut == nil || (old.find, old.replace) != (newValue.find, newValue.replace) {
+                objectWillChange.send()
+                store.shortcut = (newValue.find, newValue.replace)
+                host.changed("TextReplace", "stringRules")
+            }
+            if old.textReplace != newValue.textReplace { setOn("TextReplace", newValue.textReplace) }
+            if old.timestamps != newValue.timestamps { setOn("SendTimestamps", newValue.timestamps) }
         }
     }
 
-    public enum DraftError: Error { case unavailable, tooLong }
+    public enum DraftError: Error { case tooLong }
 
+    /// The draft as the plugins that are on would send it. Only outside Discord.
     public func transform(_ draft: String) throws -> String {
         guard draft.utf16.count <= 4000 else { throw DraftError.tooLong }
-        guard error == nil, let context else { throw DraftError.unavailable }
-        return try context.transform(draft)
+        if drafts == 0 {
+            drafts = host.connect("drafts", features: ["message.send"]) { _, _, _ in }
+            host.state(drafts, "message.send", "yes")
+        }
+        return host.message(drafts, text: draft, channel: "0")?.text ?? draft
     }
+}
+
+extension CinderHost {
+    /// A message with only a text, for a client that has no more: what to send instead, or that a plugin
+    /// has cancelled it. nil: leave it as it is.
+    func message(_ session: Int, text: String, channel: String) -> (text: String?, cancelled: Bool)? {
+        guard !text.isEmpty, let args = JSON.text([["kind": "send", "channelId": channel, "body": ["content": text, "tts": false]]]),
+              let out = ask(session, "message.send", "message", args).flatMap(JSON.value) as? [String: Any] else { return nil }
+        if out["cancel"] as? Bool == true { return (nil, true) }
+        return ((out["body"] as? [String: Any])?["content"] as? String).map { ($0, false) }
+    }
+
+    /// The text for Discord's Phoenix client, or nil to send the original.
+    @objc(messageIn:text:channel:)
+    public func phoenixMessage(_ session: Int, _ text: String, _ channel: String) -> String? { message(session, text: text, channel: channel)?.text }
 }

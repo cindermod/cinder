@@ -1,0 +1,194 @@
+// Discord's requests to its API, for http.block, http.url, http.request, http.response and rest.
+//
+// All of them go through get, post, put, patch and del of HTTPUtils: get({ url, query, body, ... }) gives
+// a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
+// added further in, where Cinder never looks. Of a request only its address, query and body are read.
+import { isOpen, mayAsk, mayHaveSecrets, routeOf, split } from "../../routes.mjs";
+
+const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
+const METHODS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE" };
+export const plain = {};   // "GET" -> Discord's own function, which plugins don't see
+const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set }
+let hooked = false, report = () => { };
+
+// Finds HTTPUtils. false: this isn't it. undefined: it is, but not as we know it.
+export function find(cinder, exports, path) {
+    if (path !== PATH) return false;
+    if (plain.GET) return true;
+    const http = cinder.value(exports, "HTTP");
+    const names = Object.keys(METHODS);
+    if (!names.every(n => typeof cinder.value(http, n) === "function" && typeof cinder.value(exports, n) === "function")) return undefined;
+    for (const n of names) plain[METHODS[n]] = http[n];
+    return true;
+}
+
+// One of the four features.
+export const part = name => cinder => {
+    const me = parts[name] = { cinder, wanted: new Set(), watched: new Set() };
+    report = cinder.report;
+    return {
+        module(exports, { path }) {
+            const found = find(cinder, exports, path);
+            if (found === false) return;
+            if (!found) return cinder.missing();
+            if (!hooked) {
+                hooked = true;
+                for (const n of Object.keys(METHODS)) {
+                    const hook = wrap(METHODS[n]);
+                    cinder.replace(exports.HTTP, n, hook);
+                    cinder.replace(exports, n, hook);
+                }
+            }
+            cinder.ready();
+        },
+        on: {
+            wanted(routes, watched) {
+                me.wanted = new Set(routes);
+                me.watched = new Set(watched || []);
+            },
+        },
+    };
+};
+
+// How long a request is held for the plugins, before it is sent and again after its answer. A plugin that says it
+// needs longer (pending) has 5 seconds. Discord itself never stands still for this.
+const LIMIT = 1000;
+const wants = (name, route) => !!parts[name] && parts[name].wanted.has(route);
+const watches = (name, route) => !!parts[name] && parts[name].watched.has(route);
+// JSON data, and not a form, a file or text.
+const isData = v => {
+    if (!v || typeof v !== "object") return false;
+    const proto = Object.getPrototypeOf(v);
+    return Array.isArray(v) || !proto || !Object.getPrototypeOf(proto);
+};
+// One round of questions about a request. Once the time is up, no more is asked and every answer is undefined.
+function round() {
+    let late = false, ring;
+    const up = new Promise(r => { ring = r; });
+    setTimeout(() => { late = true; ring(); }, LIMIT);
+    async function ask(name, ...args) {
+        if (late) return undefined;
+        const { cinder } = parts[name];
+        let out = await Promise.race([cinder.ask(LIMIT, name, ...args), up]);
+        if (out && out.pending !== undefined) out = await cinder.later(out.pending);
+        if (out === undefined) { late = true; report("http-late"); }
+        return out || undefined;
+    }
+    return {
+        ask,
+        // About a body: gives { cancel }, { body } or {}.
+        async askBody(name, data, args, seen) {
+            const out = await ask(name, ...args(seen ? seen.text : ""));
+            if (out && out.cancel) return out;
+            return seen && out && isData(out.body) && Array.isArray(out.body) === Array.isArray(data)
+                ? { body: Array.isArray(data) ? out.body : Object.assign({}, out.body, seen.kept) } : {};
+        },
+    };
+}
+
+function queryText(query) {
+    if (query === undefined || query === null) return "";
+    if (typeof query === "string") return query.replace(/^\?/, "");
+    // As superagent writes it: a list is the same name several times.
+    const one = (k, v) => v === undefined || v === null ? [] : Array.isArray(v) ? [].concat(...v.map(x => one(k, x)))
+        : typeof v === "object" ? [].concat(...Object.keys(v).map(x => one(`${k}[${x}]`, v[x]))) : [`${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`];
+    return [].concat(...Object.keys(query).map(k => one(k, query[k]))).join("&");
+}
+// { url, query }, apart as Discord's own requests have them: it queues requests of one url after a rate limit.
+export function address(path) {
+    const q = path.indexOf("?");
+    return q < 0 ? { url: path, query: undefined } : { url: path.slice(0, q), query: path.slice(q + 1) };
+}
+const param = (path, name) => { const m = new RegExp(`[?&]${name}=([^&]*)`).exec(path); return m ? m[1] : undefined; };
+
+function wrap(method) {
+    const original = plain[method];
+    return function (options, callback, ...rest) {
+        let held;
+        try { held = hold(method, options); } catch (e) { report("http"); }
+        if (held && held.waits) return through(held, original, options, callback, rest);
+        const result = original.call(this, options, callback, ...rest);
+        if (held && watches("response", held.route)) {
+            const tell = r => { if (r && typeof r.status === "number") try { parts.response.cinder.post("response", held.route, held.asked, r.status, textOf(r), ""); } catch (e) { report("http"); } };
+            result.then(tell, tell);
+        }
+        return result;
+    };
+}
+// The JSON text of an answer for the plugins, and what was taken out of it.
+const seenIn = r => !isData(r.body) ? undefined : typeof r.text === "string" && !mayHaveSecrets(r.text) ? { text: r.text, kept: {} } : split(r.body);
+const textOf = r => (seenIn(r) || { text: "" }).text;
+
+// Whether this request is one for the plugins: { route, asked, waits }. Tells those that only watch.
+function hold(method, options) {
+    const given = typeof options === "string" ? { url: options } : options;
+    if (!given || typeof given.url !== "string") return undefined;
+    const route = `${method} ${routeOf(given.url)}`;
+    const names = Object.keys(parts);
+    const waits = names.some(name => wants(name, route));
+    if (!waits && !names.some(name => watches(name, route)) || !isOpen(route)) return undefined;
+    const query = method === "GET" ? queryText(given.query) : "";
+    const asked = query ? given.url + (given.url.includes("?") ? "&" : "?") + query : given.url;
+    if (watches("block", route)) parts.block.cinder.post("block", route, asked);
+    if (watches("request", route)) parts.request.cinder.post("request", route, asked, (isData(given.body) && split(given.body) || { text: "" }).text, "");
+    return { method, given, route, asked, waits };
+}
+
+// What the plugins made of a request before it is sent: { stop } or { send, path, cut }.
+async function decide({ method, given, route, asked }) {
+    const { ask, askBody } = round();
+    if (wants("block", route)) {
+        const stop = await ask("block", route, asked);
+        if (stop && typeof stop.status === "number") return { stop };
+    }
+    let send = given, path = asked, cut;
+    if (method === "GET" && wants("url", route)) {
+        const to = await ask("url", route, asked);
+        if (typeof to === "string" && mayAsk("GET", to)) {
+            send = Object.assign({}, given, address(to));
+            path = to;
+            const from = +param(asked, "limit"), now = +param(to, "limit");
+            if (from > 0 && now > from) cut = { limit: from, last: param(asked, "after") !== undefined };
+        }
+    }
+    if (wants("request", route)) {
+        const { body } = send;
+        const out = await askBody("request", body, text => [route, path, text, path === asked ? "" : asked], isData(body) ? split(body) : undefined);
+        if (out.cancel) return { stop: out.cancel };
+        if (out.body) send = Object.assign({}, send, { body: out.body });
+    }
+    return { send, path, cut };
+}
+
+async function through(held, original, options, callback, rest) {
+    const { route, asked } = held;
+    let todo;
+    try { todo = await decide(held); } catch (e) { report("http"); todo = { send: held.given, path: asked }; }
+    if (todo.stop) {
+        report("blocked");
+        const { status, body } = todo.stop;
+        const answer = { ok: status < 300, status, body, text: JSON.stringify(body), headers: {} };
+        if (callback) callback(Object.assign({ hasErr: false }, answer));
+        if (answer.ok) return answer;
+        throw Object.assign(new Error("Stopped by a plugin"), answer);
+    }
+    const { send, path, cut } = todo;
+    const wanted = wants("response", route);
+    // Changes an answer before Discord sees it. Discord can take it twice, as a callback and as a promise.
+    let once;
+    const change = async r => {
+        if (!r || typeof r.status !== "number") return r;   // no answer: the network failed
+        try {
+            once = once || (wanted ? round().askBody("response", r.body, text => [route, path, r.status, text, path === asked ? "" : asked], seenIn(r)) : Promise.resolve({}));
+            let body = (await once).body || r.body;
+            // A longer page than Discord asked for, as http.url wanted it, is cut back whatever the plugins did.
+            if (cut && Array.isArray(body) && body.length > cut.limit) body = cut.last ? body.slice(-cut.limit) : body.slice(0, cut.limit);
+            if (body !== r.body) { r.body = body; if (typeof r.text === "string") r.text = JSON.stringify(body); }
+        } catch (e) { report("http"); }
+        return r;
+    };
+    if (!wanted && !cut) return original(send, callback, ...rest);
+    try {
+        return await change(await original(send, callback && (r => { change(r).then(callback); }), ...rest));
+    } catch (e) { throw await change(e); }
+}
