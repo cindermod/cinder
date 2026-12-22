@@ -330,13 +330,13 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int 
     // Waits for this process to exit, installs the staged release (linux.py --apply-staged waits
     // for the rest of Discord too, and puts the previous release back if the install fails), then
     // runs the launcher: Discord starts again either way.
-    const char* argv[] = {"/bin/sh", "-c",
+    const char* helper[] = {"/bin/sh", "-c",
                           "while kill -0 \"$3\" 2>/dev/null; do sleep 0.3; done; "
                           "\"$0\" \"$1\" --apply-staged --after-pid \"$3\" --restart-for \"$5\" \"$6\" </dev/null >>\"$4\" 2>&1; "
                           "exec \"$2\" </dev/null >/dev/null 2>&1",
                           py.c_str(), cli.c_str(), launcher, pid.c_str(), log.c_str(),
                           version.c_str(), build.c_str(), nullptr};
-    if (!os_spawn(argv)) {
+    if (!os_spawn(helper)) {
         vp_log("updater ui: restart refused (could not start the install helper)");
         return JS_FALSE;
     }
