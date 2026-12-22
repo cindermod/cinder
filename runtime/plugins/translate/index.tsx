@@ -157,14 +157,14 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
         data = await res.text();
     } catch (e) {
         status = -1;
-        data = String(e);
+        data = "";
     }
 
     switch (status) {
         case 200:
             break;
         case -1:
-            throw "Failed to connect to DeepL API: " + data;
+            throw "Failed to connect to DeepL API";
         case 403:
             throw "Invalid DeepL API key or version";
         case 456:
@@ -194,7 +194,7 @@ async function kagiTranslate(text: string, sourceLang: string, targetLang: strin
         data = await res.json();
     } catch (e) {
         status = -1;
-        data = String(e);
+        data = "";
     }
     if (status === 401) throw "Invalid or expired Kagi session token";
     if (status !== 200) throw failed(sourceLang, targetLang, status);

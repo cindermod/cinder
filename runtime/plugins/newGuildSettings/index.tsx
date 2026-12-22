@@ -69,7 +69,7 @@ const settings = definePluginSettings({
 
 function updateGuildNotificationSettings(guildId: string, body: Record<string, unknown>) {
     return RestAPI.patch({ url: `/users/@me/guilds/${guildId}/settings`, body })
-        .catch(e => logger.error("could not update the settings of a server:", e.message));
+        .catch(e => logger.error("could not update the settings of a server:", e));
 }
 
 function applyDefaultSettings(guildId: string | null | undefined) {

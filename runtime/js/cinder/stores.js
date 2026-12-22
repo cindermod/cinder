@@ -728,7 +728,7 @@ const listeners = () => {
     const set = new Set();
     return {
         addChangeListener: fn => set.add(C.claim(fn)), removeChangeListener: fn => set.delete(fn),
-        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error(e); } },
+        emitChange() { for (const fn of [...set]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); } },
     };
 };
 
@@ -1344,5 +1344,5 @@ function accountSwitched() {
         PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
         store.emitChange?.();
     typingChanged();
-    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error("a listener failed", e); }
 }
