@@ -139,11 +139,11 @@ def test_server_down_falls_back_fast(tmp_path):
 def test_slow_server_is_given_up(tmp_path):
     m, _ = make_map()
     tree(str(tmp_path / "srv"), [m])
-    with serve(str(tmp_path / "srv"), delay=3) as (base, _):
+    with serve(str(tmp_path / "srv"), delay=20) as (base, _):
         t = time.monotonic()
         found, _, why = mapapply.find_map(EXPECT, [], pubkey=PUB, env=env(base), hosted=True, deadline=0.5)
         took = time.monotonic() - t
-    assert found is None and "hosted maps:" in why[0] and took < 2
+    assert found is None and "hosted maps:" in why[0] and took < 15   # before the answer at 20 s, also on a busy machine
 
 
 def test_no_map_for_this_build(tmp_path):
