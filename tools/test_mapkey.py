@@ -63,7 +63,7 @@ def posix_store(monkeypatch, tmp_path, path):
 
 
 def test_an_existing_folder_is_checked_not_chmodded(tmp_path, monkeypatch):
-    # the key put straight into a folder of the user's that holds other things (the reviewer, #202): its
+    # the key put straight into a folder of the user's that holds other things: its
     # mode must stay as it is
     home = tmp_path / "home"
     home.mkdir()
@@ -170,7 +170,7 @@ LIVE = {"result": "pass", "by": "sandbox live check", "cinder": "0.39.0", "when"
 
 @pytest.mark.parametrize("status", ["verified", "supported"])
 def test_a_verified_claim_without_live_evidence_is_never_signed(tmp_path, status):
-    # The reviewer, #201: sign_with_seed only checked the status, so a map that just said "verified" got signed
+    # sign_with_seed only checked the status, so a map that just said "verified" got signed
     d = tmp_path / "maps"
     d.mkdir()
     m = a_map("2.0.4", status)
@@ -178,7 +178,7 @@ def test_a_verified_claim_without_live_evidence_is_never_signed(tmp_path, status
     for live in (None, {**LIVE, "result": "fail: no gateway event"}, {k: v for k, v in LIVE.items() if k != "attestation_sha256"}):
         m["checks"] = {**a_map("2.0.4", status)["checks"], **({"live": live} if live else {})}
         path.write_text(json.dumps(m))
-        for statuses in (mp.SIGNABLE, None):                     # the stored key, and Inimi's own `sign MAP`
+        for statuses in (mp.SIGNABLE, None):                     # the stored key, and `sign MAP` by hand
             with pytest.raises(PermissionError, match="checks.live"):
                 mp.sign_with_seed(str(path), SEED, PUB, statuses)
         done = dict(mp.sign_all(str(d), SEED, PUB))
@@ -228,7 +228,7 @@ def test_cli_key_setup_and_unattended_sign(tmp_path, monkeypatch, capsys):
 
 @pytest.mark.parametrize("status", ["verified", "supported"])
 def test_cli_sign_all_fails_on_a_verified_map_without_live_evidence(tmp_path, monkeypatch, capsys, status):
-    # The reviewer, #201: `sign --all` took any result with "status" in it for a skip, so the live-evidence
+    # `sign --all` took any result with "status" in it for a skip, so the live-evidence
     # refusal ("... status 'verified' without a passing checks.live ...") still exited 0
     import map_pubkey
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)

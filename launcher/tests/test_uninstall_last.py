@@ -195,6 +195,13 @@ def test_the_script_took_the_entry_and_something_stays(pc):
     pc.finish()
 
 
+def test_a_log_of_a_killed_install_goes_and_the_users_stays(pc):
+    pc.install(f'"{pc.app_exe}" --uninstall')
+    ours, theirs = pc.put(".log-" + "0123456789abcdef" * 2), pc.put(".log-notes.txt")
+    pc.finish()
+    assert not os.path.exists(ours) and os.path.isfile(theirs)
+
+
 def test_only_the_downloaded_discord_goes(pc):
     pc.install(f'"{pc.app_exe}" --uninstall')
     theirs = os.path.join(pc.top, "theirs")

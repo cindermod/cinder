@@ -99,6 +99,13 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     assert [n for n in sorted(names) if not gone(n)] == ["launcher.log"]   # kept without "purge"
 
 
+def test_a_log_that_was_not_put_in_its_place_is_removed():
+    """install.ps1 writes a log beside the old one and renames it: a run that was killed leaves it."""
+    names = re.findall(r"Join-Path \(Split-Path \$Path\) \('([^']+)' \+ \[Guid\]::NewGuid\(\)\.ToString\('N'\)\)", PS)
+    assert names == [".log-"]
+    assert gone(names[0] + "0123456789abcdef" * 2) and not gone(".log-notes.txt") and not gone(".log-" + "a" * 33)
+
+
 def test_what_belongs_to_the_user_is_never_matched():
     for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "vpcore.log", "launcher.log",
               "launcher.log.1", "ptb", "canary", "phoenix", "map-signing", "update.txt", "install.tmp", "my update.json"):
