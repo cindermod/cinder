@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 78 · 🧩 9 · ⚠️ 43 · 🚧 0 · ⌛ 8 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
+✅ 78 · 🧩 9 · ⚠️ 44 · 🚧 0 · ⌛ 7 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -147,7 +147,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | NotificationVolume | ⚠️ |  | Save your ears and set a separate volume for notifications and in-app sounds | The notification sound, the mute, unmute and push to talk sounds, the incoming call ring, the sounds in a call (join, leave) and Discord's other in-app sounds play at the plugin's share of Phoenix's volume (100: unchanged). Soundboard sounds keep their own volume, as with Vencord. Windows only (2.0.101989). Not checked live yet |
 | NoTrack | ✅ | ⭐ | Disable Discord's tracking (analytics/'science'), metrics and Sentry crash reporting | Analytics batches blocked (checked live); crash reports off via the patcher |
 | NoTypingAnimation | ⚠️ |  | Disables the CPU-intensive typing dots animation | The typing dots stay still: their call to gpui's animation driver gets a no-animation spec, so Phoenix draws them as when not animating and schedules no frames for them. Windows only. Not checked live yet |
-| NoUnblockToJump | ⌛ | ⭐ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | Needs a blocked user's message to test; dialog builder found |
+| NoUnblockToJump | ⚠️ | ⭐ | Allows you to jump to messages of blocked or ignored users and likely spammers without unblocking them | A jump to a blocked or ignored user's message, or a likely spammer's, goes to the message instead of Phoenix's "unblock to jump" dialog (and moderators' "Are you sure?"), as Vencord's (moderators' "Are you sure?" for a likely spammer goes too): Phoenix's jump rejection check answers allowed, for every jump (pins, search, inbox, replies and message links). Windows only. Not checked live yet |
 | oneko | ❌ |  | Cat follow mouse (real) | Triage: overlay DOM |
 | OnePingPerDM | ✅ |  | If unread messages are sent by a user in DMs multiple times, you'll only receive one audio ping. Read the messages to reset the limit | Later DM messages marked silent while the DM is unread |
 | OpenInApp | ✅ | ⭐ | Open links in their respective apps instead of your browser | Ported |
