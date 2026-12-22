@@ -673,29 +673,55 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     b.d.alerts.length = 0;
     check("a key twice: nobody knows which one counts, so it waits", [await go(`{"attachments":[{"id":"0","filename":"${MINE}","filename":"${made}","uploaded_filename":"${place}"}]}`), b.d.alerts.length], ["waits", 1]);
 }
-{   // ---- message.send is left out: one question for the files of one message, and only for those ----
-    const crashed = { without: ["message.send"], crashed: NAMES }, three = (b, n = 1) => [0, 1, 2].map(i => b.up.file(`Anna passport ${n}${i}.png`));
+{   // ---- Discord has renamed something: one question for the files of one message, and only for those ----
+    const renamed = { upload: { renamed: true }, crashed: NAMES }, three = (b, n = 1) => [0, 1, 2].map(i => b.up.file(`Anna passport ${n}${i}.png`));
     const send = (b, channel, content, files) => { b.p.discord.r(ACTIONS).default.sendMessage(channel, { content }, true, { attachmentsToUpload: files })?.catch?.(() => { }); return spin(b.p, 40); };
-    let b = await begin(crashed);
-    await send(b, "1", "three", three(b)); await b.answer("Send anyway"); await spin(b.p, 60);
-    check("three files: one question, all go", [b.d.alerts.length, b.contents(), b.names().length], [1, ["three"], 3]);
-    b.server.sent.length = 0;
-    await send(b, "1", "next", three(b, 2));
-    check("the next message is asked about again", [b.d.alerts.length, b.server.sent.length], [2, 0]);
-    await b.answer("Not now");
-    b = await begin(crashed);
+    for (const late of [false, true]) {
+        const when = late ? "the part counts as missing" : "still looked for";
+        let b = await begin(renamed);
+        if (late) { b.p.discord.fire(10000); await spin(b.p); }
+        check(`${when}: its state`, b.p.state("message.send"), late ? "missing" : "starting");
+        await send(b, "1", "three", three(b)); await b.answer("Send anyway"); await spin(b.p, 60);
+        check(`${when}: three files, one question, all go`, [b.d.alerts.length, b.contents(), b.names().length], [1, ["three"], 3]);
+        b.server.sent.length = 0;
+        await send(b, "1", "next", three(b, 2));
+        check(`${when}: the next message is asked about again`, [b.d.alerts.length, b.server.sent.length], [2, 0]);
+        await b.answer("Not now");
+    }
+    const b = await begin(renamed);
     await send(b, "1", "one", three(b, 1)); await send(b, "1", "two", three(b, 2));
     check("two messages of one chat: two questions", b.d.alerts.length, 2);
     await b.answer("Send anyway"); await spin(b.p, 60);
     check("one answer sends one message", [b.contents(), b.leaks().filter(l => /messages/.test(l)).length], [["two"], 1]);
-    // It works, only message.send isn't there: nobody is asked, and Discord's function gets what it was given.
-    const c = await begin({ without: ["message.send"] }), files = three(c);
-    await send(c, "1", "fine", files);
+    // The plugin works: nobody is asked.
+    const c = await begin({ upload: { renamed: true } });
+    await send(c, "1", "fine", three(c));
     check("the plugin works: no question, other names", [c.d.alerts.length, c.contents(), c.leaks()], [0, ["fine"], []]);
-    // In any other start Discord's function isn't touched by this.
-    const seen = [], actions = () => ({ default: { sendMessage(...a) { seen.push([this === undefined, a]); return "sent"; }, editMessage() { }, _sendMessage() { }, getSendMessageOptions() { } } });
-    const plain = await begin({ without: ["message.send"], plugins: [], files: { [ACTIONS]: actions } }), options = { attachmentsToUpload: [{ filename: "a.png" }, { filename: "b.png" }] };
-    check("nothing to protect: it gets the same objects, and gives what it gave", [plain.p.discord.r(ACTIONS).default.sendMessage("1", options, true, options, 5), seen[0][1][3] === options, seen[0][1].length, Object.getOwnPropertyDescriptor(options.attachmentsToUpload[0], "filename").value], ["sent", true, 5, "a.png"]);
+    // Discord's function gets the same objects, and what it gives comes back.
+    const seen = [], odd = () => ({ default: { sendMessage(...a) { seen.push(a); return "sent"; } } });
+    const plain = await begin({ plugins: [], files: { [ACTIONS]: odd } }), options = { attachmentsToUpload: [{ filename: "a.png" }, { filename: "b.png" }] };
+    check("nothing to protect: the same objects, and nothing on the files", [plain.p.discord.r(ACTIONS).default.sendMessage("1", options, true, options, 5), seen[0][1] === options, seen[0][3] === options, seen[0].length,
+        Object.getOwnPropertyDescriptor(options.attachmentsToUpload[0], "filename").value], ["sent", true, true, 5, "a.png"]);
+}
+{   // ---- message.send is left out, for example after a crash: nothing touches Discord's functions for messages ----
+    for (const crashed of [[], NAMES]) {
+        const what = crashed.length ? "the plugins are off as well" : "the plugins run", up = uploader();
+        // Discord's own module, and what it was before anything could change it.
+        let actions, before;
+        const own = (...a) => { const out = up.modules[ACTIONS](...a); actions = out.default; before = Object.getOwnPropertyDescriptors(actions); return out; };
+        const b = await begin({ without: ["message.send"], crashed, files: { ...up.modules, [ACTIONS]: own } });
+        const same = () => { const now = Object.getOwnPropertyDescriptors(actions); return Object.keys(now).join() === Object.keys(before).join() && Object.keys(now).every(k => ["value", "get", "set", "writable", "enumerable", "configurable"].every(x => now[k][x] === before[k][x])); };
+        const exported = b.p.discord.r(ACTIONS).default;
+        check(`left out, ${what}: every function is Discord's own`, [exported === actions, Object.keys(before).length, same()], [true, 4, true]);
+        const files = [0, 1, 2].map(i => up.file(`Anna passport ${i}.png`));
+        exported.sendMessage("1", { content: "three" }, true, { attachmentsToUpload: files })?.catch?.(() => { });
+        await spin(b.p, 40);
+        check(`left out, ${what}: still Discord's own after a message`, same(), true);
+        if (!crashed.length) { check("left out, the plugins run: no question, other names", [b.d.alerts.length, b.contents(), b.leaks()], [0, ["three"], []]); continue; }
+        check("left out: before an answer, nothing on the files, and nothing got out", [files.map(f => Object.getOwnPropertyDescriptor(f, "filename").value), b.server.sent], [[0, 1, 2].map(i => `Anna passport ${i}.png`), []]);
+        for (let i = 0; i < 3; i++) { await b.answer("Send anyway"); await spin(b.p, 60); }
+        check("left out: a question for each of three files, then the message goes", [b.d.alerts.length, b.contents(), b.names().length], [3, ["three"], 3]);
+    }
 }
 {   // ---- a plugin that protects names and texts ----
     const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), tmp = fs.mkdtempSync(path.join(R, "out-gate-"));

@@ -84,9 +84,9 @@ function guardsOf(plugins) {
         if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/http.js)`);
     return guards;
 }
-export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js"; import messages from "./react-native/always/messages.js";`,
+export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate, messages]);`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
 
 const SELECT = 4, CUSTOM = 7;   // OptionType in js/cinder.js
