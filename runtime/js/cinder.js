@@ -184,7 +184,7 @@
 
     // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
-    // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
+    // imports is found by the build for phones (runtime/host/needs.mjs); a
     // plugin can name more in requires: ["speech", "hook.linkTrust"].
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message",
@@ -206,6 +206,9 @@
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
         choices: "choices",
     };
+    // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
+    // leaves them out.
+    const MESSAGE_ROUTES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
@@ -213,16 +216,29 @@
             // a field with several features (userColor: lists, and message authors) needs one of them
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
+        const routes = Object.keys(p.httpRequest ?? {});
+        if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
+        if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
         return out;
     }
+    // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
+    // However it is written: start() {}, start: () => {}, async start() {} (which the build turns into __async).
+    const ASYNC = String.raw`__async\(\w+, null, function\s*\*\s*\(\)\s*\{\s*\}\)`;
+    const EMPTY = new RegExp(String.raw`(?:\)|=>)\s*(?:\{\s*(?:return ${ASYNC};?\s*)?\}|${ASYNC})$`);
+    const startsItself = p => typeof p.start === "function" && !EMPTY.test(String(p.start).replace(/\/\*[^]*?\*\/|\/\/.*$/gm, ""));
     const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
+    // A host whose build has found out what each plugin needs (runtime/host/phone.mjs) answers for those
+    // itself: decidedBy(name => true, false, or undefined for one it doesn't know).
+    let decided = () => undefined;
     function hostUsable(p) {
+        const answer = decided(p.name);
+        if (answer !== undefined) return answer;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
-        if (typeof p.start === "function") return true;
+        if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
     }
@@ -240,6 +256,9 @@
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes,
+        // For runtime/host/needs.mjs, which finds what a plugin needs from its file.
+        fields: entryFeatures, menus: MENU_FEATURES, startsItself,
+        decidedBy: fn => { decided = fn; },
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -1659,7 +1678,7 @@
     const LATER_MS = 4500;
     const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
     let laterSeq = 0;
-    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const MESSAGE_KEYS = new Set(MESSAGE_ROUTES.map(r => `req:${r}`));
     const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
@@ -2008,7 +2027,7 @@
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
                     .map(([key, d]) => ({
                         key, type: d.type, description: d.description ?? "", default: defaultOf(d) ?? null,
-                        choices: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
+                        options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)

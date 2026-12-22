@@ -29,7 +29,7 @@
 //                                    plugins may change messages at all. Must not need the runtime
 //   isOff(name)                      whether it is off all the same, because of a crash (docs/crash-notes.md)
 //   decide(name, again)              what the user says to that: run it again, or switch it off
-// guards: what protecting plugins protect (build.mjs)
+// guards: what protecting plugins protect, and what each needs (build.mjs)
 export function start(bridge, features, guards = [], always = []) {
     const TIMEOUT = 5000;
     const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);

@@ -183,10 +183,10 @@ private struct OptionView: View {
             section { Toggle(title, isOn: Binding(get: { value as? Bool ?? false }, set: { save($0) })).accessibilityIdentifier(option.key) }
         case 4:
             section {
-                let choices = option.values
-                Picker(title, selection: Binding(get: { choices.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
-                                                 set: { if choices.indices.contains($0) { save(choices[$0].value.value) } })) {
-                    ForEach(choices.indices, id: \.self) { Text(choices[$0].label).tag($0) }
+                let options = option.options ?? []
+                Picker(title, selection: Binding(get: { options.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
+                                                 set: { if options.indices.contains($0) { save(options[$0].value.value) } })) {
+                    ForEach(options.indices, id: \.self) { Text(options[$0].label).tag($0) }
                 }
             }
         case 5:

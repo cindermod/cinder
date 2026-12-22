@@ -7,28 +7,14 @@ import MachO
 enum Bundled {
     struct Plugin: Decodable {
         struct Option: Decodable {
-            struct Choice: Decodable { let label: String; let value: JSON }
+            struct Value: Decodable { let label: String; let value: JSON }
             let key: String, type: Int, description: String
-            let `default`: JSON?, multiline: Bool?, markers: [Double]?
-            private let choices: [Choice]?, options: [Choice]?   // one of the two, by the version of build.mjs
-            /// Of a select.
-            var values: [Choice] { options ?? choices ?? [] }
-        }
-        /// A feature it needs, or several, where one of them is enough.
-        struct Need: Decodable, Equatable {
-            let oneOf: [String]
-            init(from decoder: Decoder) throws {
-                let c = try decoder.singleValueContainer()
-                if let id = try? c.decode(String.self) { oneOf = [id] } else { oneOf = try c.decode([String].self) }
-            }
+            let `default`: JSON?, options: [Value]?, multiline: Bool?, markers: [Double]?
         }
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool
-        let needs: [Need]?
-        /// Why it isn't on phones. An older build.mjs has a word for every plugin instead.
+        /// Why it isn't on phones. Not there for one that is.
         let leftOut: String?
-        private let verdict: String?
-        var isShipped: Bool { leftOut == nil && ["as-is", "hook"].contains(verdict ?? "as-is") }
         let options: [Option]
         let hides: [String]?
         let secrets: [String]?   // the options that are
