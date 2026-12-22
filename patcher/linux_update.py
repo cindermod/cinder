@@ -284,8 +284,10 @@ def _check(paths, root, lx, cfg, discord, opener, now):
     elif U.parse_version(latest) <= have:
         st["state"] = "idle"
     elif U.given_up(st, latest, discord):
-        st.update(state="idle", error=f"Cinder {latest} could not start with Discord {discord or ''} here and was "
-                                      "rolled back; waiting for a newer release or Discord build")
+        # (with the reason it was given up for: this check says no more than that one did)
+        why = (st.get("last") or {}).get("why")
+        st.update(state="idle", error=f"Cinder {latest} could not be installed for Discord {discord or ''} here"
+                                      f"{f' ({why})' if why else ''} and was rolled back; waiting for a newer release or Discord build")
     elif not U.supports(m, discord, OS_ARCH):
         st.update(state="available", error=f"Cinder {latest} does not list Discord {discord} yet")
     elif U.parse_version(m.get("min_updater")) and U.parse_version(m["min_updater"]) > have:
@@ -579,7 +581,7 @@ def apply_staged(root, lx, run=None, now=None, after_pid=None, tell=None):
         conf = lx.load_conf(root)
         if conf.get("phoenix") and lx.discord_running(conf["phoenix"]):
             return 0   # this start only hands a link to the running Discord
-        s = _due(paths, now)
+        s = _due(paths, now, asked=bool(after_pid))
         return _apply(paths, root, lx, s, run, now, tell) if s else 0
 
 
@@ -601,9 +603,11 @@ def _superseded(paths, version, *, recovering=False):
     return True
 
 
-def _due(paths, now):
+def _due(paths, now, asked=False):
     """The staged.json of the release to install now, or None: update.json says "staged", the stage
-    is of exactly the build it names, and the mode or the user's yes for that build lets it in."""
+    is of exactly the build it names, and the mode or the user's yes for that build lets it in.
+    asked: the user pressed Restart for this, so the wait after a failed install doesn't hold it off
+    (as on Windows). It counts as a try all the same."""
     st = U.load_state(paths)
     if st.get("state") != "staged" or _superseded(paths, st.get("latest")):
         return None
@@ -620,7 +624,7 @@ def _due(paths, now):
         os.utime(paths.state, (0, 0))
         return None
     mode = U.mode_of(config(paths))
-    if mode == "off" or (mode == "notify" and not wanted_here(st)) or U.held_off(st, st["latest"], now):
+    if mode == "off" or (mode == "notify" and not wanted_here(st)) or not asked and U.held_off(st, st["latest"], now):
         return None
     return s
 

@@ -337,6 +337,42 @@ def test_a_failed_install_puts_the_old_release_back_and_tries_again_later():
     # not offered again for this Discord build
     h.tick(Web(), now=2000 + 3 * LU.RETRY_EVERY + LU.CHECK_EVERY)
     assert h.state()["state"] == "idle" and "rolled back" in h.state()["error"]
+    # and for the same reason as before: its install failed, it never started
+    assert "could not be installed" in h.state()["error"] and "exited with 1" in h.state()["error"]
+    assert "could not start" not in h.state()["error"]
+
+
+def test_restart_tries_a_failed_install_again_without_the_wait():
+    h = staged_home()
+    h.install_rc = 1
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+
+    def restart(now):
+        return LU.apply_staged(h.root, h.lx(), run=h.install, now=now, after_pid=12345, tell=lambda *a: None)
+    try:
+        assert h.apply(now=2000) == 0 and len(h.runs) == 1
+        assert h.apply(now=2010) == 0 and len(h.runs) == 1        # an ordinary start waits
+        assert restart(2020) == 0 and len(h.runs) == 2            # Restart does not
+        assert h.state()["attempts"]["count"] == 2                # and counts as a try
+        assert h.apply(now=2030) == 0 and len(h.runs) == 2        # the wait starts again after it
+        h.install_rc = 0
+        assert restart(2040) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW
+    finally:
+        LU.wait_exit = saved
+
+
+def test_restart_does_not_get_past_the_last_try():
+    h = staged_home()
+    h.install_rc = 1
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+    try:
+        for k in range(LU.APPLY_TRIES + 3):
+            LU.apply_staged(h.root, h.lx(), run=h.install, now=2000 + 10 * k, after_pid=12345, tell=lambda *a: None)
+    finally:
+        LU.wait_exit = saved
+    assert len(h.runs) == LU.APPLY_TRIES and h.state()["state"] == "idle" and h.read("app", "VERSION").strip() == OLD
 
 
 def test_an_install_that_puts_in_the_wrong_version_is_rolled_back():
