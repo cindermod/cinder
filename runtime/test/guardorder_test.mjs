@@ -216,7 +216,9 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
 //   off), or there is none and the setting is off.
 // Discord's answers come at once or later, in any order. One whose upload name has no ending,
 // given while other uploads of that id wait for theirs, could be any of theirs: a message with it
-// takes one of their names, and never the original when one of them has a made-up name.
+// takes one of the names of those of its own file, and never the original when one of them has a
+// made-up name. A file's name is only ever replaced by a made-up name of its own (same ending and
+// spoiler mark, never another file's), and with the setting off and no made-up upload of it, never.
 {
     failures = 0;
     const SLOT = "req:POST /channels/:id/attachments", RES = "res:POST /channels/:id/attachments";
@@ -228,7 +230,7 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
     const [{ default: Anon }] = await bundle(["plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
     E.sync();
     Anon.settings.store.method = 0;   // Random: every name its own
-    const FILES = ["a.png", "b.png"], IDS = ["0", "1"], CHANNELS = ["1", "2"];
+    const FILES = ["a.png", "b.txt", "SPOILER_c.png"], IDS = ["0", "1"], CHANNELS = ["1", "2"];
     let counter = 0, checked = 0;
     for (let run = 0; run < Math.ceil(RUNS / 10); run++) {
         const slots = [], messages = [], first = new Map(), log = [], later = [], ambiguous = new Map();
@@ -238,7 +240,7 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
                 const m = made[k];
                 // the uploads this answer could be for: of its id, still without one (or as unclear)
                 const could = slots.filter(s => s.ch === ch && s.id === m.id && (!s.token || ambiguous.has(s.token)));
-                if (!l.upload_filename.endsWith(`/${m.name}`) && could.length > 1) ambiguous.set(l.upload_filename, could.map(s => s.name));
+                if (!l.upload_filename.endsWith(`/${m.name}`) && could.length > 1) ambiguous.set(l.upload_filename, could);
                 m.token = l.upload_filename;
             });
             log.push(`answer ${ch}: ${list.map(l => `${l.id}@${l.upload_filename}`).join(" ")}`);
@@ -274,7 +276,11 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
                 } else {
                     const shape = rnd() < 0.5;   // with Discord's upload names
                     const mine = slots.filter(s => s.ch === ch);
-                    const atts = (mine.length && rnd() < 0.8 ? [pick(mine)] : [{ id: pick(IDS), original: pick(FILES), token: null }])
+                    // one file or two (ids differ within a message), of uploads or not
+                    const one = () => mine.length && rnd() < 0.8 ? pick(mine) : { id: pick(IDS), original: pick(FILES), token: null };
+                    const chosen = [one()];
+                    if (rnd() < 0.4) { const b = one(); if (b.id !== chosen[0].id) chosen.push(b); }
+                    const atts = chosen
                         .map(s => ({ id: s.id, filename: s.original, ...(shape && s.token ? { uploaded_filename: s.token } : {}) }));
                     m = { ch, nonce: String(counter++), atts, shape };
                     messages.push(m);
@@ -288,12 +294,21 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
                     if (first.has(key)) { if (name !== first.get(key)) fail(`tried again, ${x.filename} became ${name}, not ${first.get(key)} as before`, log); return; }
                     if (name !== x.filename) first.set(key, name);
                     const known = x.uploaded_filename && slots.find(s => s.ch === m.ch && s.token === x.uploaded_filename);
-                    const could = x.uploaded_filename && ambiguous.get(x.uploaded_filename);
-                    if (could) {
-                        if (!could.includes(name)) fail(`${x.filename} with upload ${x.uploaded_filename} named ${name}, none of the uploads it could be (${could})`, log);
-                        if (name === x.filename && could.some(n => !FILES.includes(n))) fail(`${x.filename} with upload ${x.uploaded_filename} kept its plain name, though it could be the made-up ${could}`, log);
-                    } else if (known && name !== known.name) fail(`${x.filename} with upload ${x.uploaded_filename} named ${name}, not that upload's ${known.name}`, log);
-                    if (name === x.filename) {
+                    const own = s => s.ch === m.ch && s.original === x.filename;
+                    const mark = n => n.startsWith("SPOILER_") ? "SPOILER_" : "", end = n => n.slice(n.lastIndexOf("."));
+                    if (name !== x.filename) {
+                        if (mark(name) !== mark(x.filename) || end(name) !== end(x.filename) || FILES.includes(name) || slots.some(s => !own(s) && s.ch === m.ch && s.name === name))
+                            fail(`${x.filename} named ${name}: not a made-up name of its own`, log);
+                        if (!Anon.settings.store.anonymiseByDefault && !slots.some(s => own(s) && s.name !== s.original))
+                            fail(`${x.filename} renamed to ${name} with the setting off and no made-up upload of it`, log);
+                    }
+                    const could = x.uploaded_filename && ambiguous.get(x.uploaded_filename)?.filter(s => own(s) && s.id === x.id);
+                    if (could?.length) {
+                        const madeUp = could.filter(s => s.name !== s.original).map(s => s.name);
+                        if (madeUp.length ? !madeUp.includes(name) : name !== x.filename)
+                            fail(`${x.filename} with upload ${x.uploaded_filename} named ${name}, not ${madeUp.length ? `a made-up name of the uploads of its own it could be (${madeUp})` : "as it is (it could be only plain uploads of its own)"}`, log);
+                    } else if (known && own(known) && !ambiguous.has(x.uploaded_filename) && name !== known.name) fail(`${x.filename} with upload ${x.uploaded_filename} named ${name}, not that upload's ${known.name}`, log);
+                    if (name === x.filename && !known) {
                         const newest = slots.filter(s => s.ch === m.ch && s.id === x.id && s.original === x.filename).pop();
                         if (newest ? newest.name !== newest.original : Anon.settings.store.anonymiseByDefault)
                             fail(`${x.filename} went out under its original name (newest upload: ${newest ? newest.name : "none"}, setting ${Anon.settings.store.anonymiseByDefault ? "on" : "off"})`, log);
