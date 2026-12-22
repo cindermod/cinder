@@ -207,3 +207,36 @@ The layer owns the handle's `Entity` and drops it when the modal closes. Choices
   passes its own `rcx` through unchanged.
 - Rust panics inside hook-table calls are not stopped by `__try`. Guard every precondition first
   (workspace present, entity alive).
+
+## 10. What a redraw costs (Linux)
+
+Until 2026-12-22 every request for a redraw on Linux forced three whole-window frames, and every
+presence change made one: in one session 1097 of 4742 frames were forced, and modals felt slow.
+`ui/redraw_plan.h` now asks for the smallest redraw that shows a change:
+
+| Change | Redraw |
+|---|---|
+| Cinder's own page or modal, a modal's or a setting's slot | `App::notify` on the view it is drawn in, one frame |
+| Chat bar buttons | `App::notify` on the chat pane, one frame |
+| A toast (it waits for any render) | `App::notify` on the Workspace, two frames |
+| A plugin or a setting switched on or off | the page or modal in one frame, then the whole window in two |
+| Anything else | the whole window, two frames |
+| Presences, when no row ever asked for a decoration | none |
+
+Frame times with `CINDER_DIAG=1`, build 2.0.101989 on one laptop with the window in view:
+
+| Frames | Drawn | Average | Longest | Over 16 ms |
+|---|---|---|---|---|
+| Before: all frames with a modal open | 100 | 34.9 ms | 566.9 ms | 41 |
+| After: Phoenix's own frames with a modal open | 96 | 4.5 ms | 9.8 ms | 0 |
+| After: one view, for Cinder | 11 | 19.6 ms | 82.2 ms | 4 |
+| After: the whole window, for Cinder | 6 | 24.0 ms | 81.7 ms | 3 |
+
+The last three rows together average 7.1 ms, with 7 of 113 over 16 ms. The numbers come from normal
+use, not from a fixed run, and the machine was busier before (frames with no modal averaged 12.9 ms
+then and 7.9 ms after), so part of the difference is not from this change. The samples are too small
+to show that a one-view frame is cheaper than a whole-window one. What helps is that far fewer are
+asked for: opening a modal still has one slow frame.
+
+A window that is out of view draws about once a second, and there even a one-view frame takes 50 to
+70 ms. Measure with the window in view.

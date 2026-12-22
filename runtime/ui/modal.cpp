@@ -453,8 +453,8 @@ uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
 // gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity. A scrolled
-// modal redraws through the Workspace, whose modal layer draws the modal. That costs about as much
-// as redrawing the window (measured: docs/modal-research.md), so it is asked for once per change.
+// modal redraws through the Workspace, whose modal layer draws the modal. Such a frame can still take
+// longer than 16 ms (docs/modal-research.md §10), so it is asked for once per change.
 using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
 NotifyFn g_notify = nullptr;
 void redraw_modal(void* app) {
