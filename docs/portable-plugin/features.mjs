@@ -49,8 +49,8 @@ and check \`hostState("files.pick") === "yes"\` before offering a file picker.
 Windows, macOS and Linux share the desktop fallback when the host supplies no feature list.
 **Functions** means the runtime checks for every function assigned to the feature.
 **Assumed** means the contract assigns no functions, so the fallback returns yes without a check.
-For example, the desktop fallback assumes \`http.block\` is available even though the desktop
-client cannot cancel a request. Test the behavior your plugin needs.
+For example, the fallback reports \`yes\` for \`menu.message\` on [Linux](../../README.md#linux-early),
+where the client does not display plugin menu items. Offer the same control in plugin settings.
 
 For iOS and Android, **Excluded** means the current contract marks the feature unavailable on phones.
 **Check host** means the contract leaves availability to the host. These entries describe the
