@@ -8,8 +8,10 @@
 //   3. copies itself to Cinder\app\CinderInstaller.exe and registers that in Apps & Features,
 //   4. creates the Start Menu (and optionally desktop) shortcut "Cinder",
 //   5. runs "Cinder.exe --build-only" once, so the first start does not have to patch.
-// Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app and Cinder\builds.
-// Settings, plugin data and themes stay unless "Also delete my settings" is ticked.
+// Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app, Cinder\builds and the files
+// the launcher and the installers keep (kOurDirs, kOurFiles). Settings, plugin data, themes and logs
+// stay unless "Also delete my settings" is ticked. An install made by install.ps1 is undone by that
+// script first: only it knows how Discord's own shortcuts and links were.
 // The official Discord install is never touched.
 //
 // Channels (as install.ps1 -Channel): Cinder for Discord PTB or Canary is a Cinder of its own beside
@@ -531,21 +533,88 @@ std::wstring do_install(bool desktop) {
     return L"+Cinder is ready. Open \"" + lnk_name() + L"\" from the Start Menu." + (scan.empty() ? L"" : L"\n" + scan);
 }
 
+// What an uninstall removes from Cinder's folder without "purge", besides app: the same names as
+// install.ps1's $CinderDirs and $CinderFiles (launcher/tests/test_uninstall_lists.py compares them).
+// Settings, plugins, themes and the logs of the launcher and the runtime stay.
+constexpr const wchar_t* kOurDirs[] = {L"builds", L"takeover", L"updates", L"app.prev", L"app.new", L"app.old", L"app.failed"};
+constexpr const wchar_t* kOurFiles[] = {
+    L"launcher.json", L"launcher-state.json", L"launcher-state.json.lock", L"launcher.lock", L"watch.lock",
+    L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
+    L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
+    // written beside a file and renamed over it: left behind when that was cut short
+    L"launcher.json.*.tmp", L"launcher-state.*.tmp", L"update.json.*.tmp", L"update-request.json.*.tmp",
+    L"install.json.*.tmp", L"install.ps1.*.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new"};
+// Never removed, also with "purge": not a setting of Cinder's but the key a developer's PC signs patch
+// maps with (tools/mapkey.py), which happens to live in this folder.
+constexpr const wchar_t* kKeep[] = {L"map-signing"};
+
+// Deletes the files (not folders) in dir that match name, which may have a "*".
+void delete_files(const std::wstring& dir, const std::wstring& name) {
+    WIN32_FIND_DATAW fd;
+    HANDLE h = FindFirstFileW((dir + L"\\" + name).c_str(), &fd);
+    if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) DeleteFileW((dir + L"\\" + fd.cFileName).c_str());
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+
+// install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
+// discord:// back from the record in install.json, which goes away below. True when it finished.
+// "purge" is done here afterwards (the script could not delete this running program); it only
+// tells the script to take along a copy of Discord's app that it downloaded.
+bool undo_script_install(bool purge) {
+    std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
+                       cinder_home() + L"\\install.ps1\" -Uninstall -Yes" + (purge ? L"" : L" -KeepPhoenix") +
+                       (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L"");
+    STARTUPINFOW si{sizeof si};
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi)) return false;
+    DWORD code = 1;
+    if (WaitForSingleObject(pi.hProcess, 5 * 60 * 1000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
+    else GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hThread);
+    CloseHandle(pi.hProcess);
+    return code == 0;
+}
+
 std::wstring do_uninstall(bool purge) {
     post_status(L"Removing Cinder...");
+    std::wstring app = app_dir(), home = cinder_home(), self = self_path();
+    // Apps & Features starts the copy in Cinder\app. A running program can be moved but not deleted:
+    // out of the way, so that app can go now. The helper at the end removes the moved file.
+    bool in_app = _wcsnicmp(self.c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
+    std::wstring last = app;   // what the helper removes
+    if (in_app) {
+        SetCurrentDirectoryW(env(L"SystemRoot").c_str());
+        std::wstring moved = home + L"\\CinderInstaller.removing.exe";
+        if (MoveFileExW(self.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING)) last = moved;
+    }
+    bool scripted = exists(home + L"\\install.json");
+    bool undone = !scripted || (exists(home + L"\\install.ps1") && undo_script_install(purge));
     RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
+    // left by a self-update cut short between its two renames (launcher/updater.py way_back)
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+                       (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
     stop_cinder_watcher();
     DeleteFileW(start_menu_lnk().c_str());
     DeleteFileW(desktop_lnk().c_str());
+    for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
+        DeleteFileW((known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk").c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
-    remove_tree(builds_dir());
-    // The launcher's self-update (launcher/updater.py): stages, the previous app, its state files.
-    for (const wchar_t* d : {L"updates", L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
-    for (const wchar_t* f : {L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock"})
-        DeleteFileW((cinder_home() + L"\\" + f).c_str());
-    std::wstring app = app_dir();
-    bool running_from_app = _wcsnicmp(self_path().c_str(), (app + L"\\").c_str(), app.size() + 1) == 0;
-    if (!running_from_app) remove_tree(app);
+    // Discord's shortcuts could not be given back: their backups, the record and the script that can
+    // do it stay (also with purge).
+    auto kept = [&](const std::wstring& name) {
+        for (const wchar_t* k : kKeep) if (_wcsicmp(name.c_str(), k) == 0) return true;
+        if (undone) return false;
+        for (const wchar_t* k : {L"takeover", L"install.json", L"install.ps1", L"install.log"})
+            if (_wcsicmp(name.c_str(), k) == 0) return true;
+        return false;
+    };
+    for (const wchar_t* d : kOurDirs) if (!kept(d)) remove_tree(home + L"\\" + d);
+    for (const wchar_t* f : kOurFiles) if (!kept(f)) delete_files(home, f);
+    for (const wchar_t* f : {L"install.json", L"install.ps1"}) if (!kept(f)) delete_files(home, f);
+    if (!in_app || last != app) remove_tree(app);
     if (purge) {
         // Settings, DataStore, plugin and theme folders: everything else under Cinder.
         WIN32_FIND_DATAW fd;
@@ -556,6 +625,7 @@ std::wstring do_uninstall(bool purge) {
                 if (name == L"." || name == L".." || _wcsicmp(name.c_str(), L"app") == 0) continue;
                 // Cinder\ptb and Cinder\canary are their own Cinder installs, not stable's settings.
                 if (S.channel == 0 && (_wcsicmp(name.c_str(), L"ptb") == 0 || _wcsicmp(name.c_str(), L"canary") == 0)) continue;
+                if (kept(name)) continue;
                 std::wstring p = cinder_home() + L"\\" + name;
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
                 else DeleteFileW(p.c_str());
@@ -563,10 +633,11 @@ std::wstring do_uninstall(bool purge) {
             FindClose(h);
         }
     }
-    if (running_from_app) {
-        // This installer lives in Cinder\app: remove that folder once this process has exited. The
-        // helper waits on its pid (a fixed delay lost the race whenever the window stayed open), then
-        // removes app; with purge also the then empty Cinder folder (not recursive).
+    if (in_app) {
+        // This installer's own file goes once this process has exited (or all of app, when it could
+        // not be moved out of it). The helper waits on its pid (a fixed delay lost the race whenever
+        // the window stayed open); with purge it also removes the then empty Cinder folder (not
+        // recursive).
         auto ps_quote = [](const std::wstring& s) {   // a PowerShell '...' literal: double every quote
             std::wstring r = L"'";
             for (wchar_t c : s) {
@@ -576,7 +647,7 @@ std::wstring do_uninstall(bool purge) {
             return r + L"'";
         };
         std::wstring script = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
-                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(app) +
+                              L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(last) +
                               L" -Recurse -Force -ErrorAction SilentlyContinue";
         if (purge) script += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
@@ -591,6 +662,8 @@ std::wstring do_uninstall(bool purge) {
     } else if (purge) {
         RemoveDirectoryW(cinder_home().c_str());
     }
+    if (!undone)
+        return L"!" + lnk_name() + L" is uninstalled, but Discord's own shortcuts may still point at it. To put them back, run Cinder's install.ps1 with -Uninstall.";
     return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed.";
 }
 

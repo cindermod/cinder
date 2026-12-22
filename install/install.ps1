@@ -598,6 +598,7 @@ function Init-Paths {
     $script:LauncherCfg = Join-Path $script:CinderHome 'launcher.json'
     $script:UninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Cinder' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
     $script:RunKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+    $script:RunOnceKey = $script:RunKey + 'Once'
     $script:ProtoRoot = 'HKCU:\Software\Classes\discord'
     $script:ProtoKey = "$($script:ProtoRoot)\shell\open\command"
     $script:ProtoIcon = "$($script:ProtoRoot)\DefaultIcon"
@@ -1652,27 +1653,45 @@ function Do-Uninstall {
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
 }
 
-# As CinderInstaller.exe's do_uninstall, plus what this script adds.
+# What an uninstall removes from Cinder's folder without -Purge, besides app, install.json and this
+# script: the same names as CinderInstaller.exe's kOurDirs and kOurFiles
+# (launcher/tests/test_uninstall_lists.py compares them). Settings, plugins, themes and the logs of the
+# launcher and the runtime stay.
+$CinderDirs = 'builds', 'takeover', 'updates', 'app.prev', 'app.new', 'app.old', 'app.failed'
+$CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'launcher.lock', 'watch.lock',
+    'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
+    'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
+    # written beside a file and renamed over it: left behind when that was cut short
+    'launcher.json.*.tmp', 'launcher-state.*.tmp', 'update.json.*.tmp', 'update-request.json.*.tmp',
+    'install.json.*.tmp', 'install.ps1.*.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new'
+# Never removed, also with -Purge: not a setting of Cinder's but the key a developer's PC signs patch
+# maps with (tools/mapkey.py), which happens to live in this folder.
+$CinderKeep = @('map-signing')
+
 function Remove-Cinder {
     $n = $script:LnkName
     Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
+    # left by a self-update cut short between its two renames (launcher/updater.py way_back)
+    $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
+    if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once -ErrorAction SilentlyContinue } }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
     Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
-    foreach ($d in @($script:BuildsDir, $script:AppDir, (Join-Path $script:CinderHome 'takeover'), (Join-Path $script:CinderHome 'updates'), "$($script:AppDir).prev", "$($script:AppDir).new", "$($script:AppDir).failed")) {
-        if (Test-Path -LiteralPath $d) { Act "remove $d" { Remove-Item -LiteralPath $d -Recurse -Force } }
+    foreach ($d in @('app') + $CinderDirs) {
+        $p = Join-Path $script:CinderHome $d
+        if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
     }
-    foreach ($f in 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock', 'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock', 'install.json', 'progress.txt', 'progress-detail.txt', 'install.log') {
-        $p = Join-Path $script:CinderHome $f
-        if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
+    foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
+        if (-not (@($CinderFiles + 'install.json') | Where-Object { $e.Name -like $_ })) { continue }
+        Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force }
     }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
         # everything else under Cinder (settings, plugin data, themes) except a Phoenix it installed
         foreach ($e in Get-ChildItem -LiteralPath $script:CinderHome -Force) {
             if ($e.FullName -ieq $script:Record['phoenix_owned']) { continue }
             if ($script:Side -eq 'stable' -and ($e.Name -ieq 'ptb' -or $e.Name -ieq 'canary')) { continue }   # their own Cinder
-            if ($e.Name -ieq 'install.ps1') { continue }
+            if ($e.Name -ieq 'install.ps1' -or $CinderKeep -contains $e.Name) { continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
     }

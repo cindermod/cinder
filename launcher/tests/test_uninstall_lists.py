@@ -1,0 +1,55 @@
+"""install.ps1 -Uninstall and CinderInstaller.exe remove the same files, and every file the launcher
+keeps is among them. Read from the sources, so nothing runs. `python -m pytest launcher/tests`.
+"""
+import fnmatch, os, re, sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "launcher"))
+import updater  # noqa: E402
+
+PS = (ROOT / "install/install.ps1").read_text(encoding="utf-8-sig")
+CPP = (ROOT / "installer/installer.cpp").read_text(encoding="utf-8")
+
+
+def code(text, comment):
+    return re.sub(rf"\s{comment} .*", "", text)
+
+
+def ps_list(name):
+    m = re.search(rf"^\${name} = (.+?)\n(?=[$#\n])", PS, re.S | re.M)
+    return re.findall(r"'([^']+)'", code(m[1], "#"))
+
+
+def cpp_list(name):
+    return re.findall(r'L"([^"]+)"', code(re.search(rf"\b{name}\[\] = \{{(.+?)\}};", CPP, re.S)[1], "//"))
+
+
+FILES, DIRS, KEEP = ps_list("CinderFiles"), ps_list("CinderDirs"), ps_list("CinderKeep")
+
+
+def test_both_uninstallers_remove_the_same():
+    assert len(FILES) > 20 and sorted(FILES) == sorted(cpp_list("kOurFiles"))
+    assert len(DIRS) > 5 and sorted(DIRS) == sorted(cpp_list("kOurDirs"))
+    assert KEEP == cpp_list("kKeep") == ["map-signing"]
+
+
+def gone(name):
+    return any(fnmatch.fnmatchcase(name, p) for p in [*FILES, *DIRS, "app", "install.json", "install.ps1"])
+
+
+def test_every_file_of_the_updater_and_launcher_is_removed():
+    paths = updater.Paths("home")
+    names = {os.path.basename(v) for k, v in vars(paths).items() if k != "home"}
+    src = "".join((ROOT / "launcher" / f).read_text(encoding="utf-8") for f in ("updater.py", "cinder.py"))
+    names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home), "([^"]+)"\)', src))
+    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.failed", "update.json.a1b2.tmp",
+              "launcher-state.a1b2.tmp", "install.ps1.a1b2.tmp", "progress.txt.tmp"}
+    assert len(names) > 20
+    assert [n for n in sorted(names) if not gone(n)] == ["launcher.log"]   # kept without "purge"
+
+
+def test_what_belongs_to_the_user_is_never_matched():
+    for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "vpcore.log", "launcher.log",
+              "launcher.log.1", "ptb", "canary", "phoenix", "map-signing", "update.txt", "install.tmp", "my update.json"):
+        assert not gone(n), n
