@@ -35,6 +35,12 @@ pub type R<T> = Result<T, Miss>;
 macro_rules! miss {
     ($($t:tt)*) => { return Err($crate::finders::util::Miss::Error(format!($($t)*))) }
 }
+
+/// `raise Refused(f"...")`.
+#[macro_export]
+macro_rules! refuse {
+    ($($t:tt)*) => { return Err($crate::finders::util::Miss::Refused(format!($($t)*))) }
+}
 pub use miss;
 
 /// Ordered (name, value) pairs: a Python dict of fields, in insertion order.

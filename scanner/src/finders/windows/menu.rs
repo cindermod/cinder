@@ -3,7 +3,7 @@
 use super::has;
 use crate::dis::Ins;
 use crate::finders::util::{rmatch, Miss, Scan, R};
-use crate::miss;
+use crate::{miss, refuse};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -39,8 +39,8 @@ fn item(s: &Scan) -> R<u64> {
         funcs.dedup();
         let [f] = funcs[..] else { miss!("message_menu_item: expected 1 function using the menu item ids, found {}", funcs.len()) };
         let by_reference = "the builder takes its 16-byte menu entry by reference (2.0.101989): see message_menu_entry_item";
-        let Some(f) = f else { return Err(Miss::Refused(format!("message_menu_item: the item ids are in a leaf (kind -> id), {by_reference}"))) };
-        if reads_entry(&head(s, f)?) { return Err(Miss::Refused(format!("message_menu_item: {by_reference}"))); }
+        let Some(f) = f else { refuse!("message_menu_item: the item ids are in a leaf (kind -> id), {by_reference}") };
+        if reads_entry(&head(s, f)?) { refuse!("message_menu_item: {by_reference}"); }
         Ok(f)
     })?;
     Ok(*r)

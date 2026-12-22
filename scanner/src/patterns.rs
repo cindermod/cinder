@@ -273,6 +273,13 @@ pub fn same_code(s: &Scan, funcs: &[u64]) -> R<bool> {
     Ok(true)
 }
 
+/// Whether two functions have the same instructions, wherever they lead: copies made for different
+/// closures, say, each with its own vtable.
+pub fn same_instructions(s: &Scan, x: u64, y: u64) -> bool {
+    let (Some(a), Some(b)) = (normal(s, x), normal(s, y)) else { return false };
+    a.size == b.size && a.code.len() == b.code.len() && a.code.iter().zip(&b.code).all(|(a, b)| a.0 == b.0)
+}
+
 fn normal(s: &Scan, f: u64) -> Option<Arc<Normal>> {
     s.memo(&format!("norm_code/{f}"), || tables(s)?.arch.normal_form(s, f)).ok()
 }

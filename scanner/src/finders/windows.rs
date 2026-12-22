@@ -23,7 +23,9 @@ pub mod clicks;
 pub mod field_state;
 pub mod fields;
 pub mod menu;
+pub mod menus;
 pub mod modal;
+pub mod notices;
 pub mod picture;
 pub mod plugins;
 pub mod runtime;
@@ -90,12 +92,16 @@ const FIRST: &[Symbol] = &[
 
 const LAST: &[Symbol] = &[
     ("theme_tokens_json", "data", modal::data_symbol),
+    ("shown_notice_render_ret", "notices", notices::symbol),
     ("click_msg_edit_handler", "clicks", clicks::symbol),
     ("click_msg_reply_handler", "clicks", clicks::symbol),
     ("reset_composer", "composer", plugins::symbol),
     ("msg_text_build", "message text", plugins::symbol),
     ("ui_site_settings_footer", "sites", ui::site),
     ("rust_alloc", "runtime", runtime::symbol),
+    ("menu_items_grow", "menus", menus::symbol),
+    ("menu_guild_items_grow", "menus", menus::symbol),
+    ("menu_item_new_inner", "menus", menus::symbol),
     ("menu_user_kind_build", "user menu", user_menu::symbol),
     ("menu_user_build_guild", "user menu", user_menu::symbol),
     ("menu_user_build_members", "user menu", user_menu::symbol),
@@ -110,6 +116,20 @@ const LAST: &[Symbol] = &[
 
 /// phxpatch's NATIVE_FALLBACKS that are ported: what finds a symbol where its pattern fits nothing.
 const FALLBACKS: &[(&str, Finder)] = &[
+    ("menu_chain_icon", menus::symbol),
+    ("menu_chain_item_new", menus::symbol),
+    ("menu_chain_push", menus::symbol),
+    ("menu_chain_set_click", menus::symbol),
+    ("menu_finish", menus::symbol),
+    ("menu_guild_click", menus::symbol),
+    ("menu_guild_finish", menus::symbol),
+    ("menu_guild_item_new", menus::symbol),
+    ("menu_profile_actions_build", menus::symbol),
+    ("menu_role_item", menus::symbol),
+    ("menu_role_open", menus::symbol),
+    ("message_notice_new", notices::symbol),
+    ("shown_notice_clear", notices::symbol),
+    ("shown_notice_dismiss_click", notices::symbol),
     ("channel_list_item", plugins::symbol),
     ("char_counter_render", plugins::symbol),
     ("dm_order_rebuild", plugins::symbol),
@@ -166,11 +186,8 @@ pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
 
 /// The NATIVE_FALLBACKS that are not: where their pattern fits nothing, phxpatch may still find them.
 const NOT_PORTED: &[&str] = &[
-    "composer_plus_clicked", "dm_row_render", "header_author_name", "header_time_build", "member_row_a", "member_row_b", "member_row_c", "menu_chain_icon",
-    "menu_chain_item_new", "menu_chain_push", "menu_chain_set_click", "menu_finish", "menu_guild_click", "menu_guild_finish", "menu_guild_item_new",
-    "menu_profile_actions_build", "menu_role_item", "menu_role_open", "message_notice_new",
-    "profile_roles_section", "rtc_panel_text", "shown_notice_clear", "shown_notice_dismiss_click",
-    "voice_name_leaf", "volume_to_slider_position",
+    "composer_plus_clicked", "dm_row_render", "header_author_name", "header_time_build", "member_row_a", "member_row_b", "member_row_c",
+    "profile_roles_section", "rtc_panel_text", "voice_name_leaf", "volume_to_slider_position",
 ];
 
 /// `_native_symbols`: a symbol by its pattern, else by its fallback.
@@ -222,6 +239,23 @@ fn jumps_through(s: &Scan, table: u64, k: u64) -> Option<u64> {
     let b = s.img.bytes(table.checked_add(4 * k)?, 4)?;
     Some(table.wrapping_add_signed(i32::from_le_bytes(b.try_into().unwrap()) as i64) & 0xffff_ffff)
 }
+
+/// The target of a direct call, None for any other instruction.
+fn callee(x: &Ins) -> Option<u64> { calls_in(std::slice::from_ref(x)).next() }
+
+fn is(x: &Ins, mnemonic: &str, op: &str) -> bool { x.mnemonic == mnemonic && x.op_str == op }
+
+/// The functions with a reference to `text`, by start.
+fn naming(s: &Scan, text: &str) -> R<BTreeSet<u64>> { Ok(s.funcs_referencing(text)?.into_iter().map(|f| f.0).collect()) }
+
+/// `_callees`: what the function at `f` calls; nothing where there is none.
+fn callees(s: &Scan, f: u64) -> R<BTreeSet<u64>> {
+    if s.lx_fn(f).is_none() { return Ok(BTreeSet::new()); }
+    Ok(calls_in(&s.lx_body(f, None)?).collect())
+}
+
+/// The function that starts at `f`, if it has at most `most` bytes.
+fn small(s: &Scan, f: u64, most: u64) -> Option<(u64, u64)> { s.lx_fn(f).filter(|r| r.0 == f && r.1 - r.0 <= most) }
 
 fn has(ins: &[Ins], mnemonic: &str, op: impl Fn(&str) -> bool) -> bool {
     ins.iter().any(|x| x.mnemonic == mnemonic && op(&x.op_str))

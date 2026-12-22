@@ -1,7 +1,7 @@
 //! Ports the user menu's finders (phxpatch.py: `_menu_grow`, `sym_menu_user_collect`,
 //! `_user_menu_kinds`, `_user_menu_route`): the menu's builder and the function that collects its items,
 //! by the two shapes Phoenix has had (runtime/ui/nav_menus.cpp).
-use super::calls_in;
+use super::{calls_in, small};
 use crate::dis::Ins;
 use crate::finders::util::{parse_int, rmatch, Miss, Scan, DESKTOP, R};
 use crate::miss;
@@ -33,7 +33,7 @@ pub fn route(s: &Scan) -> R<(u64, u64)> {
 }
 
 /// `_menu_fn`: a menu builder by its pattern, else by its anchor rule.
-fn builder(s: &Scan, name: &str) -> R<u64> {
+pub fn builder(s: &Scan, name: &str) -> R<u64> {
     patterns::symbol(s, name).or_else(|e| match patterns::by_anchor(s, name) {
         Some(Ok(f)) => Ok(f),
         Some(Err(why)) => miss!("{name} not found ({}; anchors: {})", e.msg(), why.msg()),
@@ -50,29 +50,37 @@ fn grow_one_size(s: &Scan, f: u64) -> R<Option<u64>> {
     Ok(ins[2].op_str.strip_prefix("qword ptr [rsp + 0x20], ").and_then(parse_int).map(|n| n as u64))
 }
 
-/// `_push_sites`: the (grow_one, element size) of each inline Vec::push: a call of a grow_one, then
-/// `imul r, r, size` of that size within 4 instructions.
-fn pushes(s: &Scan, f: u64) -> R<Vec<(u64, u64)>> {
+/// An inline Vec::push: where its call of grow_one is among the function's instructions.
+pub struct Push { pub at: usize, pub grow: u64, pub size: u64 }
+
+/// `_push_sites`: the inline pushes in `f`: a call of a grow_one, then `imul r, r, size` of its element
+/// size within 4 instructions.
+pub fn pushes(s: &Scan, f: u64) -> R<Vec<Push>> {
     let ins = s.lx_body(f, None)?;
     let mut out = Vec::new();
     for (i, x) in ins.iter().enumerate() {
         let Some(grow) = calls_in(std::slice::from_ref(x)).next() else { continue };
         let strides = ins[i + 1..ins.len().min(i + 5)].iter().filter(|y| y.mnemonic == "imul").map(|y| y.op_str.split(", ").collect::<Vec<_>>());
         let Some(size) = strides.filter(|p| p.len() == 3).map(|p| parse_int(p[2])).next().flatten().map(|n| n as u64) else { continue };
-        if (0x100..=0x800).contains(&size) && grow_one_size(s, grow)? == Some(size) { out.push((grow, size)); }
+        if (0x100..=0x800).contains(&size) && grow_one_size(s, grow)? == Some(size) { out.push(Push { at: i, grow, size }); }
     }
     Ok(out)
 }
 
+/// `_menu_small_callees`: the functions of at most 0x80 bytes these instructions call.
+pub fn small_callees(s: &Scan, ins: &[Ins]) -> BTreeSet<u64> {
+    calls_in(ins).filter(|&t| small(s, t, 0x80).is_some()).collect()
+}
+
 /// `_menu_grow`: the (grow_one, element size) of the item list the builders push to, themselves or in
 /// a small push function they call. All must agree.
-fn grow(s: &Scan, builders: &[&str]) -> R<(u64, u64)> {
+pub fn grow(s: &Scan, builders: &[&str]) -> R<(u64, u64)> {
     let mut found = BTreeSet::new();
     for name in builders {
         let f = builder(s, name)?;
-        let mut funcs = vec![f];
-        for t in calls_in(&s.lx_body(f, None)?) { if s.lx_fn(t).is_some_and(|r| r.0 == t && r.1 - r.0 <= 0x80) && !funcs.contains(&t) { funcs.push(t); } }
-        for g in funcs { found.extend(pushes(s, g)?); }
+        let mut funcs = small_callees(s, &s.lx_body(f, None)?);
+        funcs.insert(f);
+        for g in funcs { found.extend(pushes(s, g)?.iter().map(|p| (p.grow, p.size))); }
     }
     if found.len() != 1 { miss!("{}: expected 1 item list grow_one, found {found:x?}", builders.join("/")); }
     Ok(found.pop_first().unwrap())
@@ -151,10 +159,10 @@ fn kinds(s: &Scan) -> R<Arc<Kinds>> {
     })
 }
 
-/// `_reg_slot`: D of the [rbp + D] that `reg` holds at instruction k, from a `lea` at most 16
+/// `_reg_slot`: D of the [rbp + D] that `reg` holds at instruction k, from a `lea` at most 15
 /// instructions before it, perhaps through moves. None if a call or another write comes first.
-fn frame_slot(ins: &[Ins], k: usize, reg: &str) -> Option<i64> {
-    for j in (0..k).rev().take(16) {
+pub fn frame_slot(ins: &[Ins], k: usize, reg: &str) -> Option<i64> {
+    for j in (0..k).rev().take(15) {
         let x = &ins[j];
         if x.mnemonic == "call" { return None; }
         let Some(from) = x.op_str.strip_prefix(&format!("{reg}, ")) else { continue };

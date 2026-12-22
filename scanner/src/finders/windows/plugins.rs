@@ -2,7 +2,7 @@
 //! ShowAllMessageButtons' hover bar, CharacterCounter, PinDMs, the channel list's rows, the message
 //! box (what clears it) and the text of a message.
 use super::field_state::{compared_type, stack_args};
-use super::{by_pattern, calls_in, has};
+use super::{by_pattern, callees, calls_in, has, naming};
 use crate::finders::util::{one, parse_int, rmatch, Miss, Scan, DESKTOP, R};
 use crate::miss;
 use crate::patterns::refers_to;
@@ -25,12 +25,6 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         _ => Err(Miss::Error(format!("the plugins group has no {name}"))),
     }
 }
-
-/// The functions with a reference to `text`, by start.
-fn naming(s: &Scan, text: &str) -> R<BTreeSet<u64>> { Ok(s.funcs_referencing(text)?.into_iter().map(|f| f.0).collect()) }
-
-/// `_callees(img, f)`: what the function calls.
-fn callees(s: &Scan, f: u64) -> R<BTreeSet<u64>> { Ok(calls_in(&s.lx_body(f, None)?).collect()) }
 
 /// `_spotify_poll`: (the auto-pause task's poll, its state byte's offset): the one function naming the
 /// task and the request it makes whose head switches on the state.

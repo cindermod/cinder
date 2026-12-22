@@ -4,7 +4,7 @@
 use super::{calls_in, has, most_called, ranked, ranked_by_calls};
 use crate::dis::Ins;
 use crate::finders::util::{bre, esc, one, parse_int, rip_target, rmatch, rsearch, Miss, Scan, DESKTOP, R};
-use crate::miss;
+use crate::{miss, refuse};
 use crate::patterns::{self, refers_to, same_code};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
@@ -574,7 +574,7 @@ pub fn site(s: &Scan, name: &str) -> R<u64> {
     if hits.is_empty() && name == "ui_site_account_panel" && !s.crate_location_funcs("discord-desktop-workspace", "frame_regions/user_panel.rs").is_empty() {
         // 2.0.101989: no anchor rule may stand in, it would name another function of that file, and
         // the runtime takes user_panels_child_call only where this site is not in the map.
-        return Err(Miss::Refused(format!("{name}: the account panel is a frame region on this build")));
+        refuse!("{name}: the account panel is a frame region on this build");
     }
     if hits.len() != 1 { miss!("{name}: {} functions with its locations and '{text}'", hits.len()); }
     Ok(hits.pop_first().unwrap())
