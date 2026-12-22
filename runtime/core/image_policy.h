@@ -2,6 +2,8 @@
 #include "core/session_marker.h"
 #include <chrono>
 #include <cstdint>
+#include <cstring>
+#include <deque>
 #include <string>
 
 namespace image_policy {
@@ -37,6 +39,12 @@ struct FetchState {
     }
 };
 
+// How long a picture is kept after its last use (a marker made or a paint), whatever else needs a
+// slot. cinder/ui.js renders the open components once a second: with more pictures than slots, each
+// render would otherwise take the slots of pictures it still shows, which the next one downloads
+// again, for as long as they are open. This way the ones too many stay blank until others are gone.
+constexpr auto kept = std::chrono::seconds(3);
+
 // Four variation selectors distinguish a cached line from a replacement in the same slot.
 // IDs start at one and never wrap. Zero also means an invalid or incomplete marker.
 constexpr uint32_t limit = 240u * 240 * 240 * 240;
@@ -65,6 +73,38 @@ inline uint32_t decode(const uint8_t* t, size_t n) {
     return id;
 }
 
+// The most Cinder downloads for pictures, whatever asks for them: kAtOnce at the same time and
+// kPerMinute started in any minute. On purpose it knows nothing of slots, markers or renders, so a
+// mistake there can't become a flood of requests to Discord. Called under the image cache lock.
+struct Downloads {
+    using Clock = FetchState::Clock;
+    static constexpr int kAtOnce = 6;
+    static constexpr size_t kPerMinute = 240;
+
+    // True: one may start now, and is counted. Else it has to wait.
+    bool start(Clock::time_point now = Clock::now()) {
+        expire(now);
+        if (active_ >= kAtOnce || started_.size() >= kPerMinute) return false;
+        ++active_;
+        started_.push_back(now);
+        return true;
+    }
+    void done() { if (active_ > 0) --active_; }
+    int active() const { return active_; }
+    // How long until the minute allows another one (0: now).
+    Clock::duration minute_full_for(Clock::time_point now = Clock::now()) {
+        expire(now);
+        return started_.size() < kPerMinute ? Clock::duration::zero() : started_.front() + std::chrono::minutes(1) - now;
+    }
+
+private:
+    void expire(Clock::time_point now) {
+        while (!started_.empty() && now - started_.front() >= std::chrono::minutes(1)) started_.pop_front();
+    }
+    int active_ = 0;
+    std::deque<Clock::time_point> started_;   // in the last minute, oldest first
+};
+
 template<class Slot, size_t N, class Reusable>
 int oldest(const Slot (&slots)[N], Reusable reusable) {
     int index = -1;
@@ -73,5 +113,23 @@ int oldest(const Slot (&slots)[N], Reusable reusable) {
             index = static_cast<int>(i);
     }
     return index;
+}
+
+// The slot of the picture `key`, or one it may have (found = false: the caller clears it and makes
+// it the picture's), or -1: all are loading, in use or used within `kept`.
+template<class Slot, size_t N, class Reusable>
+int slot_for(const Slot (&slots)[N], const std::string& key, bool& found, Reusable reusable,
+             FetchState::Clock::time_point now = FetchState::Clock::now()) {
+    for (size_t i = 0; i < N; ++i)
+        if (slots[i].key == key) { found = true; return static_cast<int>(i); }
+    found = false;
+    return oldest(slots, [&](const Slot& s) { return !s.fetch.loading && now >= s.keep_until && reusable(s); });
+}
+
+// A marker was made for the picture in s, or it was painted.
+template<class Slot>
+void touch(Slot& s, uint64_t& access, FetchState::Clock::time_point now = FetchState::Clock::now()) {
+    s.used = ++access;
+    s.keep_until = now + kept;
 }
 }
