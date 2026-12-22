@@ -31,6 +31,11 @@ fs::path data_dir() {
     const char* o = getenv("CINDER_DATA_DIR");
     fs::path d = o && *o ? fs::path(o) : standard;
     if (!safe_base(d)) return {};   // (empty, relative or a root: before anything is made)
+    // Without a slash at the end: with one, the folder counts as its own parent below (made for everybody to look into),
+    // and a link as what it leads to.
+    std::string name = d.native();
+    while (name.ends_with('/') || name.ends_with("/.")) name.pop_back();
+    d = name;
     std::error_code ec;
     if (!d.parent_path().empty()) fs::create_directories(d.parent_path(), ec);
     if (ec || (mkdir(d.c_str(), 0700) && errno != EEXIST)) return {};

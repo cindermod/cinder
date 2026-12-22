@@ -23,6 +23,17 @@ int main() {
     assert(!chmod(file.c_str(), 0644));
     assert(plat::write_file_atomic(file, "new"));
     assert(!stat(file.c_str(), &st) && (st.st_mode & 0777) == 0600);
+    // a new folder of the user's choice, however it is written: private from the start
+    umask(022);
+    for (const char* end : {"", "/", "//", "/.", "/./"}) {
+        const auto own = std::filesystem::path(dir) / ("own" + std::to_string(std::string(end).size()) + (std::string(end).ends_with('.') ? "dot" : "")) / "cinder";
+        setenv("CINDER_DATA_DIR", (own.native() + end).c_str(), 1);
+        assert(plat::data_dir() == own);
+        assert(!stat(own.c_str(), &st) && (st.st_mode & 0777) == 0700);
+        assert(plat::data_dir() == own);
+    }
+    unsetenv("CINDER_DATA_DIR");
+    umask(0);
     std::string text;
     assert(plat::read_file(file, text) && text == "new");
 
@@ -30,6 +41,8 @@ int main() {
     auto real = std::filesystem::path(dir) / "other disk", link = std::filesystem::path(dir) / "link";
     assert(!mkdir(real.c_str(), 0700) && !symlink(real.c_str(), link.c_str()));
     setenv("CINDER_DATA_DIR", link.c_str(), 1);
+    assert(plat::data_dir() == link);
+    setenv("CINDER_DATA_DIR", (link.native() + "/").c_str(), 1);
     assert(plat::data_dir() == link);
     assert(plat::write_file_atomic(link / "settings.json", "linked") && plat::read_file(real / "settings.json", text) && text == "linked");
     assert(!chmod(real.c_str(), 0755));

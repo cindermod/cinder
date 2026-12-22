@@ -95,7 +95,11 @@ SELF_UPDATE_DIRS = ("updates", "app.prev", "app.failed")
 
 def data_dir():
     d = os.environ.get("CINDER_DATA_DIR")
-    return (d.rstrip("/") or "/") if d else default_data_dir()   # ("link/" would hide that it is a link)
+    if not d:
+        return default_data_dir()
+    while len(d) > 1 and d.endswith(("/", "/.")):   # ("link/" would hide that it is a link)
+        d = d[:-1]
+    return d
 
 
 def default_data_dir():

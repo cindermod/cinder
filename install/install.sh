@@ -796,7 +796,7 @@ progress_bar() {
 # Cinder's data folder, which everything is written to and deleted from: a full path, and neither the
 # root, the home folder nor one above it (linux.py's unsafe_base says the same).
 check_state_dir() {
-   while :; do case $state_dir in ?*/) state_dir=${state_dir%/} ;; *) break ;; esac; done
+   while :; do case $state_dir in ?*/ | ?*/.) state_dir=${state_dir%?} ;; *) break ;; esac; done
    sd_real=$(cd "$state_dir" 2>/dev/null && pwd -P) || sd_real=$state_dir
    sd_home=$(cd "$home" 2>/dev/null && pwd -P) || sd_home=$home
    sd_bad=

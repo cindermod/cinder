@@ -232,6 +232,7 @@ def test_what_helpers_say_goes_into_the_log_whole_and_clean():
         return   # (runs the launcher with sh)
     with temp_home() as h:
         data, app = os.path.join(h.home, "data"), os.path.join(h.home, "app", "patcher")
+        os.mkdir(data, 0o700)
         write(os.path.join(data, "launcher.log"), "2026-12-22 12:00:01,250 INFO SECRET\n")
         write(os.path.join(data, "vpcore.log"), "12:00:01.250 SECRET\n")
         write(os.path.join(data, "redirect.log"), "12:00 my own letter\n")
@@ -620,7 +621,9 @@ def test_launcher_explains_why_discord_opens_without_cinder():
         write(os.path.join(h.home, "stat"), private, 0o755)
         ok = subprocess.run(["sh", script, "--status"], capture_output=True, text=True, env=env)
         assert ok.returncode == 0 and ok.stdout.strip() == "cli --status" and not ok.stderr
-        assert os.stat(root).st_mode & 0o777 == 0o755 and not os.listdir(root)
+        # (the launcher makes one folder in it, private too)
+        assert os.stat(root).st_mode & 0o777 == 0o755 and os.listdir(root) == ["runtime"]
+        assert mode_of(os.path.join(root, "runtime")) == 0o700 and not os.listdir(os.path.join(root, "runtime"))
 
 
 def linked_folder(h, mode, custom=False):
@@ -725,9 +728,15 @@ def test_the_installer_keeps_its_log_private():
             text = open(log).read()
             assert rc == 1 and mode_of(log) == 0o600 and "older" not in text and "install.sh --yes  (failed)" in text, (said, text)
         with temp_home() as h:      # a new custom folder
-            root = os.path.join(h.home, "new", "cinder")
-            rc, said = installer(h, "--yes", CINDER_DATA_DIR=root)
-            assert rc == 1 and mode_of(root) == 0o700 and mode_of(os.path.join(root, "install.log")) == 0o600, said
+            for n, end in enumerate(("", "/", "//", "/.", "/./")):     # however it is written
+                root = os.path.join(h.home, f"new{n}", "cinder")
+                rc, said = installer(h, "--yes", CINDER_DATA_DIR=root + end)
+                assert rc == 1 and mode_of(root) == 0o700 and mode_of(os.path.join(root, "install.log")) == 0o600, said
+                root = os.path.join(h.home, f"newer{n}", "cinder")      # and for linux.py by itself
+                os.environ["CINDER_DATA_DIR"] = root + end
+                assert linux.data_dir() == root
+                linux.private_root(linux.data_dir())
+                assert mode_of(root) == 0o700
         with temp_home() as h:      # the default folder is a link to one others can open
             real = linked_folder(h, 0o755)
             write(os.path.join(real, "notes.txt"), "not Cinder's")
