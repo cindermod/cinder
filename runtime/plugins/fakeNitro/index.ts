@@ -342,14 +342,19 @@ export default definePlugin({
                 if (realPremiumType !== 2) { d.premium_type = 2; return d; }
             }
         },
-        GUILD_CREATE(d: any) { indexStickers(d?.id, d?.stickers); },
-        INITIAL_GUILD(d: any) { indexStickers(d?.id, d?.stickers); },
-        GUILD_STICKERS_UPDATE(d: any) {
-            for (const [id, st] of stickers) if (st.guild_id === d.guild_id) stickers.delete(id);
-            indexStickers(d.guild_id, d.stickers);
-        },
         MESSAGE_CREATE(d: any) { if (transformIncoming(d)) return d; },
         MESSAGE_UPDATE(d: any) { if (transformIncoming(d)) return d; },
+    },
+
+    // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
+    // is parsed for its stickers.
+    flux: {
+        INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
+        GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
+        GUILD_STICKERS_UPDATE(e: any) {
+            for (const [id, st] of stickers) if (st.guild_id === e.guildId) stickers.delete(id);
+            indexStickers(e.guildId, e.stickers);
+        },
     },
 
     httpRequest: {
