@@ -40,7 +40,7 @@ echo "discord $how $*" >>"$T/log"
 class World:
     def __init__(self, tmp, wait):
         self.tmp = tmp
-        os.makedirs(self.path("bin")), os.makedirs(self.path("data"))
+        os.makedirs(self.path("bin")), os.makedirs(self.path("data"), mode=0o700)   # (Cinder wants its folder private)
         for name, text in {"discord": DISCORD, "python": SCAN, "libcinder.so": "",
                            "bin/notify-send": '#!/bin/sh\necho "notify $3" >>"$T/log"\n'}.items():
             self.write(name, text)
@@ -220,7 +220,7 @@ def test_the_next_one_takes_over_when_the_first_was_killed():
 def test_another_installation_does_not_wait():
     with world() as w:
         two(w)
-        os.makedirs(w.path("other"))
+        os.makedirs(w.path("other"), mode=0o700)
         os.remove(w.path("slow"))
         w.done(w.start(launcher=w.write_launcher("other")), secs=5)
         assert w.log("discord") == ["discord cinder"]
@@ -262,7 +262,7 @@ def test_no_lock_is_no_reason_not_to_start():
                 os.makedirs(w.path("data", "runtime", "start.lock"))     # can't be opened for writing
             else:
                 for d in ("/usr/bin", "/bin"):
-                    for n in ("sh", "stat", "cat", "sed", "mkdir", "rm", "find", "sleep", "date", "grep"):
+                    for n in ("sh", "stat", "cat", "sed", "mkdir", "rm", "find", "sleep", "date", "grep", "id", "mktemp"):
                         if os.path.exists(f"{d}/{n}") and not os.path.lexists(w.path("bin", n)):
                             os.symlink(f"{d}/{n}", w.path("bin", n))
             w.done(w.start(LINKS[0], **({"PATH": w.path("bin")} if why == "no flock" else {})), secs=6)     # no waiting either
