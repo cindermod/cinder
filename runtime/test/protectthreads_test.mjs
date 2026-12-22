@@ -10,7 +10,7 @@
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const THREAD = "req:POST /channels/:id/threads", COMMAND = "req:POST /interactions", SEND = "req:POST /channels/:id/messages";
-const SLOT = "req:POST /channels/:id/attachments";
+const SLOT = "req:POST /channels/:id/attachments", EDIT = "req:PATCH /channels/:id/messages/:id";
 const logs = [], toasts = [];
 let now = 1000;
 const off = new Set(["AnonymiseFileNames", "Broken"]);   // plugins switched off
@@ -40,7 +40,7 @@ const [, { default: Anon }] = await bundle([{ ts: `
         } });
     // (protecting, its start fails: on but not running)
     export const Broken = definePlugin({ name: "Broken", description: "d", authors: [], protects: "posts",
-        start() { throw new Error("boom: start"); }, onBeforeMessageSend() { } });
+        start() { throw new Error("boom: start"); }, onBeforeMessageSend() { }, onBeforeMessageEdit() { } });
     export const Replace = definePlugin({ name: "Replace", description: "d", authors: [],
         onBeforeMessageSend(_, m) { P.ordinary++; m.content = m.content.replace("teh", "the"); } });
 ` }, "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
@@ -136,6 +136,9 @@ reset();
     const lines = logs.filter(([l, t]) => l === "warn" && /shape Cinder doesn't know/.test(t)).map(([, t]) => t);
     check("... logged once per kind, with the kind only, never what was typed", [lines.some(t => /an option without a known type/.test(t)), lines.some(t => /my secret|--x/.test(t))], [true, false]);
     check("... with a note", toasts[0], "Command not sent: Guard (protects secrets) couldn't check it (a shape Cinder doesn't know). Try again.");
+    check("... nothing typed in any log line or note", [...logs.map(([, t]) => t), ...toasts].filter(t => /my secret|--x/.test(String(t))), []);
+    reset();
+    check("JSON null as a command or a forum post: held", [C.http(COMMAND, "/interactions", 0, "null"), C.http(THREAD, "/channels/5/threads", 0, "null")], ["{}", "{}"]);
     reset();
     check("a forum post with its text beside the message, not in it: held", C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", content: "my secret" })), "{}");
     check("... a thread with only a name (no message): left alone", C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", type: 11 })), "");
@@ -181,6 +184,10 @@ check("... but not what it doesn't check: a button, a form, suggestions, a threa
         C.http(COMMAND, "/interactions", 0, JSON.stringify({ type: 4, data: { name: "tag", options: [{ type: 3, name: "t", value: "x", focused: true }] } })),
         C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "x", type: 11 })), toasts],
     ["", "", "", "", []]);
+reset();
+check("... messages and edits with text still are: a message that isn't plain JSON, an edit whose text isn't text",
+    [C.http(SEND, "/channels/1/messages", 0, "--x\r\nhello"), C.http(EDIT, "/channels/1/messages/2", 0, JSON.stringify({ content: 7 }))], ["{}", "{}"]);
+check("... an edit without text (only hiding embeds) goes", C.http(EDIT, "/channels/1/messages/2", 0, JSON.stringify({ flags: 4 })), "");
 off.add("Broken"); C.syncOne("Broken");
 check("... switched off: they go (checked by the plugins that are running)", [out(post("hello")).message?.content, command([text("a", "hello")])], ["hello", ""]);
 

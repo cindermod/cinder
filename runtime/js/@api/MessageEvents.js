@@ -617,7 +617,7 @@ enterThread.cinderFirst = true;
 // it: the kind of the problem, or "". (Never the content: only the kind is logged.)
 const POST_FIELDS = ["content", "attachments", "sticker_ids", "embeds", "message_reference"];
 function threadOdd(body) {
-    if (body === "" || body == null) return "";   // (a body the core can't see: a stream)
+    if (body === "" || body == null) return "";   // (a stream; null: cinderGuards' "not JSON", guardThread holds it)
     if (typeof body !== "object") return "not plain JSON";
     if (threadMessage(body)) return "";
     if (body.message !== undefined && body.message !== null) return "its message isn't an object";
@@ -627,6 +627,7 @@ function threadOdd(body) {
 const postInThread = inThread(onSend(guarding, THREAD_KEY));
 const guardThread = (body, info) => {
     if (body === "") return hold(THREAD_KEY, "a forum post", "", body);
+    if (body === null) return hold(THREAD_KEY, "a forum post", "not plain JSON", body);
     const odd = threadOdd(body);
     return odd ? hold(THREAD_KEY, "a forum post", odd, body) : postInThread(body, info);
 };
@@ -634,7 +635,7 @@ guardThread.cinderProtects = () => firstGuard(sendListeners);
 guardThread.cinderGuards = body => threadMessage(body) || threadOdd(body) ? guardsOf(sendListeners) : [];
 // (whether a send listener has something to check in it: js/cinder.js down(), a protecting plugin
 // that is on but not running holds back only these)
-guardThread.cinderChecks = body => !!(threadMessage(body) || threadOdd(body));
+guardThread.cinderChecks = body => body === null || !!(threadMessage(body) || threadOdd(body));
 
 // A post or a command that may hold what a protecting listener checks, in a shape Cinder can't read:
 // held (stopped, or refused on the desktop) while a protecting listener is on, never sent unchecked.
@@ -668,7 +669,7 @@ const OPTION_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
 // Other types (a button, a form, suggestions while typing) have neither.
 function commandParts(body) {
     const texts = [];
-    if (body === "" || body == null) return { texts, odd: "" };   // (a body the core can't see: a stream)
+    if (body === "" || body == null) return { texts, odd: "" };   // (a stream; null: cinderGuards' "not JSON", guardCommand holds it)
     if (typeof body !== "object") return { texts, odd: "not plain JSON" };
     if (typeof body.payload_json === "string") return { texts, odd: "a command inside payload_json" };
     if (body.type !== 2) return { texts, odd: "" };
@@ -695,6 +696,7 @@ const commandTexts = body => commandParts(body).texts;
 function guardCommand(body, info) {
     if (![...sendListeners].some(guarding)) return;
     if (body === "") return hold(COMMAND_KEY, "a slash command", "", body);
+    if (body === null) return hold(COMMAND_KEY, "a slash command", "not plain JSON", body);
     const { texts, odd } = commandParts(body);
     if (odd) return hold(COMMAND_KEY, "a slash command", odd, body);
     if (!texts.length) return;
@@ -729,9 +731,11 @@ function guardCommand(body, info) {
 }
 guardCommand.cinderProtects = () => firstGuard(sendListeners);
 guardCommand.cinderGuards = body => { const c = commandParts(body); return c.texts.length || c.odd ? guardsOf(sendListeners) : []; };
-guardCommand.cinderChecks = body => { const c = commandParts(body); return !!(c.texts.length || c.odd); };
-guardSend.cinderChecks = body => !!body && typeof body === "object";
-guardEdit.cinderChecks = body => !!body && typeof body === "object" && typeof body.content === "string";
+guardCommand.cinderChecks = body => { if (body === null) return true; const c = commandParts(body); return !!(c.texts.length || c.odd); };
+// (a protecting plugin that is down holds these back: every message; an edit unless it has no text
+// at all, as one that only hides embeds)
+guardSend.cinderChecks = () => true;
+guardEdit.cinderChecks = body => !(body && typeof body === "object" && body.content === undefined);
 addHttpInterceptor("request", "POST /channels/:id/messages", enterSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
