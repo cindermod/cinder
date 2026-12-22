@@ -323,3 +323,10 @@ def test_write_own_keeps_what_nobody_can_read(tmp_path):
     path.write_bytes(b'{"a": "\xc3')
     write_own(str(path), '{"a": 3}\n', at["run"], at["aside"])
     assert path.read_text() == '{"a": 3}\n' and [p.read_bytes() for p in (tmp_path / "aside").iterdir()] == [b'{"a": "\xc3']
+
+
+def test_nobody_is_at_an_empty_input():
+    """Not even on Windows, where Python takes NUL for a terminal."""
+    ask = [sys.executable, "-c", "import sys; sys.path.insert(0, sys.argv[1]); import ownfolder; print(ownfolder.a_person_is_here())", os.path.dirname(of.__file__)]
+    for stdin in (subprocess.DEVNULL, subprocess.PIPE):
+        assert subprocess.run(ask, stdin=stdin, capture_output=True, text=True, timeout=60).stdout.split() == ["False"]

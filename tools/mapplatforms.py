@@ -137,10 +137,10 @@ def unpack_distro(distro, dest, wants=None, keep=None):
     """Discord's .distro (brotli tar, app under files/) into dest, in Python only (no tar or 7z), on
     any host OS. Only regular files are written (links and devices are skipped), never outside
     dest, and with wants(rel) only the files it accepts (rel: the path under files/, "/"-separated).
-    A package that unpacks to too much is refused as soon as it does (_Limit). Returns dest. keep
-    (ownfolder.Unpacked): dest must be new, and the files stay open in keep, so their space can be
-    given back later."""
-    tmp = _begin(dest, keep)
+    A package that unpacks to too much is refused as soon as it does (_Limit). dest must be new.
+    Returns it. keep (ownfolder.Unpacked): the files stay open in it, so their space can be given back
+    later."""
+    os.makedirs(dest)                           # fails when there is one
     with open(distro, "rb") as src:
         limit = _Limit(os.fstat(src.fileno()).st_size)
         for name, regular, body in _tar(_Unbrotli(src, limit), limit):
@@ -152,18 +152,8 @@ def unpack_distro(distro, dest, wants=None, keep=None):
             rel = name[len("files/"):]
             if not (parts := _place(rel)) or wants and not wants(rel):
                 continue
-            _write(os.path.join(tmp, *parts), body, keep)
-    return _finish(tmp, dest, keep)
-
-
-def _begin(dest, keep):
-    if keep is not None:
-        os.makedirs(dest)                       # fails when there is one
-        return dest
-    tmp = dest + ".partial"
-    shutil.rmtree(tmp, ignore_errors=True)
-    os.makedirs(tmp)
-    return tmp
+            _write(os.path.join(dest, *parts), body, keep)
+    return dest
 
 
 def _write(path, src, keep):
@@ -173,7 +163,7 @@ def _write(path, src, keep):
         out.flush()
         return
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as out:
+    with open(path, "xb") as out:
         shutil.copyfileobj(src, out, 1 << 20)
 
 
@@ -184,13 +174,6 @@ def _place(rel):
         return mapapply._parts(rel)
     except mapapply.MapError:
         return None
-
-
-def _finish(tmp, dest, keep):
-    if keep is None:
-        shutil.rmtree(dest, ignore_errors=True)
-        os.replace(tmp, dest)
-    return dest
 
 
 class _Counted:
@@ -205,10 +188,10 @@ class _Counted:
 
 def unpack_zip(archive, dest, wants, keep=None):
     """The files wants(rel) accepts from a zip (an IPA or APK) into dest, in Python only: regular
-    files only, never outside dest, and not more than _Limit allows. Returns dest. keep: as for
-    unpack_distro."""
+    files only, never outside dest, which must be new, and not more than _Limit allows. Returns dest.
+    keep: as for unpack_distro."""
     import zipfile
-    tmp = _begin(dest, keep)
+    os.makedirs(dest)                           # fails when there is one
     limit = _Limit(os.path.getsize(archive))
     with open(archive, "rb") as f:
         _check_list(f)
@@ -224,8 +207,8 @@ def unpack_zip(archive, dest, wants, keep=None):
             if zi.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):    # the ones read a bit at a time
                 raise ValueError(f"{rel}: packed in a way apps aren't: refused")
             with z.open(zi) as fin:
-                _write(os.path.join(tmp, *parts), _Counted(fin, limit), keep)
-    return _finish(tmp, dest, keep)
+                _write(os.path.join(dest, *parts), _Counted(fin, limit), keep)
+    return dest
 
 
 def _check_list(f):

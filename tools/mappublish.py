@@ -26,6 +26,7 @@ sys.path.insert(0, HERE)
 import patchmap as pm  # noqa: E402  (also puts patcher/ on sys.path)
 from mapapply import _TOKEN, made, map_name  # noqa: E402
 import mapverify  # noqa: E402
+import ownfolder  # noqa: E402
 
 INDEX = "index.json"
 ATTESTATION = ".live.json"      # a live launch attestation (mapverify.attest), kept next to its map
@@ -105,8 +106,8 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
                 if there is not None and made(m) < made(there):
                     refused.append((path, OLDER))
                     continue
-                shutil.copyfile(path, dst + ".part")
-                os.replace(dst + ".part", dst)
+                with open(path, "rb") as f:
+                    ownfolder.write_whole(dst, f.read())
             done.append(fn)
     entries = []
     for fn in sorted(os.listdir(tree)):                     # what the tree holds now, old maps too
@@ -118,9 +119,7 @@ def publish(dirs, tree, pubkey=None, min_status="verified-static"):
             refused.append((path, why))
             continue
         entries.append(index_entry(fn, m, path))
-    with open(os.path.join(tree, INDEX + ".part"), "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
-    os.replace(os.path.join(tree, INDEX + ".part"), os.path.join(tree, INDEX))
+    ownfolder.write_whole(os.path.join(tree, INDEX), json.dumps({"format": 1, "maps": entries}, indent=1) + "\n")
     return done, refused
 
 

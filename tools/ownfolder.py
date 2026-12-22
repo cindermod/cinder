@@ -10,6 +10,7 @@ The rule: nothing is deleted on the way.
 - A folder is the tool's own (OwnFolder) only when it made it or found it empty. Links are refused.
 - One process at a time (Lock), held by the system: it can't go stale, and it ends with the process.
 """
+import argparse
 import contextlib
 import json
 import os
@@ -43,6 +44,23 @@ def is_link(path):
     except (FileNotFoundError, NotADirectoryError):
         return False
     return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)    # REPARSE_POINT
+
+
+def a_person_is_here():
+    """Whether somebody can answer a question: stdin is a terminal. Windows says that of NUL, too, so there it has to
+    be a console."""
+    try:
+        if not sys.stdin or not sys.stdin.isatty():
+            return False
+        if WINDOWS:
+            import ctypes
+            import msvcrt
+            from ctypes import wintypes
+            handle = wintypes.HANDLE(msvcrt.get_osfhandle(sys.stdin.fileno()))
+            return bool(ctypes.windll.kernel32.GetConsoleMode(handle, ctypes.byref(wintypes.DWORD())))
+        return True
+    except (OSError, ValueError):                     # closed, or not a real file
+        return False
 
 
 def _norm(path):
@@ -177,6 +195,14 @@ def size_of(path):
     return files, total
 
 
+def age(text):
+    """Seconds in "7d", "12h" or "30m" (an argparse type)."""
+    m = re.fullmatch(r"(\d{1,5})([dhm])", text.strip())
+    if not m:
+        raise argparse.ArgumentTypeError("a time such as 7d, 12h or 30m")
+    return int(m.group(1)) * {"d": 86400, "h": 3600, "m": 60}[m.group(2)]
+
+
 def clean(parent, ask, older_than=0, log=print):
     """List the run folders in parent that are at least older_than seconds old, and delete them, whole,
     when ask(text) says yes. Returns (listed, deleted). The caller holds the lock of parent."""
@@ -240,11 +266,12 @@ def _staged(folder, path, data):
 
 
 def write_whole(path, text):
-    """Replace path with a finished file, by way of a temporary one next to it that is new for sure."""
-    tmp = f"{path}.{os.urandom(4).hex()}.part"
-    with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+    """Replace path with a finished file (text or bytes), by way of a temporary one next to it that is
+    new for sure."""
+    data, tmp = text if isinstance(text, bytes) else text.encode("utf-8"), f"{path}.{os.urandom(4).hex()}.part"
+    with open(tmp, "xb") as f:
         try:
-            f.write(text)
+            f.write(data)
         except BaseException:
             f.close()
             os.remove(tmp)

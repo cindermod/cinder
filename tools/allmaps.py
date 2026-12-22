@@ -42,8 +42,8 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import mapapply  # noqa: E402
-from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, new_run, put, runs, size_of, write_own  # noqa: E402
-from ownfolder import clean, hide, read_json as _read_json  # noqa: E402
+from ownfolder import Lock, Locked, NotOurs, OwnFolder, Unpacked, a_person_is_here, new_run, put, runs, size_of, write_own  # noqa: E402
+from ownfolder import age, clean, hide, read_json as _read_json  # noqa: E402
 
 CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
 SCAN_TIMEOUT = 2 * 3600          # a scan that hangs is stopped (the slowest one takes about 20 minutes)
@@ -530,17 +530,9 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
     return report["exit"], report
 
 
-def _age(text):
-    """Seconds in "7d", "12h" or "30m"."""
-    m = re.fullmatch(r"(\d{1,5})([dhm])", text.strip())
-    if not m:
-        raise argparse.ArgumentTypeError("a time such as 7d, 12h or 30m")
-    return int(m.group(1)) * {"d": 86400, "h": 3600, "m": 60}[m.group(2)]
-
-
 def _ask(text):
     """A yes from the person at the terminal; no when there is none."""
-    if not sys.stdin or not sys.stdin.isatty():
+    if not a_person_is_here():
         print(f"{text} Nobody is here to answer: add --yes.")
         return False
     try:
@@ -578,7 +570,7 @@ def parser():
     p = sub.add_parser("clean", help="list the folders of earlier runs and the packages, and delete them after a yes")
     p.add_argument("--root", default=os.path.join(os.path.expanduser("~"), "cinder-maps"),
                    help="the folder given to run (default: cinder-maps in your home folder)")
-    p.add_argument("--older-than", type=_age, default=0, metavar="AGE", help="only those at least this old: 7d, 12h, 30m")
+    p.add_argument("--older-than", type=age, default=0, metavar="AGE", help="only those at least this old: 7d, 12h, 30m")
     p.add_argument("--yes", action="store_true", help="don't ask (for a timer)")
     return ap
 
