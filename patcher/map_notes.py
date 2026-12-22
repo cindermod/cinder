@@ -93,7 +93,9 @@ TOP = {
     "edits": "what the installer changes, in this order",
     "symbols": "Discord functions the runtime finds by RVA; head is their first bytes, which the runtime checks",
     "fields": "struct offsets and sizes the runtime reads (vp-symbols.json fields)",
-    "missing": "optional symbols the scan did not find on this build; what needs them stays off",
+    "missing": "optional symbols the scan did not find on this build; what needs them stays off "
+               "(a symbol neither here nor in symbols wasn't looked for)",
+    "made": "when the map was made (seconds since 1970): a client never takes an older map over a newer one",
     "checks": "who checked this map, and how",
     "signature": "Ed25519 over the map without this key; null until signed",
 }

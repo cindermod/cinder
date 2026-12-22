@@ -1,8 +1,19 @@
 # Prebuilt patch maps
 
-Part of [#173](https://github.com/cindermod/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
+A patch map saves setup time by recording what Cinder needs for a particular Discord build.
+Windows and Linux can use a signed map after checking that it matches your installed files.
+If the map is missing, unavailable or fails those checks, Cinder can scan the build locally.
+Some Windows installations always scan locally. The macOS launcher currently does this for
+every new build. You can let setup finish without choosing or downloading a map.
 
-So far this adds the map format, the tools, the entry loader's edits in `build.json`, Ed25519 signing, the client side (local folders and the hosted map tree), the publish step and the live launch gate (`verified`).
+On the [Builds page](https://cinder.inimi.dev/builds), check your operating system, processor
+and Discord channel. **Signed map** means a map is listed for that build. Check the separate
+compatibility rating to see whether features may be missing. On Linux, `cinder --status`
+shows which source the launcher used.
+
+See [After a Discord update](install.md#after-a-discord-update) for the choices you may see
+during setup. The format and verification details below track
+[#173](https://github.com/cindermod/cinder/issues/173).
 
 ## Format 1
 
@@ -24,6 +35,7 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   "symbols": { "gateway_peek": { "rva": "0xd4e1c70", "head": "4157415641554154565755534881ecc8" } },
   "fields": { "row_message_id": 2040 },
   "missing": [],
+  "made": 1797800000,
   "checks": { "scans": "65/65", "smoke": "pass", "verified_by": "ci" },
   "signature": null
 }
@@ -45,6 +57,8 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   - `mapapply.apply_file(stock, edits)` (patcher/mapapply.py) is the reference for applying them: strip_cert first, then the byte edits (whose old bytes must match), then append_section. A test checks that it rebuilds `add_entry_loader`'s exact output from a real Discord.exe (`patcher/tests/test_entry_loader_record.py`, given `CINDER_TEST_PHOENIX`).
 - `symbols`: the RVA and the first 16 bytes (`head`) of each function. The runtime already refuses an address whose bytes don't match.
 - `fields`: the numbers `vp-symbols.json` carries.
+- `missing`: the symbols the finders looked for and didn't find in this build. With `symbols` it holds every name the finders knew when the map was made, so a name in neither was never looked for ([stale maps](#stale-maps)). The gates after the first (`crash_reports_gate_branch_2` and up) are the exception: a build has as many as it has, and none are listed.
+- `made`: when the scan behind the map was done (`build.json` written), in seconds since 1970. It is signed, and says which of two maps for one build is newer. Maps from before it existed have none and count as the oldest; a Cinder from before it existed ignores it.
 - `signature`: `"ed25519:<base64>"` over `signing_bytes(map)`: the map without `signature`, as canonical JSON (UTF-8, sorted keys, no whitespace; `mapapply.canonical_json`). It is `null` until signed.
 
 **Canonical JSON rule:** a map holds only objects with ASCII string keys, lists, ASCII strings, integers and `null`. No floats, no booleans, no non-ASCII text. With only these, any JSON library that sorts keys and drops whitespace writes the same bytes, so a signature checked in another language matches. `patchmap build` refuses a map that breaks the rule (`mapapply.check_plain`).
@@ -118,6 +132,7 @@ python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [
 python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
 python tools/mappipeline.py status --out maps/ [--channels stable,ptb,canary] [--json]
+python tools/mappipeline.py stale <maps folder or published tree> [--json]
 ```
 
 `status` polls only the latest desktop manifests. It reads matching local files directly, without
@@ -126,6 +141,8 @@ downloading packages or changing the index. Each row gives the build and local m
 `signed` means the signature verifies with the bundled public key. This inventory does not test
 launches or compare installed binaries. Feed errors appear in the report and do not stop the command.
 
+`stale` lists the maps in a folder that are stale for this checkout's finders ([below](#stale-maps)), with
+the symbols each one lacks: the maps to rebuild. It reads only the maps and `patcher/cinder_symbols.py`.
 
 - **`build`** runs the platform adapter's scan on the stock folder into a temp folder (win: `patcher/update.py`, maps off, a placeholder runtime; linux: below), then makes the map and its `.debug.jsonc` with `build_map`.
 - **The static gate** then checks the map against the stock files, in memory:
@@ -236,7 +253,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   3. `<builds>/maps` on Windows, `<data dir>/maps` on Linux. Maps taken from the hosted tree are cached here.
   4. The hosted map tree (below), `https://cinder.inimi.dev/maps` (`mapapply.DEFAULT_MAP_BASE`), or the base URL `CINDER_MAP_URL` names (an http(s) URL not ending in `.json`). `CINDER_MAP_URL=off` (or `none`, `0`) turns remote maps off; the local folders are still read.
 
-  In a folder, a map is named `<channel>-<platform>-<arch>-<build>.json`. The local folders come first because a signed map for a build is the same file wherever it comes from, so the network is only asked when nothing local fits. Both installers look for a map only when a Discord build is new to them (Windows: the build step; Linux: when the binary's symbols aren't cached), so the hosted tree is asked at most once per Discord update.
+  In a folder, a map is named `<channel>-<platform>-<arch>-<build>.json`. A map `CINDER_MAP_URL` names is taken as it is. Otherwise the best local map is compared with the hosted one, which is taken only when it supersedes the local map ([below](#stale-maps)). If the index gives the local map's own sha256, nothing is downloaded; if the server can't be reached, the local map is used. Both installers look for a map only when a Discord build or the patcher is new to them (Windows: the build step; Linux: when the binary's symbols aren't cached), so the hosted tree is asked once per Discord or Cinder update, and now and then while the map is stale.
 - **A map is applied only when**:
   - its signature verifies against `patcher/map_pubkey.py`, with PyNaCl when it is installed, else with the bundled pure-Python RFC 8032 verifier (`patcher/ed25519.py`);
   - its `discord` build, platform, arch and channel match the installed Discord. On Windows the build comes from the `phoenix-<build>` folder and the channel from the install folder's name (`Discord`, `DiscordPTB`, `DiscordCanary`). Linux binaries don't name their build or channel, so those two aren't checked there; the binary's sha256 still ties the map to it;
@@ -256,6 +273,25 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
 
   On Linux that line comes from `<data dir>/runtime/patch-source.txt`.
 
+## Stale maps
+
+A map is a snapshot of what the finders knew when it was made. When a later Cinder adds a plugin that needs a new symbol, the map has no word about it: the symbol is neither in `symbols` nor in `missing`. `mapapply.not_looked_for(map)` lists these names (`cinder_symbols.declared` for the platform, less the map's `symbols` and `missing`), and a map with any is **stale**. A symbol in `missing` was looked for and isn't in the build, so it doesn't make a map stale. This needs nothing new in the map, so it also holds for the maps made before this check.
+
+- **A stale map is used at once.** Everything the map does have works, and only what needs the new symbols is off. Cinder doesn't scan for them: a scan takes minutes and several GB of RAM on every user's PC, and gives one optional feature a few hours earlier than the one rebuild that serves everybody. The exception on Windows is a symbol Cinder can't do without (`cinder_symbols.required`): a map whose finders never looked for one is refused, and the scan runs.
+- **It says so.** The patcher's log (`launcher.log`) names each symbol and what it is for, and says why the feature is off. `build.json` has them in `patch_map.not_looked_for`; on Linux `cinder --status` lists them. The plugin settings page doesn't show it, and `vpcore.log` still says "not in symbol map".
+- **A refreshed map is picked up**:
+  - when Cinder builds or prepares for any reason (a Cinder or Discord update), by comparing with the hosted map as above;
+  - while the map in use is stale, by looking at most every 6 hours (`mapapply.REFRESH_EVERY`) in the background. On Windows the sign-in watcher does it, and the launcher once Discord has started; on Linux the launcher runs `linux.py --refresh-map`. It works from Discord's next start on.
+  - On Windows only `vp-symbols.json` and `build.json` are rewritten (`mapapply.refresh_build`), so Discord may be running. A refreshed map that also changes the byte edits waits in the cache for the next full build.
+- **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
+- **What this doesn't see:**
+  - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one. When a release adds a field for a plugin and no symbol, rebuild the maps by hand.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
+
+To see which published maps to rebuild, run `mappipeline.py stale <tree>`; the job writes the same list to `last-run.json`. How to rebuild one is in [map-schedule.md](map-schedule.md#rebuilding-stale-maps).
+
+Tests: `patcher/tests/test_stale_maps.py`.
+
 ## Hosted maps
 
 The map server serves a static tree at `https://cinder.inimi.dev/maps` (Inimi's inimi.dev server):
@@ -267,6 +303,7 @@ maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for by
 
 - **Making the tree:** `python tools/mappipeline.py publish <maps folder> [<more folders>] --out <tree> [--min-status verified-static] [--to user@host:/path]` (`tools/mappublish.py`).
   - A map is published only when its signature verifies against `PUBLIC_KEY` in `patcher/map_pubkey.py` (an unsigned map, or one signed with another key, never is), its file name is its `map_name`, and its status is at least `--min-status` (default `verified-static`; the order is experimental, verified-static, verified, supported). `.debug.jsonc` files never go out.
+  - A map older than the one in the tree (`made`) is not copied over it, so the job's `maps/` folder can't undo a rebuild.
   - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
   - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. It sends only `index.json` and the maps it lists, each checked again (sha256 as indexed, signed with the key) into a staging folder first; anything else left in the tree, such as a map `publish` refused, stays behind, and an index that doesn't check stops the upload before anything is sent. Nothing is deployed unless `--to` is given.
   - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. The pipeline's own `<out>/index.json` has the same entries.
@@ -274,5 +311,5 @@ maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for by
   - It reads `<base>/index.json`, then the map for this Discord: on Windows `map_name` of the build, channel, platform and arch, if the index lists it as signed; on Linux, which doesn't know the build or channel, the signed entries for its platform and arch whose `files` give the binary's sha256 (at most 3, newest first).
   - The index isn't signed and is only a hint. Map names are rebuilt from the index entry's `discord` values (lowercase letters, digits, `.` and `_` only), never taken as paths; the downloaded map's sha256 must be the index's; and the map is then checked exactly like a local one (signature, `discord` block, and for Linux the binary's hash), and its `discord` block must give the name it was served under.
   - Everything is read in a background thread that is given up after `HOSTED_DEADLINE` (5 s) in all, DNS included, with at most 1 MiB for the index and 16 MiB for a map. Any error (no network, DNS, TLS, HTTP 404/500, a bad index) just means no hosted map.
-  - A hosted map that passes is written to the local cache (`<builds>/maps` or `<data dir>/maps`) as `map_name`, where the next lookup finds it without the network. Only the verified bytes are written.
+  - A hosted map that passes, and supersedes the local one if there is one, is written to the local cache (`<builds>/maps` or `<data dir>/maps`) as `map_name`, where the next lookup finds it. Only the verified bytes are written.
 - Tests: `patcher/tests/test_hosted_maps.py` and `tools/test_mappublish.py` serve their tree from 127.0.0.1; `patcher/tests/conftest.py` turns the default server off for every other test.

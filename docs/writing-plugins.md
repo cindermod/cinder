@@ -97,6 +97,11 @@ Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher
 `native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
 text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
+Phoenix's feature experiments (Windows): a plugin can't force one itself. Core keeps a fixed list
+(`core/experiment_override.h`: experiment, plugin, value), answered while that plugin is on once its
+`native.cpp` calls `experiment_overrides_install()` (`core/experiments.h`; see
+`plugins/pictureInPicture`). Adding to the list is a change to SECURITY.md's experiment overrides:
+ask first; ids about access, rollouts or eligibility are refused.
 
 ## Testing
 
@@ -513,6 +518,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   open channel's server. Asked while Phoenix draws, so keep it fast; answers are kept 3 seconds.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
+- `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
+  Discord would send it at once. Return `true` to put it in the message box instead, or nothing to
+  keep Discord's choice. Windows only for now (2.0.101989). JS has a 100 ms budget for the answer;
+  without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` keeps the message where the client can stop it: on Windows at Enter (the text,

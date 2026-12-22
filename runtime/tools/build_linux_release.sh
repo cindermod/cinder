@@ -19,6 +19,8 @@ else
   node tools/build_plugins.mjs
   python3 tools/embed_js.py
 fi
+# The QuickJS commit, written here: the container's copy has no git to read it from.
+python3 tools/qjs_stamp.py header out/gen/qjs_commit.h
 
 # The container builds in its own copy (/work), so the host's out/obj and out/qjs (host compiler)
 # are neither reused nor overwritten; only libcinder.so comes back.
