@@ -1620,9 +1620,9 @@ choose_phoenix() {
    case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   if ! unbrotli_cmd >/dev/null; then
-      if [ "$os" = macos ]; then cp_h="brew install brotli"; else cp_h=$(pkg_hint brotli); fi
-      die "unpacking Discord's package needs brotli (or node, or on Linux python3): $cp_h"
+   # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
+   if [ "$os" = macos ] && ! unbrotli_cmd >/dev/null; then
+      die "unpacking Discord's package needs brotli (or node): brew install brotli"
    fi
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
       die "$owned_default/Discord.app is there and Cinder did not put it there; it stays. Use it with --phoenix, or move it."
