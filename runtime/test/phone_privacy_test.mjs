@@ -82,7 +82,7 @@ check("and stay it", phone.status("TextReplace").started, false);
     C.sync = sync;
     const { runAs, plugins } = C;
     C.plugins = { find: odd, [Symbol.iterator]: odd };
-    check("the list for the settings", why(() => globalThis.__phone.status()), "Error: Error");
+    check("the list for the settings", why(() => globalThis.__phone.status()), "Error: TypeError, not a function");
     C.plugins = plugins;
     ok("nothing of it in the log", !p.log.some(l => l.includes("SECRET")) && p.log.some(l => /IgnoreActivities: Error, so an activity isn't shown/.test(l)), p.log.join(" | "));
     // The start itself.
