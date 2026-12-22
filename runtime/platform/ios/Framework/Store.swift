@@ -28,8 +28,6 @@ public final class SettingsStore: @unchecked Sendable {
         get { defaults.object(forKey: Self.changeMessages) as? Bool ?? true }
         set { defaults.set(newValue, forKey: Self.changeMessages); onSaved?() }
     }
-    /// Whether there are settings that can't be read. Then nothing is known about any plugin.
-    var isBroken: Bool { lock.withLock { read(); return broken } }
 
     /// Grows with every change, also one that somebody else saved.
     var generation: Int { lock.withLock { read(); return changes } }
