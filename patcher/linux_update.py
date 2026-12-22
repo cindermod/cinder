@@ -318,12 +318,12 @@ def stage(paths, m, fbase, opener=U.open_url):
 
 
 def tick(root, lx, opener=None, now=None, tell=None):
-    """--update-check: one round of check and stage (never an install: Discord is starting)."""
+    """--update-check: check and stage, including requests queued while busy. Never install here."""
     paths = U.Paths(root)
-    now = time.time() if now is None else now
     tell = tell or lx.notify
     opener = opener or U.open_url
     if not release_install(root, lx):
+        now = time.time() if now is None else now
         st = U.load_state(paths)
         if st.get("error") != "installed from a checkout (or by hand): cinder --update updates it":
             st.update(state="idle", checked_at=now, error="installed from a checkout (or by hand): cinder --update updates it")
@@ -331,17 +331,31 @@ def tick(root, lx, opener=None, now=None, tell=None):
         else:
             os.utime(paths.state)   # (the launcher script waits CHECK_EVERY by the file's age)
         return 0
-    try:
-        # one round at a time: the launcher's background check and the Updater page's requests
-        with U.file_lock(os.path.join(root, "update-check.lock"), timeout=0):
-            return _tick(root, lx, paths, opener, now, tell)
-    except TimeoutError:
-        return 0   # another round runs (it takes a request written meanwhile at its end, or the next does)
+    # The launcher, --update-now and the Updater page all share one stage. A second
+    # caller queues its request before trying this lock, so it needn't wait for a download.
+    previous = None
+    while True:
+        with contextlib.ExitStack() as locks:
+            try:
+                locks.enter_context(U.file_lock(os.path.join(root, "update-check.lock"), timeout=0))
+            except TimeoutError:
+                return 0
+            checked_at = time.time() if now is None else now
+            finish_interrupted(root, lx, now=checked_at)
+            request = take_request(paths, checked_at)
+            if previous is not None and not request[0]:
+                return 0   # another caller took it, or it can't be read: don't spin
+            if request != previous:   # coalesce repeated clicks for the same action and offer
+                _tick(root, lx, paths, opener, checked_at, tell, request)
+                previous = request
+        # Look after unlocking. A click before unlock is ours to handle; a later one
+        # can start its own check. Each round takes the exact offer the caller wrote.
+        if not os.path.isfile(paths.request):
+            return 0
 
 
-def _tick(root, lx, paths, opener, now, tell):
-    finish_interrupted(root, lx, now=now)
-    req, scope, newest = take_request(paths, now)
+def _tick(root, lx, paths, opener, now, tell, request):
+    req, scope, newest = request
     cfg = config(paths)
     mode = U.mode_of(cfg)
     st = U.load_state(paths)

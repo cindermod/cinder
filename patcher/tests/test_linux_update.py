@@ -612,6 +612,46 @@ def test_one_round_at_a_time():
 SHOWN = {"version": "0.15.0", "build": NEW}   # what the Updater page sends with Update now and Restart
 
 
+def test_install_clicked_while_busy_finishes_without_another_start():
+    for request, build in ((SHOWN, NEW), (SHOWN, REPLACEMENT), ({}, NEW)):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        click = Web(build=build)
+
+        def install():
+            U.write_json(h.paths.request, {"action": "install", **request})
+            h.tick(click, now=1001 + LU.CHECK_EVERY)   # the check started by the Updater page
+            assert not click.asked and os.path.isfile(h.paths.request)
+
+        w = Racing(install, build=build)
+        h.tick(w, now=1000 + LU.CHECK_EVERY)
+        assert not os.path.exists(h.paths.request)
+        st = h.state()
+        if request == SHOWN and build == NEW:
+            assert st["state"] == "staged" and st["wanted_for"] == SHOWN
+            assert staged_build(h) == NEW
+        else:
+            assert st["state"] == "available" and not st.get("wanted") and not st.get("wanted_for")
+            assert not os.path.exists(h.paths.stage("0.15.0"))
+            assert h.apply(now=1002 + LU.CHECK_EVERY) == 0 and not h.runs
+
+
+def test_a_repeated_click_during_the_follow_up_does_not_start_a_third_check():
+    h = Home("notify")
+    h.tick(Web(), now=1000)
+
+    class DoubleClick(Web):
+        def open(self, url, timeout=60):
+            if url == BASE + "/manifest.json" and self.asked.count(url) < 2:
+                U.write_json(h.paths.request, {"action": "install", **SHOWN})
+            return super().open(url, timeout)
+
+    w = DoubleClick()
+    h.tick(w, now=1000 + LU.CHECK_EVERY)
+    assert w.asked.count(BASE + "/manifest.json") == 2 and not os.path.exists(h.paths.request)
+    assert h.state()["state"] == "staged" and h.state()["wanted_for"] == SHOWN
+
+
 def test_restart_marks_the_release_without_a_check():
     h = Home("notify")
     U.write_json(h.paths.request, {"action": "install", **SHOWN})
