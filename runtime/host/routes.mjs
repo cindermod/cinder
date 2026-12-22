@@ -42,8 +42,6 @@ export const SEE = {
     "POST /channels/:id/typing": ["silentTyping"],
     "POST /channels/:id/messages/:id/ack": [],   // only Cinder's stores, which learn from it what is open
     "POST /channels/:id/attachments": ["anonymiseFileNames"],
-    "PATCH /channels/:id/messages/:id": ["messageLogger"],
-    "DELETE /channels/:id/messages/:id": ["messageLogger"],
     "DELETE /users/@me/relationships/:id": ["relationshipNotifier"],
     "DELETE /users/@me/guilds/:id": ["relationshipNotifier"],
     "DELETE /channels/:id": ["relationshipNotifier"],
