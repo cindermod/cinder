@@ -56,16 +56,33 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
 {   // ---- what is found ----
     check("start() with something in it starts it, whatever is missing", await needs(plugin(`start() { showToast("x"); }, flux: { MESSAGE_CREATE() { } }`, `import { showToast } from "@webpack/common";`)), [[], ["gateway.events", "toast"]]);
     check("the empty start() of a new plugin doesn't", (await needs(plugin(`start() { }, stop() { }, onBeforeMessageSend() { }`)))[0], ["message.send"]);
+    // However it is written, and the same for what runs (js/cinder.js) as for what the settings say.
+    for (const [how, start] of Object.entries({ "start() {}": "start() { }", "an arrow": "start: () => {}", "a function": "start: function () { }", "async": "async start() { }", "an async arrow": "start: async () => { }", "only a comment": "start() { /* nothing yet */ }" })) {
+        const p = await startPhone({ plugins: [write(plugin(`${start}, contextMenus: { message() { } }`, "", "Empty"))], client: ["message.send"] });
+        check(`empty, ${how}: off without menus`, [p.info.plugins[0].needs, p.status("Empty").state, p.status("Empty").started, p.C.host.usable(p.C.plugins.find(x => x.name === "Empty") ?? { name: "Empty" })], [["menu.message"], "no", false, false]);
+    }
+    for (const [how, start] of Object.entries({ "start()": "start() { this.on = 1; }", "an arrow": "start: () => { globalThis.on = 1; }", "an arrow without braces": "start: () => showToast(\"x\")", "async": "async start() { await 1; this.on = 1; }" })) {
+        const p = await startPhone({ plugins: [write(plugin(`${start}, contextMenus: { message() { } }`, `import { showToast } from "@webpack/common";`, "Full"))], client: ["toast"] });
+        check(`something in it, ${how}: on without menus`, [p.info.plugins[0].needs, p.status("Full").state, p.status("Full").started], [[], "yes", true]);
+    }
     check("requires", await needs(plugin(`requires: ["message.send"], start() { addMessagePreSendListener(() => { }); }`, `import { addMessagePreSendListener } from "@api/MessageEvents";`)), [["message.send"], []]);
     check("an import that isn't used doesn't count", await needs(plugin(`contextMenus: { "user-context"() { } }`, `import { openModal } from "@utils/modal"; import { showToast } from "@webpack/common";`)), [["menu.user"], []]);
     check("under another name, from a file next to it, and through a whole module", await needs(plugin(`contextMenus: { "user-context"() { go(); all.RestAPI.get({ url: "/x" }); } }`, `import { go } from "./more"; import * as all from "@webpack/common";`), { "more.ts": `import { showNotification as tell } from "@api/Notifications"; import { UserStore } from "@webpack/common"; export const go = () => { tell({}); UserStore.getUser("1"); fetch("https://example.com"); __native.copy("x"); };` }),
         [["menu.user"], ["clipboard", "fetch", "gateway.events", "notify", "rest"]]);
     check("a part of something imported", (await needs(plugin(`contextMenus: { message() { FluxDispatcher.dispatch({ type: "X" }); MessageActions.jumpToMessage({}); } }`, `import { FluxDispatcher, MessageActions } from "@webpack/common";`)))[1], ["gateway.inject", "navigate"]);
     check("what it asks the host about itself isn't missing", (await needs(plugin(`contextMenus: { message() { if (hostHas("toast")) showToast("x"); } }`, `import { hostHas } from "cinder/host"; import { showToast } from "@webpack/common";`)))[1], []);
+    check("texts and regular expressions are no calls", (await needs(plugin(`tags: ["fetch()", 'open("x")', \`fetch(\${1})\`], find: [/fetch\\("/, /["']open\\(/g], description2: "it's __native.copy(x)", contextMenus: { message() { return <b title="window.open()">fetch() and open()</b>; } }`)))[1], []);
+    check("a real call next to such texts, and inside a template", (await needs(plugin(`contextMenus: { message() { const quote = /"/; const a = "/"; fetch(a); return \`\${open("https://example.com")} fetch\`; } }`)))[1], ["fetch", "links"]);
     check("a method called fetch or open isn't the global one", (await needs(plugin(`contextMenus: { message() { this.fetch(); this.open("x"); } }`)))[1], []);
     check("listeners with their kind", (await needs(plugin(`start() { addHttpInterceptor("block", "POST /science", () => true); addContextMenuPatch("guild-context", () => { }); }`, `import { addHttpInterceptor } from "@api/Http"; import { addContextMenuPatch } from "@api/ContextMenu";`)))[1], ["http.block", "menu.guild"]);
     check("its own part of the settings", (await needs(plugin(`settings: definePluginSettings({ a: { type: OptionType.COMPONENT, component: () => null } }), contextMenus: { message() { } }`)))[1], ["settings.component"]);
     check("a request for a message is message.send's", (await needs(plugin(`httpRequest: { "POST /channels/:id/messages"() { } }`)))[0], ["message.send"]);
+    {   // and it runs with message.send alone
+        const p = await startPhone({ plugins: [write(plugin(`httpRequest: { "POST /channels/:id/messages"(body) { return { ...body, content: body.content + "!" }; } }`, "", "Raw"))], client: ["message.send"] });
+        p.client.state("message.send", "yes");
+        const out = p.client.from("message.send", "message", { kind: "send", channelId: "1", body: { content: "hi" } });
+        check("its handler runs without http.request", [p.status("Raw").state, p.status("Raw").started, out?.body?.content], ["yes", true, "hi!"]);
+    }
     check("a choice needs its place in Discord", (await needs(plugin(`choices: { "gifs.tap": "insert" }`)))[0], ["hook.gifPicker"]);
     check("two choices in one place", (await needs(plugin(`choices: { "forums.layout": "list", "forums.order": "created" }`)))[0], ["hook.forumDefaults"]);
 }
@@ -89,6 +106,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
 }
 {   // ---- mistakes in a plugin stop the build and say what is wrong ----
     check("choices instead of options in a setting", await fails(plugin(`settings: definePluginSettings({ a: { type: OptionType.SELECT, description: "", choices: [{ label: "A", value: 1 }] } })`)), 'the setting "a" is a select without options: [{ label, value }]');
+    check("the same in a hidden setting", await fails(plugin(`settings: definePluginSettings({ a: { type: OptionType.SELECT, description: "", hidden: true, choices: [{ label: "A", value: 1 }] } })`)), 'the setting "a" is a select without options: [{ label, value }]');
     check("a feature that doesn't exist", await fails(plugin(`requires: ["message.sent"]`)), 'there is no feature "message.sent" to require (docs/host-contract.md, "All features")');
     check("a choice that doesn't exist", await fails(plugin(`choices: { "gifs.size": 3 }`)), 'there is no choice "gifs.size" (docs/host-contract.md, "Choices")');
 }

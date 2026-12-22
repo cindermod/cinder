@@ -25,8 +25,10 @@ export function start({ boot, plugins, choices = {} }) {
 
     // What a plugin can't have here: missing, what it doesn't work without; without, what it only loses.
     // A feature that is still being looked for counts as there.
+    // In a test build, a feature that is only tried is there for the plugins it is tried with.
+    const untried = (p, id) => !!link.trial?.[id] && !link.trial[id].includes(p.name);
     function status(p, states) {
-        const lacks = id => states[id] !== "yes" && states[id] !== "starting";
+        const lacks = id => states[id] !== "yes" && states[id] !== "starting" || untried(p, id);
         // A list in needs: one of those is enough (needs.mjs).
         const missing = p.needs.filter(n => [n].flat().every(lacks)).flat(), without = [...p.needs.flat(), ...p.also].filter(id => lacks(id) && !missing.includes(id));
         return { state: p.leftOut ? "never" : missing.length ? "no" : "yes", missing, without };
@@ -48,6 +50,8 @@ export function start({ boot, plugins, choices = {} }) {
     };
     const note = name => { trail[LANE] = name ? numberOf(name) : 0; trail[LANE + 2] = name ? STEP : 0; };
     if (trail) C.noteOwner = note;
+    // What the settings say and what runs come from the same answer, for every plugin in the list.
+    C.host.decidedBy(name => byName.has(name) ? allowed.has(name) : undefined);
     for (const name of boot) load(name);
 
     let syncing = false;
