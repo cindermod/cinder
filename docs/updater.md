@@ -51,13 +51,9 @@ What works on main:
 
 What is still missing (see "Work plan"):
 
-1. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
-   offers a newer release only when a new Discord build arrives (before Discord starts),
-   without modes or rollback (`copy_app` removes `app.old` at once). Branch
-   `feat/linux-self-update` (#206).
-2. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 1.
-   Branch `feat/linux-updater-page` (#207).
-3. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
+1. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows).
+   Branch `feat/linux-updater-page` (#207). The self-update itself is in: see [Linux](#linux).
+2. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
 
 ## The release manifest and channels
 
@@ -106,7 +102,7 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Later, once Inimi has made a signing key: `manifest.json.sig`, an Ed25519 signature of the
+4. Later, once there is a signing key: `manifest.json.sig`, an Ed25519 signature of the
    manifest's bytes, checked against a public key compiled into the launcher. TLS to the release host plus
    SHA-256 protects against a broken download and a hostile network, not against someone who can
    publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a

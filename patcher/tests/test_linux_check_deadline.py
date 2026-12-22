@@ -15,7 +15,9 @@ SECS = 4        # the deadline here (CHECK_NET_SECS)
 MANIFEST = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
     f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nunlisted\tlinux-{a}\tpause\n" for a in ("x86_64", "aarch64"))
 SCAN = """#!/bin/sh
-case "$*" in *--scan-only*) ;; *) exit 0 ;; esac
+# The launcher runs the log cleaner with the same interpreter as the scan.
+if [ "$1" = "$PATCHER/buildinfo.py" ]; then exec "$PYTHON" "$@"; fi
+[ "$1" = "$PATCHER/linux.py" ] && [ "$2" = --scan-only ] || exit 0
 echo scan >>"$T/log"
 [ "$(cat "$T/result")" = ok ] || exit 1
 : >"$T/data/runtime/libcinder.so"
@@ -54,7 +56,7 @@ class World:
         assert "\nCHECK_NET_SECS=10 " in sh
         self.write("data/install.sh", sh.replace("\nCHECK_NET_SECS=10 ", f"\nCHECK_NET_SECS={SECS} "))
         self.write("data/install.conf", f"version=1.0.0\nphoenix={self.path('phoenix')}\ndiscord_build=2.0.0\n")
-        self.launcher = linux.write_launcher({"python": self.path("python"), "cli": "linux.py", "phoenix": self.path("phoenix/discord"),
+        self.launcher = linux.write_launcher({"python": self.path("python"), "cli": os.path.join(PATCHER, "linux.py"), "phoenix": self.path("phoenix/discord"),
                                               "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, data)
 
     def path(self, name):
@@ -84,7 +86,8 @@ class World:
     def start(self, path=None):
         """Seconds until Discord was started."""
         env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY") and not k.startswith(("XDG_", "CINDER"))}
-        env.update(T=self.tmp, HOME=self.path("home"), TMPDIR=self.path("tmp"), PATH=path or self.path("bin") + ":" + env["PATH"])
+        env.update(PYTHON=sys.executable, PATCHER=PATCHER, T=self.tmp, HOME=self.path("home"),
+                   TMPDIR=self.path("tmp"), PATH=path or self.path("bin") + ":" + env["PATH"])
         t0 = time.monotonic()
         subprocess.run(["sh", self.launcher, LINK], env=env, timeout=40, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL)

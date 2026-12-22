@@ -161,9 +161,8 @@ export default function Install() {
           <div>
             <SetupHeading system="macOS" />
             <p className="mac-access">
-              <strong>Apple silicon and Discord Stable only.</strong> The source is private.
-              You need repository access to review the code or run setup from a checkout.
-              If you don’t have access, wait for the public installer.
+              <strong>Apple silicon and Discord Stable only.</strong> No public installer is available yet.
+              You can review the code on GitHub and run setup from a checkout.
             </p>
             <fieldset className="methods">
               <legend>Installation method</legend>
