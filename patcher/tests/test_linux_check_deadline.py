@@ -154,7 +154,8 @@ def test_the_normal_discord_opens_when_the_scan_fails_too():
             w.net(STALL)
             secs = w.start(w.tools(*without))
             said, told = ([], []) if without else (["notify Getting Discord ready. It opens in a moment."],
-                                                   ["notify Starting Discord without it. Details: cinder --status"])
+                                                   ["notify Starting Discord without it. Details: "
+                                                    + linux.cinder_command({"launcher": w.launcher}) + " --status"])
             assert w.log() == [*said, "scan", *told, f"discord stock {LINK}"]
             return secs
     for without in ((), ("notify-send",)):
