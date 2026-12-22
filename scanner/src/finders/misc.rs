@@ -2,6 +2,7 @@
 //! `_lx_viewport`, `_lx_scroll_handle`, `_lx_rail_items`, `_lx_listener_fields`,
 //! `_lx_request_frame_force` (phxpatch.py).
 use super::util::{bre, one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
+use crate::dis::Ins;
 use crate::miss;
 use std::collections::{BTreeSet, HashMap};
 
@@ -39,18 +40,15 @@ impl Counter {
     }
 }
 
-/// `_lx_hitbox_is_hovered`: Hitbox::is_hovered, the most called leaf that looks the hitbox id up in
-/// the Window's hit test SmallVec.
+/// `_lx_hitbox_is_hovered`: Hitbox::is_hovered, the most called function that first compares the
+/// hitbox id with the Window's captured hitbox (see is_hovered_shape). Its neighbour
+/// should_handle_scroll looks the id up in the same hit test, but has no captured hitbox and also
+/// says yes under elements that block the mouse for everything but the scroll wheel.
 fn hitbox_is_hovered(s: &Scan) -> R<u64> {
     let r = s.memo("_lx_hitbox_is_hovered", || {
         let mut cands: Vec<(usize, u64)> = Vec::new();
-        for &f in s.lx_scan(r"\x48\x83\xf9\x09", Some(0x80), Some(0x18)).keys() {
-            let ins = s.lx_body(f, None)?;
-            if ins.iter().any(|x| x.mnemonic == "mov" && x.op_str == "rdx, qword ptr [rdi]")
-                && ins.iter().any(|x| x.mnemonic == "cmp" && rmatch(r"^qword ptr \[rsi \+ r\w+\], rdx$", &x.op_str).is_some())
-            {
-                cands.push((s.lx_ncallers(f), f));
-            }
+        for &f in s.lx_scan(r"\x83\xbe....\x01", Some(0x200), Some(0x10)).keys() {
+            if is_hovered_shape(&s.lx_body(f, None)?) { cands.push((s.lx_ncallers(f), f)); }
         }
         cands.sort_by(|a, b| b.cmp(a));
         if cands.is_empty() || cands[0].0 < 20 || (cands.len() > 1 && cands[1].0 * 2 > cands[0].0) {
@@ -60,6 +58,19 @@ fn hitbox_is_hovered(s: &Scan) -> R<u64> {
         Ok(cands[0].1)
     })?;
     Ok(*r)
+}
+
+/// Window::captured_hitbox is an Option<HitboxId> {tag: u32, id: u64}: `mov ID, [rdi]; cmp dword
+/// [rsi + C], 1; ...; cmp [rsi + C + 8], ID`, then the hit test's SmallVec of 8 ids (`cmp LEN, 9`).
+fn is_hovered_shape(ins: &[Ins]) -> bool {
+    let head = &ins[..ins.len().min(12)];
+    let Some(id) = head.iter().filter(|x| x.mnemonic == "mov")
+        .find_map(|x| rmatch(r"^(r\w+), qword ptr \[rdi\]$", &x.op_str).map(|m| m[1].to_string())) else { return false };
+    let Some(tag) = head.iter().filter(|x| x.mnemonic == "cmp")
+        .find_map(|x| rmatch(r"^dword ptr \[rsi \+ (0x[0-9a-f]+)\], 1$", &x.op_str).map(|m| int16(&m[1]))) else { return false };
+    let captured = format!("qword ptr [rsi + {}], {id}", py_hex(tag + 8));
+    head.iter().any(|x| x.mnemonic == "cmp" && x.op_str == captured)
+        && ins.iter().any(|x| x.mnemonic == "cmp" && rmatch(r"^r\w+, 9$", &x.op_str).is_some())
 }
 
 /// `_lx_scroll_handle_new`: gpui's ScrollHandle::new().
@@ -283,4 +294,38 @@ pub fn request_frame_force(s: &Scan) -> R<Fields> {
         miss!("request_frame_force: {} is outside the options' flag bytes", py_hex(off));
     }
     Ok(vec![("request_frame_force".into(), off)])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ins(text: &str) -> Vec<Ins> {
+        text.split("; ").map(|l| {
+            let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+            Ins { address: 0, size: 1, mnemonic: m.into(), op_str: o.into() }
+        }).collect()
+    }
+
+    /// 2.0.101989's Hitbox::is_hovered, up to the hit test's length check.
+    const IS_HOVERED: &str = "mov rcx, qword ptr [rdi]; cmp dword ptr [rsi + 0x1d20], 1; jne 0x166b3247; mov al, 1; \
+        cmp qword ptr [rsi + 0x1d28], rcx; je 0x166b32aa; mov rdx, qword ptr [rsi + 0x4348]; mov rax, qword ptr [rsi + 0x4350]; \
+        cmp rdx, 9; jb 0x166b329c; mov rdi, qword ptr [rsi + 0x4308]; mov rdx, qword ptr [rsi + 0x4310]; test rax, rax";
+    /// And its neighbour should_handle_scroll, which clicks must not use.
+    const SHOULD_HANDLE_SCROLL: &str = "mov rcx, qword ptr [rsi + 0x4348]; cmp rcx, 9; jb 0x166b33f3; mov rcx, qword ptr [rsi + 0x4310]; \
+        mov rsi, qword ptr [rsi + 0x4308]; test rcx, rcx; je 0x166b33ff; mov rdx, qword ptr [rdi]; shl rcx, 3; add rcx, -8; \
+        xor edi, edi; cmp qword ptr [rsi + rdi], rdx; sete al; je 0x166b33f2; cmp rcx, rdi; lea rdi, [rdi + 8]; jne 0x166b33e0; ret ";
+
+    #[test]
+    fn is_hovered_is_told_from_should_handle_scroll() {
+        assert!(is_hovered_shape(&ins(IS_HOVERED)));
+        assert!(!is_hovered_shape(&ins(SHOULD_HANDLE_SCROLL)));
+        for (from, to) in [("[rsi + 0x1d28], rcx", "[rsi + 0x1d30], rcx"),    // not the id beside the tag
+                           ("[rsi + 0x1d28], rcx", "[rsi + 0x1d28], rdx"),    // compared with something else
+                           ("[rsi + 0x1d20], 1", "[rsi + 0x1d20], 2"),
+                           ("cmp rdx, 9", "cmp rdx, 5")] {                    // another SmallVec
+            assert!(IS_HOVERED.contains(from));
+            assert!(!is_hovered_shape(&ins(&IS_HOVERED.replace(from, to))), "{from} -> {to}");
+        }
+    }
 }
