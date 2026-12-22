@@ -14,8 +14,11 @@
 //   voice_sound_play (0x9b7d674) and voice_sound_loop (0x9b7bafc), found by _voice_sounds, are the
 //   voice engine's bundled sounds in a call (join, leave, ..), volume f32 in stack slot 9 and 5.
 // Soundboard and entrance sounds use another function and keep their volume, as with Vencord.
-// While the plugin is on, the volume is Phoenix's times the setting / 100 (the player's also kept
-// within [0, 1]); at 100 (or unset) Phoenix's call goes through unchanged.
+// While the plugin is on, a sound's amplitude is Phoenix's times the setting / 100, as in Vencord:
+// at 50 it is half. Phoenix squares the volume it is given, so its volume is multiplied by the
+// square root of the setting / 100 (for_square); not yet for the ring, whose curve is not measured
+// (for_ring). The player's volume is also kept within [0, 1]. At 100 (or unset) Phoenix's call goes
+// through unchanged.
 #include <windows.h>
 #include <atomic>
 #include <cmath>
@@ -37,36 +40,58 @@ play_t g_play_orig = nullptr;
 
 constexpr const char* kPlugin = "NotificationVolume";
 
-// The setting as a factor, re-read only when the settings change. 100, unset or not a number:
-// no change (Vencord's default).
-std::atomic<unsigned> g_gen{~0u};
-std::atomic<float> g_factor{1.0f};
+// The settings' generation (high half) and the factor read at it (low half, a float's bits), in one
+// value: two threads reading at once can't leave one's factor under the other's generation.
+std::atomic<u64> g_cache{0xffffffffull << 32};
 
-void refresh() {
-    unsigned gen = cinder_settings_generation();
-    if (g_gen.load(std::memory_order_acquire) == gen) return;
-    nlohmann::json v = cinder_setting(kPlugin, "notificationVolume");
-    double pct = v.is_number() ? v.get<double>() : 100.0;
-    if (!std::isfinite(pct)) pct = 100.0;
-    pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
-    g_factor.store((float)(pct / 100.0), std::memory_order_relaxed);
-    g_gen.store(gen, std::memory_order_release);
+// The setting / 100: the share of Phoenix's amplitude to leave. Re-read only when the settings
+// change, so a sound takes the settings lock once. 1 (no change) while the plugin is off; 100, unset
+// or not a number too (Vencord's default).
+float factor() {
+    const u64 gen = cinder_settings_generation();   // before the values: a change after it is read next time
+    u64 cached = g_cache.load(std::memory_order_acquire);
+    float f;
+    if (cached >> 32 == gen) {
+        const uint32_t bits = (uint32_t)cached;
+        memcpy(&f, &bits, 4);
+        return f;
+    }
+    double pct = 100.0;
+    if (cinder_plugin_enabled(kPlugin, false)) {
+        nlohmann::json v = cinder_setting(kPlugin, "notificationVolume");
+        if (v.is_number()) pct = v.get<double>();
+        if (!std::isfinite(pct)) pct = 100.0;
+        pct = pct < 0 ? 0 : pct > 100 ? 100 : pct;
+    }
+    f = (float)(pct / 100.0);
+    uint32_t bits;
+    memcpy(&bits, &f, 4);
+    g_cache.store(gen << 32 | bits, std::memory_order_release);
+    return f;
 }
 
-bool enabled() { return cinder_plugin_enabled(kPlugin, false); }
+// What to multiply Phoenix's volume v by, so that f of the amplitude is left. Phoenix squares the
+// volume: with v times f, the recorded peaks against 100 were 0.25 at 50 and 0.0626 at 25, the same
+// for join, leave, mute and unmute (2.0.101989). With the square root it is (v * sqrt(f))^2 =
+// v^2 * f, whatever v is. sound_play played mute and unmute, voice_sound_play join and leave;
+// voice_sound_loop is not measured by itself, but is the same engine's volume.
+float for_square(float f) { return std::sqrt(f); }
 
-// A volume times the factor; negative or NaN: silent.
+// The same for the ring's command (sound_send), not measured below 100 yet: taken as linear. If it
+// turns out squared too, this returns for_square(f).
+float for_ring(float f) { return f; }
+
+// A volume times what one of the two above gave; negative or NaN: silent.
 float scaled(float volume, float f) {
     float v = volume * f;
     return v >= 0.0f ? v : 0.0f;
 }
 
 u64 __fastcall play_hook(u64 a1, u64 a2, u64 a3, float volume, u64 a5, u64 a6, u64 a7, u64 a8) {
-    if (!enabled()) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
-    refresh();
-    float f = g_factor.load(std::memory_order_relaxed);
+    float f = factor();
     if (f == 1.0f) return g_play_orig(a1, a2, a3, volume, a5, a6, a7, a8);
-    float v = scaled(volume, f);
+    // (the limit is Phoenix's own top: a volume up to 1 never reaches it, as the root is under 1)
+    float v = scaled(volume, for_square(f));
     return g_play_orig(a1, a2, a3, v > 1.0f ? 1.0f : v, a5, a6, a7, a8);
 }
 
@@ -80,12 +105,10 @@ constexpr size_t kSlot9 = 9 * 8, kSlot5 = 5 * 8;   // stack slot n is at entry r
 void* g_tramps[kKinds] = {};
 
 // Runs before Phoenix's function. The caller writes the volume anew for each call (the finders
-// check it), so changing it in place reaches this call only. No upper limit: the factor is at most
-// 1, so it is never louder than Phoenix's, whatever scale the voice engine takes.
+// check it), so changing it in place reaches this call only. No upper limit: it is multiplied by at
+// most 1, so it is never louder than Phoenix's, whatever scale the voice engine takes.
 void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintptr_t, uintptr_t entry_rsp) {
-    if (!enabled()) return;
-    refresh();
-    float f = g_factor.load(std::memory_order_relaxed);
+    float f = factor();
     if (f == 1.0f) return;
     uint8_t* at = nullptr;
     if (kind == kSend) {
@@ -100,7 +123,7 @@ void __cdecl on_sound(uintptr_t kind, uintptr_t rcx, uintptr_t, uintptr_t, uintp
     if (!at) return;
     float v;
     memcpy(&v, at, 4);
-    v = scaled(v, f);
+    v = scaled(v, kind == kSend ? for_ring(f) : for_square(f));
     memcpy(at, &v, 4);
 }
 
