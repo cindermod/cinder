@@ -467,7 +467,7 @@ def main(argv=None):
         why = None if a.unchecked else mapshape.why_not(
             os.path.basename(a.map), {**m, "signature": None} if isinstance(m, dict) else m, ("verified-static", "verified", "supported"))
         if why:
-            print(f"{a.map}: {why}: nothing was written", file=sys.stderr)
+            print(mapshape.shown(f"{a.map}: {why}: nothing was written"), file=sys.stderr)
             return 1
         m = sign_map(m, load_signing_key(a.key))
         with open(a.out or a.map, "w", encoding="utf-8") as f:

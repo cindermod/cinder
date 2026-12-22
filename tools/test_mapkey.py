@@ -278,8 +278,10 @@ def test_only_maps_like_the_ones_cinders_tools_make_are_signed(tmp_path, monkeyp
                     ("stable-win-x64-2.0.9.json", a_map("2.0.9", "verified-static"))):
         (d / name).write_text(json.dumps(m))
     (d / "deep.json").write_text("[" * 100000)
+    (d / "status.json").write_text(json.dumps({**channel, "status": "\x1b[2J"}))
     assert mp.main(["sign", "--all", str(d)]) == 1
     out = capsys.readouterr().out
+    assert "\x1b" not in out
     assert "krisp-host-check isn't what the patcher does" in out and out.count(": signed") == 1
     signed = [n for n in range(1, 10) if (p := d / f"stable-win-x64-2.0.{n}.json").exists() and json.loads(p.read_text())["signature"]]
     assert signed == [9]
