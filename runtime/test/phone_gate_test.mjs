@@ -427,23 +427,19 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("texts can't be promised yet", [ships(), ships(["file names", "typing", "tracking", "activities"]), ships(["file names", "message text"])], ["ships", "ships", "X: protects \"message text\", which can't be promised yet"]);
 }
 {   // ---- a fault of ours while a request is looked at: it waits, or is stopped ----
-    const odd = () => { throw Error("odd"); }, files = [{ id: "0", filename: MINE, file_size: 1 }];
-    // What can't be read at all, and what can't be read only the first time.
-    const once = value => { let n = 0; return () => n++ ? value : odd(); };
-    for (const [what, get] of [["never", () => odd], ["only the second time", () => once(1)]]) {
-        const b = await begin();
-        check(`typing, read ${what}`, [await b.end(http(b.p).post({ url: "/channels/1/typing", body: Object.defineProperty({}, "x", { enumerable: true, get: get() }) })), b.leaks()], [204, []]);
-        await b.end(http(b.p).post({ url: "/science", body: Object.defineProperty({ events: [{ type: "x" }] }, "x", { enumerable: true, get: get() }) }));
-        check(`tracking, read ${what}`, b.leaks(), []);
-        await b.end(http(b.p).post({ url: "/channels/1/attachments", body: Object.defineProperty({ files }, "x", { enumerable: true, get: get() }) }));
-        check(`the list of files, read ${what}: no name gets out`, b.leaks(), []);
-    }
-    // The fault is in telling a plugin that only watches.
-    const w = await begin(); const post = w.p.discord.r(PATH).HTTP;
-    ok("there is something to send with", typeof post.post === "function");
-    for (const name of NAMES) w.p.setPlugin(name, false);
-    await spin(w.p);
-    check("nothing on: the same request is Discord's own matter", [await w.end(http(w.p).post({ url: "/channels/1/typing", body: Object.defineProperty({}, "x", { enumerable: true, get: once(1) }) })), w.leaks()], [204, ["typing"]]);
+    // Something of Cinder's own only watches these requests, and the first look at the body fails.
+    const once = () => { let n = 0; return Object.defineProperty({ files: [{ id: "0", filename: MINE, file_size: 1 }] }, "x", { enumerable: true, get() { if (!n++) throw Error("odd"); return 1; } }); };
+    const watched = async options => {
+        const b = await begin(options), { addHttpInterceptor } = b.p.shim("@api/Http");
+        for (const route of ["POST /channels/:id/attachments", "POST /channels/:id/typing"]) addHttpInterceptor("request", route, () => { });
+        await spin(b.p);
+        return b;
+    };
+    const b = await watched({ crashed: NAMES });
+    check("the list of files waits, and the user is asked", [await b.end(http(b.p).post({ url: "/channels/1/attachments", body: once() })), b.server.sent, b.d.alerts.length], ["waits", [], 1]);
+    check("typing is stopped", [await b.end(http(b.p).post({ url: "/channels/1/typing", body: once() })), b.leaks()], [204, []]);
+    const c = await watched({ plugins: [] });
+    check("nothing is on: they are Discord's own matter", [await c.end(http(c.p).post({ url: "/channels/1/attachments", body: once() })), await c.end(http(c.p).post({ url: "/channels/1/typing", body: once() })), c.d.alerts.length], [200, 200, 0]);
 }
 {   // ---- 3. Discord has renamed something ----
     const b = await begin({ upload: { renamed: true } });
