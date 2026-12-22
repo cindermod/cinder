@@ -1,0 +1,195 @@
+# Working on Cinder
+
+Use these instructions to run Cinder from a checkout. For packaged builds, see the
+[installer guide](install.md). For plugin work, you can [start with a local test](writing-plugins.md#your-first-plugin)
+without a Discord installation.
+
+## Repository tour
+
+| Folder | What lives here |
+| --- | --- |
+| [launcher](../launcher/) | The everyday launcher. It finds Phoenix, prepares Cinder when needed and starts the client. |
+| [patcher](../patcher/) | The tools that identify a Discord build and prepare Cinder’s copy. See [Discord updates](discord-updates.md) for what changes between builds. |
+| [runtime](../runtime/) | The native runtime and JavaScript plugin host. On Windows the runtime builds as `vpcore.dll` with C++ and MSVC. |
+| [runtime/core](../runtime/core/) | Startup in `vpcore.cpp`, settings, probes and the plugin registry in `plugins.cpp`. |
+| [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
+| [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
+| [scanner](../scanner/) | The Rust scanner used on Linux. |
+| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. |
+| [tools](../tools/) | Build inspection tools, version management and commit title checks. |
+| [docs](./) | Design notes, compatibility information, testing and development guides. |
+
+Keep Discord binaries, generated builds, string dumps, reference checkouts and sandbox
+output out of git. This includes `_ref/`, `analysis/`, `build/` and `sandbox-out*/`.
+
+## Get the source
+
+Install Git and clone the repository with its submodules.
+
+```sh
+git clone --recursive https://github.com/cindermod/cinder.git
+cd cinder
+```
+
+If you already have a checkout, run `git submodule update --init --recursive` at its root.
+Start with a working Phoenix installation for your account. Check
+[which desktop builds are available](https://cinder.inimi.dev/builds) if you are unsure.
+
+## Windows
+
+Use x64 Windows, Python 3.9 or newer, Node.js with npm and MSVC with the C++ desktop
+tools. Check the Visual Studio path in [build.cmd](../runtime/build.cmd) against your installation.
+Start in PowerShell at the root of [your checkout](#get-the-source).
+
+If you already installed a packaged build, skip the last command and use
+`launcher\Cinder.cmd` directly. Both builds use the same Start menu shortcut name.
+
+```powershell
+python -m pip install -r patcher/requirements-scan.txt
+.\runtime\build.cmd
+python launcher\cinder.py --install-shortcut
+```
+
+Open **Cinder** from the Start menu or run `launcher\Cinder.cmd`. The shortcut points into
+your checkout. To stop using the source build, quit Cinder and open regular Discord.
+Remove the Start menu shortcut only if you created it for this checkout. This leaves your local settings and builds
+in place.
+
+### Startup and recovery
+
+1. The launcher checks `install-state\phoenix.toml` for the current build under
+   `%LOCALAPPDATA%\Discord\phoenix-<version>`.
+2. It prepares a copy in `%LOCALAPPDATA%\Cinder\builds\phoenix-<version>` if the old
+   copy is missing or stale. It compares the app, runtime, patcher and access
+   settings with `build.json`. It keeps the two most recent builds by default.
+3. It starts the prepared copy. The runtime checks the build against its symbol map.
+   If preparation fails, the launcher offers regular Discord instead. It remembers
+   failed builds until an input changes or you retry with `--retry`.
+
+Look in `%LOCALAPPDATA%\Cinder\launcher.log` if startup fails. Open **Cinder** in User
+Settings or press **Ctrl+Shift+F10**. Settings live in `%LOCALAPPDATA%\Cinder\settings.json`.
+**Backup & Restore** can export a backup or import one from Cinder or Vencord.
+
+### Launcher options
+
+Run `python launcher\cinder.py --help` for the full list.
+
+| Option | Effect |
+| --- | --- |
+| `--force` | Rebuild even if the cached build looks current. |
+| `--build-only` | Prepare the build without starting Discord or showing dialogs. |
+| `--out DIR` | Choose where to keep builds. |
+| `--runtime DLL` | Use a particular runtime build. |
+| `--keep N` | Set how many builds to retain. |
+| `-- <args>` | Pass the remaining arguments to Discord. |
+
+The temporary `--app-access` option is for test accounts only. It is off by default,
+the shortcut never sets it and a normal launch rebuilds without it.
+
+### Development loop
+
+For a separate build in the checkout’s `build/` directory, use `python patcher\update.py`.
+It accepts `--force`, `--out DIR`, `--version 2.0.x` and `--runtime DLL`. The build
+includes `vp-symbols.json`. Keep that file with its matching build.
+
+Run the launcher tests from the repository root.
+
+```powershell
+python -m pip install -r patcher/requirements-test.txt
+python -m pytest launcher\tests
+```
+
+For just the launcher checks, run `python launcher\tests\test_launcher.py`.
+
+## Linux
+
+The source installer needs an existing x86-64 Phoenix build, GCC and G++ with C++20,
+Node.js 18 or newer, npm, Python 3.9 or newer, Git and Rust 1.85 or newer with Cargo.
+The script prints package suggestions for apt, pacman, dnf and zypper.
+
+From [your checkout](#get-the-source), run the installer. The example keeps existing
+menu entries and links. Omit `--desktop-id none` to let Cinder manage them instead.
+To select a specific Phoenix installation, add `--phoenix ~/Applications/discord-phoenix`
+with the path to your copy.
+
+```sh
+./install-linux.sh --desktop-id none
+cinder --status
+```
+
+If your shell cannot find `cinder`, try `~/.local/bin/cinder --status`. Use `--bindir`
+to choose a different launcher directory. Run `cinder` to start the client.
+
+### Where files go
+
+The script builds the runtime and Rust scanner and runs `python3 patcher/linux.py --install`.
+It copies `libcinder.so`, `cinder-scan` and the Python launcher files into
+`~/.local/share/cinder/app`. The installed copy can run without the checkout.
+Use `--dev` for development to load `runtime/out/libcinder.so` directly from the checkout.
+
+The launcher looks for Phoenix using `--phoenix`, then `CINDER_PHOENIX`, then common
+locations under your home folder and `/opt`. These include `~/Applications`,
+`~/.local/share`, `~/.local/opt`, `~/opt` and `~/Downloads`. Give it either the directory
+containing `discord-packaging.json` or an executable there. It searches again if the copy moves.
+
+The default desktop ID is `com.discord.libdiscord`. The installer saves replaced menu
+entries and sets the `discord://` handler. Pass `--desktop-id ID` to use another ID or
+`--desktop-id none` to leave the menu alone. Cinder restores its handler while running
+if Phoenix changes it.
+
+### Launcher commands
+
+| Command | What it does |
+| --- | --- |
+| `cinder [ARGS...]` | Start Discord with Cinder. Pass a link or other arguments through to Discord. |
+| `cinder --status` | Show paths, versions and the last scan result. |
+| `cinder --doctor` | Check desktop helpers and get package suggestions. |
+| `cinder --rescan` | Repeat the automatic scan. |
+| `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
+| `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
+| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
+| `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
+| `cinder --retry` | Clear remembered startup failures and try again. |
+
+### Startup and recovery
+
+Cinder loads its shared library with `LD_PRELOAD` in the main process only. The launcher
+uses `CINDER_TARGET` to leave helper processes alone. It caches the scan by hash in
+`~/.local/share/cinder/symbols-cache.json` and scans again when Discord or Cinder changes.
+
+A scan failure or a two-minute timeout starts regular Discord. Two failed scans of the
+same build, or two crashes within 90 seconds of startup, can keep Cinder off until
+an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
+reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
+update Phoenix first. The next launch checks the new build.
+
+A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
+before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
+
+Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
+Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
+[runtime/platform/linux](../runtime/platform/linux/) includes the desktop helpers.
+The doctor checks notification, clipboard, dialog, URL and network support.
+
+Linux supports JavaScript plugins, settings, themes, chat bar buttons, REST requests
+and incoming and outgoing event rewrites. Instant delivery, message decorations,
+context menus, slash commands and toasts are still missing. Check the [plugin table](../PROGRESS.md) and `cinder --status` for specifics.
+For incremental builds, sanitizers and native tests, see [building and testing](building.md).
+
+## macOS
+
+Use an Apple silicon Mac with Xcode command line tools, Node.js, npm and Python 3.
+From [your checkout](#get-the-source), build the runtime and package it with the installer.
+Use a fresh virtual environment outside the repository.
+
+```sh
+python3 -m venv "$HOME/.venvs/cinder-build"
+source "$HOME/.venvs/cinder-build/bin/activate"
+python -m pip install numpy capstone pyinstaller
+bash runtime/platform/mac/build.sh
+PYTHON="$(command -v python)" bash installer/mac/build.sh
+```
+
+Open `installer/out/mac/CinderInstaller.dmg`. See the [Mac guide](mac-install.md)
+for installation, shortcuts, switching back to regular Discord and removal.
+The [build notes](mac-install.md#building) describe the other output files.

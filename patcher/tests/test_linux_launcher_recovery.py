@@ -33,6 +33,7 @@ if sys.argv[1] == "--scan-only":
 def home(tmp_path):
     root = tmp_path / "test home with ' and $"
     backup = root / "app.prev" / "patcher" / "linux.py"
+    root.mkdir(mode=0o700)
     backup.parent.mkdir(parents=True)
     backup.write_text(CLI)
     (root / "install.sh").write_text("exit 99\n")
