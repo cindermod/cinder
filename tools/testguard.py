@@ -14,9 +14,13 @@ conftest.py fails the test (without pytest: the run) for it.
 A path can also be relative to an open folder (dir_fd, as shutil.rmtree uses it on Linux and macOS). Then that
 folder counts and never the current one, and when it can't be found out, the change is refused.
 
+A link in the folder may lead out of it. Deleting or renaming the link is fine, that touches only the link. What
+goes through it (writing, chmod, utime and so on, unless called with follow_symlinks=False) counts for its target.
+
 Not covered: what other programs do that a test starts. They get the same folders in their environment.
 """
 import atexit
+import functools
 import os
 import shutil
 import site
@@ -35,10 +39,17 @@ _made_here = False
 _WRITES = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 # audit event: which of its arguments are paths that get changed, each with the argument that holds its dir_fd
 _CHANGES = {
-    "os.remove": ((0, 1),), "os.rmdir": ((0, 1),), "os.mkdir": ((0, 2),), "os.rename": ((0, 2), (1, 3)), "os.link": ((1, 3),),
+    "os.remove": ((0, 1),), "os.rmdir": ((0, 1),), "os.mkdir": ((0, 2),), "os.rename": ((0, 2), (1, 3)), "os.link": ((0, 2), (1, 3)),
     "os.symlink": ((1, 2),), "os.truncate": ((0, None),), "os.chmod": ((0, 2),), "os.chown": ((0, 3),), "os.utime": ((0, 3),),
+    "os.chflags": ((0, None),), "os.setxattr": ((0, None),), "os.removexattr": ((0, None),),
     "shutil.rmtree": ((0, 1),), "_winapi.CopyFile2": ((1, None),), "_winapi.CreateJunction": ((1, None),),
 }
+# the ones that change what a link points to, with that argument. (os.link: a second name for a file outside
+# would let everything after it write there.)
+_THROUGH = {("os.truncate", 0), ("os.chmod", 0), ("os.chown", 0), ("os.utime", 0), ("os.chflags", 0), ("os.setxattr", 0),
+            ("os.removexattr", 0), ("os.link", 0), ("_winapi.CopyFile2", 1)}
+# Their audit events don't tell follow_symlinks, so these are wrapped to know it.
+_TELL = ("chmod", "chown", "utime", "chflags", "setxattr", "removexattr", "link", "lchmod", "lchown", "lchflags")
 _NEVER = {"winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "winreg.DeleteValue", "winreg.LoadKey", "os.startfile"}
 _DEVICES = {os.path.normcase(p) for p in (os.devnull, "NUL", "/dev/null", "/dev/tty", "CONOUT$", "CONIN$")}
 
@@ -84,20 +95,19 @@ def _inside(full):
     return entry.startswith(_repo + os.sep) and any(p in ("__pycache__", ".pytest_cache") for p in entry[len(_repo):].split(os.sep))
 
 
-def _follows_out(full):
-    """Opening a link to write changes the file it points to."""
-    return os.path.islink(full) and not _inside(os.path.realpath(full))
-
-
-def _check(event, path, dir_fd=None, opens=False):
+def _check(event, path, dir_fd=None, through=False):
     try:
         full = _full(path, dir_fd)
     except (OSError, ValueError) as e:
         _refuse(event, f"{os.fsdecode(path)} (the folder it is in can't be found out: {e})")
     if event == "os.mkdir" and os.path.isdir(full):
         return          # makes nothing: makedirs(exist_ok=True) on a folder that is there
-    if not _inside(full) or opens and _follows_out(full):
+    if not _inside(full):
         _refuse(event, full)
+    if through or full.endswith("/"):       # (link/ is the folder it leads to)
+        target = os.path.realpath(full)
+        if not _inside(target):
+            _refuse(event, f"{full} (a link to {target})")
 
 
 def _check_handle(event, fd):
@@ -114,7 +124,9 @@ def _check_handle(event, fd):
         _refuse(event, full)
 
 
-_opening = threading.local()       # .how: what _open knows about the os.open that runs in this thread
+# About the call that runs in this thread. .how: what _open knows about an os.open. .link_itself: it was told
+# not to follow links. Without that a link is taken to be followed.
+_call = threading.local()
 _real_open = os.open
 
 
@@ -122,13 +134,37 @@ def _open(path, flags, mode=0o777, *, dir_fd=None):
     """os.open. Its audit event doesn't tell the dir_fd, so a path relative to one is checked here."""
     how = "current folder"
     if dir_fd is not None and flags & _WRITES and not os.path.isabs(_plain(path)):
-        _check("open", path, dir_fd, opens=True)
+        _check("open", path, dir_fd, through=True)
         how = "checked"
-    _opening.how = how
+    _call.how = how
     try:
         return _real_open(path, flags, mode, dir_fd=dir_fd)
     finally:
-        _opening.how = None
+        _call.how = None
+
+
+def _tell(name):
+    """os.<name>, noting for the hook whether it changes a link itself or what the link points to."""
+    real = getattr(os, name)
+    default = not name.startswith("lch") and (name != "chmod" or os.name != "nt")
+
+    @functools.wraps(real)
+    def call(*args, **kw):
+        _call.link_itself = not kw.get("follow_symlinks", default)
+        try:
+            return real(*args, **kw)
+        finally:
+            _call.link_itself = False
+    return call
+
+
+def _replace(name, new):
+    """Puts new in the place of os.<name>, also where shutil and others ask what it can do."""
+    real = getattr(os, name)
+    for can in (os.supports_dir_fd, os.supports_fd, os.supports_follow_symlinks):
+        if real in can:
+            can.add(new)
+    setattr(os, name, new)
 
 
 def _refuse(event, what):
@@ -146,18 +182,19 @@ def _hook(event, args):
         if os.path.normcase(_plain(path)) in _DEVICES:
             return
         if mode is None and _open in os.supports_dir_fd:       # os.open, which can have a dir_fd
-            how = getattr(_opening, "how", None)
+            how = getattr(_call, "how", None)
             if how == "checked":
                 return
             if how is None and not os.path.isabs(_plain(path)):
                 _refuse(event, f"{os.fsdecode(path)} (not opened through os.open, so its folder can't be found out)")
-        _check(event, path, opens=True)
+        _check(event, path, through=True)
     elif event in _CHANGES:
         for i, at in _CHANGES[event]:
             if isinstance(args[i], int):
                 _check_handle(event, args[i])
             else:
-                _check(event, args[i], args[at] if at is not None and at < len(args) else None)
+                through = (event, i) in _THROUGH and not getattr(_call, "link_itself", False)
+                _check(event, args[i], args[at] if at is not None and at < len(args) else None, through)
     elif event in _NEVER:
         _refuse(event, args[1] if len(args) > 1 else args)
     elif event == "subprocess.Popen":
@@ -222,8 +259,10 @@ def start():
     _root, _repo = os.path.normcase(os.path.realpath(ROOT)), os.path.normcase(os.path.realpath(REPO))
     _environment(ROOT)
     if os.open in os.supports_dir_fd:
-        os.open = _open
-        os.supports_dir_fd.add(_open)
+        _replace("open", _open)
+    for name in _TELL:
+        if hasattr(os, name):
+            _replace(name, _tell(name))
     sys.addaudithook(_hook)
     return ROOT
 

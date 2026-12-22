@@ -6,6 +6,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -270,6 +271,151 @@ def test_up_from_a_link_is_where_the_link_leads(two, refusal):
         with pytest.raises(PermissionError):
             change()
     assert len(refusal()) == 2 and (outside / "f").read_text() == "outside"
+
+
+# --- links in the folder that lead out of it
+
+def details(path):
+    """Everything about a file that one of the calls below changes. (ctime: also what was set to the same again.)"""
+    st = os.stat(path)
+    try:
+        names = os.listxattr(path) if hasattr(os, "listxattr") else ()
+    except OSError:
+        names = ()           # no attributes on this file system
+    return (st.st_mode, st.st_size, st.st_nlink, st.st_mtime_ns, st.st_ctime_ns, getattr(st, "st_flags", 0),
+            {n: os.getxattr(path, n) for n in names}, path.read_text())
+
+
+def write_through(link, mode):
+    with open(link, mode) as f:
+        f.write("new")
+
+
+# (link: own/link, which leads to outside/f. own: its folder, own_fd: the handle of that.)
+THROUGH = {
+    "truncate": lambda link, own, own_fd: os.truncate(link, 1),
+    "chmod": lambda link, own, own_fd: os.chmod(link, 0o600),
+    "chmod by handle": lambda link, own, own_fd: os.chmod("link", 0o600, dir_fd=own_fd),
+    "chown": lambda link, own, own_fd: os.chown(link, os.getuid(), os.getgid()),
+    "utime": lambda link, own, own_fd: os.utime(link, (1, 1)),
+    "utime by handle": lambda link, own, own_fd: os.utime("link", (1, 1), dir_fd=own_fd),
+    "open w": lambda link, own, own_fd: write_through(link, "w"),
+    "open a": lambda link, own, own_fd: write_through(link, "a"),
+    "open r+": lambda link, own, own_fd: write_through(link, "r+"),
+    "os.open": lambda link, own, own_fd: write(link, 0, None),
+    "os.open by handle": lambda link, own, own_fd: write("link", os.O_TRUNC, own_fd),
+    "write_text": lambda link, own, own_fd: link.write_text("new"),
+    "touch": lambda link, own, own_fd: link.touch(),
+    "copyfile": lambda link, own, own_fd: shutil.copyfile(own / "f", link),
+    "copy": lambda link, own, own_fd: shutil.copy(own / "f", link),
+    "copy2": lambda link, own, own_fd: shutil.copy2(own / "f", link),
+    "copymode": lambda link, own, own_fd: shutil.copymode(own / "f", link),
+    "copystat": lambda link, own, own_fd: shutil.copystat(own / "f", link),
+    "shutil.chown": lambda link, own, own_fd: shutil.chown(link, os.getuid(), os.getgid()),
+    "second name": lambda link, own, own_fd: os.link("link", "second", src_dir_fd=own_fd, dst_dir_fd=own_fd, follow_symlinks=True),
+    "second name of the target": lambda link, own, own_fd: os.link(os.path.realpath(link), own / "second"),
+}
+if hasattr(os, "setxattr"):
+    THROUGH["setxattr"] = lambda link, own, own_fd: os.setxattr(link, "user.new", b"x")
+    THROUGH["removexattr"] = lambda link, own, own_fd: os.removexattr(link, "user.old")
+if hasattr(os, "chflags"):
+    THROUGH["chflags"] = lambda link, own, own_fd: os.chflags(link, 1)       # UF_NODUMP
+
+
+@handles
+@pytest.mark.parametrize("name", THROUGH)
+@pytest.mark.parametrize("steps", [1, 2])
+def test_nothing_goes_out_through_a_link(two, refusal, monkeypatch, name, steps):
+    own, outside, own_fd, _ = two
+    target, link = outside / "f", own / "link"
+    os.symlink(target if steps == 1 else "between", link)
+    if steps == 2:
+        os.symlink(target, own / "between")
+    attributes = True
+    with monkeypatch.context() as m:
+        m.setattr(testguard, "_check", lambda *a, **k: None)
+        if hasattr(os, "setxattr"):
+            try:
+                os.setxattr(target, "user.old", b"x")
+            except OSError:
+                attributes = False
+    time.sleep(0.05)         # so that a change shows in the file's times
+    before = details(target)
+    with pytest.raises(PermissionError):
+        THROUGH[name](link, own, own_fd)
+    assert refusal() and details(target) == before
+    if "xattr" in name and not attributes:
+        pytest.skip("refused as it should be, but no attributes on this file system to show the opposite")
+    # the control: without the guard the same call does change the file outside
+    with monkeypatch.context() as m:
+        m.setattr(testguard, "_check", lambda *a, **k: None)
+        THROUGH[name](link, own, own_fd)
+    assert details(target) != before
+
+
+@handles
+def test_a_folder_behind_a_link_is_outside_too(two, refusal):
+    own, outside, _, _ = two
+    os.symlink(outside / "d", own / "link")
+    def now():
+        st = os.stat(outside / "d")
+        return st.st_mode, st.st_ctime_ns, tree(outside)
+    time.sleep(0.05)
+    before = now()
+    for path in (own / "link", f"{own}/link/", f"{own}/link/."):
+        with pytest.raises(PermissionError):
+            os.chmod(path, 0o700)
+    with pytest.raises(PermissionError):
+        shutil.copy(own / "f", own / "link")         # into the folder
+    assert len(refusal()) == 4 and now() == before
+
+
+@handles
+def test_the_link_itself_may_be_changed(two, refusal):
+    own, outside, own_fd, _ = two
+    target, link, other = outside / "f", own / "link", own / "other"
+    time.sleep(0.05)
+    before = details(target)
+    os.symlink(target, link)
+    os.utime(link, (1, 1), follow_symlinks=False)
+    assert os.lstat(link).st_mtime == 1
+    os.utime("link", (2, 2), dir_fd=own_fd, follow_symlinks=False)
+    os.chown(link, os.getuid(), os.getgid(), follow_symlinks=False)
+    os.lchown(link, os.getuid(), os.getgid())
+    if os.chmod in os.supports_follow_symlinks:
+        try:
+            os.chmod(link, 0o700, follow_symlinks=False)
+        except (NotImplementedError, OSError) as e:
+            assert not isinstance(e, PermissionError)       # Linux has no mode of a link's own
+    shutil.copyfile(link, other, follow_symlinks=False)
+    shutil.copystat(link, other, follow_symlinks=False)
+    assert os.readlink(other) == str(target) and os.lstat(other).st_mtime == 2
+    os.rename(link, own / "renamed")
+    os.replace(own / "f", own / "renamed")                  # in the place of the link, not into its target
+    assert not (own / "renamed").is_symlink()
+    os.unlink("other", dir_fd=own_fd)
+    os.symlink(target, own / "d" / "link")
+    os.symlink(outside / "d", own / "d" / "folder")
+    shutil.rmtree(own / "d")
+    assert not (own / "d").exists() and not refusal() and details(target) == before and (outside / "d" / "f").exists()
+    # and the next call without follow_symlinks=False counts for the target again
+    os.symlink(target, link)
+    with pytest.raises(PermissionError):
+        os.utime(link, (1, 1))
+    assert len(refusal()) == 1 and details(target) == before
+
+
+@handles
+def test_a_link_that_stays_inside_may_be_followed(two, refusal):
+    own, outside, _, _ = two
+    os.symlink("d/f", own / "link")
+    before = tree(outside)
+    os.chmod(own / "link", 0o600)
+    os.utime(own / "link", (1, 1))
+    os.truncate(own / "link", 1)
+    assert (own / "d" / "f").read_text() == "o"
+    shutil.copy2(own / "f", own / "link")
+    assert (own / "d" / "f").read_text() == "own" and not refusal() and tree(outside) == before
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' registry")
