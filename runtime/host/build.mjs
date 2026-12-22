@@ -43,21 +43,48 @@ async function bundleFolder(folder, first, last, options) {
 }
 
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
-// none can: { what, "message.send": [routes], "http.request": [...], "http.block": [...] }.
-function protects(p, MESSAGES) {
-    if (typeof p.protects !== "string" || !p.protects) return undefined;
-    const routes = Object.keys(p.httpRequest ?? {}), found = {
+// The routes of a message and of an edit.
+const MESSAGES = contract.protects["message text"].on["message.send"];
+// What a plugin protects, in words of contract.json (definePlugin({ protects })), and what of it the plugin does where:
+// { words, on: { feature: routes } }. Exactly that waits when it can't do its work, also before any plugin runs, or
+// when none can, so a client has to know it. A word that isn't there, or a plugin that does nothing for a word, never ships.
+export function protects(p) {
+    if (p.protects === undefined) return undefined;
+    const words = p.protects, wrong = text => { throw new Error(`${p.name}: protects ${text}`); };
+    if (!Array.isArray(words) || !words.length) wrong(`must be a list with some of: ${Object.keys(contract.protects).join(", ")}`);
+    const routes = Object.keys(p.httpRequest ?? {}), does = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
-    return { what: p.protects, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
+    const on = {};
+    for (const word of words) {
+        if (!Object.hasOwn(contract.protects, word)) wrong(`"${word}", which contract.json doesn't have`);
+        let any = false;
+        for (const [feature, list] of Object.entries(contract.protects[word].on)) for (const route of list) {
+            if (!does[feature]?.includes(route)) continue;
+            any = true;
+            if (!(on[feature] ??= []).includes(route)) on[feature].push(route);
+        }
+        if (!any) wrong(`"${word}", but it does nothing for that`);
+    }
+    if ((p.onBeforeMessageSend || p.onBeforeMessageEdit) && !words.includes("message text")) wrong("something and changes texts: say \"message text\" too");
+    return { words, on };
 }
+// Whether what a plugin protects in messages is only their files, so one without never waits for it.
+const onlyFiles = words => words.includes("file names") && !words.includes("message text");
 
-// plugins: runtime()'s info.plugins
-const guards = plugins => plugins.filter(p => p.protects).map(({ name, needs, protects }) => ({ name, needs: needs.filter(n => !Array.isArray(n)), ...protects }));
-export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,
+// What Discord's side has to know of them. plugins: runtime()'s info.plugins.
+function guardsOf(plugins) {
+    const guards = plugins.filter(p => p.protects && !p.leftOut).map(({ name, needs, protects: words, holds }) =>
+        ({ name, what: words.join(", "), needs: needs.filter(n => !Array.isArray(n)), on: holds, files: onlyFiles(words) }));
+    // The runtime says of a route that what protects there runs, not which plugin does.
+    for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
+        if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/http.js)`);
+    return guards;
+}
+export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards(plugins))});`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
 
 const SELECT = 4;   // OptionType in js/cinder.js
@@ -112,18 +139,21 @@ export async function runtime(only) {
         return phone.C.plugins.at(-1);
     });
     const described = new Map(JSON.parse(phone.C.describe()).map(d => [d.name, d]));
-    const { fields, menus, startsItself, messageRoutes } = phone.C.host;
+    const { fields, menus, startsItself } = phone.C.host;
     const list = wanted.map((folder, i) => {
         const p = made[i], about = described.get(p.name), wrong = text => { throw new Error(`plugins/${folder}: ${text}`); };
         for (const [key, o] of Object.entries(p.settings?.def ?? {})) if (o.type === SELECT && !o.options?.length) wrong(`the setting "${key}" is a select without options: [{ label, value }]`);
         for (const c of Object.keys(p.choices ?? {})) if (!contract.choices[c]) wrong(`there is no choice "${c}" (docs/host-contract.md, "Choices")`);
         for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
         const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
-        const needs = needsOf(p, code[folder], { fields, menus, startsItself, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
+        const guard = protects(p);
+        // A file gets its name in its upload, whatever message.send does.
+        const guarding = Object.keys(guard?.on ?? {}).filter(f => f !== "message.send" || !onlyFiles(guard.words));
+        const needs = needsOf(p, code[folder], { fields, menus, startsItself, guarding, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
         // What is left out isn't shipped.
         const leftOut = isLeftOut(folder);
         if (leftOut) delete modules[`plugin:${folder}`];
-        return { folder, ...about, ...needs, protects: protects(p, messageRoutes), leftOut, note: decided.notes[folder] };
+        return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder] };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });
