@@ -430,6 +430,14 @@ const timeout = () => { now += 4500; C.tick(); };
     const slots = (ch, files) => { const r = parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))); return (r === "(original)" ? files : r.files).map(f => f.filename); };
     const answer = (ch, list) => C.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
     const send = (ch, atts, nonce = String(nonces++)) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { nonce, attachments: atts })))?.attachments ?? []).map(a => a.filename);
+    // file endings: 1 to 5 letters or digits or a known longer one, ".tar.*" whole; the rest is name
+    {
+        const names = ["Contract v1.2 Anna Svensson", "backup.tar.gz", ".anna", "photo.JPEG", "db.sqlite3", "notes.longending", "plain"];
+        const got = slots(90, names.map((filename, i) => ({ id: String(i), filename })));
+        const ending = f => f.replace(/^[0-9bdfhjkmnpqrstvwxz]+/, "");
+        check("endings: only real ones stay (no '.2 Anna Svensson', no '.anna')", got.map(ending), ["", ".tar.gz", "", ".JPEG", ".sqlite3", "", ""]);
+        check("... and nothing of the names is left", got.some(f => /Anna|Svensson|anna|Contract|longending|backup|notes/.test(f)), false);
+    }
     // a phone host: the message names the file by id and file name only, after Discord's answer and
     // a settings change
     const [p1] = slots(5, [{ id: "0", filename: "cat.jpg" }]);
