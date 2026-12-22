@@ -1,0 +1,82 @@
+// ui/redraw_plan.h: what each frame redraws for the requests made since the last one, as
+// ui/modal.cpp's frame hook asks it. Built and run by test/redraw_plan_test.sh.
+#include <atomic>
+#include <cstdio>
+#include <string>
+#include <thread>
+#include "ui/redraw_plan.h"
+
+static int g_checks = 0, g_failed = 0;
+#define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
+
+// The next n frames: W whole window (always with the page's view), p page, c chat pane, s Workspace, - none.
+static std::string frames(RedrawPlan& plan, int n) {
+    std::string s;
+    for (int i = 0; i < n; i++) {
+        if (i) s += ' ';
+        RedrawFrame f = plan.next();
+        if (f.window) { CHECK(f.page && !f.pane && !f.workspace); s += 'W'; continue; }
+        if (f.page) s += 'p';
+        if (f.pane) s += 'c';
+        if (f.workspace) s += 's';
+        if (!f.any()) s += '-';
+    }
+    return s;
+}
+
+int main() {
+    RedrawPlan plan;
+    CHECK(frames(plan, 2) == "- -");
+
+    // A change on Cinder's own page never redraws the whole window, and is one frame however often
+    // it was asked for before that frame.
+    plan.want_page();
+    CHECK(frames(plan, 3) == "p - -");
+    for (int i = 0; i < 20; i++) plan.want_page();
+    CHECK(frames(plan, 3) == "p - -");
+
+    plan.want_pane();
+    CHECK(frames(plan, 2) == "c -");
+
+    // What waits for a render runs in the first frame; the second shows what it made.
+    plan.want_workspace();
+    CHECK(frames(plan, 3) == "s s -");
+    plan.want_window();
+    CHECK(frames(plan, 3) == "W W -");
+
+    // A click that needs both: the page alone first, then everything.
+    plan.want_window();
+    plan.want_page();
+    CHECK(frames(plan, 4) == "p W W -");
+
+    // Different narrow requests share a frame.
+    plan.want_page();
+    plan.want_pane();
+    plan.want_workspace();
+    CHECK(frames(plan, 3) == "pcs s -");
+
+    // A request during another's frames starts its count again.
+    plan.want_window();
+    CHECK(frames(plan, 1) == "W");
+    plan.want_window();
+    CHECK(frames(plan, 3) == "W W -");
+
+    // From another thread: whatever was changed before a request is seen by a frame that redraws for it.
+    std::atomic<int> value{0};
+    std::atomic<bool> done{false};
+    std::thread asker([&] {
+        for (int i = 1; i <= 20000; i++) { value.store(i, std::memory_order_relaxed); plan.want_page(); }
+        done = true;
+    });
+    int shown = 0;
+    for (;;) {
+        bool last = done.load();
+        if (plan.next().page) shown = value.load(std::memory_order_relaxed);
+        else if (last) break;
+    }
+    asker.join();
+    CHECK(shown == 20000);
+
+    printf("%d checks, %d failed\n", g_checks, g_failed);
+    return g_failed ? 1 : 0;
+}

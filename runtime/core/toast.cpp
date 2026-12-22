@@ -14,6 +14,9 @@
 #include "core/smolstr.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
+#ifdef __linux__
+void modal_redraw_any();   // ui/modal.cpp
+#endif
 #include <windows.h>
 #include "core/seh.h"
 #include "MinHook.h"
@@ -94,5 +97,9 @@ void toast_show(const std::string& text, int kind) {
         g_pending = true;
     }
     vp_log("toast: queued \"%.40s\"", text.c_str());
+#ifdef __linux__
+    modal_redraw_any();   // the UI thread renders (and so drains) on the next frame
+#else
     native_page_request_redraw();   // the UI thread renders (and so drains) on the next frame
+#endif
 }

@@ -1,0 +1,49 @@
+#pragma once
+// What the next frames redraw on Linux, apart from Phoenix so test/redraw_plan_test.cpp runs it.
+// ui/modal.cpp's frame hook asks next() before every frame; the requests come from any thread.
+//
+// A whole-window redraw (gpui's force_render) renders and paints all of Phoenix again, which takes
+// tens of milliseconds even on a fast machine. So a change that only Cinder's own page or modal
+// shows asks for that view alone, and a whole-window redraw is for what may show anywhere.
+#include <atomic>
+
+struct RedrawFrame {
+    bool window = false;      // force the frame: every view
+    bool page = false;        // notify the view Cinder draws in (an open modal's Workspace, the settings view)
+    bool pane = false;        // notify the chat pane
+    bool workspace = false;   // notify the Workspace: any draw will do (what waits runs inside a render)
+    bool any() const { return window || page || pane || workspace; }
+};
+
+class RedrawPlan {
+public:
+    // The first of a request's frames runs what waits for a render, the next shows what that made.
+    static constexpr int kWindowFrames = 2, kWorkspaceFrames = 2;
+
+    void want_window() { window_ = kWindowFrames; }
+    void want_page() { page_ = 1; }
+    void want_pane() { pane_ = 1; }
+    void want_workspace() { workspace_ = kWorkspaceFrames; }
+
+    // UI thread, once a frame. The narrow redraws go first: after a click that needs both, the
+    // switch moves in this frame and the rest of the window follows in the next ones.
+    RedrawFrame next() {
+        RedrawFrame f;
+        f.page = take(page_);
+        f.pane = take(pane_);
+        f.workspace = take(workspace_);
+        // Phoenix's cached views may outlive a forced frame, so Cinder's is notified with it.
+        if (!f.any() && take(window_)) f.window = f.page = true;
+        return f;
+    }
+
+private:
+    // One frame of n. A request meanwhile sets n to its full count again; at worst one of its frames
+    // is taken off, and this frame, which has not started, counts as it.
+    static bool take(std::atomic<int>& n) {
+        if (n.load(std::memory_order_relaxed) <= 0) return false;
+        n.fetch_sub(1, std::memory_order_acq_rel);
+        return true;
+    }
+    std::atomic<int> window_{0}, page_{0}, pane_{0}, workspace_{0};
+};
