@@ -215,6 +215,16 @@ bool entity_alive(const uint8_t* h) {
     }
 }
 
+// 1 built, 0 not (native pages are off), -1 a fault.
+int build_tree_guarded(const nlohmann::json* tree, void* out) {
+    SEH_TRY {
+        return native_tree_build(*tree, out, &ui_inject_add_press) ? 1 : 0;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+bool empty_guarded(void* out) {
+    SEH_TRY { return native_empty_element(out); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
 double g_build_ms = 0, g_build_max = 0;   // CINDER_DIAG: render_modal's own time (frame_diag)
 uint32_t g_build_n = 0;
 bool g_frame_diag = false;   // CINDER_DIAG (Linux: set in modal_install)
@@ -241,13 +251,22 @@ void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* ap
         if (it != g_open_modals.end()) key = it->second.key;
     }
     // Always write an element: the layer draws whatever this returns.
-    static const nlohmann::json empty = nlohmann::json::parse(R"({"t":"div","dir":"col","st":{},"c":[]})");
     if (!key.empty() && native_page_build_modal(key, out, window, app)) return out;
     std::shared_ptr<const nlohmann::json> tree;
-    if (!key.empty()) tree = ui_inject_slot("modal:" + key);
+    static bool faulted = false;   // UI thread: a tree that faulted once is not built every frame
+    if (!key.empty() && !faulted) tree = ui_inject_slot("modal:" + key);
     native_tree_set_context(app, window);   // text inputs in the modal
-    if (!tree || !native_tree_build(*tree, out, &ui_inject_add_press)) native_tree_build(empty, out, &ui_inject_add_press);
+    int built = tree ? build_tree_guarded(tree.get(), out) : 0;
     native_tree_set_context(nullptr, nullptr);
+    if (built == 1) return out;
+    if (built < 0) {
+        faulted = true;
+        vp_log("modal: building %s faulted, plugins' modals stay empty", key.c_str());
+    }
+    if (!empty_guarded(out)) {
+        static bool told = false;
+        if (!told) { told = true; vp_log("modal: an empty element faulted too"); }   // nothing valid to hand back
+    }
     return out;
 }
 

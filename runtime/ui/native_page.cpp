@@ -3520,6 +3520,17 @@ bool native_tree_build(const nlohmann::json& node, void* any_out, void (*click)(
     return true;
 }
 
+// An empty box in any_out, also after a fault turned the native pages off: a modal that is open, or an
+// element already in a message, still has to hand Phoenix an element then, and one it never got is
+// memory nobody has set. Needs only the two functions every element begins and ends with.
+bool native_empty_element(void* any_out) {
+    if (!any_out || !g_fn[F_DIV] || !g_fn[F_DIV_INTO_ANY]) return false;
+    DivBuf d;
+    fn<DivNew>(F_DIV)(d.b, &kLoc);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any_out, d.b);
+    return true;
+}
+
 // any = column [any, node] (after) or [node, any].
 bool native_tree_wrap(void* any, const nlohmann::json& node, bool after, void (*click)(uint8_t* div, uint64_t id),
                       bool horizontal) {
