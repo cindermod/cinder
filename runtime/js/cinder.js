@@ -69,6 +69,7 @@
         ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
+        ["text.replyName", "", "The name in the line above a reply, of the message it answers"],
         ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
         ["text.dmRow", "", "Text after a name in the list of private chats"],
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
@@ -85,6 +86,7 @@
         ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
         ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
         ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["choices", "", "What Discord decides differently while a plugin is on: values from a fixed list, not code"],
         ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
         ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
     ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
@@ -190,13 +192,14 @@
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
-        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
         userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
         // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
+        choices: "choices",
     };
     function entryFeatures(p) {
         const out = new Set();
@@ -266,6 +269,9 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    // A host may set __cinder.noteOwner: told whose code runs, around every call, for its crash notes
+    // (docs/crash-notes.md). Desktop doesn't.
+    let noteOwner = null;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
@@ -274,7 +280,8 @@
     function runAs(o, fn, self, ...args) {
         const prev = owner;
         owner = o ?? null;
-        try { return fn.apply(self, args); } finally { owner = prev; }
+        noteOwner?.(owner);
+        try { return fn.apply(self, args); } finally { owner = prev; noteOwner?.(prev); }
     }
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
@@ -1260,14 +1267,29 @@
         if (marker) return marker;
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
-        return !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+        return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+    }
+    let spoken = "";   // the label that iconOf last gave instead of an icon
+
+    // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
+    function joinText(nodes) {
+        let out = "", wasLabel = false;
+        for (const n of nodes) {
+            spoken = "";
+            const t = textOf(n), isLabel = t !== "" && t === spoken;
+            if (!t) continue;
+            if (out && (isLabel || wasLabel) && !/\s$/.test(out) && !/^\s/.test(t)) out += isLabel && wasLabel ? ", " : " ";
+            out += t;
+            wasLabel = isLabel;
+        }
+        return out;
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).
     function textOf(node) {
         if (node == null || node === false || node === true) return "";
         if (typeof node === "string" || typeof node === "number") return String(node);
-        if (Array.isArray(node)) return node.map(textOf).join("");
+        if (Array.isArray(node)) return joinText(node);
         if (typeof node === "object") {
             const p = node.props ?? {};
             if (node.type === "svg" || node.type === "phoenix-icon") return iconOf(node);
@@ -1845,6 +1867,7 @@
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
+        set noteOwner(fn) { noteOwner = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,
@@ -2127,6 +2150,20 @@
                     const r = runAs(p.name, p.messageAuthorName, p, raw, name);
                     if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
                 } catch (e) { report(`${p.name} messageAuthorName`, e); }
+            }
+            return "";
+        },
+
+        // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
+        messageReplyName(answeredJson, name, replyJson) {
+            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+            for (const p of plugins) {
+                if (!p.started || typeof p.messageReplyName !== "function") continue;
+                try {
+                    const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} messageReplyName`, e); }
             }
             return "";
         },
