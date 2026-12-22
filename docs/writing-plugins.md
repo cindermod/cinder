@@ -208,6 +208,20 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 | Built-in | `src/plugins/<name>/index.tsx` | `runtime/plugins/<name>/index.tsx` (bundled into `vpcore.dll` by `runtime\build.cmd`, `libcinder.so` by `runtime/build.sh`) |
 | User | `src/userplugins/<name>/` | `%LOCALAPPDATA%\Cinder\userplugins\<name>.js` or `<name>\index.js` (plain JS, ES module) |
 
+**Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
+imports has changed. A yes counts from the next start of Discord. The plugins that were in the folder
+when Cinder began to ask count as allowed. The answers are in `user-plugins.json` next to
+`settings.json`. A user plugin:
+- is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
+- is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
+  code is gone after a restart;
+- can import files that it names in quotes (`"./helper.js"`). A path put together while it runs
+  (`import("./" + name)`) is refused, because nobody was asked about that file;
+- can't use the name of a built-in plugin.
+
+With `CINDER_JS_DIR` set ([below](#trying-a-change-in-discord-without-a-runtime-build)) Cinder doesn't ask, so
+you can change your plugin and just restart.
+
 Built-in plugins are compiled with esbuild (TypeScript + JSX), like Vencord's build. User plugins
 are loaded as-is, so they must be JavaScript (no JSX: call `Menu.MenuItem({ id, label, action })`).
 When a plugin needs native hooks (drawing into Phoenix's UI every frame, work on every keystroke),

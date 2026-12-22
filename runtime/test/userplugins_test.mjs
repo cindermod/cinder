@@ -1,0 +1,112 @@
+// Node test: plugins from the user plugins folder. The question before one runs
+// (js/cinder/userplugins.js), and that such a plugin is only on when the user switched it on.
+// Which files are asked about: test/user_plugins_test.cpp.
+// Run: node runtime/test/userplugins_test.mjs (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const settings = new Map([["Cinder.welcomeSeen", "true"]]);
+let clock = 1000;
+async function session(questions, { modal = true, bar = true } = {}) {
+    const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
+    const C = bootCinder({
+        now: () => clock,
+        settingGet: (p, k) => settings.get(p + "." + k),
+        settingSet: (p, k, v) => { settings.set(p + "." + k, v); return true; },
+        pluginEnabled: (name, def) => settings.get(name + ".enabled") ?? def,
+        modalOpen: key => { if (modal) dialogs.push(key); return modal; },
+        modalClose: key => { slots.delete("modal:" + key); C.modalClosed(key); },
+        uiSet: (slot, json) => slots.set(slot, json),
+        noticeShow: (id, message, button) => { if (bar) notices.push({ id, message, button }); return bar; },
+        notify: (title, body, id) => { notifications.push({ title, body, id }); return true; },
+        toast: text => { toasts.push(text); return true; },
+        userPluginQuestions: () => JSON.stringify(questions),
+        userPluginAnswer: (key, sha, yes) => {
+            answers.push([key, sha, yes]);
+            questions = questions.filter(q => q.key !== key);
+            return true;
+        },
+    });
+    await bundle("@api/Notices", { imports: BOOT_IMPORTS });
+    const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
+    const tree = () => JSON.parse(slots.get("modal:cinder-user-plugin") || "null");
+    const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
+    return { C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions, q]; C.userPluginsChanged(); } };
+}
+const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+const text = t => nodes(t).map(x => x.s ?? "").join(" ");
+const click = (s, label) => {
+    const button = nodes(s.tree()).find(x => x.click && text(x).trim() === label);
+    ok("button: " + label, !!button);
+    if (button) s.C.uiClick(button.click, 0);
+};
+const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", changed: false };
+const changed = { key: "bar/index.js", sha256: "22", file: "bar", name: "BarPlugin", changed: true };
+
+// ---- the question
+let s = await session([fresh, changed]);
+check("nothing is asked before Discord is connected", s.dialogs, []);
+s.ready();
+check("one question at a time", s.dialogs, ["cinder-user-plugin"]);
+ok("new: which file, and what a plugin can do",
+    ["Run foo.js?", "read your messages", "in your name", "anybody on the internet", "trust the person"].every(x => text(s.tree()).includes(x)), text(s.tree()));
+check("showing it is no answer", s.answers, []);
+click(s, "Allow");
+check("Allow: yes for exactly these files", s.answers, [["foo.js", "11", true]]);
+ok("Allow: says when it starts", s.toasts.at(-1)?.includes("next time you open Discord"));
+await s.wait(500);
+ok("then the next one: changed, by the plugin's name", text(s.tree()).includes("BarPlugin has changed"), text(s.tree()));
+click(s, "Keep it off");
+check("Keep it off: no", s.answers.at(-1), ["bar/index.js", "22", false]);
+await s.wait(500);
+check("no more questions", s.dialogs.length, 2);
+
+s = await session([fresh]);
+s.ready();
+globalThis.__native.modalClose("cinder-user-plugin");
+await s.wait(500);
+s.ready();
+check("closed without an answer: nothing saved, not asked twice in a session", [s.answers, s.dialogs.length], [[], 1]);
+s.ask(changed);
+check("one switched on later is asked about", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [2, true]);
+
+s = await session([]);
+s.ready();
+check("nothing to ask", [s.dialogs, s.notices], [[], []]);
+
+// ---- without windows: the notice bar, then a notification
+s = await session([fresh], { modal: false });
+s.ready();
+ok("the notice bar asks", s.notices[0]?.message.includes("Run foo.js?") && s.notices[0].message.includes("read your messages"), JSON.stringify(s.notices));
+s.C.noticeEvent(s.notices[0].id, "dismiss");
+check("Dismiss is no answer", s.answers, []);
+s = await session([fresh], { modal: false });
+s.ready();
+s.C.noticeEvent(s.notices[0].id, "button");
+check("its button: yes", s.answers, [["foo.js", "11", true]]);
+s = await session([fresh], { modal: false, bar: false });
+s.ready();
+for (const n of s.notifications) s.C.notificationEvent?.(n.id, "click");
+check("a click on a notification never allows", s.answers, []);
+
+// ---- what a user plugin says about itself
+s = await session([]);
+s.C.definePlugin({ name: "BuiltIn", required: true, authors: [] });
+s.C.beginUser();
+const started = [];
+s.C.definePlugin({ name: "Pushy", required: true, hidden: true, enabledByDefault: true, authors: [], start() { started.push("Pushy"); }, flux: { READY() { } } });
+let caught = "";
+try { s.C.definePlugin({ name: "BuiltIn", authors: [] }); } catch (e) { caught = e.message; }
+const about = JSON.parse(s.C.endUser());
+ok("a built-in plugin's name can't be taken", caught.includes("duplicate"), caught);
+check("endUser: only what the file defined, and that it wanted to be on", about.map(p => [p.name, p.wantsOn, p.flux]), [["Pushy", true, ["READY"]]]);
+check("not required, not on by default, not hidden", [about[0].required, about[0].enabledByDefault, about[0].hidden], [false, false, false]);
+check("a built-in one keeps all of that", JSON.parse(s.C.describe()).filter(p => p.name === "BuiltIn").map(p => [p.required, p.enabledByDefault]), [[true, true]]);
+s.C.sync();
+check("off until the user switches it on", started, []);
+settings.set("Pushy.enabled", true);
+s.C.sync();
+check("switched on", started, ["Pushy"]);
+s.C.definePlugin({ name: "Late", enabledByDefault: true, authors: [], start() { started.push("Late"); } });
+s.C.sync();
+check("one defined later, from a timer, is a user's as well", started, ["Pushy"]);
+done();
