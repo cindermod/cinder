@@ -52,6 +52,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | Plugin | Note |
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
+| `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
 | `volumeBooster` | Louder than 200% is only for this phone. Your account keeps 200%. |
 
 <!-- /decided -->

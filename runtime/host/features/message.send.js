@@ -15,16 +15,14 @@
 // Nothing of a message comes here while nobody wants to see it: the client also hears listening([kinds]), "send"
 // and "edit", and only asks about those. While no plugin that is on reads messages (host.contents), it gives the body
 // without what the user wrote and without the names of files ({ bare: true }), and takes only the other fields back.
+import { guardBodies, problem } from "./lib/checks.js";
 import { read } from "./lib/http.js";
+import { forget, message as names } from "./lib/names.js";
 
 const ROUTES = {
     send: { route: "POST /channels/:id/messages", path: m => `/channels/${m.channelId}/messages` },
     edit: { route: "PATCH /channels/:id/messages/:id", path: m => `/channels/${m.channelId}/messages/${m.messageId}` },
 };
-
-// Discord's limit for an account, or for one with Nitro. Discord has checked what the user typed, not
-// what the plugins made of it. A longer original shows that the account has the higher one.
-const LIMIT = 2000, NITRO_LIMIT = 4000;
 
 const same = (a, b) => [a, b].every(o => Object.keys(o).every(k => JSON.stringify(a[k]) === JSON.stringify(b[k])));
 
@@ -40,17 +38,22 @@ export default host => {
         return (b >>> 0) * 2097152 + (a >>> 11);
     };
 
-    // The answer for a message m, with what Discord wouldn't take left out.
+    // The answer for a message m. What Discord wouldn't take is left out already, plugin by plugin (lib/checks.js).
     function check(m, out, session) {
         if (out.cancel) { host.report("cancelled"); return out; }
-        if (m.body.bare && out.body) { delete out.body.content; delete out.body.attachments; }
+        if (m.body.bare) {
+            if (out.body) { delete out.body.content; delete out.body.attachments; }
+            if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
+            host.report("changed");
+            return out;
+        }
+        if (m.body.attachments) out = { body: { ...out.body ?? m.body, attachments: names(m.channelId, m.body.attachments, (out.body ?? m.body).attachments) } };
         // The runtime gives a new body also when nothing in it changed.
         if (!out.body || same(out.body, m.body)) { host.report("same"); return {}; }
-        if (m.body.bare) { host.report("changed"); return out; }
+        // Only by a fault of ours. Then nobody knows any more what a plugin protected.
+        const why = problem(`req:${ROUTES[m.kind].route}`, JSON.stringify(m.body), JSON.stringify(out.body));
+        if (why) { host.report(why); return isGuarded() ? { cancel: true } : {}; }
         const { content } = out.body, before = m.body.content;
-        if (typeof content !== "string") { host.report("plugin"); return {}; }
-        if (!content.trim() && before.trim()) { host.report("empty"); return {}; }
-        if (content.length > (before.length > LIMIT ? NITRO_LIMIT : LIMIT)) { host.report("too-long"); return {}; }
         if (content !== before) {
             made.set(print(m.channelId, content), session);
             if (made.size > 500) made.delete(made.keys().next().value);
@@ -60,17 +63,18 @@ export default host => {
     }
 
     // Whether a plugin that is on protects something in messages (definePlugin({ protects })).
+    const isGuarded = () => { const C = globalThis.__cinder; return (C?.plugins ?? []).some(p => p.started && C.protects?.(p.name) &&
+        (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route]))); };
     let told, heard, watching;
     function tell() {
         const cinder = globalThis.__cinder;
         if (cinder && watching !== cinder) {
             watching = cinder;
-            cinder.pluginHooks.add({ start: tell, stop: tell });
+            cinder.pluginHooks.add({ start: tell, stop() { forget(); tell(); } });
             cinder.sendingChanged = tell;
         }
-        const now = (cinder?.plugins ?? []).some(p => p.started && cinder.protects?.(p.name) &&
-            (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route])));
         if (host.state() !== "yes") return;
+        const now = isGuarded();
         if (now !== told) host.send("guarded", told = now);
         const kinds = Object.keys(ROUTES).filter(k => cinder?.sendingWanted?.(k)), text = kinds.join();
         if (text !== heard) { heard = text; host.send("listening", kinds); }
@@ -83,10 +87,12 @@ export default host => {
             message(m) {
                 const session = host.asking;
                 // The user's own switch, for messages as a whole.
-                if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return {}; }
+                // Only the names stay those of the uploads.
+                if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return check(m, {}, session); }
                 const by = m.body.bare ? undefined : made.get(print(m.channelId, m.body.content));
                 if (by !== undefined && by !== session) return {};
                 const kind = ROUTES[m.kind];
+                guardBodies(host);
                 const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));
                 if (out.pending === undefined) return check(m, out, session);
                 host.later(out.pending, text => check(m, read(text), session));

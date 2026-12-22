@@ -46,38 +46,52 @@ export default cinder => {
         const fromBox = kind === "send" && takeSent(channelId);
         const location = options && options.location;
         if (!message || typeof message.content !== "string" || !message.content && !filesOf(options).length || typeof channelId !== "string" ||
-            handled.has(message) || NOT_TYPED.has(location)) return go(message, options);
+            handled.has(message)) return go(message, options);
+        // Of these the plugins only name the files, the same as in the upload.
+        const namesOnly = NOT_TYPED.has(location);
+        if (namesOnly && !filesOf(options).length) return go(message, options);
         // Files would go out without what a plugin protects in them, when a crash has switched that plugin off.
+        // A message that doesn't go out is in the box again. One that Discord sent by itself, for example once more after
+        // an error, goes there too: it is nowhere else.
+        const back = () => {
+            const from = fromBox || namesOnly && { text: message.content, params: { channel: { id: channelId } } };
+            if (from) putBack(cinder, from, options && options.attachmentsToUpload || []);
+        };
         const off = filesOf(options).length && cinder.isOn("Cinder") && cinder.crashed(SEND);
         if (off) {
             cinder.report("held");
-            if (fromBox) putBack(cinder, fromBox, options.attachmentsToUpload);
+            back();
             offer(cinder, off);
             return new Promise(() => { });
         }
         // Nobody wants to see it: then it isn't shown to anybody. The runtime said so, and nothing has crashed.
         if (listening && !listening.includes(kind) && !isGuarded()) return go(message, options);
         const before = bodyOf(message, options);
-        const use = out => {
+        if (namesOnly && before.bare) return go(message, options);
+        if (namesOnly) Object.assign(before, { content: "", tts: false });
+        const use = answer => {
+            const after = answer && answer.body;
+            // An answer that makes no sense is none: nobody knows what a plugin protected in it.
+            const out = answer && typeof answer === "object" && (after === undefined || after && (before.bare || typeof after.content === "string")) ? answer : undefined;
             const held = !out && isGuarded();
             if (!out) cinder.report(held ? "held" : "unanswered");
             if (held) note(cinder);
             if (out ? out.cancel : held) {
                 if (out) cinder.report("cancelled");
-                if (fromBox) putBack(cinder, fromBox, options && options.attachmentsToUpload || []);
+                back();
                 return new Promise(() => { });
             }
-            const after = out && out.body;
-            if (!after || !before.bare && typeof after.content !== "string") { handled.add(message); return go(message, options); }
-            const changed = Object.assign({}, message, { content: before.bare ? message.content : after.content, tts: !!after.tts });
-            let rest = options;
-            for (const [field, name] of FIELDS)
-                if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) rest = Object.assign({}, rest, { [name]: after[field] });
+            if (!out || !after) { handled.add(message); return go(message, options); }
             const files = filesOf(options), names = Array.isArray(after.attachments) ? after.attachments : [];
             files.forEach((f, i) => {
                 const name = names[i] && names[i].filename;
                 if (typeof name === "string" && name && name !== f.filename) f.filename = name;
             });
+            if (namesOnly) { handled.add(message); return go(message, options); }
+            const changed = Object.assign({}, message, { content: before.bare ? message.content : after.content, tts: !!after.tts });
+            let rest = options;
+            for (const [field, name] of FIELDS)
+                if (JSON.stringify(after[field]) !== JSON.stringify(before[field])) rest = Object.assign({}, rest, { [name]: after[field] });
             handled.add(changed);
             return go(changed, rest);
         };

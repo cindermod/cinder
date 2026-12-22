@@ -12,7 +12,9 @@
 //   list.add({ wanted(), change(shown, { id, message, record, theme }) })
 //        wanted()   whether there is anything to add at all. While no part wants to, rows aren't touched.
 //        change()   shown: the fields in FIELDS, as Discord made them and the parts before this one changed them.
-//                   Returns the ones that are to be different.
+//                   Returns the ones that are to be different. backgroundHighlight belongs to the row, not to the
+//                   message, and is never in shown: { backgroundColor, gutterColor }.
+//   list.contentOf(record)     the text of a message as Discord makes nodes of it, for a row
 //   list.again(ids)            draw the rows of these messages again
 //   list.ask()                 a part has begun to want something: change() runs for every row there is
 import { messageOf } from "./message.js";
@@ -20,7 +22,7 @@ import { messageOf } from "./message.js";
 const ROW = "modules/messages/native/renderer/MessageWithContent.tsx";
 const AGAIN = "modules/messages/native/hooks/useRelativeTimestampUpdates.tsx";
 const CONSTANTS = "modules/messages/native/renderer/RowGeneratorConstants.tsx";
-const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "embeds", "referencedMessage"];
+const FIELDS = ["timestamp", "timestampAccessibilityLabel", "username", "content", "textColor", "embeds", "referencedMessage"];
 const NAVIGATION = "modules/main_tabs_v2/RootNavigationRef.native.tsx";
 const BACK = 500;                  // ms after another screen came on top, until the chat is there again
 const SOON = 30, BLOCKED = 1000;   // ms. Several answers make one update; Discord also tries again after a second
@@ -33,7 +35,7 @@ function create(cinder) {
     const drawn = new WeakMap();       // the data of a message -> { id, record, message, theme, before }
     const messages = new WeakMap();    // Discord's record -> the message as plugins get it. A changed one is a new record.
     const lists = new Map();           // a chat's ChatManager -> { send, active, due: ids, sent: ids }
-    let rowHook, againHook, theme, timer;
+    let rowHook, againHook, theme, timer, generate, last;   // last: what Discord made a row of
     const ready = () => !!(rowHook && againHook);
     const wanted = () => parts.some(p => p.wanted());
 
@@ -51,13 +53,14 @@ function create(cinder) {
 
     // Sets the fields of a message to Discord's own with what the plugins add. Any number of times: it
     // always starts from Discord's. If a part fails, what it would have changed stays as Discord made it.
-    function draw(data, record, look) {
+    function draw(whole, record, look) {
+        const data = whole.message;
         let row = drawn.get(data);
         if (!row) {
             if (!data || !record || !record.author || data.id !== record.id) return false;
             const before = {};
             for (const f of FIELDS) if (f in data) before[f] = data[f];
-            row = { id: data.id, record, theme: look, before };
+            row = { id: data.id, record, theme: look, before, behind: whole.backgroundHighlight };
             drawn.set(data, row);
         }
         row.message = asPlugin(row.record, data.guildId);   // whether a plugin reads messages can have changed
@@ -66,18 +69,21 @@ function create(cinder) {
             if (!part.wanted()) continue;
             try { Object.assign(next, part.change(next, row)); } catch (e) { cinder.report("row"); }
         }
-        Object.assign(data, next);
+        const { backgroundHighlight = row.behind, ...fields } = next;
+        Object.assign(data, fields);
+        whole.backgroundHighlight = backgroundHighlight;
         return true;
     }
 
     function hookRow(exports) {
-        const generate = cinder.value(exports, "generateMessageRowData");
+        generate = cinder.value(exports, "generateMessageRowData");
         if (typeof generate !== "function") return false;
         cinder.replace(exports, "generateMessageRowData", function (item, options, look) {
             const row = generate.apply(this, arguments);
             theme = look;
+            last = { item, options };
             if (!wanted() || !ready()) return row;
-            try { draw(row.message, item.message, look); } catch (e) { cinder.report("row"); }
+            try { draw(row, item.message, look); } catch (e) { cinder.report("row"); }
             return row;
         });
         return true;
@@ -147,7 +153,7 @@ function create(cinder) {
             if (!all.length) { lists.delete(manager); continue; }
             all.forEach((row, index) => {
                 const data = row && row.message;
-                if (!data || !list.due.has(data.id) || !draw(data, recordOf(manager, data.id), theme)) return;
+                if (!data || !list.due.has(data.id) || !draw(row, recordOf(manager, data.id), theme)) return;
                 out.push(Object.assign({}, row, { index, changeType }));
             });
             // False: Discord holds back changes at the moment, for example while the list moves.
@@ -162,6 +168,11 @@ function create(cinder) {
     }
 
     return {
+        contentOf(record) {
+            if (!last) return undefined;
+            const { content } = generate(Object.assign({}, last.item, { message: record, isEditing: false }), last.options, theme).message;
+            return Array.isArray(content) ? content : typeof content === "string" && content ? [{ type: "text", content }] : undefined;
+        },
         add(part) { parts.push(part); },
         look(exports, { path }) {
             if (path === ROW && rowHook === undefined) rowHook = hookRow(exports);
@@ -174,7 +185,7 @@ function create(cinder) {
         },
         ask() {
             for (const manager of lists.keys()) try {
-                for (const row of shown(manager)) if (row && row.message) draw(row.message, recordOf(manager, row.message.id), theme);
+                for (const row of shown(manager)) if (row && row.message) draw(row, recordOf(manager, row.message.id), theme);
             } catch (e) { cinder.report("chat"); }
         },
     };
