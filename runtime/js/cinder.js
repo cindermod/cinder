@@ -51,7 +51,7 @@
         ["menu.message", "", "Entries in the menu of a message"],
         ["menu.user", "", "Entries in the menu of a user"],
         ["menu.channel", "", "Entries in the menu of a channel, thread or group"],
-        ["menu.guild", "", "Entries in the menu of a server"],
+        ["menu.guild", "serverMenus", "Entries in the menu of a server"],
         ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
