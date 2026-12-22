@@ -1517,6 +1517,21 @@
             return false;
         },
 
+        // A click on a channel in a server's channel list (ui/channel_click.cpp): plugins'
+        // onChannelClick(channel, event). True when one called event.preventDefault().
+        channelClick(channelId, clicks) {
+            if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
+            const channel = globalThis.__cinder.channelById?.(channelId);
+            if (!channel) return false;
+            let prevented = false;
+            const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
+            for (const p of plugins) {
+                if (!p.started || typeof p.onChannelClick !== "function") continue;
+                try { runAs(p.name, p.onChannelClick, p, channel, event); } catch (e) { report(`${p.name} onChannelClick`, e); }
+            }
+            return prevented;
+        },
+
         messageClick(messageJson, clicks, keys) {
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;

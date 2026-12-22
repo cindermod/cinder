@@ -5728,6 +5728,65 @@ def _ring_command(run):
     return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
 
 
+def _channel_list_click(img):
+    """VoiceChatDoubleClick (ui/channel_click.cpp): what Phoenix runs for a click on a channel in a
+    server's channel list, click(window, app, row, event), 0x3c14e66 on 2.0.101989. The row's builder
+    (the function naming its "ch-chat-ix" and "ch-inv-ix" buttons) gives its captures, 0x30 bytes
+    with the channel's id at +0x20, to a helper that boxes them with a vtable {drop, 0x30, 8, call_once,
+    call, call}; `call` only reorders its arguments and jumps to the click. The click has to open
+    channels (its closures reach nav_core.rs), and the ClickEvent's layout (+0x2e == 2: not the
+    mouse, else the count at +0x08) is checked at the upload button's listener, which reads both."""
+    import struct
+    what = "channel_list_click"
+    builder = _one({b for b, _ in funcs_referencing(img, "ch-chat-ix")} & {b for b, _ in funcs_referencing(img, "ch-inv-ix")},
+                   f"{what}: the channel row's builder")
+    rd = img.secs[".rdata"]
+    lo, hi = rd.VirtualAddress, rd.VirtualAddress + rd.Misc_VirtualSize
+
+    def closures(func):
+        """(size, call, the slot after it) of each closure vtable func has the address of."""
+        for x in img.disasm(*img.func_of(func)):
+            t = rip_target(x) if x.mnemonic == "lea" else None
+            if t is None or not lo <= t < hi - 48:
+                continue
+            at = img.rva_to_off(t)
+            _, size, align, once, call, after = struct.unpack("<6Q", bytes(img.data[at:at + 48]))
+            if align in (1, 2, 4, 8, 16) and size < 0x1000 and all(img.text_rva <= v - img.base < lo for v in (once, call)):
+                yield size, call - img.base, after - img.base
+
+    reorder = [("mov", "rax, rdx"), ("mov", "r10, rcx"), ("mov", "rcx, r8"), ("mov", "rdx, r9"), ("mov", "r8, r10"), ("mov", "r9, rax")]
+    hits = set()
+    for site in {s for f in _callees(img, builder) for s in _call_sites(img, f) if builder <= s < img.func_of(builder)[1]}:
+        run = [(x.mnemonic, x.op_str) for x in _last_run(img, site)]
+        if ("mov", "qword ptr [r8 + 0x20], rdi") not in run:
+            continue
+        callee = next(int(x.op_str, 16) for x in img.disasm(site, site + 5))
+        for size, call, after in closures(callee):
+            ins = list(img.disasm(call, call + 0x20))[:7]
+            if size == 0x30 and call == after and [(x.mnemonic, x.op_str) for x in ins[:6]] == reorder and ins[6].mnemonic == "jmp":
+                hits.add(int(ins[6].op_str, 16))
+    fn = _one(hits, f"{what}: the row's click")
+    if img.func_of(fn)[0] != fn:
+        raise PatchError(f"{what}: {fn:#x} is not a function")
+
+    def opens(func, depth):
+        try:
+            b, e = img.func_of(func)
+        except PatchError:
+            return False
+        if any("nav_core.rs" in r for r in func_refs(img, func)):
+            return True
+        if not depth or e - b > 0x200:
+            return False
+        return any(opens(f, depth - 1) for f in sorted(_callees(img, func)) + [c for _, c, _ in closures(func)])
+
+    if not opens(fn, 6):
+        raise PatchError(f"{what}: {fn:#x} does not open channels")
+    if not find_pattern(img, "48 89 d0 48 8b 49 08 ba 01 00 00 00 80 79 2e 02 74 04 48 8b 51 08 48 89 c1 e9", leaf=True):
+        raise PatchError(f"{what}: the click event is not laid out as known")
+    return fn
+
+
 def _sound_send(img):
     """NotificationVolume: Phoenix's send of a command to its sound thread, send(cmd*) (0x9b7cc9d on
     2.0.101989). sound_play posts its Play through it, and so does the incoming call ring (the
@@ -6983,6 +7042,8 @@ SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["mess
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
 # NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
+SYMBOLS.append(("channel_list_click", _channel_list_click, "discord.exe"))
+
 SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
 SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
 SYMBOLS.append(("voice_sound_play", lambda img: _voice_sounds(img)["play"], "discord.exe"))
