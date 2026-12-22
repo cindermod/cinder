@@ -37,7 +37,19 @@ port=$(cat "$port_file")
 for refuses in nothing names "redirect limits" limits tls body hops; do
     (unset FAKE_CURL_REAL; FAKE_CURL_REFUSES=$refuses LD_LIBRARY_PATH="$out.lib" "$out" "$port")
 done
-real=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p | awk '$1 == "libcurl.so.4" && /x86-64/ { print $NF; exit }')
+# On multiarch systems the cache can list another architecture first. Ask the native
+# loader which copy it can use before putting the stand-in on LD_LIBRARY_PATH.
+real=$(PATH="$PATH:/usr/sbin:/sbin" ldconfig -p | awk '$1 == "libcurl.so.4" { print $NF }' | python3 -I -c '
+import ctypes, sys
+for line in sys.stdin:
+    path = line.strip()
+    try:
+        ctypes.CDLL(path)
+    except OSError:
+        continue
+    print(path)
+    break
+')
 [ -n "$real" ] || { echo "no libcurl.so.4 found"; exit 1; }
 for refuses in nothing names "redirect limits"; do
     FAKE_CURL_REAL=$real FAKE_CURL_REFUSES=$refuses LD_LIBRARY_PATH="$out.lib" "$out" "$port"

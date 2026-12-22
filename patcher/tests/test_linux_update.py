@@ -161,21 +161,27 @@ def test_only_a_release_install_is_updated():
 
 
 def test_the_texts_name_a_command_that_works():
-    which = shutil.which
+    which, env = shutil.which, {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
     try:
         h = Home("notify")
         launcher = h.conf["launcher"]
-        for found, want in ((None, linux.shlex.quote(launcher)), ("/other/cinder", linux.shlex.quote(launcher)), (launcher, "cinder")):
-            shutil.which = lambda name, found=found: found
-            h = Home("notify")
-            h.conf["launcher"] = launcher
-            linux.save_conf(h.root, h.conf)
-            h.tick(Web())
-            assert f"`{want} --update-now`" in h.told[0][1] and f"`{want} --updates auto`" in h.told[0][1], h.told
+        # the user's home folder: somewhere else, and one the launcher is in (~/bin/cinder)
+        for home in (os.path.join(h.t, "elsewhere"), h.t):
+            os.environ.update(HOME=home, USERPROFILE=home)
+            path = "~/bin/cinder" if home == h.t and os.name == "posix" else linux.shlex.quote(launcher)
+            for found, want in ((None, path), ("/other/cinder", path), (launcher, "cinder")):
+                shutil.which = lambda name, found=found: found
+                n = Home("notify")
+                n.conf["launcher"] = launcher
+                linux.save_conf(n.root, n.conf)
+                n.tick(Web())
+                assert f"`{want} --update-now`" in n.told[0][1] and f"`{want} --updates auto`" in n.told[0][1], n.told
         shutil.which = lambda name: None
         assert linux.cinder_command() == "~/.local/bin/cinder"
     finally:
         shutil.which = which
+        for k, v in env.items():
+            os.environ.pop(k, None) if v is None else os.environ.update({k: v})
 
 
 # ---------------------------------------------------------------- check and stage
@@ -765,7 +771,10 @@ def test_launcher_text():
         conf = {"python": "/usr/bin/python3", "cli": "/a/linux.py", "phoenix": "/p/discord", "runtime": "/a/libcinder.so",
                 "launcher": os.path.join(t, "cinder"), "desktop_id": "none"}
         text = open(linux.write_launcher(conf, t)).read()
-    assert "--apply-staged" in text and f"[ $rc = {LU.EXIT_RELAUNCH} ]" in text and linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
+    # the updater's exit code is kept before its output goes into the log, and then decides about the restart
+    apply = text[text.index("--apply-staged"):].splitlines()
+    assert [line.strip() for line in apply[1:3]] == ["rc=$?", 'say "$said"'] and apply[3].strip().startswith(f"[ $rc = {LU.EXIT_RELAUNCH} ] ")
+    assert linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
     assert f"-mmin -{LU.CHECK_EVERY // 60}" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)
