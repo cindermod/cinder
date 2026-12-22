@@ -606,8 +606,11 @@ bool keep_once(const std::wstring& src, const std::wstring& to) {
     return false;
 }
 
-// Replaces launcher.json by s: the file is always a whole one, and a broken one is kept beside it.
-bool save_settings(int ch, const std::string& s) {
+// Replaces launcher.json by s: the file is always a whole one, and a broken one is kept beside it. One that
+// settings() could not read to its end is never written (*big): the next start would take it for broken.
+bool save_settings(int ch, const std::string& s, bool* big = nullptr) {
+    if (big) *big = s.size() > kReadMax;
+    if (s.size() > kReadMax) return false;
     std::wstring path = launcher_json(ch), tmp = path + L".new";
     make_dirs(cinder_home(ch));
     bool as_is, ok;
@@ -688,15 +691,16 @@ Phoenix find_phoenix(int ch) {
 // The launcher looks in Discord's own folder unless launcher.json names another: make sure it uses the
 // one shown here (Cinder's own copy, after launcher.json went away; Discord's, when the folder
 // launcher.json names is gone). A broken launcher.json is replaced, and so is a missing one that
-// install.ps1 had written. False when that could not be saved.
-bool remember_phoenix() {
+// install.ps1 had written. False when that could not be saved; *big: as it would be too long.
+bool remember_phoenix(bool* big = nullptr) {
+    if (big) *big = false;
     if (S.phoenix_dir.empty()) return true;
     bool as_is;
     std::string s = settings(S.channel, &as_is);
     std::wstring named = json_string(s, "source");
     bool right = same_folder(named.empty() ? discord_dir(S.channel) : named, S.phoenix_dir);
     if (right && (as_is || (s == "{}" && !exists(launcher_json(S.channel))))) return true;
-    return save_settings(S.channel, right ? s : json_set(s, "source", json_quote(S.phoenix_dir)));
+    return save_settings(S.channel, right ? s : json_set(s, "source", json_quote(S.phoenix_dir)), big);
 }
 
 // An install.ps1 install that opens Discord's links in Cinder (launcher.json url_handler): Discord
@@ -781,8 +785,10 @@ std::wstring scan_result() {
 
 // Result text: prefix "!" marks an error, "+" a success.
 std::wstring do_install(bool desktop) {
-    if (!remember_phoenix())   // before anything is replaced: without it Cinder may not find Discord
-        return L"!Nothing was changed: Cinder's settings could not be saved. Close programs that use " + launcher_json(S.channel) + L", then try again.";
+    bool big;
+    if (!remember_phoenix(&big))   // before anything is replaced: without it Cinder may not find Discord
+        return L"!Nothing was changed: Cinder's settings could not be saved. " +
+               (big ? launcher_json(S.channel) + L" is too big (over 1 MB). Move it away, then try again." : L"Close programs that use " + launcher_json(S.channel) + L", then try again.");
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
     post_status(L"Unpacking Cinder...");
     remove_tree(fresh);

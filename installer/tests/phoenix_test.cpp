@@ -157,7 +157,7 @@ int wmain() {
     put(L"Cinder\\launcher.json", "\xEF\xBB\xBF{\"updates\": \"auto\"}");
     bool second = remember_phoenix();
     check("two recoveries: both originals", widen(read_text(launcher_json(0) + L".broken") + "|") + (first && second ? L"saved|" : L"not saved|") +
-          std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|23");
+          std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|22");
     check("and the settings of the second", config(), L"{\"updates\": \"auto\"}");
 
     // the same size and the same first MiB, only the end differs: two files, both saved whole
@@ -176,7 +176,8 @@ int wmain() {
           (same_content(b0, g_top + L"\\one") ? L" one" : L"") + (same_content(b0 + L"-1", g_top + L"\\two") ? L" two" : L"") + (exists(b0 + L"-2") ? L" more" : L""), L"saved one two");
     check("a file that is not there is the same as nothing", same_content(g_top + L"\\gone", g_top + L"\\gone") ? L"same" : L"not known", L"not known");
 
-    // exactly as much as is read, and more: only a file that was read to its end counts as whole
+    // exactly as much as is read, and more: only a file that was read to its end counts as whole. The first one has
+    // no room for "source": written anyway, it would be one that cannot be read any more
     for (int i = 0; i < 4; i++) {
         const wchar_t* what[] = {L"exactly the limit", L"one space more", L"one broken byte more", L"a broken end far behind"};
         std::string text = "{}" + std::string(kReadMax - 2, ' ') + std::vector<std::string>{"", " ", "x", std::string(9000, ' ') + "{"}[i];
@@ -186,11 +187,12 @@ int wmain() {
         bool as_is = false;
         settings(0, &as_is);
         S.phoenix_dir = g_top + L"\\somewhere else";   // so that "source" has to change
-        bool ok = remember_phoenix();
+        bool big = false, ok = remember_phoenix(&big);
         bool kept = same_content(launcher_json(0) + L".broken", g_top + L"\\same");
+        bool untouched = same_content(launcher_json(0), g_top + L"\\same") && !exists(launcher_json(0) + L".new");
         check(("read to its end: " + std::string(what[i], what[i] + wcslen(what[i]))).c_str(),
-              std::wstring(as_is ? L"whole" : L"not whole") + (ok ? L", saved" : L", not saved") + (kept ? L", the original kept" : L""),
-              i == 0 ? L"whole, saved" : L"not whole, saved, the original kept");
+              std::wstring(as_is ? L"whole" : L"not whole") + (ok ? L", saved" : L", not saved") + (big ? L", too big" : L"") + (kept ? L", the original kept" : L"") + (untouched ? L", untouched" : L""),
+              i == 0 ? L"whole, not saved, too big, untouched" : L"not whole, saved, the original kept");
     }
 
     // every step of a recovery fails: launcher.json cannot be read; its backup cannot be read, or not written;
