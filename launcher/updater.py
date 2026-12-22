@@ -619,6 +619,27 @@ def process_paths():
     return out
 
 
+def process_born(pid):
+    """When a process started (a FILETIME number), or None. With its id that names one process for
+    good: Windows gives the id of one that has ended to another."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        k32 = ctypes.windll.kernel32
+        h = k32.OpenProcess(0x1000, False, pid)   # PROCESS_QUERY_LIMITED_INFORMATION
+    except (AttributeError, TypeError, ctypes.ArgumentError):      # (not on Windows; no pid)
+        return None
+    if not h:
+        return None
+    try:
+        times = [wintypes.FILETIME() for _ in range(4)]
+        if not k32.GetProcessTimes(h, *(ctypes.byref(t) for t in times)):
+            return None
+        return times[0].dwHighDateTime << 32 | times[0].dwLowDateTime
+    finally:
+        k32.CloseHandle(h)
+
+
 def busy(paths, procs=None, ignore=()):
     """Paths of processes that keep an update from going in: Discord started from builds\\, and any
     other process running from app\\ (a launcher still watching the Discord it started)."""

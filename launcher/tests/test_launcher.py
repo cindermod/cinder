@@ -790,11 +790,48 @@ def test_the_stock_marker_goes_only_when_its_discord_is_gone(tmp_path):
         e = Env(tmp_path / now)
         _built(e)
         with open(e.state, "w") as f:
-            json.dump({"stock_started": {"at": "x", "pid": 4711}}, f)
+            json.dump({"stock_started": {"at": "x", "pid": 4711, "born": 1}}, f)
         exe = {"stock": os.path.join(e.src_dir, "Discord.exe"), "build": os.path.join(e.build, "Discord.exe")}.get(now)
-        with mock.patch.object(cinder, "discord_procs", lambda a: {4711: exe} if exe and e.started else {}):
+        with mock.patch.object(cinder, "discord_procs", lambda a: {4711: exe} if exe and e.started else {}), \
+             mock.patch.object(cinder.updater, "process_born", lambda pid: 1):
             e.run()
         assert len(e.started) == 1 and ("stock_started" in e.state_now()) == stays, now
+
+
+def test_the_watcher_takes_links_back_only_from_the_stock_discord_cinder_started(tmp_path):
+    """stock_started names one process. Another stock Discord is the user's own and keeps discord://."""
+    mark = {"at": "x", "pid": 4711, "born": 1}
+    for name, running, born, took, left in (
+            ("runs", [4711], 1, True, True),
+            ("runs beside another", [4711, 5], 1, True, True),
+            ("ended", [], 1, True, False),                  # once more, or stock would keep it for good
+            ("another later", [5], 1, False, False),
+            ("its id again", [4711], 2, False, False)):
+        d = tmp_path / name
+        os.mkdir(d)
+        e = Env(d)
+        with open(e.state, "w") as f:
+            json.dump({"stock_started": mark}, f)
+        exe, a = os.path.join(e.src_dir, "Discord.exe"), e.args()
+        reg = {"shell\\open\\command": f'"{exe}" --url -- "%1"'}
+        stock = dict(reg)
+        with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "discord_procs", lambda a: dict.fromkeys(running, exe)), \
+             mock.patch.object(cinder.updater, "process_born", lambda pid: born), \
+             mock.patch.object(cinder.reassert_url_handler, "__defaults__", (reg.get, reg.__setitem__, None, ())):
+            cinder.take_links_back(a, {"url_handler": "cinder"})
+            assert (reg["shell\\open\\command"] == "cinder") == took, name
+            assert ("stock_started" in cinder.load_state()) == left, name
+            reg.update(stock)       # later the user starts Discord without Cinder
+            if not left:
+                cinder.take_links_back(a, {"url_handler": "cinder"})
+                assert reg == stock, name
+
+
+def test_a_process_is_named_by_its_id_and_start_time(tmp_path):
+    windows_only("process times")
+    born = cinder.updater.process_born(os.getpid())
+    assert born and born == cinder.updater.process_born(os.getpid())
+    assert cinder.updater.process_born(0) is None and cinder.updater.process_born(None) is None
 
 
 # ---------------------------------------------------------------- watch mode
