@@ -245,6 +245,18 @@ class Binary:
         m = re.match(rb"[\x20-\x7e]{5,}", raw)
         return ' ; "' + m.group().decode("ascii") + '"' if m else ""
 
+    def start_of_instruction(self, rva):
+        """The address where the instruction that rva is in begins, read from the start of its function;
+        rva itself when the function isn't known. x64 code read from the middle of one is nonsense."""
+        f = self.function(rva)
+        if not f or self.arch != "x64" or rva - f[0] > 1 << 20:
+            return rva & ~3 if self.arch == "arm64" else rva
+        import capstone
+        for address, size, _, _ in capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64).disasm_lite(self.bytes(f[0], rva - f[0] + 16), f[0]):
+            if address <= rva < address + size:
+                return address
+        return rva
+
     def code(self, rva, count=40, names=None):
         """Up to count instructions at rva as text lines: address, instruction, and what an address in
         it points at (a string, or a name from names, {rva: name})."""

@@ -32,12 +32,15 @@ When nothing was lost, check a few symbols of different groups with `compare` an
 2. `finder_source`: read the finder.
 3. `look`: find its clue in the new build. `text` for strings, `refs` for the code that uses an address, `function` for where that function starts, `code` to read it, `hex` for a pattern.
 4. `compare` the older code with the place you think it is at now. A function that only moved is nearly the same.
-5. `try_finder` with your edits. It runs only those finders.
+5. `try_finder` with your edits. It runs only those finders. For Rust finders each try builds the scanner, which takes one to three minutes, so put several questions into one try.
+
+When you need something only the finder sees, such as the candidates it chose between or how often each is called, let it fail with that in its error text. You get up to 4,000 characters of it back. Take such lines out again before you hand in the patch.
 
 ## What a good fix looks like
 
 - It is in the finder's code, so the next build works too. Hand it in with `submit_finder_patch`.
 - It still insists on exactly one match, and raises an error otherwise. Never take the first of several.
+- When the finder was wrong on earlier builds too, your patch moves that symbol there. Say so in `was_wrong`, with how you know. A person is asked, and those maps are made again. This happens: a finder that takes the most called function can switch to a twin without anybody noticing.
 - It accepts the new shape and still the old one. The script also runs your patch on builds before this one, and refuses it when anything there is lost or moves.
 - It is small. Change what is needed, in the style of the code around it, with a short comment on what Discord changed and in which build.
 - No numbers from this one build: no fixed addresses, no fixed lengths that happen to fit.
@@ -48,10 +51,12 @@ When nothing was lost, check a few symbols of different groups with `compare` an
 
 ## Usual mistakes
 
-- Approving because the static check passed. It passes for a wrong function too.
+- Approving because the static check passed. It passes for a wrong function too. For a function that Cinder calls itself, compare what it reads (which registers, how many) with the older build that is known to work.
 - Loosening a pattern until it matches once. Check that the match is the right function: its strings, its callers, its arguments.
 - Mending each symbol alone when they share a clue.
 - Taking a function that only looks similar. Phoenix is Rust, and the same generic code exists many times. Look at who calls it.
+- Stopping at the address. When the size of a struct or an offset you match on has changed, Cinder's own code may still use the old one. Say so in your reason, with the old and the new number: a person then checks the runtime. A feature that comes back with a wrong offset is worse than one that stays off.
+- Reading code from the middle of an instruction. `look` starts at the instruction's beginning and tells you.
 - Forgetting other systems. Windows, Linux and Mac pass arguments in different registers.
 
 ## Rules

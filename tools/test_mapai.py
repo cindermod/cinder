@@ -214,7 +214,7 @@ def test_every_map_needs_its_approval(tmp_path, monkeypatch):
     assert "ready first" in ai.no("next_result") and w.scans == []
     ai.ok("ready", model="made-up model")
     one = ai.next()
-    assert one["target"] == "Windows x64, stable 2.0.9" and one["can_be_approved"] and w.files("maps") == []
+    assert one["target"] == "Windows x64, stable 2.0.9" and one["can_be_approved"] and one["field_values"] == {} and w.files("maps") == []
     assert "isn't the checksum" in ai.no("approve", checksum="0" * 64, reason="looks fine")
     assert "reason" in ai.no("approve", checksum=one["checksum"])
     ai.ok("approve", checksum=one["checksum"], reason="all there – I looked")
@@ -339,6 +339,47 @@ def test_fixes_that_are_refused(tmp_path, monkeypatch):
     assert w.end() == 0
     m = w.read("maps", "ptb-win-x64-2.0.10.json")
     assert m["symbols"]["loading_tip_text"]["rva"] == "0x1234" and "by hand" in m["checks"]["ai"]["fix"] and w.files("finder-patches") == []
+
+
+@pytest.mark.parametrize("agrees", [True, False])
+def test_a_symbol_that_was_wrong_on_the_build_before(tmp_path, monkeypatch, agrees):
+    """The patch finds the right function on both builds. On stable the finder had taken a twin of it."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN | TIP, "ptb": PIN}, True, "ask")
+    w.start()
+    ai = Ai(w)
+    ai.ok("approve", checksum=ai.next()["checksum"], reason="fine")
+    ai.next("finished")
+    w.end()
+    w.feed.builds[PTB] = "2.0.10"
+    w.tamper = lambda m, spec: m | {"symbols": {n: s | ({"rva": "0x99"} if n == "loading_tip_text" else {}) for n, s in m["symbols"].items()}} \
+        if spec.get("edits") else m
+    w.start()
+    ai = Ai(w)
+    ai.next()
+    args = dict(edits=edit("loading_tip_text"), fixes=["loading_tip_text"], reason="it takes the length as an argument")
+    ai.ok("submit_finder_patch", **args)
+    assert "say so in was_wrong" in ai.next("refused")["why"]
+    assert "how you know" in ai.no("submit_finder_patch", was_wrong={"loading_tip_text": ""}, **args)
+    w.person = agrees                                                    # the patch itself was allowed before
+    ai.ok("submit_finder_patch", was_wrong={"loading_tip_text": "that one takes a pointer to an object"}, **args)
+    assert ai.next("result" if agrees else "refused")
+    if not agrees:
+        ai.ok("reject", reason="nobody believes me")
+        ai.next("finished")
+        assert w.end() == 1 and w.read("maps", "stable-win-x64-2.0.9.json")["symbols"]["loading_tip_text"]["rva"] == "0x1020"
+        return
+    r = ai.ok("status")["open"]
+    assert any("stable-win-x64-2.0.9.json has a wrong address for loading_tip_text" in n for n in r["notes"])
+    ai.ok("approve", checksum=r["checksum"], reason="good")
+    ai.next("finished")
+    assert w.end() == 0 and any("0x1020 before, 0x99 with its patch" in line for line in w.log)
+    w.start()                                                            # and the next run makes stable's map again
+    ai = Ai(w)
+    r = ai.next()
+    assert r["target"] == "Windows x64, stable 2.0.9" and "finder patch" in r["fixed_so_far"]
+    ai.ok("approve", checksum=r["checksum"], reason="right now")
+    ai.next("finished")
+    assert w.end() == 0 and w.read("maps", "stable-win-x64-2.0.9.json")["symbols"]["loading_tip_text"]["rva"] == "0x99"
 
 
 def test_a_failed_scan_is_mended_or_given_up(tmp_path, monkeypatch):
@@ -596,6 +637,7 @@ def test_looking_into_an_x64_file(tmp_path):
     with maplook.Binary(str(tmp_path / "x")) as b:
         assert b.arch == "x64" and b.find_text("hello finder") == [0x1080] and b.find_hex("48 8d 05 ?? ?? 00 00") == [0x1000]
         assert b.refs(0x1080) == [0x1003] and b.refs(0x1040) == [0x1008] and b.function(0x1008) == (0x1000, 0x1040) and b.function(0x1041)[0] == 0x1040
+        assert [b.start_of_instruction(rva) for rva in (0x1000, 0x1003, 0x1007, 0x100a, 0x1040)] == [0x1000, 0x1000, 0x1007, 0x1007, 0x1040]
         lines = b.code(0x1000, 2, {0x1040: "modal_open"})
         assert lines[0].endswith('; "hello finder"') and lines[1].endswith("; modal_open")
         assert maplook.shape(lines) == ['lea rax, [rip] ; "hello finder"', "call 0x1040 ; modal_open"]

@@ -228,8 +228,11 @@ class Reviewer:
             elif what == "refs":
                 hits = b.refs(_address(value))
             elif what == "code":
-                count = args.get("count", 60)
-                return {"code": self._code(t, _address(value), min(max(int(count), 1), 250) if isinstance(count, int) else 60)}
+                count, rva = args.get("count", 60), _address(value)
+                begin, f = b.start_of_instruction(rva), b.function(rva)
+                note = {"note": f"{rva:#x} is in the middle of an instruction: this is from its start"} if begin != rva else {}
+                return note | ({"in_function": hex(f[0])} if f else {}) | {
+                    "code": self._code(t, begin, min(max(int(count), 1), 250) if isinstance(count, int) else 60)}
             elif what == "function":
                 f = b.function(_address(value))
                 return {"start": hex(f[0]), "end": hex(f[1])} if f else {"start": None, "why": "the file doesn't list a function there"}
@@ -276,8 +279,8 @@ class Reviewer:
             letter = FINDERS.get(self._target()["platform"])
         known = set(cinder_symbols.declared(letter)) if letter else set()
         bad = [str(n)[:60] for n in names if n not in known]
-        if bad or len(names) > 40:
-            raise Wrong(f"not symbols of this system: {', '.join(bad[:10])}" if bad else "at most 40 names")
+        if bad:                                        # no limit: one lost clue can hide a hundred symbols
+            raise Wrong(f"not symbols of this system: {', '.join(bad[:10])}")
         return list(dict.fromkeys(names))
 
     def _edits(self, args):
@@ -300,7 +303,12 @@ class Reviewer:
     def tool_submit_finder_patch(self, args):
         reason = plain(_need(args, "reason", str, "what changed in Discord and what the patch does about it"))
         names = self._names(args, "fixes")
-        self._ask("patch", names=names, edits=self._edits(args), reason=reason)
+        wrong = args.get("was_wrong") or {}
+        if not isinstance(wrong, dict) or not all(isinstance(v, str) and v.strip() for v in wrong.values()):
+            raise Wrong('was_wrong: {"symbol name": "how you know"}')
+        if wrong:
+            self._names({"n": list(wrong)}, "n")
+        self._ask("patch", names=names, edits=self._edits(args), reason=reason, wrong={n: plain(v) for n, v in wrong.items()})
         return {"ok": "the script scans with it now, which takes minutes: the answer comes with next_result"}
 
     def tool_submit_address(self, args):
@@ -418,7 +426,10 @@ TOOLS = [
           names=dict(_NAMES), edits=dict(_EDITS, optional=True)),
     _tool("submit_finder_patch", "Hand in a fix: a change to the finders' code that finds the symbols on this build and on the ones before. The "
           "script scans with it, checks everything again itself, and refuses it when anything else is lost or moved. Then you get the new result.",
-          edits=dict(_EDITS), fixes=dict(_NAMES, description="the symbols it is for"), reason=dict(_TEXT)),
+          edits=dict(_EDITS), fixes=dict(_NAMES, description="the symbols it is for"), reason=dict(_TEXT),
+          was_wrong={"type": "object", "additionalProperties": {"type": "string"}, "optional": True, "description":
+                     '{"symbol": "how you know"}: symbols that the finder got wrong on earlier builds too, so your patch rightly moves them '
+                     "there. A person is asked, and those builds' maps are made again."}),
     _tool("submit_address", "The fallback when no finder patch is possible: the address of missing symbols, for this one map only. The next build "
           "will miss them again, and the report says so.",
           addresses={"type": "object", "additionalProperties": {"type": "string"}, "description": '{"symbol": "0x1234"}'}, reason=dict(_TEXT)),

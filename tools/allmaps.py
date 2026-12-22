@@ -535,7 +535,7 @@ class AiLook:
 
     def target(self, t, old, old_name):
         """Everything from the scan to the AI's last word. Returns the answer to put away."""
-        unpacked, waits = Unpacked(), t.pop("waits", None)
+        unpacked, waits, self.warnings = Unpacked(), t.pop("waits", None), []
         try:
             used = self.patches(t)
             self.edits, self.fix = [e for p in used for e in p["edits"]], ", ".join(f"finder patch {p['id']} for {', '.join(p['fixes'])}" for p in used)
@@ -578,7 +578,7 @@ class AiLook:
                        "can_be_approved": t["result"] == "made", "checksum": mapverify.content_sha256(m) if m else None,
                        "found": {"symbols": t.get("symbols"), "fields": t.get("fields")}, "compared_with": change.get("map"),
                        "lost": change.get("lost", []) + change.get("fields_lost", []), "gained": change.get("gained", []),
-                       "not_found": reasons, "finders_are_in": rust, "fixed_so_far": self.fix or None}})
+                       "field_values": (m or {}).get("fields") or {}, "not_found": reasons, "finders_are_in": rust, "fixed_so_far": self.fix or None}})
 
     def _talk(self, t, old, old_name):
         self._show(t, old_name)
@@ -643,8 +643,14 @@ class AiLook:
         if not self._allowed(edits):
             raise mapfix.Refused("the person at this machine didn't let this patch run")
         got = self._scan(t, self.answer["stock"], edits=edits)
-        self._check(t, got, want["names"], old)
-        tested = self._earlier(t, edits)
+        self._check(t, got, want["names"], old, want["wrong"])
+        tested, moved = self._earlier(t, edits, want["wrong"])
+        for name, symbols in moved.items():
+            self.state["targets"][name]["finders"] = f"wrong for {', '.join(symbols)}"       # so it is made again
+            self.warnings.append(f"{name} has a wrong address for {', '.join(symbols)}, says the AI "
+                                 f"({'; '.join(want['wrong'][n] for n in symbols)}). Don't use it: the next run makes it again.")
+        if moved:
+            self.root.save_state(self.state, self.run)
         number = mapfix.patch_id(want["edits"])
         record = {"id": number, "edits": want["edits"], "fixes": want["names"], "reason": want["reason"], "by": self.reviewer.name,
                   "when": time.time_ns(), "finders": t["finders"], "tested_on": [self._title(t), *tested]}
@@ -655,11 +661,11 @@ class AiLook:
 
     def _address(self, t, want, old, old_name):
         got = self._scan(t, self.answer["stock"], edits=self.edits, given=want["given"], scan_cache=self.answer.get("scan_cache"))
-        self._check(t, got, want["names"], old)
+        self._check(t, got, want["names"], old, {})
         self._take(t, got, self.edits, f"addresses by hand for {', '.join(want['names'])}, for this one map only ({want['reason']})", old, old_name)
 
-    def _check(self, t, got, names, old):
-        problems = mapfix.accept(got.get("found"), self.answer.get("found"), names)
+    def _check(self, t, got, names, old, wrong):
+        problems = mapfix.accept(got.get("found"), self.answer.get("found"), names, wrong)
         if got.get("error"):
             problems = [got["error"], *(f"{n}: {why}" for n, why in got.get("reasons") or ())]
         elif not self.answer.get("found") and old and not mapfix.same_patches(got["found"], old):
@@ -667,10 +673,11 @@ class AiLook:
         if problems:
             raise mapfix.Refused("not taken: " + "; ".join(problems[:20]))
 
-    def _earlier(self, t, edits):
+    def _earlier(self, t, edits, wrong):
         """Run a patch on the newest builds before this one that have a map and whose package is still
-        here, at most two, one after the other. Refused when anything there is lost or moved."""
-        done = []
+        here, at most two, one after the other. Refused when anything there is lost or moved, except
+        what the AI says was wrong there and a person agrees. Returns ([title], {map name: [moved]})."""
+        done, moved = [], {}
         for name, was in sorted(self.state["targets"].items(), key=lambda kv: kv[1].get("when", 0), reverse=True):
             m = _read_map(self.root.maps, name)
             if not m or name == t["name"] or was.get("finders") != t["finders"] or key(m["discord"]) != key(t) or len(done) == 2 \
@@ -682,15 +689,29 @@ class AiLook:
                 stock, _ = unpack(other, self.root, self.run, _not_here, unpacked)
                 self.reviewer.working(f"testing your patch on {self._title(other)}")
                 got = self._scan(other, stock, edits=edits)
-                problems = [got["error"]] if got.get("error") else mapfix.accept(got.get("found"), m)
+                problems = [got["error"]] if got.get("error") else mapfix.accept(got.get("found"), m, wrong=wrong)
                 if problems:
-                    raise mapfix.Refused(f"on {self._title(other)}, where everything was found before: " + "; ".join(problems[:20]))
+                    raise mapfix.Refused(f"on {self._title(other)}, where everything was found before: " + "; ".join(problems[:20])
+                                         + ". If the place there was wrong before, hand the patch in again and say so in was_wrong")
+                there = [n for n in wrong if got["found"]["symbols"].get(n) != m["symbols"].get(n)]
+                if there:
+                    self._agreed(other, m, got["found"], there, wrong)
+                    moved[name] = there
                 done.append(self._title(other))
             except FileNotFoundError:
                 continue
             finally:
                 unpacked.empty()
-        return done
+        return done, moved
+
+    def _agreed(self, other, was, now, names, wrong):
+        """Refused unless a person agrees that these addresses in an earlier map were wrong."""
+        self.log(f"\nThe AI says that the map of {self._title(other)} is wrong in:")
+        for n in names:
+            self.log(f"  {n}: {(was['symbols'].get(n) or {}).get('rva', 'not there')} before, {now['symbols'][n]['rva']} with its patch. {wrong[n]}")
+        self.reviewer.working("waiting for a person to agree that an earlier map was wrong")
+        if self.args.ai_patches == "ask" and not (self.ask and self.ask("Do you agree?")):
+            raise mapfix.Refused(f"the person at this machine didn't agree that {', '.join(names)} was wrong on {self._title(other)}")
 
     def _take(self, t, got, edits, fix, old, old_name):
         spent = t["seconds"]
@@ -698,6 +719,7 @@ class AiLook:
                              "peak_mb": max(got.get("peak_mb") or 0, self.answer.get("peak_mb") or 0) or None}
         self.edits, self.fix = edits, "; ".join(x for x in (self.fix, fix) if x)
         judge(t, self.answer, old, old_name, self.plugin_index)
+        t["notes"] += self.warnings
         self._show(t, old_name)
 
     def _save_waiting(self, t):

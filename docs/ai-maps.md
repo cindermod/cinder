@@ -27,6 +27,7 @@ Signing, publishing and the index refuse a map that waits, was rejected, or was 
 ## Fixes
 
 - **A finder patch** changes the code that finds the symbols, so the next build works too. The script runs it on this build, and on up to two builds before it that have a map and whose package is still in `work/`. It is refused when anything is lost or moves that it isn't for, or when it changes what Cinder writes into Discord's files.
+- **When an earlier map was wrong,** the right patch moves something there. The AI has to say which symbol and how it knows, and you are asked. If you agree, the report warns about that map, and the next run makes it again.
 - **An address** is for this one map only, for a symbol that is missing. The report and the map say so.
 
 Accepted finder patches are in `finder-patches/`: a `.patch` file for `git apply`, and a `.json` with who, why and what it was tested on. **They still need a normal review and a pull request.** Until the finders in the repository change, later runs with `--ai` use them too. Maps made with one say so.

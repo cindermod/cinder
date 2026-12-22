@@ -28,6 +28,8 @@ REPO = os.path.dirname(HERE)
 if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
+import hostinfo  # noqa: E402
+
 FINDERS = re.compile(r"patcher/(phxpatch|fields|native_fields|native_patterns|native_anchors|anchor_rules|"
                      r"mac_symbols|mac_ui_symbols|winarm64_symbols)\.py|scanner/src/finders/[a-z_]+\.rs")
 MAX_EDITS, MAX_TEXT = 30, 60000
@@ -195,7 +197,8 @@ def in_copy(tree, what, spec, edits, cargo_target=None):
             raise RuntimeError("the patch is for a Rust finder, and there is no Rust (cargo) on this machine to build it")
         target = cargo_target or os.path.join(tree, "target")
         # dev-fast (scanner/Cargo.toml) finds the same as a release build and is built much faster
-        r = subprocess.run([cargo(), "build", "--profile", "dev-fast", "--locked"], cwd=os.path.join(tree, "scanner"),
+        jobs = max(1, min(os.cpu_count() or 1, (hostinfo.memory()[1] or 4000) // 700))     # each takes some 100 MB
+        r = subprocess.run([cargo(), "build", "--profile", "dev-fast", "--locked", "--jobs", str(jobs)], cwd=os.path.join(tree, "scanner"),
                            env=env | {"CARGO_TARGET_DIR": target}, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
         print(r.stderr[-20000:], flush=True)
@@ -328,9 +331,10 @@ class _OnlyThese(list):
 
 # --- whether the result is taken
 
-def accept(new, old, names=()):
+def accept(new, old, names=(), wrong=()):
     """Why a map made with a fix is not taken, [text]. old: the map of the same build without it.
-    names: what the fix is for; everything else must be exactly as before."""
+    names: what the fix is for. wrong: what is said to have been wrong in old, so it may be somewhere
+    else now, but not gone. Everything else must be exactly as before."""
     if not new:
         return ["no map came of it"]
     out = []
@@ -344,7 +348,7 @@ def accept(new, old, names=()):
                 now = new.get(kind, {}).get(n)
                 if now is None:
                     out.append(f"{n} was found before and is lost now")
-                elif now != was:
+                elif now != was and n not in wrong:
                     out.append(f"{n} is somewhere else now ({now.get('rva') if isinstance(now, dict) else now}, before "
                                f"{was.get('rva') if isinstance(was, dict) else was})")
         if new.get("edits") != old.get("edits"):
