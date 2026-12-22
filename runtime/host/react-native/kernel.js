@@ -105,7 +105,14 @@ export function start(bridge, features, guards = [], always = []) {
 
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
-    const failed = (part, e, what = "") => tell("failed", part, `${what} ${e && e.stack || e}`);
+    // The text of an error can hold what Discord has on screen. So only its kind and the places in the code are told, as
+    // the line and column that the engine writes at the end of each step.
+    const failed = (part, e, what = "") => {
+        let kind = "Error", places = [];
+        try { if (/^(Type|Reference|Range|Syntax|Internal)Error$/.test(e.name)) kind = e.name; } catch (_) { }
+        try { places = e.stack.split("\n").map(l => /^\s+at .*:(\d{1,8}:\d{1,8})\)?$/.exec(l)).filter(Boolean).slice(0, 8).map(m => m[1]); } catch (_) { }
+        tell("failed", part, [what, kind].concat(places).filter(Boolean).join(" "));
+    };
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
     const asked = new Map();       // number of a question -> { resolve, timer }
     let questions = 0;

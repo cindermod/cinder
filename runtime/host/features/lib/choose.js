@@ -4,6 +4,8 @@
 // Returns values: { "gifs.tap": "insert" }, by: { "gifs.tap": "GifPaste" },
 //   overruled: [{ plugin, choice, by }]: one that wanted something else, wrong: [{ plugin, text }].
 // The order is that of the settings list: by name. The order in which plugins were loaded says nothing.
+import { said } from "../../said.mjs";
+
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const byName = (a, b) => { const x = a.name.toLowerCase(), y = b.name.toLowerCase(); return x < y ? -1 : x > y ? 1 : 0; };
 
@@ -24,7 +26,7 @@ export function choose(plugins, known, run) {
             if (!has(known, choice)) { wrong.push({ plugin: p.name, text: `there is no choice ${choice}` }); continue; }
             const make = p.choices[choice];
             let value;
-            try { value = typeof make === "function" ? run(p, make) : make; } catch (e) { wrong.push({ plugin: p.name, text: `${choice} failed: ${e?.name}` }); continue; }
+            try { value = typeof make === "function" ? run(p, make) : make; } catch (e) { wrong.push({ plugin: p.name, text: `${choice} failed: ${said(e).split("\n")[0]}` }); continue; }
             // This plugin leaves it to the others, or to Discord.
             if (value === undefined || value === null || value === false) continue;
             value = checked(known[choice], value);

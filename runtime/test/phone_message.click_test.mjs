@@ -26,6 +26,15 @@ const start = async (options = {}, chatOptions) => {
     p.setPlugin("MessageClickActions", false);
     check("switched off: Discord's reaction", tap("10"), [["react", "10"]]);
 }
+{   // ---- a phone that can't change messages on screen ----
+    const system = others();
+    delete system["gateway.inject"];
+    delete system["gateway.rewrite"];
+    const { p, tap } = await start({ plugins: ["messageClickActions"], system, without: ["gateway.inject", "gateway.rewrite"] });
+    check("it runs, with nothing missing", [p.status("MessageClickActions").state, p.status("MessageClickActions").missing, p.status("MessageClickActions").without], ["yes", [], []]);
+    check("its page says what phones don't have", p.status("MessageClickActions").notes.length, 1);
+    check("reply, edit", [tap("10"), tap("11")], [[["reply", "10"]], [["edit", "11"]]]);
+}
 {   // ---- its options ----
     const { tap } = await start({ plugins: ["messageClickActions"], settings: { MessageClickActions: { enableDoubleClickToReply: false, requireModifier: true } } });
     check("reply is off: Discord's reaction stays", tap("10"), [["react", "10"]]);

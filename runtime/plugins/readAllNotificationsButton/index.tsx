@@ -74,7 +74,7 @@ async function onClick() {
                 for (const { channel_id, message_id } of read_states)
                     (globalThis as any).__cinder.storeFeed?.("MESSAGE_ACK", { channel_id, message_id });
             } catch (e: any) {
-                logger.error("ack-bulk failed:", e?.message ?? e);
+                logger.error("ack-bulk failed:", e);
                 break;
             }
         }

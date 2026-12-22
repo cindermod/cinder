@@ -49,7 +49,7 @@ export default host => {
     }
     function tell() {
         let activity = null;
-        try { activity = made(); } catch (e) { host.log("error", `${OWNER}: ${e?.name ?? "failed"}, so nothing is shown`); }   // never what it is
+        try { activity = made(); } catch (e) { host.log("error", `${OWNER}: ${host.why(e)}, so nothing is shown`); }   // never what it is
         const now = JSON.stringify([activity, activity && account]);
         if (now !== sent && host.send("show", activity, activity && account, ++number)) sent = now;
     }

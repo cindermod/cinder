@@ -31,10 +31,10 @@ const settled = async (p, promise) => { for (let i = 0; i < 4; i++) { await p.se
     const server = api(() => answer);
     const p = await start(server);
     const e = await settled(p, p.rest.patch({ url: "/guilds/30", body: {} }));
-    check("Discord refuses", [e.ok, e.status, e.body.code, e.message], [false, 403, 50013, "PATCH /guilds/30: HTTP 403"]);
+    check("Discord refuses", [e.ok, e.status, e.body.code, e.message], [false, 403, 50013, "PATCH /guilds/:id: HTTP 403"]);
     answer = undefined;
     const lost = await settled(p, p.rest.get("/guilds/30"));
-    check("no answer", [lost.ok, lost.status, lost.message], [false, 0, "GET /guilds/30: no answer"]);
+    check("no answer", [lost.ok, lost.status, lost.message], [false, 0, "GET /guilds/:id: no answer"]);
     ok("Discord's error, with the request in it, stays there", !SECRET.test(p.crossed.join()) && !SECRET.test(JSON.stringify(lost)));
     p.discord.r(PATH);
     const bad = await settled(p, p.rest.post({ url: "/channels/1/messages", body: "not json" }));
@@ -140,7 +140,7 @@ const settled = async (p, promise) => { for (let i = 0; i < 4; i++) { await p.se
     const second = api(() => ({ status: 200, body: { from: "new" } }));
     p.discord = p.startDiscord(second.modules);
     const r = await settled(p, lost);
-    check("the plugin isn't left waiting", [r.status, r.message], [0, "GET /guilds/30: Discord restarted"]);
+    check("the plugin isn't left waiting", [r.status, r.message], [0, "GET /guilds/:id: Discord restarted"]);
     const fresh = p.rest.get("/guilds/30");
     release({ status: 200, body: { from: "old" } });
     check("a late answer of the old one is dropped", (await settled(p, fresh)).body, { from: "new" });
@@ -164,11 +164,11 @@ const settled = async (p, promise) => { for (let i = 0; i < 4; i++) { await p.se
     const form = new FormData();
     form.append("name", "x");
     const n = server.sent.length, file = await settled(p, p.rest.post({ url: "/guilds/1/stickers", body: form }));
-    check("files don't work yet, and say so", [file.message, server.sent.length - n, p.log.filter(l => l.includes("files")).length], ["POST /guilds/1/stickers: files can't be sent on phones yet", 0, 1]);
+    check("files don't work yet, and say so", [file.message, server.sent.length - n, p.log.filter(l => l.includes("files")).length], ["POST /guilds/:id/stickers: files can't be sent on phones yet", 0, 1]);
 }
 {   // ---- not there ----
     const p = await startPhone({ discord: { "a.tsx": () => ({}) } });
     const r = await p.shim("@webpack/common").RestAPI.get("/guilds/30").catch(e => e);
-    check("no request, no waiting", [p.state("rest"), r.message], ["starting", "GET /guilds/30: not supported"]);
+    check("no request, no waiting", [p.state("rest"), r.message], ["starting", "GET /guilds/:id: not supported"]);
 }
 done();

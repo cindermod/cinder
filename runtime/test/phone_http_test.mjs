@@ -468,6 +468,27 @@ const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.
     check("a name somebody chose doesn't close one", open.filter(r => !routes.isOpen(r)), []);
     check("routes", ["/channels/1/messages?limit=5", "/invites/abc", "/invites/1?x=/2", "/users/@me/guilds/2/settings"].map(routes.routeOf), ["/channels/:id/messages", "/invites/:code", "/invites/:id", "/users/@me/guilds/:id/settings"]);
 }
+{   // ---- http.response: GifProviderSwitcher, which needs nothing of the gateway but the events ----
+    const own = [{ id: "klipy" }], server = api(() => ({ status: 200, body: own }));
+    const p = await start(server, { plugins: ["gifProviderSwitcher"], discord: gateway, without: ["gateway.rewrite", "gateway.inject"], system: { fetch: ANY } });
+    check("it runs, with nothing missing", [p.status("GifProviderSwitcher").state, p.status("GifProviderSwitcher").missing, p.state("gateway.rewrite") === "yes"], ["yes", [], false]);
+    const before = globalThis.fetch, asked = [];
+    globalThis.fetch = async url => { asked.push(url); await new Promise(r => setImmediate(() => setImmediate(r))); return { ok: true, status: 200, json: async () => ({ results: [{ id: "7", title: "dog", itemurl: "https://tenor.com/7", media: [{ tinymp4: { url: "https://t/7.mp4", preview: "https://t/7.png", dims: [4, 3] }, gif: { url: "https://t/7.gif", preview: "https://t/7.png", dims: [4, 3] } }] }] }) }; };
+    const search = async () => {
+        const answer = http(p).get({ url: "/gifs/search", query: { q: "dog", media_format: "mp4", limit: 1 } });
+        for (let i = 0; i < 10; i++) { await round(p); p.tick(1); }
+        return answer;
+    };
+    check("Tenor's answer instead of Discord's", (await search()).body.map(g => g.id), ["7"]);
+    ok("and Tenor was asked for it", asked.some(u => /q=dog/.test(u)));
+    ok("what was searched for isn't in the log", !p.log.some(l => /dog|https?:/.test(l)) && p.log.some(l => /GET \/gifs\/search: tenor$/.test(l)));
+    globalThis.fetch = async () => { await new Promise(r => setImmediate(() => setImmediate(r))); throw Error("offline"); };
+    check("without Tenor, Discord's", (await search()).body, own);
+    p.setPlugin("GifProviderSwitcher", false);
+    await p.settle();
+    check("off", (await search()).body, own);
+    globalThis.fetch = before;
+}
 {   // ---- a Discord without it ----
     const many = Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({ i })]));
     for (const [what, exports] of [["no HTTP", { get() { } }], ["one function less", { ...api().modules[PATH](), del: undefined }], ["a table that has everything", { HTTP: new Proxy({}, { get: () => () => { }, has: () => true, getOwnPropertyDescriptor: () => ({ value: () => { }, configurable: true, enumerable: true, writable: true }) }) }]]) {

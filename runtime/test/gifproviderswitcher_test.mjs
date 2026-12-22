@@ -11,7 +11,7 @@ const C = bootCinder({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     waitIO: ms => { waits++; now += ms; },
 });
-const { default: Plugin, replacement, describe } = await bundle("plugins/gifProviderSwitcher/index.ts");
+const { default: Plugin, replacement } = await bundle("plugins/gifProviderSwitcher/index.ts");
 C.sync();
 const s = Plugin.settings.store;
 
@@ -135,10 +135,5 @@ globalThis.fetch = async url => { requests.push(String(url)); return { ok: true,
 check("select: Discord's request left as is", C.http("req:POST /gifs/select", "/gifs/select", 0, JSON.stringify({ id: "123", q: "cat" })), "");
 await new Promise(r => setImmediate(r));
 check("select: Tenor's registershare told", [new URL(requests[0]).pathname, q(requests[0]).id, q(requests[0]).q], ["/v1/registershare", "123", "cat"]);
-check("the log's shape of an array answer", describe([{ id: "1", src: "a.gif", gif_src: "b.gif", preview: "c.png", width: 2, height: 3 }]),
-    'array(1) first {id, src, gif_src, preview, width, height} src="a.gif" gif_src="b.gif" preview="c.png" width=2 height=3');
-check("the log's shape of an object answer: its keys and its list's first item", describe({ categories: [], gifs: [{ src: "x" }], total: 1 }),
-    'object {categories, gifs, total} gifs[1] first {src} src="x" gif_src=undefined preview=undefined width=undefined height=undefined');
-check("the log's shape of nothing", [describe(undefined), describe([]), describe("")], ["undefined", "array(0)", '""']);
 
 done();

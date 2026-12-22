@@ -21,7 +21,7 @@ export default host => {
     }
     // An error is no answer, so nothing more is shown. Its text could name what the user is doing.
     const hides = (on, a) => on.some(p => {
-        try { return C().runAs(p.name, p.hidesActivity, p, { ...a }) === true; } catch (e) { host.log("error", `${p.name}: ${e?.name ?? "failed"}, so an activity isn't shown`); return true; }
+        try { return C().runAs(p.name, p.hidesActivity, p, { ...a }) === true; } catch (e) { host.log("error", `${p.name}: ${host.why(e)}, so an activity isn't shown`); return true; }
     });
     function tell() {
         const on = now().length > 0, text = on ? `on ${number}` : "off";
