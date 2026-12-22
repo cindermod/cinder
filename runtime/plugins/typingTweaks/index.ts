@@ -51,13 +51,13 @@ function displayName(userId: string, guildId: string | undefined) {
 // FIGURE SPACE, slot and 12 tag selectors (each followed by ZWNJ), EM SPACE.
 const AVATAR_MARKER = /^\u2007(?:[\u{E0100}-\u{E01EF}]\u200c){13}\u2003/u;
 
-function typingColor(name: string) {
+function typingColor(name: string, id?: string) {
     name = name.replace(AVATAR_MARKER, "");
     const channel = ChannelStore.getChannel(SelectedChannelStore.getChannelId());
     const guildId = channel?.guild_id;
     if (!channel || !guildId) return undefined;
     for (const userId of Object.keys(TypingStore.getTypingUsers(channel.id) ?? {})) {
-        if (displayName(userId, guildId) !== name) continue;
+        if (id ? userId !== id : displayName(userId, guildId) !== name) continue;
         const member = GuildMemberStore.getMember(guildId, userId);
         return member?.colorString || member?.colorStrings?.primaryColor || undefined;
     }
@@ -100,7 +100,8 @@ export default definePlugin({
         return "";
     },
 
-    userColor(kind: string, { name }: { name?: string; }) {
-        if (kind === "typing" && settings.store.showRoleColors && name) return typingColor(name);
+    // userId: only on phones. Phoenix's text has just the name.
+    userColor(kind: string, { userId, name }: { userId?: string; name?: string; }) {
+        if (kind === "typing" && settings.store.showRoleColors && name) return typingColor(name, userId);
     },
 });
