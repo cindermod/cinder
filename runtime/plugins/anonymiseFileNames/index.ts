@@ -21,7 +21,10 @@ const enum Methods {
     Timestamp,
 }
 
-const tarExtMatcher = /\.tar\.\w+$/;
+// A file's ending: 1 to 5 letters or digits, or one of a few longer ones (any case), with ".tar" in
+// front kept whole. Anything else after the last dot is part of the name ("Contract v1.2 Anna
+// Svensson"), and a name whose only dot is its first character (".anna") has no ending.
+const extMatcher = /(\.tar)?\.([a-z0-9]{1,5}|torrent|sqlite3?|gradle|config|unitypackage|mcaddon|mcworld|mcpack)$/i;
 
 const settings = definePluginSettings({
     anonymiseByDefault: {
@@ -127,9 +130,8 @@ function slotName(channel: string, a: any) {
 }
 
 function anonymise(originalFileName: string) {
-    const tarMatch = tarExtMatcher.exec(originalFileName);
-    const extIdx = tarMatch?.index ?? originalFileName.lastIndexOf(".");
-    const ext = extIdx !== -1 ? originalFileName.slice(extIdx) : "";
+    const found = extMatcher.exec(originalFileName);
+    const ext = found?.index ? found[0] : "";   // ".name" is all name
 
     const newFilename = (() => {
         switch (settings.store.method) {
