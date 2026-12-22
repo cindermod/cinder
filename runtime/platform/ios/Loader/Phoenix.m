@@ -76,6 +76,7 @@ static CinderHold *holdRules(void) {
     rules.fault = ^BOOL { return NO; };
     rules.unprotected = ^NSString *(BOOL files) { return [CinderHost.shared unprotected:files]; };
     rules.ask = ^(NSString *why, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice)) { askAboutMessage(why, files, still, answer); };
+    rules.late = ^{ dispatch_async(dispatch_get_main_queue(), ^{ CinderShowToast(@"Discord has stopped waiting for this message. Touch and hold it, then choose Retry. It goes out without another question.", 0); }); };
     return rules;
 }
 
@@ -83,10 +84,11 @@ static CinderHold *holdRules(void) {
 // user must hear of it. Nothing of the plugins runs here, so it can't be what the app died with.
 static void hookProtection(void) {
     CinderHost.shared.messagesLeftOut = YES;
-    CinderHost.shared.holdsNothing = YES;   // also when a plugin is switched on later in this start
+    CinderHost.shared.unheld = CinderUnheldThisStart;   // also when a plugin is switched on later in this start
     if (![CinderHost.shared unprotected:YES]) return;
-    CinderHost.shared.holdsNothing = !CinderHookRequests(^BOOL(const void *caller) { return CinderIsPhoenix(caller); },
+    BOOL hooked = CinderHookRequests(^BOOL(const void *caller) { return CinderIsPhoenix(caller); },
                        ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { done(CinderOutcomeSame, nil); }, holdRules(), ^{});
+    CinderHost.shared.unheld = hooked ? CinderUnheldNo : CinderUnheldThisDiscord;
 }
 
 static void hookMessages(CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status, dispatch_block_t draft) {
@@ -114,7 +116,7 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
     BOOL hooked = CinderHookRequests(ours, watched, rules, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
-    CinderHost.shared.holdsNothing = !hooked;
+    CinderHost.shared.unheld = hooked ? CinderUnheldNo : CinderUnheldThisDiscord;
     status(hooked ? @"messages-ready" : @"messages-missing", 0);
     [CinderPhoenixClient.shared messagesHooked:hooked];
     // The request hook stays the one that counts: without it a change that the box can't make is lost.

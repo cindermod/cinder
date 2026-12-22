@@ -93,6 +93,8 @@ struct JSON: Decodable {
 
 /// Whether a plugin that is on protects something in messages.
 @objc public enum CinderProtection: Int { case no, yes, unknown }
+/// Whether nothing at all is held back: in this start, or with this version of Discord.
+@objc public enum CinderUnheld: Int { case no, thisStart, thisDiscord }
 
 /// The runtime (cinder.js and the plugins that are on) and its link to the rest of the app. It starts
 /// with the first call that needs it. Any thread; runtime/host/kernel.mjs has the other half.
@@ -136,7 +138,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     }
     private let thread = EngineThread(name: "Cinder")
     private let lock = NSLock()
-    private var clients: [Int: Client] = [:], lastSession = 0, live = false, phoenix = false, unhooked = false
+    private var clients: [Int: Client] = [:], lastSession = 0, live = false, phoenix = false, gone = CinderUnheld.no
     private var isLive: Bool { lock.withLock { live } }
     // Only on Cinder's thread:
     private var context: JSContext?, phone: JSValue?, kernel: JSValue?
@@ -278,13 +280,18 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         get { lock.withLock { phoenix || clients.max { $0.key < $1.key }?.value.name == "phoenix" } }
         set { lock.withLock { phoenix = newValue } }
     }
-    /// Discord's requests in Phoenix don't come by Cinder in this start, so nothing at all is held back.
-    @objc public var holdsNothing: Bool {
-        get { lock.withLock { unhooked } }
-        set { lock.withLock { unhooked = newValue } }
+    /// Whether Discord's requests don't come by Cinder at all, so that nothing is held back: because Cinder was left out
+    /// of this start, or because this version of Discord has other functions. The loader says so, for either client.
+    @objc public var unheld: CinderUnheld {
+        get { lock.withLock { gone } }
+        set { lock.withLock { gone = newValue } }
     }
+    /// Not by the client alone: Phoenix holds messages and their files, and nothing else.
+    private func isntThereYet(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && (unheld == .thisDiscord || isPhoenix && !plugin.protectsMessages) }
     /// Whether this plugin says that it protects something and can't, whatever its switch says.
-    func protectsNothing(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && isPhoenix && (!plugin.protectsMessages || holdsNothing) }
+    func protectsNothing(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && (unheld != .no || isntThereYet(plugin)) }
+    /// That, in the words after its name.
+    func nothing(_ plugin: Bundled.Plugin) -> String { "oesn’t protect anything in this " + (isntThereYet(plugin) ? "version of Discord yet." : "start of Discord.") }
     /// Whether what a plugin protects waits when it can't work here.
     func holds(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && isOn(plugin.name) && !protectsNothing(plugin) }
 
@@ -292,7 +299,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// always on: nobody chose it, and its page says it.
     @objc public var untold: [String] {
         let told = store.defaults.stringArray(forKey: Self.toldKey) ?? []
-        return Bundled.info.plugins.filter { protectsNothing($0) && !$0.required && isOn($0.name) && !told.contains($0.name) }.map(\.name)
+        return Bundled.info.plugins.filter { isntThereYet($0) && !$0.required && isOn($0.name) && !told.contains($0.name) }.map(\.name)
     }
     @objc public func told(_ names: [String]) {
         store.defaults.set(Set(names + (store.defaults.stringArray(forKey: Self.toldKey) ?? [])).sorted(), forKey: Self.toldKey)

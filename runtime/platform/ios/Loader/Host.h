@@ -26,6 +26,8 @@ typedef NS_ENUM(NSInteger, CinderChoice) {
 /// `answer` is called once.
 /// `files` as for `unprotected`.
 @property(nonatomic, copy) void (^ask)(NSString *_Nullable why, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice choice));
+/// The user has said "Send anyway" when Discord had already given up on the message.
+@property(nonatomic, copy, nullable) void (^late)(void);
 @end
 /// Runs the plugins on a message the user sends, or edits when `edited` is that message's id. `done` is
 /// called once, on any thread, at once or later, but never later than about five seconds.

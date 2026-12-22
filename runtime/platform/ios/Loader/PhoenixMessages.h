@@ -40,6 +40,9 @@ FOUNDATION_EXPORT BOOL CinderIsWaiting(NSString *text);
 /// it once.
 FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, CinderHold *rules, dispatch_block_t seen);
 
+/// For so many seconds Discord waits for a request, with some to spare. Only tests change it.
+FOUNDATION_EXPORT NSTimeInterval CinderListens;
+
 /// Calls `history` with Discord's answer when that code asks for the messages of a chat, and `signOut`
 /// when it signs out. Discord gets its answer as always. NO if there is nothing to hook. Call it once.
 FOUNDATION_EXPORT BOOL CinderHookHistory(BOOL (^ours)(const void *caller), void (^history)(NSData *messages), dispatch_block_t signOut);

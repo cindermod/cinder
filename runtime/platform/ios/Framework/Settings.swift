@@ -144,7 +144,7 @@ struct PluginPage: View {
         .navigationTitle(plugin.name)
         .navigationBarTitleDisplayMode(.inline)
         .alert("Not protected", isPresented: $warns) { Button("OK", role: .cancel) {} } message: {
-            Text("\(plugin.name) doesn’t protect anything in this version of Discord yet. What it is there to hide still goes out.")
+            Text("\(plugin.name) d\(runtime.host.nothing(plugin)) What it is there to hide still goes out.")
         }
         .onAppear { if available { runtime.open(plugin.name, true) } }
         .onDisappear { runtime.open(plugin.name, false) }

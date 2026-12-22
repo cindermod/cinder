@@ -383,7 +383,9 @@ static NSData *g_answer;
     void (^put)(NSURL *, id) = ^(NSURL *url, id what) { body = json(what); send.URL = url; send.HTTPBody = body; g_body = nil; [questions removeAllObjects]; };
     __block int over = 0;
     void (^sent)(void) = ^{ over = 0; [start(1, ^{ over++; }) resume]; };
-    id file = @{@"files": @[@{@"filename": @"a.png"}]}, withFile = @{@"content": @"hi", @"attachments": @[@{@"id": @"0", @"filename": @"a.png"}]};
+    id file = @{@"files": @[@{@"filename": @"a.png"}]}, withFile = @{@"content": @"hi", @"attachments": @[@{@"id": @"0", @"filename": @"a.png", @"uploaded_filename": @"place-1/a.png"}]},
+        other = @{@"content": @"hi", @"attachments": @[@{@"id": @"0", @"filename": @"a.png", @"uploaded_filename": @"place-2/a.png"}]};
+    NSData *(^places)(NSString *) = ^NSData *(NSString *place) { return json(@{@"attachments": @[@{@"id": @0, @"upload_url": @"https://x", @"upload_filename": place}]}); };
     put(messages, @{@"content": @"hi"});
     sent();
     wait(^BOOL { return over == 1; });
@@ -400,17 +402,37 @@ static NSData *g_answer;
         XCTAssertNil(g_body);
     }
     put(uploads, file);
+    g_answer = places(@"place-1/a.png");
     sent();
     wait(^BOOL { return asked() == 1; });
     questions[0](CinderChoiceAnyway);
     wait(^BOOL { return over == 1; });
     XCTAssertEqualObjects(g_body, body, @"the upload as it was");
+    // Cancelled, so its message never comes with it. The next file is asked about, also one of the same name.
+    put(messages, @{@"content": @"hi"});
+    sent();
+    wait(^BOOL { return over == 1; });
+    for (NSString *name in @[@"b.png", @"a.png"]) {
+        put(uploads, @{@"files": @[@{@"filename": name}]});
+        sent();
+        wait(^BOOL { return asked() == 1; });
+        questions[0](CinderChoiceNot);
+        wait(^BOOL { return over == 1; });
+        XCTAssertNil(g_body, @"%@", name);
+    }
+    g_answer = nil;
     put(messages, withFile);
     sent();
     wait(^BOOL { return over == 1; });
     XCTAssertEqual(asked(), 0, @"the same message isn't asked about twice");
     XCTAssertEqualObjects(g_body, body, @"and goes as it was written");
-    put(messages, withFile);
+    put(messages, @{@"content": @"hi", @"attachments": @[withFile[@"attachments"][0], other[@"attachments"][0]]});
+    sent();
+    wait(^BOOL { return asked() == 1; });   // one file of it wasn't let through
+    questions[0](CinderChoiceNot);
+    wait(^BOOL { return over == 1; });
+    XCTAssertNil(g_body);
+    put(messages, other);
     sent();
     wait(^BOOL { return asked() == 1; });   // the next one is
     questions[0](CinderChoiceAnyway);
@@ -419,13 +441,52 @@ static NSData *g_answer;
     // TextReplace has changed the text in the box when it was sent. "Send anyway" sends what was typed.
     CinderChange *change = CinderMarkChanged(@"/brb you", @"be right back you", @[@"be right back"]);
     change.removed = @[@"/brb"];
-    put(messages, @{@"content": @"be right back you", @"attachments": withFile[@"attachments"]});
+    put(messages, @{@"content": @"be right back you", @"attachments": other[@"attachments"]});
     sent();
     wait(^BOOL { return asked() == 1; });
     questions[0](CinderChoiceAnyway);
     wait(^BOOL { return over == 1; });
-    XCTAssertEqualObjects(parsed(g_body), (@{@"content": @"/brb you", @"attachments": withFile[@"attachments"]}));
-    put(messages, withFile);
+    XCTAssertEqualObjects(parsed(g_body), (@{@"content": @"/brb you", @"attachments": other[@"attachments"]}));
+    // The three files of a message come at the same moment, and Discord makes a request again when the user takes long.
+    // All of that is one question.
+    NSMutableArray<NSNumber *> *statuses = [NSMutableArray new];
+    void (^more)(id) = ^(id what) {
+        send.HTTPBody = json(what);
+        [[session dataTaskWithRequest:send completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) { @synchronized (statuses) { [statuses addObject:@(((NSHTTPURLResponse *)r).statusCode)]; } }] resume];
+    };
+    int (^count)(NSInteger) = ^int(NSInteger code) { @synchronized (statuses) { return (int)[statuses indexesOfObjectsPassingTest:^BOOL(NSNumber *n, NSUInteger i, BOOL *stop) { return n.integerValue == code; }].count; } };
+    put(uploads, file);
+    for (NSString *name in @[@"1.png", @"2.png", @"3.png"]) more(@{@"files": @[@{@"filename": name}]});
+    wait(^BOOL { return asked() == 1; });
+    more(@{@"files": @[@{@"filename": @"2.png"}]});   // again
+    wait(^BOOL { return count(403) == 1; });   // nobody listens to the first one any more
+    XCTAssertNil(g_body);
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return count(200) == 3; });
+    XCTAssertEqual(asked(), 1);
+    XCTAssertEqual(count(403), 1);
+    // The answer comes when Discord has given up: nothing goes out by itself, and the same goes once when it is made again.
+    static int late;
+    rules.late = ^{ late++; };
+    NSTimeInterval listens = CinderListens;
+    CinderListens = 0;
+    [statuses removeAllObjects];
+    put(uploads, file);
+    more(@{@"files": @[@{@"filename": @"late.png"}]});
+    wait(^BOOL { return asked() == 1; });
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return count(403) == 1; });
+    wait(^BOOL { return late == 1; });
+    XCTAssertNil(g_body);
+    CinderListens = listens;
+    more(@{@"files": @[@{@"filename": @"late.png"}]});
+    wait(^BOOL { return count(200) == 1; });
+    XCTAssertEqual(asked(), 1, @"no other question");
+    more(@{@"files": @[@{@"filename": @"late.png"}]});
+    wait(^BOOL { return asked() == 2; });
+    questions[1](CinderChoiceNot);
+    wait(^BOOL { return count(403) == 2; });
+    put(messages, other);
     sent();
     wait(^BOOL { return asked() == 1; });   // once was once
     lost = NO;   // the plugin runs again, or the user has switched it off

@@ -95,6 +95,7 @@ static CinderLoader *loader;
         if (on) loader.messages = CinderMessagesStateSkipped;
         loader.skipsLeft = watch.skipsLeft;
         loader.absent = YES;
+        CinderHost.shared.unheld = CinderUnheldThisStart;
         os_log_error(loader.log, "a start did not finish, leaving React Native alone this time");
         return;
     }
@@ -117,11 +118,13 @@ static CinderLoader *loader;
         });
     }, ^(NSString *what) {
         [loader count:what];
+        if ([what isEqualToString:@"no-gate"]) CinderHost.shared.unheld = CinderUnheldThisDiscord;   // always/gate.js
         if ([what isEqualToString:@"messages"]) dispatch_async(dispatch_get_main_queue(), ^{ [loader inPlace]; });
     });
     if (!hooked) {
         if (on) loader.messages = CinderMessagesStateUnsupported;
         loader.absent = YES;
+        CinderHost.shared.unheld = CinderUnheldThisDiscord;
         os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
     }
 }

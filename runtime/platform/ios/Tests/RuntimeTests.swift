@@ -560,8 +560,15 @@ final class RuntimeTests: XCTestCase {
         for plugin in Bundled.info.plugins where plugin.protects != nil && !plugin.protectsMessages {
             XCTAssertEqual(runtime.protectionLine(plugin), nothing, plugin.name)
         }
-        // Discord's requests don't come by Cinder: then that is so for all of them.
-        host.holdsNothing = true
+        host.store.changesMessages = false
+        XCTAssertEqual(runtime.protectionLine(names), "“Change my messages” is off, so it doesn’t protect anything.")
+        host.store.changesMessages = true
+        // Discord's requests don't come by Cinder: then that is so for all of them, in either client.
+        host.unheld = .thisStart
+        XCTAssertEqual(runtime.protectionLine(names), "Doesn’t protect anything in this start of Discord.")
+        XCTAssertEqual(runtime.protectionLine(typing), nothing, "the next start changes nothing about that one")
+        XCTAssertEqual(host.untold, [])
+        host.unheld = .thisDiscord
         for plugin in Bundled.info.plugins where plugin.protects != nil {
             XCTAssertEqual(runtime.protectionLine(plugin), nothing, plugin.name)
             XCTAssertTrue(runtime.isTheUsers(plugin), plugin.name)
