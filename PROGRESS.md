@@ -20,7 +20,7 @@ Last updated: 2026-12-22
 
 ## Summary
 
-✅ 82 · 🧩 9 · ⚠️ 46 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
+✅ 82 · 🧩 9 · ⚠️ 45 · 🚧 0 · ⌛ 6 · ❌ 18 · 🏠 6 · 🚫 29 · ➖ 2
 
 197 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 9 that are not in current Vencord.
 
