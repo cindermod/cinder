@@ -777,11 +777,12 @@ cli={cli}
 bin={phoenix}
 so={runtime}
 rt="$data/runtime"
+export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
 # Handle sharing before any update, scan or launch. Arguments after -- belong to Discord.
 for arg in "$@"; do
    case "$arg" in
       --) break ;;
-      --share|--share=*) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
+      --share|--share=*) exec "$py" "$cli" "$@" ;;
    esac
 done
 case "${{1:-}}" in
@@ -1271,6 +1272,11 @@ def status(root):
                 pass
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
+    try:   # the check before the last start that needed one (install.sh do_check_update)
+        with open(os.path.join(root, "runtime", "check-failed"), errors="replace") as f:
+            print(f"  check      {f.readline().strip()[:200]}")
+    except OSError:
+        pass
     so = conf.get("runtime", "")
     why = runtime_load_problem(so) if os.path.isfile(so) else None
     if why:

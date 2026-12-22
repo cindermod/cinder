@@ -39,11 +39,34 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## StickerPaste
+Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
+1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.
+2. Plugin on, message box empty: pick one. It shows above the message box and nothing is sent. Enter
+   sends it; pick another and its X takes it away again.
+3. Plugin on, with text in the box: the same, and the text stays.
+4. Plugin on: type `:` and a sticker's name and pick it in the list, and pick one from the
+   suggestions while typing: both as with the plugin off.
+5. Plugin on, a sticker you can't use: as with the plugin off.
+The log has `picked stickers hook: MH_OK` at startup and `a picked sticker goes in the message box`.
+
+## SecretRingToneEnabler
+Windows, 2.0.101989. Needs the alt, to call the main account. Outside Discord's Halloween and winter
+ringtone events (those rings win). Restart before each step: Phoenix keeps its pick until then.
+1. Plugin off: the alt calls, the normal ring plays.
+2. Plugin on: one of the two secret rings plays (the beat one or Snow Halation). A second call in the
+   same session plays the same one. After a few restarts, both have been heard.
+3. "Only play the Snow Halation Theme" on: Snow Halation, every restart (try three).
+4. Plugin off again: the normal ring.
+The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
+
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
 2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
+   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
+   not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
 3. At 0, each of them is silent, and the ring still shows and can be answered.
 4. In the call at 0: the alt's voice, a soundboard sound and Go Live audio are as loud as before.
 5. Change the slider during a call: the next join or leave uses the new volume.
@@ -125,6 +148,22 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
 7. Offline (or the request refused): "Couldn't load your affinities" with Retry.
 8. With the settings open, switch accounts: the list reloads for the new account. Message then never
    opens the old account's DM.
+
+## NoUnblockToJump
+Windows. Needs a second account you can block and ignore, with a message from it in a channel you
+can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
+the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
+only says the hook runs.
+1. Plugin off, control: Jump from Pins and from Search to the control message goes there.
+2. Plugin off, blocked: the same jumps to the blocked account's message open "Soo... you blocked
+   this person" (Phoenix's own, unchanged).
+3. Plugin on, blocked: from Pins, from Search and from a reply to the message, each jump goes to the
+   message with no dialog. The message still shows as blocked, and the account is still blocked.
+4. Plugin on, control: the control jumps still go where they should.
+5. Unblock, ignore instead, and repeat 2 and 3: no "you ignored this person" dialog with the plugin on.
+6. Likely spammer (with "Are you sure?" if you moderate there): Discord sets that flag, so it can't be
+   set up on demand. Check it if such a message turns up; otherwise it rests on the static checks
+   (the same answer covers every reason: `test/nounblocktojump_check_test.cpp`).
 
 ## PictureInPicture
 Windows. Needs a channel with a video attachment (and a voice message, if there is one). Don't turn
