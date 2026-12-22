@@ -23,4 +23,7 @@ export default definePlugin({
     authors: [Devs.AutumnVN],
     description: "Disables the CPU-intensive typing dots animation",
     tags: ["Appearance"],
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "typing.dots": "still" },
 });

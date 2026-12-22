@@ -20,9 +20,12 @@ const TOKENS = "../discord_common/js/packages/tokens/native.tsx", STYLES = "desi
 const TRACKER = "utils/ImportTracker.tsx";
 export const ICON_NAMES = ["Copy", "Link", "Trash", "Flag", "Reaction", "Pencil", "Language", "Eye", "EyeSlash", "Image", "Embed", "User", "Group", "Download", "MagnifyingGlass",
     "PlusLarge", "At", "Quote", "Pause", "CheckmarkLarge", "CheckmarkSmall", "XSmall", "Shield", "CircleInformation", "ScreenStream", "LinkExternalSmall", "SuperReaction", "DoubleCheckmark", "Upload"];
+// The rows of a message's sheet, by the keys of Discord's translations.
+export const TEXTS = { "5IEsGx": "Reply", fsBWmS: "Edit Message", I3ltXO: "Forward", rBIGBL: "Create Thread", JrGD7E: "Copy Text", Xrt5Po: "Copy Message Link", RpE9k7: "Mark Unread", PHjkRE: "Apps",
+    CvQ18w: "Pin Message", "Bse+F/": "Unpin Message", tpxJto: "Bookmark", SvXS1Z: "Remove Bookmark", mJ3P0N: "Remind Me", zBoHlf: "Copy Message ID", "+78Pfm": "Report Message", xwMqD7: "Delete Message" };
 const LOADED_ICONS = new Set(["Copy", "Link", "Trash", "Flag", "Reaction"]);   // what the message sheet uses itself
 
-const MINE = /^(core|menu\.(?!element)|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline)/;
+const MINE = /^(core|activity\.|menu\.|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.|color\.user|slot\.(?!chatbar)|message\.click|choices|hook\.(emojiAutocomplete|linkTrust|relativeTime|imageLink|typingDots|forumDefaults|charCounter|gifPicker|dmOrder|appBadge|callIdle|callTimer|friendBadge|soundVolume|volume|deletedLook)$)/;
 export const others = more => ({
     ...Object.fromEntries([...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)].filter(id => !MINE.test(id))
         .map(id => [id, new Proxy({}, { get: () => () => undefined })])),
@@ -49,7 +52,8 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         hideAllActionSheets() { for (const s of sheets.splice(0)) s.root.unmount(); },
     };
     // Discord's TableRow draws what it is given; a Text needs a style it knows.
-    const VARIANT = /^(body|heading)-(xs|sm|md|lg|xl|xxl)\/(normal|medium|semibold)$/;
+    const ROW_ICON = { token: "TABLEROW_ICON" };   // the colour that a row gives its icon
+    const VARIANT = /^(body|heading)-(xs|sm|md|lg|xl|xxl)\/(normal|medium|semibold)$|^footnote\/semibold$/;
     const Text = ({ variant, children, ...rest }) => {
         if (!VARIANT.test(variant)) throw Error(`no text style ${variant}`);
         return jsx("Text", { variant, ...rest, children });
@@ -57,16 +61,21 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     const host = name => ({ children, ...props }) => jsx(name, { ...props, children });
 
     const files = {
-        "npm:react": () => ({ ...React }),
-        "npm:jsx": () => ({ ...jsxRuntime }),
+        // As in Discord: the code, and the module that hands it on, which is the one others depend on.
+        "npm:react/code": () => ({ ...React }), "npm:react": r => r("npm:react/code"),
+        "npm:jsx/code": () => ({ ...jsxRuntime }), "npm:jsx": r => r("npm:jsx/code"),
         "npm:react-native": () => ({
+            Alert: { alert(title, text, buttons, options) { self.alerts.push({ title, text, buttons, options }); } },
             get View() { return "View"; }, get ScrollView() { return "ScrollView"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; },
             get StyleSheet() { return { absoluteFill: { position: "absolute" } }; },
+            // "#rrggbbaa" as the number that native views take: aarrggbb
+            get processColor() { return c => { const h = c.slice(1).padEnd(8, "f"); return parseInt(h.slice(6) + h.slice(0, 6), 16); }; },
             get AppState() { return { currentState: "active", addEventListener(_, f) { self.appState = f; } }; },
             get Linking() { return { openURL(url) { log.push(["system", url]); return Promise.resolve(); } }; },
         }),
         // Discord's translations: a proxy with an answer to every name, from before the rest.
-        "intl/index.native.tsx": () => ({ default: new Proxy({}, { get: () => () => "", has: () => true, getOwnPropertyDescriptor: () => ({ value: () => "", writable: true, enumerable: true, configurable: true }) }) }),
+        // The table t answers to every key; a key that Discord doesn't have any more has no text.
+        "intl/index.native.tsx": () => ({ intl: { string: m => TEXTS[m.key] ?? "" }, t: new Proxy({}, { get: (_, key) => ({ key }) }), default: new Proxy({}, { get: () => () => "", has: () => true, getOwnPropertyDescriptor: () => ({ value: () => "", writable: true, enumerable: true, configurable: true }) }) }),
         "Constants.tsx": () => ({
             LinkingTypes: { CHANNEL: "channel", MESSAGE: "message", USER_PROFILE: "user", INVITE: "invite", ONE_TIME_LOGIN: "one-time-login", REMOTE_AUTH: "remote-auth", GUILD_TEMPLATE: "template", GUILD_EVENT_DETAILS: "event" },
             WebBrowserType: { EXTERNAL: "external", IN_APP: "in-app" },
@@ -74,14 +83,24 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         "Dispatcher.tsx": () => ({ default: { dispatch() { } } }),
         "utils/PlatformUtils.tsx": () => ({ isIOS: () => true }),
         [TOKENS]: () => ({ default: {
-            colors: Object.fromEntries(["BACKGROUND_SURFACE_HIGH", "BACKGROUND_SURFACE_HIGHEST"].map(c => [c, { token: c }])),
-            space: { PX_8: 8, PX_12: 12, PX_16: 16 }, radii: { md: 12 }, shadows: { SHADOW_HIGH: { shadowOpacity: 1 } } } }),
-        [STYLES]: () => ({ createStyles: styles => () => styles }),
+            colors: Object.fromEntries(["BACKGROUND_SURFACE_HIGH", "BACKGROUND_SURFACE_HIGHEST", "INTERACTIVE_ICON_DEFAULT", "TEXT_FEEDBACK_CRITICAL", "TEXT_MUTED", "TEXT_DEFAULT"].map(c => [c, { token: c }])),
+            space: { PX_8: 8, PX_12: 12, PX_16: 16 }, radii: { md: 12, round: 999 }, shadows: { SHADOW_HIGH: { shadowOpacity: 1 } } } }),
+        [STYLES]: [() => ({ createStyles: styles => () => styles }), ["npm:slices"]],
+        // The colour of a token in the theme of now. d.theme is "dark" or "light".
+        "design/tokens/native/useToken.tsx": () => ({ useToken: t => { React.useState(0); return t && t.token ? `${self.theme}(${t.token})` : undefined; } }),
+        // react-native-svg: parse reads SVG text, SvgAst draws it. Nothing has used it yet; its neighbours must
+        // stay untouched. d.parsed counts what was read.
+        "npm:svg": [() => ({ SvgAst: ({ ast, override }) => ast ? jsx("Svg", { xml: ast.xml, ...override }) : null,
+            parse(xml) { self.parsed.push(xml); if (!/^<svg [^]*<\/svg>$/.test(xml) || xml.includes("<broken")) throw Error("not SVG"); return { xml }; } }),
+            ["b1", "b2", "b3", "b4", "b5", "b6", "npm:slices", "npm:react", "npm:jsx", "tags", "x"], "lazy"],
+        "npm:not-svg": [() => { log.push(["loaded the wrong one"]); return {}; }, ["b1", "b2", "b3", "b4", "b5", "b6", "other", "npm:react", "npm:jsx", "tags", "x"], "lazy"],
         "design/components/Icon/native/BaseIconImage.tsx": () => ({ BaseIconImage: host("IconImage") }),
         ...Object.fromEntries(ICON_NAMES.flatMap(name => [
             [`npm:asset-${name}`, () => ({ asset: name }), []],
             [`${ICONS}${name}Icon.tsx`, () => ({ [`${name}Icon`]: props => jsx("Icon", { ...props, name }) }),
-                ["npm:react", "npm:jsx", TOKENS, "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]],
+                // Nearly all have these six; this one doesn't.
+                name === "Embed" ? ["npm:react", "npm:react-native", "npm:jsx", TOKENS, "k", "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]
+                    : ["npm:react", "npm:jsx", TOKENS, "design/components/Icon/native/BaseIconImage.tsx", `npm:asset-${name}`, TRACKER]],
         ].map(([path, make, deps]) => [path, [make, deps, LOADED_ICONS.has(name) ? undefined : "lazy"]]))),
 
         "design/components/Text/native/Text.tsx": () => ({ Text }),
@@ -98,7 +117,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         [`${SHEET}BottomSheetTitleHeader.native.tsx`]: [() => ({ BottomSheetTitleHeader: ({ title }) => jsx("Title", { children: title }) }),
             ["npm:slices", "npm:react", "npm:react-native", "npm:jsx", STYLES, TOKENS, "a", "b", "design/components/Text/native/Text.tsx", "c", TRACKER]],
         [`${TABLE}TableRow.native.tsx`]: () => ({ TableRow: host("Row") }),
-        [`${TABLE}TableRowIcon.native.tsx`]: () => ({ TableRowIcon: ({ IconComponent }) => IconComponent ? jsx(IconComponent, {}) : null }),
+        [`${TABLE}TableRowIcon.native.tsx`]: () => ({ TableRowIcon: ({ IconComponent }) => IconComponent ? jsx(IconComponent, { size: "md", color: ROW_ICON }) : null }),
         [`${TABLE}TableRowGroup.native.tsx`]: () => ({ TableRowGroup: host("Group") }),
         [`${TABLE}TableSwitchRow.native.tsx`]: () => ({ TableSwitchRow: host("Switch") }),
         [`${SHEET}ActionSheetRow.native.tsx`]: [r => {
@@ -131,9 +150,13 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
                 const { ActionSheet } = r(`${SHEET}ActionSheet.native.tsx`), { ActionSheetRow: Row } = r(`${SHEET}ActionSheetRow.native.tsx`);
                 const Icon = name => r(`${ICONS}${name}Icon.tsx`)[`${name}Icon`];
                 const row = (label, icon, variant) => ({ label, icon: jsx(Row.Icon, { IconComponent: Icon(icon) }), variant, onPress() { actions.hideActionSheet(); log.push([label, message.id]); } });
-                const groups = message.state === "SEND_FAILED" ? [[row("Retry", "Copy")]] : [[row("Reply", "Reaction")], [row("Copy Text", "Copy"), row("Copy Message Link", "Link")], [row("Delete Message", "Trash", "danger")]];
+                const groups = message.state === "SEND_FAILED" ? [[row("Retry", "Copy")]] : 
+                    self.full ? [["5IEsGx", "I3ltXO", "rBIGBL", "fsBWmS"], ["JrGD7E", "Xrt5Po", "RpE9k7", "PHjkRE", message.pinned ? "Bse+F/" : "CvQ18w", "SvXS1Z", "mJ3P0N", "zBoHlf"], ["xwMqD7", "+78Pfm"]].map((g, i) => g.map(key => row(TEXTS[key], "Copy", i === 2 ? "danger" : undefined)))
+                    : [[row("Reply", "Reaction")], [row("Copy Text", "Copy"), row("Copy Message Link", "Link")], [row("Delete Message", "Trash", "danger")]];
                 return jsx(r("modules/app_analytics/useAnalyticsLocations.tsx").AnalyticsLocationProvider, { value: [], children:
-                    jsxs(ActionSheet, { showGradient: true, header: undefined, children: groups.map((g, i) => jsx(Row.Group, { hasIcons: true, children: g.map((p, j) => jsx(Row, p, j)) }, i)) }) });
+                    jsxs(ActionSheet, { showGradient: true, header: undefined, children: groups.map((g, i) => jsx(Row.Group, { hasIcons: true, children: [...g.map((p, j) => jsx(Row, p, j)), i === 0 && self.odd && jsx("Hint", {}, "hint"),
+                        // More rows in the last group: a label, or [label] for one inside of something else.
+                        ...i === groups.length - 1 ? (self.more ?? []).map((l, k) => Array.isArray(l) ? jsx("View", { children: jsx(Row, { label: l[0] }) }, `more${k}`) : jsx(Row, { label: l }, `more${k}`)) : []] }, i)) }) });
             },
         }),
         "modules/channel/native/ChannelLongPressActionSheet.tsx": r => {
@@ -221,7 +244,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     for (const p of lazy) { const f = files[p]; files[p] = [Array.isArray(f) ? f[0] : f, Array.isArray(f) ? f[1] : [], "lazy"]; }
 
     const self = {
-        files, log, sheets, channels: {}, selected: undefined, developer: true, roleSheet: "RoleItem", appState: null,
+        files, log, sheets, alerts: [], channels: {}, selected: undefined, full: false, odd: false, developer: true, theme: "dark", parsed: [], roleSheet: "RoleItem", appState: null,
         async show(phone, path, props, key = path) {
             await actions.openLazy(Promise.resolve(phone.discord.r(path)), key, props);
             await phone.settle();

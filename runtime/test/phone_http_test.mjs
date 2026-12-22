@@ -1,8 +1,9 @@
 // http.block, http.url, http.request and http.response on a phone, with the plugins' normal files.
 import { startPhone } from "./phone.mjs";
-import { api, http, isOpen, PATH, SECRET, watch } from "./phone_http.mjs";
+import { api, http, isOpen, PATH, placed, SECRET, uploader, watch } from "./phone_http.mjs";
 import { check, done, ok } from "./harness.mjs";
 import * as routes from "../host/routes.mjs";
+import { makeDiscord } from "./phone_discord.mjs";
 
 // A part of the phone that others build, and that does nothing here.
 const ANY = new Proxy({}, { get: () => () => { } });
@@ -56,6 +57,139 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     check("with badges on: a batch without those events, and Discord's own token back in", [server2.sent[0].body.token, server2.sent[0].body.events], ["SECRET", []]);
     ok("which plugins didn't see", !SECRET.test(q.crossed.join()));
 }
+{   // ---- Cinder gives no answer: what a plugin protects isn't sent without it ----
+    const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
+    const upload = { url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } };
+    for (const [what, how] of [["no answer", p => { p.host.from = () => undefined; }], ["Cinder fails", p => { p.C.http = () => { throw Error("broken"); }; }]]) {
+        const server = api(), toasts = [];
+        const p = await start(server, { plugins: ["anonymiseFileNames", "silentTyping"], discord: { [TOAST]: () => ({ showToast(t) { toasts.push(t.variant); } }) } });
+        const from = p.host.from, broken = p.C.http;
+        how(p);
+        const end = http(p).post(upload).then(() => "sent", e => e.status), typing = http(p).post({ url: "/channels/1/typing" });
+        await round(p); p.discord.fire(1000); await round(p);
+        check(`${what}: the file isn't sent under its name, and the user is told`, [await end, server.sent.map(s => s.url).filter(u => /attachments/.test(u)), toasts], [403, [], ["critical"]]);
+        if (what === "no answer") check("nobody sees typing either, and that needs no note", [(await typing).status, server.sent.length], [204, 0]);
+        Object.assign(p.host, { from });
+        p.C.http = broken;
+        await http(p).post(upload);
+        const name = server.sent.at(-1).body.files[0].filename;
+        ok("it answers again: sent with another name", /^[a-z0-9]+\.png$/.test(name) && name !== "my name.png", name);
+        p.setPlugin("AnonymiseFileNames", false);
+        await round(p);
+        how(p);
+        const plain = http(p).post(upload);
+        await round(p); p.discord.fire(1000); await round(p);
+        check("without the plugin it is sent as it is", [(await plain).status, server.sent.at(-1).body.files[0].filename], [200, "my name.png"]);
+    }
+}
+{   // ---- the same before the runtime has said anything, and when it never does: the saved settings decide ----
+    const upload = { url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } }, science = { url: "/science", body: { events: [{ type: "a" }] } };
+    const plugins = ["anonymiseFileNames", "silentTyping", "noTrack"], silent = { from: () => undefined, post() { }, receive() { } };
+    const server = api(), p = await start(server, { plugins, bridge: silent }), status = r => r.then(x => x.status, e => e.status);
+    const all = () => [upload, science, { url: "/metrics/v2", body: { metrics: [1] } }, { url: "/channels/1/typing" }, { url: "/channels/1/greet", body: {} }].map(o => status(http(p).post(o)));
+    const first = all();
+    await round(p); p.discord.fire(1000); await round(p);
+    check("only what a plugin protects waits, for as long as the runtime may need to start", [server.sent.map(s => s.url), await isOpen(first[0])], [["/channels/1/greet"], true]);
+    p.discord.fire(5000); await round(p);
+    check("no answer: not sent", [await Promise.all(first), server.sent.length], [[403, 204, 204, 204, 200], 1]);
+    for (const name of ["AnonymiseFileNames", "SilentTyping", "NoTrack"]) p.setPlugin(name, false);
+    check("the plugins are off: sent at once, as Discord wrote it", [await Promise.all(all()), server.sent.at(-5).body.files[0].filename], [[200, 200, 200, 200, 200], "my name.png"]);
+
+    // The runtime is slow to start, but comes.
+    const server2 = api(), later = [], q = await start(server2, { plugins, bridge: { post: (...a) => later.push(a) } });
+    const sending = status(http(q).post(upload));
+    await round(q);
+    check("it waits", server2.sent.length, 0);
+    for (const a of later.splice(0)) q.host.from(...a);
+    await round(q);
+    ok("and is sent with another name", await sending === 200 && server2.sent[0].body.files[0].filename !== "my name.png");
+
+    // It fails after it has said what to ask about.
+    for (const how of [r => { r.host.from = () => undefined; }, r => { r.C.http = () => { throw Error("broken"); }; }]) {
+        const server3 = api(), r = await start(server3, { plugins });
+        how(r);
+        const typing = () => status(http(r).post({ url: "/channels/1/typing" })), one = typing();
+        await round(r); r.discord.fire(1000); await round(r);
+        check("nobody sees typing", [await one, server3.sent.length], [204, 0]);
+        r.setPlugin("SilentTyping", false);
+        const two = typing();
+        await round(r); r.discord.fire(1000); await round(r);
+        check("until the plugin is off", [await two, server3.sent.length], [200, 1]);
+    }
+}
+{   // ---- protecting plugins that are off after a crash: what they protect stays here ----
+    const server = api(), d = makeDiscord();
+    const names = ["SilentTyping", "NoTrack", "AnonymiseFileNames"];
+    const p = await start(server, { plugins: ["silentTyping", "noTrack", "anonymiseFileNames"], crashed: names, discord: d.files });
+    await round(p);
+    check("none runs, also not the one that is always on", names.map(n => p.status(n).started), [false, false, false]);
+    const ends = ["/channels/1/typing", "/science", "/metrics/v2"].map(url => http(p).post({ url, body: {} }).then(r => r.status));
+    check("typing and tracking are stopped at once, and nobody is told", [await Promise.all(ends), server.sent.length, d.alerts.length], [[204, 204, 204], 0, 0]);
+    const upload = () => http(p).post({ url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } });
+    const waiting = upload();
+    await round(p);
+    check("a file isn't, and the user is asked", [await isOpen(waiting), server.sent.length, d.alerts.length], [true, 0, 1]);
+    check("other requests go out", [(await http(p).post({ url: "/channels/1/pins" })).status, server.sent.length], [200, 1]);
+    d.alerts[0].buttons[0].onPress();
+    await round(p);
+    await waiting;
+    const name = server.sent.at(-1).body.files[0].filename;
+    ok("tried again: it goes on by itself, with another name", name !== "my name.png" && /\.png$/.test(name), name);
+    // Switched off by the user, by hand: that is their word.
+    const q = await start(api(), { plugins: ["silentTyping"], crashed: ["SilentTyping"], discord: d.files });
+    q.setPlugin("SilentTyping", false);
+    await round(q);
+    check("switched off by the user: typing is shown", (await http(q).post({ url: "/channels/1/typing" })).status, 200);
+}
+const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
+{   // ---- a file's name, from the upload to the message ----
+    const begin = async (options = {}) => {
+        const server = api(placed), up = uploader(options), toasts = [];
+        const p = await start(server, { plugins: ["anonymiseFileNames"], ...options, discord: { ...up.modules, [TOAST]: () => ({ showToast(t) { toasts.push(t.text); } }) } });
+        const send = async (files, more) => {
+            for (const f of files) { const chosen = up.choose("1", f); for (let i = 0; i < 12; i++) await p.settle(); await chosen; }
+            const sending = p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "look" }, undefined, { attachmentsToUpload: files, ...more }).then(() => { }, () => { });
+            for (let i = 0; i < 24; i++) await p.settle();
+            await sending;
+            const all = server.sent.splice(0), names = all.filter(s => /attachments$/.test(s.url)).map(s => s.body.files[0].filename);
+            const message = all.find(s => /messages$/.test(s.url));
+            return { slots: names, message: message && message.body.attachments?.map(a => a.filename) };
+        };
+        return { p, up, toasts, send };
+    };
+    for (const early of [false, true]) {
+        const when = early ? "uploaded when it is chosen" : "uploaded when the message is sent";
+        const { up, send, toasts } = await begin({ early });
+        for (const [what, file, ending] of [["the same picture", up.file("my name.png"), "png"], ["a converted one", up.file("my name.HEIC", { converted: "my name.jpg" }), "jpg"]]) {
+            const { slots: [slot], message } = await send([file]);
+            ok(`${when}, ${what}: neither the upload nor the message has its name`, slot === message?.[0] && !/my.name/.test(slot) && slot.endsWith(`.${ending}`), `${slot} ${message}`);
+        }
+        const two = await send([up.file("my name.png"), up.file("my other name.png")]);
+        ok(`${when}: two at once`, two.message?.length === 2 && new Set(two.message).size === 2 && !/my/.test([...two.slots, ...two.message].join()), JSON.stringify(two));
+        check(`${when}: nothing to tell`, toasts, []);
+    }
+    // The plugin runs, and is set to leave names alone.
+    const left = await begin({ settings: { AnonymiseFileNames: { anonymiseByDefault: false } } });
+    check("a name that the plugin leaves alone", [(await left.send([left.up.file("my name.HEIC", { converted: "my name.jpg" })])).message, left.toasts], [["my name.jpg"], []]);
+}
+{   // ---- what Discord reports about its use, with things in it that plugins must not see ----
+    const server = api();
+    const p = await start(server, { plugins: ["noTrack"] });
+    const event = (type, more) => ({ type, properties: { client_heartbeat_session_id: "SECRET", n: 1, ...more } });
+    const game = event("launch_game"), batch = events => ({ url: "/science", body: { token: "SECRET", events } });
+    await http(p).post(batch([event("app_opened"), event("channel_opened")]));
+    check("nothing of it goes out", server.sent.splice(0).map(s => s.body), [{ events: [], token: "SECRET" }]);
+    ok("and plugins saw nothing they mustn't", p.crossed.some(c => c.includes("app_opened")) && !SECRET.test(p.crossed.join()));
+    check("not held: nothing to count", p.reports.filter(r => /tracking|held|blocked/.test(r)), []);
+    // What can't be read at all.
+    const odd = { url: "/metrics/v2", body: { metrics: [{ session_id: "SECRET" }] } };
+    const all = [];
+    for (let i = 0; i < 200; i++) all.push(http(p).post(i % 2 ? odd : { url: "/science", body: "text" }).then(r => r.status));
+    check("a request that can't be read ends at once, each of 200", [...new Set(await Promise.all(all))], [204]);
+    check("none goes out, also not later", [server.sent.length, p.discord.fire(60000), await p.settle(), server.sent.length].filter(n => n !== undefined), [0, 0]);
+    const count = r => p.reports.filter(x => x === r).length;
+    check("counted by kind, and as blocked, not as held", [count("unread-tracking"), count("blocked-tracking"), count("unread-metrics"), count("blocked-metrics"), p.reports.filter(r => /^held/.test(r)).length], [100, 100, 100, 100, 0]);
+}
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
     const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
@@ -65,7 +199,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     ok("its headers stay there", p.crossed.some(c => c.includes("DELETE /users/@me/guilds/:id")) && !SECRET.test(p.crossed.join()));
 }
 {   // ---- http.request: AnonymiseFileNames, with the message the file is for ----
-    const server = api(), sent = [];
+    const server = api(placed), sent = [];
     const p = await start(server, {
         plugins: ["anonymiseFileNames", "textReplace"],
         settings: { AnonymiseFileNames: { method: 1, consistent: "file" }, TextReplace: { stringRules: [{ id: "1", name: "", find: "a", replace: "aa", onlyIfIncludes: "" }], regexRules: [] } },
@@ -82,7 +216,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     const alone = { filename: "my name.png", id: "0" };
     p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "" }, true, { attachmentsToUpload: [alone] });
     check("also a file without text", [alone.filename, sent[1][1].content], ["file.png", ""]);
-    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename }] } });
+    await http(p).post({ url: "/channels/1/messages", body: { content: sent[0][1].content, attachments: [{ id: "0", filename: file.filename, uploaded_filename: "0c5e/file.png" }] } });
     check("the message's request isn't changed a second time", server.sent[1].body.content, "aa");
 }
 {   // ---- http.url and http.response: NoBlockedMessages and BetterSearch ----
@@ -212,8 +346,8 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
 }
 {   // ---- the runtime is busy: Discord goes on ----
     const server = api(() => ({ status: 200, body: [message(1, 66)] }));
-    const p = await start(server, { plugins: ["silentTyping"], settings: { SilentTyping: { isEnabled: true, showTypingIn: "" } } });
-    const another = adder(p)("request", "POST /channels/:id/typing", () => { });
+    const p = await start(server);
+    const one = adder(p)("block", "POST /channels/:id/typing", () => { }), another = adder(p)("request", "POST /channels/:id/typing", () => { });
     await p.settle();
     const from = p.host.from, stuck = [];
     p.host.from = (...a) => { stuck.push(a); };   // it gets the questions and doesn't come to them
@@ -260,7 +394,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     p.host.from = from;
     for (const a of stuck) from(...a);
     check("the stores know the message then", p.shim("@webpack/common").MessageStore.getMessage("1", "1")?.content, "m1");
-    p.setPlugin("SilentTyping", false);
+    one();
     another();
     await p.settle();
     p.host.from = (...a) => { stuck.push(a); };
@@ -349,10 +483,10 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     for (const f of FEATURES) p.client.state(f, "yes");
     await p.settle();
     const wanted = Object.fromEntries(p.sent.map(([f, name, ...lists]) => [f, lists]));
-    check("each is told what to ask about, and what is only watched", [wanted["http.block"], wanted["http.url"], wanted["http.response"][0], wanted["http.response"][1].includes("GET /channels/:id/messages")], [[["POST /channels/:id/typing"]], [[]], [], true]);
+    check("each is told what to ask about, what is only watched, and where a plugin protects something", [wanted["http.block"], wanted["http.url"], wanted["http.response"][0], wanted["http.response"][1].includes("GET /channels/:id/messages")], [[["POST /channels/:id/typing"], [], ["POST /channels/:id/typing"]], [[]], [], true]);
     ok("messages belong to message.send", !wanted["http.request"].flat().some(r => r.endsWith("/messages") && r.startsWith("POST")));
     check("block: the answer Discord gets", p.client.from("http.block", "block", "POST /channels/:id/typing", "/channels/1/typing"), { status: 204, body: {} });
-    check("not blocked", p.client.from("http.block", "block", "POST /science", "/science"), null);
+    check("not blocked", p.client.from("http.block", "block", "POST /science", "/science"), {});
     check("the others leave it", [p.client.from("http.url", "url", "GET /gifs/search", "/gifs/search?q=1"), p.client.from("http.request", "request", "GET /gifs/search", "/gifs/search", "", ""), p.client.from("http.response", "response", "GET /gifs/search", "/gifs/search", 200, "{}", "")], [null, {}, {}]);
     p.C.http = () => "CANCEL";
     check("a request can be cancelled, an answer can't", [p.client.from("http.request", "request", "GET /gifs/search", "/gifs/search", "", ""), p.client.from("http.response", "response", "GET /gifs/search", "/gifs/search", 200, "{}", "")], [{ cancel: { status: 403, body: { code: 0, message: "Stopped by a plugin" } } }, {}]);

@@ -26,6 +26,6 @@ const SHARED = "../discord_common/js/packages/design/components/Toast/toastUtils
     const p = await startPhone({ discord: { ...d.files, [SHARED]: () => ({ showToast() { throw Error("broken"); } }) } });
     globalThis.__native.toast("private text");
     await p.settle();
-    check("reported without the text", p.failed, ["toast show: broken"]);
+    check("reported without the text", p.failed, ["toast"]);
 }
 done();

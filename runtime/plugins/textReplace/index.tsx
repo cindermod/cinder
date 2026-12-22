@@ -354,6 +354,7 @@ export default definePlugin({
     description: "Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server",
     tags: ["Chat", "Customisation"],
     authors: [Devs.AutumnVN, Devs.TheKodeToad],
+    requires: ["message.send"],
     settings,
 
     start() {

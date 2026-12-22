@@ -86,6 +86,20 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     await q.draw();
     check("an error is nothing to draw", q.row("text.messageHeader").get("10", MESSAGE), undefined);
 }
+{   // ---- a client that is told whether anybody adds anything ----
+    const posts = [], again = [];
+    let started = 0;
+    const row = drawn({ post: (...a) => posts.push(a) }, keys => again.push(...keys), { started: () => started++, onlyWords: true });
+    const sent = async () => { await null; return posts.splice(0); }, m = { id: "1" };
+    row.get("1", m); row.get("2", m);
+    check("it asks at first", await sent(), [["rows", [["1", m], ["2", m]], true]]);
+    row.on.answers([["1", { parts: ["a"] }]]);
+    row.on.wanted(false);
+    check("nobody: what was shown goes, and the runtime forgets", [again, row.get("1", m), await sent(), row.wanted], [["1", "1"], undefined, [["forget", ["1", "2"]]], false]);
+    row.on.wanted(true);
+    row.get("1", m);
+    check("somebody again", [started, await sent()], [1, [["rows", [["1", m]], true]]]);
+}
 {   // ---- the author's name; pictures in a text ----
     const p = await client();
     p.C.plugins.push({ name: "T", started: true, messageAuthorName: (m, name) => `${name} (${m.author.id})` });

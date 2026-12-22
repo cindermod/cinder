@@ -217,6 +217,7 @@ DESCRIPTIONS = {
     "pending_home_total": "the friend and DM requests total",
     "message_requests_count": "the message requests count",
     "tray_icon_load": "the tray icon",
+    "experiment_eval_bool": "the experiment check",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus

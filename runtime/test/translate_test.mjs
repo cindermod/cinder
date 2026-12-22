@@ -40,12 +40,14 @@ reset(); answers.push(google("fr", "hello & bye!"));
 check("google: answer, language named", await Translate.translate("received", "bonjour & (salut)!"), { sourceLanguage: "French", text: "hello & bye!" });
 check("google: the request", requests[0].url, googleUrl("auto", "en", "bonjour & (salut)!"));
 check("google: the text form-encoded like the web (! ' ( ) ~)", requests[0].url.endsWith("query.text=bonjour+%26+%28salut%29%21"), true);
+check("google: before the first text, one sentence says where it goes", toasts, [["Translate sends the text to Google Translate. You can choose another service in its settings.", 0]]);
 s.sentInput = "de"; s.sentOutput = "ja";
 reset(); answers.push(google("de", "x"));
 await Translate.translate("sent", "hallo");
+check("told once", toasts, []);
 check("sent: the sent languages", requests[0].url, googleUrl("de", "ja", "hallo"));
 reset(); answers.push({ status: 500, json: {} });
-check("google error: thrown", await run(Translate.translate("received", "x")), { threw: 'Failed to translate "x" (auto -> en)\n500 ' });
+check("google error: thrown", await run(Translate.translate("received", "x")), { threw: "Failed to translate (auto -> en): 500" });
 check("google error: Vencord's toast", toasts, [["Something went wrong. If this issue persists, please check the console or ask for help in the support server.", 2]]);
 
 // ---- DeepL ------------------------------------------------------------------------------------
@@ -55,6 +57,7 @@ s.deeplApiKey = "k:fx";
 reset(); answers.push({ status: 200, json: { translations: [{ detected_source_language: "FR", text: "hi" }] } });
 // DeepL answers "FR"; Vencord's DeepL names are keyed lowercase, so it shows the code, as here.
 check("deepl: answer", await Translate.translate("received", "salut"), { sourceLanguage: "FR", text: "hi" });
+check("deepl: told about the new service", toasts.map(t => t[0]), ["Translate sends the text to DeepL. You can choose another service in its settings."]);
 check("deepl: the request, as Vencord sends it (codes as stored, source_lang \"\" to detect)", requests[0],
     { url: "https://api-free.deepl.com/v2/translate", method: "POST", headers: { "Content-Type": "application/json", "Authorization": "DeepL-Auth-Key k:fx" }, body: '{"text":["salut"],"target_lang":"en-us","source_lang":""}' });
 s.receivedInput = "pt-br";
@@ -74,7 +77,16 @@ check("deepl 456: Google with Google's codes", requests[1].url, googleUrl("auto"
 await Translate.translate("received", "x");
 check("deepl 456: the quota toast once", toasts, [["Deepl API quota exceeded. Falling back to Google Translate", 2]]);
 reset(); answers.push(new Error("offline"));
-check("deepl can't connect: thrown", await run(Translate.translate("received", "x")), { threw: "Failed to connect to DeepL API: Error: offline" });
+check("deepl can't connect: thrown", await run(Translate.translate("received", "x")), { threw: "Failed to connect to DeepL API" });
+// Nothing of the message, of what the service says or of the key is in an error.
+for (const [service, answer] of [["google", { status: 500, text: "you sent: private words" }], ["deepl", { status: 500, text: "you sent: private words with k" }],
+    ["deepl", new Error("private words")], ["kagi", { status: 500, json: { error: "private words" } }], ["kagi", new Error("private words")]]) {
+    s.service = service; s.deeplApiKey = "secret-key"; s.kagiSession = "secret-key";
+    reset(); answers.push(answer);
+    const { threw } = await run(Translate.translate("received", "private words"));
+    check(`${service}: an error without contents`, /private|secret-key/.test(threw + JSON.stringify(toasts)), false);
+}
+s.service = "deepl-pro";
 s.deeplApiKey = "";
 reset(); answers.push(google("fr", "c"));
 check("deepl without a key: Google", (await Translate.translate("received", "x")).text, "c");

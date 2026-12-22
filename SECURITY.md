@@ -98,6 +98,14 @@ If anything below is not true, that is a vulnerability: please report it.
   names another. A scan is stopped after 120 seconds, and Discord then starts without Cinder.
   `runtime/patch-source.txt` and `cinder --status` say whether the symbols came from a signed
   map or a scan.
+- **Experiment overrides:** Cinder can answer some of Phoenix's experiments (Discord's feature
+  flags) differently from what Discord assigned your account, on Windows. Only the experiments in a
+  fixed list compiled into Cinder (`runtime/core/experiment_override.h`), each only while the plugin
+  listed with it is on; there is no plugin, JS or settings API to force another. A name about who
+  may use Phoenix (access), rollouts or eligibility is refused even if it is on the list, so this
+  never reaches Discord's Phoenix access gate. Phoenix's own evaluation still runs first (its
+  exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
+  answer again. Changing the list is a change to what plugins can do (see below).
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
@@ -115,7 +123,9 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Updates ask first:** the release manifest is not signed yet, so its sums are only as
   trustworthy as the download server. Until it is, no Cinder update is downloaded or installed
   without the user's yes: Update now on the Updater page, the launcher's window while Cinder is
-  paused for a Discord build, or `install.sh --check-update`'s question. The exceptions are
+  paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release
+  and exact build it was given for: one the download server changes meanwhile (a newer release,
+  the same version published again) is not installed until the user says yes to it. The exceptions are
   "Automatically update" (launcher.json `"updates": "auto"`, off by default), which the user turns
   on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
   --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).

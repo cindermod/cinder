@@ -22,4 +22,7 @@ export default definePlugin({
     description: "Makes picking a gif in the gif picker insert a link into the chatbox instead of instantly sending it",
     tags: ["Media", "Chat"],
     authors: [Devs.Ven],
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "gifs.tap": "insert" },
 });

@@ -16,8 +16,9 @@
 #import "Loader.h"
 #import "Phoenix.h"
 #import "PhoenixClient.h"
+#import "PhoenixMessages.h"
+#import "PhoenixSeen.h"
 
-static NSString *const kStarting = @"Cinder.iOS.starting";
 static NSString *const kHost = @"Cinder.iOS.host";
 static NSString *const kMessages = @"Cinder.iOS.messages";  // counts and fixed words, never text or ids
 static NSString *const kHint = @"Touch and hold with three fingers anywhere to open Cinder settings.";
@@ -37,6 +38,7 @@ static CinderLoader *loader;
 @property(nonatomic) CinderMessagesState messages;  // main thread only
 @property(nonatomic) NSInteger skipsLeft;    // launches after this one that leave messages alone
 @property(nonatomic) BOOL composer;
+@property(nonatomic) BOOL absent;    // nothing of Cinder is in Discord's React Native client in this start
 @property(nonatomic, copy) CinderTransform transform;  // nil when the user has switched it off
 @end
 
@@ -49,25 +51,51 @@ static CinderLoader *loader;
                                               name:UIApplicationDidBecomeActiveNotification object:nil];
     os_log(loader.log, "loaded");
 
-    // Phoenix connects long before the plugins are up, and what came before can't be read later.
-    if ([CinderHost.shared needs:@"gateway.events"]) CinderReadGateway(NULL);
+    // Phoenix connects and loads its chat long before the plugins are up, and what came before can't be
+    // read later.
+    BOOL menus = [CinderHost.shared needs:@"menu.message"];
+    if (menus || [CinderHost.shared needs:@"gateway.events"]) {
+        CinderGatewayReader *reader = CinderReadGateway(NULL);
+        if (menus) {
+            CinderSeen *seen = CinderSeen.shared;
+            seen.needed = ^BOOL { return [CinderHost.shared needs:@"menu.message"]; };
+            reader.onMessage = ^(NSString *type, NSString *frame) { [seen event:type frame:frame]; };
+            CinderHookHistory(^BOOL(const void *caller) { return CinderIsPhoenix(caller); }, ^(NSData *messages) { [seen add:messages]; }, ^{ [seen clear]; });
+        }
+    }
     loader.host = [NSMutableDictionary new];
     [NSUserDefaults.standardUserDefaults removeObjectForKey:@"Cinder.iOS.hooking"];  // an earlier version's crash flag
-    BOOL on = CinderHost.shared.changesMessages;
+    // Before anything of Cinder runs: what closed Discord the last time, if that is known.
+    CinderRecovery.explained = CinderHost.shared.crashExplained;
+    NSMutableArray *without = [CinderHost.shared.featuresOff mutableCopy];
+    BOOL on = CinderHost.shared.changesMessages && ![without containsObject:@"message.send"];
+    if (!on) [without addObject:@"message.send"];
+    [loader followApp];
+    [NSNotificationCenter.defaultCenter addObserverForName:CinderHost.forgot object:nil queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) { loader.counts = nil; }];
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
     CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
     CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };
     CinderHost.shared.openPage = ^(NSURL *url) {
         [[loader topController] presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
     };
+    CinderHost.shared.present = ^BOOL(NSObject *screen) {
+        UIViewController *top = [loader topController];
+        [top presentViewController:(UIViewController *)screen animated:YES completion:nil];
+        return top != nil;
+    };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
-    if (on) loader.transform = ^(NSString *text, NSString *channel, NSString *edited) { return [CinderPhoenixClient.shared message:text channel:channel edited:edited]; };
+    if (on) loader.transform = ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        [CinderPhoenixClient.shared message:text channel:channel edited:edited done:done];
+    };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
                                                                  clock:^{ return NSProcessInfo.processInfo.systemUptime; }];
     if (![watch begin]) {
         loader.host[@"reactNative"] = @[@"skipped"];
         if (on) loader.messages = CinderMessagesStateSkipped;
         loader.skipsLeft = watch.skipsLeft;
+        loader.absent = YES;
+        CinderHost.shared.unheld = CinderUnheldThisStart;
         os_log_error(loader.log, "a start did not finish, leaving React Native alone this time");
         return;
     }
@@ -75,7 +103,10 @@ static CinderLoader *loader;
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { [watch leaving]; }];
 
-    BOOL hooked = CinderHookReactNative(on ? @[] : @[@"message.send"], ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
+    // Off until reading events has proven stable: they change what Discord itself gets to see.
+    NSArray *notReady = @[@"gateway.inject", @"gateway.rewrite"];
+    for (NSString *feature in notReady) if (![CinderHost.shared.triedFeatures containsObject:feature]) [without addObject:feature];
+    BOOL hooked = CinderHookReactNative(without, ^{ [loader showSettings]; }, ^{ return [watch engineStarts]; }, ^(NSString *part) {
         if ([part isEqualToString:@"started"]) [CinderHost.shared prepare];
         if ([part isEqualToString:@"running"]) {
             [watch engineRuns];
@@ -87,10 +118,13 @@ static CinderLoader *loader;
         });
     }, ^(NSString *what) {
         [loader count:what];
+        if ([what isEqualToString:@"no-gate"]) CinderHost.shared.unheld = CinderUnheldThisDiscord;   // always/gate.js
         if ([what isEqualToString:@"messages"]) dispatch_async(dispatch_get_main_queue(), ^{ [loader inPlace]; });
     });
     if (!hooked) {
         if (on) loader.messages = CinderMessagesStateUnsupported;
+        loader.absent = YES;
+        CinderHost.shared.unheld = CinderUnheldThisDiscord;
         os_log_error(loader.log, "React Native host not found, Cinder stays out of Discord's settings");
     }
 }
@@ -100,6 +134,24 @@ static CinderLoader *loader;
     if (loader.client) [loader describeHost];
 }
 
+// Only a crash while Discord is in front of the user says something about Cinder. Discord also ends itself
+// to switch between its clients.
+- (void)followApp {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    void (^when)(NSNotificationName, dispatch_block_t) = ^(NSNotificationName name, dispatch_block_t block) {
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) { block(); }];
+    };
+    when(UIApplicationDidBecomeActiveNotification, ^{ [CinderHost.shared appIsOpen:YES]; });
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationWillTerminateNotification])
+        when(name, ^{ [CinderHost.shared appIsOpen:NO]; });
+    when(UIApplicationDidReceiveMemoryWarningNotification, ^{ [CinderHost.shared memoryIsShort]; });
+    // The system can also start the app in the background, and end it there.
+    when(UIApplicationDidFinishLaunchingNotification, ^{
+        if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) [CinderHost.shared appIsOpen:NO];
+    });
+    atexit_b(^{ [CinderHost.shared appIsOpen:NO]; });
+}
+
 // Discord's functions for messages are hooked. Whether its message box uses them shows with the first one.
 - (void)inPlace {
     if (self.messages != CinderMessagesStateLooking) return;
@@ -107,7 +159,17 @@ static CinderLoader *loader;
     if (self.client) [self describeHost];
 }
 
+// What is saved and what the system's log gets: the fixed words of our own code. Anything longer or with other
+// signs in it isn't one, wherever it came from.
+static NSString *word(NSString *text) {
+    static NSRegularExpression *fixed;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ fixed = [NSRegularExpression regularExpressionWithPattern:@"^(?!.*[0-9]{4})[A-Za-z0-9.=: -]{1,48}$" options:0 error:nil]; });
+    return [fixed firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] ? text : @"other";
+}
+
 - (void)count:(NSString *)what {
+    what = word(what);
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!self.counts) self.counts = [NSMutableDictionary new];
         self.counts[what] = @([self.counts[what] integerValue] + 1);
@@ -117,6 +179,7 @@ static CinderLoader *loader;
 }
 
 - (void)reactNative:(NSString *)part {
+    part = word(part);
     os_log(self.log, "react native: %{public}@", part);
     // Discord starts a new engine when it reloads itself; its parts report again.
     if ([part isEqualToString:@"started"]) {
@@ -132,6 +195,7 @@ static CinderLoader *loader;
 }
 
 - (void)phoenix:(NSString *)part skipsLeft:(NSInteger)skipsLeft {
+    part = word(part);
     os_log(self.log, "phoenix: %{public}@", part);
     self.host[@"phoenixParts"] = [self.host[@"phoenixParts"] ?: @[] arrayByAddingObject:part];
     [NSUserDefaults.standardUserDefaults setObject:self.host forKey:kHost];
@@ -193,10 +257,40 @@ static CinderLoader *loader;
                    NSStringFromClass(window.class), NSStringFromClass(window.rootViewController.class),
                    [self phoenixLoaded]);
         }
+        CinderHost.shared.isPhoenix = [self phoenixLoaded];
         CinderHookPhoenix(self.transform, ^{ [self showSettings]; }, ^(NSString *part, NSInteger skipsLeft) { [self phoenix:part skipsLeft:skipsLeft]; },
                           ^{ [self count:@"draft"]; });
-        [self showWelcome];
+        [self cinder];
+        [self sayAbsent];
     });
+}
+
+// A plugin that says it protects something must not say so while nothing of Cinder runs. Nothing can be held back then, so
+// the user hears it, once in each such start. In Phoenix some of it, like typing, is never held back: about that the
+// user hears once for each plugin.
+- (void)sayAbsent {
+    if ([self phoenixLoaded]) {
+        NSArray<NSString *> *names = CinderHost.shared.untold;
+        if (names.count && [self warn:[NSString stringWithFormat:@"%@ %@ on, but %@ protect anything in this version of Discord yet. What %@ there to hide still goes out.",
+                [names componentsJoinedByString:@", "], names.count == 1 ? @"is" : @"are", names.count == 1 ? @"doesn’t" : @"don’t", names.count == 1 ? @"it is" : @"they are"]])
+            [CinderHost.shared told:names];
+        return;
+    }
+    if (!self.absent) return;
+    self.absent = NO;
+    NSArray<NSString *> *on = CinderHost.shared.protectors;
+    if (!on.count) return;
+    [self warn:[NSString stringWithFormat:@"%@ %@ on, but Cinder isn’t running in this start of Discord%@. Nothing is protected until it runs again.",
+                      [on componentsJoinedByString:@", "], on.count == 1 ? @"is" : @"are", self.skipsLeft || self.messages == CinderMessagesStateSkipped ? @", because Discord closed unexpectedly" : @""]];
+}
+
+- (BOOL)warn:(NSString *)text {
+    UIViewController *top = [self topController];
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Not protected" message:text preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:@"Cinder’s settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { [self showSettings]; }]];
+    [alert addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:nil]];
+    [top presentViewController:alert animated:YES completion:nil];
+    return top != nil;
 }
 
 // Discord opens PhoenixFatClient with dlopen, and only when it starts that client.
@@ -222,27 +316,6 @@ static CinderLoader *loader;
         [self describeHost];
     }
     return self.client;
-}
-
-// If the app died while the welcome was coming up, the next launch leaves it out once.
-- (void)showWelcome {
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    static BOOL tried;
-    if (tried) return;
-    tried = YES;
-    if ([defaults boolForKey:kStarting]) {
-        [defaults removeObjectForKey:kStarting];
-        os_log_error(self.log, "the last start did not finish, skipping the welcome once");
-        return;
-    }
-    UIViewController *top = [self topController];
-    UIViewController *welcome = [[self cinder] welcomeControllerIfNeeded];
-    if (!top || !welcome) { os_log(self.log, "welcome not needed"); return; }
-    [defaults setBool:YES forKey:kStarting];
-    [top presentViewController:welcome animated:YES completion:^{ os_log(self.log, "welcome shown"); }];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        [defaults removeObjectForKey:kStarting];
-    });
 }
 
 - (void)openSettings:(UILongPressGestureRecognizer *)hold {

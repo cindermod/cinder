@@ -14,14 +14,23 @@
 // that has loaded, cinder.library(test) those of a package, which has no path. cinder.load(path, like)
 // loads one that nothing has used yet; see there.
 //
-// start(bridge, features): bridge is what the native side provides.
+// start(bridge, features, guards): bridge is what the native side provides.
 //   connect(idsJSON) -> session      this engine is there, with these features
 //   state(session, feature, state)
 //   from(session, feature, name, argsJSON) -> JSON text or undefined   (waits for the runtime)
 //   post(session, feature, name, argsJSON)                             (doesn't wait)
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
-//   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
-export function start(bridge, features) {
+//   note(feature)                    this feature changes Discord now; "" when it is done
+//   report(word)                     for diagnostics: fixed words, never anything from Discord
+//   failed(part, text)               a part of ours failed. Only its name may be saved or reach a system's log; the
+//                                    text can hold anything
+// always: parts that run whatever the runtime or the crash notes say, and that nobody can switch off (always/gate.js).
+//   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
+//                                    plugins may change messages at all. Must not need the runtime
+//   isOff(name)                      whether it is off all the same, because of a crash (docs/crash-notes.md)
+//   decide(name, again)              what the user says to that: run it again, or switch it off
+// guards: what protecting plugins protect, and what each needs (build.mjs)
+export function start(bridge, features, guards = [], always = []) {
     const TIMEOUT = 5000;
     const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
     // Discord's translation tables are proxies that have a function for every name you ask for, and
@@ -33,7 +42,12 @@ export function start(bridge, features) {
         const d = Object.getOwnPropertyDescriptor(o, k);
         return d && "value" in d ? d.value : undefined;
     };
+    // Which feature is changing Discord right now, for the crash notes (docs/crash-notes.md). Only written
+    // when one really touches something: most modules are only looked at.
+    let looking = null, noted = false;
+    const touch = () => { if (looking && !noted) { noted = true; tell("note", looking); } };
     const replace = (o, k, v) => {
+        touch();
         Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
     };
     // Telling the native side something must never stop anything of Discord's.
@@ -46,16 +60,25 @@ export function start(bridge, features) {
     const packages = [];         // the modules that have loaded and have no path: React and so on
     let metroRequire;
     const find = path => { const m = loaded.get(path); return m && m.exports; };
-    const packageWith = test => packages.find(p => { try { return p.module.exports && test(p.module.exports); } catch (e) { return false; } });
+    // React and others are two modules: the code, and one that everybody uses and that only hands it on. The
+    // second has the number that others depend on. It has loaded last.
+    const packageWith = test => {
+        const found = packages.find(p => { try { return p.module.exports && test(p.module.exports); } catch (e) { return false; } });
+        return found && packages.filter(p => p.module.exports === found.module.exports).pop();
+    };
     const library = test => { const p = packageWith(test); return p && p.module.exports; };
     // Loads a module Discord hasn't used yet, as Discord itself would. A module only says its path while it
     // loads, so it is found by what it depends on. like has one entry for each dependency: its path, a
-    // test for a package, or null for one that can be anything. Only what matches all of those that have
+    // test for a package, [path, i] for the i-th dependency of that module, or null for one that can be
+    // anything. path can be a test too, to load a package. Only what matches all of those that have
     // loaded is tried, and only when few others match. Those are of the same kind, so use this for
     // components and icons, and otherwise only for what Discord would load at this moment itself.
     function load(path, like, few = 8) {
-        if (loaded.has(path)) return find(path);
-        const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : numbers.get(p);
+        const there = () => typeof path === "function" ? library(path) : find(path);
+        if (there()) return there();
+        touch();
+        const dependency = (p, i) => { const d = defined.find(([id]) => id === numbers.get(p)); return d && d[1] ? d[1][i] : undefined; };
+        const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : Array.isArray(p) ? dependency(...p) : numbers.get(p);
         const want = like.map(number);
         if (!metroRequire || want.filter(n => n !== undefined).length < 3) return undefined;
         const known = new Set(numbers.values());
@@ -63,17 +86,51 @@ export function start(bridge, features) {
         if (match.length > few) return undefined;
         for (const [id] of match) {
             try { metroRequire(id); } catch (e) { tell("report", "load"); }
-            if (loaded.has(path)) break;
+            if (there()) break;
+        }
+        return there();
+    }
+
+    // Loads what Discord hasn't used yet of the modules that depend on this one, the path of one with few users
+    // that are all of the same kind (icons), until the one with this path has come.
+    function loadUser(path, of, most) {
+        const number = numbers.get(of), known = new Set(numbers.values());
+        if (!metroRequire || number === undefined) return find(path);
+        for (const [id, deps] of defined) {
+            if (find(path)) break;
+            if (!known.has(id) && deps && deps.length <= most && deps.includes(number)) { touch(); try { metroRequire(id); } catch (e) { tell("report", "load"); } }
         }
         return find(path);
     }
 
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
     const running = new Map();     // id -> { feature, state }
+    const failed = (part, e, what = "") => tell("failed", part, `${what} ${e && e.stack || e}`);
     const waiting = new Map();     // pending id -> { feature, resolve, timer }
     const asked = new Map();       // number of a question -> { resolve, timer }
     let questions = 0;
     const searching = new Set();   // the features that still want to see modules
+
+    // Whether this part can't work here: left out after a crash, or not in this Discord. The system's features aren't known here.
+    const lacks = id => (bridge.without || []).includes(id) || running.has(id) && running.get(id).state === "missing";
+    // The user's own switches. What can't be read is as it was the last time, and else on: a plugin that protects
+    // something must not go off because its switch can't be found.
+    const known = new Map();
+    const userHas = name => {
+        const now = tell("isOn", name);
+        if (typeof now === "boolean") known.set(name, now);
+        return known.has(name) ? known.get(name) : true;
+    };
+    // The plugins that protect something on this route, or anywhere, and that the user has on: { name, what, files, names, messages, on }.
+    // names: the names of files. files: that, and nothing else in a message. messages: something in messages, which nobody
+    // changes while "Change my messages" is off. on: { feature: routes }.
+    // Whether they run, and whether this client has what they need, is another question: see whyNot.
+    const protectors = route => guards.filter(g => (route === undefined || Object.keys(g.on).some(f => g.on[f].includes(route)))
+        && userHas(g.name) && (!g.messages || userHas("Cinder")));
+    // Why a protector can't do its work: "off" after a crash, "part" when something it needs isn't there. undefined: nothing
+    // speaks against it. That it really runs is for the runtime to say. A file in a message gets its name in lib/http.js
+    // too, so what protects files can do without message.send.
+    const whyNot = g => tell("isOff", g.name) === true ? "off" : [...g.needs, ...Object.keys(g.on).filter(f => !g.files || f !== "message.send")].some(lacks) ? "part" : undefined;
 
     function setState(id, state) {
         const f = running.get(id);
@@ -83,9 +140,16 @@ export function start(bridge, features) {
         tell("state", session, id, state);
     }
 
+    // What always runs. It only finds Discord's modules, and has no word with the runtime.
+    const shared = { own, value, replace, find, library, load, loadUser, protectors, whyNot, report: word => tell("report", word),
+        isOn: userHas, decide: (name, again) => { tell("decide", name, again); },
+        // A feature that should have been there by now, for example because something went out without it.
+        overdue(id) { const f = running.get(id); if (f && f.state === "starting") setState(id, "missing"); } };
+    let gates = always.map(make => make(Object.assign({}, shared)));
+
     for (const id of Object.keys(features)) {
         const cinder = {
-            own, value, replace, find, library, load,
+            own, value, replace, find, library, load, loadUser,
             ready: () => setState(id, "yes"),
             missing: () => setState(id, "missing"),
             // Asks the runtime and waits. undefined when it fails.
@@ -119,11 +183,13 @@ export function start(bridge, features) {
                 });
             },
             report: word => tell("report", word),
+            // See above.
+            protectors, whyNot, isOn: userHas, overdue: shared.overdue, decide: shared.decide,
         };
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
             searching.add(id);
-        } catch (e) { tell("failed", `${id}: ${e && e.message}`); }
+        } catch (e) { failed(id, e); }
     }
 
     bridge.receive((id, name, args) => {
@@ -149,7 +215,7 @@ export function start(bridge, features) {
             const f = running.get(id);
             const fn = f && f.feature.on && f.feature.on[name];
             if (fn) fn(...list);
-        } catch (e) { tell("failed", `${id} ${name}: ${e && e.message}`); }
+        } catch (e) { failed(id, e, name); }
     });
 
     // ---- Discord's modules ---------------------------------------------------------------------
@@ -168,13 +234,18 @@ export function start(bridge, features) {
     function inspect(exports, info) {
         if (!exports || typeof exports !== "object" && typeof exports !== "function") return;
         watchPaths(exports);
+        gates = gates.filter(g => { try { return g.module(exports, info) !== true; } catch (e) { tell("report", "gate"); return true; } });
         for (const id of [...searching]) {
             const f = running.get(id);
             if (!f.feature.module) { setState(id, "yes"); continue; }
             // One odd module of Discord's says nothing about the others, so the feature goes on looking.
+            looking = id;
             try { f.feature.module(exports, info); } catch (e) {
                 if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
-                tell("failed", `${id}: ${e && e.message}`);
+                failed(id, e);
+            } finally {
+                looking = null;
+                if (noted) { noted = false; tell("note", ""); }
             }
         }
     }
@@ -188,7 +259,8 @@ export function start(bridge, features) {
     function count() {
         if (ran >= RUNNING || ++ran < RUNNING) return;
         tell("report", "running");
-        setTimeout(() => { for (const id of searching) if (!running.get(id).feature.late) setState(id, "missing"); }, SETTLED);
+        setTimeout(() => { for (const g of gates) try { g.failed(); } catch (e) { tell("report", "gate"); } }, SETTLED);
+        setTimeout(() => { for (const id of searching) if (running.get(id).state === "starting" && !running.get(id).feature.late) setState(id, "missing"); }, SETTLED);
     }
 
     function wrap(define) {
@@ -202,7 +274,7 @@ export function start(bridge, features) {
                 metroRequire = require;
                 if (path === undefined) packages.push({ id, module });
                 else { loaded.set(path, module); numbers.set(path, id); }
-                if (searching.size) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
+                if (searching.size || gates.length) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { failed("modules", e); }
             }, id, dependencies);
         };
     }

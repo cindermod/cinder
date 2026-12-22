@@ -178,6 +178,7 @@ function canGreet(message: any, channel: any) {
 export default definePlugin({
     name: "GreetStickerPicker",
     description: "Allows you to use any greet sticker instead of only the random one, from a join message's context menu (Phoenix's 'Wave to say hi!' button takes no right-click)",
+    requires: ["rest"],
     tags: ["Emotes", "Customisation"],
     authors: [Devs.Ven],
 

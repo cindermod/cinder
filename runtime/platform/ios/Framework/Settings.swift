@@ -3,9 +3,13 @@ import SwiftUI
 public struct CinderSettings: View {
     @ObservedObject private var runtime: CinderRuntime
     @State private var search = ""
+    @State private var asksToForget = false
     public init(runtime: CinderRuntime) { self.runtime = runtime }
 
-    private var notice: (title: String, detail: String)? { runtime.messages.notice(on: runtime.changesMessages, skipsLeft: runtime.skipsLeft) }
+    private var notice: (title: String, detail: String)? {
+        if runtime.changesMessages, let line = runtime.crashLines.first(where: { $0.name == "message.send" }) { return ("Your messages stay as you write them", line.text) }
+        return runtime.messages.notice(on: runtime.changesMessages, skipsLeft: runtime.skipsLeft)
+    }
     private var inDiscord: Bool { runtime.messages != .drafts }
     private var found: [Bundled.Plugin] {
         search.isEmpty ? runtime.plugins : runtime.plugins.filter {
@@ -29,11 +33,42 @@ public struct CinderSettings: View {
                     Text(notice?.detail ?? "Plugins change new messages before they are sent. Text Replace and Send Timestamps don’t change a message you edit later. All of it happens on this phone.")
                 }
             }
+            if search.isEmpty, !runtime.crashLines.isEmpty {
+                Section {
+                    ForEach(runtime.crashLines, id: \.name) { line in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(line.isPlugin ? line.name : runtime.title(ofFeature: line.name))
+                            Text(line.text).font(.footnote).foregroundStyle(.secondary)
+                        }.accessibilityElement(children: .combine)
+                    }
+                    Button("Try again") { runtime.tryAgain() }.accessibilityIdentifier("tryAgain")
+                } header: { Text("Off after a crash") } footer: {
+                    if runtime.crashLines.contains(where: { !$0.isPlugin }) { Text("Parts of Cinder come back when you close and reopen Discord.") }
+                }
+            }
             if search.isEmpty {
                 Section { LabeledContent("Running plugins", value: String(runtime.active.count)).accessibilityIdentifier("running") }
             }
             section("Plugins", found.filter(runtime.isAvailable))
             section("Not available on this platform", found.filter { !runtime.isAvailable($0) })
+            if search.isEmpty {
+                Section { NavigationLink("Log") { LogPage(log: runtime.host.log) }.accessibilityIdentifier("log") }
+                Section {
+                    Button("Reset Cinder", role: .destructive) { asksToForget = true }.accessibilityIdentifier("reset")
+                        .alert("Reset Cinder?", isPresented: $asksToForget) {
+                            Button("Delete everything", role: .destructive) { runtime.forget() }
+                            Button("Cancel", role: .cancel) {}
+                        } message: {
+                            Text("This deletes everything Cinder has stored on this device: which plugins are on, all their settings, your own rules, lists and commands, saved keys for other services, and notes about crashes. It can’t be undone. Your Discord account and your messages stay as they are.")
+                        }
+                } footer: {
+                    if let gone = runtime.forgot {
+                        Text(gone ? "Cinder was reset." : "Some of it couldn’t be deleted. Close Discord, open it again and try once more.").accessibilityIdentifier("wasReset")
+                    } else {
+                        Text("Switching a plugin off keeps its settings and what it has saved. This deletes them.")
+                    }
+                }
+            }
             if runtime.rowLeftOut, search.isEmpty {
                 Section {} footer: {
                     Text("Discord closed unexpectedly, so the Cinder row is left out of Discord’s settings for now. Touch and hold with three fingers to open this screen.")
@@ -55,7 +90,7 @@ public struct CinderSettings: View {
                             HStack {
                                 Text(plugin.name)
                                 Spacer()
-                                if runtime.isAvailable(plugin), runtime.isOn(plugin) { Text("On").foregroundStyle(.orange) }
+                                if runtime.isAvailable(plugin), runtime.isOn(plugin), !runtime.host.protectsNothing(plugin) { Text("On").foregroundStyle(.orange) }
                             }
                             Text(plugin.description).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
@@ -72,16 +107,30 @@ struct PluginPage: View {
     let plugin: Bundled.Plugin
 
     private var available: Bool { runtime.isAvailable(plugin) }
+    private var isTheUsers: Bool { runtime.isTheUsers(plugin) }
+    @State private var warns = false
 
     var body: some View {
         Form {
             Section {
-                Toggle("Use this plugin", isOn: Binding(get: { available && runtime.isOn(plugin) }, set: { runtime.setOn(plugin.name, $0) }))
-                    .disabled(!available || plugin.required)
+                Toggle("Use this plugin", isOn: Binding(get: { isTheUsers ? runtime.host.isOn(plugin.name) : available && runtime.isOn(plugin) }, set: { on in
+                    runtime.setOn(plugin.name, on)
+                    guard on, runtime.host.protectsNothing(plugin) else { return }
+                    runtime.host.told([plugin.name])
+                    warns = true
+                }))
+                    .disabled(!available && !isTheUsers || plugin.required && runtime.crashLine(plugin.name) == nil)
                     .accessibilityIdentifier("enabled")
             } header: { Text(plugin.description).textCase(nil).font(.subheadline) } footer: {
                 VStack(alignment: .leading, spacing: 4) {
+                    if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
+                    if let line = runtime.protectionLine(plugin) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("protection") }
+                    if !runtime.host.protectsNothing(plugin), let line = plugin.protectsLine { Text(line).accessibilityIdentifier("protects") }
+                    if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
+                    if available, plugin.keeps == true {
+                        Text("Switching it off keeps what it has saved. “Reset Cinder”, at the end of Cinder’s settings, deletes that.").accessibilityIdentifier("keeps")
+                    }
                     if !plugin.authors.isEmpty { Text("By " + plugin.authors.joined(separator: ", ")) }
                 }
             }
@@ -94,6 +143,9 @@ struct PluginPage: View {
         }
         .navigationTitle(plugin.name)
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Not protected", isPresented: $warns) { Button("OK", role: .cancel) {} } message: {
+            Text("\(plugin.name) d\(runtime.host.nothing(plugin)) What it is there to hide still goes out.")
+        }
         .onAppear { if available { runtime.open(plugin.name, true) } }
         .onDisappear { runtime.open(plugin.name, false) }
     }
@@ -113,8 +165,20 @@ private struct OptionView: View {
         return words.prefix(1).uppercased() + words.dropFirst().lowercased()
     }
 
+    private var secretLine: String {
+        switch runtime.secretState(plugin, option.key) {
+        case .kept: return "Kept in the keychain of this device."
+        case .notSaved: return "The keychain doesn’t take it now, so this is only used until Discord closes. If there was one before, it may still be in the keychain, but Cinder doesn’t use it any more."
+        case .notDeleted: return "It couldn’t be deleted from the keychain. Cinder doesn’t use it any more, and tries to delete it again at the next start."
+        }
+    }
+
     var body: some View {
         switch option.type {
+        case 0 where runtime.isSecret(plugin, option.key):
+            Section { SecretOption(title: title, text: value as? String ?? "") { save($0) } } footer: {
+                Text(option.description + "\n" + secretLine)
+            }
         case 0:
             section { TextOption(title: title, text: value as? String ?? "", multiline: option.multiline ?? false, number: false) { save($0) } }
         case 1:
@@ -127,10 +191,10 @@ private struct OptionView: View {
             section { Toggle(title, isOn: Binding(get: { value as? Bool ?? false }, set: { save($0) })).accessibilityIdentifier(option.key) }
         case 4:
             section {
-                let choices = option.choices ?? []
-                Picker(title, selection: Binding(get: { choices.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
-                                                 set: { if choices.indices.contains($0) { save(choices[$0].value.value) } })) {
-                    ForEach(choices.indices, id: \.self) { Text(choices[$0].label).tag($0) }
+                let options = option.options ?? []
+                Picker(title, selection: Binding(get: { options.firstIndex { JSON.text($0.value.value) == JSON.text(value ?? NSNull()) } ?? -1 },
+                                                 set: { if options.indices.contains($0) { save(options[$0].value.value) } })) {
+                    ForEach(options.indices, id: \.self) { Text(options[$0].label).tag($0) }
                 }
             }
         case 5:
@@ -158,6 +222,18 @@ private struct TextOption: View {
     }
 }
 
+/// Never readable on the screen, and never in the plain settings (Store.swift).
+private struct SecretOption: View {
+    let title: String, text: String
+    let save: (String) -> Void
+    @State private var typed: String?
+
+    var body: some View {
+        SecureField(title, text: Binding(get: { typed ?? text }, set: { typed = $0; save($0) }))
+            .autocorrectionDisabled().textInputAutocapitalization(.never).privacySensitive()
+    }
+}
+
 private struct SliderOption: View {
     let title: String, value: Double, markers: [Double]
     let save: (Double) -> Void
@@ -175,6 +251,31 @@ private struct SliderOption: View {
 }
 private extension Double {
     func rounded(toPlaces places: Int) -> Double { let f = pow(10, Double(places)); return (self * f).rounded() / f }
+}
+
+/// Log.swift says what is in it.
+struct LogPage: View {
+    let log: CinderLog
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { _ in
+            let lines = log.lines
+            List {
+                Section {
+                    ForEach(lines.reversed()) { line in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text("\(line.time.formatted(date: .omitted, time: .standard)) \(line.who)").font(.caption).foregroundStyle(line.isError ? Color.orange : Color.secondary)
+                            Text(verbatim: line.text).font(.footnote.monospaced()).textSelection(.enabled)
+                        }
+                    }
+                } header: { Text(lines.isEmpty ? "Nothing yet" : "Newest first") } footer: {
+                    Text("What plugins report. It can hold parts of messages. Only this screen has it, and it is gone when Discord closes.")
+                }
+            }
+        }
+        .navigationTitle("Log")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar { Button("Clear") { log.clear() } }
+    }
 }
 
 public struct CinderWelcome: View {

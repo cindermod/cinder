@@ -6,9 +6,18 @@
 
 static NSString *const kSend = @"https://discord.com/api/v9/channels/123/messages";
 static NSString *const kEdit = @"https://discord.com/api/v9/channels/123/messages/456";
-static CinderTransform const upper = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
+/// Plugins that answer at once: the text to send, nil to leave it, or kStop.
+static NSString *const kStop = @"stop!";
+static CinderTransform at_once(NSString *(^plugins)(NSString *text, NSString *channel, NSString *edited)) {
+    return ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        NSString *out = plugins(text, channel, edited);
+        done(out == kStop ? CinderOutcomeStopped : out ? CinderOutcomeChanged : CinderOutcomeSame, out);
+    };
+}
+static NSString *(^const loud)(NSString *, NSString *, NSString *) = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
     return [NSString stringWithFormat:@"%@ in %@", text.uppercaseString, channel];
 };
+#define upper at_once(loud)
 
 static NSMutableURLRequest *request(NSString *method, NSString *url) {
     NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
@@ -24,6 +33,7 @@ static id parsed(NSData *data) { return data ? [NSJSONSerialization JSONObjectWi
 @end
 static NSData *g_body;
 static NSString *g_length;
+static NSData *g_answer;
 @implementation Wire
 + (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
@@ -37,6 +47,7 @@ static NSString *g_length;
     g_length = [self.request valueForHTTPHeaderField:@"Content-Length"];
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.request.URL statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
     [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+    if (g_answer) [self.client URLProtocol:self didLoadData:g_answer];
     [self.client URLProtocolDidFinishLoading:self];
 }
 - (void)stopLoading {}
@@ -118,17 +129,26 @@ static NSString *g_length;
         XCTAssertNil(CinderRewriteMessage(request(route[0], route[1]), json(message), upper, NULL), @"%@", route);
 }
 
+// A message it can't read is a fault, so that the user is asked when a plugin protects something. Only a message.
+- (void)testAMessageItCantRead {
+    NSMutableURLRequest *packed = request(@"POST", kSend), *stream = request(@"POST", kSend), *other = request(@"POST", @"https://discord.com/api/v9/channels/123/typing");
+    for (NSMutableURLRequest *r in @[packed, other]) [r setValue:@"zstd" forHTTPHeaderField:@"Content-Encoding"];
+    stream.HTTPBodyStream = [NSInputStream inputStreamWithData:json(@{@"content": @"hi"})];
+    NSData *body = json(@{@"content": @"hi"});
+    XCTAssertThrows(CinderRewriteMessage(packed, body, upper, NULL));
+    XCTAssertThrows(CinderRewriteMessage(stream, nil, upper, NULL));
+    for (NSData *odd in @[[@"{" dataUsingEncoding:NSUTF8StringEncoding], json(@[@"content"])]) XCTAssertThrows(CinderRewriteMessage(request(@"POST", kSend), odd, upper, NULL));
+    XCTAssertNil(CinderRewriteMessage(other, body, upper, NULL));
+}
+
 - (void)testLeavesOtherBodiesAlone {
     NSMutableURLRequest *send = request(@"POST", kSend);
     XCTAssertNil(CinderRewriteMessage(send, nil, upper, NULL));
-    XCTAssertNil(CinderRewriteMessage(send, [@"{" dataUsingEncoding:NSUTF8StringEncoding], upper, NULL));
-    for (id body in @[@[@"content"], @{}, @{@"content": @""}, @{@"content": NSNull.null}, @{@"content": @7}, @{@"flags": @4}])
+    for (id body in @[@{}, @{@"content": @""}, @{@"content": NSNull.null}, @{@"content": @7}, @{@"flags": @4}])
         XCTAssertNil(CinderRewriteMessage(send, json(body), upper, NULL), @"%@", body);
     NSData *body = json(@{@"content": @"hi"});
-    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }, NULL));
-    XCTAssertNil(CinderRewriteMessage(send, body, ^NSString *(NSString *text, NSString *channel, NSString *edited) { return text; }, NULL));
-    [send setValue:@"zstd" forHTTPHeaderField:@"Content-Encoding"];
-    XCTAssertNil(CinderRewriteMessage(send, body, upper, NULL));
+    XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }), NULL));
+    XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return text; }), NULL));
 }
 
 - (void)testKeepsPickedLinks {
@@ -144,7 +164,7 @@ static NSString *g_length;
 
 - (void)testChangesAMessageOnce {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    CinderTransform more = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; };
+    CinderTransform more = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; });
     NSString *(^sent)(NSDictionary *) = ^NSString *(NSDictionary *message) { return parsed(CinderRewriteMessage(send, json(message), more, NULL))[@"content"]; };
     CinderChange *change = CinderMarkChanged(@"once", @"once!", nil);
     XCTAssertEqualObjects(sent(@{@"content": @"other"}), @"other!");
@@ -159,7 +179,7 @@ static NSString *g_length;
 
 - (void)testRecognisesAChangedMessageInAnotherForm {
     NSMutableURLRequest *send = request(@"POST", kSend);
-    CinderTransform more = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; };
+    CinderTransform more = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text stringByAppendingString:@"!"]; });
     NSString *(^nonce)(NSTimeInterval) = ^(NSTimeInterval ago) {
         return @(((unsigned long long)((NSDate.date.timeIntervalSince1970 - ago) * 1000) - 1420070400000ull) << 22).stringValue;
     };
@@ -192,7 +212,7 @@ static NSString *g_length;
 
 - (void)testPluginsHearWhichMessageIsEdited {
     __block NSString *heard = @"nothing";
-    CinderTransform listen = ^NSString *(NSString *text, NSString *channel, NSString *edited) { heard = edited; return nil; };
+    CinderTransform listen = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { heard = edited; return nil; });
     CinderRewriteMessage(request(@"PATCH", kEdit), json(@{@"content": @"hi"}), listen, NULL);
     XCTAssertEqualObjects(heard, @"456");
     CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"hi"}), listen, NULL);
@@ -201,9 +221,9 @@ static NSString *g_length;
 
 - (void)testAnEditThatTheBoxTookForANewMessage {
     // Changes new messages only, as Text Replace does.
-    CinderTransform onlyNew = ^NSString *(NSString *text, NSString *channel, NSString *edited) {
+    CinderTransform onlyNew = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) {
         return edited ? nil : [text stringByReplacingOccurrencesOfString:@"/hi" withString:@"hello"];
-    };
+    });
     NSString *(^edit)(NSString *) = ^NSString *(NSString *text) {
         return parsed(CinderRewriteMessage(request(@"PATCH", kEdit), json(@{@"content": text}), onlyNew, NULL))[@"content"];
     };
@@ -225,10 +245,10 @@ static NSString *g_length;
 
 - (void)testACancelledMessageIsNeverSent {
     BOOL cancelled = NO;
-    CinderTransform refuse = ^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"no"] ? CinderDontSend : nil; };
+    CinderTransform refuse = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"no"] ? kStop : nil; });
     XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": @"yes"}), refuse, &cancelled));
     XCTAssertFalse(cancelled);
-    XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": CinderDontSend.mutableCopy}), refuse, &cancelled), @"a text like it is a text");
+    XCTAssertNil(CinderRewriteMessage(request(@"POST", kSend), json(@{@"content": kStop.mutableCopy}), refuse, &cancelled), @"a text like it is a text");
     XCTAssertFalse(cancelled);
     for (NSArray *route in @[@[@"POST", kSend], @[@"PATCH", kEdit]]) {
         cancelled = NO;
@@ -241,9 +261,28 @@ static NSString *g_length;
     static BOOL mine = YES;
     static int seen;
     static const void *caller;
-    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^NSString *(NSString *text, NSString *channel, NSString *edited) {
-        return [text isEqual:@"stop"] ? CinderDontSend : upper(text, channel, edited);
-    }, ^{ seen++; }));
+    static NSMutableArray *history;
+    history = [NSMutableArray new];
+    static int left;
+    XCTAssertTrue(CinderHookHistory(^BOOL(const void *address) { return mine; }, ^(NSData *data) { @synchronized (history) { [history addObject:data]; } }, ^{ left++; }));
+    static BOOL held;
+    static int faults;
+    static NSMutableArray<void (^)(CinderChoice)> *questions;
+    questions = [NSMutableArray new];
+    static BOOL works, lost, needed;
+    static NSString *said;
+    CinderHold *rules = [CinderHold new];
+    rules.fault = ^BOOL { faults++; return held; };
+    rules.unprotected = ^NSString *(BOOL files) { return lost && files ? @"names" : nil; };
+    rules.ask = ^(NSString *why, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice)) {
+        said = why;
+        needed = still();
+        @synchronized (questions) { [questions addObject:[answer copy]]; }
+    };
+    CinderTransform answers = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"stop"] ? kStop : loud(text, channel, edited); });
+    XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
+        if ([text isEqual:@"odd"] && !works) done(CinderOutcomeChanged, nil); else answers(text, channel, edited, done);
+    }, rules, ^{ seen++; }));
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.protocolClasses = @[Wire.class];
     Waiter *waiter = [Waiter new];
@@ -252,8 +291,9 @@ static NSString *g_length;
     NSMutableURLRequest *send = request(@"POST", kSend), *plain = request(@"POST", kSend);
     send.HTTPBody = body;
     for (NSMutableURLRequest *r in @[send, plain]) [r setValue:@(body.length).stringValue forHTTPHeaderField:@"Content-Length"];
+    static NSInteger status;   // what the app's code heard
     NSURLSessionTask *(^start)(int, dispatch_block_t) = ^NSURLSessionTask *(int way, dispatch_block_t done) {
-        void (^finish)(NSData *, NSURLResponse *, NSError *) = ^(NSData *d, NSURLResponse *r, NSError *e) { done(); };
+        void (^finish)(NSData *, NSURLResponse *, NSError *) = ^(NSData *d, NSURLResponse *r, NSError *e) { status = [r isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)r).statusCode : 0; done(); };
         if (way == 0) return [session dataTaskWithRequest:send];
         if (way == 1) return [session dataTaskWithRequest:send completionHandler:finish];
         return [session uploadTaskWithRequest:plain fromData:body completionHandler:finish];
@@ -287,8 +327,196 @@ static NSString *g_length;
         [task resume];
         [self waitForExpectations:@[done] timeout:10];
         XCTAssertEqual(task.error.code, NSURLErrorCancelled, @"way %d", way);
+        if (way) XCTAssertEqual(status, 403, @"refused, so nobody tries it again by itself");
         XCTAssertNil(g_body, @"way %d", way);
     }
+    XCTAssertEqual(faults, 0);
+    // A fault of ours: as Discord wrote it when nothing is protected.
+    body = json(@{@"content": @"odd"});
+    send.HTTPBody = body;
+    for (int way = 0; way < 3; way++) {
+        g_body = nil;
+        XCTestExpectation *done = [self expectationWithDescription:@"over"];
+        waiter.done = way == 0 ? done : nil;
+        [start(way, ^{ [done fulfill]; }) resume];
+        [self waitForExpectations:@[done] timeout:10];
+        XCTAssertEqualObjects(g_body, body, @"way %d", way);
+    }
+    XCTAssertEqual(faults, 3);
+    // Otherwise it is held, and Discord's code hears nothing until the user has decided. Then once.
+    held = YES;
+    void (^wait)(BOOL (^)(void)) = ^(BOOL (^until)(void)) {
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow:5];
+        while (end.timeIntervalSinceNow > 0 && !until()) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        XCTAssertTrue(until());
+    };
+    int (^asked)(void) = ^int { @synchronized (questions) { return (int)questions.count; } };
+    for (int way = 1; way < 3; way++)
+        for (NSNumber *choice in @[@(CinderChoiceNot), @(CinderChoiceAnyway), @(CinderChoiceAgain)]) {
+            works = NO;
+            g_body = nil;
+            __block int heard = 0;
+            [questions removeAllObjects];
+            [start(way, ^{ heard++; }) resume];
+            wait(^BOOL { return asked() == 1; });
+            [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.3]];
+            XCTAssertEqual(heard, 0, @"it waits");
+            XCTAssertNil(g_body);
+            if (choice.integerValue == CinderChoiceAgain) {
+                questions[0](CinderChoiceAgain);
+                wait(^BOOL { return asked() == 2; });   // it still doesn't work
+                XCTAssertEqual(heard, 0);
+                works = YES;
+            }
+            questions.lastObject(choice.integerValue);
+            wait(^BOOL { return heard == 1; });
+            NSDictionary *expected = @{@(CinderChoiceAnyway): @{@"content": @"odd"}, @(CinderChoiceAgain): @{@"content": @"ODD in 123"}}[choice];
+            if (expected) XCTAssertEqualObjects(parsed(g_body), expected); else XCTAssertNil(g_body);
+            XCTAssertEqual(status == 403, expected == nil);
+        }
+    works = NO;
+    held = NO;
+    XCTAssertNil(said, @"a fault has no sentence of its own");
+    // A protection that says on and doesn't run: a text goes out, files ask once for the upload and their message.
+    lost = YES;
+    NSURL *messages = send.URL, *uploads = [NSURL URLWithString:@"https://discord.com/api/v9/channels/123/attachments"];
+    void (^put)(NSURL *, id) = ^(NSURL *url, id what) { body = json(what); send.URL = url; send.HTTPBody = body; g_body = nil; [questions removeAllObjects]; };
+    __block int over = 0;
+    void (^sent)(void) = ^{ over = 0; [start(1, ^{ over++; }) resume]; };
+    id file = @{@"files": @[@{@"filename": @"a.png"}]}, withFile = @{@"content": @"hi", @"attachments": @[@{@"id": @"0", @"filename": @"a.png", @"uploaded_filename": @"place-1/a.png"}]},
+        other = @{@"content": @"hi", @"attachments": @[@{@"id": @"0", @"filename": @"a.png", @"uploaded_filename": @"place-2/a.png"}]};
+    NSData *(^places)(NSString *) = ^NSData *(NSString *place) { return json(@{@"attachments": @[@{@"id": @0, @"upload_url": @"https://x", @"upload_filename": place}]}); };
+    put(messages, @{@"content": @"hi"});
+    sent();
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(parsed(g_body), @{@"content": @"HI in 123"});
+    XCTAssertEqual(asked(), 0);
+    for (id what in @[file, withFile]) {   // not let through: neither goes
+        put(what == file ? uploads : messages, what);
+        sent();
+        wait(^BOOL { return asked() == 1; });
+        XCTAssertEqualObjects(said, @"names");
+        XCTAssertTrue(needed);
+        questions[0](CinderChoiceNot);
+        wait(^BOOL { return over == 1; });
+        XCTAssertNil(g_body);
+    }
+    put(uploads, file);
+    g_answer = places(@"place-1/a.png");
+    sent();
+    wait(^BOOL { return asked() == 1; });
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(g_body, body, @"the upload as it was");
+    // Cancelled, so its message never comes with it. The next file is asked about, also one of the same name.
+    put(messages, @{@"content": @"hi"});
+    sent();
+    wait(^BOOL { return over == 1; });
+    for (NSString *name in @[@"b.png", @"a.png"]) {
+        put(uploads, @{@"files": @[@{@"filename": name}]});
+        sent();
+        wait(^BOOL { return asked() == 1; });
+        questions[0](CinderChoiceNot);
+        wait(^BOOL { return over == 1; });
+        XCTAssertNil(g_body, @"%@", name);
+    }
+    g_answer = nil;
+    put(messages, withFile);
+    sent();
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqual(asked(), 0, @"the same message isn't asked about twice");
+    XCTAssertEqualObjects(g_body, body, @"and goes as it was written");
+    put(messages, @{@"content": @"hi", @"attachments": @[withFile[@"attachments"][0], other[@"attachments"][0]]});
+    sent();
+    wait(^BOOL { return asked() == 1; });   // one file of it wasn't let through
+    questions[0](CinderChoiceNot);
+    wait(^BOOL { return over == 1; });
+    XCTAssertNil(g_body);
+    put(messages, other);
+    sent();
+    wait(^BOOL { return asked() == 1; });   // the next one is
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(g_body, body);
+    // TextReplace has changed the text in the box when it was sent. "Send anyway" sends what was typed.
+    CinderChange *change = CinderMarkChanged(@"/brb you", @"be right back you", @[@"be right back"]);
+    change.removed = @[@"/brb"];
+    put(messages, @{@"content": @"be right back you", @"attachments": other[@"attachments"]});
+    sent();
+    wait(^BOOL { return asked() == 1; });
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(parsed(g_body), (@{@"content": @"/brb you", @"attachments": other[@"attachments"]}));
+    // The three files of a message come at the same moment, and Discord makes a request again when the user takes long.
+    // All of that is one question.
+    NSMutableArray<NSNumber *> *statuses = [NSMutableArray new];
+    void (^more)(id) = ^(id what) {
+        send.HTTPBody = json(what);
+        [[session dataTaskWithRequest:send completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) { @synchronized (statuses) { [statuses addObject:@(((NSHTTPURLResponse *)r).statusCode)]; } }] resume];
+    };
+    int (^count)(NSInteger) = ^int(NSInteger code) { @synchronized (statuses) { return (int)[statuses indexesOfObjectsPassingTest:^BOOL(NSNumber *n, NSUInteger i, BOOL *stop) { return n.integerValue == code; }].count; } };
+    put(uploads, file);
+    for (NSString *name in @[@"1.png", @"2.png", @"3.png"]) more(@{@"files": @[@{@"filename": name}]});
+    wait(^BOOL { return asked() == 1; });
+    more(@{@"files": @[@{@"filename": @"2.png"}]});   // again
+    wait(^BOOL { return count(403) == 1; });   // nobody listens to the first one any more
+    XCTAssertNil(g_body);
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return count(200) == 3; });
+    XCTAssertEqual(asked(), 1);
+    XCTAssertEqual(count(403), 1);
+    // The answer comes when Discord has given up: nothing goes out by itself, and the same goes once when it is made again.
+    static int late;
+    rules.late = ^{ late++; };
+    NSTimeInterval listens = CinderListens;
+    CinderListens = 0;
+    [statuses removeAllObjects];
+    put(uploads, file);
+    more(@{@"files": @[@{@"filename": @"late.png"}]});
+    wait(^BOOL { return asked() == 1; });
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return count(403) == 1; });
+    wait(^BOOL { return late == 1; });
+    XCTAssertNil(g_body);
+    CinderListens = listens;
+    more(@{@"files": @[@{@"filename": @"late.png"}]});
+    wait(^BOOL { return count(200) == 1; });
+    XCTAssertEqual(asked(), 1, @"no other question");
+    more(@{@"files": @[@{@"filename": @"late.png"}]});
+    wait(^BOOL { return asked() == 2; });
+    questions[1](CinderChoiceNot);
+    wait(^BOOL { return count(403) == 2; });
+    put(messages, other);
+    sent();
+    wait(^BOOL { return asked() == 1; });   // once was once
+    lost = NO;   // the plugin runs again, or the user has switched it off
+    questions[0](CinderChoiceAgain);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(parsed(g_body)[@"content"], @"HI in 123");
+    send.URL = messages;
+    // What Discord loads of a chat comes to us as well, after Discord has it.
+    void (^ask)(NSString *, NSString *) = ^(NSString *method, NSString *url) {
+        XCTestExpectation *done = [self expectationWithDescription:@"answered"];
+        [[session dataTaskWithRequest:request(method, url) completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+            XCTAssertEqualObjects(data, g_answer);
+            [done fulfill];
+        }] resume];
+        [self waitForExpectations:@[done] timeout:10];
+    };
+    g_answer = json(@[@{@"id": @"1"}]);
+    ask(@"GET", [kSend stringByAppendingString:@"?limit=50"]);
+    ask(@"GET", @"https://discord.com/api/v9/channels/123/messages/456/reactions/x");
+    ask(@"GET", @"https://discord.com/api/v9/users/@me");
+    mine = NO;
+    ask(@"GET", kSend);
+    mine = YES;
+    XCTAssertEqual(left, 0);
+    ask(@"POST", @"https://discord.com/api/v9/auth/logout");
+    XCTAssertEqual(left, 1);
+    NSDate *end = [NSDate dateWithTimeIntervalSinceNow:2];
+    while (end.timeIntervalSinceNow > 0 && !history.count) [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+    @synchronized (history) { XCTAssertEqualObjects(history, @[g_answer]); }
+    g_answer = nil;
     [session invalidateAndCancel];
 }
 

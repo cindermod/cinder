@@ -78,6 +78,27 @@ const next = async p => { p.tick(300); await p.settle(); };
     await p.settle();
     check("the same key again", d.sheets.map(s => s.root.text()), ["again"]);
 }
+{   // ---- closed and opened again before the old window's timer runs ----
+    const { d, p, h, openModal, closeModal, hasModalOpen } = await start([]);
+    const closed = [];
+    const show = n => openModal(() => h("div", {}, `number ${n}`), { modalKey: "same", onCloseCallback: () => closed.push(n) });
+    show(1);
+    await p.settle();
+    closeModal("same");
+    await p.settle();
+    show(2);
+    await p.settle();
+    check("the second is there", [d.sheets.map(s => s.root.text()), closed], [["number 2"], [1]]);
+    p.discord.fire(5000);   // the timer of the first
+    await p.settle();
+    check("it stays, and counts as open", [d.sheets.map(s => s.root.text()), closed, hasModalOpen("same")], [["number 2"], [1], true]);
+    closeModal("same");
+    await p.settle();
+    check("the plugin can still close it, and is told once", [d.sheets.length, closed, hasModalOpen("same")], [0, [1, 2], false]);
+    p.discord.fire(5000);
+    await p.settle();
+    check("the end", [closed, p.failed], [[1, 2], []]);
+}
 {   // ---- parts Discord hasn't loaded yet ----
     const S = "design/components/Sheet/native/";
     const { d, p, h, openModal } = await start([], { lazy: [`${S}ActionSheet.native.tsx`, "design/void/Pressables/native/Pressables.tsx", "modules/action_sheet/native/ActionSheetActionCreators.tsx", "design/components/TextInput/native/TextInput.native.tsx"] });
@@ -89,7 +110,7 @@ const next = async p => { p.tick(300); await p.settle(); };
     const { d, p, h, openModal, hasModalOpen } = await start([], { without: ["design/components/Sheet/native/ActionSheet.native.tsx"] });
     const closed = [];
     const key = openModal(() => h("div", {}, "x"), { onCloseCallback: () => closed.push(1) });
-    await p.settle();
+    await p.settle(); for (let i = 0; i < 70; i++) p.discord.fire(500); await p.settle();
     check("it doesn't stay open for the plugin", [d.sheets.length, closed, hasModalOpen(key)], [0, [1], false]);
     const broken = await start([], { files: { "design/components/TextInput/native/TextInput.native.tsx": () => ({ TextInput() { throw Error("input"); } }) } });
     broken.openModal(() => broken.h("div", {}, "text", broken.h("input", {})));
@@ -133,5 +154,22 @@ const next = async p => { p.tick(300); await p.settle(); };
     const icon = await from(guild, { guild: { id: "30" } }, "View Icon");
     ok("ViewIcons: a picture", icon.all("Image").some(i => /icons\/30\/ic/.test(i.props.source.uri)), JSON.stringify(icon.tree()).slice(0, 300));
     check("nothing failed", [p.failed, p.reports.filter(r => r !== "running"), p.log.filter(l => l.startsWith("error"))], [[], [], []]);
+}
+{   // ---- a window right after a start, before Discord can show a sheet ----
+    const CREATORS = "modules/action_sheet/native/ActionSheetActionCreators.tsx";
+    const d = makeDiscord({ without: [CREATORS] });
+    const p = await startPhone({ discord: d.files, system: others() });
+    const { openModal, closeModal } = p.shim("@utils/modal"), closed = [];
+    openModal(() => "hello", { onCloseCallback: () => closed.push(1) });
+    await p.settle();
+    check("it waits, and doesn't count as closed", [closed, p.failed], [[], []]);
+    const key = openModal(() => "another", { onCloseCallback: () => closed.push(2) });
+    await p.settle();
+    closeModal(key);
+    await p.settle();
+    check("one that is closed meanwhile is over", closed, [2]);
+    for (let i = 0; i < 70; i++) p.discord.fire(500);
+    await p.settle();
+    check("in the end it gives up, and nothing breaks", [closed, p.failed, p.reports.includes("modal")], [[2, 1], [], true]);
 }
 done();

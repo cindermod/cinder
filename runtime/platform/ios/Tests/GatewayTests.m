@@ -183,6 +183,31 @@ static NSURLSessionWebSocketMessage *binary(NSData *data) { return [[NSURLSessio
     XCTAssertEqualObjects(_states, (@[@"waiting", @"reading"]));
 }
 
+- (void)testAConnectionThatResumesHasNoReady {
+    CinderGatewayReader *reader = [[CinderGatewayReader alloc] initWithNotes:nil];
+    NSMutableArray *sizes = [NSMutableArray new];
+    reader.onSize = ^(NSString *word) { @synchronized (sizes) { [sizes addObject:word]; } };
+    [self listen:reader];
+    Packer *packer = [Packer new];
+    id connection = [reader connect:gateway(@"encoding=json&compress=zstd-stream")];
+    [reader message:binary([packer pack:event(@"RESUMED", @{@"_trace": @[@"SECRET"]})]) on:connection];
+    [reader message:binary([packer pack:event(@"TYPING_START", @{@"user_id": @"2"})]) on:connection];
+    [self until:^{ return (BOOL)(self.types.count == 1); }];
+    XCTAssertEqualObjects(self.state, @"resumed");
+    connection = [reader connect:gateway(@"encoding=json&compress=zstd-stream")];
+    [reader message:binary([[Packer new] pack:event(@"READY", ready(@"mine"))]) on:connection];
+    [self until:^{ return [self.state isEqual:@"reading"]; }];
+    [reader message:binary([[Packer new] pack:event(@"RESUMED", @{})]) on:[reader connect:gateway(@"encoding=json&compress=zstd-stream")]];
+    [reader message:binary(event(@"TYPING_START", @{@"user_id": @"2"})) on:[reader connect:gateway(@"encoding=json")]];
+    [self until:^{ return (BOOL)(self.types.count == 3); }];
+    XCTAssertEqualObjects(self.state, @"reading", @"what READY said is still there");
+    @synchronized (sizes) {
+        XCTAssertEqual(sizes.count, 4u);
+        XCTAssertTrue([sizes[0] hasPrefix:@"window-2"], @"%@", sizes);
+        XCTAssertTrue([sizes containsObject:@"ready-1mb"], @"%@", sizes);
+    }
+}
+
 - (void)testFormatsItCantRead {
     for (NSString *query in @[@"encoding=json&compress=zlib-stream", @"encoding=etf&compress=zstd-stream"]) {
         CinderGatewayReader *reader = [[CinderGatewayReader alloc] initWithNotes:nil];
@@ -261,7 +286,7 @@ static NSURLSessionWebSocketMessage *binary(NSData *data) { return [[NSURLSessio
     id<CinderFeature> feature = [[NSClassFromString(@"CinderPhoenix_gateway_events") alloc] initWithHost:host];
     XCTAssertNotNil(feature);
     XCTAssertEqualObjects(host.said, (@[@"gateway-not-needed"]));
-    [feature receive:@"wanted" args:@[@[@"READY"]]];
+    (void)[feature receive:@"wanted" args:@[@[@"READY"]]];
 }
 
 #pragma mark - toast
@@ -285,9 +310,9 @@ static UILabel *labelIn(UIView *view) {
     FeatureHost *host = [FeatureHost new];
     id<CinderFeature> toast = [[NSClassFromString(@"CinderPhoenix_toast") alloc] initWithHost:host];
     XCTAssertEqualObjects(host.said, @[@"ready"]);
-    for (NSArray *args in @[@[], @[@""], @[@"  \n"], @[NSNull.null], @[@5, @0]]) [toast receive:@"show" args:args];
-    [toast receive:@"other" args:@[@"no"]];
-    dispatch_async(dispatch_get_global_queue(0, 0), ^{ [toast receive:@"show" args:@[@" Copied ", @1]]; });
+    for (NSArray *args in @[@[], @[@""], @[@"  \n"], @[NSNull.null], @[@5, @0]]) (void)[toast receive:@"show" args:args];
+    (void)[toast receive:@"other" args:@[@"no"]];
+    dispatch_async(dispatch_get_global_queue(0, 0), ^{ (void)[toast receive:@"show" args:@[@" Copied ", @1]]; });
     [self until:^{ return (BOOL)([self toastIn:window] != nil); }];
     UIView *first = [self toastIn:window];
     XCTAssertEqualObjects(labelIn(first).text, @"Copied");
@@ -296,7 +321,7 @@ static UILabel *labelIn(UIView *view) {
     XCTAssertTrue(CGRectContainsRect(window.bounds, first.frame), @"%@", NSStringFromCGRect(first.frame));
     XCTAssertNil([first hitTest:CGPointMake(20, 20) withEvent:nil], @"never takes a touch");
 
-    [toast receive:@"show" args:@[[@"" stringByPaddingToLength:2000 withString:@"long 👩‍👩‍👧 " startingAtIndex:0], @2]];
+    (void)[toast receive:@"show" args:@[[@"" stringByPaddingToLength:2000 withString:@"long 👩‍👩‍👧 " startingAtIndex:0], @2]];
     [self until:^{ return (BOOL)([self toastIn:window] != first); }];
     UIView *second = [self toastIn:window];
     XCTAssertNil(first.superview, @"one at a time");

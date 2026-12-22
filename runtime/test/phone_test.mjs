@@ -164,7 +164,7 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     globalThis.__native.toast("x");
     await p.settle();
     check("one toast", p.sent, [["toast", "show", "x", 0]]);
-    check("a plugin stops while the client lacks what it needs", p.status("TextReplace"), { state: "no", missing: ["message.send"], without: [], started: false });
+    check("a plugin stops while the client lacks what it needs", p.status("TextReplace"), { state: "no", missing: ["message.send"], without: [], started: false, notes: [] });
     p.host.disconnect(next.session);
     check("gone", p.state("toast"), "starting");
     check("the saved settings are untouched", JSON.stringify([...p.saved]), before);
@@ -178,13 +178,19 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     check("still looking", p.state("toast"), "starting");
     p.discord.fire(60000);
     check("missing", p.state("toast"), "missing");
+    check("what loads with its first use isn't", [p.state("message.send"), p.state("settings.open")], ["starting", "starting"]);
+}
+{   // ---- there, and still looking for its other places ----
+    const p = await startPhone({ discord: { "modules/routing/router_utils.tsx": () => ({ transitionTo() { } }), ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({ i })])) } });
+    p.discord.fire(60000);
+    check("stays", p.state("navigate"), "yes");
 }
 {   // ---- a module that can't be looked at ----
     const odd = () => ({ works: true, default: new Proxy({}, { getOwnPropertyDescriptor() { throw Error("no looking"); } }) });
     const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
     const p = await startPhone({ discord: { "odd.tsx": odd, ...chat([]), [TOAST]: () => ({ showToast() { } }) } });
     check("it still loads", p.discord.r("odd.tsx").works, true);
-    check("and is reported", [...new Set(p.failed)], ["message.send: no looking"]);
+    check("and is reported", [...new Set(p.failed)], ["message.send"]);
     check("the features go on looking", [p.state("message.send"), p.state("toast")], ["yes", "yes"]);
 }
 {   // ---- the row in Discord's settings; Discord's odd modules ----

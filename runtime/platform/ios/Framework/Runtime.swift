@@ -14,7 +14,7 @@ import Combine
     }
 
     let host: CinderHost
-    private static let welcome = "Cinder.iOS.welcomeSeen"
+    nonisolated static let welcome = SettingsStore.welcome
     @Published public private(set) var welcomeSeen: Bool
     @Published var status: [String: CinderHost.Status] = [:]
     @Published var trees: [String: TreeNode] = [:]
@@ -46,6 +46,21 @@ import Combine
         set { objectWillChange.send(); store.changesMessages = newValue }
     }
 
+    /// Deletes everything Cinder has stored. nil: not asked yet or still at it. False: something is still there.
+    @Published var forgot: Bool?
+    func forget() {
+        forgot = nil
+        host.forget { gone in
+            Task { @MainActor [weak self] in
+                Pictures.forget()
+                self?.trees = [:]
+                self?.welcomeSeen = false
+                self?.forgot = gone
+                self?.refresh()
+            }
+        }
+    }
+
     // MARK: plugins
 
     /// Everything but what is only there for desktop to update itself.
@@ -57,25 +72,57 @@ import Combine
         host.status { status in Task { @MainActor [weak self] in self?.status = status } }
     }
 
-    func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
-    func setOn(_ plugin: String, _ on: Bool) { set(plugin, "enabled", on) }
+    func isOn(_ plugin: Bundled.Plugin) -> Bool { !host.crashes.isOff(plugin: plugin.name) && host.isOn(plugin) }
+    func setOn(_ plugin: String, _ on: Bool) {
+        host.crashes.switched(plugin, on: on)
+        set(plugin, "enabled", on)
+    }
+
+    /// What is off because Discord closed, and why.
+    var crashLines: [Crashes.Line] { host.crashes.lines }
+    func crashLine(_ plugin: String) -> String? { crashLines.first { $0.isPlugin && $0.name == plugin }?.text }
+    /// Features come back with the next start of Discord, plugins at once.
+    func tryAgain() {
+        objectWillChange.send()
+        host.crashes.tryAgain()
+        host.changed("", "enabled")
+        refresh()
+    }
+    func title(ofFeature id: String) -> String { (Bundled.info.names[id] ?? "A change inside Discord").capitalizedFirst }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
+    func isSecret(_ plugin: String, _ key: String) -> Bool { store.isSecret(plugin, key) }
+    func secretState(_ plugin: String, _ key: String) -> SettingsStore.SecretState { store.secretState(plugin, key) }
     func set(_ plugin: String, _ key: String, _ value: Any) {
         objectWillChange.send()
         store.set(plugin, key, value)
         host.changed(plugin, key)
     }
 
-    /// What a page says about the parts this phone doesn't have.
+    /// What a page says about the parts this phone doesn't have, and about what another plugin decides.
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
-        if status.state == "never" { return ["Not available on this platform"] }
-        return (status.missing + status.without).map { id in
-            "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
-        }
+        if status.state == "never" { return ["Not available on this platform. " + (plugin.leftOut ?? "")] }
+        let crashed = Set(host.crashes.offFeatures), gone = status.missing + status.without
+        let phoenix = host.isPhoenix, notYet = "Not on Cinder yet in the new Discord: "
+        // One that protects something says what it can't do here, not which part is missing.
+        if phoenix, status.state == "no", !plugin.protectsMessages, let what = plugin.protects?.first.flatMap({ Self.cant[$0] }) { return [notYet + what] + (status.notes ?? []) }
+        return gone.map { id in
+            if phoenix, !crashed.contains(id), host.reason(id) == nil { return notYet + (Bundled.info.names[id] ?? "a change inside Discord") }
+            if crashed.contains(id) { return "Off after a crash: " + (Bundled.info.names[id] ?? "a change inside Discord") }
+            return host.reason(id) ?? "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
+        } + plugin.uses.filter { !gone.contains($0) }.compactMap(host.reason) + (status.notes ?? [])
     }
-    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
+    private static let cant = ["typing": "typing can’t be hidden here", "tracking": "Discord’s tracking can’t be stopped here", "activities": "activities can’t be hidden here"]
+    /// What the page of a plugin that protects something says when it can't do that. nil: it can, or it is off.
+    func protectionLine(_ plugin: Bundled.Plugin) -> String? {
+        if host.protectsNothing(plugin) { return "D" + host.nothing(plugin) }
+        if plugin.protectsMessages, !host.changesMessages, host.isOn(plugin.name) { return "“Change my messages” is off, so it doesn’t protect anything." }
+        return !isAvailable(plugin) && host.holds(plugin) ? "It is on, but it can’t work right now. What it protects isn’t sent without asking you." : nil
+    }
+    /// Such a switch shows what is saved, and works: the user decides about it although the plugin does nothing here.
+    func isTheUsers(_ plugin: Bundled.Plugin) -> Bool { host.protectsNothing(plugin) || !isAvailable(plugin) && host.holds(plugin) }
+    func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.
     public var active: [String] { status.filter(\.value.started).keys.sorted() }
@@ -124,6 +171,10 @@ import Combine
     }
 }
 
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
+}
+
 extension CinderHost {
     /// A message with only a text, for a client that has no more: what to send instead, or that a plugin
     /// has cancelled it. nil: leave it as it is.
@@ -136,11 +187,6 @@ extension CinderHost {
         return ((out["body"] as? [String: Any])?["content"] as? String).map { ($0, false) }
     }
 
-    /// The text for Discord's Phoenix client, or nil to send the original, unless it is `cancelled`.
-    @objc(messageIn:text:channel:edited:cancelled:)
-    public func phoenixMessage(_ session: Int, _ text: String, _ channel: String, _ edited: String? = nil, _ cancelled: UnsafeMutablePointer<ObjCBool>? = nil) -> String? {
-        let out = message(session, text: text, channel: channel, edited: edited)
-        cancelled?.pointee = ObjCBool(out?.cancelled == true)
-        return out?.text
-    }
+    /// For tests: what a client without the rest of a message sends instead, or nil for the original.
+    func phoenixMessage(_ session: Int, _ text: String, _ channel: String) -> String? { message(session, text: text, channel: channel)?.text }
 }

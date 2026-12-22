@@ -34,7 +34,8 @@ const started = async (got, extra = {}) => {
     const p = await startPhone({ ...extra, discord: { ...gateway(got), ...extra.discord } });
     // What crosses from Discord's engine into the runtime.
     p.crossed = [];
-    p.host.from = (from => (s, id, name, args) => { if (id === "gateway.events" && name === "event") p.crossed.push(JSON.parse(args)); return from(s, id, name, args); })(p.host.from);
+    p.crossed0 = [];
+    p.host.from = (from => (s, id, name, args) => { if (name === "server") p.crossed0.push(JSON.parse(args)[0]); if (id === "gateway.events" && name === "event") p.crossed.push(JSON.parse(args)); return from(s, id, name, args); })(p.host.from);
     p.dispatcher = socket(p);
     p.receive = async (type, d) => { const r = p.dispatcher.receiveDispatch(d, type, "analytics"); await p.settle(); return r; };
     return p;
@@ -129,6 +130,146 @@ const started = async (got, extra = {}) => {
     socket(p).receiveDispatch(READY(), "READY");
     await p.settle();
     check("isn't lost", p.shim("@webpack/common").UserStore.getCurrentUser()?.username, "me");
+}
+{   // ---- servers that Discord has in its cache: READY has only what changed (Discord 359.0) ----
+    const VIEW = 1024n, SEND = 2048n, MANAGE = 16n;
+    const role = (id, permissions, more) => ({ id, name: `role ${id}`, color: 0, colorString: undefined, position: 0, permissions, unicodeEmoji: null, ...more });
+    const channel = (id, guild_id, more) => ({ id, type: 0, guild_id, name: `channel ${id}`, topic_: "a topic", position_: 1, nsfw_: false, rateLimitPerUser_: 5, lastMessageId: "900", parent_id: null, permissionOverwrites_: {}, themeColor: "SECRET", isDM() { }, ...more });
+    const cache = {
+        guilds: { 30: { id: "30", name: "Club", icon: null, ownerId: "99", features: new Set(["COMMUNITY"]), vanityURLCode: "club", joinedAt: new Date(0), secretToken: "SECRET" }, 50: { id: "50", name: "Other", ownerId: "10", features: new Set() } },
+        roles: { 30: { 30: role("30", VIEW | SEND), 7: role("7", MANAGE, { color: 255, position: 1 }) }, 50: { 50: role("50", VIEW) } },
+        channels: { 30: { 31: channel("31", "30", { permissionOverwrites_: { 30: { id: "30", type: 0, allow: 0n, deny: SEND } } }), 33: channel("33", "30") }, 50: { 51: channel("51", "50") } },
+        me: { 30: { userId: "10", guildId: "30", nick: "boss", roles: ["7"], joinedAt: null }, 50: { userId: "10", guildId: "50", roles: [] } },
+    };
+    const stores = {
+        "stores/GuildStore.tsx": () => ({ default: { getGuild: id => cache.guilds[id] } }),
+        "stores/GuildRoleStore.tsx": () => ({ default: { getUnsafeMutableRoles: id => cache.roles[id] } }),
+        "stores/ChannelStore.tsx": () => ({ default: { getMutableGuildChannelsForGuild: id => cache.channels[id] ?? {} } }),
+        "stores/GuildMemberStore.tsx": () => ({ default: { getSelfMember: id => cache.me[id] } }),
+        "stores/GuildMemberCountStore.tsx": () => ({ default: { getMemberCount: () => 12 } }),
+    };
+    let opened;
+    const on = {};
+    const dispatcher = { "Dispatcher.tsx": () => ({ default: { subscribe(type, fn) { if (type === "CONNECTION_OPEN") opened = fn; else on[type] = fn; } } }) };
+    const p = await started([], { discord: { ...stores, ...dispatcher } });
+    const { GuildStore, ChannelStore, PermissionStore, GuildMemberStore, FluxDispatcher } = p.shim("@webpack/common");
+    const joined = [];
+    FluxDispatcher.subscribe("GUILD_CREATE", a => joined.push(a.guild?.id));
+    const part = id => ({ id, data_mode: "partial", partial_updates: { channels: [], roles: [] }, version: 1 });
+    const wait = async ms => { for (let t = 0; t < ms; t += 100) { p.tick(100); await p.settle(); p.discord.fire(0); await p.settle(); } };
+    const can = (bit, id) => PermissionStore.can(bit, ChannelStore.getChannel(id));
+    await p.receive("READY", { ...READY(), guilds: [part("50"), part("30")], merged_members: [[], []] });
+    await wait(1200);
+    check("not before Discord has worked through READY", [ChannelStore.getChannel("31"), GuildStore.getGuild("30")?.name, can(VIEW, "31")], [undefined, undefined, false]);
+    opened();
+    await wait(1500);
+    const c = ChannelStore.getChannel("31"), g = GuildStore.getGuild("30");
+    check("then they are complete", [g.name, g.ownerId, g.features, g.vanity_url_code, g.member_count, c.name, c.position, c.rate_limit_per_user, c.last_message_id], ["Club", "99", ["COMMUNITY"], "club", 12, "channel 31", 1, 5, "900"]);
+    check("roles and permissions", [Object.keys(g.roles), can(VIEW, "31"), can(SEND, "31"), can(SEND, "33"), can(MANAGE, "33"), can(SEND, "51")], [["7", "30"], true, false, true, true, true]);
+    check("what the user is there", GuildMemberStore.getMember("30", "10")?.nick, "boss");
+    check("no plugin takes them for a server just joined", joined, []);
+    ok("only what the list names", !JSON.stringify(p.crossed).includes("SECRET"));
+
+    // Later changes, as Discord sends them.
+    await p.receive("CHANNEL_CREATE", { id: "34", type: 0, guild_id: "30", name: "new", permission_overwrites: [] });
+    await p.receive("GUILD_ROLE_UPDATE", { guild_id: "30", role: { id: "7", name: "less", permissions: "0", position: 1, color: 0 } });
+    check("kept up to date", [ChannelStore.getChannel("34")?.name, can(MANAGE, "33")], ["new", false]);
+
+    // Connected again: a channel is gone, one server isn't there yet and one lacks its roles.
+    cache.channels[30] = { 33: cache.channels[30][33] };
+    const roles = cache.roles[50];
+    delete cache.roles[50];
+    await p.receive("INITIAL_GUILD", part("30"));
+    await p.receive("READY", { ...READY(), guilds: [part("50"), part("30")], merged_members: [[], []] });
+    await p.receive("CHANNEL_UPDATE", { id: "33", type: 0, guild_id: "30", name: "renamed just now", permission_overwrites: [] });
+    opened();
+    await wait(600);
+    check("a change that Discord may not have worked through isn't undone", ChannelStore.getChannel("33").name, "renamed just now");
+    cache.channels[30][33].name = "renamed just now";
+    await wait(2500);
+    check("what was deleted meanwhile is gone", [ChannelStore.getChannel("31"), ChannelStore.getChannel("33").name], [undefined, "renamed just now"]);
+    cache.roles[50] = roles;
+    cache.guilds[50].name = "Other now";
+    await wait(1500);
+    check("it asks again for one that wasn't complete", GuildStore.getGuild("50").name, "Other now");
+    cache.guilds[60] = { id: "60", name: "Empty", ownerId: "99", features: new Set() };
+    cache.roles[60] = { 60: role("60", VIEW) };
+    cache.me[60] = { userId: "10", guildId: "60", roles: [] };
+    await p.receive("GUILD_CREATE", part("60"));
+    await wait(1000);
+    check("no channels: perhaps not loaded yet", GuildStore.getGuild("60").name, undefined);
+    await wait(4000);
+    check("a server can have none", [GuildStore.getGuild("60").name, PermissionStore.can(VIEW, GuildStore.getGuild("60"))], ["Empty", true]);
+    const asked = () => p.crossed0.filter(x => x === "60").length;
+    const before = asked();
+    await wait(70000);
+    ok("and is asked about again, less and less often", asked() - before >= 2 && asked() - before <= 4, asked() - before);
+    cache.channels[60] = { 61: channel("61", "60") };
+    on.CHANNEL_SELECT({ guildId: "60", channelId: "61" });
+    await wait(300);
+    check("at once when the user opens it", [ChannelStore.getChannel("61")?.name, can(VIEW, "61")], ["channel 61", true]);
+    check("nothing went wrong", [p.log.filter(l => l.startsWith("error")), p.failed, p.reports.filter(r => r === "server" || r === "event")], [[], [], []]);
+}
+{   // ---- servers that aren't there yet: each has its turn ----
+    const begin = async () => {
+        const p = await startPhone({ client: ["gateway.events"] }), asked = [];
+        p.client.state("gateway.events", "yes");
+        const ready = (...ids) => p.client.from("gateway.events", "event", "READY", JSON.stringify({ d: { ...READY(), guilds: ids.map(id => ({ id, data_mode: "partial" })), merged_members: ids.map(() => []) } }));
+        // answer(id): what the client answers; undefined: nothing at all
+        const run = async (ms, answer) => {
+            asked.length = 0;
+            for (let t = 0; t < ms; t += 50) {
+                p.sent.length = 0;
+                p.tick(50);
+                await p.settle();
+                for (const [feature, name, id] of p.sent) if (feature === "gateway.events" && name === "complete") {
+                    asked.push(id);
+                    const a = answer?.(id);
+                    if (a !== undefined) p.client.from("gateway.events", "server", id, a);
+                }
+            }
+            return asked;
+        };
+        return { p, ready, run, opened: id => p.client.from("gateway.events", "opened", id), stored: id => p.shim("@webpack/common").GuildStore.getGuild(id)?.name };
+    };
+    const whole = (id, channels = [{ id: `${id}1`, type: 0, name: "c" }]) => JSON.stringify({ d: { id, name: `S${id}`, owner_id: "9", roles: [], channels, threads: [], members: [], emojis: [], stickers: [] } });
+    let b = await begin();
+    b.ready("30", "50");
+    const first = await b.run(5000, id => id === "50" ? whole(id) : undefined);
+    check("one that doesn't answer doesn't hold up the next", [first.slice(0, 2), b.stored("50"), first.filter(x => x === "50").length], [["30", "50"], "S50", 1]);
+    ok("and is asked again", first.filter(x => x === "30").length > 3, first);
+    for (const [what, answer] of [["null", null], ["nothing", undefined]]) {
+        b = await begin();
+        b.ready("30");
+        const asked = (await b.run(60000, () => answer)).length;
+        check(`${what}: so many times, then it sleeps`, [asked, (await b.run(60000, () => answer)).length], [60, 0]);
+        b.opened("30");
+        await b.run(200, whole);
+        check(`${what}: opened, it wakes up`, b.stored("30"), "S30");
+        check(`${what}: complete, it is asked for no more`, (b.opened("30"), await b.run(5000, whole)), []);
+    }
+    // One that sleeps next to one without channels, which has a pause of its own.
+    b = await begin();
+    b.ready("30", "50");
+    const mixed = id => id === "50" ? whole(id, []) : null;
+    await b.run(100000, mixed);
+    const seldom = await b.run(100000, mixed);
+    ok("only the one without channels, seldom", seldom.length >= 1 && seldom.length <= 4 && seldom.every(x => x === "50"), seldom);
+    b.opened("30");
+    check("the sleeping one first when it is opened", (await b.run(1000, id => id === "30" ? whole(id) : mixed(id)))[0], "30");
+    check("both are there", [b.stored("30"), b.stored("50")], ["S30", "S50"]);
+    // A server that shows no channels and then stops answering keeps its pause too.
+    b = await begin();
+    b.ready("50");
+    await b.run(10000, mixed);
+    ok("without channels and then silent: still seldom", (await b.run(100000, () => undefined)).length <= 5);
+    // Only sleeping ones left, then a new session.
+    b = await begin();
+    b.ready("30");
+    await b.run(60000, () => null);
+    b.ready("30");
+    await b.run(500, whole);
+    check("a new session asks again", b.stored("30"), "S30");
 }
 {   // ---- Cinder fails, Discord doesn't ----
     const got = [];

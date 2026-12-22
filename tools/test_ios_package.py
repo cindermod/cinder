@@ -109,7 +109,7 @@ def pack(tmp_path, monkeypatch):
         (built / name).mkdir(parents=True)
         (built / name / Path(name).stem).write_bytes(b"cinder")
 
-    def run(change=lambda app: None, bundle_id="dev.example.Test", info=INFO):
+    def run(change=lambda app: None, bundle_id="dev.example.Test", info=INFO, tried=None):
         def ditto(args, check):
             assert args[:3] == ["ditto", "-x", "-k"] and check
             app = Path(args[-1]) / "Payload/Discord.app"
@@ -119,7 +119,7 @@ def pack(tmp_path, monkeypatch):
             framework(app, "Media.framework", macho(filetype=6))
             change(app)
         monkeypatch.setattr(pkg.subprocess, "run", ditto)
-        return pkg.package(tmp_path / "x.ipa", built, tmp_path / "out", bundle_id, "Discord Test")
+        return pkg.package(tmp_path / "x.ipa", built, tmp_path / "out", bundle_id, "Discord Test", tried)
 
     run.out = tmp_path / "out"
     return run
@@ -149,6 +149,32 @@ def test_package(pack, capsys):
     assert info == {**{k: v for k, v in INFO.items() if k != "CFBundleURLTypes"}, "CFBundleIdentifier": "dev.example.Test",
                     "CFBundleName": "Discord Test", "CFBundleDisplayName": "Discord Test"}
     assert capsys.readouterr().err == "", "a tested version needs no warning"
+
+
+def test_a_test_build_says_what_it_tries(pack, capsys):
+    tried = pkg.trials(["gateway.inject=PreviewMessage", "gateway.rewrite=iLoveSpam", "gateway.inject=PreviewMessage", "gateway.inject=Other"])
+    assert tried == {"gateway.inject": ["PreviewMessage", "Other"], "gateway.rewrite": ["iLoveSpam"]}
+    info = plistlib.loads((pack(tried=tried) / "Info.plist").read_bytes())
+    assert info["CinderTry"] == tried
+    assert capsys.readouterr().err.startswith("TEST BUILD")
+
+
+def test_nothing_is_tried_without_being_asked_for(pack):
+    # Not even when the app that comes in says so.
+    info = plistlib.loads((pack(info={**INFO, "CinderTry": {"gateway.inject": ["X"]}}) / "Info.plist").read_bytes())
+    assert "CinderTry" not in info and pkg.trials(None) == {}
+
+
+@pytest.mark.parametrize("value", ["gateway.inject", "gateway.inject=", "http.request=X", "gateway.inject=a b", "=X", ""])
+def test_refuses_to_try_anything_else(value):
+    with pytest.raises(pkg.PackageError, match="--try wants"):
+        pkg.trials([value])
+
+
+def test_the_loader_leaves_out_the_same_features():
+    loader = (Path(__file__).parent.parent / "runtime/platform/ios/Loader/Loader.m").read_text(encoding="utf-8")
+    line = next(line for line in loader.splitlines() if "notReady = " in line)
+    assert tuple(part for part in line.split('"')[1::2]) == pkg.NOT_READY
 
 
 @pytest.mark.parametrize("version, build", [("400.0", "127764"), ("359.0", "127765"), (None, None)])

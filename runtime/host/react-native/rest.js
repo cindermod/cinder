@@ -1,6 +1,6 @@
 // Requests plugins make to Discord's API, through Discord's own functions (lib/http.js). See features/rest.js.
 import { hide, mayAsk } from "../routes.mjs";
-import { address, find, plain } from "./lib/http.js";
+import { address, find, own } from "./lib/http.js";
 
 export default cinder => ({
     module(exports, { path }) {
@@ -18,7 +18,7 @@ export default cinder => ({
                 cinder.post("done", id, status, text, status === 429 && (+r.retryAfter || +(data && data.retry_after)) || 0);
             };
             if (!mayAsk(method, path, body)) return done();
-            Promise.resolve().then(() => plain[method](Object.assign(address(path), body ? { body: JSON.parse(body) } : {},
+            Promise.resolve().then(() => own(method, Object.assign(address(path), body ? { body: JSON.parse(body) } : {},
                 { rejectWithError: false, failImmediatelyWhenRateLimited: true }))).then(done, done).catch(() => done());
         },
     },

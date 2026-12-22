@@ -163,6 +163,7 @@ const settings = definePluginSettings({
 export default definePlugin({
     name: "ImplicitRelationships",
     description: "Shows your implicit relationships (people you talk to who aren't friends) in this plugin's settings.",
+    requires: ["rest"],
     tags: ["Friends", "Servers"],
     authors: [Devs.Dolfies],
     settings,

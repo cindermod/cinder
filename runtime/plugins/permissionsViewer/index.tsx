@@ -131,6 +131,7 @@ async function viewPermissions(guildId: string, type: MenuItemParentType, id?: s
 export default definePlugin({
     name: "PermissionsViewer",
     description: "View the permissions a user or channel has, and the roles of a server",
+    requires: ["gateway.servers"],
     tags: ["Servers", "Roles", "Utility"],
     authors: [Devs.Nuckyz, Devs.Ven],
     settings,

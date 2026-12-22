@@ -1,10 +1,10 @@
 // The sheet of an emoji: long press in the picker, or a tap on one in a message. MessageEmojiActionSheet({
 // emojiNode }) draws a BottomSheet around a View.
 import { edit, hook, ui } from "./lib/ui.js";
-import { group } from "./lib/menu.js";
+import { group, on } from "./lib/menu.js";
 
 export default cinder => ({
-    late: true,
+    late: true, on,
     module(exports, { path }) {
         if (path !== "modules/messages/native/emoji/MessageEmojiActionSheet.tsx") return;
         const hooked = hook(cinder, exports, "default", (tree, { emojiNode }) => {

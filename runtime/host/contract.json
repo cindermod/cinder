@@ -123,6 +123,18 @@
    "android": "same"
   },
   {
+   "id": "gateway.servers",
+   "name": "your roles and permissions in servers",
+   "what": "Whole servers in the stores: names, channels, roles and what the user may do. On phones the gateway sends only what has changed, and the client answers complete(id) with the rest from its own cache.",
+   "functions": [],
+   "calls": [
+    "flux"
+   ],
+   "reactNative": "Discord’s stores, read by gateway.events.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "gateway.rewrite",
    "name": "changing what Discord receives",
    "what": "Change or drop a gateway event before Discord handles it.",
@@ -133,7 +145,7 @@
    "calls": [
     "intercept"
    ],
-   "reactNative": "The same place as gateway.events, before the hand-over.",
+   "reactNative": "The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json.",
    "size": "S",
    "android": "same"
   },
@@ -151,6 +163,26 @@
    "phones": "no"
   },
   {
+   "id": "activity.hide",
+   "name": "hiding what you are doing",
+   "what": "Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "activity.own",
+   "name": "showing an activity you made up",
+   "what": "Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "gateway.inject",
    "name": "updating messages on screen",
    "what": "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message.",
@@ -158,7 +190,7 @@
     "inject"
    ],
    "calls": [],
-   "reactNative": "The Flux dispatcher, with the action the event would have caused.",
+   "reactNative": "lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read.",
    "size": "M",
    "android": "same"
   },
@@ -233,6 +265,19 @@
     "http"
    ],
    "reactNative": "In place: MessageActionCreators.sendMessage and editMessage.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "message.cancel",
+   "name": "stopping a message before it goes out",
+   "what": "Stop a message the user sent before it goes out, the message box kept as it was. A host has this only if it can really keep a message from going out. Phones can. The desktop core can where its hook at Enter is in, which composerAtEnter says.",
+   "functions": [
+    "composerAtEnter"
+   ],
+   "coming": "the desktop core doesn’t have composerAtEnter yet",
+   "calls": [],
+   "reactNative": "The same place as message.send.",
    "size": "S",
    "android": "same"
   },
@@ -420,7 +465,7 @@
    "calls": [
     "menuAction"
    ],
-   "reactNative": "No hook. A sheet of our own, on long press.",
+   "reactNative": "No hook. A sheet of our own with Discord’s rows, on long press.",
    "size": "S",
    "android": "same"
   },
@@ -483,6 +528,19 @@
    "android": "same"
   },
   {
+   "id": "composer.stickerToDraft",
+   "name": "stickers in the message box",
+   "what": "Put a sticker picked in the sticker picker into the message box instead of sending it.",
+   "functions": [],
+   "calls": [
+    "stickerToDraft"
+   ],
+   "phones": "no",
+   "reactNative": "Not looked at yet: it needs the same choice in Discord’s picker on phones.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "slot.chatbar",
    "name": "buttons next to the message box",
    "what": "Buttons next to the message box.",
@@ -500,7 +558,7 @@
     "messageTopSlot"
    ],
    "calls": [],
-   "reactNative": "RowGenerator. Rows are native views fed with data, so only what a row can show: text, links and embeds work, buttons may need a view of our own.",
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't.",
    "size": "L",
    "android": "same"
   },
@@ -510,7 +568,7 @@
    "what": "Elements in the server list.",
    "functions": [],
    "calls": [],
-   "reactNative": "The top of the server list.",
+   "reactNative": "modules/guilds_bar/native/hooks/useGuildsBarProps.tsx: the list’s header, and below the line in front of the servers.",
    "size": "M",
    "android": "same"
   },
@@ -520,7 +578,7 @@
    "what": "Elements above the account panel.",
    "functions": [],
    "calls": [],
-   "reactNative": "Phones have no such panel. The You tab, or above the tab bar.",
+   "reactNative": "Phones have no such panel. The own profile that the bar at the bottom opens: YouScreenUserProfileContent.",
    "size": "M",
    "android": "same"
   },
@@ -530,7 +588,7 @@
    "what": "Text under Discord’s settings list.",
    "functions": [],
    "calls": [],
-   "reactNative": "createList, already hooked: a section of ours.",
+   "reactNative": "createList: the text below the section with Log Out.",
    "size": "S",
    "android": "same"
   },
@@ -544,8 +602,21 @@
    "calls": [
     "messageClick"
    ],
-   "reactNative": "modules/double_tap_to_react/native: a double tap.",
+   "reactNative": "modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there.",
    "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "channel.click",
+   "name": "tapping channels",
+   "what": "A click on a channel in a server’s channel list, which a plugin can take over.",
+   "functions": [],
+   "calls": [
+    "channelClick"
+   ],
+   "phones": "no",
+   "reactNative": "None. A tap on a voice channel already shows a preview before joining.",
+   "size": "S",
    "android": "same"
   },
   {
@@ -556,7 +627,7 @@
    "calls": [
     "messageDecoration"
    ],
-   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
+   "reactNative": "modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does.",
    "size": "M",
    "android": "same"
   },
@@ -568,7 +639,19 @@
    "calls": [
     "messageAuthorName"
    ],
-   "reactNative": "modules/messages/native/renderer/RowGenerator.tsx",
+   "reactNative": "The same as text.messageHeader.",
+   "size": "S",
+   "android": "same"
+  },
+  {
+   "id": "text.replyName",
+   "name": "names above replies",
+   "what": "The name in the line above a reply, of the message it answers.",
+   "functions": [],
+   "calls": [
+    "messageReplyName"
+   ],
+   "reactNative": "The same as text.messageHeader.",
    "size": "S",
    "android": "same"
   },
@@ -581,7 +664,7 @@
     "memberDecoration",
     "guildOwner"
    ],
-   "reactNative": "The member list’s row. Its file isn’t known yet.",
+   "reactNative": "modules/main_tabs_v2/native/shared_components/user_list/UserRow.tsx: the row of UsersFastList, only where it has a server.",
    "size": "M",
    "android": "same"
   },
@@ -593,7 +676,7 @@
    "calls": [
     "dmDecoration"
    ],
-   "reactNative": "modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx",
+   "reactNative": "modules/main_tabs_v2/native/tabs/messages/items/channel/MessagesItemChannelContent.tsx, and MessagesItemChannelBase.tsx for VoiceOver.",
    "size": "S",
    "android": "same"
   },
@@ -607,7 +690,7 @@
    "calls": [
     "channelListName"
    ],
-   "reactNative": "modules/guild_sidebar/native/ChannelItem.tsx",
+   "reactNative": "modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads.",
    "size": "S",
    "android": "same"
   },
@@ -620,7 +703,7 @@
     "typingSeveral",
     "typingDecorate"
    ],
-   "reactNative": "modules/chat/useTypingText.tsx",
+   "reactNative": "modules/chat/useTypingText.tsx, for the open chat.",
    "size": "S",
    "android": "same"
   },
@@ -632,8 +715,21 @@
    "calls": [
     "userColor"
    ],
-   "reactNative": "Each place on its own: voice users, mentions, typing.",
+   "reactNative": "Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages.",
    "size": "M",
+   "android": "same"
+  },
+  {
+   "id": "message.authorColor",
+   "name": "the colour of message authors",
+   "what": "The colour of the author’s name on a message.",
+   "functions": [],
+   "calls": [
+    "userColor"
+   ],
+   "phones": "no",
+   "reactNative": "Not built yet: the name’s colour is in the data of the row (lib/rows.js).",
+   "size": "S",
    "android": "same"
   },
   {
@@ -670,7 +766,7 @@
     "decodeImage"
    ],
    "calls": [],
-   "reactNative": "No hook. The system’s decoder.",
+   "reactNative": "Nothing. The system’s decoder, which answers at once; see features/image.decode.js.",
    "size": "S",
    "android": "same"
   },
@@ -684,7 +780,7 @@
    "calls": [
     "fileDone"
    ],
-   "reactNative": "No hook. The system’s file and photo picker.",
+   "reactNative": "Nothing. The system’s file and photo picker; the messages are in features/files.pick.js.",
    "size": "S",
    "android": "different",
    "note": "Android has its own picker."
@@ -770,6 +866,16 @@
    "android": "same"
   },
   {
+   "id": "choices",
+   "name": "choices of plugins",
+   "what": "What Discord decides differently while a plugin is on: values from a fixed list, not code.",
+   "functions": [],
+   "calls": [],
+   "reactNative": "No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "native.lists",
    "name": "lists inside Discord",
    "what": "Lists that C++ plugins ask the runtime for while Discord draws.",
@@ -799,27 +905,211 @@
    "phones": "no"
   }
  ],
+ "protects": {
+  "file names": {
+   "holds": "An upload, and a message, an edit, a forum post or a command with a file.",
+   "on": {
+    "message.send": ["POST /channels/:id/messages"],
+    "http.request": ["POST /channels/:id/attachments"]
+   }
+  },
+  "message text": {
+   "holds": "Every message and every edit.",
+   "on": {
+    "message.send": ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"]
+   }
+  },
+  "typing": {
+   "holds": "The sign that you are typing.",
+   "on": {
+    "http.block": ["POST /channels/:id/typing"]
+   }
+  },
+  "tracking": {
+   "holds": "What Discord reports about its use.",
+   "on": {
+    "http.block": ["POST /science"],
+    "http.request": ["POST /science", "POST /metrics/v2"]
+   }
+  },
+  "activities": {
+   "holds": "Games, music and other activities. Your status and your custom status go out.",
+   "on": {
+    "activity.hide": ["activities"]
+   }
+  }
+ },
  "hooks": {
-  "profileRoles": "UserProfileRolesCard: start with all roles shown",
   "linkTrust": "MaskedLinkStore: every domain counts as trusted",
   "gifPicker": "The GIF picker: the page it opens on, and what a tap on a GIF does",
-  "callTimer": "The status line of the voice panel",
+  "callTimer": "VoicePanelTitleButton and DockChannelTitle: the time behind the title",
   "charCounter": "ChatInputCharCounter: always shown",
-  "relativeTime": "The rounding of relative times",
-  "emojiAutocomplete": "The emoji list while typing “:”: its order and filter",
-  "imageLink": "createMessageContent: keep the link of a picture",
-  "replyPreview": "RowGenerator: the line above a reply",
-  "codeColors": "The colours of code blocks (a native view)",
-  "typingDots": "The dots of TypingIndicator",
-  "dmOrder": "The order of the private chats",
-  "appBadge": "The number on the app icon",
-  "volume": "The range of the volume slider in a user’s sheet",
-  "pasteLink": "What pasting a link over selected text does",
-  "deletedLook": "How a deleted message looks in its row (colour)",
-  "friendBadge": "The badge of the Friends row, and the total of requests",
-  "callIdle": "The check that ends an idle call after 3 minutes, if phones have it",
-  "soundVolume": "The volume of Discord’s own sounds",
-  "forumDefaults": "The default layout and order of a forum"
+  "relativeTime": "moment’s own setting for rounding",
+  "emojiAutocomplete": "AutocompleteUtils, queryEmojiResults: the emoji list while typing “:”",
+  "imageLink": "MarkupParsers: keep the link of a picture",
+  "typingDots": "Ellipsis: the dots of the typing indicator",
+  "dmOrder": "useMessagesData: the order of the private chats, on this device only",
+  "appBadge": "PushNotification: the number on the app icon",
+  "volume": "UserProfileVoiceSettings: where the volume sliders end. AudioSettingsPending: what the account gets",
+  "deletedLook": "Dispatcher.addInterceptor and ChannelMessages: deleted messages stay in the chat. MessageWithContent: their look, and old versions of edited ones",
+  "friendBadge": "MessageRequestsButton and FriendsScreen: how many requests there are",
+  "callIdle": "CallIdleManager: the timer that ends a call nobody else is in",
+  "soundVolume": "SoundUtils: the volume of Discord’s own sounds",
+  "forumDefaults": "ForumChannelStore: how a forum opens. Not the channel’s own defaults: Discord’s settings page sends those back"
+ },
+ "choices": {
+  "links.trusted": {
+   "name": "links that leave Discord",
+   "hook": "linkTrust",
+   "values": [
+    true
+   ],
+   "what": "Every domain counts as trusted. Warnings about files and blocked sites stay."
+  },
+  "gifs.startPage": {
+   "name": "the first page of the GIF picker",
+   "hook": "gifPicker",
+   "values": [
+    "favorites"
+   ],
+   "what": "The page the GIF picker of a chat opens on."
+  },
+  "gifs.tap": {
+   "name": "a tap on a GIF",
+   "hook": "gifPicker",
+   "values": [
+    "insert"
+   ],
+   "what": "What picking a GIF in a chat does: put its link into the message box."
+  },
+  "composer.counter": {
+   "name": "the character counter",
+   "hook": "charCounter",
+   "values": [
+    "always"
+   ],
+   "what": "When the message box shows how long the text is."
+  },
+  "emojis.first": {
+   "name": "which emoji come first",
+   "hook": "emojiAutocomplete",
+   "values": [
+    "favorites"
+   ],
+   "what": "The emoji list while typing “:”. The user’s own favorites, as Discord knows them, before the others."
+  },
+  "emojis.shown": {
+   "name": "which emoji are listed",
+   "hook": "emojiAutocomplete",
+   "values": [
+    "unicode",
+    "currentServer"
+   ],
+   "what": "The emoji list while typing “:”: no emoji of servers, or only those of the server whose channel is typed in."
+  },
+  "time.rounding": {
+   "name": "how relative times are rounded",
+   "hook": "relativeTime",
+   "values": [
+    "down"
+   ],
+   "what": "7.6 years ago is “7 years ago”."
+  },
+  "messages.imageLink": {
+   "name": "the link of a picture",
+   "hook": "imageLink",
+   "values": [
+    "show"
+   ],
+   "what": "Whether a message that is only the link of a picture shows the link too."
+  },
+  "typing.dots": {
+   "name": "the typing dots",
+   "hook": "typingDots",
+   "values": [
+    "still"
+   ],
+   "what": "Whether the dots of the typing indicator move."
+  },
+  "forums.layout": {
+   "name": "the layout of forums",
+   "hook": "forumDefaults",
+   "values": [
+    "list",
+    "gallery"
+   ],
+   "what": "How a forum looks until the user picks something there."
+  },
+  "forums.order": {
+   "name": "the order of forums",
+   "hook": "forumDefaults",
+   "values": [
+    "activity",
+    "created"
+   ],
+   "what": "How a forum is sorted until the user picks something there."
+  },
+  "app.badge": {
+   "name": "the number on the app icon",
+   "hook": "appBadge",
+   "values": [
+    "none"
+   ],
+   "what": "The number on the app icon, as far as the app sets it itself. One that comes with a push is the system’s."
+  },
+  "calls.idle": {
+   "name": "idle calls",
+   "hook": "callIdle",
+   "values": [
+    "stay"
+   ],
+   "what": "Whether a private call that nobody else is in ends by itself after three minutes."
+  },
+  "calls.timer": {
+   "name": "the time in a call",
+   "hook": "callTimer",
+   "values": [
+    "stopwatch",
+    "human"
+   ],
+   "what": "How long this device has been in its call, behind the title of the voice panel: 01:02:03 or 1h 2m 3s."
+  },
+  "calls.maxVolume": {
+   "name": "how loud others can be made",
+   "hook": "volume",
+   "range": {
+    "min": 1,
+    "max": 5,
+    "step": 0.5
+   },
+   "what": "Where the volume sliders of a user and a stream end, as a multiple of Discord’s own end. The account never gets more than Discord’s own."
+  },
+  "requests.friendCount": {
+   "name": "the number of friend requests",
+   "hook": "friendBadge",
+   "values": [
+    "hidden"
+   ],
+   "what": "Whether the row that leads to the friend requests says how many there are. The row stays."
+  },
+  "requests.messageCount": {
+   "name": "the number of message requests",
+   "hook": "friendBadge",
+   "values": [
+    "hidden"
+   ],
+   "what": "Whether the button of the message requests says how many there are. The button stays."
+  },
+  "sounds.volume": {
+   "name": "the volume of Discord’s sounds",
+   "hook": "soundVolume",
+   "range": {
+    "min": 0,
+    "max": 100,
+    "step": 1
+   },
+   "what": "Discord’s own sounds while the app is open, in percent of its volume. 0 is silent. Not the soundboard, warnings or notifications."
+  }
  },
  "itself": {
   "hostInfo": "What the host is and what it can do.",
@@ -830,6 +1120,11 @@
    "id": "signin",
    "name": "sign-in data",
    "what": "Addresses of Discord’s API that sign in, list logins or give a token, also another service’s. On phones they stay closed to plugins (runtime/host/routes.mjs)."
+  },
+  {
+   "id": "cpp",
+   "name": "the part of it that is written in C++",
+   "what": "A plugin’s own C++ files. They are for Phoenix, so on phones a plugin does without them."
   }
  ]
 }

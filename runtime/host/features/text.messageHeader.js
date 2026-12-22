@@ -4,4 +4,6 @@
 import { drawn } from "./lib/drawn.js";
 import { parts } from "./lib/text.js";
 
-export default host => drawn(host, message => parts(host.cinder("messageDecoration", JSON.stringify(message))));
+const adds = C => C.decorationsFactories.size > 0 || C.plugins.some(p => p.started && typeof p.renderMessageDecoration === "function");
+
+export default host => drawn(host, message => parts(host.cinder("messageDecoration", JSON.stringify(message))), () => adds(globalThis.__cinder));

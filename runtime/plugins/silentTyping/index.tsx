@@ -90,6 +90,7 @@ export default definePlugin({
     authors: [Devs.Ven, Devs.Rini, Devs.ImBanana],
     description: "Hide that you are typing",
     tags: ["Chat", "Privacy"],
+    protects: ["typing"],   // runs first; blocked if it fails (js/cinder.js blocked)
     settings,
 
     commands: [{

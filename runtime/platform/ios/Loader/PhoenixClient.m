@@ -1,5 +1,4 @@
 #import "PhoenixClient.h"
-#import "Host.h"
 #import <CinderRuntime/CinderRuntime-Swift.h>
 
 static NSString *const kMessages = @"message.send";
@@ -10,6 +9,7 @@ static const int64_t kPatience = 5;
 @property(nonatomic, strong) NSDictionary<NSString *, id<CinderFeature>> *features;  // set once, before it connects
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, void (^)(id)> *waiting;
 - (void)state:(NSString *)feature is:(NSString *)state;
+- (void)later:(NSNumber *)pending feature:(NSString *)feature done:(void (^)(id))done;
 @end
 
 /// What one feature gets (CinderFeatureHost).
@@ -37,20 +37,7 @@ static id value(NSString *text) {
     NSString *list = text(args);
     if (list) [CinderHost.shared tell:self.client.session feature:self.feature name:name args:list];
 }
-- (void)later:(NSNumber *)pending done:(void (^)(id))done {
-    NSMutableDictionary *waiting = self.client.waiting;
-    @synchronized (waiting) { waiting[pending] = done; }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        void (^late)(id);
-        @synchronized (waiting) {
-            late = waiting[pending];
-            if (late != done) return;  // answered, or the number is somebody else's by now
-            [waiting removeObjectForKey:pending];
-        }
-        [self post:@"gaveUp" args:@[pending]];
-        late(nil);
-    });
-}
+- (void)later:(NSNumber *)pending done:(void (^)(id))done { [self.client later:pending feature:self.feature done:done]; }
 - (void)report:(NSString *)word { if (CinderHost.shared.onReport) CinderHost.shared.onReport(word); }
 @end
 
@@ -69,7 +56,9 @@ static id value(NSString *text) {
 - (void)startWithFeatures:(BOOL)wanted {
     if (self.session) return;
     NSMutableDictionary *features = [NSMutableDictionary new];
+    NSArray *off = CinderHost.shared.featuresOff;
     if (wanted) for (NSString *feature in CinderHost.featureIds) {
+        if ([off containsObject:feature]) continue;
         Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[feature stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
         if (![cls conformsToProtocol:@protocol(CinderFeature)]) continue;
         CinderPhoenixLink *link = [CinderPhoenixLink new];
@@ -86,12 +75,32 @@ static id value(NSString *text) {
     NSMutableDictionary *made = [NSMutableDictionary new];
     for (NSString *feature in features) {
         Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[feature stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
+        [CinderHost.shared note:0 feature:feature phoenix:YES];
         @try {
             made[feature] = [(id<CinderFeature>)[cls alloc] initWithHost:features[feature]];
         } @catch (NSException *) { [self state:feature is:@"missing"]; }
+        [CinderHost.shared note:0 feature:@"" phoenix:YES];
     }
     @synchronized (self) { self.features = made; }
+    // There is no class for this one: READY has no roles in Phoenix, and its cache can't be read. A plugin
+    // that needs them stays off, and the user's choice is kept for the other client.
+    [CinderHost.shared explain:@"gateway.servers" why:@"In servers this needs your roles and permissions, which Discord's new app (Phoenix) doesn't give Cinder yet."];
     [CinderHost.shared prepare];
+}
+
+- (void)later:(NSNumber *)pending feature:(NSString *)feature done:(void (^)(id))done {
+    NSMutableDictionary *waiting = self.waiting;
+    @synchronized (waiting) { waiting[pending] = done; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        void (^late)(id);
+        @synchronized (waiting) {
+            late = waiting[pending];
+            if (late != done) return;  // answered, or the number is somebody else's by now
+            [waiting removeObjectForKey:pending];
+        }
+        [CinderHost.shared tell:self.session feature:feature name:@"gaveUp" args:text(@[pending])];
+        late(nil);
+    });
 }
 
 // On Cinder's thread.
@@ -108,7 +117,9 @@ static id value(NSString *text) {
     }
     id<CinderFeature> target;
     @synchronized (self) { target = self.features[feature]; }
+    [CinderHost.shared note:CinderHost.shared.pluginNow feature:feature phoenix:YES];
     @try { [target receive:name args:args]; } @catch (NSException *) { if (CinderHost.shared.onReport) CinderHost.shared.onReport(@"receive-failed"); }
+    [CinderHost.shared note:0 feature:@"" phoenix:YES];
 }
 
 - (void)state:(NSString *)feature is:(NSString *)state {
@@ -119,11 +130,32 @@ static id value(NSString *text) {
 
 - (void)messagesHooked:(BOOL)hooked { [self state:kMessages is:hooked ? @"yes" : @"missing"]; }
 
-- (NSString *)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited {
-    if (!self.session) return nil;
-    BOOL cancelled = NO;
-    NSString *out = [CinderHost.shared messageIn:self.session text:message channel:channel edited:edited cancelled:&cancelled];
-    return cancelled ? CinderDontSend : out;
+// The runtime also says guarded(...) (message.send.js). It isn't used here: when the runtime is what fails, only
+// the saved settings are right (CinderHost.protection), also after the user has switched the plugin off.
+- (void)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited done:(void (^)(CinderOutcome, NSString *))done {
+    NSDictionary *body = @{@"content": message, @"tts": @NO};
+    NSDictionary *what = edited ? @{@"kind": @"edit", @"channelId": channel, @"messageId": edited, @"body": body} : @{@"kind": @"send", @"channelId": channel, @"body": body};
+    NSString *question = text(@[what]);
+    if (!question) return done(CinderOutcomeNone, nil);
+    void (^use)(id) = ^(id answer) {
+        NSString *changed;
+        CinderOutcome outcome = CinderReadAnswer(answer, &changed);
+        done(outcome, changed);
+    };
+    // One after the other, so messages keep their order. Cinder's own thread can be busy, and so can the settings:
+    // whoever sends waits for neither longer than CinderInTime says.
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.inimi.cinder.messages", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+    dispatch_async(queue, ^{
+        // At the start of the app the runtime can take a while. Nobody waits for it when no plugin would answer.
+        if (!CinderHost.shared.asksAboutMessages) return done(CinderOutcomeSame, nil);
+        if (!self.session) return done(CinderOutcomeNone, nil);
+        id answer = value([CinderHost.shared ask:self.session feature:kMessages name:@"message" args:question]);
+        NSNumber *pending = [answer isKindOfClass:NSDictionary.class] ? answer[@"pending"] : nil;
+        if ([pending isKindOfClass:NSNumber.class]) [self later:pending feature:kMessages done:use];
+        else use(answer);
+    });
 }
 
 @end

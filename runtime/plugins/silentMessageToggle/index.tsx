@@ -100,6 +100,7 @@ export default definePlugin({
     name: "SilentMessageToggle",
     authors: [Devs.Nuckyz, Devs.CatNoir],
     description: "Adds a button to the chat bar to toggle sending a silent message.",
+    requires: ["slot.chatbar"],
     tags: ["Chat", "Utility"],
     settings,
 

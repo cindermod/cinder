@@ -14,10 +14,29 @@
 
 import { Devs } from "@utils/constants";
 import definePlugin from "@utils/types";
+import { SnowflakeUtils } from "@webpack/common";
+
+const DAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+const day = (d: Date) => Math.round(new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime() / 86400000);
+
+// The time of the message that was answered, seen from the reply, as native.cpp writes it (moment's
+// calendar): "6:39 PM" on the same day, "Yesterday at 6:39 PM", "Last Monday at 6:39 PM", or the date.
+export function replyTime(answered: Date, reply: Date): string {
+    const time = answered.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }), days = day(reply) - day(answered);
+    if (days === 0) return time;
+    if (days === 1) return `Yesterday at ${time}`;
+    if (days > 1 && days < 7) return `Last ${DAYS[answered.getDay()]} at ${time}`;
+    return answered.toLocaleDateString();
+}
 
 export default definePlugin({
     name: "ReplyTimestamp",
     description: "Shows a timestamp on replied-message previews",
     authors: [Devs.Kyuuhachi],
     tags: ["Chat", "Appearance"],
+
+    // For hosts that ask for the name above a reply: phones (docs/host-contract.md). On desktop native.cpp does it.
+    messageReplyName(answered: { id: string; }, name: string, reply: { id: string; }) {
+        return `${name} [${replyTime(new Date(SnowflakeUtils.extractTimestamp(answered.id)), new Date(SnowflakeUtils.extractTimestamp(reply.id)))}]`;
+    },
 });

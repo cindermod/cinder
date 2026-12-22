@@ -27,11 +27,7 @@ export default cinder => {
     };
 
     function Buttons() {
-        const { React, RN, h, Boundary } = ui(cinder);
-        const [, again] = React.useState();
-        React.useEffect(() => { const redraw = () => again({}); drawn.add(redraw); return () => { drawn.delete(redraw); }; }, []);
-        const Button = actionButton();
-        if (!buttons.length || !Button) return null;
+        const { RN, h, Boundary } = ui(cinder), Button = actionButton();
         // Discord's button knows no long press, so ours is around it and takes the touches.
         const all = buttons.map((b, i) => h(Boundary, { key: i }, h(RN.Pressable, {
             accessibilityRole: "button", accessibilityLabel: b.label,
@@ -50,8 +46,13 @@ export default cinder => {
             const kind = Original && typeof Original === "object" ? cinder.value(Original, "type") : Original;   // memo()
             if (typeof kind !== "function") return cinder.missing();
             cinder.replace(exports, "default", function ChatInputActions(props) {
-                const { React, h, Boundary } = ui(cinder);
-                return h(React.Fragment, null, h(Original, props), h(Boundary, null, h(Buttons)));
+                const { React, RN, h, Boundary } = ui(cinder);
+                const [, again] = React.useState();
+                React.useEffect(() => { const redraw = () => again({}); drawn.add(redraw); return () => { drawn.delete(redraw); }; }, []);
+                if (!buttons.length || !actionButton()) return h(Original, props);
+                // Discord puts what is in this place below each other, so its buttons and ours are one row in it. They
+                // stay at the bottom when the text gets higher, as Discord's do.
+                return h(RN.View, { style: { flexDirection: "row", alignItems: "flex-end" } }, h(Original, props), h(Boundary, null, h(Buttons)));
             });
             cinder.ready();
         },

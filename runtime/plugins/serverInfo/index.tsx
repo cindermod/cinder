@@ -23,6 +23,7 @@ import { openGuildInfoModal } from "./GuildInfoModal";
 export default definePlugin({
     name: "ServerInfo",
     description: "Allows you to view info about a server",
+    requires: ["gateway.servers"],
     tags: ["Servers", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz],
     searchTerms: ["guild", "info", "ServerProfile"],

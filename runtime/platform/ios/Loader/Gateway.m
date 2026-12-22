@@ -41,9 +41,13 @@ static const int64_t kSafeSeconds = 10;
     CinderBuffer _unpacked, _filtered;
 }
 
+static BOOL isMessage(NSString *type) {
+    return [@[@"READY", @"MESSAGE_CREATE", @"MESSAGE_UPDATE", @"MESSAGE_DELETE", @"MESSAGE_DELETE_BULK"] containsObject:type];
+}
+
 static bool isWanted(void *context, int event) {
     CinderGatewayReader *reader = (__bridge CinderGatewayReader *)context;
-    return !reader->_wanted || [reader->_wanted containsObject:@(CinderGatewayEventName(event))];
+    return !reader->_wanted || (reader.onMessage && isMessage(@(CinderGatewayEventName(event)))) || [reader->_wanted containsObject:@(CinderGatewayEventName(event))];
 }
 
 static void isReady(void *context, const char *id, size_t length) {
@@ -190,7 +194,10 @@ static const char *sessionName(void *context, const char *id, size_t length) {
     const char *text = data.bytes;
     size_t length = data.length;
     if (packed && connection->stream) {
-        if (!CinderGatewayStreamRead(connection->stream, data.bytes, data.length, &_unpacked)) return [self stop:@"broken"];
+        BOOL first = !CinderGatewayStreamWindow(connection->stream);
+        BOOL good = CinderGatewayStreamRead(connection->stream, data.bytes, data.length, &_unpacked);
+        if (first && self.onSize) self.onSize([NSString stringWithFormat:@"window-%d", CinderGatewayStreamWindow(connection->stream)]);
+        if (!good) return [self stop:@"broken"];
         text = _unpacked.data;
         length = _unpacked.length;
     }
@@ -206,6 +213,7 @@ static const char *sessionName(void *context, const char *id, size_t length) {
         [frame appendBytes:"}" length:1];
         NSString *string = [[NSString alloc] initWithData:frame encoding:NSUTF8StringEncoding];
         if (!string) return [self stop:@"broken"];
+        if (isMessage(type) && self.onMessage) self.onMessage(type, string);
         if (_event) [self pass:type frame:string];
         else if ((_heldBytes += frame.length) > kMostHeld) return [self stop:@"behind"];
         else [_held addObject:@[type, string]];
@@ -213,13 +221,18 @@ static const char *sessionName(void *context, const char *id, size_t length) {
     // One READY must not keep its size for the rest of the day.
     for (CinderBuffer *b = &_unpacked; b; b = b == &_unpacked ? &_filtered : NULL)
         if (b->capacity > kKeptBuffer) { free(b->data); *b = (CinderBuffer){0}; }
-    if ([type isEqual:@"READY"]) [self ready];
+    if ([type isEqual:@"READY"]) [self ready:length];
+    else if (event == CinderGatewayResumed && !_proven) {
+        [self settle];
+        [self setState:@"resumed"];
+    }
 }
 
-- (void)ready {
+- (void)ready:(size_t)size {
     [self setState:@"reading"];
     if (_proven) return;
     _proven = YES;
+    if (self.onSize) self.onSize([NSString stringWithFormat:@"ready-%zumb", (size + (1 << 20) - 1) >> 20]);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kSafeSeconds * NSEC_PER_SEC), _queue, ^{
         @synchronized (self) {
             if (self->_armed) [self->_notes worked];

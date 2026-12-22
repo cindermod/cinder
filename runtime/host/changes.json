@@ -1,0 +1,39 @@
+{
+ "rewrite": {
+  "MESSAGE_CREATE": {
+   "attachments": ["blurNsfw", "hideMedia"],
+   "embeds": ["hideMedia"],
+   "sticker_items": ["hideMedia"],
+   "components": ["hideMedia"],
+   "message_snapshots": ["blurNsfw", "hideMedia"],
+   "flags": ["onePingPerDM"],
+   "author": ["iLoveSpam"],
+   "referenced_message": ["iLoveSpam"],
+   "drop": ["noBlockedMessages"]
+  },
+  "MESSAGE_UPDATE": {
+   "attachments": ["blurNsfw", "hideMedia"],
+   "embeds": ["dearrow", "hideMedia"],
+   "sticker_items": ["hideMedia"],
+   "components": ["hideMedia"],
+   "message_snapshots": ["blurNsfw", "hideMedia"],
+   "author": ["iLoveSpam"],
+   "referenced_message": ["iLoveSpam"]
+  }
+ },
+ "inject": {
+  "MESSAGE_CREATE": {
+   "content": ["customCommands", "friendInvites", "petpet", "previewMessage", "silentTyping"],
+   "author": ["previewMessage"]
+  },
+  "MESSAGE_UPDATE": {
+   "attachments": ["blurNsfw", "hideMedia"],
+   "embeds": ["dearrow", "hideMedia"],
+   "sticker_items": ["hideMedia"],
+   "components": ["hideMedia"],
+   "message_snapshots": ["blurNsfw", "hideMedia"],
+   "mentions": ["validUser"],
+   "referenced_message": ["validReply"]
+  }
+ }
+}

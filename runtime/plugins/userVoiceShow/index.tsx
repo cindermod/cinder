@@ -89,6 +89,7 @@ function VoiceChannelIndicator(userId: string) {
 export default definePlugin({
     name: "UserVoiceShow",
     description: "Shows an indicator when a user is in a Voice Channel",
+    requires: ["gateway.servers"],
     tags: ["Voice", "Appearance", "Friends"],
     authors: [Devs.Nuckyz, Devs.LordElias],
     settings,

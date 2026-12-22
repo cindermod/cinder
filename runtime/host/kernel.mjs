@@ -10,7 +10,9 @@
 //   system     ids of the features the native side implements itself, whatever client runs
 //   send(session, feature, name, args)   to the system (session 0) or to a client. args is JSON text.
 //              Returns JSON text, or nothing. Only the system may answer with a value.
-//   log(level, text), report(word)
+//   log(level, text, who)   who: the plugin or the feature it is about. Only that may reach a system's log.
+//   report(word)
+//   trial      only in a test build: { "gateway.inject": ["PreviewMessage"] }, what is tried and with which plugins
 //
 // The native side calls the returned object (globalThis.__host):
 //   connect(client, ids, session)        a client of Discord's started ("react-native", "phoenix") that has
@@ -42,6 +44,8 @@ export function createHost(link, features, contract) {
     // ---- states -------------------------------------------------------------------------------
     function stateOf(id) {
         if (id === "core" || system.has(id) || modules.get(id)?.alone) return "yes";
+        if (modules.get(id)?.onlySystem) return "no";   // no client will ever bring it
+        if (modules.get(id)?.as) return stateOf(modules.get(id).as);   // there whenever that one is
         const client = sessions.get(active);
         // Before a client has started, nobody knows. A client says what it has when it connects.
         return client ? client.states.get(id) ?? "no" : modules.has(id) ? "starting" : "no";
@@ -61,7 +65,7 @@ export function createHost(link, features, contract) {
         if (now !== announced) { announced = now; run("host", "hostChanged", () => cinder("hostChanged")); }
     }
     function run(id, what, fn) {
-        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${e?.stack ?? e}`); }
+        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${e?.stack ?? e}`, id); }
     }
     function info() {
         const states = {};
@@ -80,7 +84,7 @@ export function createHost(link, features, contract) {
         const who = globalThis.__cinder?.currentOwner?.() ?? "Cinder";
         if (told.has(who + id)) return;
         told.add(who + id);
-        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`);
+        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`, who);
     }
     for (const [id, make] of Object.entries(features)) {
         if (!known.has(id)) throw new Error(`host: ${id} is not in contract.json`);
@@ -115,14 +119,19 @@ export function createHost(link, features, contract) {
             // A fixed word for diagnostics. Never anything from Discord.
             report: word => link.report?.(word),
             state: () => stateOf(id),
-            log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
+            // In a test build that tries this feature: whether the plugin whose code runs is the one it is for.
+            mayUse: () => !link.trial?.[id] || link.trial[id].includes(globalThis.__cinder?.currentOwner?.()),
+            log: (level, text) => link.log(level, `[host] ${id}: ${text}`, id),
         }));
     }
     const waiting = new Map();   // see later()
     function answer(n, text) {
         const w = waiting.get(n);
         if (!waiting.delete(n) || !sessions.has(w.session)) return false;
-        link.send(w.session, w.id, "answer", JSON.stringify([n, w.convert(text)]));
+        // null: no answer. The client knows what to do then, and needn't wait for the end of its time.
+        let out = null;
+        try { out = w.convert(text); } catch (e) { link.log("error", `[host] ${w.id} answer: ${e?.stack ?? e}`, w.id); }
+        link.send(w.session, w.id, "answer", JSON.stringify([n, out]));
         return true;
     }
     for (const [id, m] of modules) if (m.from?.gaveUp) throw new Error(`host: ${id} can't have from.gaveUp`);
@@ -138,7 +147,7 @@ export function createHost(link, features, contract) {
             return;
         }
         const fn = modules.get(id)?.from?.[name];
-        if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
+        if (!fn) { link.log("error", `[host] ${id} has no ${name}`, id); return; }
         const before = asking;
         asking = session;
         try {
@@ -158,6 +167,15 @@ export function createHost(link, features, contract) {
         if (fn) native[name] = fn;
         else if (!ABSENT.has(name)) native[name] = nobody;
     }
+    // What a plugin's own native code offers it on desktop, for the ones that a feature does here: helpers in
+    // features/, by plugin (speech.js).
+    // Also while Discord hasn't loaded that part yet: a plugin asks for them once, when its file runs.
+    const helpersOf = plugin => Object.assign({}, ...[...modules].filter(([id, m]) => m.helpers?.[plugin] && ["yes", "starting"].includes(stateOf(id))).map(([, m]) => m.helpers[plugin]));
+    native.nativeHelpers = plugin => JSON.stringify(Object.keys(helpersOf(plugin)));
+    native.nativeCall = (plugin, name, args) => {
+        const fns = helpersOf(plugin);
+        return Object.hasOwn(fns, name) ? JSON.stringify(fns[name](...JSON.parse(args))) : undefined;
+    };
     native.hostInfo = info;
     native.httpDone = answer;
     globalThis.__native = native;
@@ -184,5 +202,9 @@ export function createHost(link, features, contract) {
         },
         from,
         info,
+        // What the features have to say on the page of a plugin right now.
+        notes: name => [...modules].flatMap(([id, m]) => run(id, "notes", () => m.notes?.(name)) ?? []),
+        // The features that do here what this plugin's C++ does on desktop. For the build (needs.mjs).
+        insteadOfCpp: plugin => [...modules].filter(([, m]) => m.helpers?.[plugin]).map(([id]) => id),
     };
 }

@@ -13,6 +13,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype)initWithFile:(NSURL *)file build:(NSString *)build;
 - (instancetype)init NS_UNAVAILABLE;
 
+/// Set before any `begin` when it is known what closed the app the last time (docs/crash-notes.md): the
+/// parts that left a note didn't do it.
+@property(class, nonatomic) BOOL explained;
+
 /// How many launches after this one go without the part.
 @property(nonatomic, readonly) NSInteger skipsLeft;
 

@@ -1,7 +1,7 @@
 // The menu of a user is in two places on a phone: the "..." of their profile (UserProfileOverflowMenu, a
 // popup), and long press on the private chat with them (the sheet of channels).
 import { edit, hook, ui } from "./lib/ui.js";
-import { between, group, popup } from "./lib/menu.js";
+import { between, group, on, popup } from "./lib/menu.js";
 import { DM } from "./menu.channel.js";
 
 export default cinder => {
@@ -18,7 +18,7 @@ export default cinder => {
     };
     const own = Object.prototype.hasOwnProperty;
     return {
-        late: true,
+        late: true, on,
         several: true,
         module(exports, { path }) {
             if (!own.call(places, path)) return;

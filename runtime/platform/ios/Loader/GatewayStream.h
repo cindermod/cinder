@@ -13,6 +13,8 @@ CinderGatewayStream *CinderGatewayStreamNew(size_t largest);
 /// Unpacks the message in `data` into `out`, which is emptied first. false: the data is broken or too
 /// big, and the stream can't go on.
 bool CinderGatewayStreamRead(CinderGatewayStream *stream, const void *data, size_t length, CinderBuffer *out);
+/// How much memory the stream asked for, as a power of two. 0 before the first message.
+int CinderGatewayStreamWindow(const CinderGatewayStream *stream);
 void CinderGatewayStreamFree(CinderGatewayStream *stream);
 #ifdef __cplusplus
 }

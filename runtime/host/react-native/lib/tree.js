@@ -1,17 +1,14 @@
 // Draws what a plugin made of elements (cinder/ui.js describe) with React Native:
-//   { t: "text", s, st }    { t: "text", parts, st }    (parts: features/lib/text.js)    { t: "input", id, ph, v, st }    { t: "div", dir, st, c, click, img }
+//   { t: "text", s, st }    { t: "text", parts, st }    (parts: features/lib/text.js)    { t: "text", s: label, icon }
+//   { t: "input", id, ph, v, st }    { t: "div", dir, st, c, click, img }
 // st holds numbers of a desktop layout. On a phone nothing is wider than the screen, and Discord's own text
 // styles and colours are used where the numbers mean one of those.
+import { hex, shade, textColor } from "./colors.js";
 import { Picture } from "./picture.js";
 import { ui } from "./ui.js";
 
-// cinder.js turns Discord's CSS variables into the colours of its dark theme. Back to what they mean, so
-// that a light theme gets light colours.
-const TEXT = { dbdee1ff: "text-default", ffffffff: "text-strong", f2f3f5ff: "text-strong", b5bac1ff: "text-subtle", "949ba4ff": "text-muted",
-    "4e5058ff": "text-muted", "00a8fcff": "text-link", fa777cff: "text-feedback-critical", da373cff: "text-feedback-critical", "23a55aff": "text-feedback-positive", f0b232ff: "text-feedback-warning" };
 const PLAIN = new Set(["313338ff"]);   // --background-primary: the sheet itself
 const PANEL = new Set(["2b2d31ff", "232428ff", "1e1f22ff"]);
-const hex = n => (n >>> 0).toString(16).padStart(8, "0");
 
 const JUSTIFY = ["flex-start", "flex-end", "flex-start", "flex-end", "center", "center", "space-between", "space-evenly", "space-around"];
 const ALIGN = ["flex-start", "flex-end", "flex-start", "flex-end", "center", "baseline", "stretch"];
@@ -56,17 +53,18 @@ export function Tree({ cinder, node, on, panel }) {
     const { h, part, RN, Boundary } = ui(cinder);
     const Text = part("Text"), Pressable = part("PressableOpacity");
     const picture = (uri, { width, height, radius }, key) => h(RN.Image, { key, source: { uri }, resizeMode: "contain", style: { width, height, maxWidth: "100%", borderRadius: radius } });
-    const small = (icon, key) => h(Picture, { cinder, icon, key, size: 16 });
+    const small = (icon, font, key, or) => h(Picture, { cinder, icon, key, or, size: icon.size || font.size || 16, plain: font.color && shade(cinder, font.color) });
     // Text styles go down to the text inside, as in CSS.
     const draw = (n, font, key) => {
         const st = n.st || {};
         font = Object.assign({}, font);
         for (const k of ["color", "size", "weight", "upper", "center"]) if (st[k]) font[k] = st[k];
         if (n.t === "text") {
-            const token = font.color === undefined ? "text-default" : TEXT[hex(font.color)];
+            const token = font.color === undefined ? "text-default" : textColor(font.color);
             const style = [font.center && { textAlign: "center" }, !token && { color: `#${hex(font.color)}` }, n.shrink && { flexShrink: 1 }].filter(Boolean);
+            if (n.icon) return h(Boundary, { key }, small(n.icon, font, undefined, n.s ? draw({ t: "text", s: n.s }, font) : null));
             if (n.parts) return h(RN.View, { key, style: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", gap: 4 } }, n.parts.map((p, i) =>
-                typeof p === "string" ? draw({ t: "text", s: p }, font, i) : p.image ? picture(p.image.url, p.image, i) : small(p.icon, i)));
+                typeof p === "string" ? draw({ t: "text", s: p }, font, i) : p.image ? picture(p.image.url, p.image, i) : small(p.icon, font, i)));
             return h(Text, { key, variant: `body-${size(font.size || 16)}/${weight(font.weight || 400)}`, color: token, style }, font.upper ? n.s.toUpperCase() : n.s);
         }
         if (n.t === "input") return h(Boundary, { key: n.id }, h(RN.View, { style: { alignSelf: "stretch", flexGrow: 1 } }, h(Field, { cinder, node: n, typed: on.typed })));

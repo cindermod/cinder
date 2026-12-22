@@ -12,11 +12,15 @@
     const fmt = a => typeof a === "string" ? a
         : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
         : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // The third value is the plugin whose code runs: a phone writes only that to the system's log, and
+    // keeps the text in memory (docs/host-contract.md, "Privacy").
+    const log = level => (...args) => N.log(level, args.map(fmt).join(" "), globalThis.__cinder?.currentOwner?.() ?? "");
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
+    // Where it was starts with the plugin's name, if it was one's.
     function report(where, e) {
-        console.error(`${where}:`, e);
+        const [name] = where.split(" ", 1);
+        N.log("error", `${where}: ${fmt(e)}`, byName.has(name) ? name : globalThis.__cinder?.currentOwner?.() ?? "");
     }
 
     // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
@@ -32,8 +36,11 @@
         ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
         ["fetch", "fetch", "The plugin’s own web requests"],
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
+        ["gateway.servers", "", "Whole servers in the stores: names, channels, roles and what the user may do"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["activity.hide", "", "Leave activities out of what your account shows"],
+        ["activity.own", "", "Show one activity on your profile, made of what you typed in CustomRPC’s settings"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
@@ -41,6 +48,7 @@
         ["http.block", "", "Don’t send an API request"],
         ["http.url", "", "Change the address and query of an API GET request"],
         ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["message.cancel", "composerAtEnter", "Stop a message the user sent before it goes out, the message box kept as it was"],
         ["clipboard", "copy", "Copy text"],
         ["links", "openUrl", "Open a web link"],
         ["navigate", "navigate", "Go to a channel, a message or a profile"],
@@ -59,19 +67,23 @@
         ["commands", "", "Slash commands: run them when sent, and list them while typing"],
         ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
         ["composer.refuse", "", "Keep a typed message from being sent"],
+        ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
         ["slot.chatbar", "", "Buttons next to the message box"],
         ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
         ["slot.serverList", "", "Elements in the server list"],
         ["slot.account", "", "Elements above the account panel"],
         ["slot.settingsFooter", "", "Text under Discord’s settings list"],
         ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
         ["text.messageHeader", "", "Text and icons after the time of a message"],
         ["text.authorName", "", "The author’s name on a message"],
+        ["text.replyName", "", "The name in the line above a reply, of the message it answers"],
         ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
         ["text.dmRow", "", "Text after a name in the list of private chats"],
         ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
         ["text.typing", "", "The text of the typing indicator"],
         ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["message.authorColor", "", "The colour of the author’s name on a message"],
         ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
         ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
         ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
@@ -82,6 +94,7 @@
         ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
         ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
         ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["choices", "", "What Discord decides differently while a plugin is on: values from a fixed list, not code"],
         ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
         ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
     ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
@@ -174,8 +187,9 @@
 
     // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
     // something that starts it. Its own start() needs only core, which every host has. What it
-    // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
-    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    // imports is found by the build for phones (runtime/host/needs.mjs); a
+    // plugin can name more in requires: ["speech", "hook.linkTrust"]. A list inside it means that one of
+    // those is enough: requires: ["rest", ["menu.user", "menu.guild"]].
     const MENU_FEATURES = {
         "message": "menu.message", "message-actions": "menu.message",
         "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
@@ -187,34 +201,78 @@
         httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
         onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
         chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
-        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
-        userColor: "color.user", typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", messageReplyName: "text.replyName", channelListName: "text.channelRow",
+        userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
         onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+        // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
+        // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
+        // author colour of ui/message_header.cpp on the desktop core).
+        stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
+        choices: "choices", hidesActivity: "activity.hide", ownActivity: "activity.own",
     };
+    // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
+    // leaves them out.
+    const MESSAGE_ROUTES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
             const v = p[field];
-            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) out.add(f);
+            // a field with several features (userColor: lists, and message authors) needs one of them
+            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
+        const routes = Object.keys(p.httpRequest ?? {});
+        if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
+        if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        // The same two ways: a host needs one of them.
+        for (const f of ["activity.hide", "activity.own"]) if (out.has(f) && hostHas("gateway.send") !== hostHas(f)) out.delete(hostHas("gateway.send") ? f : "gateway.send");
         return out;
     }
-    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
+    // However it is written: start() {}, start: () => {}, async start() {} (which the build turns into __async).
+    const ASYNC = String.raw`__async\(\w+, null, function\s*\*\s*\(\)\s*\{\s*\}\)`;
+    const EMPTY = new RegExp(String.raw`(?:\)|=>)\s*(?:\{\s*(?:return ${ASYNC};?\s*)?\}|${ASYNC})$`);
+    const startsItself = p => typeof p.start === "function" && !EMPTY.test(String(p.start).replace(/\/\*[^]*?\*\/|\/\/.*$/gm, ""));
+    // requires, as { lists, wrong }: each entry as a list of features of which one is enough, and what is
+    // wrong with it, in words. A name that doesn't exist is no feature of any host, so a plugin with a
+    // mistake there is never usable, on desktop as on phones (whose build refuses it already). Only the
+    // names of hooks aren't known here: runtime/test/needs_test.mjs checks those of Cinder's own plugins.
+    const NOT_FEATURES = new Set(["signin", "cpp"]);   // contract.json "closed": what no phone has
+    const isFeature = f => typeof f === "string" && (Object.hasOwn(FEATURES, f) || NOT_FEATURES.has(f) || /^hook\.\w+$/.test(f));
+    function required(p) {
+        const lists = [], wrong = [];
+        if (p.requires === undefined || p.requires === null) return { lists, wrong };
+        if (!Array.isArray(p.requires)) return { lists, wrong: ["requires must be a list"] };
+        for (const r of p.requires) {
+            const list = Array.isArray(r) ? r : [r];
+            if (!list.length) wrong.push("requires has an empty list in it");
+            for (const f of list) if (!isFeature(f)) wrong.push(`there is no feature ${JSON.stringify(f) ?? String(f)} to require`);
+            lists.push(list.filter(isFeature));
+        }
+        return { lists, wrong };
+    }
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
+    // A host whose build has found out what each plugin needs (runtime/host/phone.mjs) answers for those
+    // itself: decidedBy(name => true, false, or undefined for one it doesn't know).
+    let decided = () => undefined;
     function hostUsable(p) {
-        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
-        if (typeof p.start === "function") return true;
+        const answer = decided(p.name);
+        if (answer !== undefined) return answer;
+        const { lists, wrong } = required(p);
+        if (wrong.length || !lists.every(list => list.some(hostHas))) return false;
+        if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
         return !entries.length || entries.some(hostHas);
     }
-    // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
+    // The lines for the plugin's settings page: a mistake in its file, then one per missing feature, "no"
+    // first. One of several that would do has a line too, whether another is there or not. Empty when
     // nothing is missing (always on a desktop core).
     function hostNotes(p) {
-        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
-        const lines = [];
+        const { lists, wrong } = required(p);
+        const all = new Set([...lists.flat(), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
+        const lines = wrong.map(w => `A mistake in this plugin's file: ${w}`);
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
@@ -224,6 +282,9 @@
         info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes,
+        // For runtime/host/needs.mjs, which finds what a plugin needs from its file.
+        fields: entryFeatures, menus: MENU_FEATURES, startsItself,
+        decidedBy: fn => { decided = fn; },
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -258,6 +319,9 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    // A host may set __cinder.noteOwner: told whose code runs, around every call, for its crash notes
+    // (docs/crash-notes.md). Desktop doesn't.
+    let noteOwner = null;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
@@ -266,7 +330,8 @@
     function runAs(o, fn, self, ...args) {
         const prev = owner;
         owner = o ?? null;
-        try { return fn.apply(self, args); } finally { owner = prev; }
+        noteOwner?.(owner);
+        try { return fn.apply(self, args); } finally { owner = prev; noteOwner?.(prev); }
     }
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
@@ -310,6 +375,15 @@
     const clearTimer = id => { timers.delete(id); };
     // The ids of the timers `name` owns now.
     const timersOf = name => { const ids = []; for (const [id, t] of timers) if (t.owner === name) ids.push(id); return ids; };
+    // Draws something of a plugin's that stays as it is, as the icon in a menu. A timer that it sets
+    // meanwhile could change nothing any more, so it ends here. (A timer without an owner may be one of
+    // Cinder's own, such as the next draw of the elements: those stay.)
+    function drawStill(draw) {
+        const before = timerSeq;
+        try { return draw(); } finally {
+            for (const [id, t] of timers) if (id > before && t.owner !== null && t.owner === owner) timers.delete(id);
+        }
+    }
     // btoa / atob as in browsers: binary strings (one char per byte) to and from base64.
     if (!globalThis.btoa) {
         const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -689,18 +763,33 @@
     // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
     // already taken replaces that plugin, stopped first, in its place in the load order.
     let reloading = null;
+    // name -> the ids of Discord's rows that it may hide in a menu, as hidesMenuItems named them when it was
+    // defined. Its settings show this list, and a host that has them hides nothing else for it.
+    const hidden = new Map();
+    function hideable(p) {
+        try {
+            const ids = p.hidesMenuItems;
+            return Object.freeze(Array.isArray(ids) ? [...new Set(ids)].filter(id => typeof id === "string" && STOCK_MESSAGE_GROUPS.flat().includes(id) && mayHideRow(id)) : []);
+        } catch {
+            console.warn(`[Cinder] plugin ${p.name}: hidesMenuItems can't be read, so it hides nothing`);
+            return Object.freeze([]);
+        }
+    }
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
         const old = byName.get(p.name);
         if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
+        for (const w of required(p).wrong) report(`${p.name} requires`, new Error(`${w} (docs/host-contract.md, "All features")`));
         if (old) {
             stopPlugin(old);
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        hidden.set(p.name, hides);
         reloading?.push(p.name);
         return p;
     }
@@ -710,11 +799,23 @@
     function blocked(key, path) {
         const route = key.slice(6);
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1) };
-        const fns = [];
+        let fns = [];
+        saw = [];
         for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-        for (const [who, fn, self, o] of fns) {
-            try { if (runAs(o, fn, self, info) === true) return true; } catch (e) { report(`${who} http ${key}`, e); }
+        for (const [who, fn, self, o] of protectFirst(fns)) {   // (MessageEvents adds no block)
+            try {
+                const r = runAs(o, fn, self, info);
+                if (r === true) return true;
+                // Nobody waits for an answer here, so a promise is none.
+                if (isThenable(r)) { r.then(() => { }, () => { }); throw new Error("a block handler must answer at once"); }
+                if (protects(o)) saw.push(o);
+            } catch (e) {
+                report(`${who} http ${key}`, e);
+                // A protecting plugin that fails (SilentTyping): blocked, never sent without it. This
+                // host can stop the request: that is what it asked for.
+                if (protects(o)) { console.warn(`[${o}] http ${key}: failed; blocked, as ${o} protects ${protects(o)}`); return true; }
+            }
         }
         return false;
     }
@@ -1003,6 +1104,7 @@
     const sendKey = k => "send:" + (/^\d+$/.test(k) ? k : GatewayOpcodes[k]);
     // What gatewaySend handlers see as d.token (IDENTIFY, RESUME): the account token stays in intercept.
     const TOKEN_HIDDEN = "[token hidden by Cinder]";
+    const BIG_FRAME = 1 << 19;   // characters
     const sendHandler = (p, type) => {
         if (!p.gatewaySend) return undefined;
         for (const k of Object.keys(p.gatewaySend)) if (sendKey(k) === type) return p.gatewaySend[k];
@@ -1139,6 +1241,10 @@
         ["end-poll-early", "view-interaction-info", "remove-emoji-reactions", "remove-reactions", "delete", "report"],
         ["copy-id"],
     ];
+    // A plugin hides one of Discord's rows by taking it out of its group. These stay whatever it does:
+    // reporting, copying an id, and all that is about safety or blocked users. The words cover rows that
+    // Discord may add later.
+    const mayHideRow = id => !/(^|-)(report|copy-id|block|blocked|unblock|ignore|ignored|unignore|safety)(-|$)/.test(id);
     const actions = new Map();   // "<plugin>\0<id>" -> { fn, owner }: action of the last built menu
     let uiQueue = null;          // commands for Phoenix while a message click or keybind is handled
     let uiNavigated = false;     // a keybind handler opened a jump (MessageActions.jumpToMessage)
@@ -1238,14 +1344,29 @@
         if (marker) return marker;
         const hidden = p["aria-hidden"] === true || p["aria-hidden"] === "true";
         const label = p["aria-label"];
-        return !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+        return spoken = !hidden && (typeof label === "string" || typeof label === "number") ? String(label) : "";
+    }
+    let spoken = "";   // the label that iconOf last gave instead of an icon
+
+    // Labels stand apart from what is next to them, as icons do: "Desktop, Mobile", "12 ms late".
+    function joinText(nodes) {
+        let out = "", wasLabel = false;
+        for (const n of nodes) {
+            spoken = "";
+            const t = textOf(n), isLabel = t !== "" && t === spoken;
+            if (!t) continue;
+            if (out && (isLabel || wasLabel) && !/\s$/.test(out) && !/^\s/.test(t)) out += isLabel && wasLabel ? ", " : " ";
+            out += t;
+            wasLabel = isLabel;
+        }
+        return out;
     }
 
     // The text of a rendered element tree (strings, numbers, children of elements; icons as markers).
     function textOf(node) {
         if (node == null || node === false || node === true) return "";
         if (typeof node === "string" || typeof node === "number") return String(node);
-        if (Array.isArray(node)) return node.map(textOf).join("");
+        if (Array.isArray(node)) return joinText(node);
         if (typeof node === "object") {
             const p = node.props ?? {};
             if (node.type === "svg" || node.type === "phoenix-icon") return iconOf(node);
@@ -1292,8 +1413,7 @@
     // "<submenu>: <item>". A disabled submenu disables its items.
     // Each item records the stock item before it in the tree ($after), so the native side can keep
     // it there (Translate spliced right after "copy-text") instead of at the end of the section.
-    // A phone's sheets have submenus and switches: rowOf() below tells them which submenus an item is
-    // in (path) and what it is (type).
+    // rowOf() below tells a phone's sheets which submenus an item is in ($path) and what it is ($type).
     // An item that can't be read is left out; the others stay.
     function collect(children, stock, out, prefix = "", disabled = false, path = []) {
         for (const c of [].concat(children ?? [])) {
@@ -1315,17 +1435,33 @@
         if (c.type === "MenuSeparator" || !p.id) return;
         const off = disabled || !!p.disabled;
         if (p.children) {
-            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: labelOf(p), icon: iconName(p.icon), disabled: off }]);
+            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: ownLabel(p), icon: iconName(p.icon), disabled: off }]);
             if (!p.action) return;
         }
-        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: labelOf(p), $type: c.type });
+        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: ownLabel(p), $type: c.type });
     }
     const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
-    const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
-    // What only a phone's menus show: the item's own label, its submenus, its tick, and whether a tap
-    // does anything. Phoenix's flat menus get the joined label and nothing of this.
+    // Only for rowOf().
+    const ownLabel = p => !hostFull() ? undefined
+        : (typeof p.label === "object" ? drawStill(() => trimText(textOf(p.label))) : String(p.label ?? "")) || String(p.id);
+    // An icon that a plugin draws itself, as SVG text: icon={<svg>...</svg>} or a component that returns one.
+    function iconSvg(icon) {
+        if (!icon || typeof icon === "string" || icon.cinderIcon) return undefined;
+        const find = n => {
+            if (Array.isArray(n)) { for (const c of n) { const svg = find(c); if (svg) return svg; } return undefined; }
+            if (!n || typeof n !== "object") return undefined;
+            if (n.type === "svg") return n;
+            return find(typeof n.type === "function" ? n.type(n.props ?? {}) : n.props?.children);
+        };
+        try { const svg = find(typeof icon === "function" ? h(icon, { width: 24, height: 24 }) : icon); return svg && svgMarkup(svg, true); }
+        catch (e) { report("menu icon", e); return undefined; }   // the item stays, without its icon
+    }
+    // What only a host that draws menus itself gets of an item (a phone: hostFull): its own label, its
+    // submenus, its tick, and whether a tap does anything. Phoenix's flat menus have the joined label, and
+    // the desktop core gets exactly what it always got. The icon is the plugin's code, so this runs under
+    // the owner of the menu.
     const rowOf = it => !hostFull() ? undefined : {
-        text: it.$label, path: it.$path,
+        text: it.$label, path: it.$path, svg: drawStill(() => iconSvg(it.icon)),
         type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
         checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
         plain: typeof it.action !== "function" && !it.phoenixAction || undefined,
@@ -1362,13 +1498,13 @@
             }
             collect(children, stock, added);   // a slider's control() is the plugin's too
         });
-        const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id));
+        const hide = STOCK_MESSAGE_GROUPS.flat().filter(id => !stock.has(id) && mayHideRow(id));
         const add = added.map(it => {
             // The click comes back with the id Phoenix kept, so the action is kept under that one.
             const id = cutId(String(it.id));
             setAction(`${pluginName}\0${id}`, it, pluginName);
             const icon = iconName(it.icon);
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...rowOf(it) };
+            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
         return JSON.stringify({ hide, add });
     }
@@ -1402,12 +1538,13 @@
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [], out = [];
             const open = openMenus.get(navId);
+            if (byName.get(open?.owner)?.started === false) return "[]";   // switched off since it opened
             runAs(open?.owner, collect, undefined, open?.tree, stock, added);
             for (const it of added) {
                 setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(open?.owner, rowOf, undefined, it) });
             }
             return JSON.stringify(out);
         }
@@ -1433,7 +1570,7 @@
                 setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
             }
         }
         return JSON.stringify(out);
@@ -1441,7 +1578,7 @@
 
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
-        if (typeof a?.fn !== "function") return;
+        if (typeof a?.fn !== "function" || byName.get(a.owner)?.started === false) return;   // switched off while the menu was open
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -1549,55 +1686,169 @@
     // - on a host that answers later (host.full() and __native.httpDone), the answer is
     //   {"pending": n}, and __native.httpDone(n, answer) follows once with "", a new body or
     //   CANCEL. The handlers after it run when it is done. If that takes longer than LATER_MS, the
-    //   answer is "" (the host sends Discord's original after 5 s anyway) and what comes later is
+    //   answer is what the handlers that finished made of it (below), and what comes later is
     //   dropped. A handler whose plugin is switched off meanwhile is left out; the others go on.
     // - anywhere else the promise is left out (logged once).
+    // A timeout or a failing handler only undoes that handler's own changes: every handler works on
+    // its own copy of the body, which counts only once it finished (and its plugin is still on), and
+    // the answer is the body after the last one that finished (MessageEvents also after each of its
+    // listeners: info.progress). Only a failure in Cinder itself before any handler finished
+    // answers Discord's original. A cancel that finished stands. Plugins that protect something
+    // (definePlugin({ protects: ["file names"] }): AnonymiseFileNames, SilentTyping, NoTrack) run
+    // first, before slow ones such as Translate; when one of them fails or runs out of time, the
+    // request is never sent without it where the host can stop it (CANCEL, with a toast: the
+    // message stays in the box), and on a host that can't (the desktop core) it is sent as today,
+    // and logged.
     // Answers of one queue go to the host in the order the requests came, so a message sent after a
     // slow one is never sent before it: one that is ready waits for those before it. Sends and edits
     // are one queue; every other route is its own.
     const LATER_MS = 4500;
     const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
     let laterSeq = 0;
-    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const MESSAGE_KEYS = new Set(MESSAGE_ROUTES.map(r => `req:${r}`));
     const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
     const laterTold = new Set();
+    // What a plugin protects, as text, or "" for one that protects nothing. definePlugin({ protects: [...] }) has words
+    // of a fixed list (host/contract.json, "protects"). On a phone they decide what waits when the plugin can't answer.
+    const protects = o => { const v = o && byName.get(o)?.protects; return Array.isArray(v) ? v.join(", ") || "something" : typeof v === "string" ? v : v ? "something" : ""; };
+    // The protecting plugins that have seen the request which was answered last, to the end. An answer alone doesn't
+    // say that: it is the same when nobody was asked.
+    let saw = [];
+    // The protecting plugin that failed on it, so it isn't sent; "" when it was stopped on purpose. quiet: the client asks
+    // the user itself, so there is no toast.
+    let failed = "", quiet = false;
+    // Whether this body has something in it that the plugin protects. One that only protects files has nothing to do with
+    // a message without any, whatever it does. Anything unclear counts as protected.
+    const WORDS = new Set(["file names", "typing", "tracking"]);
+    function concerns(o, job) {
+        const words = byName.get(o)?.protects;
+        if (!job?.json || !MESSAGE_KEYS.has(job.key) || !Array.isArray(words) || !words.length || !words.every(w => WORDS.has(w))) return true;
+        const files = JSON.parse(job.first)?.attachments;
+        return files !== undefined && !(Array.isArray(files) && !files.length);
+    }
+    // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
+    // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
+    const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
+    // Every protecting handler before every ordinary one, of both kinds (stable).
+    const protectFirst = fns => [...fns.filter(guards), ...fns.filter(f => !guards(f))];
+    // The first protecting handler from job.i on that hasn't finished and is still on: at the time
+    // limit it counts as failed (it may never have had its turn).
+    function unguarded(job) {
+        for (let i = job.i; i < job.fns.length; i++) {
+            const f = job.fns[i];
+            if (f[3] && !byName.get(f[3])?.started) continue;   // switched off meanwhile: doesn't count
+            if (guards(f)) return f;
+        }
+        return null;
+    }
+    // A protecting plugin failed or ran out of time on a request. True when the request must not be
+    // sent (a host that can stop it: the message stays where the user typed it); else it is logged
+    // and the request goes on without that plugin's changes, as before.
+    function protectFailed(o, key, why, job) {
+        const what = protects(o) || "something";
+        if (!concerns(o, job)) return false;
+        if (hostFull() && !key.startsWith("res:")) {
+            console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
+            // A toast for a message only (it stays in the box, to send again); a typing or tracking
+            // request that is dropped says nothing on screen.
+            if (job) job.failed = o;
+            if (MESSAGE_KEYS.has(key) && !job?.quiet) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
+            return true;
+        }
+        console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
+        return false;
+    }
 
     function httpBody(key, path, status, text, asked) {
         const res = key.startsWith("res:");
         const route = key.slice(4);
-        const fns = [];
+        let fns = [];
+        saw = [];
+        failed = "";
         for (const p of plugins) {
             const fn = p.started && (res ? p.httpResponse : p.httpRequest)?.[route];
             if (fn) fns.push([p.name, fn, p, p.name]);
         }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
+        fns = protectFirst(fns);
         const queued = laterQueues.get(queueOf(key))?.length > 0;
         if (!fns.length && !queued) return "";
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null, over: false };
+        // snap: the body after the last handler that finished, as sent; first: the same before any.
+        const first = json ? JSON.stringify(body) : text;
+        const job = { key, fns, info, body, json, snap: first, first, changed: false, partial: null, running: null,
+            i: 0, resumed: false, wait: null, over: false, saw: [], failed: "", quiet };
         // For a handler that works on after it returned (MessageEvents): true once the host has its
         // answer (the time ran out), so it starts nothing more.
         info.isAnswered = () => job.over;
+        // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
+        // and the plugin whose listener runs now (who failed, when the time runs out).
+        info.progress = v => {
+            if (job.over) return;
+            const t = serial(job, v);
+            if (!refused(job, t)) job.partial = t;
+        };
+        info.running = o => { if (!job.over) job.running = o ?? null; };
         const out = runHttp(job);
-        return out === LATER || queued ? later(job, out) : out;
+        if (out === LATER || queued) return later(job, out);
+        saw = job.saw;
+        failed = job.failed;
+        job.over = true;   // answered: a promise left out starts nothing more
+        return out;
     }
+    // A host may set __cinder.checkBody(key, first, now): why Discord wouldn't take what a request has become, or "".
+    // A handler's change that can't be sent counts for nothing, as if it had failed. Desktop sets none.
+    let checkBody = null;
+    function refused(job, t) {
+        if (!checkBody || !job.json || t === job.snap) return "";
+        try { return checkBody(job.key, job.first, t) || ""; } catch (e) { report(`checkBody ${job.key}`, e); return "bad"; }
+    }
+    const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
+    // The answer from what finished: the last snapshot ("" when nothing changed).
+    const sofar = job => {
+        const t = job.partial ?? job.snap;
+        return t === job.first ? "" : t;
+    };
+    // Handler job.i finished with r on its copy work: it counts (its plugin is still on).
+    function commit(job, r, work) {
+        const v = r !== undefined ? r : work;
+        const t = serial(job, v);
+        job.partial = job.running = null;
+        if (t === job.snap) return;
+        job.body = v; job.snap = t; job.changed = t !== job.first;
+    }
+    // Its own copy of the body for the next handler: what it changes counts only once it finished.
+    const copyFor = job => job.json ? JSON.parse(job.snap) : job.body;
 
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
         for (; job.i < job.fns.length; job.i++) {
-            if (job.over) return "";
+            if (job.over) return sofar(job);
             const [who, fn, self, o] = job.fns[job.i];
             if (job.resumed && o && !byName.get(o)?.started) continue;
+            job.partial = job.running = null;
+            const work = copyFor(job);
+            job.work = work;
             let r;
-            try { r = runAs(o, fn, self, job.body, job.info); } catch (e) { report(`${who} http ${job.key}`, e); continue; }
+            try { r = runAs(o, fn, self, work, job.info); } catch (e) {
+                report(`${who} http ${job.key}`, e);
+                if (protects(o) && protectFailed(o, job.key, "failed", job)) return "CANCEL";
+                continue;
+            }
             if (isThenable(r)) {
                 if (hostHas("wait")) {
                     const got = settleHere(r, `${who} http ${job.key}`);
-                    if (!got.done) continue;
+                    if (!got.done || got.failed) {
+                        if (protects(o) && protectFailed(o, job.key, got.failed ? "failed" : "took too long", job)) return "CANCEL";
+                        // MessageEvents: its listeners that finished still count (info.progress)
+                        if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+                        job.partial = job.running = null;
+                        continue;
+                    }
                     r = got.value;
                 } else if (hostFull() && realFn("httpDone")) {
                     job.wait = r;
@@ -1607,19 +1858,20 @@
                         laterTold.add(who);
                         console.warn(`[${who}] http ${job.key}: an answer that comes later needs a host that waits or answers later; left out`);
                     }
+                    job.partial = job.running = null;
                     continue;
                 }
             }
-            const step = httpStep(job, who, r);
+            const step = httpStep(job, who, r, work);
             if (step !== undefined) return step;
         }
-        if (!job.changed) return "";
-        return typeof job.body === "string" && !job.json ? job.body : JSON.stringify(job.body);
+        return sofar(job);
     }
     // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
-    function httpStep(job, who, r) {
+    function httpStep(job, who, r, work) {
         if (r === CANCEL && job.key.startsWith("res:")) {
             console.warn(`[${who}] http ${job.key}: a response can't be cancelled; left as it is`);
+            job.partial = job.running = null;
             return undefined;
         }
         if (r === CANCEL) {
@@ -1627,20 +1879,32 @@
             console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
             return "";
         }
-        if (r !== undefined) { job.body = r; job.changed = true; }
+        const why = refused(job, serial(job, r !== undefined ? r : work));
+        if (why) {
+            console.warn(`[${who}] http ${job.key}: what it made of it can't be sent (${why}); left out`);
+            const f = job.fns[job.i], by = f && guards(f) ? protects(f[3]) ? f[3] : who : null;
+            if (by && protectFailed(by, job.key, "made something of it that can't be sent", job)) return "CANCEL";
+            // MessageEvents: up to its last listener that made something that can be sent
+            if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+            job.partial = job.running = null;
+            return undefined;
+        }
+        commit(job, r, work);
+        const by = job.fns[job.i]?.[3];
+        if (protects(by)) job.saw.push(by);
         return undefined;
     }
 
     // A promise waited for inside the request (the desktop core): its jobs and network callbacks run
     // here (runJobs, waitIO). { done, value }; not done after 5 s.
     function settleHere(v, where) {
-        let value, done = false;
-        v.then(r => { value = r; done = true; }, e => { done = true; report(where, e); });
+        let value, done = false, failed = false;
+        v.then(r => { value = r; done = true; }, e => { done = failed = true; report(where, e); });
         N.runJobs();
         const until = Date.now() + 5000;
         while (!done && Date.now() < until) N.waitIO(50);
         if (!done) console.warn(`${where}: no answer within 5 s; left out`);
-        return { done, value };
+        return { done, value, failed };
     }
 
     // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
@@ -1654,13 +1918,22 @@
             if (entry.done) return;
             entry.done = job.over = true;
             entry.answer = answer;
+            entry.saw = job.saw;
+            entry.failed = job.failed;
             timerApi.clear(entry.timer);
             flushLater(q);
         };
         entry.timer = timerApi.setTimeout(() => {
             if (entry.done) return;
-            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; Discord's original is sent`);
-            finish("");
+            // The one at work now loses its changes; what finished before it stays. A protecting one
+            // that hasn't finished (at work, or not even started) counts as failed.
+            const g = unguarded(job);
+            if (g) {
+                const o = protects(job.running) ? job.running : (protects(g[3]) ? g[3] : (job.running ?? g[0]));
+                if (protectFailed(o, job.key, "took too long", job)) return finish("CANCEL");
+            }
+            console.warn(`http ${job.key}: no answer within ${LATER_MS / 1000} s; sent with the changes that were done`);
+            finish(sofar(job));
         }, LATER_MS);
         if (out === LATER) waitLater(job, entry, finish); else finish(out);
         return JSON.stringify({ pending: n });
@@ -1669,15 +1942,24 @@
         const p = job.wait;
         job.wait = null;
         const [who, , , o] = job.fns[job.i];
+        const work = job.work;
         const go = (r, failed) => {
-            if (entry.done) return;   // too late: the original was answered
+            if (entry.done) return;   // too late: the host has its answer
             job.resumed = true;
             let out;
-            if (failed) report(`${who} http ${job.key}`, r);
-            else if (!o || byName.get(o)?.started) out = httpStep(job, who, r);
+            if (failed) {
+                report(`${who} http ${job.key}`, r);
+                const by = job.running ?? o;
+                if (protects(by) && protectFailed(by, job.key, "failed", job)) out = "CANCEL";
+                else if (job.partial !== null) {   // MessageEvents: the listeners that finished count
+                    job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first;
+                }
+                if (out === undefined) job.partial = job.running = null;
+            } else if (!o || byName.get(o)?.started) out = httpStep(job, who, r, work);
+            else job.partial = job.running = null;   // switched off meanwhile: its copy is dropped
             if (out === undefined) {
                 job.i++;
-                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = ""; }
+                try { out = runHttp(job); } catch (e) { report(`http ${job.key}`, e); out = sofar(job); }
             }
             if (out === LATER) waitLater(job, entry, finish); else finish(out);
         };
@@ -1690,6 +1972,8 @@
         if (!list) return;
         while (list.length && list[0].done) {
             const e = list.shift();
+            saw = e.saw;
+            failed = e.failed;
             try { N.httpDone(e.n, e.answer); } catch (err) { report("httpDone", err); }
         }
         if (!list.length) laterQueues.delete(q);
@@ -1709,9 +1993,17 @@
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
+        set noteOwner(fn) { noteOwner = fn; },
+        // For a host that starts the runtime again (a reset on phones): the numbers of answers that come later
+        // go on from here, so a client that still waits never takes a new one for its own.
+        set laterFrom(n) { laterSeq = n; },
+        set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,
+        // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
+        // protects, and what to do when it failed or ran out of time (true: don't send).
+        protects, protectFailed,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.
@@ -1742,12 +2034,16 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
+                // Only for a host that draws the settings itself: which of Discord's rows it can hide.
+                ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                // The settings with `secret: true`, also hidden ones. A phone keeps them in its keychain.
+                secrets: Object.entries(p.settings?.def ?? {}).filter(([, d]) => d?.secret === true).map(([key]) => key),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),
@@ -1758,7 +2054,7 @@
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
                     .map(([key, d]) => ({
                         key, type: d.type, description: d.description ?? "", default: defaultOf(d) ?? null,
-                        choices: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
+                        options: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
@@ -1829,17 +2125,32 @@
             if (!fns.length) return "";
             let frame;
             try { frame = JSON.parse(frameText); } catch (e) { report(`intercept ${type}: bad frame`, e); return ""; }
-            let token;   // only here: no object a handler gets ever holds it
+            // Taken out before any handler runs, and only here: what handlers get, also after a failure, is
+            // always made from own, never again from frameText.
+            let token, own = null;
             if (outgoing && frame.d && typeof frame.d === "object" && typeof frame.d.token === "string") {
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
+                own = JSON.stringify(frame.d);
             }
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
+            // What a handler that fails had changed so far goes: the next one gets the payload as it was before.
+            // In a big frame (READY with all servers) that would cost a copy after each handler, so there the
+            // changes of the ones before go too, and Discord's own frame is what is left.
+            let changed = false, good = null;
+            const keeps = frameText.length <= BIG_FRAME;
+            const undo = (who, e) => {
+                report(`${who} gateway ${type}`, e);
+                changed = good !== null;
+                frame.d = changed ? JSON.parse(good) : own !== null ? JSON.parse(own) : JSON.parse(frameText).d;
+            };
+            for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) { undo(who, e); continue; }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
-                if (r !== undefined) { frame.d = r; changed = true; }
+                if (r === undefined) continue;
+                if (keeps && i < fns.length - 1) try { good = JSON.stringify(r) ?? good; } catch (e) { undo(who, e); continue; }   // nothing that can be sent
+                frame.d = r;
+                changed = true;
             }
             if (!changed) return "";   // native sends the frame it had, byte for byte
             if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
@@ -1859,6 +2170,9 @@
         // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
         // came, without any handler's changes (never half changed), and that is logged.
         // A handler may also return a promise (an answer from the network): see httpBody.
+        saw: () => [...saw],
+        failed: () => failed,
+        quiet(on) { quiet = !!on; },
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";
             if (key.startsWith("url:")) return rewriteUrl(key, path);
@@ -1992,6 +2306,20 @@
             return "";
         },
 
+        // The name above a reply: the first started plugin's messageReplyName(answered, name, reply) answer.
+        // answered: { id, channel_id, guild_id, author: { id } }, reply: { id, timestamp }. "" keeps Discord's name.
+        messageReplyName(answeredJson, name, replyJson) {
+            const answered = JSON.parse(answeredJson), reply = JSON.parse(replyJson);
+            for (const p of plugins) {
+                if (!p.started || typeof p.messageReplyName !== "function") continue;
+                try {
+                    const r = runAs(p.name, p.messageReplyName, p, answered, name, reply);
+                    if (typeof r === "string" && r && r !== name) return r.slice(0, 200);
+                } catch (e) { report(`${p.name} messageReplyName`, e); }
+            }
+            return "";
+        },
+
         // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.
         guildOwner(id) {
             return String(globalThis.__cinder.guildOwnerId?.(id) ?? "");
@@ -2079,7 +2407,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu,
+        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

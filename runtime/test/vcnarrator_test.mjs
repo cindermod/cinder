@@ -135,4 +135,17 @@ try { Plugin.stop(); } catch (e) { stopThrew = e; }
 check("a native narrator without stop (older build): stopping is fine", stopThrew, null);
 globalThis.VencordNative = realNative;
 
+// A phone, where Cinder doesn't see what Discord sends: the toggle comes back from the gateway.
+const has = C.host.has;
+C.host.has = f => f !== "gateway.send" && has(f);
+Plugin.settings.store.muteMessage = "muted";
+Plugin.settings.store.unmuteMessage = "unmuted";
+Plugin.settings.store.deafenMessage = "deafened";
+vs(ME, null); vs(ME, VC1); texts();
+check("your own mute, from the gateway", (vs(ME, VC1, { self_mute: true }), texts()), ["muted"]);
+check("nothing changed, nothing said", (vs(ME, VC1, { self_mute: true }), texts()), []);
+check("deafen", (vs(ME, VC1, { self_mute: true, self_deaf: true }), texts()), ["deafened"]);
+check("another device of yours isn't said", (vs(ME, VC1, { session_id: "phone" }), texts()), []);
+C.host.has = has;
+
 done();

@@ -6,9 +6,9 @@ import { check, done, ok } from "./harness.mjs";
 
 const round = async p => { for (let i = 0; i < 5; i++) await p.settle(); };
 const start = async (plugins = [], options = {}) => {
-    const box = makeBox(), d = makeDiscord(), system = others(options.system);
+    const { without, ...more } = options, box = makeBox(), d = makeDiscord({ without }), system = others(options.system);
     for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait", "image.inline"]) delete system[id];
-    const p = await startPhone({ plugins, ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
+    const p = await startPhone({ plugins, ...more, system, discord: { ...d.files, ...box.files, ...options.files } });
     p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, session_id: "x", private_channels: [{ id: "1", type: 1, recipient_ids: ["20"] }, { id: "2", type: 1, recipient_ids: ["21"] }] } }));
     p.C.setSelected("1");
     const shown = [];   // what a command shows only the user
@@ -156,7 +156,7 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     const next = async () => { for (let i = 0; i < 3; i++) { p.tick(500); await round(p); } };
     await next();
     const buttons = () => chat.root.all("Pressable").filter(b => b.children[0]?.type === "View");
-    ok("Discord's own is first, ours after it", chat.root.tree()[0].children[0].type === "Actions" && buttons().length === 1, JSON.stringify(chat.root.tree()));
+    ok("one row: Discord's own first, ours after it", chat.root.all("View")[0].props.style.flexDirection === "row" && chat.root.all("View")[0].children[0].type === "Actions" && buttons().length === 1, JSON.stringify(chat.root.tree()));
     check("they are Discord's buttons, with what they are for", [buttons()[0].all?.length, buttons()[0].props.accessibilityLabel, chat.root.all("ActionButton").length], [undefined, "Enable Silent Typing", 2]);
     buttons()[0].props.onPress();
     await next();
@@ -195,13 +195,16 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     check("silent after a tap, not before", box.sent.map(([, m, o]) => [m.content, (o.flags ?? 0) & 4096]), [["loud", 0], ["quiet", 4096]]);
     check("nothing went wrong", [p.failed, p.log.filter(l => l.startsWith("error"))], [[], []]);
 }
-{   // ---- a plugin's own icon, before Discord can draw it and after ----
-    for (const [what, svg] of [["letters", undefined], ["its own icon", () => ({ Svg() { }, Path() { }, SvgXml: "SvgXml" })]]) {
-        const { box, p } = await start(["sendTimestamps"], { files: svg ? { "npm:svg": svg } : {} });
-        const chat = box.open(p, "1");
-        for (let i = 0; i < 3; i++) { p.tick(500); await round(p); }
-        const [drawn] = chat.root.all("SvgXml");
-        check(what, svg ? [drawn?.props.xml.startsWith("<svg"), drawn?.props.width, drawn?.props.color] : chat.root.all("Text").map(t => t.children[0]), svg ? [true, 20, "tint"] : ["In"]);
-    }
+{   // ---- a plugin's own icon, in a Discord that can't draw it (phone_icons_test.mjs has the others) ----
+    const { box, p } = await start(["sendTimestamps"], { without: ["npm:svg"] });
+    const chat = box.open(p, "1");
+    for (let i = 0; i < 3; i++) { p.tick(500); await round(p); }
+    check("letters", chat.root.all("Text").map(t => t.children[0]), ["In"]);
+}
+{   // ---- the first "/" after a start, before Discord has loaded the part that sends ----
+    const box = makeBox();
+    const { p } = await start(["silentTyping"], { files: { [PATHS.send]: [box.files[PATHS.send], [], "lazy"] } });
+    await round(p);
+    check("not ready, and listed all the same", [p.state("commands"), box.list(p).map(c => c.name).includes("silenttype")], ["starting", true]);
 }
 done();

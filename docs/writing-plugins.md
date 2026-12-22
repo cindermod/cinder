@@ -97,6 +97,11 @@ Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher
 `native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
 text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
+Phoenix's feature experiments (Windows): a plugin can't force one itself. Core keeps a fixed list
+(`core/experiment_override.h`: experiment, plugin, value), answered while that plugin is on once its
+`native.cpp` calls `experiment_overrides_install()` (`core/experiments.h`; see
+`plugins/pictureInPicture`). Adding to the list is a change to SECURITY.md's experiment overrides:
+ask first; ids about access, rollouts or eligibility are refused.
 
 ## Testing
 
@@ -192,7 +197,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/constants` | `Devs` (any name works) |
 | `@utils/Logger` | `Logger` |
 | `@utils/clipboard` | `copyToClipboard`, `copyWithToast` |
-| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again), ... |
+| `@utils/misc` | `sleep`, `pluralise`, `openUrl`, `requestRedraw` (Cinder: redraw Phoenix so hooks are asked again; on phones also the entries of an open menu), ... |
 
 `RestAPI.get/post/put/patch/del({ url, query, body })` sends a Discord API request through
 Phoenix's own client (its headers, rate limits and retries; Cinder never reads the token) and
@@ -327,6 +332,11 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
   (`CUSTOM` settings) is saved when it is changed in place, as with Vencord's SettingsStore:
   `settings.store.list[id] ??= []`, `.push(...)`, `delete ...`.
+  A `STRING` with `secret: true` is a key or a password: `{ type: OptionType.STRING, secret: true, ... }`.
+  You use it like any other. Phones show it as a password and keep it in the keychain. Don't put
+  one into DataStore, a log or an error.
+- `keepsData: true` (Cinder only): the plugin saves data that stays when it is switched off, and its
+  page on phones says so. Not needed with DataStore or a `CUSTOM` setting, which are found by themselves.
 - `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup). After `stop()`
   the plugin's timers are cleared (see "Timers belong to their plugin").
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
@@ -353,6 +363,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   disabled at the ends). Each click closes the menu, as Phoenix's items do: no dragging. `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
+- Taking one of Phoenix's stock items out of `children` hides it. Report, Copy ID, and items about safety
+  or blocked users always stay. Name the ids in `hidesMenuItems: ["edit", "reply"]` as well: on a phone the
+  plugin's settings then say "This plugin hides: edit, reply", and it can hide nothing else there.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
   (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
@@ -529,6 +542,27 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `FluxDispatcher.dispatch({ type, ... })` hands Phoenix a gateway event that the server never
   sent (e.g. a `MESSAGE_UPDATE` to change how a message looks locally). As in Vencord, Cinder's own
   stores and `FluxDispatcher.subscribe` / plugin `flux` handlers see it too.
+
+### The same file on phones
+
+There is nothing to add for phones and no list to put the plugin on. The build finds out from the file what the
+plugin needs (`docs/mobile-plugins.md`). Where a phone lacks something, the settings page of the plugin says so, and a
+plugin that nothing can start there can't be switched on. Three fields help:
+
+- `requires: ["message.send"]`: what the plugin makes no sense without. Write it when the plugin has a `start()`:
+  that counts as a way to start it, whatever is missing. The names are in `docs/host-contract.md`, "All features".
+  If one of several is enough, put those in a list of their own: `requires: ["rest", ["menu.user", "menu.guild"]]`.
+  A name that Cinder doesn't know keeps the plugin off, on desktop too, where such a name used to be ignored. If a plugin
+  of your own is suddenly off after an update, look at its page: it names the unknown word ("A mistake in this plugin's
+  file: there is no feature "menu.server" to require"), and the log has the same line.
+- `protects: ["file names"]`: only for a plugin that keeps something private. It runs before the others, and what it
+  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `message text`,
+  `typing`, `tracking` (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build.
+- `choices: { "gifs.tap": "insert" }`: Discord decides one thing differently while the plugin is on, without any code
+  for a system. `docs/host-contract.md`, "Choices", has the list. So far only phones read it. (The values of a
+  select setting are something else: its `options`, as in Vencord.)
+
+`native.cpp` runs on desktop only. Ask before you call it (`Native?.go()`), then the rest of the plugin runs on phones.
 
 ### Not available (Phoenix is not a web app)
 `patches` (webpack find/replace), React components (JSX becomes Cinder elements, see above),

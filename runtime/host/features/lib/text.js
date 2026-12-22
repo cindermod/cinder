@@ -7,8 +7,18 @@
 const START = "\uE0C1", END = "\uE0C2";
 const pictures = [], numbers = new Map();
 const LIMIT = 2000;   // different pictures; more would be a plugin that makes a new one each time
+let shown = true;
+
+// What a plugin says for a place that shows only words: every picture is its label there, as on a desktop
+// build that can't draw icons.
+export function inWords(make) {
+    const before = shown;
+    shown = false;
+    try { return make(); } finally { shown = before; }
+}
 
 export function mark(picture) {
+    if (!shown) return "";
     const text = JSON.stringify(picture);
     if (!numbers.has(text)) {
         if (pictures.length >= LIMIT) return "";
