@@ -38,9 +38,10 @@ function create(cinder) {
     const wanted = () => parts.some(p => p.wanted());
 
     function asPlugin(record, guildId) {
-        if (!messages.has(record)) {
-            const message = messageOf(record, { guild_id: guildId });
-            for (const e of message.embeds) delete e.content_scan_version;
+        const all = !!cinder.contents(), known = messages.get(record);
+        if (!known || !known.bare !== all) {
+            const message = messageOf(cinder, record, { guild_id: guildId });
+            for (const e of message.embeds || []) delete e.content_scan_version;
             // When it was written: MessageLatency compares it with the id.
             if (/^\d+$/.test(record.nonce)) message.nonce = String(record.nonce);
             messages.set(record, message);
@@ -56,9 +57,10 @@ function create(cinder) {
             if (!data || !record || !record.author || data.id !== record.id) return false;
             const before = {};
             for (const f of FIELDS) if (f in data) before[f] = data[f];
-            row = { id: data.id, record, message: asPlugin(record, data.guildId), theme: look, before };
+            row = { id: data.id, record, theme: look, before };
             drawn.set(data, row);
         }
+        row.message = asPlugin(row.record, data.guildId);   // whether a plugin reads messages can have changed
         const next = Object.assign({}, row.before);
         for (const part of parts) {
             if (!part.wanted()) continue;

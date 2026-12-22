@@ -2,6 +2,7 @@
 // own data isn't touched. Where they come from is in lib/gateway.js.
 import list from "../gateway.json";
 import { makeFilter } from "../gateway.mjs";
+import { head } from "../message.mjs";
 import { find, steps } from "./lib/gateway.js";
 import { server } from "./lib/server.js";
 
@@ -12,7 +13,8 @@ export default cinder => {
         if (type === "READY") ready();
         // READY always goes through the filter: that is where it learns which session is this device's.
         if (wanted && !wanted.has(type) && type !== "READY") return;
-        const d = pick(type, data);
+        let d = pick(type, data);
+        if (d && list.events[type] === "message" && !cinder.contents()) d = head(d);
         if (d !== undefined) cinder.post("event", type, JSON.stringify({ d }));
     };
     // Discord's stores hold what they had in the cache until Discord has worked through READY.

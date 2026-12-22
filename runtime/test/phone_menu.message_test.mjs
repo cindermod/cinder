@@ -16,7 +16,7 @@ const record = (id, content, more = {}) => ({
 });
 const start = async (plugins, options = {}) => {
     const d = makeDiscord(options.discord);
-    const p = await startPhone({ plugins, discord: { ...d.files, ...options.files }, system: others() });
+    const p = await startPhone({ reads: true, plugins, discord: { ...d.files, ...options.files }, system: others() });
     return { d, p, show: (message, key = "MessageLongPressActionSheet") => d.show(p, SHEET, { message, channel }, key) };
 };
 
@@ -202,7 +202,7 @@ const hider = p => (name, says, ids) => {
     check("what either hides is gone; reporting and ids never", await gone(), ["Reply", "Pin Message", "Remove Bookmark"]);
     drop("B", [], ["pin", "delete"]);
     check("a plugin that doesn't say so hides nothing", [await gone(), await gone()], [["Reply"], ["Reply"]]);
-    check("and is told once", p.log.filter(l => l.includes("hidesMenuItems")), ["info [host] menu.message: B 2: pin, delete stays in the menu, because hidesMenuItems doesn't name it"]);
+    check("and is told once", p.log.filter(l => l.includes("hidesMenuItems")), ["info [host] menu.message: B 3: pin, delete stays in the menu, because hidesMenuItems doesn't name it"]);
     const keep = TEXTS["5IEsGx"];
     delete TEXTS["5IEsGx"];   // a Discord with another key for it: the row is there, under the old text
     d.full = false;

@@ -5,7 +5,7 @@ import { check, done, ok } from "./harness.mjs";
 import { hide, MAKE, mayAsk, SEE } from "../host/routes.mjs";
 
 const start = async (server, options = {}) => {
-    const p = await startPhone({ ...options, discord: { ...server.modules, ...options.discord } });
+    const p = await startPhone({ reads: true, ...options, discord: { ...server.modules, ...options.discord } });
     p.crossed = watch(p);
     // A refusal that a test looks at later isn't an unhandled one.
     p.rest = Object.fromEntries(Object.entries(p.shim("@webpack/common").RestAPI).map(([m, fn]) => [m, o => { const r = fn(o); r.catch(() => { }); return r; }]));

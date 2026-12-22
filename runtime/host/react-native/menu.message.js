@@ -26,7 +26,7 @@ export default cinder => ({
         const hooked = hook(cinder, exports, "default", (tree, { message, channel }) => {
             // A message that is still being sent, or wasn't, has no id of Discord's yet.
             if (!message || message.state === "SENDING" || message.state === "SEND_FAILED") return undefined;
-            return edit(cinder, tree, ui(cinder).part("ActionSheet"), sheet => hiding(cinder, messageOf(message, channel), sheet, ROWS));
+            return edit(cinder, tree, ui(cinder).part("ActionSheet"), sheet => hiding(cinder, messageOf(cinder, message, channel), sheet, ROWS));
         });
         if (hooked) cinder.ready(); else cinder.missing();
     },
