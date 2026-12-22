@@ -57,10 +57,8 @@ export function makeLists(given = {}) {
             get View() { return "View"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; }, get Text() { return "RNText"; },
             get StyleSheet() { return { absoluteFill: { position: "absolute" }, flatten }; }, get AppState() { return { currentState: "active", addEventListener() { } }; }, get Linking() { return {}; },
         }),
-        "npm:svg": () => ({ Svg: "Svg", Path: "Path", SvgXml: ({ xml, ...p }) => { if (state.badSvg) throw Error("not an svg"); return jsx("Svg", { ...p, xml }); } }),
         ...Object.fromEntries(["Crown", "Lock"].flatMap(n => [[`npm:asset-${n}`, () => ({ asset: n })], icon(n)])),
         [TOKENS]: () => ({ default: { colors: Object.fromEntries(["BACKGROUND_SURFACE_HIGH", "BACKGROUND_SURFACE_HIGHEST", "TEXT_FEEDBACK_WARNING", "TEXT_MUTED"].map(c => [c, { token: c }])), space: {}, radii: {}, shadows: {} } }),
-        "design/tokens/native/useToken.tsx": () => ({ useToken: t => typeof t === "string" ? { "text-subtle": "#aaaaaa", "text-muted": "#888888" }[t] ?? "#bbbbbb" : "#ffbb00" }),
         "modules/a11y/AccessibilityStore.tsx": () => { class Store { get roleStyle() { return state.roleStyle; } } return { default: new Store() }; },
         "modules/user_settings/ThemeStore.tsx": () => { class Store { get theme() { return state.theme; } } return { default: new Store() }; },
         "stores/UserStore.tsx": () => { class Store { getUser(id) { return user(id); } } return { default: new Store() }; },
@@ -116,7 +114,31 @@ export function makeLists(given = {}) {
             return jsx("View", { collapsable: false, children: jsxs(r("design/void/Pressables/native/Pressables.tsx").PressableHighlight, { accessibilityRole: "button", accessibilityLabel: `${channel.name}, unread`, onPress() { }, onLongPress() { },
                 children: [jsx("Nameplate", {}), false, jsx("Avatar", {}), jsx(r(PATHS.dm).default, { channel })] }) });
         } }),
-        [`${CHATS}Messages.tsx`]: r => ({ default: memo(function Messages() { count("Messages"); return jsx(Rows, { name: "dms", rows: state.dms.map(c => () => jsx(r(PATHS.dmRow).default, { channel: channelOf(c) })) }); }) }),
+// Discord's order: its own favorites, then by last message. state.dms is in that order.
+        [`${CHATS}useMessagesData.tsx`]: () => ({ MessagesDataSections: { FavoriteChannels: 0, Channels: 1, Separator: 2, 0: "FavoriteChannels", 1: "Channels" }, default: function useMessagesData() {
+            const [, again] = React.useState(0);
+            self.redrawChats = () => again(n => n + 1);
+            return React.useMemo(() => {
+                const [channelFavorites, channels] = [true, false].map(f => state.dms.filter(c => !!c.favorite === f).map(c => ({ channelId: c.id, isFavorite: f })));
+                return { channelFavorites, channels, showFullscreenEmptyState: false, sections: [channelFavorites.length, channels.length, 0, 0, 0] };
+            }, [state.dms]);
+        } }),
+        [`${CHATS}items/MessagesItemChannel.tsx`]: r => {
+            const Item = memo(function MessagesItemChannel({ channelId, placeholderHeight, row }) {
+                const c = state.dms.find(d => d.id === channelId);
+                return c ? jsx(r(PATHS.dmRow).default, { channel: channelOf(c) }) : jsx("Placeholder", { height: placeholderHeight, row });
+            });
+            const of = name => memo(({ [name]: function MessagesItem(p) { React.useState(false); return jsx(Item, { ...p }); } })[name]);
+            return { MessagesItemChannelFast: of("Fast"), MessagesItemChannelFlash: of("Flash"), MessagesItemChannelLegend: of("Legend"), getMessagesItemChannelSizes() { } };
+        },
+        // state.list: which of Discord's three lists. Two of them first make one list of all sections.
+        [`${CHATS}Messages.tsx`]: r => ({ default: memo(function Messages() {
+            count("Messages");
+            const data = r(`${CHATS}useMessagesData.tsx`).default(), Item = r(`${CHATS}items/MessagesItemChannel.tsx`)[`MessagesItemChannel${state.list ?? "Fast"}`];
+            const { FavoriteChannels: F, Channels: C } = r(`${CHATS}useMessagesData.tsx`).MessagesDataSections;
+            const rows = [[data.channelFavorites, data.sections[F]], [data.channels, data.sections[C]]].flatMap(([list, n]) => Array.from({ length: n }, (_, row) => () => jsx(Item, { channelId: list[row].channelId, placeholderHeight: 52, row })));
+            return jsx(Rows, { name: "dms", rows });
+        }) }),
 
         // ---- channels ----
         [`${SIDEBAR}BaseChannelItem.tsx`]: r => ({
