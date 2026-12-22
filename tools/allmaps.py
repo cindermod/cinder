@@ -952,18 +952,28 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
     room, numbers, say = mapsetup.Room(args.jobs), {id(t): i for i, t in enumerate(todo, 1)}, threading.Lock()
     memory = {id(t): mapsetup.needs(t, state) for t in todo}      # before anything runs: the caller adds to state
 
+    def loads(*what):
+        room.go_on()
+        got = download(*what)
+        room.go_on()                                  # before it is unpacked
+        return got
+
+    def scans(*what):
+        room.go_on()
+        return run_worker(*what)
+
     def one(t):
         with room.take(memory[id(t)]) as tight:
             with say:
                 log(f"[{numbers[id(t)]}/{len(todo)}] {_short(t)}: {t['why']}"
                     + (" (there is less free memory than it needs, so it will be slow)" if tight else ""))
-            return make(t, root, run, args, download, run_worker)
+            return make(t, root, run, args, loads, scans)
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
         try:
             waiting = {pool.submit(one, t): t for t in todo}
             for done in concurrent.futures.as_completed(waiting):
                 yield waiting[done], done.result()
-        finally:                                      # an error or Ctrl+C: what runs ends, nothing else begins
+        finally:                                      # an error or Ctrl+C: the step that runs ends, no other one begins
             room.close()
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -1076,8 +1086,7 @@ def doctor(args, log=print, poll=dm.poll):
     """What this machine has. Returns 0 when everything Discord offers and Cinder can scan could be made
     here, else 1."""
     root = Root(args.root)
-    if args.install:
-        mapsetup.install((lambda text: log(text) or True) if args.yes else _ask, log)
+    installed = not args.install or mapsetup.install((lambda text: log(text) or True) if args.yes else _ask, log)
     state, can = root.state(), []
     for platform, arch in ORDER:
         try:
@@ -1096,8 +1105,10 @@ def doctor(args, log=print, poll=dm.poll):
     small = min(mapsetup.needs(t, state) for t in can)
     log(f"\nScans at once with the memory that is free now: up to {max(1, min(room.jobs, (free - mapsetup.SPARE) // small))}.")
     good = all(ok is not False for ok, _, _ in found)
-    log("Everything is here." if good else "Not everything is here" + ("." if args.install else ": python tools/allmaps.py doctor --install offers what it can."))
-    return 0 if good else 1
+    if not installed:
+        log("Something that was to be installed didn't work: see above.")
+    log(("Everything that is needed is here." if not installed else "Everything is here.") if good else "Not everything is here" + ("." if args.install else ": python tools/allmaps.py doctor --install offers what it can."))
+    return 0 if good and installed else 1
 
 
 def _with_ai(root, args, log=_say, **kw):
