@@ -166,6 +166,9 @@ function handlers(p, clicks) {
     return { click, ptr: ptr ? 1 : 0, hv: hv ? 1 : undefined };
 }
 
+// A phone host gets a few fields more. Desktop's trees stay as they are.
+const forPhone = () => !!C.host?.full?.();
+
 // Plain text runs (a string or number child, or an unstyled inline element holding only those),
 // marked with a Symbol so the description sent to the native side stays the same. Icons are text
 // runs too (their marker) but are not marked.
@@ -246,7 +249,9 @@ function convert(node, out, clicks) {
         !/^(nowrap|pre)$/.test(String(s.whiteSpace ?? ""));
     const dir = s.display === "flex" ? (String(s.flexDirection ?? "row").startsWith("column") ? "col" : "row")
         : inlineKids && !textBlock ? "row" : "col";
-    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined });
+    // label: only for a phone host, whose own buttons have one that is read out.
+    const label = click && forPhone() && typeof p["aria-label"] === "string" ? p["aria-label"] : undefined;
+    out.push({ t: "div", dir, st, click, ptr: hd?.ptr, hv: hd?.hv, c: kids, inline: INLINE.has(type) ? 1 : undefined, label });
 }
 
 // An icon for a host that draws elements itself (cinder.js hostFull): a text of its label ("" without one)
