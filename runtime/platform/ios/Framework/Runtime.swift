@@ -73,7 +73,7 @@ import Combine
         if status.state == "never" { return ["Not available on this platform"] }
         return (status.missing + status.without).map { id in
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
-        } + (status.overruled ?? [])
+        } + (status.notes ?? [])
     }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
 

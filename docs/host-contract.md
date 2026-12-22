@@ -93,6 +93,7 @@ choices: { "links.trusted": () => settings.store.domain }   // depends on an opt
 - The client keeps the values. Discord's code reads one where it decides, so nothing waits or is asked while Discord draws or the user types.
 - A new choice needs an entry under `choices` in `contract.json` and the place in Discord that reads it, `react-native/hook.<name>.js` with `choice("...")` from `lib/choices.js`. Several choices can belong to one place. The plugin `needs` `choices` and that hook.
 - A choice must not take away a warning that protects the user. `links.trusted` answers "You are leaving Discord" and nothing else: warnings about dangerous files and blocked sites stay.
+- Where a plugin does less on phones, a `note` in `plugins.json` says so on its page.
 
 **On desktop later:** `native.cpp` of these plugins asks "is GifPaste on" and reads its options itself. The runtime's half (`features/choices.js`, `lib/choose.js`) has nothing about phones in it. If the desktop core takes the same `set({ name: value })`, keeps the text and offers `cinder_choice("gifs.tap")`, a hook reads that instead of a plugin's name and settings. Then the C++ belongs to the place in Discord, not to one plugin, and another plugin can make the same choice.
 
