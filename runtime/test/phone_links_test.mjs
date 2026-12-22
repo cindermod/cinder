@@ -65,6 +65,27 @@ const start = async (plugins = [], { discord, system } = {}) => {
     const N = globalThis.__native;
     check("nothing else", ["/login", "/channels/30/20/../..", "https://discord.com/channels/1/2", "/users/@me", "/channels/30/20?x", "", null].map(x => N.navigate(x)), [false, false, false, false, false, false, false]);
 }
+{   // ---- a Discord that can't open one of them ----
+    const PROFILE = "modules/user_profile/native/showUserProfileActionSheet.tsx";
+    const { d, p, open } = await start([], { discord: { without: [PROFILE] } }), N = globalThis.__native;
+    check("asked for a profile: nobody knows yet, so true", N.navigate("/users/8"), true);
+    await p.settle();
+    check("it can't: the page opens in Discord's browser, not the system's", d.log, [["browser", "in-app", "https://discord.com/users/8"]]);
+    d.log.length = 0;
+    check("from then on it is known, for profiles only", [N.navigate("/users/9"), N.navigate("/channels/30/20")], [false, true]);
+    await p.settle();
+    check("and nothing opens behind the caller's back", d.log, [["go", "/channels/30/20", true]]);
+    check("a link still opens", await open("https://discord.com/users/9"), [true, ["browser", "in-app", "https://discord.com/users/9"]]);
+    ok("said once, without who it was", p.log.filter(l => l.includes("can't open users")).length === 1 && !p.log.some(l => /users\/[89]/.test(l)), p.log);
+    const broken = await start([], {});
+    broken.p.discord.r("modules/routing/router_utils.tsx").transitionTo = () => { throw Error("Discord's own"); };
+    globalThis.__native.navigate("/channels/30/20");
+    await broken.p.settle();
+    check("Discord's router fails: the same, and it is reported", [broken.d.log.at(-1), broken.p.reports.includes("navigate"), broken.p.failed], [["browser", "in-app", "https://discord.com/channels/30/20"], true, []]);
+    const again = broken.p.startDiscord(makeDiscord().files);
+    await broken.p.settle();
+    check("Discord starts again: it is asked again", [!!again, globalThis.__native.navigate("/channels/30/20")], [true, true]);
+}
 {   // ---- the channel that is open, for plugins that ask ----
     const { d, p } = await start(["keepCurrentChannel"]);
     p.C.storeFeed("READY", { user: { id: "7", username: "me" }, session_id: "s", users: [], private_channels: [], relationships: [], guilds: [{ id: "30", name: "S", roles: [], channels: [{ id: "20", type: 0, name: "general" }], threads: [], emojis: [], stickers: [], members: [] }] });
