@@ -386,13 +386,17 @@ void start_watcher(const std::wstring& exe, const std::wstring& dir) {
 // One JSON object, written by install.ps1 and the launcher. This installer needs a few strings of it
 // and changes one, so everything else in the file stays as it is. A file that is not whole (cut off)
 // is one the launcher reads as empty: it is never edited, but replaced by a complete one (settings()).
-std::string read_text(const std::wstring& path) {
+// ok: whether nothing went wrong with reading it (a missing file, or one that is in use, is not an empty one).
+std::string read_text(const std::wstring& path, bool* ok = nullptr) {
     std::string s;
+    if (ok) *ok = false;
     HANDLE f = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
     if (f == INVALID_HANDLE_VALUE) return s;
     char buf[4096];
     DWORD n = 0;
-    while (s.size() < (1u << 20) && ReadFile(f, buf, sizeof buf, &n, nullptr) && n > 0) s.append(buf, n);
+    BOOL read = TRUE;
+    while (s.size() < (1u << 20) && (read = ReadFile(f, buf, sizeof buf, &n, nullptr)) && n > 0) s.append(buf, n);
+    if (ok) *ok = read != FALSE;
     CloseHandle(f);
     return s;
 }
@@ -554,23 +558,37 @@ std::string settings(int ch, bool* as_is = nullptr) {
     return s;
 }
 
+// Both files whole, byte by byte, whatever their size. False as well when a read fails: then nobody knows.
+bool same_content(const std::wstring& a, const std::wstring& b) {
+    HANDLE f[2];
+    const std::wstring* path[2] = {&a, &b};
+    for (int i = 0; i < 2; i++)
+        f[i] = CreateFileW(path[i]->c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    bool same = f[0] != INVALID_HANDLE_VALUE && f[1] != INVALID_HANDLE_VALUE;
+    std::vector<char> buf[2] = {std::vector<char>(1 << 16), std::vector<char>(1 << 16)};
+    while (same) {
+        DWORD n[2] = {};
+        for (int i = 0; i < 2; i++) same = same && ReadFile(f[i], buf[i].data(), (DWORD)buf[i].size(), &n[i], nullptr);
+        if (!same || (n[0] == 0 && n[1] == 0)) break;
+        same = n[0] == n[1] && memcmp(buf[0].data(), buf[1].data(), n[0]) == 0;
+    }
+    for (HANDLE h : f)
+        if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    return same;
+}
+
 // Saves a file before something takes its place, as patcher/keep.py: a backup is written once, read back, and
 // never written over. As to, or to-1, to-2, ... beside it. False: not saved, and the caller changes nothing.
 bool keep_once(const std::wstring& src, const std::wstring& to) {
-    auto size = [](const std::wstring& p) {
-        WIN32_FILE_ATTRIBUTE_DATA a;
-        return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) ? ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow : ~0ull;
-    };
-    auto same = [&](const std::wstring& p) { return size(p) == size(src) && read_text(p) == read_text(src); };
     for (int n = 0; n < 1000; n++) {
         std::wstring copy = to + (n ? L"-" + std::to_wstring(n) : L"");
         if (CopyFileW(src.c_str(), copy.c_str(), TRUE)) {
-            if (same(copy)) return true;
+            if (same_content(copy, src)) return true;
             DeleteFileW(copy.c_str());   // this run's own
             return false;
         }
         if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS && !exists(copy)) return false;
-        if (same(copy)) return true;     // saved before
+        if (same_content(copy, src)) return true;     // saved before
     }
     return false;
 }
@@ -579,7 +597,9 @@ bool keep_once(const std::wstring& src, const std::wstring& to) {
 bool save_settings(int ch, const std::string& s) {
     std::wstring path = launcher_json(ch), tmp = path + L".new";
     make_dirs(cinder_home(ch));
-    bool as_is;
+    bool as_is, ok;
+    read_text(path, &ok);
+    if (!ok && exists(path)) return false;   // it cannot be read now: that does not make it a broken one
     settings(ch, &as_is);
     if (!as_is && exists(path) && !keep_once(path, path + L".broken")) return false;
     if (!write_file(tmp, (const uint8_t*)s.data(), s.size(), true) || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {

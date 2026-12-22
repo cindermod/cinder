@@ -160,6 +160,46 @@ int wmain() {
           std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|23");
     check("and the settings of the second", config(), L"{\"updates\": \"auto\"}");
 
+    // the same size and the same first MiB, only the end differs: two files, both saved whole
+    std::string big = "{\"" + std::string((1 << 20) + 5000, 'a');
+    pc("2.0.9", nullptr, nullptr);
+    first = second = true;
+    for (char end : {'1', '2', '1'}) {
+        put(L"Cinder\\launcher.json", big + end);
+        refresh();
+        first = remember_phoenix() && first;
+    }
+    std::wstring b0 = launcher_json(0) + L".broken";
+    put(L"one", big + '1');
+    put(L"two", big + '2');
+    check("two that differ after the first MiB are both saved, once", std::wstring(first ? L"saved" : L"not saved") +
+          (same_content(b0, g_top + L"\\one") ? L" one" : L"") + (same_content(b0 + L"-1", g_top + L"\\two") ? L" two" : L"") + (exists(b0 + L"-2") ? L" more" : L""), L"saved one two");
+    check("a file that is not there is the same as nothing", same_content(g_top + L"\\gone", g_top + L"\\gone") ? L"same" : L"not known", L"not known");
+
+    // every step of a recovery fails: launcher.json cannot be read; its backup cannot be read, or not written;
+    // the new file cannot be written, or not put in place. Never "saved", and what was there is still there.
+    {
+        const wchar_t* steps[] = {L"read", L"read the backup", L"write the backup", L"write the new one", L"put it in place"};
+        for (int i = 0; i < 5; i++) {
+            pc("2.0.9", nullptr, nullptr);
+            put(L"Cinder\\launcher.json", "{\"cut");
+            refresh();
+            std::wstring path = launcher_json(0);
+            HANDLE h = INVALID_HANDLE_VALUE;
+            if (i == 0) h = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (i == 1) { put(L"Cinder\\launcher.json.broken", "{\"cut"); h = CreateFileW((path + L".broken").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, 0, nullptr); }
+            if (i == 2) for (int n = 0; n < 1000; n++) CreateDirectoryW((path + L".broken" + (n ? L"-" + std::to_wstring(n) : L"")).c_str(), nullptr);
+            if (i == 3) CreateDirectoryW((path + L".new").c_str(), nullptr);
+            if (i == 4) h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);   // (no FILE_SHARE_DELETE)
+            bool ok = remember_phoenix();
+            if (h != INVALID_HANDLE_VALUE) CloseHandle(h);
+            // (a backup that cannot be read is no reason to stop: another one is written beside it)
+            check(("step fails: " + std::string(steps[i], steps[i] + wcslen(steps[i]))).c_str(),
+                  std::wstring(ok ? L"saved" : L"not saved") + (ok ? (read_text(path + L".broken-1") == "{\"cut" ? L", kept" : L", lost") : (config() == L"{\"cut" ? L", untouched" : L", changed")),
+                  i == 1 ? L"saved, kept" : L"not saved, untouched");
+        }
+    }
+
     // an escaped name is the same name
     std::string escaped = "{\"sour\\u0063e\": \"C:\\\\missing\"}";
     pc(nullptr, "2.0.8", &escaped);
