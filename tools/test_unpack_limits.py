@@ -36,8 +36,9 @@ def unpack(tmp_path, tar, end=b"\0" * 1024, name="p"):
         out = {p.relative_to(dest).as_posix(): p.read_bytes() for p in dest.rglob("*") if p.is_file()}
     except ValueError as e:
         out = str(e)
-    peak = tracemalloc.get_traced_memory()[1]
-    tracemalloc.stop()
+    finally:
+        peak = tracemalloc.get_traced_memory()[1]
+        tracemalloc.stop()                       # also after another error: the next test counts from zero
     return out, peak, sum(p.stat().st_size for p in tmp_path.rglob("*") if p.is_file())
 
 
