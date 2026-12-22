@@ -9,29 +9,81 @@ const places = new Map();   // the place of an upload -> the name it was uploade
 
 const ending = name => { const m = /\.[A-Za-z0-9]{1,8}$/.exec(name); return m ? m[0] : ""; };
 
+const base = name => name.slice(0, name.length - ending(name).length);
+// Discord hides a picture until it is tapped when its name starts with this. That mark is the user's, and stays whatever
+// name the file gets: without it, everybody would see what was hidden.
+const SPOILER = "SPOILER_";
+const markOf = name => name.startsWith(SPOILER) ? SPOILER : "";
+const unmarked = name => name.slice(markOf(name).length);
+
 // What a plugin named a file stays in Discord's own object, so the user sees it. Only the ending follows, when Discord
-// converts a picture or a video.
+// converts a picture or a video, and the mark of a spoiler, when the user sets it or takes it away.
 export function rename(file, name) {
-    const device = file.filename, base = name.slice(0, name.length - ending(name).length);
-    let now = name;
+    const device = file.filename;
+    let now = markOf(device) + unmarked(name);
     Object.defineProperty(file, "filename", {
         configurable: true, enumerable: true, get: () => now,
-        set(next) { if (typeof next === "string" && next !== device && ending(next)) now = base + ending(next); },
+        set(next) {
+            if (typeof next !== "string" || next === device) return;
+            const own = unmarked(now);
+            if (base(unmarked(next)) === base(own)) now = next;
+            else now = (markOf(next) || markOf(now)) + (ending(next) ? base(own) + ending(next) : own);
+        },
     });
 }
 
-// The user wants this one message sent although its files keep their names, so their uploads may go too: each once, in this
-// channel, and until the message itself has gone. Never saved, and for two minutes at most.
-let passes;   // { channel, names, until }
-export const pass = (channel, names) => { passes = names.length ? { channel, names: [...names], until: Date.now() + 120000 } : undefined; };
-export const endPass = channel => { if (passes && passes.channel === channel) passes = undefined; };
-export function mayPass(channel, names) {
-    if (!passes || passes.channel !== channel || Date.now() > passes.until || !names.length) return false;
-    const left = [...passes.names];
-    for (const n of names) { const at = left.indexOf(n); if (at < 0) return false; left.splice(at, 1); }
-    passes.names = left;
-    return true;
+// "Send anyway": this one message goes although its files keep their names, so their uploads may go too. That belongs to
+// the file, not to its name: another one can have the same, and Discord may convert this one first and name it anew. So
+// the file's own name has a number in it that nobody sees, for as long as the pass is good. clear() takes it out of every
+// request before anything else looks at it. Each counts once, for two minutes at most, and is never saved.
+const NUMBER = /\u2063([\u2061\u2062]+)\u2063/;
+const passes = new Map();   // number -> { until }
+let count = 0;
+export function pass(files) {
+    passes.clear();   // the one before is over
+    for (const file of files) {
+        if (places.has(file.uploadedFilename)) continue;   // there already
+        const number = ++count, sign = `\u2063${number.toString(2).replace(/0/g, "\u2061").replace(/1/g, "\u2062")}\u2063`;
+        let name = file.filename;
+        try {
+            Object.defineProperty(file, "filename", {
+                configurable: true, enumerable: true,
+                get: () => passes.has(number) ? base(name) + sign + ending(name) : name,
+                set(next) { name = typeof next === "string" ? next.replace(NUMBER, "") : next; },
+            });
+            passes.set(number, { until: Date.now() + 120000 });
+        } catch (e) { /* it is asked about once more */ }
+    }
 }
+const numberIn = name => { const m = NUMBER.exec(name); return m ? parseInt(m[1].replace(/\u2061/g, "0").replace(/\u2062/g, "1"), 2) : undefined; };
+// A request's body without those numbers: { body, passed }. passed: it asks for places, and all its files have a pass,
+// which is used up with that.
+export function clear(body, upload) {
+    if (!isObject(body) && typeof body !== "string") return { body, passed: false };
+    const numbers = [];
+    let names = 0;
+    const look = (v, depth) => {
+        if (typeof v === "string") {
+            const n = NUMBER.test(v) ? numberIn(v) : undefined;
+            if (n === undefined) return v;
+            numbers.push(n);
+            return v.replace(NUMBER, "");
+        }
+        if (!isObject(v) || depth > 8) return v;
+        if (typeof v.filename === "string") names++;
+        let copy = v;
+        for (const k of Object.keys(v)) {
+            const y = look(v[k], depth + 1);
+            if (y !== v[k]) { if (copy === v) copy = Array.isArray(v) ? v.slice() : Object.assign({}, v); copy[k] = y; }
+        }
+        return copy;
+    };
+    const out = look(body, 0), good = numbers.filter(n => passes.has(n) && passes.get(n).until > Date.now());
+    if (!upload) return { body: out, passed: false };
+    for (const n of numbers) passes.delete(n);
+    return { body: out, passed: names > 0 && good.length === names && new Set(good).size === names };
+}
+export const endPass = () => { passes.clear(); };
 // Whether all of these are uploaded already, so what happens to their names is settled.
 export const areUploaded = files => files.length > 0 && files.every(f => places.has(f.uploadedFilename));
 
@@ -56,6 +108,8 @@ export function uploaded(body, answer) {
 }
 
 const isObject = v => !!v && typeof v === "object";
+// Lists of files in a request. "files" is how an upload asks for places, and only at the address that hold() knows.
+const LISTS = ["attachments", "files"];
 // A form, as React Native sends them: a list of parts, and a file in it is { uri, name, type }.
 const formFiles = body => Array.isArray(body._parts) && body._parts.some(p => Array.isArray(p) && isObject(p[1]) && p[1].uri !== undefined);
 // Ids of what is at Discord already. A file that is new has a small number instead.
@@ -85,11 +139,12 @@ export function settle(body) {
             files++;
             const name = places.get(v.uploaded_filename);
             if (name === undefined) { unknown = true; return v; }
-            return v.filename === name ? v : Object.assign({}, v, { filename: name });
+            const right = markOf(typeof v.filename === "string" ? v.filename : name) + unmarked(name);
+            return v.filename === right ? v : Object.assign({}, v, { filename: right });
         }
         let copy = v;
         for (const k of Object.keys(v)) {
-            const y = look(v[k], k === "attachments", depth + 1);
+            const y = look(v[k], LISTS.includes(k) || list && !Array.isArray(v), depth + 1);
             if (y !== v[k]) { if (copy === v) copy = Object.assign({}, v); copy[k] = y; }
         }
         return copy;
