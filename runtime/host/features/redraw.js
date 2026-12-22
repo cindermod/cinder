@@ -3,7 +3,7 @@
 //   requestRedraw()                       anything may have: everything asks again
 //   requestRedraw("text.channelRow", ...) only what these features draw
 //   decorationsChanged()                  as requestRedraw()
-//   decorationsChanged("<user id>", ...)  only what is about these users
+//   decorationsChanged("<user id>", ...)  only what is about these users. "typing": about who types
 const SOON = 50;
 
 export default host => {

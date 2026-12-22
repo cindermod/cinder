@@ -1,35 +1,10 @@
 // What plugins add to rows of messages, members, chats and channels: the runtime's halves
 // (runtime/host/features) with the client's side that a React Native half uses (react-native/lib/drawn.js).
-// Discord's own part is not here: a new half for a client starts from `row` below.
+// Discord's own part is not here: a new half for a client starts from `row` in phone_rows.mjs.
 import { startPhone } from "./phone.mjs";
 import { check, done, ok } from "./harness.mjs";
-import { drawn } from "../host/react-native/lib/drawn.js";
+import { client, IDS } from "./phone_rows.mjs";
 
-const IDS = ["text.messageHeader", "text.authorName", "image.inline", "slot.message", "message.click",
-    "text.memberRow", "text.dmRow", "text.channelRow", "text.typing", "color.user", "slot.serverList", "slot.account", "slot.settingsFooter",
-    "gateway.events"];   // the plugins below need it
-// A phone whose client has these features, and a row for each: row(id).get(key, ...question) is what a half calls
-// while Discord draws; row(id).again has the keys to draw again.
-async function client(options) {
-    const p = await startPhone({ client: IDS, ...options });
-    for (const id of IDS) p.client.state(id, "yes");
-    const rows = new Map();
-    p.row = id => {
-        if (!rows.has(id)) {
-            const again = [];
-            rows.set(id, { again, ...drawn({ post: (name, ...args) => p.client.from(id, name, ...args) }, keys => again.push(...keys)) });
-        }
-        return rows.get(id);
-    };
-    p.draw = async () => {   // everything on its way arrives
-        await p.settle();
-        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers") p.row(id).on.answers(...args); else if (name === "set") p.sets.push([id, name, ...args]);
-    };
-    p.sets = [];
-    p.change = async () => { globalThis.__native.requestRedraw(); p.tick(60); await p.draw(); };
-    await p.draw();
-    return p;
-}
 const text = a => a && a.parts.map(x => typeof x === "string" ? x : Object.keys(x)[0]).join("|");
 const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", author: { id: "5", username: "ann" } };
 
@@ -212,13 +187,17 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     const presence = id => ({ user: { id }, guild_id: "2", status: "idle", client_status: { mobile: "idle" }, activities: [] });
     const NOBODY = ["colour null"];   // whose colour that is isn't known, so any change may be about it
     const FIVE = ["colour 5", "colour null", "member 5", "message 10", "message 12", "name 5"];
-    check("typing: only rows of channels", await after(() => C.storeFeed("TYPING_START", typing("1", "5"))), ["channel 1"]);
+    check("typing: rows of channels, and the line of who types", await after(() => C.storeFeed("TYPING_START", typing("1", "5"))), ["channel 1", ...NOBODY]);
+    check("typing in another chat: only rows of channels", await after(() => C.storeFeed("TYPING_START", typing("99", "5"))), ["channel 1"]);
     check("typing by somebody never seen before: no row of a message", await after(() => C.storeFeed("TYPING_START", typing("1", "999"))), ["channel 1", ...NOBODY]);
     check("somebody who isn't on screen comes online: nothing", await after(() => C.storeFeed("PRESENCE_UPDATE", presence("999"))), NOBODY);
     check("somebody who is: only theirs", await after(() => C.storeFeed("PRESENCE_UPDATE", presence("5"))), FIVE);
     check("a message elsewhere: nothing", await after(() => C.storeFeed("MESSAGE_CREATE", { ...MESSAGE, id: "90", channel_id: "3", author: user("5") })), []);
     check("a new nickname", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann" }))), FIVE);
     check("the same again: nothing", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann" }))), []);
+    check("a timeout", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann", communication_disabled_until: "2099-01-01T00:00:00Z" }))), FIVE);
+    check("a role of your own: all", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("7", { roles: ["20"] }))), ALL);
+    check("connected again, without servers: all", await after(() => C.storeFeed("READY", { user: user("7"), session_id: "s", guilds: [], private_channels: [], users: [], relationships: [] })), ALL);
     check("other roles", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann", roles: ["20"] }))), FIVE);
     check("another name", await after(() => C.storeFeed("USER_UPDATE", { id: "5", username: "u5", global_name: "Anna" })), FIVE);
     check("your own devices", await after(() => C.storeFeed("SESSIONS_REPLACE", [{ session_id: "s", status: "online", client_info: { client: "web" } }])), NOBODY);
