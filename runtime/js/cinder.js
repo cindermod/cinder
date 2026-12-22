@@ -52,7 +52,7 @@
         ["menu.message", "", "Entries in the menu of a message"],
         ["menu.user", "", "Entries in the menu of a user"],
         ["menu.channel", "", "Entries in the menu of a channel, thread or group"],
-        ["menu.guild", "", "Entries in the menu of a server"],
+        ["menu.guild", "serverMenus", "Entries in the menu of a server"],
         ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
@@ -2258,6 +2258,20 @@
                 } catch (e) { report(`${p.name} refuseSend`, e); }
             }
             return false;
+        },
+
+        // A click on a channel in a server's channel list (ui/channel_click.cpp): plugins'
+        // onChannelClick(channel, event). True when one called event.preventDefault().
+        channelClick(channelId, clicks) {
+            if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };   // not known yet: no type
+            let prevented = false;
+            const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
+            for (const p of plugins) {
+                if (!p.started || typeof p.onChannelClick !== "function") continue;
+                try { runAs(p.name, p.onChannelClick, p, channel, event); } catch (e) { report(`${p.name} onChannelClick`, e); }
+            }
+            return prevented;
         },
 
         // A sticker picked in the sticker picker that Phoenix would send at once (ui/composer_sticker.cpp):
