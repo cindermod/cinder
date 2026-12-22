@@ -540,7 +540,7 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     elif not supports(m, discord_build):
         st.update(state="available", error=f"Cinder {latest} does not yet list Discord {discord_build} as supported.")
     elif parse_version(m.get("min_updater")) and parse_version(m["min_updater"]) > have:
-        st.update(state="available", error=f"To update to Cinder {latest}, open PowerShell in the folder containing install.ps1 and run\n.\\install.ps1 -Update")
+        st.update(state="available", error=f"To update to Cinder {latest}, download the latest Cinder installer and select Repair / Update.")
     else:
         st["state"] = "staged" if staged_latest(paths, st) else "available"   # another build: staged again
     if st["state"] not in ("available", "staged"):

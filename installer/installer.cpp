@@ -337,7 +337,7 @@ std::vector<DWORD> cinder_discord_pids() {
 bool close_cinder_discord() {
     auto pids = cinder_discord_pids();
     if (pids.empty()) return true;
-    if (MessageBoxW(S.wnd, (std::wstring(L"Discord") + kChannelSuffix[S.channel] + L" is running with Cinder. Save your work before continuing.\n\nSelect OK to close it now or Cancel to leave it open.").c_str(),
+    if (MessageBoxW(S.wnd, (std::wstring(L"Discord") + kChannelSuffix[S.channel] + L" is running with Cinder. Save your work before continuing.\n\nSelect OK to close Discord and continue, or Cancel to stop setup.").c_str(),
                     L"Cinder", MB_OKCANCEL | MB_ICONQUESTION) != IDOK)
         return false;
     for (DWORD pid : pids)
@@ -770,7 +770,7 @@ void paint(HWND w) {
             text(dc, S.body, vc, v, {vx, cy, card.right - px(16), cy + px(20)}, DT_SINGLELINE | DT_END_ELLIPSIS);
             cy += px(22);
         };
-        row(L"Discord's new app", S.phoenix.empty() ? L"not installed" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
+        row(L"Discord's new app", S.phoenix.empty() ? L"not found in Discord's folder" : S.phoenix, S.phoenix.empty() ? kDangerHot : kText);
         row(L"Cinder on this PC", S.installed.empty() ? L"not installed" : display_version(S.installed), kText);
         row(L"This installer", display_version(S.version), kText);
         y = card.bottom + px(20);

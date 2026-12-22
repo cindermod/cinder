@@ -950,7 +950,7 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
-    if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "No download for Discord's new app was available for $($script:OsArch). Check your connection and try again." }
+    if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel and install Discord yourself, then rerun this installer' })
     # The default: with -Channel, that channel's latest build; else the pinned build (the one this
@@ -1018,7 +1018,7 @@ function Expand-Brotli([string]$In, [string]$Out) {
         }
         default {
             if (-not $script:AppZip) {
-                throw "Setup cannot unpack Discord because Cinder.exe is missing and no Brotli decoder is available. Retry the download or install PowerShell 7 with winget install Microsoft.PowerShell."
+                throw "Setup needs a Brotli decoder to unpack Discord. Run the installer again or install PowerShell 7 with winget install Microsoft.PowerShell."
             }
             # a windowed app: the exit code says how it went, its message (if any) comes from stderr
             $exe = Join-Path (Stage-App $script:AppZip) 'Cinder.exe'
@@ -1152,7 +1152,7 @@ function Do-Install {
         $prev = $script:Record['mode']
         if ($script:Detailed -and -not ($Update -or $Repair -or $Yes)) {
             $def = if ($prev -eq 'Alongside') { 2 } else { 1 }
-            $c = Menu 'Open Discord shortcuts and links with Cinder?' $def @(
+            $c = Menu 'Open Cinder when you open Discord?' $def @(
                 'Yes (recommended)',
                 'No, keep Cinder separate and leave Discord unchanged')
             $mode = @('Replace', 'Alongside')[$c - 1]
@@ -1188,7 +1188,7 @@ function Do-Install {
     $sApp = Step "Download Cinder $($script:Release)"
     if ($script:WantPhoenix) { $sPin = Step "Set up Discord's new app" }
     $sClose = Step 'Close Discord if it is running with Cinder'
-    $sRt = Step 'Download plugin support files'
+    $sRt = Step 'Download the Cinder runtime'
     $sSelf = Step "Download Cinder's updater"
     $sPut = Step 'Install Cinder'
     $sLnk = Step $(if ($takes) { 'Make Discord open with Cinder' } else { 'Add Cinder to the Start Menu' })
@@ -1705,7 +1705,7 @@ function Do-CheckUpdate {
         if ($all.Count) { $offered = $all[-1].Version }
     }
     $target = if ($offered) { $offered } else { $current }
-    if (-not $target) { Say 'Setup could not identify your version of Discord.'; return }
+    if (-not $target) { Say 'Cinder could not tell which version of Discord is installed.'; return }
     if ($target -eq $script:Record['skipped']) { Say "Discord ${target}: skipped earlier; nothing to do."; return }
     if (-not $Gui) {
         Section 'Discord update check'

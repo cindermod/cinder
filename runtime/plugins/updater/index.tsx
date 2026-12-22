@@ -138,7 +138,7 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             return { ...base, status: "The last update check failed.", detail: error, action: check, busy: false };
         default:
             if (ignored) return { ...base, ...notTaken };
-            if (busyWatcher) return { ...base, status: "Waiting for the launcher...", detail: "Close any open Cinder windows. If the launcher is preparing a new version of Discord, it will check for updates when it finishes.", action: null, busy: true };
+            if (busyWatcher) return { ...base, status: "Waiting for the launcher...", detail: "Close any open Cinder launcher dialogs. If the launcher is preparing a new version of Discord, it will check for updates when it finishes.", action: null, busy: true };
             if (waiting) return { ...base, status: "Checking for updates...", action: null, busy: true };
             return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }

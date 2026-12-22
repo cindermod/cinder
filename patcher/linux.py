@@ -1052,12 +1052,14 @@ def install(a, root):
     log(f"installed Cinder {conf['version']}: {launcher}"
         + (f", the Discord menu entry and discord:// links ({desktop_id(conf)})" if desktop_files(conf) else
            " (menu entries left alone: --desktop-id none)"))
+    command = "cinder"
     if os.path.dirname(launcher) not in os.environ.get("PATH", "").split(":"):
+        command = shlex.quote(launcher)
         log(f"The directory {os.path.dirname(launcher)} is not on PATH. Add it to run cinder by name in a terminal.")
     # Scan now, so the first start is instant.
     rc = subprocess.call([python, conf["cli"], "--scan-only"], env=dict(os.environ, CINDER_DATA_DIR=root))
     if rc == 0:
-        log("Cinder is ready. Run `cinder` or use the Discord menu entry if enabled. `cinder --doctor` checks optional tools.")
+        log(f"Cinder is ready. Run `{command}` or use the Discord menu entry if enabled. `{command} --doctor` checks optional tools.")
     return rc
 
 
