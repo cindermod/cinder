@@ -31,7 +31,7 @@
 // OFFSCREEN_AFTER messages, not on every press). The jump goes through MessageActions.jumpToMessage
 // (Phoenix's discord:// handler); the reply or edit then starts once the view has moved, and so do
 // those of presses until then (Cinder waits for it, ui/key_settle.h, and drops them if the channel
-// changes first). Where message clicks are off (2.0.101989 for now) the keys are left to Phoenix.
+// changes first). Where message clicks are off the keys are left to Phoenix.
 // As Vencord, the keys work wherever focus is in the window, not only in the chat box.
 
 import { plugins as Plugins, isPluginEnabled } from "@api/PluginManager";
