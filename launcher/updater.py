@@ -28,7 +28,11 @@ Cinder is paused) or "auto", which the user turns on; TODO: relax this once the 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
 what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
 """
-import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+import contextlib, hashlib, json, os, re, shutil, sys, tempfile, time, urllib.error, urllib.parse, urllib.request, uuid, zipfile
+
+if not getattr(sys, "frozen", False):
+    sys.path.append(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "patcher"))
+import net  # noqa: E402  (every https request)
 
 SCHEMA = 1
 DEFAULT_BASE = "https://cinder.inimi.dev/dl"   # the installers' default (install.ps1 $CinderDefaultBase)
@@ -239,18 +243,17 @@ def local_ok():
 
 # ---------------------------------------------------------------- fetching (https only)
 
-class _HttpsOnly(urllib.request.HTTPRedirectHandler):
-    """Follows redirects to https only, and keeps the chain (chain[0] is the URL asked for)."""
+class _HttpsOnly(net.HttpsOnly):
+    """Keeps the chain of redirects (chain[0] is the URL asked for)."""
 
     def __init__(self, url):
         super().__init__()
         self.chain = [url]
 
     def redirect_request(self, req, fp, code, msg, headers, newurl):
-        if not newurl.lower().startswith("https://"):
-            raise urllib.error.URLError(f"redirected to {newurl} (not https)")
+        new = super().redirect_request(req, fp, code, msg, headers, newurl)
         self.chain.append(newurl)
-        return super().redirect_request(req, fp, code, msg, headers, newurl)
+        return new
 
 
 def named_url(chain):
@@ -269,7 +272,7 @@ def open_url(url, timeout=60):
     CINDER_ALLOW_LOCAL=1 (testing). Returns (stream, the URL that names the file (named_url) or path)."""
     if url.lower().startswith("https://"):
         handler = _HttpsOnly(url)
-        opener = urllib.request.build_opener(handler)
+        opener = net.build_opener(handler)
         r = opener.open(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}), timeout=timeout)
         return r, named_url(handler.chain + [r.geturl()])
     path = url[len("file:///"):] if url.lower().startswith("file:///") else url
@@ -636,14 +639,14 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
     except Exception as e:   # network, TLS, JSON: try again at the next interval
         # A release already downloaded stays ready to install.
         st.update(state="staged" if resume and _verified_stage(paths, st, discord_build) else "failed",
-                  error=f"Cinder could not check for updates.\n{e}")
+                  error=f"Cinder could not check for updates.\n{net.why(e)}")
         save_state(paths, st)
+        _warn("update check: %s: %s", type(e).__name__, e)
         return st, None, None
     latest = m["version"]
     st.update(latest=latest, latest_build=m.get("build") or latest, released=m.get("released"),
               notes=m.get("notes") if isinstance(m.get("notes"), str) else None,
               notes_url=m.get("notes_url") if str(m.get("notes_url", "")).startswith("https://") else None)
-    last = st.get("last") or {}
     have = parse_version(cur)
     if have is None:
         st.update(state="idle", error="Cinder could not find its version number in app\\version.txt.")
@@ -984,9 +987,9 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
             stage(paths, m, fbase, opener)
         except Exception as e:
             st = load_state(paths)
-            st.update(state="failed", error=f"download failed: {e}")
+            st.update(state="failed", error=f"download failed: {net.why(e)}")
             save_state(paths, st)
-            _warn("%s", st["error"])
+            _warn("download failed: %s: %s", type(e).__name__, e)
             return None
         st = load_state(paths)
     version = st.get("latest")
