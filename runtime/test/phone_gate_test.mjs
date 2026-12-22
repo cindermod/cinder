@@ -198,6 +198,10 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     calm.p.discord.fire(60000);
     await spin(calm.p);
     check("nobody who has none of them on", calm.d.alerts, []);
+    const other = await begin({ plugins: [], files: { [PATH]: () => ({ fetchIt() { } }), ...filler }, bridge: { isOn: name => name === "Cinder" || name === "IgnoreActivities" } });
+    other.p.discord.fire(60000);
+    await spin(other.p);
+    check("nor somebody who only hides activities, which isn't a request", other.d.alerts, []);
 }
 {   // ---- 4. files that go other ways ----
     const ways = {

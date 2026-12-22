@@ -41,7 +41,7 @@ const unknown = folders.filter(f => !plugins[f]);
 if (unknown.length) console.warn(`not looked at for phones yet (plugins.json): ${unknown.join(", ")}`);
 const named = {};
 for (const [folder, p] of Object.entries(plugins)) {
-    for (const id of [...p.needs ?? [], ...p.also ?? []]) if (!ids.has(id)) problems.push(`${folder}: unknown feature ${id}`);
+    for (const id of [...p.needs ?? [], ...p.oneOf ?? [], ...p.also ?? []]) if (!ids.has(id)) problems.push(`${folder}: unknown feature ${id}`);
     if (p.verdict === "hook" && !hooks[p.hook]) problems.push(`${folder}: unknown hook ${p.hook}`);
     if (!folders.includes(folder)) { named[folder] = folder[0].toUpperCase() + folder.slice(1); continue; }   // on another branch
     const files = readdirSync(at(`../plugins/${folder}`));
@@ -52,7 +52,7 @@ for (const [folder, p] of Object.entries(plugins)) {
 for (const [folder, p] of Object.entries(plugins)) for (const w of p.protects ? p.protects.words ?? [] : []) if (!protects[w]) problems.push(`${folder}: contract.json has no word "${w}" in protects`);
 if (problems.length) { console.error(problems.join("\n")); process.exit(1); }
 
-const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], also: [], ...p }))
+const all = Object.entries(plugins).map(([folder, p]) => ({ folder, name: named[folder], needs: [], oneOf: [], ...p, also: [...p.oneOf ?? [], ...p.also ?? []] }))
     .sort((a, b) => a.name.localeCompare(b.name, "en"));
 // A plugin that can't work without something phones don't have for now.
 const never = new Set([...features.filter(f => f.phones === "no"), ...closed].map(f => f.id));
@@ -72,7 +72,7 @@ const PARTS = [
     ["4. Message rows", "text.messageHeader text.authorName text.replyName slot.message image.inline redraw message.click"],
     ["5. Lists and other places", "text.memberRow text.dmRow text.channelRow text.typing color.user slot.serverList slot.account slot.settingsFooter"],
     ["6. System", "files.pick image.decode speech links.hook"],
-    ["7. Changing what Discord receives", "gateway.rewrite gateway.inject http.response"],
+    ["7. Changing what Discord receives and shows of you", "activity.hide activity.own gateway.rewrite gateway.inject http.response"],
     ["8. One hook per plugin", "choices voice.elapsed native.lists theme"],
 ].map(([name, list]) => ({ name, ids: list.split(" ") }));
 const inParts = PARTS.flatMap(p => p.ids);
@@ -116,7 +116,7 @@ function ownNative(folder, plugin) {
     const here = new Set([...halves].filter(id => id !== "lib" && there(id)).flatMap(id => helpers(plugin, id)));
     return name ? [...new Set([...text.matchAll(new RegExp(`\\b${name}\\.(\\w+)\\(`, "g"))].map(m => m[1]))].filter(f => !here.has(f)) : [];
 }
-const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(folders.includes(p.folder) && ownNative(p.folder, p.name).length ? [`its own C++ (${ownNative(p.folder, p.name).join(", ")})`] : [])];
+const lacks = p => [...[...p.needs, ...(p.hook ? [`hook.${p.hook}`] : [])].filter(id => !there(id)).map(id => `\`${id}\``), ...(p.oneOf.length && !p.oneOf.some(there) ? [`one of ${code(p.oneOf)}`] : []), ...(folders.includes(p.folder) && ownNative(p.folder, p.name).length ? [`its own C++ (${ownNative(p.folder, p.name).join(", ")})`] : [])];
 const waiting = all.filter(p => ["as-is", "hook", "later"].includes(p.verdict)).map(p => ({ ...p, lacks: lacks(p) })).filter(p => p.lacks.length);
 const works = v => by(v).filter(p => !waiting.some(w => w.folder === p.folder)).length;
 

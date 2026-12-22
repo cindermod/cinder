@@ -23,7 +23,7 @@ const NAMED = new Set(["invites", "reactions", "streams"]);
 //
 // What a plugin may ask for itself. only: the fields its body may have. own: only for a message of one's own.
 export const MAKE = {
-    "POST /channels/:id/messages": { for: ["customCommands", "greetStickerPicker", "petpet"] },
+    "POST /channels/:id/messages": { for: ["customCommands", "greetStickerPicker", "petpet", "spotifyShareCommands"] },
     "POST /channels/:id/greet": { for: ["greetStickerPicker"] },
     "POST /channels/:id/attachments": { for: ["addAttachments", "petpet"] },
     "PATCH /channels/:id/messages/:id": { for: ["addAttachments", "unsuppressEmbeds"], only: ["attachments", "flags"] },

@@ -34,6 +34,8 @@
         ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
         ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
         ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["activity.hide", "", "Leave activities out of what your account shows"],
+        ["activity.own", "", "Show one activity on your profile, made of what you typed in CustomRPC’s settings"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
@@ -200,7 +202,7 @@
         // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
         // author colour of ui/message_header.cpp on the desktop core).
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
-        choices: "choices",
+        choices: "choices", hidesActivity: "activity.hide", ownActivity: "activity.own",
     };
     function entryFeatures(p) {
         const out = new Set();
@@ -210,6 +212,8 @@
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        // The same two ways: a host needs one of them.
+        for (const f of ["activity.hide", "activity.own"]) if (out.has(f) && hostHas("gateway.send") !== hostHas(f)) out.delete(hostHas("gateway.send") ? f : "gateway.send");
         return out;
     }
     const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
