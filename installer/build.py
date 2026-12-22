@@ -80,6 +80,17 @@ def need_brotli():
         sys.exit("the brotli module is missing (pip install brotli): Cinder.exe --expand-brotli needs it")
 
 
+def check_truststore(app):
+    """The frozen Cinder.exe carries truststore: without it no update check or map download works on a new
+    Windows (patcher/net.py), and nothing would say so."""
+    from PyInstaller.archive.readers import CArchiveReader
+    exe = os.path.join(app, "Cinder.exe")
+    frozen = CArchiveReader(exe).open_embedded_archive("PYZ.pyz").toc
+    missing = [m for m in ("net", "truststore", "truststore._windows") if m not in frozen]
+    if missing:
+        sys.exit(f"{exe} lacks {', '.join(missing)}: https would fail on a new Windows")
+
+
 def check_brotli(app):
     """The frozen app carries brotli's native module (PyInstaller found it through the hidden import)."""
     for root, _, files in os.walk(app):
@@ -126,7 +137,7 @@ def freeze(icon):
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
                     "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
-                    "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519",
+                    "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519", "--hidden-import", "net", "--hidden-import", "truststore",
                     *patcher_data(), *excluded(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
@@ -175,6 +186,7 @@ def main():
     draw_icon(icon)
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
     check_brotli(app)
+    check_truststore(app)
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()

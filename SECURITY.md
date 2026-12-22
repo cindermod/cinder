@@ -84,7 +84,7 @@ If anything below is not true, that is a vulnerability: please report it.
   some symbol (docs/patch-maps.md, "Stale maps"). The index is not signed and is only used to find
   the map: map names are rebuilt from plain tokens and never used as paths, and a downloaded map is
   checked exactly like a local one (signature, build, platform, architecture, channel, file hashes)
-  before it is used or cached. A server that is down, slow (5 seconds in all, 60 for the look in the
+  before it is used or cached. A server that is down, slow (5 seconds in all, 20 on Windows, 60 for the look in the
   background) or has no map only means the local map stays in use, or without one that the local scan
   runs. Only maps signed with Cinder's key are published there
   (`mappipeline.py publish`). Someone who controls the server or the network can withhold maps
@@ -131,6 +131,9 @@ If anything below is not true, that is a vulnerability: please report it.
   header value holds CR, LF or NUL, so a plugin cannot add headers or a body that way. Discord API
   paths (`RestAPI`, rewritten request URLs) refuse `..` and, before the query, `%2e`, `%2f` and
   `%5c`.
+- **Connections:** the installer, the launcher and the map lookup use https only and check the server's
+  certificate each time. On Windows the system itself does that check. It is never switched off or
+  retried without it.
 - **Downloads:** release files are checked against the SHA-256 sums in the release manifest
   before they are installed.
 - **Updates ask first:** the release manifest is not signed yet, so its sums are only as

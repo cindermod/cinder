@@ -9,6 +9,8 @@ import platform
 import re
 import stat
 
+import net
+
 _CHECKS = (
     "Discord found", "Runtime found", "Launcher active", "Build ready", "Launcher config readable",
     "Prepared copy present", "Launcher", "Scanner", "Notifications", "Clipboard", "Dialogs", "Open links",
@@ -49,7 +51,8 @@ def _update_failure(error):
     """Classify launcher errors locally. Never include a URL, exception or HTTP reason."""
     text = error if isinstance(error, str) else ""
     stage = "Update"
-    for prefix, label in (("could not read the release manifest: ", "Update check"),
+    for prefix, label in (("Cinder could not check for updates.\n", "Update check"),
+                          ("could not read the release manifest: ", "Update check"),     # (an older Cinder)
                           ("download failed: ", "Update download")):
         if text.startswith(prefix):
             stage, text = label, text[len(prefix):]
@@ -57,6 +60,8 @@ def _update_failure(error):
     if text.startswith("<urlopen error ") and text.endswith(">"):
         text = text[len("<urlopen error "):-1]
     result = stage + ": failed"
+    if text == net.UNTRUSTED:
+        return result + " (certificate not trusted)"
     http = re.match(r"HTTP(?: Error)? ([45][0-9]{2})(?=[: ]|$)", text)
     if http:
         return result + f" (HTTP {http[1]})"

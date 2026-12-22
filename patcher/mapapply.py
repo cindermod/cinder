@@ -30,6 +30,8 @@ import threading
 import time
 import urllib.request
 
+import net
+
 FORMAT = 1
 SIG_PREFIX = "ed25519:"
 MAP_URL_ENV = "CINDER_MAP_URL"
@@ -37,7 +39,9 @@ MAP_URL_ENV = "CINDER_MAP_URL"
 # CINDER_MAP_URL overrides it (an http(s) URL not ending in .json is another base; "off" turns
 # remote maps off).
 DEFAULT_MAP_BASE = "https://cinder.inimi.dev/maps"
-HOSTED_DEADLINE = 5.0                   # seconds for the whole hosted lookup (index and maps)
+# Seconds for the whole hosted lookup (index and maps). Without a map Linux scans for a few seconds, Windows
+# for minutes; and on a new Windows the first request also fetches the server's root certificate (net.py).
+HOSTED_DEADLINE = 20.0 if sys.platform == "win32" else 5.0
 MAX_INDEX_BYTES = 1 << 20
 MAX_MAP_BYTES = 16 << 20
 MAX_HOSTED_TRIES = 3                    # maps downloaded per lookup when the name isn't known (Linux)
@@ -424,7 +428,7 @@ def _get(url, limit, deadline, opener=None):
     if left <= 0:
         raise OSError(f"{url}: out of time")
     req = urllib.request.Request(url, headers={"User-Agent": "cinder-patch-map"})
-    with (opener or urllib.request.urlopen)(req, timeout=left) as r:
+    with (opener or net.urlopen)(req, timeout=left) as r:
         out = bytearray()
         while chunk := r.read(1 << 16):
             out += chunk

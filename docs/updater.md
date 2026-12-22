@@ -99,7 +99,9 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 
 ## Checks
 
-1. HTTPS only, redirects only to HTTPS (`file:` and local folders only with
+1. HTTPS only, redirects only to HTTPS. Every request goes through `patcher/net.py`: on Windows the system
+   itself checks the server's certificate (truststore), because Python's own check fails on a new PC, where
+   the root certificate isn't in the Windows store yet. The check is never switched off. (`file:` and local folders only with
    `CINDER_ALLOW_LOCAL=1`, which the launcher reads as the installers do; the installers also
    allow them in a dry run).
 2. The manifest must be schema 1, name `cinder`, and newer than what is installed.
