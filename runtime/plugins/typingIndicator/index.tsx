@@ -67,7 +67,7 @@ function TypingDots() {
     );
 }
 
-function onTypingChange() { requestRedraw(); }
+function onTypingChange() { requestRedraw("text.channelRow"); }
 
 export default definePlugin({
     name: "TypingIndicator",

@@ -686,6 +686,7 @@
             entry.proxy = savingProxy(obj, () => {
                 N.settingSet(s.pluginName, key, JSON.stringify(obj));
                 entry.raw = N.settingGet(s.pluginName, key);   // as stored, so the next read keeps this object
+                if (hostFull()) N.requestRedraw?.();
             });
             cache.set(key, entry);
             return entry.proxy;
@@ -706,10 +707,12 @@
                 },
                 set: (_, key, value) => {
                     if (!s.pluginName) return false;
+                    const text = JSON.stringify(value ?? null), before = hostFull() && JSON.stringify(read(key) ?? null);
                     cache.delete(key);
-                    N.settingSet(s.pluginName, key, JSON.stringify(value ?? null));
+                    N.settingSet(s.pluginName, key, text);
                     try { if (def[key]?.onChange) runAs(settingsOwner(s.pluginName), def[key].onChange, def[key], value); } catch (e) { report(`${s.pluginName} setting ${key} onChange`, e); }
                     refreshHidden(s);
+                    if (hostFull() && text !== before) N.requestRedraw?.();   // what it shows may depend on it
                     return true;
                 },
                 has: (_, key) => key in def,
@@ -1976,6 +1979,7 @@
             if (!d) return;
             try { if (d.onChange) runAs(settingsOwner(name), d.onChange, d, s.store[key]); } catch (e) { report(`${name} setting ${key} onChange`, e); }
             refreshHidden(s);
+            if (hostFull()) N.requestRedraw?.();
         },
 
         // Metadata for the native plugin registry and settings page. Where the host lacks something

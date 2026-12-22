@@ -117,8 +117,9 @@ export function createHost(link, features, contract) {
                 for (const m of modules.values()) if (m.slot?.(name, tree)) return true;
                 return false;
             },
-            // Every feature that shows something of plugins asks them again (features/redraw.js).
-            again() { for (const [id, m] of modules) if (m.again && stateOf(id) === "yes") run(id, "again", m.again); },
+            // Every feature that shows something of plugins asks them again, for what may be different: { all, places: feature ids,
+            // users: ids } (features/redraw.js).
+            again(what) { for (const [id, m] of modules) if (m.again && stateOf(id) === "yes") run(id, "again", () => m.again(what, id)); },
             cinder,
             get contents() { return contents; },
             // A fixed word for diagnostics. Never anything from Discord.

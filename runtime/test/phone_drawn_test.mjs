@@ -182,4 +182,57 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     check("and a text for them", text(p.row("text.typing").get("s", "several")), "ann, bob and 2 others");
     check("a colour", [await ask("color.user", "@ann", "mention", "", "", "@ann"), await ask("color.user", "@bob", "mention", "", "", "@bob")], ["#00ff10", undefined]);
 }
+{   // ---- only what a change is about is asked again ----
+    const p = await client({ plugins: ["typingIndicator", "roleColorEverywhere"] });
+    const C = p.C, asked = [];
+    const { addMessageDecoration } = p.shim("@api/MessageDecorations"), { addMemberListDecorator } = p.shim("@api/MemberListDecorators");
+    addMessageDecoration("test", ({ message }) => { asked.push(`message ${message.id}`); return "x"; });
+    addMemberListDecorator("test", ({ user }) => { asked.push(`member ${user.id}`); return "x"; });
+    C.definePlugin({ name: "Rows", description: "", authors: [], required: true, settings: p.shim("@api/Settings").definePluginSettings({ word: { type: 0, description: "x", default: "a" } }),
+        channelListName() { }, userColor(kind, { userId }) { asked.push(`colour ${userId}`); },
+        messageAuthorName(m) { asked.push(`name ${m.author.id}`); } });
+    C.syncOne("Rows");
+    const rowName = C.channelListName;
+    C.channelListName = (id, ...a) => { asked.push(`channel ${id}`); return rowName(id, ...a); };   // TypingIndicator answers before Rows
+    const user = id => ({ id, username: `u${id}` }), member = (id, more) => ({ guild_id: "2", user: user(id), roles: [], nick: null, ...more });
+    C.storeFeed("READY", { user: user("7"), session_id: "s", guilds: [{ id: "2", properties: { owner_id: "7" }, roles: [{ id: "2", name: "all" }, { id: "20", name: "r", color: 1 }], channels: [{ id: "1", type: 0, name: "a" }], members: [member("5"), member("6")] }], private_channels: [], users: [], relationships: [] });
+    C.paneChannel("1");
+    for (const [id, author] of [["10", "5"], ["11", "6"], ["12", "5"]]) { p.row("text.messageHeader").get(id, { ...MESSAGE, id, author: user(author) }); p.row("text.authorName").get(id, { ...MESSAGE, id, author: user(author) }, "n"); }
+    for (const id of ["5", "6"]) { p.row("text.memberRow").get(id, "text", "2", id, false); p.row("color.user").get(id, "message", "2", id, "n"); }
+    p.row("color.user").get("none", "typing", "2", null, "n");
+    p.row("text.channelRow").get("1", "1", "a");
+    const settle = async () => { for (let i = 0; i < 6; i++) { p.tick(100); await p.draw(); } };
+    await settle();
+    const ALL = ["channel 1", "colour 5", "colour 6", "colour null", "member 5", "member 6", "message 10", "message 11", "message 12", "name 5", "name 6"];
+    const after = async f => { asked.length = 0; f(); await settle(); return [...new Set(asked.map(a => a.replace("undefined", "null")))].sort(); };
+    const all = await after(() => { globalThis.__native.requestRedraw(); });
+    ok("anything may have changed: all of it", ALL.every(a => all.includes(a)) && all.length === ALL.length, JSON.stringify(all));
+    const typing = (channel, id) => ({ channel_id: channel, guild_id: "2", user_id: id, member: { user: user(id), roles: [], nick: null } });
+    const presence = id => ({ user: { id }, guild_id: "2", status: "idle", client_status: { mobile: "idle" }, activities: [] });
+    const NOBODY = ["colour null"];   // whose colour that is isn't known, so any change may be about it
+    const FIVE = ["colour 5", "colour null", "member 5", "message 10", "message 12", "name 5"];
+    check("typing: only rows of channels", await after(() => C.storeFeed("TYPING_START", typing("1", "5"))), ["channel 1"]);
+    check("typing by somebody never seen before: no row of a message", await after(() => C.storeFeed("TYPING_START", typing("1", "999"))), ["channel 1", ...NOBODY]);
+    check("somebody who isn't on screen comes online: nothing", await after(() => C.storeFeed("PRESENCE_UPDATE", presence("999"))), NOBODY);
+    check("somebody who is: only theirs", await after(() => C.storeFeed("PRESENCE_UPDATE", presence("5"))), FIVE);
+    check("a message elsewhere: nothing", await after(() => C.storeFeed("MESSAGE_CREATE", { ...MESSAGE, id: "90", channel_id: "3", author: user("5") })), []);
+    check("a new nickname", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann" }))), FIVE);
+    check("the same again: nothing", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann" }))), []);
+    check("other roles", await after(() => C.storeFeed("GUILD_MEMBER_UPDATE", member("5", { nick: "Ann", roles: ["20"] }))), FIVE);
+    check("another name", await after(() => C.storeFeed("USER_UPDATE", { id: "5", username: "u5", global_name: "Anna" })), FIVE);
+    check("your own devices", await after(() => C.storeFeed("SESSIONS_REPLACE", [{ session_id: "s", status: "online", client_info: { client: "web" } }])), NOBODY);
+    for (const [name, f] of [
+        ["the colour of a role", () => C.storeFeed("GUILD_ROLE_UPDATE", { guild_id: "2", role: { id: "20", name: "r", color: 5 } })],
+        ["a blocked user", () => C.storeFeed("RELATIONSHIP_ADD", { id: "6", type: 2, user: user("6") })],
+        ["another owner", () => C.storeFeed("GUILD_UPDATE", { id: "2", owner_id: "5" })],
+        ["a plugin's option", () => { C.plugins.find(x => x.name === "Rows").settings.store.word = "b"; }],
+        ["a plugin that stops", () => { globalThis.__native.pluginEnabled = n => n !== "TypingIndicator"; C.syncOne("TypingIndicator"); }],
+    ]) check(`${name}: all`, await after(f), ALL);
+    check("the same option again: nothing", await after(() => { C.plugins.find(x => x.name === "Rows").settings.store.word = "b"; }), []);
+    check("another chat is open: rows of channels", await after(() => C.paneChannel("4")), ["channel 1"]);
+    check("a channel is muted", await after(() => C.storeFeed("USER_GUILD_SETTINGS_UPDATE", { guild_id: "2", channel_overrides: [{ channel_id: "1", muted: true }] })), ["channel 1"]);
+    check("both at once", await after(() => { C.storeFeed("PRESENCE_UPDATE", presence("5")); C.paneChannel("1"); }), ["channel 1", ...FIVE]);
+    check("very many people at once: all", await after(() => { for (let i = 0; i < 300; i++) C.storeFeed("PRESENCE_UPDATE", presence(String(5000 + i))); }), ALL);
+    check("nothing went wrong", p.log.filter(l => l.startsWith("error")), []);
+}
 done();

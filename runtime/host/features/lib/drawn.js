@@ -15,14 +15,15 @@
 //                                                     is wanted. After false it can forget all keys and do nothing
 //                                                     until something is wanted again.
 //
-// drawn(host, answer, wanted): answer(...question) gives the answer, null for nothing, or undefined when it
+// drawn(host, answer, wanted, about): answer(...question) gives the answer, null for nothing, or undefined when it
 // isn't known yet; that is asked again with the next change. wanted(plugins) says what to tell the client; plugins:
-// the ones that run.
+// the ones that run. about(...question) is the id of the user it is about, null when it is about none, and undefined when
+// nobody knows: when something changes about some users, only their questions and the unknown ones are asked again.
 import { inWords } from "./text.js";
 
 const LIMIT = 1000;   // keys; the oldest go first. A client that still draws one asks again.
 
-export function drawn(host, answer, wanted = () => true) {
+export function drawn(host, answer, wanted = () => true, about = () => undefined) {
     const asked = new Map();   // key -> { question, onlyWords, sent }
     let told = "true";
     function tell() {
@@ -58,7 +59,12 @@ export function drawn(host, answer, wanted = () => true) {
             forget(keys) { for (const key of keys) asked.delete(key); },
         },
         // Something plugins show may have changed (features/redraw.js).
-        again() { look([...asked.keys()]); tell(); },
+        again({ all, places, users }, id) {
+            const every = all || places.has(id);
+            if (!every && !users.size) return;
+            look([...asked].filter(([, { question }]) => { if (every) return true; const user = about(...question); return user === undefined || user !== null && users.has(user); }).map(([key]) => key));
+            if (all) tell();
+        },
         connected: tell,
         disconnected() { asked.clear(); told = "true"; },
     };
