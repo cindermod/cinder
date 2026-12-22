@@ -22,7 +22,7 @@ and wait for the first installer.
 
 | Build from source | What works today |
 | --- | --- |
-| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes don’t work yet on Phoenix 2.0.101989, the newest version. |
+| [Windows x64](docs/development.md#windows) | The widest plugin support, including custom menus. Themes work. |
 | [Linux x86-64](docs/development.md#linux) | Plugins and themes work. Some menus and message decorations are missing. |
 | [Mac · Apple silicon](docs/development.md#macos) | Settings, message menus and chat buttons work. Themes are still missing. |
 
@@ -67,8 +67,9 @@ Search for a plugin by name and turn it on. You can change your mind at any time
 - **SendTimestamps** lets you pick a time once. Each reader sees it in their own time zone.
 - **FavoriteEmojiFirst** puts your favorites at the top when you type `:`.
 
-On Windows and Linux, try [a small JSON theme](docs/themes.md) and switch it on
-in **Cinder Settings → Themes**. On Windows, themes don’t work yet on Phoenix 2.0.101989.
+On Windows and Linux, try [a small JSON theme](docs/themes.md). In **Cinder Settings → Themes**, choose
+**Open Themes Folder**, put the file there, choose **Reload Themes** and switch it on. If a theme that is on
+doesn’t show after a start, choose **Reload Themes** again.
 
 The [progress table](PROGRESS.md) covers 197 plugins and features. It counts 82 as done,
 9 built into Cinder and 45 with partial support. These ratings refer to Windows unless a row says otherwise.
@@ -106,11 +107,15 @@ translation provider. Only install plugins you trust.
 
 Cinder has no usage tracking of its own. Before you turn on any plugin, it contacts:
 
-- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux, and on a Mac when Discord has
-  updated. Turn the regular check off in the Updater plugin’s settings, or with `cinder --updates off` on Linux.
+- `cinder.inimi.dev/dl` for new Cinder versions: every 6 hours on Windows and Linux. On a Mac only after a Discord
+  update, and only if you installed Cinder with the shell command. To turn the regular check off, use
+  `cinder --updates off` on Linux, or set `"updates": "off"` in `%LOCALAPPDATA%\Cinder\launcher.json` on Windows.
+  The switch in the Windows Updater plugin only chooses between installing by itself and asking first.
 - `cinder.inimi.dev/maps` for patch maps that fit your version of Discord, on Windows and Linux. `CINDER_MAP_URL=off`
   turns it off.
 - Discord’s own download servers, when the installer looks for or downloads Phoenix.
+- PyPI, on Linux, when the installer has to unpack Phoenix and finds no Brotli decoder. It then gets Python’s `brotli`
+  package with pip, which also tells PyPI your Python version, system and processor type.
 
 These are plain downloads. The server sees your IP address, the name of the program and which file it asks for, and
 nothing about your account or messages.

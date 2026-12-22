@@ -21,8 +21,9 @@ feat(core)!: drop the old symbol map format
   - For every other type the scope is optional and lowercase, e.g. `mac`, `linux`, `windows`, `core`,
     `installer`, `patcher`, `settings`, `menus`.
 - **Subject:**
-  - Imperative and lowercase: "add", "fix", "keep".
-  - A name or identifier can start it as written, e.g. `RestAPI`, `IDENTIFY`.
+  - Imperative, and it starts in lowercase: "add", "fix", "keep".
+  - An identifier can start it as written, e.g. `RestAPI`, `IDENTIFY`. A first word with only its first letter in
+    uppercase is refused, also a name such as `Discord` or `Windows`: put another word first.
   - No full stop at the end.
 - **Length:** at most 100 characters for the whole title.
 - **Breaking change:** add `!` before the colon.
@@ -49,11 +50,16 @@ node tools/commit-title.mjs --range origin/main..HEAD
 ## Progress
 
 [PROGRESS.md](PROGRESS.md) lists every Vencord plugin (and the other parts of Cinder) with a status
-emoji. A PR that changes a plugin's status updates its row there and in `docs/plugin-status.md`,
-moves "Last updated", and runs `node tools/progress-counts.mjs --write`, which recounts both files'
-summary lines from their tables, and the counts in README.md. Run it again after merging main into a branch: git merges those
-lines without recounting them. `runtime/test/progress_counts_test.mjs` fails while they are stale.
-Keep each note to one short line.
+emoji. A PR that changes a plugin's status:
+
+1. updates its row there, and its row in [docs/plugin-status.md](docs/plugin-status.md) if it has one. That file is only
+   for notes of more than 300 characters. PROGRESS.md gets one short line;
+2. moves "Last updated" in PROGRESS.md;
+3. runs `node tools/progress-counts.mjs --write`. It recounts the summary lines of both files from their tables, and the
+   counts in README.md.
+
+Run step 3 again after merging main into a branch: git merges those lines without recounting them.
+`runtime/test/progress_counts_test.mjs` fails while they are stale.
 
 ## Versions
 
@@ -80,5 +86,6 @@ python tools/version.py --full     # 0.4.2+1a2b3c4
 python tools/version.py --explain  # every step and what it bumped
 ```
 
-A copy without git history (a `git archive` tree) can't work out its version. Build it with
+The version needs the full history. In a shallow clone (`git clone --depth 1`) it comes out as 0.0.0: run
+`git fetch --unshallow` first. A copy without git history (a `git archive` tree) can't work it out either. Build it with
 `CINDER_VERSION=$(python tools/version.py)` and `CINDER_BUILD_HASH=<commit>` set from a checkout.

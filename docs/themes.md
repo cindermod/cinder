@@ -1,8 +1,8 @@
 # Themes
 
-Cinder themes recolour Phoenix. Put theme files in `%LOCALAPPDATA%\Cinder\themes` and turn them
-on in Settings > Cinder > Themes (the list is saved as `Cinder.enabledThemes` in settings.json;
-later themes win where two set the same colour). "Reload themes" re-reads the folder.
+Cinder themes recolour Phoenix. **Open Themes Folder** in Settings > Cinder > Themes opens the folder
+for theme files (on Windows `%LOCALAPPDATA%\Cinder\themes`). Turn them on on the same page (the list is saved as `Cinder.enabledThemes` in settings.json;
+later themes win where two set the same colour). **Reload Themes** re-reads the folder.
 
 Phoenix has no CSS: every colour comes from one table of named tokens (752 on 2.0.101321, e.g.
 `text-default`, `background-base-lower`, `chat-background`). A theme sets some of them. How it

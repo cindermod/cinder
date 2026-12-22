@@ -55,8 +55,8 @@ fetches that module from PyPI for the moment. Only then does Ubuntu or Debian ne
 ### Install
 
 1. Run the command from the top of this page as your normal user, without `sudo`. Without `curl`:
-   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh`. On Ubuntu and Debian you can use
-   [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead.
+   `wget -qO- https://cinder.inimi.dev/dl/install.sh | sh` (**not released yet**). On Ubuntu and Debian you can use
+   [the package](#no-terminal-cinder-setupdeb-debian-ubuntu) instead (**not released yet**).
 2. Read what it is going to do and answer **Install Cinder?**.
 3. Open the app named at the end from your app menu, **Cinder** or **Discord**, and sign in.
 
@@ -146,6 +146,8 @@ See [Cinder updates](updater.md) for automatic update settings and
 
 ## No terminal: cinder-setup.deb (Debian, Ubuntu)
 
+**Not released yet.** The package comes with the first release.
+
 A browser drops the exec bit on what it downloads, so a script or program needs a terminal before it
 can run. A `.deb` doesn't: a double click opens it in the desktop's software app (GNOME Software, App
 Center), and Install there asks for the password the usual way. If a double click doesn't open it, run
@@ -224,12 +226,12 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to a newer build. install.sh: a stable one when the release's tested build is newer than it, a PTB or Canary one whenever its own channel has a newer build the release supports; never to another channel without `--channel`. install.ps1: to the pinned build when that is newer than it, never to a build the release was not tested with |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
-| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
+| `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed. Settings, themes and plugins stay. **`--purge` / `-Purge` deletes them for good, without asking.** On Windows it deletes everything in `%LOCALAPPDATA%\Cinder`, also files you put there yourself. Only PTB's and Canary's own Cinder and a downloaded Discord that you keep are left. On Linux and macOS, files Cinder doesn't know stay. A Discord that Cinder downloaded: see [Downloading Phoenix](#downloading-phoenix) |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
 | `--mode replace\|alongside` | `-Mode Replace\|Alongside` | see Modes |
 | `--phoenix PATH` | `-Phoenix PATH` | this Phoenix install (Linux: stops when PATH holds no Phoenix) |
-| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel (also the default in the menu. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. `--channel stable` starts with the tested build in install.sh; nothing is downloaded when that is the build Cinder already installed). CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
+| `--channel stable\|ptb\|canary` | `-Channel ...` | offer Discord's latest build of this channel. Without this option a download is the pinned build: the one this release was tested with, even if Discord already has a newer one. With it, `ptb` and `canary` default to the channel's latest build in the menu. With `--yes` or without a terminal install.sh takes the channel's newest build this release supports, or stops, but never another channel; install.ps1 takes the latest with `-Yes`. For `stable`, install.sh still defaults to the pinned build, and install.ps1 to the latest one. If that is one of the builds this release was tested with, install.ps1 lists it only as such and doesn't choose it by itself: choose it in the menu. Nothing is downloaded when Cinder already installed the chosen build. CinderInstaller.exe has a channel row instead (only the channels whose Discord, or whose Cinder, is installed; stable first): PTB or Canary gets the same separate Cinder as `-Channel ptb` (`%LOCALAPPDATA%\Cinder\ptb`, "Cinder PTB" shortcut, sign-in entry and Apps & Features entry `Cinder-ptb`, never Discord's own shortcuts) |
 | `--dir DIR` | `-Dir DIR` | where a downloaded Phoenix goes (default `~/.local/opt/cinder-phoenix`, `%LOCALAPPDATA%\Cinder\phoenix`; macOS always `~/Applications`, where Cinder.app looks); later updates keep using the folder |
 | | `-Gate Open\|Leave`, `-Desktop` | Windows: the access-gate patch, a desktop shortcut |
 | `--yes`, `--verbose`, `--dry-run`, `--no-color` | `-Yes`, `-Verbose`, `-DryRun`, `-NoColor` | no questions / every command / change nothing / plain |
@@ -240,7 +242,9 @@ Passing flags through a pipe: `curl -fsSL .../install.sh | sh -s -- --mode along
 scope, so `irm | iex` leaves no functions, variables, strict mode or error preference behind and never
 closes the PowerShell window (the result is in `$LASTEXITCODE`).
 
-Without a terminal (`NO_COLOR`, output redirected, CI) both print plain lines and take the defaults.
+With their output redirected (a file, a pipe, most CI) both print plain lines instead of the live step list.
+`NO_COLOR` and `--no-color` / `-NoColor` only take the colors away. Both take the defaults without asking with
+`--yes` / `-Yes` or when there is no keyboard to ask on: no `/dev/tty` for install.sh, redirected input for install.ps1.
 Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so they work under
 `curl | sh`. Every run's log goes on the end of `install.log` in the Cinder folder, under a header
 line with the time, the flags and how it ended (`install.log.1` holds older runs once it passes
@@ -394,10 +398,15 @@ nearest folder that exists). It needs room for the package plus the app, about 4
 anything and says how much is needed and free ("Free some space, or pick another folder with
 `--dir`"). A dry run says the same as a warning and goes on. The check is skipped when the size is
 unknown (no size in the manifest and no `curl` for the HEAD request) or `df` gives nothing.
-`--uninstall` asks whether to remove the folder, with any leftovers next to it; Remove is the
-default. Without a terminal to ask on (`--yes`, or `cinder --uninstall` from a menu entry or a
-script, which with `--force` may run while that Discord does) it keeps the folder, because deleting
-it cannot be undone. `--keep-phoenix` always keeps it.
+
+An uninstall asks whether to remove the downloaded Discord too, with any leftovers next to it; Remove is the default. Your login and Discord's data
+stay either way. **When nobody can answer, the two scripts differ:**
+- `install.sh --uninstall` (`--yes`, or `cinder --uninstall` from a menu entry or a script, which with
+  `--force` may run while that Discord does) keeps the folder, because deleting it cannot be undone.
+- `install.ps1 -Uninstall` (`-Yes`, or redirected input) takes the default and **removes** it.
+
+`--keep-phoenix` / `-KeepPhoenix` always keeps it. `--purge` / `-Purge` doesn't change any of this. It is about your
+settings: see [Options](#options).
 
 ## Discord's access gate
 
@@ -634,12 +643,16 @@ repository). `--notes FILE` and `--notes-url URL` add a short changelog and the 
 ## Tests (no system changes)
 
 ```
-python install/tests/make_fixtures.py OUT          # fake release, fake Discord packages and API, fake homes
-CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64 \
-  CINDER_TEST_HOME=OUT/home-linux-empty sh install/install.sh --dry-run --yes
-python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
-sh install/tests/run_sh.sh OUT                                                          # every sh scenario
-pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+OUT=/path/to/a/new/folder                                  # new or empty
+python install/tests/make_fixtures.py "$OUT"               # fake release, fake Discord packages and API, fake homes
+(  # both runs need these variables, and the scripts below set their own
+export CINDER_BASE_URL="$OUT/release" CINDER_FIXTURES="$OUT/fixtures" CINDER_TEST_OS=linux CINDER_TEST_ARCH=x86_64
+export CINDER_TEST_HOME="$OUT/home-linux-empty"
+sh install/install.sh --dry-run --yes
+python install/tests/record.py "$OUT/run.cast" -- sh install/install.sh --dry-run --yes   # asciicast + screen (--at 28 before the --: also at 28 s)
+)
+sh install/tests/run_sh.sh "$OUT"                                                       # every sh scenario
+pwsh -File install/tests/run_windows.ps1 -Fixtures "$OUT" [-Shell powershell.exe]       # console runs, screens saved
 sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
 sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
