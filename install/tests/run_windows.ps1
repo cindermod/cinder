@@ -44,8 +44,13 @@ $runs = [ordered]@{
     'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
 if (-not $PSBoundParameters.ContainsKey('Shell')) {
-    # a pwsh from the Store can be on the PATH and still be refused (access denied); install.ps1 has to work in 5.1 anyway
-    try { & $Shell -NoProfile -Command 'exit 7'; $starts = $LASTEXITCODE -eq 7 } catch { $starts = $false }
+    # a pwsh from the Store can be on the PATH and still be refused (access denied) or hang; install.ps1 has to work in 5.1 anyway
+    $starts = $false
+    try {
+        $p = Start-Process $Shell -ArgumentList '-NoProfile', '-NonInteractive', '-Command', '"exit 7"' -NoNewWindow -PassThru -ErrorAction Stop
+        $null = $p.Handle
+        if ($p.WaitForExit(60000)) { $starts = $p.ExitCode -eq 7 } else { $p.Kill() }
+    } catch { }
     if (-not $starts) { "$Shell doesn't start here: these runs use Windows PowerShell"; $Shell = 'powershell.exe' }
 }
 $shellName = Split-Path -Leaf $Shell

@@ -1405,8 +1405,8 @@ def test_the_launcher_of_a_channel_checks_its_folder(tmp_path):
 
 def powershells(found=[]):
     """The PowerShells here that really start: Windows PowerShell 5.1, which Windows brings and install.ps1 has to work in, and
-    pwsh when there is one. A pwsh from the Store can be on the PATH and still be refused (access denied). Without 5.1 the tests
-    fail: skipped, nobody would notice."""
+    pwsh when there is one. A pwsh from the Store can be on the PATH and still be refused (access denied) or hang. Tried once
+    for all tests. Without 5.1 they fail: skipped, nobody would notice."""
     import shutil
     import subprocess as sp
     import warnings
@@ -1415,8 +1415,8 @@ def powershells(found=[]):
             if not shutil.which(exe):
                 continue
             try:
-                why = sp.run([exe, "-NoProfile", "-Command", "exit 7"], stdin=sp.DEVNULL, capture_output=True, timeout=120).returncode
-            except OSError as e:
+                why = sp.run([exe, "-NoProfile", "-Command", "exit 7"], stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=sp.DEVNULL, timeout=60).returncode
+            except (OSError, sp.TimeoutExpired) as e:
                 why = e
             if why == 7:
                 found.append(exe)
@@ -1424,6 +1424,26 @@ def powershells(found=[]):
                 warnings.warn(f"{exe} is on the PATH but doesn't start ({why}): the installer's tests run without it")
         assert "powershell" in found, "Windows PowerShell doesn't start here"
     return found
+
+
+def test_a_pwsh_that_does_not_start_is_left_out():
+    import subprocess as sp
+    import types, warnings
+    for bad in (PermissionError(13, "Access is denied"), sp.TimeoutExpired("pwsh", 60), 1):
+        tried = []
+
+        def run(argv, **kw):
+            assert kw["timeout"]
+            tried.append(argv[0])
+            if argv[0] == "pwsh" and isinstance(bad, Exception):
+                raise bad
+            return types.SimpleNamespace(returncode=bad if argv[0] == "pwsh" else 7)
+        found = []
+        with mock.patch.object(os, "name", "nt"), mock.patch("shutil.which", lambda exe: exe), mock.patch.object(sp, "run", run), \
+                warnings.catch_warnings(record=True) as said:
+            warnings.simplefilter("always")
+            assert powershells(found) == ["powershell"] == powershells(found)
+        assert tried == ["powershell", "pwsh"] and len(said) == 1 and "pwsh is on the PATH" in str(said[0].message)
 
 
 def test_the_installers_leave_a_linked_channel_alone(tmp_path):

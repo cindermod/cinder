@@ -22,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
+import functools, io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -36,11 +36,14 @@ SUPPORTED = "2.0.101680"   # Windows: newer than the pin, supported, not pinned 
 PLATFORMS = {"linux-x86_64": ("linux", "x64"), "macos-arm64": ("osx", "arm64"), "windows-x86_64": ("win", "x64")}
 
 
+@functools.lru_cache(maxsize=None)
 def starts(ps):
-    """Does this PowerShell start? A pwsh from the Store can be on the PATH and still be refused (access denied)."""
+    """Does this PowerShell start? A pwsh from the Store can be on the PATH and still be refused (access denied) or hang.
+    Each is tried once."""
+    quiet = dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
     try:
-        return bool(ps) and subprocess.run([ps, "-NoProfile", "-Command", "exit 7"], stdin=subprocess.DEVNULL, capture_output=True).returncode == 7
-    except OSError:
+        return bool(ps) and subprocess.run([ps, "-NoProfile", "-Command", "exit 7"], timeout=60, **quiet).returncode == 7
+    except (OSError, subprocess.TimeoutExpired):
         return False
 
 
@@ -369,8 +372,8 @@ def installed_homes(out):
     exe = os.path.join(local, "Discord", "Discord.exe")
     write(exe, b"MZ stock host")
     lnks = [os.path.join(progs, "Discord.lnk"), os.path.join(progs, "Discord Inc", "Discord.lnk"), os.path.join(h, "Desktop", "Discord.lnk")]
-    ps = next((p for p in map(shutil.which, ("pwsh", "powershell")) if starts(p)), None)
     if os.name == "nt":
+        ps = next((p for p in map(shutil.which, ("pwsh", "powershell")) if starts(p)), None)
         assert ps, "no PowerShell starts here"
         script = "$w=New-Object -ComObject WScript.Shell;" + "".join(
             f"$s=$w.CreateShortcut('{l}');$s.TargetPath='{exe}';$s.Save();" for l in lnks)
