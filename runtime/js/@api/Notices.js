@@ -40,12 +40,18 @@ export async function popNotice() {
     if (!currentNotice) nextNotice();
 }
 
+// Let the sender record delivery only when this notice reaches the front.
+function delivered(n) {
+    if (typeof n.onShown !== "function") return;
+    try { C.runAs(n.cinderOwner, n.onShown, n); } catch (e) { C.report("notice", e); }
+}
+
 export function nextNotice() {
     currentNotice = noticesQueue.shift();
     if (!currentNotice) return;
     const n = currentNotice;
     const shown = N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0);
-    if (shown) return;
+    if (shown) return delivered(n);
     // No notice bar on this build: a Windows notification instead.
     showNotification({
         title: "Cinder",
@@ -55,7 +61,8 @@ export function nextNotice() {
             : C.runAs(n.cinderOwner, n.callback, n, { event: undefined })),
     });
     currentNotice = undefined;
-    nextNotice();
+    delivered(n);
+    if (!currentNotice) nextNotice();
 }
 
 C.noticeEvent = (id, what) => {

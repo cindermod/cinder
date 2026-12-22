@@ -1804,7 +1804,7 @@ source_fallback() {
       say "  This is a Cinder checkout: build from source with"
       say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
    else
-      say "  To build it from source: git clone --recursive https://github.com/InimicalPart/cinder"
+      say "  To build it from source: git clone --recursive https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }
@@ -1831,11 +1831,11 @@ linux_install() {
 }
 
 # How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
-# ($CINDER_MAP_URL, or the bundle's maps folder) when one matches the binary, else the local scan
+# ($CINDER_MAP_URL, the bundle's maps folder, or cinder.inimi.dev/maps) when one matches the binary, else the local scan
 # (experimental). linux.py writes the line to runtime/patch-source.txt.
 patch_source() {
    if [ -n "$dry_run" ]; then
-      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle} if it is signed and matches this Discord build, else the local scan (experimental)"
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
       return 0
    fi
    [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
@@ -2166,7 +2166,6 @@ do_check_update() {
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
       if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
-         say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
          # A pause is lifted by save_record, once the release that supports $target is in: a failed
          # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
@@ -2245,7 +2244,27 @@ install_offered() {
    fi
 }
 
+# The release manifest is not signed yet, so --check-update (which the launchers run with --gui)
+# installs an update only after the user says yes; otherwise nothing changes and the way to update
+# later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
+# manifest-signing PR).
 check_run_update() {
+   if [ "$os" = linux ]; then cru_how="cinder --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
+   # the version comes from the unsigned manifest and goes into a window: version characters only
+   case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
+   ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
+   cru_rc=$?
+   if [ "$cru_rc" != 0 ]; then
+      # Only the new release supports $target: keep Cinder off it (paused) until it is installed.
+      if [ -n "${cp_cinder:-}" ] && ! version_ge "$installed_version" "$cp_cinder" && [ "$target" != "$paused_build" ]; then
+         pause_for "$target"
+      fi
+      say "Not updated. To update: $cru_how"
+      # no window to ask with: say so (no manifest values in this text, gui_note puts it in a script)
+      [ "$cru_rc" = 2 ] && [ -n "$gui" ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run the Cinder installer with --update to install it."
+      return 0
+   fi
+   say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
    action=update yes=1
    [ -n "$offered" ] && [ "$offered" != "$current" ] && channel=${phx_channel:-stable}
    do_install
@@ -2256,6 +2275,32 @@ repatch() {
    [ -n "${CINDERLAUNCH_CHECKED:-}" ] && return 0
    if [ "$os" = linux ]; then act "$bindir/cinder" --rescan </dev/null
    else act open -W -n "$home/Applications/Cinder.app" --args --build-only; fi
+}
+
+# ask_update "question": 0 only for an explicit yes, 1 for a no, 2 when there is no way to ask. In a
+# terminal [y/N]; with --yes (no --gui) the user said yes already; from a launcher (--gui) a window
+# with Update / Not now (Not now the default where the tool lets us choose). A dry run says what it would ask and takes yes (it changes nothing). The
+# text may hold manifest values: it goes to osascript as an argument, never into the script.
+ask_update() {
+   if [ -n "$dry_run" ]; then say "would ask: $1 (dry run: taking yes)"; return 0; fi
+   if [ -n "$tty_in" ]; then
+      printf '\n%s%s%s %s[y/N]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+      read -r answer </dev/tty || answer=
+      case $answer in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+   fi
+   [ -n "$gui" ] || { [ -n "$yes" ] && return 0; return 2; }
+   if [ "$os" = macos ] && need osascript; then
+      au_r=$(osascript -e 'on run argv' \
+         -e 'button returned of (display dialog (item 1 of argv) with title "Cinder" buttons {"Not now", "Update"} default button "Not now")' \
+         -e 'end run' "$1" 2>/dev/null) || return 1
+      [ "$au_r" = Update ] || return 1
+   elif need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      win_zenity --question --title=Cinder --width=420 --text="$(printf '%s' "$1" | win_esc)" --ok-label=Update --cancel-label="Not now" --default-cancel </dev/null >/dev/null 2>&1 || return 1
+   elif need kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      kdialog --title Cinder --yes-label Update --no-label "Not now" --yesno "$1" </dev/null >/dev/null 2>&1 || return 1
+   else
+      return 2
+   fi
 }
 
 # A three-button question without a terminal (the launchers run --check-update --gui).
