@@ -217,13 +217,21 @@ presence change made one: in one session 1097 of 4742 frames were forced, and mo
 | Change | Redraw |
 |---|---|
 | Cinder's own page or modal, a modal's or a setting's slot | `App::notify` on the view it is drawn in, one frame |
-| Typing in one of Cinder's fields, a modal's own content | `App::notify` on the front view (the modal's Workspace, not the page under it), one frame |
+| Typing in one of Cinder's fields, a modal's own content | `App::notify` on the front view (the modal's own and the Workspace, not the page under it), one frame |
 | Chat bar buttons | `App::notify` on the chat pane, one frame |
 | A toast (it waits for any render) | `App::notify` on the Workspace, two frames |
 | A plugin or a setting switched on or off | the page or modal in one frame, then the whole window in two |
 | Anything else | the whole window, two frames |
 | Presences, when no row ever asked for a decoration | none |
 | Someone starts or stops typing (TypingIndicator), when Cinder draws no channel names | none |
+
+A modal is drawn in a view of its own inside the Workspace: an `AnyView` of the backing entity Cinder
+opens it with (`ModalHandle.entity`), which gpui caches. Two things are needed to draw it again:
+`App::notify` on that entity, because notifying the Workspace alone reuses the modal's last picture, and
+a read of the entity while the modal is built, because `App::notify` only reaches windows that read the
+entity (`native_page_read_entity`). Without them hover colours, typed text and pressed buttons showed at
+the next full redraw, seconds later or when the window got focus. `RedrawViews` in `ui/redraw_plan.h`
+names the views to notify.
 
 Frame times with `CINDER_DIAG=1`, build 2.0.101989 on one laptop with the window in view:
 
