@@ -233,6 +233,21 @@ def test_only_the_downloaded_discord_goes(pc):
             os.rmdir(link)   # the link only
 
 
+def test_a_discord_deep_in_cinders_folder_stays(pc):
+    """install.ps1 -Dir can be any folder. The copy and the way to it stay, what is Cinder's beside it goes."""
+    pc.install(f'"{pc.exe}" --uninstall')
+    copies = ["custom/Phoenix", "themes/own/Phoenix", "builds/a/b/Phoenix", "updates/Phoenix", "app/Phoenix"]
+    theirs = [f"{c}/{f}" for c in copies for f in ("phoenix-2.0.9/Discord.exe", "mine.txt", "install-state/phoenix.toml")]
+    theirs += [c + "/.cinder-phoenix" for c in copies[:3]]
+    for n in [*theirs, "builds/a/x.dll", "builds/phoenix-2.0.7/Discord.exe", "themes/own/a.css", "updates/0.15.0/staged.json"]:
+        pc.put(n)
+    os.chmod(os.path.join(pc.home, "builds", "a", "x.dll"), 0o444)
+    said = pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1")
+    assert said.startswith("+") and "Discord's app stays in:" in said, said
+    left = [os.path.relpath(os.path.join(d, f), pc.home).replace("\\", "/") for d, _, files in os.walk(pc.home) for f in files]
+    assert sorted(left) == sorted(theirs)
+
+
 @pytest.mark.parametrize("name, folder", [("install-state", False), (".cinder-phoenix", True)])
 def test_a_name_of_the_wrong_kind_stays(pc, name, folder):
     pc.install(f'"{pc.app_exe}" --uninstall')

@@ -1972,6 +1972,7 @@ function Do-Uninstall {
         $(if ($Purge) { 'Settings and plugins were deleted.' } else { "Settings and plugins stay in $(Short $script:CinderHome)" }))
     if ($script:StayedBehind) { Say "  Left in $(Short $script:CinderHome), as they are not Cinder's or still needed: $($script:StayedBehind)" }
     if ($script:StayedInApp) { Say "  These files stay, as Cinder did not put them there: $($script:StayedInApp)" }
+    foreach ($p in $script:KeptPhoenix) { if (Test-Path -LiteralPath $p) { Say "  Discord's app stays: $(Short $p)" } }
     if ($script:StayedInPhoenix) { Say "  Left where Cinder had put Discord's app, as it is not Cinder's: $($script:StayedInPhoenix)" }
 }
 
@@ -1990,6 +1991,42 @@ function Remove-OwnedPhoenix([string]$Folder) {
     }
     Remove-EmptyFolder $Folder
     if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name } | Sort-Object) -join ', ') }
+}
+
+# -Dir can be any folder, also one deep in Cinder's own. So before a folder of Cinder's goes as a whole: is a copy of
+# Discord's app in it, at any depth? Known by what every copy has in it, and by the record. The record can write the path
+# another way (a short name, through a link), so its folder is also known by its times: those are the same however
+# the path is written. At worst a folder too many stays.
+function Is-Phoenix([string]$Folder) {
+    foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml') { if (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf) { return $true } }
+    $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
+    $mine = & $times $Folder
+    foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
+        try { if ($p -and [IO.Directory]::Exists($p) -and (& $times $p) -eq $mine) { return $true } } catch { }
+    }
+    return $false
+}
+# (a link: whether the way to a recorded copy leads through it; what it points at is never touched)
+function Has-Phoenix([string]$Folder) {
+    foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
+        try { if ($p -and ([IO.Path]::GetFullPath($p).TrimEnd('\') + '\').StartsWith($Folder.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -and [IO.Directory]::Exists($p)) { return $true } } catch { }
+    }
+    if (Is-Link $Folder) { return $false }
+    if (Is-Phoenix $Folder) { return $true }
+    try { $in = [IO.Directory]::GetDirectories($Folder) } catch { return $true }   # (can't be read: nobody knows)
+    foreach ($d in $in) { if (Has-Phoenix $d) { return $true } }
+    return $false
+}
+# Deletes a folder of Cinder's, but not a copy of Discord's app in it, nor the folders on the way there.
+function Remove-Tree([string]$Folder) {
+    if (-not (Has-Phoenix $Folder)) {
+        Act "remove $Folder" { if (Is-Link $Folder) { [IO.Directory]::Delete($Folder, $false) } else { Remove-Item -LiteralPath $Folder -Recurse -Force } }
+        return
+    }
+    if ((Is-Link $Folder) -or (Is-Phoenix $Folder)) { $script:KeptPhoenix += $Folder; return }
+    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force -ErrorAction Stop)) {
+        if ($e.PSIsContainer) { Remove-Tree $e.FullName } else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
+    }
 }
 
 # Deletes a folder only when nothing is in it.
@@ -2034,6 +2071,7 @@ function Is-CinderName([string]$Name, [string[]]$Names) {
     return $false
 }
 $script:StayedBehind = ''
+$script:KeptPhoenix = @()   # Remove-Tree: copies of Discord's app in a folder of Cinder's
 $script:StayedInPhoenix = ''
 $script:StayedInApp = ''
 
@@ -2098,7 +2136,7 @@ function Remove-Cinder {
     foreach ($d in $CinderDirs) {
         $p = Join-Path $script:CinderHome $d
         # (a file of that name is not Cinder's folder)
-        if (Test-Path -LiteralPath $p -PathType Container) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
+        if (Test-Path -LiteralPath $p -PathType Container) { Remove-Tree $p }
     }
     foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
         if (-not (Is-CinderName $e.Name $CinderFiles)) { continue }
@@ -2112,7 +2150,7 @@ function Remove-Cinder {
             if (-not (Is-CinderName $e.Name $CinderData)) { continue }
             # (a folder called settings.json, or a file called themes, is somebody else's)
             if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
-            Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
+            if ($e.PSIsContainer) { Remove-Tree $e.FullName } else { Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force } }
         }
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
             Where-Object { $_ -notin (@('install.ps1', 'install.json', 'ptb', 'canary', 'phoenix') + $CinderApps) -and -not $DryRun } | Sort-Object) -join ', ')
