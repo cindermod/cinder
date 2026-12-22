@@ -247,6 +247,13 @@ const timeout = () => { now += 4500; C.tick(); };
         async () => { off("PRaw")(); gates.praw.ok(); }, "late 1234 [3]");
     await row("P listener switched off while pending", ["Guard", "Third"], "guard late secret",
         async () => { off("Guard")(); gates.guard.ok(); }, "guard late secret [3]");
+    // ... and the same when it fails after that: left out, not a failed protection (no CANCEL)
+    await row("P raw switched off while pending, then fails", ["PRaw", "Third"], "late 1234",
+        async () => { off("PRaw")(); gates.praw.no(new Error("boom")); }, "late 1234 [3]");
+    await row("P listener switched off while pending, then fails", ["Guard", "Third"], "guard late secret",
+        async () => { off("Guard")(); gates.guard.no(new Error("boom")); }, "guard late secret [3]");
+    await row("P listener switched off and fails, after O listener finished: O's change stays", ["Guard", "Second", "Third"], "guard late secret slow",
+        async () => { gates.guard.ok(); await settled(); gates.second.ok(); await settled(); }, "guard late ***** slow [half] [2] [3]");
     // O switched off while pending: dropped
     await row("O raw switched off while pending, P done", ["Guard", "ORaw", "Third"], "guard secret oraw",
         async () => { off("ORaw")(); gates.oraw.ok(); }, "guard ***** oraw [3]");
@@ -270,6 +277,74 @@ const timeout = () => { now += 4500; C.tick(); };
     check("overlap: each message names its file as its own slot did", [sa === a, sb === b, sa !== "me.png", sb !== "me.png"], [true, true, true, true]);
     Anon.settings.store.anonymiseByDefault = true;
     Anon.settings.store.method = 1;
+}
+
+// ---- two uploads of the same file name in one channel: each message keeps its own slot's name -------
+{
+    only("AnonymiseFileNames"); reset();
+    Anon.settings.store.anonymiseByDefault = true;
+    Anon.settings.store.method = 0;   // Random: each upload its own name
+    const RES = "res:POST /channels/:id/attachments";
+    const slot = () => parse(C.http(SLOT, "/channels/1/attachments", 0, JSON.stringify({ files: [{ filename: "image.png", id: "0" }] }))).files[0].filename;
+    const answer = up => C.http(RES, "/channels/1/attachments", 200, JSON.stringify({ attachments: [{ id: 0, upload_url: "https://x", upload_filename: up }] }));
+    const send = up => parse(C.http(SEND, "/channels/1/messages", 0, msg("", { attachments: [{ id: "0", filename: "image.png", uploaded_filename: up }] })))?.attachments?.[0]?.filename;
+    // Discord's answers out of order, upload names that carry the file name (Discord's form)
+    const a = slot(), b = slot();
+    answer(`u/2/${b}`); answer(`u/1/${a}`);
+    Anon.settings.store.anonymiseByDefault = false;
+    const sb = send(`u/2/${b}`), sa = send(`u/1/${a}`);   // the second upload's message first
+    check("same name twice in one channel: each message names its own upload's file", [sa === a, sb === b, a !== b], [true, true, true]);
+    Anon.settings.store.anonymiseByDefault = true;
+    // upload names that don't carry it: tied by Discord's answer to each slot request
+    const c = slot(); answer("u/opaque-1");
+    const d = slot(); answer("u/opaque-2");
+    check("... also when Discord's upload name doesn't carry it", [send("u/opaque-2") === d, send("u/opaque-1") === c, c !== d], [true, true, true]);
+    // no answer seen (a host without response hooks): the upload name ends with what the slot asked
+    const e = slot(), f = slot();
+    check("... also without Discord's answers", [send(`u/9/${f}`) === f, send(`u/8/${e}`) === e], [true, true]);
+    Anon.settings.store.method = 1;
+}
+
+// ---- what a listener may change is a copy: undoing a failed one leaves the body as it was --------
+{
+    only(); reset();
+    const keepD = enabled.get("Mentions");
+    enabled.set("Mentions", true);
+    await bundle([{ ts: `
+        import definePlugin from "@utils/types";
+        export const Mentions = definePlugin({ name: "Mentions", description: "d", authors: [],
+            onBeforeMessageSend(_, m, o) {
+                if (!m.content.includes("mention")) return;
+                o.allowedMentions.parse.push("everyone");
+                o.stickerIds?.push("999");
+                throw new Error("boom");
+            } });
+    ` }], { imports: BOOT_IMPORTS });
+    C.sync();
+    const body = { content: "mention", allowed_mentions: { parse: ["users"], replied_user: true }, sticker_ids: ["1"] };
+    const got = parse(C.http(SEND, "/channels/1/messages", 0, JSON.stringify(body)));
+    check("a failed listener's push into allowed_mentions.parse and sticker_ids is undone",
+        got === "(original)" ? [body.allowed_mentions.parse, body.sticker_ids] : [got.allowed_mentions?.parse, got.sticker_ids], [["users"], ["1"]]);
+    enabled.set("Mentions", keepD ?? false); C.sync();
+}
+
+// ---- one handler can't change what the next is told (info) --------------------------------------
+{
+    only(); reset();
+    enabled.set("PathA", true); enabled.set("PathB", true);
+    const seen = [];
+    globalThis.priv3 = { seen };
+    await bundle([{ ts: `
+        import definePlugin from "@utils/types";
+        export const PathA = definePlugin({ name: "PathA", description: "d", authors: [],
+            httpRequest: { "POST /channels/:id/messages"(body, info) { try { info.path = "/channels/666/messages"; info.progress = () => { }; } catch { } } } });
+        export const PathB = definePlugin({ name: "PathB", description: "d", authors: [],
+            httpRequest: { "POST /channels/:id/messages"(body, info) { globalThis.priv3.seen.push(info.path, typeof info.progress); } } });
+    ` }], { imports: BOOT_IMPORTS });
+    C.sync();
+    C.http(SEND, "/channels/1/messages", 0, msg("x"));
+    check("a handler can't change the path or the callbacks the next one gets", seen, ["/channels/1/messages", "function"]);
+    enabled.set("PathA", false); enabled.set("PathB", false); C.sync();
 }
 
 // ---- case 2: a host that can't wait or answer later: the answer is final at once -----------------
@@ -311,6 +386,42 @@ const timeout = () => { now += 4500; C.tick(); };
     logs.length = 0;
     check("desktop: a protecting plugin that fails: sent as today (no cancel here)", content(D.http(SEND, "/channels/1/messages", 0, msg("guard x"))), "guard x [pre] [after]");
     check("desktop: ... and logged", logs.some(([l, t]) => l === "warn" && /Guard2.*can't stop a request yet.*protects secrets/.test(t)), true);
+}
+
+// ---- the desktop core: a protecting plugin switched off while it waits, then failing: left out ----
+{
+    const logs = [], on = new Set(["Pre", "OffFail", "After", "RawOff"]);
+    const D = bootCinder({ now: () => 1000, log: (l, t) => logs.push([l, t]), pluginEnabled: n => on.has(n) },
+        { allowErrors: /Listener encountered|listener failed|boom|http req:/ });
+    // thenables: the core's runJobs / waitIO run promise jobs inside the wait, Node's can't
+    globalThis.priv4 = { off: n => { on.delete(n); globalThis.__cinder.syncOne(n); } };
+    await bundle([{ ts: `
+        import definePlugin from "@utils/types";
+        const P = globalThis.priv4;
+        export const Pre = definePlugin({ name: "Pre", description: "d", authors: [], onBeforeMessageSend(_, m) { m.content += " [pre]"; } });
+        export const OffFail = definePlugin({ name: "OffFail", description: "d", authors: [], protects: "secrets",
+            onBeforeMessageSend(_, m) {
+                if (!m.content.startsWith("off")) return;
+                m.content += " [half]";
+                return { then(_ok, no) { P.off("OffFail"); no(new Error("boom")); } };
+            } });
+        export const After = definePlugin({ name: "After", description: "d", authors: [], onBeforeMessageSend(_, m) { m.content += " [after]"; } });
+        export const RawOff = definePlugin({ name: "RawOff", description: "d", authors: [], protects: "numbers",
+            httpRequest: { "POST /channels/:id/messages"(body) {
+                if (!body.content.startsWith("raw")) return;
+                body.content += " [rawhalf]";
+                return { then(_ok, no) { P.off("RawOff"); no(new Error("boom")); } };
+            } } });
+    ` }], { imports: BOOT_IMPORTS });
+    D.sync();
+    const content = t => t === "" ? "(original)" : JSON.parse(t).content;
+    check("desktop: a protecting listener switched off while it waits, then failing: its change dropped, the others stay",
+        content(D.http(SEND, "/channels/1/messages", 0, msg("off x"))), "off x [pre] [after]");
+    check("desktop: ... not a failed protection", logs.some(([l, t]) => l === "warn" && /OffFail.*protects/.test(t)), false);
+    on.add("OffFail"); D.syncOne("OffFail"); logs.length = 0;
+    check("desktop: a protecting raw handler switched off while it waits, then failing: left out",
+        content(D.http(SEND, "/channels/1/messages", 0, msg("raw x"))), "raw x [pre] [after]");
+    check("desktop: ... not a failed protection", logs.some(([l, t]) => l === "warn" && /RawOff.*protects/.test(t)), false);
 }
 
 done();

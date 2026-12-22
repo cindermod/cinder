@@ -58,19 +58,42 @@ const settings = definePluginSettings({
     }
 });
 
-// "<channel>/<original name>" -> anonymised name, so the message names a file the same way its own
-// upload slot did. Per channel and per file: uploads waiting in other channels keep theirs.
-const renamed = new Map<string, string>();
+// Each file of an upload slot request, by the name it was asked for, until Discord answers with the
+// name to send it by (upload_filename, unique per upload): from then on that is what ties a message's
+// attachment (uploaded_filename) to its own upload, so both name the file the same way, also when
+// two waiting uploads are both called image.png, and also when the setting was switched off in
+// between (the uploaded file already went out under that name).
+type Slot = { channel: string; id: string; original: string; name: string; };
+const asked: Slot[] = [];                       // Discord's answer not seen yet
+const byUpload = new Map<string, string>();     // upload_filename -> the name its slot asked for
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
+const lastPart = (u: unknown) => typeof u === "string" ? u.slice(u.lastIndexOf("/") + 1) : "";
+const keep = <T,>(list: T[], max: number) => { if (list.length > max) list.splice(0, list.length - max); };
+const take = (i: number) => asked.splice(i, 1)[0];
 
-function anonymise(channelId: string, originalFileName: string) {
-    if (typeof originalFileName !== "string") return originalFileName;
-    const key = `${channelId}/${originalFileName}`;
-    // Named in its upload slot already: the message names it the same way, also when the setting
-    // was switched off in between (the uploaded file already went out under that name).
-    if (renamed.has(key)) return renamed.get(key)!;
-    if (!settings.store.anonymiseByDefault) return originalFileName;
+// The name this slot asks for: a new anonymised one, or the original with the setting off.
+function nameFor(originalFileName: string) {
+    if (typeof originalFileName !== "string" || !settings.store.anonymiseByDefault) return originalFileName;
+    return anonymise(originalFileName);
+}
 
+// The name a message's attachment goes by: its own upload slot's.
+function sentName(channel: string, a: any) {
+    const up = a.uploaded_filename;
+    if (typeof up === "string" && byUpload.has(up)) {
+        const name = byUpload.get(up)!;
+        byUpload.delete(up);
+        return name;
+    }
+    // Discord's answer to the slot wasn't seen (a host without response hooks): its upload_filename
+    // ends with the name the slot asked for; else the oldest slot of that file in this channel.
+    let i = typeof up === "string" ? asked.findIndex(s => s.channel === channel && s.name === lastPart(up)) : -1;
+    if (i === -1) i = asked.findIndex(s => s.channel === channel && s.original === a.filename);
+    if (i !== -1) return take(i).name;
+    return nameFor(a.filename);   // no upload slot of ours
+}
+
+function anonymise(originalFileName: string) {
     const tarMatch = tarExtMatcher.exec(originalFileName);
     const extIdx = tarMatch?.index ?? originalFileName.lastIndexOf(".");
     const ext = extIdx !== -1 ? originalFileName.slice(extIdx) : "";
@@ -90,8 +113,6 @@ function anonymise(channelId: string, originalFileName: string) {
         }
     })() ?? originalFileName;
 
-    renamed.set(key, newFilename);
-    if (renamed.size > 200) renamed.delete(renamed.keys().next().value);
     return newFilename;
 }
 
@@ -108,16 +129,39 @@ export default definePlugin({
     httpRequest: {
         "POST /channels/:id/attachments"(body, { path }) {
             if (!Array.isArray(body?.files)) return;
-            const ch = channelOf(path);
-            return { ...body, files: body.files.map(f => ({ ...f, filename: anonymise(ch, f.filename) })) };
+            const channel = channelOf(path);
+            const files = body.files.map((f, i) => {
+                if (typeof f?.filename !== "string") return f;
+                const name = nameFor(f.filename);
+                asked.push({ channel, id: String(f.id ?? i), original: f.filename, name });
+                return { ...f, filename: name };
+            });
+            keep(asked, 200);
+            return { ...body, files };
         },
         "POST /channels/:id/messages"(body, { path }) {
             if (!Array.isArray(body?.attachments) || !body.attachments.length) return;
-            const ch = channelOf(path);
-            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: anonymise(ch, a.filename) } : a);
-            // this message's files are sent: only their names go, other uploads keep theirs
-            for (const a of body.attachments) if (a?.filename) renamed.delete(`${ch}/${a.filename}`);
+            const channel = channelOf(path);
+            const attachments = body.attachments.map(a => a?.filename ? { ...a, filename: sentName(channel, a) } : a);
             return { ...body, attachments };
+        },
+    },
+    httpResponse: {
+        // Discord's answer to a slot request: each file's upload_filename, by the id it was asked with.
+        "POST /channels/:id/attachments"(body, { path }) {
+            if (!Array.isArray(body?.attachments)) return;
+            const channel = channelOf(path);
+            body.attachments.forEach((a, i) => {
+                const up = a?.upload_filename;
+                if (typeof up !== "string") return;
+                const id = String(a.id ?? i);
+                // (two requests waiting with the same id: the one whose name the answer carries)
+                let j = asked.findIndex(s => s.channel === channel && s.id === id && s.name === lastPart(up));
+                if (j === -1) j = asked.findIndex(s => s.channel === channel && s.id === id);
+                if (j === -1) return;
+                byUpload.set(up, take(j).name);
+                if (byUpload.size > 200) byUpload.delete(byUpload.keys().next().value!);
+            });
         },
     },
 });
