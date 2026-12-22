@@ -20,7 +20,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 export const EMOJI = ["✅", "🧩", "⚠️", "🚧", "⌛", "❌", "🏠", "🚫", "➖"];
-const WORDS = ["core", "done", "partial", "n/a", "stock", "todo", "unknown"];
+const WORDS = ["core", "done", "partial", "n/a", "stock", "todo"];
 
 // PROGRESS.md's plugin rows: | Plugin | status | description | notes |
 export function progressRows(text) {
