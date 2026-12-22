@@ -45,7 +45,15 @@ HWND main_window() {
 
 uint64_t now_ms() { return GetTickCount64(); }
 
+// %LOCALAPPDATA%\Cinder; CINDER_DATA_DIR overrides it, as on Linux (a test copy of Discord that
+// keeps Cinder's settings, logs and health.json in its own folder).
 fs::path data_dir() {
+    std::error_code ec;
+    if (const wchar_t* o = _wgetenv(L"CINDER_DATA_DIR"); o && *o) {
+        fs::path d = o;
+        fs::create_directories(d, ec);
+        return fs::is_directory(d, ec) ? d : fs::path();
+    }
     wchar_t* local = nullptr;
     fs::path dir;
     if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {

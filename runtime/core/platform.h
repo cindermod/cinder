@@ -12,8 +12,8 @@ namespace fs = std::filesystem;
 // Milliseconds on a monotonic clock (GetTickCount64 on Windows).
 uint64_t now_ms();
 
-// Cinder's own folder: %LOCALAPPDATA%\Cinder, ~/Library/Application Support/Cinder. Created if
-// missing; empty when it could not be found or made.
+// Cinder's own folder: %LOCALAPPDATA%\Cinder, ~/Library/Application Support/Cinder (Windows and
+// Linux: CINDER_DATA_DIR overrides it). Created if missing; empty when it could not be found or made.
 fs::path data_dir();
 
 // Whole file into out; false if it cannot be read.

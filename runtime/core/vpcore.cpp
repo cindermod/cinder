@@ -17,8 +17,8 @@
 #include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
-#include "core/platform.h"
 #endif
+#include "core/platform.h"
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -394,11 +394,8 @@ static void early_hooks(HMODULE self, uint8_t* exe) {
 
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
-    wchar_t* local = nullptr;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &local))) {
-        std::wstring dir = std::wstring(local) + L"\\Cinder";
-        CoTaskMemFree(local);
-        CreateDirectoryW(dir.c_str(), nullptr);
+    // %LOCALAPPDATA%\Cinder, or CINDER_DATA_DIR (plat::data_dir)
+    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty()) {
         g_dir = dir;
         g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
     }
