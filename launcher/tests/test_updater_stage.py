@@ -2,7 +2,7 @@
 stage (launcher/updater.py new_stage, clean_stages). Temp folders and a fake web only.
 Run with `python -m pytest launcher/tests`.
 """
-import os, sys
+import contextlib, os, shutil, sys, tempfile
 from pathlib import Path
 
 import pytest
@@ -224,6 +224,248 @@ def test_failed_swap_preserves_previous_build_and_cleans_workspace():
                 raise AssertionError("swap should fail")
         assert listing(h) == ["0.15.0"]
         assert updater.staged(h.paths, "0.15.0", "0.15.0+def")
+
+
+def power_cuts(home, action, after):
+    """Runs action, and copies home before and after every step of it that changes a file, also with a deletion
+    half done: what is there when the computer goes off at that moment. (An exception would not do: new_stage
+    cleans up after one.) Then after(copy, step) for each copy. Returns the steps."""
+    copies, base, depth = [], tempfile.mkdtemp(), []
+
+    def copy(step):
+        to = os.path.join(base, str(len(copies)))
+        copytree(home, to, ignore=shutil.ignore_patterns("*.lock"))     # (Windows doesn't let anybody read those)
+        copies.append((to, step))
+        return to
+
+    def watched(name, f):
+        def call(*a, **k):
+            if depth or not str(a[0]).startswith(home):
+                return f(*a, **k)
+            depth.append(name)
+            try:
+                step = f"{name} {' '.join(os.path.basename(str(x)) for x in a[:2] if isinstance(x, str))}"
+                copy("before " + step)
+                if name == "rmtree" and os.path.isdir(a[0]):
+                    for half in ("staged.json", "app", "bundle"):       # (in whatever order the names come)
+                        part = os.path.join(copy(f"in {step}, without {half}"), os.path.relpath(a[0], home), half)
+                        if os.path.isdir(part):
+                            rmtree(part)
+                        elif os.path.exists(part):
+                            os.remove(part)
+                try:
+                    return f(*a, **k)
+                finally:
+                    copy("after " + step)
+            finally:
+                depth.pop()
+        return call
+    copytree, rmtree = shutil.copytree, shutil.rmtree
+    spots = [(shutil, "rmtree"), (os, "makedirs"), (os, "replace"), (updater, "write_json")]
+    saved = [getattr(o, n) for o, n in spots]
+    for (o, n), f in zip(spots, saved):
+        setattr(o, n, watched(n, f))
+    try:
+        with contextlib.suppress(OSError):
+            action()
+    finally:
+        for (o, n), f in zip(spots, saved):
+            setattr(o, n, f)
+    for to, step in copies:
+        after(to, step)
+    rmtree(base)
+    return [step for _, step in copies]
+
+
+def _whole(home, step):
+    """The stage update.json's receipt names is in its own folder and complete; no .new- or .old- is left."""
+    paths = updater.Paths(home)
+    names = os.listdir(paths.updates)
+    assert names and all(updater.VERSION_RE.fullmatch(n) for n in names), (step, names)
+    receipt = updater.load_state(paths)["stage_sha256"]
+    named = [n for n in names if updater._digest(os.path.join(paths.stage(n), "staged.json")) == receipt]
+    assert len(named) == 1 and all(updater._intact(paths.stage(n), n) for n in names), (step, names, named)
+    return updater.read_json(os.path.join(paths.stage(named[0]), "staged.json"))["build"]
+
+
+def _found(h, version, build):
+    """As the check before a download leaves it: the release is found, and the user has asked for it."""
+    st = dict(h.state(), state="available", latest=version, latest_build=build, checked_at=1000)
+    st.update(wanted=True, wanted_for=updater.approval_of(st, "2.0.7"))
+    updater.save_state(h.paths, st)
+
+
+@pytest.mark.parametrize("version", ["0.15.0", "0.16.0"])
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_power_cut_at_any_step_of_the_swap_loses_no_download(version, fails):
+    """The same release again under another build, or a newer one; it goes in, or can't be renamed and is undone."""
+    from unittest.mock import patch
+    h = Home()
+    staged_015(h)
+    new, rename, ends = version + "+other", updater._rename, []
+    _found(h, version, new)
+    w = Web(version=version, build=new)
+
+    def locked(src, dst, *a):
+        if fails and os.path.basename(src).startswith(".new-"):
+            raise PermissionError("in use")
+        return rename(src, dst, *a)
+
+    def again(home, step):
+        """The next start, cut short at every step as well, and the start after that."""
+        straight = tempfile.mkdtemp()
+
+        def fresh():
+            shutil.rmtree(straight)
+            shutil.copytree(home, straight)
+            return updater.Paths(straight)
+        with patch.object(updater, "_rename", rename):
+            updater.clean_stages(fresh())
+            build = _whole(straight, step)
+            ends.append(build)
+            # a download that comes before any such start, and fails
+            bad = Web(version=version, build=new)
+            bad.files["install.ps1"] = b"broken"
+            with pytest.raises(ValueError):
+                updater.stage(fresh(), bad.manifest, TAG, bad.open)
+            updater.clean_stages(updater.Paths(straight))
+            assert _whole(straight, (step, "a failed download")) == build
+            # the watcher's rounds: what the user asked for is still going to be installed
+            next_ = Home()
+            shutil.rmtree(next_.dir)
+            shutil.copytree(home, next_.dir)
+            updater.clean_stages(next_.paths)
+            for now in (1001, 1e9, 2e9):
+                next_.tick(Web(version=version, build=new), now=now)
+            assert next_.started, (step, next_.state())
+            assert updater._verified_stage(next_.paths, next_.state())["build"] == new, step
+            shutil.rmtree(straight)
+            power_cuts(home, lambda: updater.clean_stages(updater.Paths(home)),
+                       lambda copy, inner: _same(copy, (step, inner), build))
+
+    def _same(copy, where, build):
+        updater.clean_stages(updater.Paths(copy))
+        assert _whole(copy, where) == build, where
+
+    with patch.object(updater, "_rename", locked):
+        steps = power_cuts(h.dir, lambda: updater.stage(h.paths, w.manifest, TAG, w.open), again)
+    if version == "0.15.0":
+        assert "after replace 0.15.0 .old-0.15.0" in steps
+    assert ends[0] == "0.15.0+def"
+    if fails:
+        assert ends[-1] == "0.15.0+def"
+    else:
+        assert f"after replace .new-{version} {version}" in steps
+        # the old one up to the new one's receipt, the new one from there on
+        assert ends[-1] == new and ends == sorted(ends)
+
+
+CUT = """
+import os, sys
+sys.path[:0] = sys.argv[1:3]
+from test_updater import TAG, Web, updater
+paths, cut, rename = updater.Paths(sys.argv[3]), int(sys.argv[4]), updater._rename
+if cut < 0:
+    updater.clean_stages(paths)
+    sys.exit()
+
+def counted(src, dst, *a):
+    global cut
+    if not cut:
+        os._exit(9)
+    cut -= 1
+    rename(src, dst, *a)
+    if not cut:
+        os._exit(9)
+updater._rename = counted
+w = Web(build="0.15.0+other")
+updater.stage(paths, w.manifest, TAG, w.open)
+"""
+
+
+@pytest.mark.parametrize("renames", [0, 1, 2])
+def test_a_killed_process_leaves_the_new_download_ready(renames):
+    """Really killed after its receipt is recorded: before, between and after the two renames."""
+    import subprocess
+    h = Home()
+    staged_015(h)
+    _found(h, "0.15.0", "0.15.0+other")
+    here = os.path.dirname(os.path.abspath(__file__))
+
+    def run(n):
+        return subprocess.run([sys.executable, "-c", CUT, here, os.path.dirname(here), h.dir, str(n)], timeout=120).returncode
+    assert run(renames) == 9
+    assert listing(h) == [[".new-0.15.0", "0.15.0"], [".new-0.15.0", ".old-0.15.0"], [".old-0.15.0", "0.15.0"]][renames]
+    assert run(-1) == 0
+    assert listing(h) == ["0.15.0"] and updater._verified_stage(h.paths, h.state())["build"] == "0.15.0+other"
+    assert h.tick(Web(build="0.15.0+other"), now=1001) == "exit" and h.started   # as the user asked
+
+
+@pytest.mark.parametrize("place", ["nothing", "half a download", "another file in it"])
+@pytest.mark.parametrize("receipt", ["its own", "a lost one"])
+def test_the_stage_moved_aside_comes_back(place, receipt):
+    h = Home()
+    staged_015(h)
+    st = dict(h.state(), state="downloading", latest="0.15.0", latest_build="0.15.0+def")
+    updater.save_state(h.paths, dict(st, stage_sha256=st["stage_sha256"] if receipt == "its own" else "0" * 64))
+    dest, old = h.paths.stage("0.15.0"), os.path.join(h.paths.updates, ".old-0.15.0")
+    os.rename(dest, old)
+    if place != "nothing":
+        shutil.copytree(old, dest)
+        if place == "half a download":
+            os.remove(os.path.join(dest, "staged.json"))
+        else:
+            Path(dest, "app", "extra.txt").write_text("x")
+    updater.clean_stages(h.paths)
+    assert listing(h) == ["0.15.0"] and _whole(h.dir, place) == "0.15.0+def"
+
+
+def test_a_swap_that_can_be_neither_finished_nor_undone_is_settled_later():
+    """The new one can't take its place and the old one can't go back: both renames are refused."""
+    from unittest.mock import patch
+    h = Home()
+    staged_015(h)
+    _found(h, "0.15.0", "0.15.0+other")
+    rename = updater._rename
+
+    def locked(src, dst, *a):
+        if os.path.basename(src) != "0.15.0":
+            raise PermissionError("in use")
+        rename(src, dst, *a)
+    with patch.object(updater, "_rename", locked):
+        h.tick(Web(build="0.15.0+other"), now=1001)
+    assert h.state()["state"] == "failed" and listing(h) == [".old-0.15.0"]
+    updater.clean_stages(h.paths)
+    assert _whole(h.dir, "later") == "0.15.0+def"
+
+
+def test_a_folder_in_use_or_an_unreadable_record_deletes_nothing():
+    from unittest.mock import patch
+    h = Home()
+    staged_015(h)
+    updater.save_state(h.paths, dict(h.state(), state="downloading"))
+    os.rename(h.paths.stage("0.15.0"), os.path.join(h.paths.updates, ".old-0.15.0"))
+    os.makedirs(h.paths.stage("0.15.0"))
+    w = Web(build="0.15.0+other")
+    with patch.object(updater, "_rename", side_effect=PermissionError("in use")):
+        updater.clean_stages(h.paths)
+        with pytest.raises(PermissionError):
+            updater.stage(h.paths, w.manifest, TAG, w.open)
+    state = h.read("update.json")
+    Path(h.paths.state).write_bytes(b"")
+    updater.clean_stages(h.paths)
+    assert listing(h) == [".old-0.15.0", "0.15.0"]
+    Path(h.paths.state).write_bytes(state)
+    updater.clean_stages(h.paths)
+    assert _whole(h.dir, "later") == "0.15.0+def"
+
+
+def test_a_changed_receipt_outside_a_download_is_not_made_valid():
+    h, _ = _staged_home()
+    receipt = Path(h.paths.stage("0.15.0"), "staged.json")
+    receipt.write_bytes(receipt.read_bytes() + b" ")
+    updater.clean_stages(h.paths)
+    assert updater._verified_stage(h.paths, h.state()) is None
 
 
 def test_cleanup_respects_active_download_and_unrelated_folders():

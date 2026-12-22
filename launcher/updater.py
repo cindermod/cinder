@@ -682,8 +682,47 @@ def _prune_stages(paths, keep):
             shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
 
 
+def _intact(folder, version):
+    """A complete Windows stage of version, with every file as its own record says."""
+    try:
+        s = read_json(os.path.join(folder, "staged.json")) if _directory(folder) else {}
+        return (s.get("version") == version and parse_version(s.get("build")) == parse_version(version)
+                and s.get("payload") == _payload(os.path.join(folder, "app"), os.path.join(folder, "install.ps1")))
+    except (OSError, ValueError):
+        return False
+
+
+def _settle_stages(paths, intact, tries=20):
+    """new_stage was cut short (power cut, killed process): put the stage that counts in its place before anything
+    is deleted. That is the one update.json's receipt names. When none is, it is a complete one: the one in place,
+    else the one from before, else the new one, and update.json gets its receipt. Under the stage lock. Cut short
+    itself, it goes on the next time. OSError when a folder is in use or update.json can't be written."""
+    st = load_state(paths)
+    names = os.listdir(paths.updates) if os.path.isdir(paths.updates) else []
+    versions = {n[5:] for n in names if n.startswith((".new-", ".old-")) and VERSION_RE.fullmatch(n[5:])}
+    if st["state"] == "downloading" and st.get("latest") in names and VERSION_RE.fullmatch(st["latest"]):
+        versions.add(st["latest"])   # (only its receipt may be missing)
+    for version in sorted(versions):
+        dest, old, work = paths.stage(version), *(os.path.join(paths.updates, p + version) for p in (".old-", ".new-"))
+        whole = [f for f in (dest, old, work) if intact(f, version)]
+        named = [f for f in whole if _digest(os.path.join(f, "staged.json")) == st.get("stage_sha256")]
+        if not whole:
+            continue
+        take = (named or whole)[0]
+        if not named and version == st.get("latest") and (take != dest or st["state"] == "downloading"):
+            sha = _digest(os.path.join(take, "staged.json"))   # first: from here on it is the one that is named
+            if not update_state(paths, lambda st: st.update(stage_sha256=sha) or True):
+                raise OSError("could not record the download in update.json")
+        if take != dest:
+            aside = old if take == work else work
+            if os.path.lexists(dest):
+                shutil.rmtree(aside, ignore_errors=True)
+                _rename(dest, aside, tries)
+            _rename(take, dest, tries)
+
+
 @contextlib.contextmanager
-def new_stage(paths, version, *, receipt=False):
+def new_stage(paths, version, *, receipt=False, intact=_intact):
     """Publish only a complete download. The lock also excludes startup cleanup until
     the staged state is visible. Prefixes cannot collide with legal versions such as 1.0.0+a.new.
     Its receipt is recorded before it takes its place, and the other downloads go only once "staged" is
@@ -696,6 +735,7 @@ def new_stage(paths, version, *, receipt=False):
     work = os.path.join(paths.updates, ".new-" + version)
     old = os.path.join(paths.updates, ".old-" + version)
     with file_lock(os.path.join(paths.home, "update-stage.lock")):
+        _settle_stages(paths, intact)   # (.new- and .old- are deleted below)
         record(state="downloading")
         before = load_state(paths).get("stage_sha256")
         shutil.rmtree(work, ignore_errors=True)
@@ -824,6 +864,9 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
                 st = load_state(paths)  # a live download may just have finished
                 if st["state"] != "downloading":
                     return None
+                with contextlib.suppress(OSError):   # (a folder in use: the next start or download tries again)
+                    _settle_stages(paths, _intact, tries=3)
+                st = load_state(paths)
                 if _verified_stage(paths, st, discord_build):   # only its last record is missing
                     st.update(state="staged", error=None)
                 else:
@@ -1448,10 +1491,18 @@ def rolled_back(paths, st, version, a):
     _warn("%s", why)
 
 
-def clean_stages(paths, *, validate=staged_latest):
-    """Prune abandoned stages at startup. Never wait for or disturb a live download."""
+def clean_stages(paths, *, validate=staged_latest, intact=_intact):
+    """Prune abandoned stages at startup, after a swap cut short is settled. Never wait for or disturb a live
+    download. Nothing is deleted while that can't be done or update.json can't be read."""
     try:
         with file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
+            if os.path.exists(paths.state) and not read_json(paths.state):
+                return
+            try:
+                _settle_stages(paths, intact, tries=3)
+            except OSError as e:
+                _warn("could not put a download back in its place: %s", e)
+                return
             st = load_state(paths)
             keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
             # A manifest check can stop before it replaces the previous target. Preserve
