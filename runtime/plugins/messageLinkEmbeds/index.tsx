@@ -99,9 +99,13 @@ function remember(key: string, message: any) {
     while (messageCache.size > LIMIT) messageCache.delete(messageCache.keys().next().value!);
 }
 
-// Whether one of its messages still wants it: the settings, the permissions or the message may have changed.
-const links = (w: Wanted, sources = [...w.sources.values()]) =>
-    sources.some(m => linksIn(MessageStore.getMessage(m.channel_id, m.id) ?? m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
+// A message as it is now: the one that was drawn or queued can be older.
+const current = (m: any) => MessageStore.getMessage(m.channel_id, m.id) ?? m;
+
+// Whether one of its messages still wants it: the settings, the permissions or the message may have changed, and for
+// a deleted message (they stay in the store) nothing is asked.
+const links = (w: Wanted, sources = [...w.sources.values()]) => sources.map(current)
+    .some(m => !m.deleted && linksIn(m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
 
 // What is known without asking: a preview that is there, or the message itself, which Discord sent meanwhile.
 function known(key: string, channelId: string, messageId: string) {
@@ -147,6 +151,7 @@ function linkedMessage(channelId: string, messageId: string, source: any) {
     const key = `${channelId}:${messageId}`;
     const message = known(key, channelId, messageId);
     if (message || messageCache.has(key)) return message;
+    if (current(source).deleted) return null;       // (MessageLogger still shows it, with a preview that is there)
     const w = queue.find(w => w.key === key);
     if (w) w.sources.set(source.id, source);
     else if (asking !== key) queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });

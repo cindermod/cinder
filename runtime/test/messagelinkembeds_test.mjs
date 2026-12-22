@@ -331,6 +331,37 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     [a, b, c].map(view); await wait(0);
     check("no longer excluded: asked for, also the one whose answer came while it was", [asked(), answers.length], [[idOf(c), idOf(c)], 1]);
 
+    // Cinder's MessageStore keeps deleted messages, and a row can still hold the message as it was before.
+    await again();
+    const [queued, pending, shared] = links.slice(12, 15);
+    const remove = m => gw("MESSAGE_DELETE", { channel_id: m.channel_id, id: m.id });
+    for (const m of [queued, pending, shared]) gw("MESSAGE_CREATE", m);
+    view(queued); view(pending);
+    await wait(0);
+    check("only the newest request is in flight", asked(), [idOf(pending)]);
+    remove(queued); remove(pending);
+    await reply();
+    check("discard the reply after the source was deleted", messageCache.has(`${GEN}:${idOf(pending)}`), false);
+    await wait(1500);
+    check("skip the queued link when its source is deleted", asked(), [idOf(pending)]);
+
+    await again();
+    const other = msg("430000000000000002", GEN, shared.content);
+    view(shared); view(other);
+    remove(shared);
+    await wait(0);
+    check("a second live source still needs the preview", asked(), [idOf(shared)]);
+    await reply();
+    check("the live source has a preview", view(other)?.text.includes("linked"), true);
+    check("and so has the deleted one, where MessageLogger keeps it", view(MessageStore.getMessage(GEN, shared.id))?.text.includes("linked"), true);
+
+    await again();
+    const late = links[15];
+    gw("MESSAGE_CREATE", late); remove(late);
+    view(late); view(MessageStore.getMessage(GEN, late.id));
+    await wait(0);
+    check("a message that is drawn after it was deleted asks for nothing", asked(), []);
+
     // ---- the same link in two chats ----
     await again();
     globalThis.__native.rest = rest;
