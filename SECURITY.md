@@ -142,12 +142,12 @@ If anything below is not true, that is a vulnerability: please report it.
 - **Connections:** the updater and the map lookup use https only, also after a redirect, and check the
   server's certificate each time (`patcher/net.py`). On Windows the system itself does that check. It is
   never switched off or retried without it. Only this computer itself may be asked over http, for tests.
-- **Downloads** use SHA-256 sums from the release manifest. Builds with an empty release key
-  warn and accept unsigned manifests. These builds still depend on the distribution server.
-  Once a key is pinned, remote manifests are verified before parsing, by the launcher itself and by
-  OpenSSH in the installer scripts. A missing or invalid signature or an unavailable verifier stops the
-  update. Explicit local test folders are exempt.
-  Start from a trusted copy of the installer. A valid signature alone does not establish freshness.
+- **Downloads** are checked against the SHA-256 sums in the release manifest before they are installed.
+- **Signed releases:** the launcher and both installers know Cinder's public release key. They check the
+  manifest's signature before they read it, and stop without a good one. Only local folders for tests are
+  exempt. Nothing installed goes to a lower version, because an old release keeps its good signature. The
+  first install with the one-line command isn't protected by this: the script comes from the same server as
+  the release. docs/updater.md, "What a signature proves", has the details.
 - **Updates ask first.** In notify mode, even a signed release needs the user's approval through
   Update now on the Updater page, the launcher's window while Cinder is
   paused for a Discord build, or `install.sh --check-update`'s question. A yes is for the release

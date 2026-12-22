@@ -316,11 +316,12 @@ def _ssh_string(data):
     return len(data).to_bytes(4, "big") + data
 
 
-def verify_manifest(data, signature, namespace=b"cinder-release-json"):
-    """Raises ValueError unless signature is `ssh-keygen -Y sign`'s, made with RELEASE_KEY over exactly
+def verify_manifest(data, signature, namespace=b"cinder-release-json", key=None):
+    """Raises ValueError unless signature is `ssh-keygen -Y sign`'s, made with key (RELEASE_KEY) over exactly
     these bytes. Checked here and not by ssh-keygen, which a machine may not have: without it nobody
     there could update. The format is OpenSSH's PROTOCOL.sshsig."""
-    if not RELEASE_KEY:
+    pinned = key or RELEASE_KEY
+    if not pinned:
         raise ValueError("no release signing key pinned in this build")
     import ed25519   # patcher/, in Cinder.exe already for the patch maps
     try:
@@ -332,7 +333,7 @@ def verify_manifest(data, signature, namespace=b"cinder-release-json"):
             raise ValueError("not a version 1 SSH signature")
         key, space, reserved, hashed, sig = _ssh_strings(blob[10:], 5)
         # The signature names its own key, purpose and hash: none of them is taken on trust.
-        if key != base64.b64decode(RELEASE_KEY.split()[1], validate=True):
+        if key != base64.b64decode(pinned.split()[1], validate=True):
             raise ValueError("made with another key")
         if space != namespace or hashed not in (b"sha512", b"sha256"):
             raise ValueError("made for something else")
@@ -1108,6 +1109,15 @@ def _apply(paths, version, run, procs, discord_build):
         save_state(paths, st)
         return 1, False
     old = installed_build(paths)
+    if parse_version(old) and parse_version(version) <= parse_version(old):
+        # Installed by hand after this one was downloaded. check() compared with the Cinder of that time.
+        st.update(state="idle", current=old, error=None)
+        for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for"):
+            st.pop(k, None)
+        save_state(paths, st)
+        shutil.rmtree(paths.stage(version), ignore_errors=True)
+        _log("Cinder %s stays: the downloaded %s is not newer", old, version)
+        return 1, False
     app_exe = os.path.join(paths.app, "Cinder.exe")
     if busy(paths, procs):
         _log("Discord with Cinder is open again: Cinder %s waits for the next time it closes", version)

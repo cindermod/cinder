@@ -956,6 +956,23 @@ function Get-Text([string]$Url) {
     try { return (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $resp.Close() }
 }
 
+# A small file as it is, byte for byte; more than $Max bytes is an error.
+function Get-Bytes([string]$Url, [int]$Max) {
+    $src = Resolve-Source $Url
+    $resp = $null
+    if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file) }
+    else { Log "GET $Url"; $resp = Open-Url $src.fetch; $in = $resp.GetResponseStream() }
+    $all = New-Object IO.MemoryStream
+    try {
+        $buf = New-Object byte[] 65536
+        while (($n = $in.Read($buf, 0, $buf.Length)) -gt 0) {
+            $all.Write($buf, 0, $n)
+            if ($all.Length -gt $Max) { throw "more than $Max bytes" }
+        }
+    } finally { $in.Dispose(); if ($resp) { $resp.Close() } }
+    return , $all.ToArray()
+}
+
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
@@ -1013,12 +1030,8 @@ function Get-VerifiedManifest {
     $allowed = Join-Path $script:Work 'release-allowed'
     $sig = Join-Path $script:Work 'manifest.json.sig'
     [IO.File]::WriteAllText($allowed, "cinder $ReleaseKey" + [char]10, [Text.Encoding]::ASCII)
-    $wc = New-Object Net.WebClient
-    try {
-        $wc.Headers['User-Agent'] = 'cinder-install'
-        $bytes = $wc.DownloadData((Join-Url 'manifest.json'))
-        $wc.DownloadFile((Join-Url 'manifest.json.sig'), $sig)
-    } finally { $wc.Dispose() }
+    $bytes = Get-Bytes (Join-Url 'manifest.json') 4194304
+    [IO.File]::WriteAllBytes($sig, (Get-Bytes (Join-Url 'manifest.json.sig') 16384))
     # PowerShell pipelines recode strings. Feed the original manifest bytes directly to OpenSSH.
     $proc = New-Object Diagnostics.Process
     try {
@@ -1043,6 +1056,7 @@ function Load-Manifest {
     if ($script:Man.schema -ne 1 -or $script:Man.name -ne 'cinder') { Fail 'Setup stopped because the release file is not a valid Cinder manifest (schema 1).' }
     $script:Release = $script:Man.version
     $script:ReleaseBuild = $script:Man.build
+    if ($script:Release -notmatch '^\d+\.\d+\.\d+\z') { Fail 'Setup stopped because the release has no valid version number.' }
     Log "manifest: Cinder $($script:Release) ($($script:ReleaseBuild))"
 }
 
@@ -1069,6 +1083,13 @@ function Needs-NewCinder([string]$Installed, [string]$Need) {
     $mine = ($Installed -split '[+-]')[0]
     if ($mine -notmatch '^\d+\.\d+\.\d+$' -or $Need -notmatch '^\d+\.\d+\.\d+$') { return $false }
     return -not (Version-Ge $mine $Need)
+}
+
+# This release is older than the installed Cinder. A signature never runs out, so an old release that is
+# offered again still has a good one: only this comparison keeps it from going over a newer Cinder.
+function Older-Release {
+    $mine = ([string]$script:InstalledVersion -split '[+-]')[0]
+    return $mine -match '^\d+\.\d+\.\d+\z' -and -not (Version-Ge $script:Release $mine)
 }
 
 function Supported([string]$Build) {
@@ -1295,6 +1316,11 @@ function Show-Facts {
 function Do-Install {
     Banner 'installer - windows'
     Load-Manifest
+    if (Older-Release) {
+        $said = "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release))"
+        if ($Update) { Section 'Up to date'; Say "  $said, so nothing changes."; return }
+        Fail "$said. Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+    }
     Find-Phoenix
     Show-Facts
     if ($script:Man.missing -contains $script:OsArch) {
@@ -1883,6 +1909,10 @@ function Do-CheckUpdate {
     if (-not $script:Record.Count) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
+    if (Older-Release) {   # what it says about Discord is older than this Cinder too: no reason to pause or ask
+        Say "Cinder $($script:InstalledVersion) is installed. The download server offers an older one ($($script:Release)), so nothing changes."
+        return
+    }
     Find-Phoenix
     $current = $script:PhxVersion
     $offered = $null

@@ -358,6 +358,20 @@ def test_apply_waits_when_discord_was_opened_meanwhile():
     assert h.state()["state"] == "staged" and h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])]
 
 
+def test_a_download_older_than_a_cinder_installed_by_hand_meanwhile_does_not_go_in():
+    for by_hand in ("0.15.0+xyz", "0.16.0+xyz"):
+        h, _ = _staged_home()
+        with open(os.path.join(h.paths.app, "version.txt"), "w") as f:
+            f.write(by_hand)
+        ran = []
+        updater.apply_update(h.paths, "0.15.0", run=lambda c: ran.append(c) or 0, start=h.start, procs={}, restart=True)
+        assert not ran and h.read("app", "version.txt").decode() == by_hand
+        st = h.state()
+        assert st["state"] == "idle" and st["current"] == by_hand and not st.get("wanted") and not st.get("attempts")
+        assert not os.path.isdir(h.paths.stage("0.15.0"))
+        assert [a for _, a in h.started] == [["--watch"], []]   # Discord was closed for it: it starts again
+
+
 def test_apply_with_restart_starts_discord():
     h, w = _staged_home()
     updater.apply_update(h.paths, "0.15.0", run=lambda c: 0, start=h.start, procs={}, restart=True)

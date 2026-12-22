@@ -850,7 +850,8 @@ detect_system() {
    # A checkout installed over this script's install (linux.py --install from it names it in
    # linux.json's "source"; an install from this script drops that): install.conf is not what is
    # installed, so it is neither "up to date" nor this script's to check.
-   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version=; fi
+   from_checkout=''
+   if [ "$os" = linux ] && grep -q '"source":' "$state_dir/linux.json" 2>/dev/null; then installed_version='' from_checkout=1; fi
    if [ -z "$installed_version" ]; then
       if [ "$os" = macos ] && [ -f "$home/Applications/Cinder.app/Contents/Info.plist" ]; then
          installed_version=$(plist_version "$home/Applications/Cinder.app")
@@ -1160,6 +1161,7 @@ load_manifest() {
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
+   case $release in '' | *[!0-9.]*) die "Setup stopped because the release has no valid version number." ;; esac
    vlog "manifest: Cinder $release ($release_build)"
 }
 
@@ -1197,6 +1199,17 @@ version_ge() {
    awk -v a="$1" -v b="$2" 'BEGIN { n = split(a, x, "."); m = split(b, y, ".")
       for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 > y[i] + 0) exit 0; if (x[i] + 0 < y[i] + 0) exit 1 }
       exit 0 }'
+}
+
+# 0 when this release is older than the installed Cinder. A signature never runs out, so an old release that is
+# offered again still has a good one: only this comparison keeps it from going over a newer Cinder. Not for a
+# checkout's install or an unknown version.
+older_release() {
+   [ -z "${from_checkout:-}" ] || return 1
+   or_mine=${installed_version:-}
+   or_mine=${or_mine%%[+-]*}
+   case $or_mine in '' | *[!0-9.]*) return 1 ;; esac
+   ! version_ge "$release" "$or_mine"
 }
 
 # 0 when this release supports Discord build $1 (or tries unlisted builds on this os-arch).
@@ -1672,6 +1685,14 @@ do_install() {
    fi
    [ -n "$win" ] && win_wait "Checking for the newest Cinder..."
    load_manifest
+   if older_release; then
+      if [ "$action" = update ]; then
+         section "Up to date"
+         say "  Cinder $installed_version is installed. The download server offers an older one ($release), so nothing changes."
+         return 0
+      fi
+      die "Cinder $installed_version is installed, and the download server offers an older one ($release). Nothing was changed. To go back to the older one, uninstall Cinder first (your settings stay), then install it."
+   fi
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2669,6 +2690,11 @@ do_check_update() {
    fi
    load_manifest
    [ -n "$dry_run" ] || rm -f "$cu_note"
+   if older_release; then   # what it says about Discord is older than this Cinder too: no reason to pause or ask
+      [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
+      say "Cinder $installed_version is installed. The download server offers an older one ($release), so nothing changes."
+      return 0
+   fi
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2707,11 +2733,11 @@ do_check_update() {
             else
                # The request names the release and its exact build: the updater installs only that
                # one (another build of it, or a newer release, waits to be asked for again). They
-               # come from the unsigned manifest and go into JSON: version characters only.
+               # come from the manifest and go into JSON: version characters only.
                rq_build=${release_build:-$release}
                case "$release/$rq_build" in
                   /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
-                  *) # The manifest is not signed yet: the updater is asked only after the user's yes
+                  *) # Also with a signed release the updater is asked only after the user's yes
                      # (as check_run_update asks), unless the user set "updates": "auto".
                      su_rc=0
                      grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||

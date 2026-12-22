@@ -20,6 +20,14 @@ def test_changed_stage_never_runs_the_installer(file):
     assert h.read("app", "VERSION").strip() == T.OLD
 
 
+def test_a_stage_checked_with_another_key_is_downloaded_again(monkeypatch):
+    h = T.staged_home()
+    assert T.LU.staged_latest(h.paths, h.state())
+    monkeypatch.setattr(T.U, "RELEASE_KEY", "ssh-ed25519 another")
+    assert T.LU.staged_latest(h.paths, h.state()) is None
+    assert h.apply(now=2000) == 0 and not h.runs
+
+
 @pytest.mark.parametrize("change", ["extra", "removed", "renamed", "unverified", "record"])
 def test_changed_stage_inventory_is_not_reused(change):
     h = T.staged_home()
