@@ -1378,7 +1378,7 @@ def doctor_cli(argv):
 
 def storage_failure(a, path, error):
     """Offer the official build without needing a log, lock, or launcher-state write."""
-    if a.build_only or a.watch or a.install_shortcut or (a.apply_update and not a.restart):
+    if a.build_only or a.watch or a.install_shortcut:
         return 1
     if not a.stock:
         reason = error.strerror or str(error) or type(error).__name__
@@ -1415,9 +1415,9 @@ def main(argv=None):
     try:
         setup_logging()
     except OSError as e:
-        if a.stock or a.install_shortcut or a.apply_update:
+        if a.stock or a.install_shortcut:
             return storage_failure(a, LOG_PATH, e)
-        # A log failure should not stop startup, the watcher or its background builds.
+        # A log failure should not stop startup, the watcher, its background builds or an update.
         # Each still needs its usual lock.
         a.log_details = ""
     log.info("cinder launcher: %s", " ".join(argv))
@@ -1448,7 +1448,9 @@ def main(argv=None):
         return rc
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())
-        if a.build_only or a.watch or (a.apply_update and not a.restart):   # nobody asked for Discord
+        # Nobody asked for Discord, or (an update that closed it) updater.apply_update has opened it
+        # again already: a question here would be a second start, and the watcher waits for this process.
+        if a.build_only or a.watch or a.apply_update:
             return 1
         if getattr(a, "started", None):   # Discord is already on its way
             message_box(f"Cinder launcher error:\n\n{type(e).__name__}: {e}{a.log_details}", MB_OK | MB_ICONERROR)

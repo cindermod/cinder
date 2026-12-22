@@ -4,7 +4,7 @@ Only temp dirs and fake files; the real patcher is never run (run_patcher is
 replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
-import hashlib, json, os, sys, time, unittest
+import contextlib, hashlib, json, os, sys, threading, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -842,11 +842,53 @@ def test_locked_log_keeps_watcher_and_builds_running_without_prompts(tmp_path):
             prompt.assert_not_called()
 
 
+def _applier(tmp_path, apply, wait):
+    """The copy that installs an update (--apply-update --restart) while launcher.log is locked. It
+    runs in a thread and looks like a process to the watcher. Returns (it, what it starts, questions)."""
+    e, starts, boxes = Env(tmp_path), [], []
+    home = tmp_path / "Cinder"
+    os.makedirs(home / "app", exist_ok=True)
+
+    class Applier(threading.Thread):
+        rc = None
+
+        def run(self):
+            self.rc = cinder.main(["--apply-update", "1.2.3", "--restart", "--wait-pid", "77"])
+
+        def poll(self):
+            return None if self.is_alive() else self.rc
+    patches = [mock.patch.object(cinder, "use_channel"), mock.patch.object(cinder, "CONFIG_PATH", e.config),
+               mock.patch.object(cinder, "CINDER_HOME", str(home)),
+               mock.patch.object(cinder, "setup_logging", side_effect=PermissionError("log in use")),
+               mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES),
+               mock.patch.object(cinder, "start_detached", lambda exe, args=(): starts.append((os.path.basename(exe), list(args)))),
+               mock.patch.object(cinder.updater, "wait_pid", wait), mock.patch.object(cinder.updater, "_apply", apply)]
+    return Applier(daemon=True), starts, boxes, patches
+
+
+def test_a_locked_log_leaves_the_restart_after_an_update_to_the_applier(tmp_path):
+    """The watcher only leaves when the applier is still there a moment later; the applier waits for
+    that. So it must neither ask nor end early, or both of them start Discord."""
+    for name, apply, rc in (("in", lambda *a: (0, False), 0),
+                            ("fails", mock.Mock(side_effect=RuntimeError("fixture error")), 1)):
+        os.mkdir(tmp_path / name)
+        watcher_left = threading.Event()
+        applier, starts, boxes, patches = _applier(tmp_path / name, apply, lambda pid: watcher_left.wait(20))
+        with contextlib.ExitStack() as held:
+            for p in patches:
+                held.enter_context(p)
+            applier.start()
+            assert cinder.updater.handed_off(applier, 1) and not starts     # the watcher goes, and starts nothing
+            watcher_left.set()
+            applier.join(20)
+        assert applier.rc == rc and not boxes, (name, boxes)
+        assert starts == [("Cinder.exe", ["--watch"]), ("Cinder.exe", [])], name       # one start, by the applier
+
+
 def test_storage_failure_is_silent_for_background_launches(tmp_path):
-    for args in (["--apply-update", "1.2.3"], ["--install-shortcut"]):
-        e = Env(tmp_path)
-        assert _storage_failure(e, "log", *args) == (1, False)
-        assert not e.boxes
+    e = Env(tmp_path)
+    assert _storage_failure(e, "log", "--install-shortcut") == (1, False)
+    assert not e.boxes
     e = Env(tmp_path)
     assert _storage_failure(e, "lock", "--build-only") == (1, False)
     assert not e.boxes
