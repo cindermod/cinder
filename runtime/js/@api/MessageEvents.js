@@ -113,7 +113,10 @@ const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 // listener from its turn, and one that is still to come when the time runs out counts as failed.
 const guarding = l => !!C.protects(C.ownerOf(l));
 const ordinary = l => !guarding(l);
-const onSend = pick => (body, { path, isAnswered, progress, running }) => {
+const onSend = base => (body, info) => {
+    const { path, isAnswered, progress, running } = info;
+    const ran = info.ranAtEnter;   // listeners that ran at Enter (preSend below): never twice
+    const pick = ran ? l => base(l) && !ran.has(l) : base;
     if (![...sendListeners].some(pick) || typeof body !== "object" || !body) return;
     const channelId = path.split("/")[2];
     const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
@@ -168,9 +171,121 @@ const onEdit = pick => (body, { path, isAnswered, progress, running }) => {
     cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
 };
 
+// ---- at Enter (the desktop core: ui/composer.cpp, feature "message.cancel") ---------------------
+// The desktop core can't stop a REST request, but it can stop the send itself, before Phoenix clears
+// the message box and shows the pending message: at Enter, __cinder.preSend(text, channelId) runs
+// the pre-send listeners on what was typed, and "CANCEL" keeps everything as it is (Phoenix's own
+// "nothing" that doesn't clear the box: the text, attachments and reply bar stay).
+// One run, never two: the listeners run at Enter in their order (protecting ones first) until one
+// needs what only the request knows (the reply target options.messageReference, the stickers
+// options.stickerIds, props.hasAttachments / hasStickers): that one and the rest run on the request,
+// as everywhere else, with what the ones at Enter changed already in the body (enterSend, the first
+// handler of all). An ordinary listener that answers later (a promise: Translate) ends the run at
+// Enter: what it did there is dropped, and all of them run on the request as before (a cancel
+// there can't stop the message any more: sent as typed, logged). A protecting one that answers
+// later is waited for at Enter (up to 5 s): failed or not done, the message stays in the box.
+const PREPARED_MS = 15000;
+const prepared = [];   // { channelId, typed, content, tts, flags, mentions, ran, at }
+const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
+const DEFAULT_MENTIONS = () => ({ parse: ["users", "roles", "everyone"], repliedUser: true });
+const sameMentions = (a, b) => !!a && !!b && a.repliedUser === b.repliedUser && JSON.stringify(a.parse ?? []) === JSON.stringify(b.parse ?? []);
+
+function notSent(o, why) {
+    console.warn(`[MessageEvents] ${o} ${why} at Enter; not sent, as ${o} protects ${C.protects(o)}`);
+    try { N.toast?.(`Not sent: ${o} (protects ${C.protects(o)}) ${why}. Try again.`, "failure"); } catch { }
+    return "CANCEL";
+}
+
+function preSend(text, channelId) {
+    for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
+    if (!sendListeners.size || typeof text !== "string") return "";
+    let wanted = false;   // a listener asked for what only the request knows
+    const want = v => { wanted = true; return v; };
+    const messageObj = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
+    const options = {
+        get messageReference() { return want(undefined); }, get stickerIds() { return want(undefined); },
+        allowedMentions: DEFAULT_MENTIONS(), location: "chat_input", flags: 0,
+    };
+    const props = {
+        content: text, channel: ChannelStore.getChannel(channelId),
+        get hasStickers() { return want(false); }, get hasAttachments() { return want(false); },
+        openWarningPopout() { },
+    };
+    const save = () => {
+        const { content, tts } = messageObj, { flags, allowedMentions } = options;
+        const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
+        return () => {
+            Object.assign(messageObj, { content, tts });
+            Object.assign(options, { flags, allowedMentions: mentions });
+        };
+    };
+    const owner = l => C.ownerOf(l);
+    const list = [...[...sendListeners].filter(guarding), ...[...sendListeners].filter(ordinary)];
+    const ran = new Set();
+    for (const l of list) {
+        if (!sendListeners.has(l)) continue;
+        const undo = save(), o = owner(l), guard = !!C.protects(o);
+        wanted = false;
+        let r;
+        try {
+            r = C.callOwned(l, undefined, channelId, messageObj, options, props);
+        } catch (e) {
+            undo();
+            if (wanted) break;   // (it failed on what it couldn't know yet): on the request
+            console.error("[MessageEvents] MessageSendHandler: Listener encountered an unknown error\n", e);
+            if (guard) return notSent(o, "failed");
+            ran.add(l);   // its changes undone, done with
+            continue;
+        }
+        if (wanted) { undo(); break; }   // on the request, with the reply and the attachments
+        if (r && typeof r.then === "function") {
+            if (!guard) return "";   // all of them on the request, as before (nothing prepared)
+            const got = settle(r);
+            if (!got.ok) { undo(); return notSent(o, "failed or took too long"); }
+            r = got.value;
+        }
+        if (r?.cancel) return "CANCEL";
+        ran.add(l);
+    }
+    if (!ran.size) return "";
+    prepared.push({ channelId, typed: text, content: messageObj.content, tts: messageObj.tts, flags: options.flags,
+        mentions: sameMentions(options.allowedMentions, DEFAULT_MENTIONS()) ? null : options.allowedMentions, ran, at: nowMs() });
+    return "";
+}
+C.preSendAtEnter = preSend;
+// preSend was cut off by the core (a listener ran over its time): what it began is dropped; with a
+// protecting listener the message stays in the box (it may not have had its turn), else it goes
+// and all listeners run on the request.
+C.preSendAtEnterStuck = () => {
+    const g = [...sendListeners].find(guarding);
+    if (!g) return false;
+    notSent(C.ownerOf(g), "took too long");
+    return true;
+};
+
+// The request of a message preSend began: what its listeners at Enter changed goes into the body
+// first (this handler runs before all others: cinderFirst), and they are not asked again.
+function enterSend(body, info) {
+    if (!prepared.length || typeof body?.content !== "string") return;
+    const channelId = info.path.split("/")[2], t = body.content.trim();
+    const i = prepared.findIndex(e => e.channelId === channelId && e.typed.trim() === t && nowMs() - e.at <= PREPARED_MS);
+    if (i === -1) return;
+    const e = prepared.splice(i, 1)[0];
+    info.ranAtEnter = e.ran;
+    const out = { ...body, content: e.content, tts: e.tts };
+    if (e.flags) out.flags = e.flags; else delete out.flags;
+    if (e.mentions) {
+        const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
+        out.allowed_mentions = { ...before, parse: e.mentions.parse, replied_user: e.mentions.repliedUser };
+    }
+    return out;
+}
+enterSend.cinderFirst = true;
+
 const guardSend = onSend(guarding), guardEdit = onEdit(guarding);
 guardSend.cinderProtects = () => [...sendListeners].some(guarding);
 guardEdit.cinderProtects = () => [...editListeners].some(guarding);
+addHttpInterceptor("request", "POST /channels/:id/messages", enterSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
 addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", guardEdit);

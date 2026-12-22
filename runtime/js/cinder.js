@@ -41,6 +41,7 @@
         ["http.block", "", "Don’t send an API request"],
         ["http.url", "", "Change the address and query of an API GET request"],
         ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["message.cancel", "composerAtEnter", "Stop a message the user sent before it goes out, the message box kept as it was"],
         ["clipboard", "copy", "Copy text"],
         ["links", "openUrl", "Open a web link"],
         ["navigate", "navigate", "Go to a channel, a message or a profile"],
@@ -128,6 +129,12 @@
         listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
+        // The desktop core stops a message at Enter (ui/composer.cpp) only where its hook is in.
+        if (featureState["message.cancel"] === "yes") {
+            let on = false;
+            try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
+            featureState["message.cancel"] = on ? "yes" : "no";
+        }
     }
     readHost();
     const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -1574,8 +1581,11 @@
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
     const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
-    // Every protecting handler before every ordinary one, of both kinds (stable).
-    const protectFirst = fns => [...fns.filter(guards), ...fns.filter(f => !guards(f))];
+    // Every protecting handler before every ordinary one, of both kinds (stable). Before all of them
+    // a shared module's handler that must come first (MessageEvents' enterSend: what the listeners
+    // at Enter changed, the body as if Phoenix had sent it so).
+    const first = f => f[1]?.cinderFirst === true;
+    const protectFirst = fns => [...fns.filter(first), ...fns.filter(f => !first(f) && guards(f)), ...fns.filter(f => !first(f) && !guards(f))];
     // The first protecting handler from job.i on that hasn't finished and is still on: at the time
     // limit it counts as failed (it may never have had its turn).
     function unguarded(job) {
@@ -2003,7 +2013,20 @@
         hasCommand() { return false; },
 
         // Any text sent from the message box (ui/composer.cpp), before commands: a plugin's
-        // refuseSend(channelId, text) returning true keeps it from being sent (Phoenix clears the box).
+        // refuseSend(channelId, text) returning true keeps it from being sent (the box is kept as it was).
+        // Enter in the message box (ui/composer.cpp, the desktop core): the pre-send listeners that
+        // can run on what was typed (@api/MessageEvents preSend). "CANCEL" keeps it from being sent,
+        // the box as it was; "" sends it.
+        preSend(text, channelId) {
+            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId) : ""; }
+            catch (e) { report("preSend", e); return ""; }
+        },
+        // preSend was cut off (over its time): "true" keeps the message in the box, when a plugin
+        // that protects something has a pre-send listener (with a note to the user).
+        preSendStuck() {
+            try { return typeof this.preSendAtEnterStuck === "function" && this.preSendAtEnterStuck() ? "true" : "false"; }
+            catch (e) { report("preSendStuck", e); return "false"; }
+        },
         refuseSend(text, channelId) {
             for (const p of plugins) {
                 if (!p.started || typeof p.refuseSend !== "function") continue;
