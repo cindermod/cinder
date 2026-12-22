@@ -9,7 +9,9 @@ it. The code under test works its paths out while it is imported, so start() has
 conftest.py calls it for pytest, `import keep_in_folder` does for a test file run by itself.
 
 A refusal raises PermissionError. The code under test may well catch that, so it is noted as well, and
-conftest.py fails the test (without pytest: the run) for it.
+conftest.py fails the test for it, or the run when it was not in a test or runs without pytest.
+
+Python writes no .pyc files from then on: many would go beside the standard library.
 
 A path can also be relative to an open folder (dir_fd, as shutil.rmtree uses it on Linux and macOS). Then that
 folder counts and never the current one, and when it can't be found out, the change is refused.
@@ -51,7 +53,8 @@ _THROUGH = {("os.truncate", 0), ("os.chmod", 0), ("os.chown", 0), ("os.utime", 0
 # Their audit events don't tell follow_symlinks, so these are wrapped to know it.
 _TELL = ("chmod", "chown", "utime", "chflags", "setxattr", "removexattr", "link", "lchmod", "lchown", "lchflags")
 _NEVER = {"winreg.CreateKey", "winreg.SetValue", "winreg.DeleteKey", "winreg.DeleteValue", "winreg.LoadKey", "os.startfile"}
-_DEVICES = {os.path.normcase(p) for p in (os.devnull, "NUL", "/dev/null", "/dev/tty", "CONOUT$", "CONIN$")}
+# (NUL and the like are ordinary file names anywhere but on Windows, and /dev/null is one there)
+_DEVICES = {os.path.normcase(p) for p in (("NUL", "CONOUT$", "CONIN$") if os.name == "nt" else ("/dev/null", "/dev/tty"))}
 
 
 def _plain(path):
@@ -239,7 +242,8 @@ def _environment(root):
     os.environ.setdefault("PYTHONUSERBASE", site.getuserbase())
     for name in ("XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CINDER_DATA_DIR", "CINDER_PHOENIX", "HOMEDRIVE", "HOMEPATH"):
         os.environ.pop(name, None)
-    os.environ.update(folders)
+    os.environ.update(folders, PYTHONDONTWRITEBYTECODE="1")
+    sys.dont_write_bytecode = True
     tempfile.tempdir = folders["TEMP"]
 
 

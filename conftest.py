@@ -19,3 +19,17 @@ def _stays_in_its_folder():
     del testguard.refused[before:]
     if new:
         pytest.fail("this test reached outside its own folder:\n  " + "\n  ".join(new), pytrace=False)
+
+
+# What was refused outside of any test, mostly while a test file was imported. The code there may have caught the error.
+
+def pytest_sessionfinish(session, exitstatus):
+    if testguard.refused and exitstatus in (pytest.ExitCode.OK, pytest.ExitCode.NO_TESTS_COLLECTED):
+        session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+def pytest_terminal_summary(terminalreporter):
+    if testguard.refused:
+        terminalreporter.section("reached outside the tests' folder, but not in a test", red=True, bold=True)
+        for what in testguard.refused:
+            terminalreporter.write_line(what)

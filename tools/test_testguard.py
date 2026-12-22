@@ -273,6 +273,23 @@ def test_up_from_a_link_is_where_the_link_leads(two, refusal):
     assert len(refusal()) == 2 and (outside / "f").read_text() == "outside"
 
 
+@handles
+@pytest.mark.parametrize("name", ["NUL", "nul", "CONIN$", "CONOUT$"])
+def test_the_names_of_windows_devices_are_files_here(two, refusal, monkeypatch, name):
+    own, outside, _, outside_fd = two
+    monkeypatch.chdir(outside)
+    for change in (lambda: open(name, "w"), lambda: open(outside / name, "w"), lambda: write(name, os.O_CREAT, outside_fd)):
+        with pytest.raises(PermissionError):
+            change()
+    assert len(refusal()) == 3 and not (outside / name).exists()
+    monkeypatch.chdir(own)
+    write(name, os.O_CREAT, None)
+    assert (own / name).read_text() == "new" and len(refusal()) == 3
+    with open("/dev/null", "w") as f:
+        f.write("x")
+    assert len(refusal()) == 3
+
+
 # --- links in the folder that lead out of it
 
 def details(path):
@@ -427,18 +444,44 @@ def test_the_registry_and_shortcuts_outside_are_refused(refusal):
         subprocess.run([sys.executable, "-c", ""], env=dict(os.environ, CINDER_LNK=OUTSIDE + ".lnk"))
 
 
+def pytest_in(folder, test):
+    """Runs a test file with this repo's conftest.py in a pytest of its own."""
+    for name in ("conftest.py", "pytest.ini"):
+        shutil.copyfile(os.path.join(testguard.REPO, name), folder / name)
+    (folder / "tools").mkdir(exist_ok=True)
+    shutil.copyfile(testguard.__file__, folder / "tools" / "testguard.py")
+    return subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=folder,
+                          capture_output=True, text=True)
+
+
 def test_a_refusal_the_code_swallows_still_fails_the_test(tmp_path):
     """The case that started this: the launcher catches the error and goes on."""
     test = tmp_path / "test_swallows.py"
     test.write_text(f"def test_it():\n    try:\n        open({OUTSIDE!r}, 'w')\n    except OSError:\n        pass\n")
-    for name in ("conftest.py", "pytest.ini"):
-        shutil.copyfile(os.path.join(testguard.REPO, name), tmp_path / name)
-    (tmp_path / "tools").mkdir()
-    shutil.copyfile(testguard.__file__, tmp_path / "tools" / "testguard.py")
-    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", str(test)], cwd=tmp_path,
-                       capture_output=True, text=True)
+    r = pytest_in(tmp_path, test)
     assert r.returncode == 1 and "reached outside its own folder" in r.stdout, r.stdout + r.stderr
     assert not os.path.lexists(OUTSIDE)
+
+
+@pytest.mark.parametrize("tests", ["def test_it():\n    pass\n", ""], ids=["one passes", "none"])
+def test_a_refusal_while_a_test_file_is_imported_fails_the_run(tmp_path, tests):
+    """No test is running then, and the error is caught."""
+    test = tmp_path / "test_imports.py"
+    test.write_text(f"try:\n    open({OUTSIDE!r}, 'w')\nexcept OSError:\n    pass\n\n\n" + tests)
+    r = pytest_in(tmp_path, test)
+    assert r.returncode == 1 and "but not in a test" in r.stdout and OUTSIDE in r.stdout, r.stdout + r.stderr
+    assert ("1 passed" in r.stdout) == bool(tests) and not os.path.lexists(OUTSIDE)
+    test.write_text("def test_it():\n    pass\n")          # and without it the same run is fine
+    r = pytest_in(tmp_path, test)
+    assert r.returncode == 0 and "but not in a test" not in r.stdout, r.stdout + r.stderr
+
+
+def test_no_bytecode_is_written_here_or_by_a_python_started_from_here(tmp_path):
+    (tmp_path / "some_module.py").write_text("x = 1\n")
+    assert sys.dont_write_bytecode
+    r = subprocess.run([sys.executable, "-c", "import some_module, sys; print(sys.dont_write_bytecode)"], cwd=tmp_path,
+                       capture_output=True, text=True)
+    assert r.stdout.strip() == "True" and os.listdir(tmp_path) == ["some_module.py"], r.stdout + r.stderr
 
 
 def test_a_file_run_by_itself_fails_too():
