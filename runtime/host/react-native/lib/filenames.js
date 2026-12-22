@@ -8,6 +8,7 @@ import { endingOf } from "../../../js/cinder/fileTypes.js";
 
 const LIMIT = 300;
 const places = new Map();   // the place of an upload -> the name it was uploaded under
+const storage = new Set();  // where Discord said that those files themselves go: addresses without their query
 
 const ending = name => endingOf(unmarked(name));
 
@@ -18,23 +19,24 @@ const SPOILER = "SPOILER_";
 const markOf = name => name.startsWith(SPOILER) ? SPOILER : "";
 const unmarked = name => name.slice(markOf(name).length);
 
-// The name of Discord's own object, wherever it keeps it: a value, or a getter and a setter, its own or its class's.
+// A value of Discord's own object, wherever it keeps it: a value, or a getter and a setter, its own or its class's.
 // read and write reach what is there, so what Discord does inside goes on as before. cover(get, set) puts something in
-// front of it for a while, and restore() takes that away again, with the name as it is then.
-function nameOf(file) {
-    const own = Object.getOwnPropertyDescriptor(file, "filename");
+// front of it for a while, and restore() takes that away again, with the value as it is then. there: it has one at all.
+function slotOf(file, key) {
+    const own = Object.getOwnPropertyDescriptor(file, key);
     let from = own;
-    for (let p = Object.getPrototypeOf(file); !from && p; p = Object.getPrototypeOf(p)) from = Object.getOwnPropertyDescriptor(p, "filename");
+    for (let p = Object.getPrototypeOf(file); !from && p; p = Object.getPrototypeOf(p)) from = Object.getOwnPropertyDescriptor(p, key);
     const theirs = !!from && !!(from.get || from.set);
     let value = from && !theirs ? from.value : undefined;
     return {
+        there: !!from,
         read: () => theirs ? from.get && from.get.call(file) : value,
         write(next) { if (!theirs) value = next; else if (from.set) from.set.call(file, next); },
-        cover(get, set) { Object.defineProperty(file, "filename", { configurable: true, enumerable: own ? own.enumerable : !theirs, get, set }); },
+        cover(get, set) { Object.defineProperty(file, key, { configurable: true, enumerable: own ? own.enumerable : !theirs, get, set }); },
         restore() {
-            if (own) Object.defineProperty(file, "filename", theirs ? own : Object.assign({}, own, { value }));
-            else if (theirs) delete file.filename;
-            else Object.defineProperty(file, "filename", { configurable: true, enumerable: true, writable: true, value });
+            if (own) Object.defineProperty(file, key, theirs ? own : Object.assign({}, own, { value }));
+            else if (theirs) delete file[key];
+            else Object.defineProperty(file, key, { configurable: true, enumerable: true, writable: true, value });
         },
     };
 }
@@ -44,7 +46,7 @@ function nameOf(file) {
 // The mark goes only when it is certain that the user means that: the name is the file's own or the made-up one, without
 // the mark and with nothing else changed, and Discord isn't uploading it yet. A lost mark would show the picture to all.
 export function rename(file, name) {
-    const at = nameOf(file), device = at.read();
+    const at = slotOf(file, "filename"), device = at.read();
     let now = markOf(device) + unmarked(name);
     const begun = () => typeof file.status === "string" && file.status !== "NOT_STARTED";
     at.cover(() => now, next => {
@@ -68,6 +70,7 @@ export function rename(file, name) {
 // It lasts as long as its message: until the request that sends it, until it fails or is cancelled, or until one of its
 // files is sent anew. A long video may take its time to convert, so the clock is only there for a message that never ends
 // in any way we hear of. What happens in other messages doesn't touch it. Each file counts once, and nothing is saved.
+// A cancelled one is over for good, also if Discord uses the same object once more.
 //
 // When message.send is left out, files that Discord sends together are noted in the same way (always/messages.js), without
 // anything being allowed yet: so there is one question about them.
@@ -92,7 +95,7 @@ export function together(files, channel, allowed = false) {
         if (places.has(file.uploadedFilename)) continue;   // there already
         const mine = { read: 0, message, end() { } };
         try {
-            const at = nameOf(file);
+            const at = slotOf(file, "filename"), status = slotOf(file, "status");
             at.cover(() => {
                 const turn = ++mine.read;
                 let left = MOMENT;
@@ -103,6 +106,9 @@ export function together(files, channel, allowed = false) {
             mine.end = at.restore;
             passes.set(file, mine);
             message.files.add(file);
+            if (!status.there) continue;
+            status.cover(status.read, next => { status.write(next); if (OVER.has(next)) drop(file); });
+            mine.end = () => { at.restore(); status.restore(); };
         } catch (e) { /* asked about once more */ }
     }
     return message;
@@ -133,12 +139,13 @@ export function takeFiles(body, channel) {
     const files = (typeof body === "string" ? JSON.parse(body) : body).files, found = new Set();
     if (!Array.isArray(files) || !files.length) return undefined;
     // Which were read, before this looks at them itself.
-    const read = [...passes].filter(([file, p]) => p.read && p.message.channel === channel && p.message.until > Date.now() && !OVER.has(file.status));
+    const read = [...passes].filter(([, p]) => p.read && p.message.channel === channel && p.message.until > Date.now());
+    for (const file of [...passes.keys()]) if (OVER.has(file.status)) drop(file);
     let message;
     for (const f of files) {
         // An object that says nothing about its size is only known by its chat. Without that either, it could be any.
         const fits = file => { if (typeof f.file_size !== "number") return true; const sizes = sizesOf(file); return sizes.length ? sizes.includes(f.file_size) : channel !== undefined; };
-        const one = read.find(([file, p]) => !found.has(file) && (!message || p.message === message) && file.filename === f.filename && fits(file));
+        const one = read.find(([file, p]) => !found.has(file) && passes.has(file) && (!message || p.message === message) && file.filename === f.filename && fits(file));
         if (!one) return undefined;
         found.add(one[0]);
         message = one[1].message;
@@ -157,6 +164,10 @@ export const areUploaded = files => files.length > 0 && files.every(f => places.
 // is for: it ends with the name. Else its id does, if no other has it. A place that could be for several files belongs to
 // none, and what uses it is held later.
 const alike = name => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const bare = url => url.split(/[?#]/)[0];
+// Whether this is where a file itself goes, by an address that Discord gave for one that has its name. What is sent there
+// is the file. (Discord may do that with the system's own functions instead. Those are never seen here.)
+export const isStorage = url => storage.has(bare(url));
 // message: whose pass it had, if it had one.
 export function uploaded(body, answer, message) {
     const files = body && (typeof body === "string" ? JSON.parse(body) : body).files, given = answer && answer.attachments;
@@ -172,6 +183,8 @@ export function uploaded(body, answer, message) {
         if (!file) return;
         places.set(place.upload_filename, file.filename);
         if (places.size > LIMIT) places.delete(places.keys().next().value);
+        if (typeof place.upload_url === "string") storage.add(bare(place.upload_url));
+        if (storage.size > LIMIT) storage.delete(storage.keys().next().value);
     });
 }
 
@@ -225,29 +238,48 @@ function spansOf(text, data) {
     return twice ? undefined : spans;
 }
 
+// The names that files had before the plugins gave them others, for a look at what goes with them.
+export function hiddenNames(before, after) {
+    const out = [], old = isObject(before) && Array.isArray(before.files) ? before.files : [], now = isObject(after) && Array.isArray(after.files) ? after.files : [];
+    old.forEach((f, i) => {
+        const was = f && f.filename;
+        if (typeof was !== "string" || now[i] && now[i].filename === was) return;
+        const full = unmarked(was), own = base(full);
+        // An ordinary one, such as "image", also stands in what is no name ("image/png"): then only the whole of it counts.
+        if (full) out.push(own.length > 7 ? own : full);
+    });
+    return out;
+}
+
 // Everything that a request carries, as { body, files, unknown }. body has the right name for every file, and is the same
 // object when nothing was wrong. unknown: there is a file that never had a name from the plugins, or something that can't
-// be read to its end, so nobody knows whether there is one. edit: the request may name files that are at Discord.
-// asks: it asks for places, so its body is looked at elsewhere, and this is only about what is beside it.
-export function settle(options, { edit = false, asks = false } = {}) {
-    const state = { files: 0, unknown: false, unread: false, names: new Set(), links: [], places: [], text: undefined };
-    const inside = [];   // where this is now, to notice a circle
+// be read to its end, so nobody knows whether there is one. The look ends there.
+//   edit     the request may name files that are at Discord
+//   asks     it asks for places: the names in its list of files are the plugins' answer, and nothing else may be one.
+//            hidden: the names that they replaced
+// Each object is looked at once, however often it is in there: this runs for every request.
+export function settle(options, { edit = false, asks = false, hidden = [] } = {}) {
+    const END = {}, state = { files: 0, names: new Set(), links: [], places: [], text: undefined };
+    const inside = new Set();            // where this is now, to notice a circle
+    const done = [new Map(), new Map()]; // object -> what came of it. In the second: lists of what the user writes
+    let beside = false, mine = new Set();
+    const end = () => { throw END; };
+    // Beside the body only a file counts. What can't be read there is no part of what is sent, as far as we know.
+    const unread = v => beside ? v : end();
     // key: the name it has where it stands.
     function look(v, key) {
         if (typeof v === "string") {
+            for (const name of hidden) if (v.includes(name)) end();
             const link = /^attachment:\/\/(.*)$/.exec(v);
             if (link) state.links.push(link[1]);
             if (WRITTEN.has(key)) return v;
             const text = v.replace(/^[\ufeff\s]+/, "");
             if (!/^[[{"]/.test(text)) return v;
             let data;
-            try { data = JSON.parse(text); } catch (e) {
-                if (/file_?name|attachments/i.test(text)) state.unread = true;
-                return v;
-            }
+            try { data = JSON.parse(text); } catch (e) { return /file_?name|attachments/i.test(text) ? unread(v) : v; }
             const start = v.length - text.length, spans = spansOf(text, data), before = state.text;
             // The same key twice: only the last was looked at, and the first one is sent as well.
-            if (!spans) { state.unread = true; return v; }
+            if (!spans) return unread(v);
             state.text = { spans, edits: [] };
             try {
                 const right = look(data, key), { edits } = state.text;
@@ -259,76 +291,92 @@ export function settle(options, { edit = false, asks = false } = {}) {
             } finally { state.text = before; }
         }
         if (!isObject(v)) return v;
+        const known = done[Array.isArray(v) && WRITTEN.has(key) ? 1 : 0];
+        if (known.has(v)) return known.get(v);
+        if (inside.has(v)) return unread(v);
+        inside.add(v);
+        const right = lookInto(v, key);
+        inside.delete(v);
+        known.set(v, right);
+        return right;
+    }
+    function lookInto(v, key) {
         const what = kind(v);
         if (what === "String") return look(String(v), key);
         if (what === "Number" || what === "Boolean" || what === "Date") return v;
         if (what === "ArrayBuffer" || ArrayBuffer.isView(v)) {
             // Only JSON can be read; other bytes could be anything. Nothing is put back into them.
             const text = textOf(v), start = text.replace(/^[\ufeff\s]+/, "");
-            if (!/^[[{"]/.test(start) || look(text, "") !== text) state.unread = true;
-            return v;
+            return !/^[[{"]/.test(start) || look(text, "") !== text ? unread(v) : v;
         }
-        if (what !== "Object" && what !== "Array" || typeof v.append === "function" && !Array.isArray(v._parts)) {
-            state.unread = true;   // a Blob, a Map, a form of the system's
-            return v;
+        // A Blob, a Map, a form of the system's
+        if (what !== "Object" && what !== "Array" || typeof v.append === "function" && !Array.isArray(v._parts)) return unread(v);
+        if (Array.isArray(v._parts)) return form(v);
+        if (typeof v.toJSON === "function") {
+            const data = v.toJSON(key), right = look(data, key);
+            return right === data ? v : right;
         }
-        if (inside.includes(v)) { state.unread = true; return v; }
-        inside.push(v);
-        try {
-            if (Array.isArray(v._parts)) return form(v);
-            if (typeof v.toJSON === "function") {
-                const data = v.toJSON(key), right = look(data, key);
-                return right === data ? v : right;
-            }
-            if (typeof v.uploaded_filename === "string" || typeof v.filename === "string") return file(v);
-            let copy = v;
-            for (const k of Object.keys(v)) {
-                const now = v[k], right = look(now, Array.isArray(v) ? key : k);
-                if (right !== now) { if (typeof now === "string") change(v, k, right); if (copy === v) copy = Array.isArray(v) ? v.slice() : Object.assign({}, v); copy[k] = right; }
-            }
-            return copy;
-        } finally { inside.pop(); }
+        let copy = v;
+        const set = (k, now) => { if (typeof v[k] === "string") change(v, k, now); if (copy === v) copy = Array.isArray(v) ? v.slice() : Object.assign({}, v); copy[k] = now; };
+        const isFile = !mine.has(v) && (typeof v.uploaded_filename === "string" || typeof v.filename === "string");
+        if (isFile) {
+            const name = file(v);
+            if (name !== v.filename) set("filename", name);
+        }
+        for (const k of Object.keys(v)) {
+            if (k === "filename" && (isFile || mine.has(v)) && typeof v[k] === "string") continue;
+            const now = v[k], right = look(now, Array.isArray(v) ? key : k);
+            if (right !== now) set(k, right);
+        }
+        return copy;
     }
     // Inside a text: where the value of this key stands in it, and what comes there.
     function change(v, key, now) {
         const at = state.text && state.text.spans.get(v), span = at && at.get(String(key));
         if (span) state.text.edits.push([...span, now]);
     }
+    // The name that a file should have.
     function file(v) {
-        if (edit && isOld(v)) { state.names.add(v.filename); return v; }
+        if (edit && isOld(v)) { state.names.add(v.filename); return v.filename; }
+        const name = places.get(v.uploaded_filename);
+        if (name === undefined || asks) end();
         state.files++;
-        const place = v.uploaded_filename, name = places.get(place);
-        if (name === undefined) { state.unknown = true; return v; }
-        state.places.push(place);
-        if (typeof v.filename !== "string") { state.names.add(name); return v; }   // Discord goes by the place, so does this
+        state.places.push(v.uploaded_filename);
+        if (typeof v.filename !== "string") { state.names.add(name); return undefined; }   // Discord goes by the place, so does this
         // Without the mark it was uploaded with only when it is the same name otherwise: then the user took it away.
         const right = (markOf(v.filename) || (v.filename === unmarked(name) ? "" : markOf(name))) + unmarked(name);
         state.names.add(right);
-        if (v.filename === right) return v;
-        change(v, "filename", right);
-        return Object.assign({}, v, { filename: right });
+        return right;
     }
     // A form, as React Native sends them: a list of [name, value], and a file in it is { uri, name, type }. A file goes by
     // itself there, with a name that nobody gave it. A text in it is only right as it is.
     function form(v) {
         for (const part of v._parts) {
             const [name, value] = Array.isArray(part) ? part : [];
-            if (isObject(value) && kind(value) !== "String") state.unknown = true;
-            else if (look(value, `${name}`) !== value) state.unknown = true;
+            if (isObject(value) && kind(value) !== "String" || look(value, `${name}`) !== value) end();
         }
         return v;
     }
-    let body = options.body;
-    if (!asks) body = look(body, "");
-    // Files that go beside the body are sent as a form, by their own names.
-    const { attachments, fields } = options;
-    if (Array.isArray(attachments) ? attachments.length : attachments) state.unknown = true;
-    if (Array.isArray(fields)) for (const f of fields) { if (!isObject(f) || look(f.value, `${f.name}`) !== f.value) state.unknown = true; } else if (fields) state.unread = true;
-    // Something else beside them, which we don't know. It only counts when there is a file in it.
-    const unread = state.unread;
-    for (const k of Object.keys(options)) if (!BESIDE.has(k) && isObject(options[k])) { const { files } = state; look(options[k], k); if (state.files > files) state.unknown = true; }
-    state.unread = unread;
-    if (state.links.some(name => !state.names.has(name))) state.unknown = true;
-    if (!asks) sentWith(state.places);
-    return { body, files: state.files, unknown: state.unknown || state.unread };
+    try {
+        let { body } = options;
+        if (asks) {
+            const data = typeof body === "string" ? JSON.parse(body) : body;
+            if (isObject(data) && Array.isArray(data.files)) mine = new Set(data.files.filter(isObject));
+            look(data, "");
+        } else body = look(body, "");
+        // Files that go beside the body are sent as a form, by their own names.
+        const { attachments, fields } = options;
+        if (Array.isArray(attachments) ? attachments.length : attachments) end();
+        if (Array.isArray(fields)) for (const f of fields) { if (!isObject(f) || look(f.value, `${f.name}`) !== f.value) end(); } else if (fields) end();
+        // Something else beside them, which we don't know.
+        const { files } = state;
+        beside = true;
+        for (const k of Object.keys(options)) if (!BESIDE.has(k) && isObject(options[k])) look(options[k], k);
+        if (state.files > files || state.links.some(name => !state.names.has(name))) end();
+        if (!asks) sentWith(state.places);
+        return { body, files, unknown: false };
+    } catch (e) {
+        if (e !== END) throw e;
+        return { body: options.body, files: 0, unknown: true };
+    }
 }
