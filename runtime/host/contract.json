@@ -461,7 +461,7 @@
     "hasCommand",
     "runCommand"
    ],
-   "reactNative": "The command index store and the composer’s send.",
+   "reactNative": "ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils.",
    "size": "M",
    "android": "same"
   },
@@ -477,7 +477,7 @@
    "calls": [
     "draftChanged"
    ],
-   "reactNative": "DraftStore and the composer’s ref (insertText, setText).",
+   "reactNative": "useChatInputRefs: the object with which Discord itself reads and changes the box.",
    "size": "S",
    "android": "same"
   },
@@ -489,7 +489,7 @@
    "calls": [
     "refuseSend"
    ],
-   "reactNative": "The composer’s send.",
+   "reactNative": "ChatInputSendUtils.chatInputHandleSendText, before the box is emptied.",
    "size": "S",
    "android": "same"
   },
@@ -499,7 +499,7 @@
    "what": "Buttons next to the message box.",
    "functions": [],
    "calls": [],
-   "reactNative": "ChatInput’s action buttons.",
+   "reactNative": "ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton.",
    "size": "M",
    "android": "same"
   },
