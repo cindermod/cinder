@@ -132,6 +132,8 @@ def test_fetch_unpacks_and_builds():
 
 
 def test_adapter_registry():
+    for package in ("capstone", "pefile"):          # adapter("win", "x64") says no without them
+        pytest.importorskip(package, reason=f"the Windows scan needs {package}; CI has it (patcher/requirements-test.txt)")
     import mapplatforms as mpl
     assert set(mpl.PLATFORMS) == {"win", "linux", "osx", "ios", "android"}
     win = mpl.adapter("win", "x64")

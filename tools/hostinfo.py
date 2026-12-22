@@ -117,26 +117,46 @@ def _run_windows(cmd, log, timeout, env):
             p.wait()
 
 
-def _run_posix(cmd, log, timeout, env):
-    p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, env=env,
-                         start_new_session=True)
-    end, late, done = time.monotonic() + timeout, False, False
+# Linux counts the memory of whoever starts a program into that program's peak. So a small Python of its
+# own starts cmd, waits for it, and writes its exit code and peak to the pipe argv[1]. The peak of a
+# very small program then reads as that Python's, about 10 MB.
+_STARTER = """
+import os, sys
+pipe = int(sys.argv[1])
+os.set_inheritable(pipe, False)
+pid = os.fork()
+if pid == 0:
     try:
-        while True:
-            pid, status, usage = os.wait4(p.pid, os.WNOHANG)
-            if pid:
-                done = True
-                p.returncode = os.waitstatus_to_exitcode(status)
-                peak = usage.ru_maxrss // (MB if sys.platform == "darwin" else 1024)    # macOS: bytes
-                return (None if late else p.returncode), peak
-            if not late and time.monotonic() > end:
-                late = True
-                _kill_group(p.pid)
-            time.sleep(0.05)
+        os.execvp(sys.argv[2], sys.argv[2:])
     finally:
-        _kill_group(p.pid)                            # what it left running (its session is its own)
-        if not done:
+        os._exit(127)
+_, status, usage = os.wait4(pid, 0)
+os.write(pipe, f"{os.waitstatus_to_exitcode(status)} {usage.ru_maxrss}".encode())
+"""
+
+
+def _run_posix(cmd, log, timeout, env):
+    out, into = os.pipe()
+    try:
+        p = subprocess.Popen([sys.executable, "-I", "-S", "-c", _STARTER, str(into), *cmd], stdin=subprocess.DEVNULL,
+                             stdout=log, stderr=subprocess.STDOUT, env=env, start_new_session=True, pass_fds=(into,))
+    except BaseException:
+        os.close(out)
+        raise
+    finally:
+        os.close(into)
+    with open(out, "rb") as answer:
+        try:
+            p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            return None, None
+        finally:
+            _kill_group(p.pid)                        # all it started (its session is its own)
             p.wait()
+        got = answer.read().split()
+    if len(got) != 2:                                 # the small Python itself was stopped
+        return p.returncode or 1, None
+    return int(got[0]), int(got[1]) // (MB if sys.platform == "darwin" else 1024)         # macOS: bytes
 
 
 def _kill_group(pid):
