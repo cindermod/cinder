@@ -184,7 +184,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Set when messages go out without the plugins in this start, because the app died with that part.
     @objc public var messagesLeftOut = false { didSet { noteProtection() } }
     /// A plugin that says on, protects something in messages and doesn't run.
-    struct Lost: Equatable { let why: String, onlyFiles: Bool }
+    struct Lost: Equatable { let why: String, onlyFiles: Bool; var crashed: String? }
     private var lostNow: [Lost] = []
     func notRunning(_ exists: (String) -> Bool) -> [Lost] {
         guard store.changesMessages else { return [] }
@@ -193,12 +193,18 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             guard let protects = plugin.protects, protects.isAboutFiles || protects.messages?.isEmpty == false, isOn(plugin),
                   plugin.verdict != "no", plugin.verdict != "ask" else { return nil }
             if !messagesLeftOut, plugin.needs.allSatisfy(exists), !isOff(plugin.name) { return nil }
-            return Lost(why: "\(plugin.name) is on and protects \(protects.what ?? "something"), but it isn’t running, so this message would go out without it.", onlyFiles: protects.isAboutFiles)
+            let crashed = isOff(plugin.name)
+            return Lost(why: "\(plugin.name) is on and protects \(protects.what ?? "something"), but \(crashed ? "it is off since Discord closed unexpectedly" : "it isn’t running"), so this message would go out without it.",
+                        onlyFiles: protects.isAboutFiles, crashed: crashed ? plugin.name : nil)
         }
     }
     /// Why a message can't go out just like that, for the user. nil: nothing is wrong. Read at once, like `protection`.
     @objc(unprotected:) public func unprotected(_ files: Bool) -> String? {
         protectionLock.withLock { lostNow.first { files || !$0.onlyFiles }?.why }
+    }
+    /// The plugin that sentence is about, if a crash has switched it off. Then the user can also decide about it.
+    @objc(crashedProtector:) public func crashedProtector(_ files: Bool) -> String? {
+        protectionLock.withLock { lostNow.first { files || !$0.onlyFiles }?.crashed }
     }
     func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains { $0.protects?.messages?.isEmpty == false } }
 

@@ -26,7 +26,7 @@ static void whenGone(UIViewController *shown, dispatch_block_t gone) {
 }
 
 // One question at a time, each about one message.
-static void askAboutMessage(NSString *lost, BOOL (^still)(void), void (^answer)(CinderChoice)) {
+static void askAboutMessage(NSString *lost, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice)) {
     static NSMutableArray<dispatch_block_t> *questions;   // main thread only. The first one is on the screen
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!questions) questions = [NSMutableArray new];
@@ -49,9 +49,18 @@ static void askAboutMessage(NSString *lost, BOOL (^still)(void), void (^answer)(
             void (^add)(NSString *, UIAlertActionStyle, CinderChoice) = ^(NSString *title, UIAlertActionStyle style, CinderChoice choice) {
                 [alert addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *action) { end(choice); }]];
             };
-            add(@"Try again", UIAlertActionStyleDefault, CinderChoiceAgain);
+            // After a crash the user also decides about the plugin itself. Then the message is asked about anew.
+            NSString *crashed = lost ? [CinderHost.shared crashedProtector:files] : nil;
+            void (^decide)(NSString *, UIAlertActionStyle, BOOL) = ^(NSString *title, UIAlertActionStyle style, BOOL again) {
+                [alert addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *action) {
+                    [CinderHost.shared decide:crashed again:again];
+                    end(CinderChoiceAgain);
+                }]];
+            };
+            if (crashed) decide(@"Try again", UIAlertActionStyleDefault, YES); else add(@"Try again", UIAlertActionStyleDefault, CinderChoiceAgain);
             add(@"Send anyway", UIAlertActionStyleDefault, CinderChoiceAnyway);
-            add(@"Don't send", UIAlertActionStyleCancel, CinderChoiceNot);
+            if (crashed) decide(@"Switch it off", UIAlertActionStyleDestructive, NO);
+            add(@"Not now", UIAlertActionStyleCancel, CinderChoiceNot);
             BOOL (^present)(NSObject *) = CinderHost.shared.present;
             if (present && present(alert)) return whenGone(alert, ^{ end(CinderChoiceNot); });
             CinderShowToast(@"Not sent: Cinder couldn't run your plugins on this message. Send it again.", 2);
@@ -66,7 +75,7 @@ static CinderHold *holdRules(void) {
     CinderHold *rules = [CinderHold new];
     rules.fault = ^BOOL { return NO; };
     rules.unprotected = ^NSString *(BOOL files) { return [CinderHost.shared unprotected:files]; };
-    rules.ask = ^(NSString *why, BOOL (^still)(void), void (^answer)(CinderChoice)) { askAboutMessage(why, still, answer); };
+    rules.ask = ^(NSString *why, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice)) { askAboutMessage(why, files, still, answer); };
     return rules;
 }
 

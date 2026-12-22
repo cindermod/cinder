@@ -319,14 +319,17 @@ static BOOL letThrough(NSString *channel, BOOL set, BOOL uses) {
     }
 }
 
-// Why the request can't go out just like that. nil: nothing is wrong. An edit keeps the files it has.
+static BOOL isAboutFiles(NSURLRequest *request, NSData *body) {
+    return uploadIn(request) || ([request.HTTPMethod isEqualToString:@"POST"] && hasFiles(body));   // an edit keeps the files it has
+}
+
+// Why the request can't go out just like that. nil: nothing is wrong.
 static NSString *whyNot(NSURLRequest *request, NSData *body, CinderHold *rules, NSString **channel) {
     NSString *upload = uploadIn(request);
     NSTextCheckingResult *message = upload ? nil : messageIn(request);
     if (!upload && !message) return nil;
-    BOOL files = upload || ([request.HTTPMethod isEqualToString:@"POST"] && hasFiles(body));
     *channel = upload ?: [request.URL.path substringWithRange:[message rangeAtIndex:1]];
-    NSString *why = rules.unprotected(files);
+    NSString *why = rules.unprotected(isAboutFiles(request, body));
     return why && !letThrough(*channel, NO, NO) ? why : nil;
 }
 
@@ -338,7 +341,8 @@ static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransfor
     *body = nil;
     *why = whyNot(request, original, rules, &channel);
     if (*why) return FateHold;
-    if (channel && messageIn(request) && hasFiles(original)) letThrough(channel, NO, YES);
+    // Its files were let through without the protection, so the message goes as it was written, too.
+    if (channel && messageIn(request) && isAboutFiles(request, original) && letThrough(channel, NO, YES)) return FateGo;
     @try {
         *body = CinderRewriteMessage(request, original, transform, &cancelled);
         return cancelled ? FateStop : FateGo;
@@ -355,14 +359,14 @@ typedef void (^Done)(NSData *, NSURLResponse *, NSError *);
 // it, with a changed body or as it was.
 static void hold(NSURLRequest *request, NSData *body, NSString *why, CinderTransform transform, CinderHold *rules, void (^go)(NSData *changed), Done done) {
     NSString *(^now)(void) = ^NSString * { NSString *channel; return whyNot(request, body, rules, &channel); };
-    rules.ask(why, ^BOOL { return !why || now() != nil; }, ^(CinderChoice choice) {
+    rules.ask(why, isAboutFiles(request, body), ^BOOL { return !why || now() != nil; }, ^(CinderChoice choice) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSData *changed = nil;
             NSString *next;
             Fate fate = choice == CinderChoiceAnyway ? FateGo : FateStop;
-            // "Send anyway" gives up the protection that isn't running, not the other plugins.
-            if (choice == CinderChoiceAnyway && why) letThrough(uploadIn(request) ?: [request.URL.path substringWithRange:[messageIn(request) rangeAtIndex:1]], YES, NO);
-            if (choice == CinderChoiceAgain || (choice == CinderChoiceAnyway && why)) {
+            // The message that belongs to an upload comes later. For a message itself, once is once.
+            if (choice == CinderChoiceAnyway && why && uploadIn(request)) letThrough(uploadIn(request), YES, NO);
+            if (choice == CinderChoiceAgain) {
                 changed = body;
                 fate = fateOf(request, &changed, transform, rules, &next);
             }

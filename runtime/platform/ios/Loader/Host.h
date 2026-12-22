@@ -10,9 +10,9 @@ typedef NS_ENUM(NSInteger, CinderOutcome) {
 };
 /// What the user says to a message that is held.
 typedef NS_ENUM(NSInteger, CinderChoice) {
-    CinderChoiceNot,     ///< don't send it
+    CinderChoiceNot,     ///< not now
     CinderChoiceAgain,   ///< ask the plugins again
-    CinderChoiceAnyway,  ///< send it as Discord wrote it
+    CinderChoiceAnyway,  ///< send it as Discord wrote it, once, without any plugin
 };
 /// What becomes of a message that Cinder can't vouch for. The blocks can come on any thread.
 @interface CinderHold : NSObject
@@ -24,7 +24,8 @@ typedef NS_ENUM(NSInteger, CinderChoice) {
 /// Asks the user. why: that sentence, nil after a fault. `still` says NO when the question isn't needed any more, for
 /// example because the user has just let the files of the same message through; the answer is CinderChoiceAgain then.
 /// `answer` is called once.
-@property(nonatomic, copy) void (^ask)(NSString *_Nullable why, BOOL (^still)(void), void (^answer)(CinderChoice choice));
+/// `files` as for `unprotected`.
+@property(nonatomic, copy) void (^ask)(NSString *_Nullable why, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice choice));
 @end
 /// Runs the plugins on a message the user sends, or edits when `edited` is that message's id. `done` is
 /// called once, on any thread, at once or later, but never later than about five seconds.

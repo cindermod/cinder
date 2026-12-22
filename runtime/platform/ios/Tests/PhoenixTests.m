@@ -276,7 +276,7 @@ static NSData *g_answer;
     CinderHold *rules = [CinderHold new];
     rules.fault = ^BOOL { faults++; return held; };
     rules.unprotected = ^NSString *(BOOL files) { return lost && files ? @"names" : nil; };
-    rules.ask = ^(NSString *why, BOOL (^still)(void), void (^answer)(CinderChoice)) {
+    rules.ask = ^(NSString *why, BOOL files, BOOL (^still)(void), void (^answer)(CinderChoice)) {
         said = why;
         needed = still();
         @synchronized (questions) { [questions addObject:[answer copy]]; }
@@ -408,14 +408,20 @@ static NSData *g_answer;
     sent();
     wait(^BOOL { return over == 1; });
     XCTAssertEqual(asked(), 0, @"the same message isn't asked about twice");
-    XCTAssertEqualObjects(parsed(g_body)[@"content"], @"HI in 123", @"and the other plugins still run");
+    XCTAssertEqualObjects(g_body, body, @"and goes as it was written");
     put(messages, withFile);
     sent();
     wait(^BOOL { return asked() == 1; });   // the next one is
     questions[0](CinderChoiceAnyway);
     wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(g_body, body);
+    put(messages, withFile);
+    sent();
+    wait(^BOOL { return asked() == 1; });   // once was once
+    lost = NO;   // the plugin runs again, or the user has switched it off
+    questions[0](CinderChoiceAgain);
+    wait(^BOOL { return over == 1; });
     XCTAssertEqualObjects(parsed(g_body)[@"content"], @"HI in 123");
-    lost = NO;
     send.URL = messages;
     // What Discord loads of a chat comes to us as well, after Discord has it.
     void (^ask)(NSString *, NSString *) = ^(NSString *method, NSString *url) {
