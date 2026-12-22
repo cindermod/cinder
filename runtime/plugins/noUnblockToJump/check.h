@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoUnblockToJump's answer to Phoenix's jump rejection check (native.cpp hooks it), on its own so
 // test/nounblocktojump_check_test.cpp can run it on a made-up answer.
 #pragma once

@@ -23,6 +23,7 @@
 #include <unordered_map>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 void rest_capture(const uint8_t* future);   // platform/mac/rest_mac.cpp
 
 extern "C" {
@@ -132,8 +133,8 @@ void log_route(const char* what, const std::string& route, int status) {
     if (g_logged.load() >= kLogLines) return;
     int n = ++g_logged;
     if (n > kLogLines) return;
-    if (status) vp_log("http: %s %s -> %d%s", what, route.c_str(), status, n == kLogLines ? " (route log ends here)" : "");
-    else vp_log("http: %s %s%s", what, route.c_str(), n == kLogLines ? " (route log ends here)" : "");
+    if (status) vp_log("http: %s %s -> %d%s", what, cinder_log_route(route).c_str(), status, n == kLogLines ? " (route log ends here)" : "");
+    else vp_log("http: %s %s%s", what, cinder_log_route(route).c_str(), n == kLogLines ? " (route log ends here)" : "");
 }
 
 void hook_poll(int64_t* out, uint8_t* self, void* cx) {

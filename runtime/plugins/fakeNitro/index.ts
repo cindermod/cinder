@@ -19,13 +19,20 @@
  * Stream quality: Phoenix picks the quality from the same Nitro flag, so Vencord's own switch for it
  * (enableStreamQualityBypass) isn't here; whether Discord's media
  * servers accept it is up to them. Not yet: animated (APNG) stickers, which Vencord sends as a GIF
- * upload, are left as stickers; the "can't embed links here" warning (sending can't wait for it).
+ * upload, are left as stickers. The "can't embed links here" question comes for the emojis of a message
+ * typed in the message box, where Cinder can keep it there. An edit, a sticker and a message that
+ * doesn't go through Enter go out without a question.
  */
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
+import { closeModal, hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
+import { ChannelStore, EmojiStore, GuildMemberStore, GuildStore, PermissionsBits, PermissionStore, showToast, UserStore } from "@webpack/common";
+import { hostHas } from "cinder/host";
+import { accountGeneration } from "cinder/stores";
+
+import { openCannotEmbedModal } from "./CannotEmbedModal";
 
 const mediaSizes = [16, 32, 48, 56, 64, 96, 128, 160, 256, 512, 1024];
 const DEFAULT_EMOJI_SIZE = 48;
@@ -84,8 +91,7 @@ const settings = definePluginSettings({
         default: "{{NAME}}"
     },
     disableEmbedPermissionCheck: {
-        description: "Whether to disable the embed permission check when sending fake emojis and stickers",
-        unavailable: "Not on Cinder yet: it never warns, so links are always sent.",
+        description: "Whether to disable the embed permission check when sending fake emojis and stickers (Cinder checks it for emojis, where it can keep a message in the message box)",
         type: OptionType.BOOLEAN,
         default: false
     }
@@ -101,6 +107,12 @@ type Sticker = { id: string; name: string; format_type: number; guild_id?: strin
 
 // Your real Nitro tier (READY says what Discord thinks; Phoenix is told 2).
 let realPremiumType = 0;
+// Cinder's stores get an event as this plugin changed it. They get the real tier back, so that start()
+// can read it there when the plugin is switched on long after READY.
+function keepRealTier() {
+    const me: any = UserStore.getCurrentUser();
+    if (me) me.premium_type = realPremiumType;
+}
 // Server stickers by id (Vencord's StickersStore), from READY, GUILD_CREATE and GUILD_STICKERS_UPDATE.
 const stickers = new Map<string, Sticker>();
 
@@ -185,6 +197,8 @@ function bypassSendEmojis(content: string, channelId: string) {
 function rewriteOutgoing(body: any, channelId: string, send: boolean) {
     const s = settings.store;
     if (!body || typeof body !== "object" || typeof body.content !== "string" && !body.sticker_ids?.length) return;
+    // The yes was for one message, and this is it.
+    if (send && asked?.yes && asked.channelId === channelId) forgetQuestion();
     const before = body.content ?? "";
     let content = before, changed = false;
 
@@ -208,6 +222,64 @@ function rewriteOutgoing(body: any, channelId: string, send: boolean) {
     if (content === before && !changed) return;
     body.content = content;
     return body;
+}
+
+// ---- asking before a fake emoji goes where links aren't shown ----
+
+// The message the question is about. yes: when it was let through (0: not yet). at: when Enter was last
+// pressed for it. gen: the account it was asked for. A yes is for this message, now: not for another
+// account, not after another channel was opened, and not for long. It isn't used up by Enter alone, as
+// another plugin may stop the message then.
+let asked: { channelId: string; text: string; gen: number; yes: number; at: number; modal?: string; } | null = null;
+const YES_MS = 30_000;
+// Enter held down repeats faster than this, and must not count as an answer.
+const REPEAT_MS = 1000;
+
+function forgetQuestion() {
+    const modal = asked?.modal;
+    asked = null;
+    if (modal !== undefined) closeModal(modal);
+}
+
+function needsQuestion(channelId: string, text: string) {
+    const s = settings.store;
+    // Without a way to keep the message in the box, holding it back would lose it.
+    if (!s.enableEmojiBypass || s.disableEmbedPermissionCheck || !hostHas("message.cancel")) return false;
+    return !hasPermission(channelId, PermissionsBits.EMBED_LINKS) && bypassSendEmojis(text, channelId) !== text;
+}
+
+// Whether to keep the typed message in the box for now.
+function askFirst(channelId: string, text: string) {
+    if (!needsQuestion(channelId, text)) {
+        forgetQuestion();   // its window would say that the message is still in the box
+        return false;
+    }
+
+    const now = Date.now();
+    if (asked && asked.gen === accountGeneration() && asked.channelId === channelId && asked.text === text && !(asked.yes && now - asked.yes > YES_MS)) {
+        if (asked.yes) return false;
+        // The question is open and Enter is pressed again: that is a yes. So a window that nobody
+        // sees never keeps a message from being sent.
+        const held = now - asked.at < REPEAT_MS;
+        asked.at = now;
+        if (held) return true;
+        asked.yes = now;
+        if (asked.modal !== undefined) closeModal(asked.modal);
+        return false;
+    }
+
+    forgetQuestion();
+    const question: NonNullable<typeof asked> = asked = { channelId, text, gen: accountGeneration(), yes: 0, at: now };
+    question.modal = openCannotEmbedModal(settings, () => {
+        question.yes = Date.now();
+        showToast("Press Enter to send it");
+    }, () => {
+        question.modal = undefined;
+        if (asked === question && !question.yes) asked = null;
+    });
+    if (hasModalOpen(question.modal)) return true;
+    asked = null;
+    return false;
 }
 
 // ---- incoming: fake emoji and sticker links shown as the real thing ----
@@ -325,6 +397,15 @@ export default definePlugin({
     tags: ["Emotes", "Appearance", "Customisation", "Chat"],
     settings,
 
+    start() {
+        const me: any = UserStore.getCurrentUser();
+        if (me) realPremiumType = me.premium_type ?? 0;
+    },
+
+    stop: forgetQuestion,
+
+    refuseSend: askFirst,
+
     gateway: {
         READY(d: any) {
             realPremiumType = d?.user?.premium_type ?? 0;
@@ -345,6 +426,12 @@ export default definePlugin({
     // Only read, so not in `gateway`: Discord would wait while a server with all its members (megabytes)
     // is parsed for its stickers.
     flux: {
+        READY() {
+            keepRealTier();
+            if (asked && asked.gen !== accountGeneration()) forgetQuestion();
+        },
+        USER_UPDATE: keepRealTier,
+        CHANNEL_SELECT({ channelId }: any) { if (asked && asked.channelId !== channelId) forgetQuestion(); },
         INITIAL_GUILD(e: any) { indexStickers(e.id, e.stickers); },
         GUILD_CREATE(e: any) { indexStickers(e.id, e.stickers); },
         GUILD_STICKERS_UPDATE(e: any) {
