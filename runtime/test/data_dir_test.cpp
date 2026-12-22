@@ -89,6 +89,15 @@ int main(int argc, char** argv) {
     check("a folder that is there is used, nothing is left in it", given(one) == one && is_empty_folder(one));
     check("a file is refused and stays", given(file).empty() && fs::file_size(file) == 6);
     check("a folder below a file is refused", given(file / "Cinder").empty());
+#ifdef _WIN32
+    const fs::path usual = t / "usual";
+    check("the normal folder is made and used", plat::normal_data_dir(usual) == usual && is_empty_folder(usual));
+    check("and used again", plat::normal_data_dir(usual) == usual);
+    check("a file in its place is refused and stays", plat::normal_data_dir(file).empty() && fs::file_size(file) == 6);
+    check("so is one it would be below", plat::normal_data_dir(file / "Cinder").empty());
+    check("and a root or a relative folder", plat::normal_data_dir(L"C:\\").empty() && plat::normal_data_dir(L"data").empty());
+    fs::remove(usual);
+#endif
     for (const char* relative : {"data", "./data", "../data"})
         for (const fs::path& at : {one, two}) {
             fs::current_path(at);

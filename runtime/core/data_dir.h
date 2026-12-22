@@ -67,6 +67,14 @@ inline std::wstring data_dir_setting() {
     }
 }
 
+// The normal folder, made if missing, or empty when there is something else at that place, such as a file.
+inline std::filesystem::path normal_data_dir(const std::filesystem::path& dir) {
+    if (!safe_base(dir)) return {};
+    CreateDirectoryW(dir.c_str(), nullptr);
+    std::error_code ec;
+    return std::filesystem::is_directory(dir, ec) && safe_resolved(dir) ? dir : std::filesystem::path();
+}
+
 // The folder CINDER_DATA_DIR names, made if missing, or empty when Cinder cannot keep its files there.
 inline std::filesystem::path usable_data_dir(const std::filesystem::path& wanted) {
     namespace fs = std::filesystem;
