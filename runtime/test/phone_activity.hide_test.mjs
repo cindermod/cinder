@@ -366,7 +366,7 @@ const names = l => l.map(a => a.name);
     check("nobody who has none of them on", (await changed([])).alerts, []);
 }
 {   // ---- switches that can't be read: in doubt they are on ----
-    const x = makePresence(), p = await startPhone({ system: others(), discord: { ...makeDiscord().files, ...x.files }, bridge: { isOn() { throw Error("no settings"); } } });
+    const x = makePresence(), p = await startPhone({ plugins: ["ignoreActivities"], system: others(), discord: { ...makeDiscord().files, ...x.files }, bridge: { isOn() { throw Error("no settings"); }, receive() { } } });
     x.connect();
     check("only the custom status goes out", x.wire, [["Custom Status"]]);
     check("without an error", p.failed, []);

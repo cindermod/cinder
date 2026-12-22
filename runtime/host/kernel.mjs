@@ -200,5 +200,7 @@ export function createHost(link, features, contract) {
         info,
         // What the features have to say on the page of a plugin right now.
         notes: name => [...modules].flatMap(([id, m]) => run(id, "notes", () => m.notes?.(name)) ?? []),
+        // The features that do here what this plugin's C++ does on desktop. For the build (needs.mjs).
+        insteadOfCpp: plugin => [...modules].filter(([, m]) => m.helpers?.[plugin]).map(([id]) => id),
     };
 }
