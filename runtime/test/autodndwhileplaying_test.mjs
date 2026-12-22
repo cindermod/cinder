@@ -144,4 +144,50 @@ enabled = true; C.syncOne("AutoDNDWhilePlaying");
 await presence("online", []);
 check("on again, the game stops: nothing more", await after(3000), []);
 
+// ---- another account signs in while a game runs: nothing of the old one's status is used for it
+const ready = (id, status) => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, user_settings_proto: status && proto(status), guilds: [] } }));
+const identify = async (status, activities) => {
+    C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "x", presence: { status, since: 0, activities, afk: false } } }));
+    await flush();
+};
+const playingAs = async id => {   // account id is online, a game sets it to dnd
+    restart(); ready(id, "online");
+    await presence("online", []);
+    await presence("online", [GAME]);
+    const set = await after(3000);
+    setting("dnd");
+    return set;
+};
+check("account 1 plays: dnd", await playingAs("1"), ["dnd"]);
+remote = "invisible";
+ready("2");
+await presence("invisible", []);
+check("account 2 without a game: account 1's status is not put back on it", (await after(3000)).filter(x => x !== "GET"), []);
+await presence("invisible", [GAME]);
+check("account 2 is invisible: a game leaves it alone", (await after(3000)).filter(x => x !== "GET"), []);
+
+check("account 1 again", await playingAs("1"), ["dnd"]);
+await identify("idle", [GAME]);
+ready("2", "idle");
+check("account 2 signs in with the game running: its own status is changed", await after(3000), ["dnd"]);
+setting("dnd");
+await presence("dnd", []);
+check("and its own put back", await after(3000), ["idle"]);
+
+check("account 1 once more", await playingAs("1"), ["dnd"]);
+await presence("dnd", []);   // the game ends: its status would be put back in 3 s
+ready("2", "idle");
+check("a switch while that waits: nothing is written", await after(3000), []);
+
+// A status asked for as account 1, answered when 2 is in.
+restart(); remote = "online"; ready("1");
+await presence("online", [GAME]);
+now += 3000; C.tick();   // asks, the answer comes a moment later
+ready("2");
+check("an answer for the account before is dropped", await after(3000), []);
+
+check("account 1, and a reconnect of it", [await playingAs("1"), (ready("1", "dnd"), await presence("dnd", []), await after(3000))], [["dnd"], ["online"]]);
+
+check("switched off after a switch", [await playingAs("1"), (ready("2", "idle"), patches.length = 0, enabled = false, C.syncOne("AutoDNDWhilePlaying"), await flush(), patches.filter(p => p.startsWith("PATCH ")).length)], [["dnd"], 0]);
+
 done();

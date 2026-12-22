@@ -14,11 +14,15 @@
 // it is fetched (GET /users/@me/settings-proto/1) when first needed. A change waits a few seconds,
 // so a presence that flaps does not send several. Only Phoenix's own "Playing" activity counts:
 // plugins see the presence in folder order, so CustomRPC's is added after this one looks.
+// All of this is about one account: after a switch to another, nothing of the old one's status is used
+// or put back. The old account then keeps the status this plugin gave it, as a request made now would
+// go out as the new one.
 
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
+import { accountGeneration } from "cinder/stores";
 import { RestAPI } from "@webpack/common";
 
 const logger = new Logger("AutoDNDWhilePlaying");
@@ -28,6 +32,24 @@ let savedStatus: string | null = null;
 let lastStatus: string | null = null;   // the synced status setting, as last seen (null: not known yet)
 let playing = false, timer: any = null, seenPresence = false;
 let fetching: Promise<void> | null = null;
+let gen = accountGeneration();   // the account all of the above is about
+let identified: any = null;      // the presence of the last IDENTIFY: it goes out before READY says whose it is
+
+// Another account is in: start over, with only what its own IDENTIFY said. Called before anything here
+// is used, as a presence can go out before this plugin gets the READY.
+function sameAccount() {
+    if (gen === accountGeneration()) return;
+    gen = accountGeneration();
+    if (savedStatus) logger.info("another account: the status to put back is forgotten");
+    savedStatus = lastStatus = null;
+    fetching = null;
+    clearTimeout(timer);
+    timer = null;
+    playing = false;
+    const presence = identified;
+    identified = null;
+    see(presence, "IDENTIFY");
+}
 
 const settings = definePluginSettings({
     statusToSet: {
@@ -109,21 +131,27 @@ async function setStatus(status: string) {
 
 // The status setting from Discord's settings API, when READY did not carry it.
 function fetchStatus() {
-    return fetching ??= RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
+    const from = gen;
+    const mine: Promise<void> = fetching ??= RestAPI.get({ url: "/users/@me/settings-proto/1" }).then((r: any) => {
+        if (from !== accountGeneration()) return;   // the account before this one's
         const proto = r?.body?.settings;
         if (typeof proto !== "string") return logger.info("settings-proto/1 has no settings in it");
         if (lastStatus === null) seeStatus(statusOf(proto) || "online");   // an update meanwhile wins
         logger.info(`status setting fetched: ${lastStatus}`);
-    }, e => logger.error("Failed to fetch the status setting", e)).finally(() => { fetching = null; });
+    }, e => logger.error("Failed to fetch the status setting", e)).finally(() => { if (fetching === mine) fetching = null; });
+    return mine;
 }
 
 // Vencord's RUNNING_GAMES_CHANGE handler, on the detected state once it has settled.
 async function apply() {
     timer = null;
+    sameAccount();
+    if (timer) return;   // another account, with a game of its own
+    const from = gen;
     if (lastStatus === null) {
         logger.info("status setting not known yet, fetching it");
         await fetchStatus();
-        if (timer) return;   // the state changed meanwhile: that run decides
+        if (timer || from !== accountGeneration()) return;   // the state changed meanwhile: that run decides
         if (lastStatus === null) return logger.info("status setting still not known: nothing changed");
     }
     const status = lastStatus, target = settings.store.statusToSet;
@@ -146,6 +174,7 @@ async function apply() {
 }
 
 function see(presence: any, from: string) {
+    sameAccount();
     if (!presence || !Array.isArray(presence.activities)) return;
     const now = presence.activities.some((a: any) => a?.type === 0);
     const types = presence.activities.map((a: any) => a?.type).join(",") || "none";
@@ -169,6 +198,8 @@ export default definePlugin({
 
     flux: {
         READY(e: any) {
+            sameAccount();
+            identified = null;
             if (typeof e?.userSettingsProto !== "string") {
                 logger.info("READY has no userSettingsProto: the status setting is fetched when needed");
                 return;
@@ -177,6 +208,7 @@ export default definePlugin({
             logger.info(`READY: status setting ${lastStatus}`);
         },
         USER_SETTINGS_PROTO_UPDATE(e: any) {
+            sameAccount();
             if (e?.settings?.type !== 1 || typeof e.settings.proto !== "string") return;
             const status = statusOf(e.settings.proto);
             // A partial update leaves out what did not change; a full one leaves out defaults.
@@ -189,11 +221,14 @@ export default definePlugin({
 
     // Only watched: whether Phoenix's presence has a game in it. Nothing is changed.
     gatewaySend: {
-        IDENTIFY(d: any) { see(d?.presence, "IDENTIFY"); },
+        IDENTIFY(d: any) { see(d?.presence, "IDENTIFY"); identified = d?.presence ?? null; },
         PRESENCE_UPDATE(d: any) { see(d, "op 3"); },
     },
 
+    start() { gen = accountGeneration(); },
+
     stop() {
+        sameAccount();
         // The status this plugin changed goes back (as when the game stops): with savedStatus kept,
         // the next start's first status update would only forget it.
         if (savedStatus) {
@@ -204,6 +239,7 @@ export default definePlugin({
         clearTimeout(timer);
         timer = null;
         playing = false;
+        identified = null;
         seenPresence = false;
         lastStatus = null;   // updates are not seen while stopped: fetched again when next needed
     },
