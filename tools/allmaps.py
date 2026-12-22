@@ -312,7 +312,7 @@ def make(t, root, run, args, download=dm.download, run_worker=hostinfo.run):
             "cinder_min": args.cinder_min, "stock": os.path.join(job, "stock", mp.CHANNEL_DIRS[t["channel"]], f"phoenix-{t['build']}"),
             "scratch": os.path.join(job, "scan"), "out": os.path.join(job, "out")}
         t1 = time.monotonic()
-        mapplatforms.adapter(*key(t)).unpack(distro, spec["stock"], unpacked)
+        mapplatforms.adapter(*key(t), need_scan=False).unpack(distro, spec["stock"], unpacked)
         phases["unpack"] = round(time.monotonic() - t1, 1)
         spec_path, log_path = os.path.join(job, "spec.json"), os.path.join(job, "log.txt")
         with open(spec_path, "x", encoding="utf-8") as f:

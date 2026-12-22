@@ -412,9 +412,10 @@ def test_the_root_and_the_lock(tmp_path, monkeypatch, capsys):
 
 
 def test_run_measures_and_stops_a_child(tmp_path):
+    ours = b"1" * (150 << 20)                                   # what this process uses isn't the child's (Linux counts it in)
     with open(tmp_path / "log", "wb") as log:
         code, small = hostinfo.run([sys.executable, "-c", "print('hi'); raise SystemExit(3)"], log, 60)
-        assert code == 3
+        assert code == 3 and small < 60 and len(ours) == 150 << 20
         code, big = hostinfo.run([sys.executable, "-c", "x = bytearray(80 << 20); x[::4096] = b'1' * len(x[::4096])"], log, 60)
         assert code == 0 and big > small + 60
         t = time.monotonic()
