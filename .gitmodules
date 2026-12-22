@@ -4,3 +4,6 @@
 [submodule "runtime/third_party/quickjs"]
 	path = runtime/third_party/quickjs
 	url = https://github.com/quickjs-ng/quickjs.git
+[submodule "runtime/third_party/detours"]
+	path = runtime/third_party/detours
+	url = https://github.com/microsoft/Detours.git
