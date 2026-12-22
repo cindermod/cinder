@@ -66,8 +66,10 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   first argument, where AArch64 Rust passes it in x8, and x64 code stubs), so on ARM64
   `core/vpcore.cpp` loads the symbol map, starts the hook library, settings, the settings window
   and the crash log, and installs no Phoenix hook (`vpcore.log`: "Windows ARM64: Phoenix hooks
-  are not ported yet"). JS plugins stay off as well: their native helpers are written for x64 and
-  not checked for ARM64. The ports start from the macOS arm64 ones in `runtime/platform/mac/`.
+  are not ported yet"). JS plugins run: each native that reaches Phoenix waits for its part's
+  install and answers "not available" until it is ported. Plugins' `native.cpp` (patches and
+  helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
+  ones in `runtime/platform/mac/`.
 - **The patch map.** A win arm64 map's entry loader (`.vpload`, `patcher/winarm64_patch.py`)
   loads `vpcore.dll` from Discord's folder; see `docs/patch-maps.md`.
 - **Checking without the tools.** `x64-detours` builds the same sources with the ARM64 build's
