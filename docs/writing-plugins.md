@@ -642,9 +642,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   while another run in the channel still holds a file under the same option name is refused.
   The option's name as a bare word anywhere outside a `name:value` token counts, so quote other
   values that contain it (`text:"my file"`). A Cinder command takes precedence over a bot's slash command with the same name
-  typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
-  when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
-  Enter picks that match, so type a space after the name.
+  typed in full, also while Phoenix's command picker highlights another one (it matches loosely:
+  `/preview a` lists `/mix`). The bot's command is still there with the arrow keys, Tab or a click.
+  On a build where Cinder's log says "a highlighted bot command goes first", Enter picks the
+  highlighted row instead, and a space after the name does not change that: press Escape first.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its

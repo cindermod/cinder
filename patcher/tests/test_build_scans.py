@@ -49,6 +49,7 @@ EXPECTED = {
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "picker_state": 0x7d0, "picker_index": 0x878, "picker_kind": 0x880,
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x65c,
             "settings_prev_off": 0x1d0, "ui_button_size": 0x330, "ui_button_slot": 0x2c0,
@@ -83,6 +84,7 @@ EXPECTED = {
                    "gif_tab_new", "gif_tab_view_store", "gif_tab_load_favorites",
                    "masked_link_domain_trusted_ret2"],
         "derived": {
+            "picker_state": 0x7d0, "picker_index": 0x878, "picker_kind": 0x880,
             "spotify_poll_state": 0x330, "window_modifiers": 0x413e, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f0, "settings_page_off": 0x614,
             "settings_prev_off": 0x1c0, "ui_style_box": 0x410, "ui_element_id": 0x390, "menu_user_by_kind": 0,
@@ -106,6 +108,7 @@ EXPECTED = {
             "char_counter_render": 0x11f3ca32, "dm_order_update": 0xbe12da0, "profile_roles_section": 0x116921c,
             "rtc_panel_text": 0xa2da2d9, "spotify_auto_pause_poll": 0x11d3e4e0,
             "ringtone_secret_roll": 0x9b7d045,
+            "picker_enter": 0x614828e, "picker_move": 0x614793e,
             "theme_current": 0xb6d8f80, "theme_resolve": 0xb6d8410, "theme_rebuild_derived": 0xb72d7c0,
             "app_refresh_windows": 0xb9268b0, "theme_builtin": 0xd3b1002,
             "forum_default_layout": 0xcd90610, "forum_default_sort": 0xcd919f0,
@@ -133,6 +136,7 @@ EXPECTED = {
         "absent": ["message_menu_item", "menu_item_new_u64", "menu_items_push", "menu_guild_items_push", "rc_alloc",
                    "ui_site_account_panel"],
         "derived": {
+            "picker_state": 0x980, "picker_index": 0xa28, "picker_kind": 0xa30,
             "spotify_poll_state": 0x3f0, "window_modifiers": 0x43c8, "listeners_mouse_down": 0x198,
             "listeners_mouse_move": 0x1e0, "app_propagate": 0x5f8, "settings_page_off": 0x3e8,
             "settings_prev_off": 0x1e0, "ui_style_box": 0x448, "theme_def_id": 0xc24, "ui_element_id": 0x3c8, "menu_user_by_kind": 1,

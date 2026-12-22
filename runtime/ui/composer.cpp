@@ -21,6 +21,7 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // c
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
 std::string ui_inject_draft();                                             // ui/ui_inject.cpp
+bool ui_inject_pane_text(const void* pane, uint64_t cx, std::string* out);
 
 namespace {
 
@@ -66,11 +67,10 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
     return out;
 }
 
-// While Phoenix's "/" command picker is open, Enter goes to it first: pane_send calls
-// autocomplete_enter (0x69a40a0, bool f(&Entity<RichTextState>, &Window, &App)) and returns without
-// sending when that is true, so "/artist" became the picker's highlighted "/gif". When the message
-// box holds a Cinder command, the picker is skipped (false): pane_send goes on to submit, where
-// classify_hook runs the command and Phoenix clears the box (and closes the picker).
+// Before it reads the text, pane_send asks autocomplete_enter (0x69a40a0, bool f(&Entity<RichTextState>,
+// &Window, &App)) whether the message box still has a change of its own to make, and returns without
+// sending when that is true. Not for a Cinder command: pane_send goes on to submit, where
+// classify_hook runs the command and Phoenix clears the box.
 using AutocompleteEnter = bool (__fastcall*)(void* handle, void* window, void* app);
 AutocompleteEnter g_orig_ac = nullptr;
 
@@ -79,10 +79,89 @@ bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
     size_t i = d.find_first_not_of(" \t\r\n");
     if (i != std::string::npos && d[i] == '/' && cinder_js_has_command(d)) {
         static std::atomic<int> logged{0};
-        if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, Phoenix's command picker skipped");
+        if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, sent as typed");
         return false;
     }
     return g_orig_ac(handle, window, app);
+}
+
+// Enter with a row of the "/" picker highlighted never gets that far: picker_enter (0x614828e on
+// 2.0.101989) chooses the row, and Phoenix highlights the first one by itself, so "/preview a" ran a
+// bot's "/mix". With no row highlighted the same function closes the picker and calls pane_send. So for
+// a Cinder command that is typed in full the highlighted row is set past the last one, and Phoenix does
+// the rest. Not after the arrow keys: then the row was chosen on purpose. Tab and a click are not
+// touched, and neither are the pickers for a command's options (their kind is not "/").
+// docs/composer-submit-research.md section 8.
+using PickerEnter = void (__fastcall*)(uint8_t* pane, void* window, uint64_t cx);
+using PickerMove = void (__fastcall*)(uint8_t* pane, int64_t delta, uint64_t cx);
+PickerEnter g_orig_enter = nullptr;
+PickerMove g_orig_move = nullptr;
+int64_t g_picker_state = kNoField, g_picker_index = kNoField, g_picker_kind = kNoField;
+constexpr uint32_t kPickerClosed = 2;
+// The row the arrow keys last went to in the "/" picker, and the text it was open for (UI thread only).
+std::string g_moved_text;
+uint64_t g_moved_row = 0;
+
+// Whether the picker lists commands, and its highlighted row.
+bool lists_commands(const uint8_t* pane, uint64_t* row) {
+    SEH_TRY {
+        if (*(const uint32_t*)(pane + g_picker_state) == kPickerClosed || *(const uint32_t*)(pane + g_picker_kind) != '/') return false;
+        *row = *(const uint64_t*)(pane + g_picker_index);
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+bool highlight_nothing(uint8_t* pane) {
+    SEH_TRY {
+        *(uint64_t*)(pane + g_picker_index) = UINT64_MAX;
+        return true;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+}
+
+void __fastcall picker_move_hook(uint8_t* pane, int64_t delta, uint64_t cx) {
+    g_orig_move(pane, delta, cx);
+    std::string text;
+    uint64_t row = 0;
+    // The text is read from the pane itself, which also checks that this is the pane we know.
+    if (!pane || !ui_inject_pane_text(pane, cx, &text) || !lists_commands(pane, &row)) return;
+    g_moved_text = text;
+    g_moved_row = row;
+}
+
+void __fastcall picker_enter_hook(uint8_t* pane, void* window, uint64_t cx) {
+    std::string text;
+    uint64_t row = 0;
+    if (pane && ui_inject_pane_text(pane, cx, &text) && lists_commands(pane, &row)) {
+        const bool chosen = !text.empty() && text == g_moved_text && row == g_moved_row;
+        g_moved_text.clear();
+        const size_t i = text.find_first_not_of(" \t\r\n");
+        if (!chosen && i != std::string::npos && text[i] == '/' && cinder_js_has_command(text)) {
+            const bool ok = highlight_nothing(pane);
+            static std::atomic<int> logged{0};
+            if (logged.fetch_add(1) < 5)
+                vp_log("composer: Cinder command, the command picker's row %s", ok ? "skipped" : "could not be skipped");
+        }
+    }
+    g_orig_enter(pane, window, cx);
+}
+
+// Both or neither: without the arrow keys a bot command with a Cinder command's name could no longer be
+// chosen with the keyboard.
+void picker_install() {
+    uint8_t* enter = cinder_symbol_opt("picker_enter");
+    uint8_t* move = cinder_symbol_opt("picker_move");
+    g_picker_state = cinder_field_opt("picker_state", kNoField);
+    g_picker_index = cinder_field_opt("picker_index", kNoField);
+    g_picker_kind = cinder_field_opt("picker_kind", kNoField);
+    if (!enter || !move || g_picker_state <= 0 || g_picker_index <= 0 || g_picker_kind <= 0) {
+        vp_log("composer: the command picker's Enter not found on this build, a highlighted bot command goes first");
+        return;
+    }
+    MH_STATUS st = MH_CreateHook(move, (void*)&picker_move_hook, (void**)&g_orig_move);
+    if (st == MH_OK) st = MH_CreateHook(enter, (void*)&picker_enter_hook, (void**)&g_orig_enter);
+    if (st == MH_OK) st = MH_EnableHook(move);
+    if (st == MH_OK) st = MH_EnableHook(enter);
+    vp_log("composer: Enter in the command picker @ +%#llx: %s", (unsigned long long)(enter - cinder_exe_base()), MH_StatusToString(st));
 }
 
 }  // namespace
@@ -99,7 +178,8 @@ bool composer_install() {
         uint8_t* ac = cinder_symbol_opt("autocomplete_enter");
         MH_STATUS sa = ac ? MH_CreateHook(ac, (void*)&autocomplete_hook, (void**)&g_orig_ac) : MH_ERROR_NOT_EXECUTABLE;
         if (sa == MH_OK) sa = MH_EnableHook(ac);
-        vp_log("composer: command picker hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");
+        vp_log("composer: text change hook: %s", ac ? MH_StatusToString(sa) : "not found on this build");
+        picker_install();
     }
     return st == MH_OK;
 }

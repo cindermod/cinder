@@ -201,6 +201,8 @@ DESCRIPTIONS = {
     # Composer
     "submit_classify": "the code that sends your message",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "picker_enter": "Enter on a row of the command picker",
+    "picker_move": "the arrow keys in the command picker",
     "composer_sticker_draft": "the picked sticker's check",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",

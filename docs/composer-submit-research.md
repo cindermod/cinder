@@ -210,7 +210,7 @@ void __fastcall hk_pane_send(uint8_t* self, bool flag, void* window, void** cx) 
 | `reset_wrapper` | `0x6cbf0ec` | high | `call 0x676a10d`; calls `[tbl+0x18]` |
 | `entity_read_rts` | `0x6d5b72a` | high | text at `+0x38/+0x40` of the result |
 | `rts_set_text` | `0x6690f59` | medium | one caller, closure `0x6c2c380` |
-| `autocomplete_enter` | `0x69a40a0` | medium | `update_entity` on RichTextState returning bool |
+| `autocomplete_enter` | `0x69a40a0` | medium | `update_entity` on RichTextState returning bool. Not the picker's Enter: see section 8 |
 | `builtin_text` | `0xe4c3635` | high | loads `0x164f1252` `"ttsmetableflip..."` |
 | `builtin_parse` | `0xe4c350d` | high | calls `0xc05625c` with the character `/` |
 | `builtin_cmd_id` | `0xab34290` | high | `cmp qword [rcx+180h],1`; no .pdata |
@@ -235,6 +235,89 @@ void __fastcall hk_pane_send(uint8_t* self, bool flag, void* window, void** cx) 
 6. If step 1 shows no call for `/cindertest`: install the 5.2 fallback and repeat 4 and 5. Check that the `/`
    autocomplete popup closes after `reset_composer`.
 7. Make sure `/shrug`, `/me` and `/giphy` still behave as before with the hook installed (pass-through).
+
+## 8. Enter while a row of the picker is highlighted (#406)
+
+Build: stable 2.0.101989, `stable-win-x64-2.0.101989.exe`, RVAs. Read from the exe, not yet seen live. The
+offsets are in `ChatPaneView`; the picker's state is an `Option` at `+0x980` (dword 2 = closed).
+
+**Short answer.** `autocomplete_enter` is not asked at all then. Enter goes to **`picker_enter` `0x614828e`**,
+`void(ChatPaneView*, Window*, Context*)`, and that chooses the highlighted row. Phoenix highlights the first row
+by itself as soon as a command matches, however loosely. So `/preview a` + Enter chose a bot's `/mix`.
+
+**Who calls it.** (high)
+
+| way | code |
+|---|---|
+| Enter, action `chat::AutocompleteEnter`, bound in the key context `ChatAutocomplete` | listener `0x5f67d20`, registered for the pane in `0x6197ecd`; closure `0x5fc6140` calls entry 6 of the table |
+| Enter that reaches the message box itself | `pane_send` `0x61408de`: picker open, it has rows (`0xa0b0576`) and one is highlighted (`+0xa34`), then entry 6 of the table. Only otherwise does it go on to `autocomplete_enter` `0xa1318c0` |
+
+The table is static, `0x14967c90` in `.rdata`, twenty entries that are mostly one `jmp`. `chat/autocomplete.rs`
+puts it in a gpui global (`0x6448475`), and `0x5eea153` reads it. The entries used here:
+
+| entry | function | for |
+|---|---|---|
+| 5 | `picker_move` `0x614793e` `(pane, delta, cx)` | arrow up (-1, closure `0x5fc6060`) and down (+1, `0x5fc60e0`) |
+| 6 | `picker_enter` `0x614828e` | Enter |
+| 7 | `0x614a77f` `(pane, cx) -> bool` | Tab, action `chat::AutocompleteAccept` (closure `0x5fc61a0`): highlights the first row or section if nothing is |
+| 8 | `0x614853e` | a picker opened by `@` with exactly one exact match |
+| 9 | `0x61487f0` `(pane, window, cx)` | Tab with a row highlighted: chooses it |
+
+A click on a row goes to `0x6144fb6`, the function that also ends the choice in `0x61487f0`, with the clicked row
+(closures `0x5fae610` and `0x5fc54d0`). (medium)
+
+**The state** (offsets from `+0x980`). (high)
+
+| offset | what |
+|---|---|
+| `+0x40`, `+0x48` | the rows, 0x130 bytes each, and their count |
+| `+0x68` | sections (one per app), capacity -1 = none |
+| `+0xa8` | index of the highlighted row (`pane+0xa28`) |
+| `+0xb0` | what opened it (`pane+0xa30`): the character itself, `/` 0x2f for a command's name, `@` 0x40, ... or a small number: 1, 3, 7 for the options of a command that is already chosen, 2 `/gif`, 0xe `/sticker` |
+| `+0xb4` | whether a row is highlighted (`pane+0xa34`). Every place that fills the state sets it to 1, so it does **not** say that the user chose anything |
+
+**What `picker_enter` does.** With the picker closed there is nothing to choose. A row that is a `/gif` or
+`/sticker` result is sent. If a row is highlighted and its index is inside the list, that row is chosen
+(`0x61487f0`). In every other case it throws the state away, closes the picker and goes on with `pane_send`,
+as if no picker had been open.
+
+**How a Cinder command wins** (`runtime/ui/composer.cpp`). Before Phoenix's `picker_enter` runs, Cinder sets the
+index to the largest number, if all of this is true:
+
+- the picker is open for `/`, so not for the options of a chosen command, `/gif` or `/sticker`;
+- the text in this pane's message box names a running Cinder command in full;
+- the row was not reached with the arrow keys for this same text (`picker_move` is hooked for that).
+
+`picker_enter` compares the index with the count before every use, so it then takes its own "nothing highlighted"
+way: the picker closes, `pane_send` runs, and `submit_classify` gets the text as if no picker had been open. No
+other function sees the index, because the state is dropped right there. Nothing of Phoenix's is called with
+arguments of ours, and no code path is new to Phoenix.
+
+**A bot command chosen on purpose still works:** with the arrow keys and Enter, with Tab, or with a click, also
+when it has the same name as a Cinder command. A name that is only begun (`/prev`) is no Cinder command, so Enter
+chooses the highlighted row as always. One case changes: when a bot command begins with the full name of a Cinder
+command (`/preview` and a bot's `/previewer`), Enter on the typed `/preview` runs Cinder's.
+
+**The other builds** have the same code. The patcher finds all of it from `pane_send` (`_picker` in
+`patcher/phxpatch.py`) and leaves it out if one check fails; Enter then behaves as before.
+
+| build | `picker_enter` | `picker_move` | state | index | kind |
+|---|---|---|---|---|---|
+| 2.0.101321 | `0x6e058c8` | `0x6e04123` | 0x7d0 | 0x878 | 0x880 |
+| 2.0.101652 | `0x723a1a7` | `0x72386a7` | 0x7d0 | 0x878 | 0x880 |
+| 2.0.101989 | `0x614828e` | `0x614793e` | 0x980 | 0xa28 | 0xa30 |
+| 2.0.102086 | `0x56650ae` | `0x566475e` | 0x980 | 0xa28 | 0xa30 |
+| 2.0.102113 | `0x54703ee` | `0x546fa9e` | 0x9f8 | 0xaa0 | 0xaa8 |
+
+**Verify live** (PreviewMessage on, in a server with bots):
+
+1. `/preview a` + Enter while the picker shows a row: the preview appears, nothing goes to the bot, the box and
+   the picker are empty and closed. The log has "Cinder command, the command picker's row skipped".
+2. The same text, then arrow down and up, then Enter: the highlighted bot command is opened. Escape, and again with
+   Tab and with a click.
+3. `/prev` + Enter: the highlighted row, as without Cinder.
+4. A bot command with an option that has choices: arrow keys and Enter choose the value.
+5. `/gif cat` + Enter, `@name` + Enter and `:smile` + Enter work as before.
 
 ## Reading and writing the message box (DraftStore, insertTextIntoChatInputBox)
 
