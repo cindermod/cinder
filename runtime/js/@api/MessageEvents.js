@@ -57,9 +57,11 @@ function run(listeners, args, what, save, over, done, running, key, pick) {
     const waits = C.host.has("wait");
     const cancelled = r => !!r?.cancel;
     // A listener failed or ran out of time: its changes undone; true when the message must stop
-    // (a protecting plugin's, where the host can stop it).
+    // (a protecting plugin's, where the host can stop it). One switched off while it worked is left
+    // out however it ended (finished or failed, as js/cinder.js switchedOff): never a failure.
     const lost = (l, undo, why) => {
         undo();
+        if (!listeners.has(l)) return false;
         const o = owner(l);
         return !!(C.protects(o) && C.protectFailed(o, key, why));
     };
@@ -74,6 +76,7 @@ function run(listeners, args, what, save, over, done, running, key, pick) {
                 let r = C.callOwned(l, undefined, ...args);   // under the owner that added it
                 if (waits) {
                     const got = settle(r);
+                    if (!listeners.has(l)) { undo(); continue; }   // switched off while it worked: left out
                     if (!got.ok) { if (lost(l, undo, "failed or took too long")) return true; done(); continue; }
                     r = got.value;
                 } else if (r && typeof r.then === "function") {
@@ -88,6 +91,7 @@ function run(listeners, args, what, save, over, done, running, key, pick) {
                     return Promise.resolve(r).then(after, e => {
                         console.error("[MessageEvents] listener failed", e);
                         if (over()) return false;
+                        if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
                         if (lost(l, undo, "failed")) return true;
                         done();
                         return from(next);
@@ -123,10 +127,12 @@ const onSend = base => (body, info) => {
     const options = {
         messageReference: toCamelRef(body.message_reference),
         // Discord's default when a client sends none: everything pings, replies ping the author.
+        // Copies, never the body's own arrays: a listener's change must be undoable (save() below), and
+        // the body stays what Phoenix sent (sendBody compares against it).
         allowedMentions: body.allowed_mentions
-            ? { parse: body.allowed_mentions.parse ?? [], repliedUser: body.allowed_mentions.replied_user ?? true }
+            ? { parse: [...body.allowed_mentions.parse ?? []], repliedUser: body.allowed_mentions.replied_user ?? true }
             : { parse: ["users", "roles", "everyone"], repliedUser: true },
-        stickerIds: body.sticker_ids,
+        stickerIds: Array.isArray(body.sticker_ids) ? [...body.sticker_ids] : body.sticker_ids,
         location: "chat_input",
         flags: body.flags ?? 0,
     };
@@ -138,9 +144,9 @@ const onSend = base => (body, info) => {
     const save = () => {
         const { content, tts } = messageObj, { flags, allowedMentions } = options;
         const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
-        return () => {
+        return () => {   // (a copy each time: what is put back is never an object a listener holds)
             Object.assign(messageObj, { content, tts });
-            Object.assign(options, { flags, allowedMentions: mentions });
+            Object.assign(options, { flags, allowedMentions: mentions && { ...mentions, parse: [...mentions.parse] } });
         };
     };
     const done = () => progress?.(sendBody(body, messageObj, options));
@@ -155,7 +161,7 @@ function sendBody(body, messageObj, options) {
     const am = options.allowedMentions;
     const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
     if (am && (am.repliedUser !== (before.replied_user ?? true) || JSON.stringify(am.parse) !== JSON.stringify(before.parse ?? []))) {
-        out.allowed_mentions = { ...before, parse: am.parse, replied_user: am.repliedUser };
+        out.allowed_mentions = { ...before, parse: [...am.parse ?? []], replied_user: am.repliedUser };
     }
     return out;
 }
