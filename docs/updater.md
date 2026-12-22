@@ -371,12 +371,16 @@ stock while it has to.
   compares them and checks that every file the launcher keeps is listed). Settings, plugins, themes,
   `launcher.log` and `vpcore.log` stay; "purge" removes them too. Never removed: `map-signing` (a
   developer's signing key, `tools/mapkey.py`), another channel's Cinder, and what a link in the
-  folder points at. For an install made by `install.ps1`, `CinderInstaller.exe` first runs the saved
-  script's `-Uninstall`: only `install.json` knows how Discord's shortcuts and `discord://` were. If
-  that fails, the record, the backups and the script stay, and the window says so.
-  A Discord shortcut whose backup is gone starts Discord's own exe again. When Discord isn't
-  installed, or the shortcut can't be written, `install.ps1 -Uninstall` stops before it deletes
-  anything and says what is left to do.
+  folder points at.
+- **Uninstall gives back first, and deletes only then.** For an install made by `install.ps1`,
+  `CinderInstaller.exe` runs the saved script's `-Uninstall`: `install.json` knows how Discord's
+  shortcuts and `discord://` were. A broken, incomplete or missing record is not "nothing to do": both
+  uninstallers also look at Discord's shortcuts and `discord://` themselves, and what still opens Cinder
+  starts Discord's own exe again. A shortcut that cannot be read is not known to be Cinder's: it is left
+  alone and stays in the record. When something cannot be given back (that, a write-protected shortcut,
+  or no backup and no Discord), nothing is deleted, and the message says what is left to do. The script
+  then exits with 3. A record that cannot be read is kept as `install.json.broken` when an install
+  replaces it.
 - **Stale stages**: at watcher start, stages no state points at are deleted.
 - **Notify**: the runtime shows the update notice in Discord (below). Outside Discord (stock while
   paused or falling back) the launcher's window is the only message, once per cause.

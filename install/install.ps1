@@ -646,6 +646,13 @@ function Read-Json([string]$Path) {
     try { return Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json } catch { return $null }
 }
 
+# A field of a record's entry, $null when it is not there (a record can be incomplete).
+function Prop($Obj, [string]$Name) {
+    if ($Obj -is [hashtable]) { return $Obj[$Name] }
+    if ($null -ne $Obj -and $Obj.PSObject.Properties[$Name]) { return $Obj.$Name }
+    return $null
+}
+
 # install.json / launcher.json are written whole; a dry run only logs what they would hold.
 function Save-Json([string]$Path, $Obj) {
     $text = $Obj | ConvertTo-Json -Depth 6
@@ -672,6 +679,12 @@ function Detect-System {
     $script:ArchHow = 'PROCESSOR_ARCHITECTURE'
     $script:Record = To-Hash (Read-Json $script:RecordPath)
     $script:LCfg = To-Hash (Read-Json $script:LauncherCfg)
+    # A broken file is read as empty and gets replaced: a copy stays. What was taken over is then found
+    # by looking at the shortcuts and discord:// themselves (Restore-EntryPoints).
+    foreach ($f in @(@($script:RecordPath, $script:Record), @($script:LauncherCfg, $script:LCfg))) {
+        if ($f[1].Count -or -not (Test-Path -LiteralPath $f[0]) -or (Read-Json $f[0])) { continue }
+        Act "keep the unreadable $($f[0]) as $($f[0]).broken" { Copy-Item -LiteralPath $f[0] ($f[0] + '.broken') -Force }
+    }
     $script:InstalledVersion = $null
     $vt = Join-Path $script:AppDir 'version.txt'
     if (Test-Path -LiteralPath $vt) { $script:InstalledVersion = (Get-Content -LiteralPath $vt -Raw).Trim() }
@@ -697,10 +710,10 @@ function Pe-Arch([string]$Path) {
 function App-Exe([string]$Folder) {
     try {
         $n = [string]((Get-Content -LiteralPath (Join-Path $Folder 'discord-packaging.json') -Raw -ErrorAction Stop | ConvertFrom-Json).runtime_executable)
-        if ($n -and $n -eq (Split-Path -Leaf $n) -and $n -match '\.exe$' -and (Test-Path -LiteralPath (Join-Path $Folder $n))) { return $n }
+        if ($n -and $n -eq (Split-Path -Leaf $n) -and $n -match '\.exe$' -and (Test-Path -LiteralPath (Join-Path $Folder $n) -PathType Leaf)) { return $n }
     } catch { }
     foreach ($n in @($script:AppExe, 'Discord.exe', 'DiscordPTB.exe', 'DiscordCanary.exe')) {
-        if ($n -and (Test-Path -LiteralPath (Join-Path $Folder $n))) { return $n }
+        if ($n -and (Test-Path -LiteralPath (Join-Path $Folder $n) -PathType Leaf)) { return $n }
     }
     return $script:AppExe
 }
@@ -711,7 +724,7 @@ function Phoenix-Builds([string]$Source) {
     if (-not $Source -or -not (Test-Path -LiteralPath $Source)) { return @() }
     $out = @()
     foreach ($d in Get-ChildItem -LiteralPath $Source -Directory -ErrorAction SilentlyContinue) {
-        if ($d.Name -match '^phoenix-(\d+)\.(\d+)\.(\d+)$' -and (Test-Path -LiteralPath (Join-Path $d.FullName (App-Exe $d.FullName)))) {
+        if ($d.Name -match '^phoenix-(\d+)\.(\d+)\.(\d+)$' -and (Test-Path -LiteralPath (Join-Path $d.FullName (App-Exe $d.FullName)) -PathType Leaf)) {
             $out += [pscustomobject]@{ Name = $d.Name; Version = $d.Name.Substring(8); Key = [version]$d.Name.Substring(8) }
         }
     }
@@ -1361,14 +1374,13 @@ function Read-Shortcut([string]$Lnk) {
 
 # Discord's entry points a Replace install takes over: shortcuts called Discord that start stock
 # Discord (its Electron host or a Phoenix), and the discord:// handler.
+$DiscordLnks = { @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir) | ForEach-Object { Join-Path $_ 'Discord.lnk' } }
 function Discord-Shortcuts {
     if ($script:Side -ne 'stable') { return @() }   # a PTB/canary Cinder takes over nothing
-    $dirs = @($script:ProgramsDir, (Join-Path $script:ProgramsDir 'Discord Inc'), $script:DesktopDir, $script:TaskbarDir)
     $stock = @($script:DiscordDir + '\')
     if ($script:PhxOwned) { $stock += $script:PhxOwned + '\' }
     $out = @()
-    foreach ($d in $dirs) {
-        $l = Join-Path $d 'Discord.lnk'
+    foreach ($l in & $DiscordLnks) {
         if (-not (Test-Path -LiteralPath $l)) { continue }
         $s = Read-Shortcut $l
         if (-not $s) { continue }
@@ -1382,7 +1394,7 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     # Switching or repairing: what the last install took over goes back first.
     Restore-EntryPoints
     Save-ProtoBefore
-    $script:Takeover = @($script:Record['takeover'] | Where-Object { $_ })   # what could not be put back
+    $script:Takeover = @($script:Record['takeover'])   # what could not be put back
     Save-Takeover
     New-Shortcut (Join-Path $script:ProgramsDir "$($script:LnkName).lnk") $exe '' $script:AppDir "Discord$($script:SideName) with Cinder" $null
     $dl = Join-Path $script:DesktopDir "$($script:LnkName).lnk"
@@ -1442,8 +1454,8 @@ function Discord-Own {
     $ico = Join-Path $script:DiscordDir 'app.ico'
     $icon = if (Test-Path -LiteralPath $ico) { "$ico,0" } else { $null }
     $exe = Join-Path $script:DiscordDir $script:AppExe; $update = Join-Path $script:DiscordDir 'Update.exe'
-    if (Test-Path -LiteralPath $exe) { return @{ target = $exe; args = ''; dir = $script:DiscordDir; icon = $icon } }
-    if (Test-Path -LiteralPath $update) { return @{ target = $update; args = "--processStart $($script:AppExe)"; dir = $script:DiscordDir; icon = $icon } }
+    if (Test-Path -LiteralPath $exe -PathType Leaf) { return @{ target = $exe; args = ''; dir = $script:DiscordDir; icon = $icon } }
+    if (Test-Path -LiteralPath $update -PathType Leaf) { return @{ target = $update; args = "--processStart $($script:AppExe)"; dir = $script:DiscordDir; icon = $icon } }
     $v = Current-Build $script:DiscordDir
     if (-not $v) { return $null }
     $dir = Join-Path $script:DiscordDir "phoenix-$v"
@@ -1452,13 +1464,21 @@ function Discord-Own {
 
 # Puts back what install.json says was taken over, each only while it still points at Cinder
 # (Discord may have rewritten it since; then Discord's version stays). A shortcut whose backup is gone
-# starts Discord itself. One that cannot be put back stays in the record, with why in $script:NotBack.
+# starts Discord itself. One that cannot be put back, or cannot be read (then it is not known to be
+# Cinder's), is left alone and stays in the record, with why in $script:NotBack.
+# The record can be broken, incomplete or missing: Discord's shortcuts that open Cinder count too.
 $script:NotBack = @()
+function Taken-Shortcuts {
+    if ($script:Side -ne 'stable') { return @() }
+    $exe = Join-Path $script:AppDir 'Cinder.exe'
+    return @(& $DiscordLnks | Where-Object { (Test-Path -LiteralPath $_) -and ($s = Read-Shortcut $_) -and $s.target -ieq $exe })
+}
 function Restore-EntryPoints {
     Restore-Protocol
     $script:NotBack = @()
-    $list = $script:Record['takeover']
-    if (-not $list) { return }
+    $list = @($script:Record['takeover'] | Where-Object { (Prop $_ 'kind') -eq 'shortcut' -and (Prop $_ 'path') } |
+        ForEach-Object { [pscustomobject]@{ kind = 'shortcut'; path = $_.path; backup = [string](Prop $_ 'backup') } })
+    foreach ($l in @(Taken-Shortcuts)) { if (-not ($list | Where-Object { $_.path -ieq $l })) { $list += [pscustomobject]@{ kind = 'shortcut'; path = $l; backup = '' } } }
     $exe = Join-Path $script:AppDir 'Cinder.exe'
     $kept = @()
     foreach ($t in $list) {
@@ -1466,8 +1486,11 @@ function Restore-EntryPoints {
             try {
                 if (Test-Path -LiteralPath $t.path) { [IO.File]::OpenRead($t.path).Dispose() }   # in use: it would read as no shortcut at all
                 $now = Read-Shortcut $t.path
+                if ((Test-Path -LiteralPath $t.path) -and -not ($now -and $now.target) -and -not $DryRun) {
+                    throw 'it cannot be read, so it is not known where it points: delete it if you do not need it'
+                }
                 if ($now -and $now.target -ine $exe -and -not $DryRun) { "left $($t.path): it no longer points at Cinder"; continue }
-                if (Test-Path -LiteralPath $t.backup) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force }; continue }
+                if ($t.backup -and (Test-Path -LiteralPath $t.backup)) { Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Item -LiteralPath $t.backup -Force }; continue }
                 $own = Discord-Own
                 if (-not $own) { throw "its backup is gone and Discord is not installed: install Discord, or delete this shortcut" }
                 "$($t.path): its backup is gone, so it starts $($own.target)"
@@ -1486,6 +1509,8 @@ function Proto-Now {
 }
 
 function Into-Cinder([string]$Value) {
+    # (not Cinder\ptb or Cinder\canary, another channel's own Cinder, for stable's)
+    if ($script:Side -eq 'stable' -and $Value -match ([regex]::Escape($script:CinderHome) + '\\(ptb|canary)\\')) { return $false }
     return [bool]($Value -and $Value.IndexOf($script:CinderHome, [StringComparison]::OrdinalIgnoreCase) -ge 0)
 }
 
@@ -1502,10 +1527,10 @@ function Save-ProtoBefore {
 
 function Proto-Before {
     $b = $script:Record['protocol_before']
-    if ($b) { if ($b -is [hashtable]) { return $b }; return To-Hash $b }
+    if ($null -ne (Prop $b 'existed')) { return @{ command = (Prop $b 'command'); icon = (Prop $b 'icon'); existed = $b.existed } }
     # an install.json from before protocol_before: the takeover entry knew the command
     foreach ($t in @($script:Record['takeover'])) {
-        if ($t -and $t.kind -eq 'protocol') { return @{ command = $t.old; icon = $null; existed = -not $t.created } }
+        if ((Prop $t 'kind') -eq 'protocol' -and $null -ne (Prop $t 'created')) { return @{ command = (Prop $t 'old'); icon = $null; existed = -not $t.created } }
     }
     return $null
 }
@@ -1518,8 +1543,12 @@ function Restore-Protocol {
     $cmdOurs = Into-Cinder $n.command; $iconOurs = Into-Cinder $n.icon
     if (-not $cmdOurs -and -not $iconOurs) { return }
     $b = Proto-Before
+    if (-not $b) {   # not recorded (or the record is lost): what Discord registers for itself
+        $own = Discord-Own
+        if ($own -and -not $own.args) { $b = @{ command = "`"$($own.target)`" --url -- `"%1`""; icon = "`"$($own.target)`",0"; existed = $true } }
+    }
     if (-not $b -or -not $b.existed) {
-        Act "remove the discord:// handler (it points into $(Short $script:CinderHome); there was none before Cinder)" {
+        Act "remove the discord:// handler (it points into $(Short $script:CinderHome), and there was none before Cinder or Discord is not installed)" {
             Remove-Item -LiteralPath $script:ProtoRoot -Recurse -Force }
         return
     }
@@ -1647,9 +1676,11 @@ function Do-Uninstall {
     Banner 'uninstall - windows'
     Find-Phoenix
     Show-Facts
-    if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not $script:Record.Count) {
+    $left = (Test-Path -LiteralPath $script:RecordPath) -or @(Taken-Shortcuts).Count -or (Into-Cinder (Proto-Now).command)
+    if (-not $script:InstalledVersion -and -not (Test-Path -LiteralPath $script:AppDir) -and -not $script:Record.Count -and -not $left) {
         Section 'Nothing to do'; Say '  Cinder is not installed.'; return
     }
+    if (-not $script:Record.Count -and $script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }   # (by its marker)
     $owned = $script:Record['phoenix_owned']
     $removeOwned = $false
     if ($owned -and -not $KeepPhoenix) {
@@ -1692,7 +1723,8 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
     'launcher.json.*.tmp', 'launcher-state.*.tmp', 'update.json.*.tmp', 'update-request.json.*.tmp',
-    'install.json.*.tmp', 'install.ps1.*.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new'
+    'install.json.*.tmp', 'install.ps1.*.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
+    'launcher.json.broken', 'install.json.broken'
 # Never removed, also with -Purge: not a setting of Cinder's but the key a developer's PC signs patch
 # maps with (tools/mapkey.py), which happens to live in this folder.
 $CinderKeep = @('map-signing')
@@ -1735,7 +1767,7 @@ function Remove-Cinder {
 # supported by a Cinder release? Supported: update Cinder if needed and patch it. Not: ask
 # (pause Cinder / skip the update / uninstall). State: launcher.json (paused, pin), install.json.
 function Do-CheckUpdate {
-    if (-not $script:Record.Count) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
+    if (-not $script:Record.Count -and -not (Test-Path -LiteralPath $script:RecordPath) -and -not $script:LCfg['check_update']) { Say 'Cinder was not installed by this script (no install.json); nothing to check.'; return }
     if (-not $Gui) { Banner 'update check - windows' }
     Load-Manifest
     Find-Phoenix
@@ -1943,6 +1975,8 @@ catch {
     if ($Verbose) { W $_.ScriptStackTrace 'DarkGray' }
     $rc = 1
 }
+# for CinderInstaller.exe: Discord's shortcuts could not be put back, and nothing was deleted
+if ($rc -eq 1 -and $script:NotBack.Count -and $Uninstall) { $rc = 3 }
 $rc
 }
 $CinderInstallRc = @($CinderInstallRc)[-1]

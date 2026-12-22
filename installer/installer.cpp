@@ -11,7 +11,8 @@
 // Uninstall removes the shortcuts, the Apps & Features entry, Cinder\app, Cinder\builds and the files
 // the launcher and the installers keep (kOurDirs, kOurFiles). Settings, plugin data, themes and logs
 // stay unless "Also delete my settings" is ticked. An install made by install.ps1 is undone by that
-// script first: only it knows how Discord's own shortcuts and links were.
+// script first: only it knows how Discord's own shortcuts and links were. Nothing is deleted before
+// Discord has them back.
 // The official Discord install is never touched.
 //
 // Channels (as install.ps1 -Channel): Cinder for Discord PTB or Canary is a Cinder of its own beside
@@ -260,13 +261,15 @@ bool remove_tree(const std::wstring& dir) {
     return SHFileOperationW(&op) == 0 && !exists(dir);
 }
 
-bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& dir, const std::wstring& desc) {
+bool make_shortcut(const std::wstring& lnk, const std::wstring& target, const std::wstring& dir, const std::wstring& desc,
+                   const std::wstring& args = L"", const std::wstring& icon = L"") {
     IShellLinkW* sl = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return false;
     sl->SetPath(target.c_str());
     sl->SetWorkingDirectory(dir.c_str());
     sl->SetDescription(desc.c_str());
-    sl->SetIconLocation(target.c_str(), 0);
+    sl->SetArguments(args.c_str());
+    sl->SetIconLocation((icon.empty() ? target : icon).c_str(), 0);
     IPersistFile* pf = nullptr;
     bool ok = SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Save(lnk.c_str(), TRUE));
     if (pf) pf->Release();
@@ -543,7 +546,8 @@ constexpr const wchar_t* kOurFiles[] = {
     L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.*.tmp", L"launcher-state.*.tmp", L"update.json.*.tmp", L"update-request.json.*.tmp",
-    L"install.json.*.tmp", L"install.ps1.*.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new"};
+    L"install.json.*.tmp", L"install.ps1.*.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
+    L"launcher.json.broken", L"install.json.broken"};
 // Never removed, also with "purge": not a setting of Cinder's but the key a developer's PC signs patch
 // maps with (tools/mapkey.py), which happens to live in this folder.
 constexpr const wchar_t* kKeep[] = {L"map-signing"};
@@ -560,22 +564,93 @@ void delete_files(const std::wstring& dir, const std::wstring& name) {
 }
 
 // install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
-// discord:// back from the record in install.json, which goes away below. True when it finished.
-// "purge" is done here afterwards (the script could not delete this running program); it only
+// discord:// back from the record in install.json, which goes away below. Returns its exit code: 0 when it
+// finished, 3 when something could not be put back (then it deleted nothing). "purge" is done here afterwards (the script could not delete this running program); it only
 // tells the script to take along a copy of Discord's app that it downloaded.
-bool undo_script_install(bool purge) {
+DWORD undo_script_install(bool purge) {
     std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"" +
                        cinder_home() + L"\\install.ps1\" -Uninstall -Yes" + (purge ? L"" : L" -KeepPhoenix") +
                        (S.channel ? std::wstring(L" -Channel ") + kChannelId[S.channel] : L"");
     STARTUPINFOW si{sizeof si};
     PROCESS_INFORMATION pi{};
-    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi)) return false;
+    if (!CreateProcessW(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cinder_root().c_str(), &si, &pi)) return 1;
     DWORD code = 1;
     if (WaitForSingleObject(pi.hProcess, 5 * 60 * 1000) != WAIT_OBJECT_0) TerminateProcess(pi.hProcess, 1);
     else GetExitCodeProcess(pi.hProcess, &code);
     CloseHandle(pi.hThread);
     CloseHandle(pi.hProcess);
-    return code == 0;
+    return code;
+}
+
+// What starts Discord itself, as install.ps1 Discord-Own; target empty: Discord is not installed.
+struct Own { std::wstring target, args, dir, icon; };
+Own discord_own() {
+    auto file = [](const std::wstring& p) {
+        DWORD a = GetFileAttributesW(p.c_str());
+        return a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY);
+    };
+    std::wstring dir = local_app() + L"\\" + kDiscordDir[S.channel], exe = kDiscordExe[S.channel], ico = dir + L"\\app.ico";
+    if (!file(ico)) ico.clear();
+    if (file(dir + L"\\" + exe)) return {dir + L"\\" + exe, L"", dir, ico};
+    if (file(dir + L"\\Update.exe")) return {dir + L"\\Update.exe", L"--processStart " + exe, dir, ico};
+    std::wstring v = find_phoenix(S.channel), build = dir + L"\\phoenix-" + v;
+    return !v.empty() && file(build + L"\\" + exe) ? Own{build + L"\\" + exe, L"", build, ico} : Own{};
+}
+
+// Discord's own shortcuts that open Cinder now, whatever install.json says (it can be broken or gone).
+std::vector<std::wstring> taken_shortcuts() {
+    std::vector<std::wstring> out;
+    if (S.channel != 0) return out;   // a PTB/canary Cinder takes over nothing
+    std::wstring programs = known_folder(FOLDERID_Programs), exe = app_dir() + L"\\Cinder.exe";
+    for (const std::wstring& dir : {programs, programs + L"\\Discord Inc", known_folder(FOLDERID_Desktop),
+                                    known_folder(FOLDERID_RoamingAppData) + L"\\Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar"}) {
+        std::wstring lnk = dir + L"\\Discord.lnk";
+        IShellLinkW* sl = nullptr;
+        IPersistFile* pf = nullptr;
+        wchar_t to[MAX_PATH * 2] = L"";
+        if (exists(lnk) && SUCCEEDED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl))) &&
+            SUCCEEDED(sl->QueryInterface(IID_PPV_ARGS(&pf))) && SUCCEEDED(pf->Load(lnk.c_str(), STGM_READ)) &&
+            sl->GetPath(to, MAX_PATH * 2, nullptr, SLGP_RAWPATH) == S_OK && _wcsicmp(to, exe.c_str()) == 0)
+            out.push_back(lnk);
+        if (pf) pf->Release();
+        if (sl) sl->Release();
+    }
+    return out;
+}
+
+// discord:// opens something in this Cinder's folder (Cinder.exe, or a build: Discord registers itself).
+bool link_taken() {
+    wchar_t now[2048];
+    DWORD n = sizeof now;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Classes\\discord\\shell\\open\\command", nullptr, RRF_RT_REG_SZ, nullptr, now, &n) != ERROR_SUCCESS) return false;
+    auto has = [&](std::wstring what) {
+        std::wstring is = now;
+        return std::search(is.begin(), is.end(), what.begin(), what.end(), [](wchar_t a, wchar_t b) { return towlower(a) == towlower(b); }) != is.end();
+    };
+    return has(cinder_home() + L"\\") && !(S.channel == 0 && (has(cinder_home() + L"\\ptb\\") || has(cinder_home() + L"\\canary\\")));
+}
+
+// Gives Discord whatever still opens Cinder: its shortcuts start its own exe again, and so does
+// discord:// (without Discord that key goes). Returns what could not be done, one line each.
+std::wstring give_back() {
+    std::wstring left;
+    Own own = discord_own();
+    for (const std::wstring& lnk : taken_shortcuts()) {
+        if (own.target.empty()) { left += L"\n" + lnk + L": install Discord, or delete this shortcut."; continue; }
+        make_shortcut(lnk, own.target, own.dir, L"Discord", own.args, own.icon);
+    }
+    if (!own.target.empty()) for (const std::wstring& lnk : taken_shortcuts()) left += L"\n" + lnk + L": could not be changed. Is it write-protected?";
+    if (link_taken()) {
+        const wchar_t* key = L"Software\\Classes\\discord";
+        if (own.target.empty() || !own.args.empty()) RegDeleteTreeW(HKEY_CURRENT_USER, key);   // Discord registers it again when it starts
+        else {
+            std::wstring cmd = L"\"" + own.target + L"\" --url -- \"%1\"", icon = L"\"" + own.target + L"\",0";
+            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\discord\\shell\\open\\command", nullptr, REG_SZ, cmd.c_str(), (DWORD)((cmd.size() + 1) * sizeof(wchar_t)));
+            RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\Classes\\discord\\DefaultIcon", nullptr, REG_SZ, icon.c_str(), (DWORD)((icon.size() + 1) * sizeof(wchar_t)));
+        }
+        if (link_taken()) left += L"\ndiscord:// links still open Cinder: they could not be changed.";
+    }
+    return left;
 }
 
 std::wstring do_uninstall(bool purge) {
@@ -590,30 +665,32 @@ std::wstring do_uninstall(bool purge) {
         std::wstring moved = home + L"\\CinderInstaller.removing.exe";
         if (MoveFileExW(self.c_str(), moved.c_str(), MOVEFILE_REPLACE_EXISTING)) last = moved;
     }
-    bool scripted = exists(home + L"\\install.json");
-    bool undone = !scripted || (exists(home + L"\\install.ps1") && undo_script_install(purge));
+    // First give Discord its shortcuts and links back: the script by its record, then whatever still
+    // opens Cinder (a record can be broken or missing, or the script gone). When that fails nothing is
+    // deleted: the app, the record, the backups and the script are what a second try needs.
+    stop_cinder_watcher();   // (it would take them over again)
+    HRESULT com = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    DWORD script = 0;
+    if (exists(home + L"\\install.ps1") && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install(purge);
+    std::wstring left = script == 3 ? L"\nDetails: " + home + L"\\install.log" : give_back();
+    if (SUCCEEDED(com)) CoUninitialize();
+    if (!left.empty()) {
+        if (last != app && exists(app)) MoveFileExW(last.c_str(), self.c_str(), 0);
+        return L"!" + lnk_name() + L" is not uninstalled yet: Discord's own shortcuts or links could not be given back." +
+               (exists(app + L"\\Cinder.exe") ? L" Cinder is still installed." : L"") + left + L"\nThen uninstall again.";
+    }
     RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
     // left by a self-update cut short between its two renames (launcher/updater.py way_back)
     RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
                        (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
-    stop_cinder_watcher();
     DeleteFileW(start_menu_lnk().c_str());
     DeleteFileW(desktop_lnk().c_str());
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
         DeleteFileW((known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk").c_str());
     RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
-    // Discord's shortcuts could not be given back: their backups, the record and the script that can
-    // do it stay (also with purge).
-    auto kept = [&](const std::wstring& name) {
-        for (const wchar_t* k : kKeep) if (_wcsicmp(name.c_str(), k) == 0) return true;
-        if (undone) return false;
-        for (const wchar_t* k : {L"takeover", L"install.json", L"install.ps1", L"install.log"})
-            if (_wcsicmp(name.c_str(), k) == 0) return true;
-        return false;
-    };
-    for (const wchar_t* d : kOurDirs) if (!kept(d)) remove_tree(home + L"\\" + d);
-    for (const wchar_t* f : kOurFiles) if (!kept(f)) delete_files(home, f);
-    for (const wchar_t* f : {L"install.json", L"install.ps1"}) if (!kept(f)) delete_files(home, f);
+    for (const wchar_t* d : kOurDirs) remove_tree(home + L"\\" + d);
+    for (const wchar_t* f : kOurFiles) delete_files(home, f);
+    for (const wchar_t* f : {L"install.json", L"install.ps1"}) delete_files(home, f);
     if (!in_app || last != app) remove_tree(app);
     if (purge) {
         // Settings, DataStore, plugin and theme folders: everything else under Cinder.
@@ -625,7 +702,7 @@ std::wstring do_uninstall(bool purge) {
                 if (name == L"." || name == L".." || _wcsicmp(name.c_str(), L"app") == 0) continue;
                 // Cinder\ptb and Cinder\canary are their own Cinder installs, not stable's settings.
                 if (S.channel == 0 && (_wcsicmp(name.c_str(), L"ptb") == 0 || _wcsicmp(name.c_str(), L"canary") == 0)) continue;
-                if (kept(name)) continue;
+                if (std::any_of(std::begin(kKeep), std::end(kKeep), [&](const wchar_t* k) { return _wcsicmp(name.c_str(), k) == 0; })) continue;
                 std::wstring p = cinder_home() + L"\\" + name;
                 if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) remove_tree(p);
                 else DeleteFileW(p.c_str());
@@ -646,12 +723,12 @@ std::wstring do_uninstall(bool purge) {
             }
             return r + L"'";
         };
-        std::wstring script = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
+        std::wstring helper = L"Wait-Process -Id " + std::to_wstring(GetCurrentProcessId()) +
                               L" -ErrorAction SilentlyContinue; Remove-Item -LiteralPath " + ps_quote(last) +
                               L" -Recurse -Force -ErrorAction SilentlyContinue";
-        if (purge) script += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
+        if (purge) helper += L"; try { [IO.Directory]::Delete(" + ps_quote(cinder_home()) + L") } catch {}";
         std::wstring cmd = L"\"" + env(L"SystemRoot") + L"\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command \"" +
-                           script + L"\"";
+                           helper + L"\"";
         STARTUPINFOW si{sizeof si};
         PROCESS_INFORMATION pi{};
         // CREATE_NO_WINDOW, not DETACHED_PROCESS: powershell.exe without a console exits at once.
@@ -662,8 +739,6 @@ std::wstring do_uninstall(bool purge) {
     } else if (purge) {
         RemoveDirectoryW(cinder_home().c_str());
     }
-    if (!undone)
-        return L"!" + lnk_name() + L" is uninstalled, but Discord's own shortcuts may still point at it. To put them back, run Cinder's install.ps1 with -Uninstall.";
     return L"+" + lnk_name() + L" is uninstalled. Discord itself was not changed.";
 }
 
