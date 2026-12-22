@@ -31,7 +31,8 @@ int main() {
     check("held back twice: what was allowed counts still", g.held(3, update(game)), update(game));
     g.allowed(3, update(music));
     check("no longer allowed: gone", g.held(3, update(game + "," + music)), update(music));
-    check("another login forgets it", g.held(2, login(music)) + g.held(3, update(music)), login("") + update(""));
+    check("another login: none of the ones allowed before it", g.held(2, login(music)), login(""));
+    check("and it forgets them", g.held(3, update(music)), update(""));
     g.allowed(2, login(music));
     check("allowed at the login counts after it", g.held(3, update(game + "," + music)), update(music));
     check("nothing to hold back: as it came", g.held(3, R"({"op":3,"d":17})") + g.held(2, R"({"op":2,"d":{"token":"t"}})"), "");
