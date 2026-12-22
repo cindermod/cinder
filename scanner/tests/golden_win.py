@@ -1,19 +1,18 @@
 """Checks cinder-scan against the Python scan on a Windows build: the map it writes must be, byte for
-byte, the one phxpatch.py's finders give for the same symbols, at every thread count tried.
+byte, the one phxpatch.py's finders give for the same symbols, at every thread count.
 
     python scanner/tests/golden_win.py <cinder-scan> <Discord.exe> [--only a,b] [--threads "1 4 19"]
         [--map <map.json>] [--patcher <folder>] [--save <map.json>]
 
-The reference is a live run of the Python finders (--patcher: the folder with phxpatch.py, default this
+The reference is a live run of the Python scan (--patcher: the folder with phxpatch.py, default this
 checkout's; it needs patcher/requirements-scan.txt), or with --map a map made earlier: a
 vp-symbols.json, a published patch map, or what --save wrote. The build is checked against the
-hash a patch map names. --only compares those symbols, else every symbol cinder-scan looks for on
-this build; a symbol the reference has and cinder-scan does not look for is counted, not compared.
-Prints each symbol that differs, with both sides' reason for one not found, then the time and peak
+hash a patch map names. --only compares those symbols, else every symbol cinder-scan looks for on this
+build (it has no fields for Windows yet, so none are compared); a symbol the reference has and cinder-scan does not look for,
+or says it has no finder for yet, is counted, not compared. Prints each symbol and field that
+differs, with both sides' reason for one not found, the symbols an anchor rule found (cinder-scan
+names those under "fallbacks" in its map, which Python's has no place for), and the time and peak
 memory of each scan. Exit 0 only when nothing differs.
-
-cinder-scan does not fall back on a pattern or an anchor rule as phxpatch does, so the live run
-says where Python's own finder failed and one of those gave the address.
 """
 import argparse
 import hashlib
@@ -27,13 +26,17 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 
+FIELDS = False    # whether cinder-scan looks for the fields of a Windows build
+NOT_YET = "cinder-scan does not have phxpatch's finder yet"
+
+
 def rva(v):
     return int(v, 16) if isinstance(v, str) else v
 
 
-def map_text(version, symbols):
-    """The map as cinder-scan writes it for a scan without fields."""
-    return json.dumps({"version": version, "symbols": symbols, "fields": {}}, indent=2)
+def map_text(version, symbols, fields):
+    """The map as patcher/update.py writes vp-symbols.json."""
+    return json.dumps({"version": version, "symbols": symbols, "fields": fields}, indent=2)
 
 
 def sha256(path):
@@ -63,8 +66,8 @@ def peak_mib():
     return c.peak >> 20
 
 
-def python_scan(patcher, exe, names):
-    """({name: {"rva", "head"}}, {name: why}) of phxpatch's finders for `names`, as symbols() has them."""
+def python_scan(patcher, exe, names, with_fields):
+    """({name: {"rva", "head"}}, {field: value}, {name: why}) of the Python scan for these symbols."""
     sys.path.insert(0, patcher)
     import phxpatch
     t = time.time()
@@ -85,8 +88,13 @@ def python_scan(patcher, exe, names):
     for n, why in own.items():
         if n in symbols:
             print(f"note: Python's own finder of {n} failed ({why}); an anchor rule found it")
-    print(f"python: {len(symbols)} of {len(names)} symbols, {time.time() - t:.1f} s, peak {peak_mib()} MiB")
-    return symbols, dict(errors)
+    fields = {}
+    if with_fields:
+        import fields as fieldmod
+        fields, field_errors = fieldmod.fields(img, symbols)
+        errors = errors + field_errors
+    print(f"python: {len(symbols)} of {len(names)} symbols, {len(fields)} fields, {time.time() - t:.1f} s, peak {peak_mib()} MiB")
+    return symbols, fields, dict(errors)
 
 
 def run_rust(scan, exe, extra, tmp):
@@ -140,30 +148,44 @@ def main(argv):
         why = {m["name"]: m.get("why") or m.get("error") for m in ref.get("missing", []) if isinstance(m, dict)}
         # a published map lists its symbols by name: only their order is taken from cinder-scan
         want = {n: known[n] for n in (names if "files" in ref else known) if n in known and n in names}
+        fields = {} if a.only or not FIELDS else {n: ref["fields"][n] for n in (got["fields"] if "files" in ref else ref["fields"]) if n in ref["fields"]}
+        fields |= {} if a.only or not FIELDS else {n: v for n, v in ref["fields"].items() if n not in fields}
         print(f"reference: {a.map}, {len(known)} symbols, {len(set(known) - set(names))} of them not looked for here")
     else:
-        want, why = python_scan(os.path.abspath(a.patcher), a.exe, names)
+        want, fields, why = python_scan(os.path.abspath(a.patcher), a.exe, names, FIELDS and not a.only)
     if a.save:
         with open(a.save, "w", encoding="utf-8", newline="") as f:
-            f.write(map_text(got["version"], want))
+            f.write(map_text(got["version"], want, fields))
+    errors = runs[0][2]
+    later = [n for n in want if n not in got["symbols"] and NOT_YET in errors.get(n, "")]
+    if later:
+        print(f"no finder in cinder-scan yet, not compared: {', '.join(later)}")
+        want = {n: v for n, v in want.items() if n not in later}
+    for n, f in got.pop("fallbacks", {}).items():
+        print(f"by {f['by']} rule: {n}")
 
     for n in names:
         w, g = want.get(n), got["symbols"].get(n)
         if w == g and g:
             continue
         if w is None and g is None:
-            print(f"  {n:28} in neither: python: {why.get(n, 'not in the reference')}; rust: {runs[0][2].get(n, 'absent')}")
+            print(f"  {n:28} in neither: python: {why.get(n, 'not in the reference')}; rust: {errors.get(n, 'absent')}")
             continue
         say = lambda x, reasons: f"{x['rva']:#x} {x['head']}" if x else f"none ({reasons.get(n, 'no reason given')})"
-        print(f"  {n:28} DIFFERENT: python {say(w, why)}, rust {say(g, runs[0][2])}")
+        print(f"  {n:28} DIFFERENT: python {say(w, why)}, rust {say(g, errors)}")
         bad += 1
-    if not bad and runs[0][1] != map_text(got["version"], want):
+    for n in dict.fromkeys([*fields, *got["fields"]]):
+        if fields.get(n) != got["fields"].get(n):
+            print(f"  field {n:22} DIFFERENT: python {fields.get(n, why.get(n))}, rust {got['fields'].get(n, errors.get(n))}")
+            bad += 1
+    text = map_text(got["version"], want, fields)
+    if not bad and runs[0][1] != text and not runs[0][1].startswith(text.removesuffix("\n}") + ',\n  "fallbacks": {'):
         bad += 1
         print("DIFFERENT: the same symbols, but the maps' text differs (order or format)")
     found = sum(n in got["symbols"] for n in names)
-    equal = "every address and head is the reference's (a patch map has no symbol order to compare)" if a.map and "files" in ref else \
+    equal = "every address, head and field is the reference's (a patch map has no order to compare)" if a.map and "files" in ref else \
         "the map is byte for byte the reference's"
-    print(f"{'DIFFERENT' if bad else 'same'}: {os.path.basename(a.exe)} ({got['version']}), {found} of {len(names)} symbols found, "
+    print(f"{'DIFFERENT' if bad else 'same'}: {os.path.basename(a.exe)} ({got['version']}), {found} symbols and {len(got['fields'])} fields found, "
           + (f"{bad} difference(s)" if bad else equal))
     return 1 if bad else 0
 

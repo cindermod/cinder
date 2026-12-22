@@ -13,11 +13,14 @@ use std::sync::{Arc, Mutex, OnceLock};
 pub enum Miss {
     Error(String),
     Absent(String),
+    /// phxpatch's Refused: the function is there, but changed in a way the runtime cannot use. An
+    /// error, and no fallback may stand in for the finder: it would find the same function.
+    Refused(String),
 }
 
 impl Miss {
     pub fn msg(&self) -> &str {
-        match self { Miss::Error(m) | Miss::Absent(m) => m }
+        match self { Miss::Error(m) | Miss::Absent(m) | Miss::Refused(m) => m }
     }
 }
 
@@ -49,6 +52,10 @@ pub struct Scan<'a> {
     /// `note`s: errors for something a finder went on without.
     notes: Mutex<Vec<(String, String)>>,
 }
+
+/// A symbol found by a fallback, not by its own finder.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fallback { pub by: &'static str, pub why: String }
 
 thread_local! {
     /// A capstone handle per thread (one is not safe to share).
@@ -378,6 +385,39 @@ impl<'a> Scan<'a> {
         self.location_funcs_any(&format!("{DESKTOP_SRC}{krate}/src\\{}", path.replace('/', "\\")))
     }
 
+    /// `qword` k qwords after `at` (before it, k < 0), if both lie in the same one of qword_sections.
+    pub fn qword_after(&self, at: u64, k: i64) -> Option<u64> {
+        let (sec, size) = *self.qword_sections().iter().find(|(a, n)| at >= *a && at < a + n)?;
+        let to = at.checked_add_signed(8 * k)?;
+        (to >= sec && to + 8 <= sec + size).then(|| self.qword(to))
+    }
+
+    /// `n` qwords at `rva`, if file data holds them all.
+    pub fn words(&self, rva: u64, n: usize) -> Option<Vec<u64>> {
+        Some(self.img.bytes(rva, 8 * n as u64)?.chunks_exact(8).map(|b| u64::from_le_bytes(b.try_into().unwrap())).collect())
+    }
+
+    /// Every place (overlapping too) these bytes occur in the code.
+    pub fn find_code(&self, bytes: &[u8]) -> Vec<u64> { crate::image::find_all(self.img.text_bytes(), self.img.text().0, bytes) }
+
+    /// Every match of the byte regex `pattern` (`bre`'s syntax) in the code, as (start, end):
+    /// `re.finditer(pattern, text, re.S)`.
+    pub fn match_code(&self, pattern: &str) -> Vec<(u64, u64)> {
+        let t0 = self.img.text().0;
+        bre(pattern).find_iter(self.img.text_bytes()).map(|m| (t0 + m.start() as u64, t0 + m.end() as u64)).collect()
+    }
+
+    /// (start, end) of the functions calling `target` (sites outside any function are skipped).
+    pub fn caller_ranges_in(&self, target: u64) -> BTreeSet<(u64, u64)> { self.call_sites(target).into_iter().filter_map(|c| self.lx_fn(c)).collect() }
+
+    /// The functions whose size is in `size`, in order.
+    pub fn functions_sized(&self, size: std::ops::RangeInclusive<u64>) -> R<Vec<(u64, u64)>> {
+        let (b, e) = self.img.funcs()?;
+        let mut v: Vec<(u64, u64)> = b.iter().zip(e).map(|(&b, &e)| (b as u64, e as u64)).filter(|r| size.contains(&(r.1 - r.0))).collect();
+        v.dedup();
+        Ok(v)
+    }
+
     /// The 16 bytes at `rva` in hex: the map's "head" (`bytes(img.data[rva:rva + 16]).hex()`).
     pub fn head(&self, rva: u64) -> String {
         self.img.read(rva, 16).iter().map(|b| format!("{b:02x}")).collect()
@@ -461,7 +501,12 @@ pub static SCAN_STATS: Mutex<Vec<(String, f64, f64, usize)>> = Mutex::new(Vec::n
 /// depend on the order items run in (a loop's tally or `?` stays in the caller, over the results
 /// in order).
 pub fn par_map<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], f: impl Fn(&T) -> U + Sync) -> Vec<U> {
-    crate::image::sweep_by(pool, items.len(), 16, |r| items[r].iter().map(&f).collect())
+    par_map_by(pool, items, 16, f)
+}
+
+/// `par_map` with at least `min` items per thread, for fewer items that each cost more.
+pub fn par_map_by<T: Sync, U: Send>(pool: &crate::image::Pool, items: &[T], min: usize, f: impl Fn(&T) -> U + Sync) -> Vec<U> {
+    crate::image::sweep_by(pool, items.len(), min, |r| items[r].iter().map(&f).collect())
 }
 
 /// A compiled byte regex, Rust syntax, in `(?s-u)` mode (phxpatch: `re.finditer(rb"...", d, re.S)`):

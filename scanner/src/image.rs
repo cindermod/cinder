@@ -535,7 +535,7 @@ impl Image for Elf {
 }
 
 /// Every occurrence (overlapping too) of `needle` in `blob`, whose first byte is at `rva`.
-fn find_all(blob: &[u8], rva: u64, needle: &[u8]) -> Vec<u64> {
+pub fn find_all(blob: &[u8], rva: u64, needle: &[u8]) -> Vec<u64> {
     let finder = memchr::memmem::Finder::new(needle);
     let (mut out, mut i) = (Vec::new(), 0);
     while let Some(p) = blob.get(i..).and_then(|rest| finder.find(rest)) {

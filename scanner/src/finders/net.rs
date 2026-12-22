@@ -16,7 +16,12 @@ pub fn symbol(s: &Scan, name: &str) -> R<u64> {
         "ws_buffer_frame_b" => Ok(ws_buffer_frames(s)?[1]),
         "rest_encode_body" => rest_encode_body(s),
         "rest_future_poll" => Ok(rest_future(s)?.poll),
-        "rest_future_drop" => Ok(rest_future(s)?.drop),
+        "rest_future_drop" => {
+            let (drop, (t0, n)) = (rest_future(s)?.drop, s.img.text());
+            // Rust leaves a vtable's drop 0 for a type with nothing to drop
+            if !(t0..t0 + n).contains(&drop) { miss!("rest_future_drop: the request future's vtable has no drop function"); }
+            Ok(drop)
+        }
         _ => Err(Miss::Error(format!("net has no {name}"))),
     }
 }

@@ -1,6 +1,7 @@
 //! The Windows finders: phxpatch.py's SYMBOLS for discord.exe, in the same order, so the map this
-//! writes is the one the Python scan writes. So far only the symbols a Windows build is refused
-//! without (`required` for "w" in patcher/cinder_symbols.py), and no fields.
+//! writes is the one the Python scan writes for the same symbols. Not all are here yet: a symbol
+//! whose finder is missing is left out of the scan, or, if its byte pattern fits nothing on a build,
+//! its error says so.
 //!
 //! Each names the Python it ports; the docstrings there say what the function is and how it was
 //! told apart. The code is the Linux build's Rust compiled for the Win64 ABI (arguments in rcx,
@@ -11,14 +12,37 @@
 //! Python first tries a pattern for some of these, on the one exe the patterns were generated from
 //! (`_fast`). Here the scan always decides, as it does in Python on every other build.
 use super::util::{one, parse_int, rip_target, rmatch, Miss, Scan, R};
-use super::{gateway, net, settings, Finder};
+use super::{gateway, net, settings as linux_settings, Finder};
 use crate::dis::Ins;
 use crate::miss;
+use crate::patterns::{self, Tables};
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
-/// phxpatch's SYMBOLS that are ported, in its order: (name, its group, the group's finder).
-pub const SYMBOLS: &[(&str, &str, Finder)] = &[
+pub mod clicks;
+pub mod field_state;
+pub mod menu;
+pub mod modal;
+pub mod picture;
+pub mod runtime;
+pub mod settings;
+pub mod ui;
+
+pub const TABLES: Tables = Tables { patterns: crate::tables::win_x64::PATTERNS, anchors: crate::tables::win_x64::ANCHORS, arch: &patterns::X64 };
+
+type Symbol = (&'static str, &'static str, Finder);
+
+/// phxpatch's SYMBOLS that are ported, in its order: (name, its group, the group's finder). First the
+/// ones before the patterns, then every symbol with a pattern and no finder of its own, then LAST.
+pub fn symbols() -> &'static [Symbol] {
+    static ALL: OnceLock<Vec<Symbol>> = OnceLock::new();
+    ALL.get_or_init(|| {
+        let by_pattern = TABLES.patterns.iter().filter(|p| !p.scanned).map(|p| (p.name, "patterns", by_pattern as Finder));
+        FIRST.iter().copied().chain(by_pattern).chain(LAST.iter().copied()).collect()
+    })
+}
+
+const FIRST: &[Symbol] = &[
     ("gateway_peek", "gateway", gateway_symbol),
     ("gateway_parse_a", "gateway", gateway_symbol),
     ("gateway_parse_b", "gateway", gateway_symbol),
@@ -32,15 +56,116 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("gateway_decode_text", "gateway", gateway_symbol),
     ("gateway_poll", "gateway", gateway_symbol),
     ("gateway_ws_next", "gateway", gateway_symbol),
-    ("icon_names", "settings", settings::symbol),
+    ("message_menu_item", "message menu", menu::symbol),
+    ("message_menu_entry_item", "message menu", menu::symbol),
+    ("message_menu_next", "message menu", menu::symbol),
+    ("message_menu_collect", "message menu", menu::symbol),
+    ("ui_switch_inner_label", "ui", ui::symbol),
+    ("ui_switch_inner_description", "ui", ui::symbol),
+    ("icon_names", "icon names", linux_settings::symbol),
     ("ws_buffer_frame_a", "net", net::symbol),
     ("ws_buffer_frame_b", "net", net::symbol),
     ("bytes_static_clone", "net", net_symbol),
     ("rest_request", "net", net_symbol),
+    ("loading_tip_text", "data", modal::data_symbol),
     ("rest_encode_body", "net", net::symbol),
     ("rest_future_poll", "net", net::symbol),
-    ("rest_future_drop", "net", net_symbol),
+    ("rest_future_drop", "net", net::symbol),
+    ("settings_sidebar", "settings", settings::symbol),
+    ("settings_page_vec", "settings", settings::symbol),
+    ("settings_page_icons", "settings", settings::symbol),
+    ("settings_page_title", "settings", settings::symbol),
+    ("settings_set_page", "settings", settings::symbol),
+    ("settings_page_changed", "settings", settings::symbol),
+    ("settings_page_visible", "settings", settings::symbol),
+    ("settings_category_header", "settings", settings::symbol),
+    ("settings_page_dispatch", "settings", settings::symbol),
+    ("tokio_try_current", "runtime", runtime::symbol),
+    ("tokio_enter", "runtime", runtime::symbol),
+    ("rust_dealloc", "runtime", runtime::symbol),
 ];
+
+const LAST: &[Symbol] = &[
+    ("theme_tokens_json", "data", modal::data_symbol),
+    ("click_msg_edit_handler", "clicks", clicks::symbol),
+    ("click_msg_reply_handler", "clicks", clicks::symbol),
+    ("ui_site_settings_footer", "sites", ui::site),
+    ("rust_alloc", "runtime", runtime::symbol),
+    ("modal_open", "modal", modal::symbol),
+    ("modal_close", "modal", modal::symbol),
+    ("client_mods_false", "data", modal::data_symbol),
+    ("context_menu_open", "modal", modal::symbol),
+    ("modal_opts_vtable_lea", "modal", modal::symbol),
+    ("chat_pane_type_id", "data", modal::data_symbol),
+];
+
+/// phxpatch's NATIVE_FALLBACKS that are ported: what finds a symbol where its pattern fits nothing.
+const FALLBACKS: &[(&str, Finder)] = &[
+    ("click_hitbox_is_hovered", clicks::symbol),
+    ("entity_read_rich_text", clicks::symbol),
+    ("paint_svg", ui::symbol),
+    ("smol_str_new", ui::symbol),
+    ("smolstr_new", ui::symbol),
+    ("ui_button_new", ui::symbol),
+    ("ui_child_button", ui::symbol),
+    ("ui_child_div", ui::symbol),
+    ("ui_child_text_input", field_state::symbol),
+    ("ui_deferred_into_any", ui::symbol),
+    ("ui_div_into_any", ui::symbol),
+    ("ui_field_set_value_call", field_state::symbol),
+    ("ui_field_state_new", field_state::symbol),
+    ("ui_field_state_text", field_state::symbol),
+    ("ui_flex", ui::symbol),
+    ("ui_gpui_wndproc", ui::symbol),
+    ("ui_select_into_any", ui::symbol),
+    ("ui_select_label", ui::symbol),
+    ("ui_select_new", ui::symbol),
+    ("ui_select_option_new", ui::symbol),
+    ("ui_select_options", ui::symbol),
+    ("ui_select_value", ui::symbol),
+    ("ui_site_account_panel", ui::site),
+    ("ui_site_chatbar_apps", ui::site),
+    ("ui_site_chatbar_emoji", ui::site),
+    ("ui_site_chatbar_gif", ui::site),
+    ("ui_site_chatbar_gift", ui::site),
+    ("ui_site_chatbar_send", ui::site),
+    ("ui_site_chatbar_sticker", ui::site),
+    ("ui_site_rail_item", ui::site),
+    ("ui_site_typing", ui::site),
+    ("ui_spacing", ui::symbol),
+    ("ui_switch_new", ui::symbol),
+    ("ui_switch_row", ui::symbol),
+    ("ui_text_input_placeholder", field_state::symbol),
+    ("workspace_lookup", clicks::symbol),
+];
+
+/// `LAYOUT_CHECKS`: symbols whose structs the runtime builds itself count only while the layout is the
+/// one it builds, however they were found.
+pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
+    match name { "paint_image" => picture::check(s, rva), _ => Ok(()) }
+}
+
+/// The NATIVE_FALLBACKS that are not: where their pattern fits nothing, phxpatch may still find them.
+const NOT_PORTED: &[&str] = &[
+    "channel_list_item", "char_counter_render", "composer_plus_clicked", "dm_order_rebuild", "dm_order_update", "dm_row_render", "dm_sort_key",
+    "header_author_name", "header_time_build", "hover_bar_render", "member_row_a", "member_row_b", "member_row_c", "menu_chain_icon",
+    "menu_chain_item_new", "menu_chain_push", "menu_chain_set_click", "menu_finish", "menu_guild_click", "menu_guild_finish", "menu_guild_item_new",
+    "menu_profile_actions_build", "menu_role_item", "menu_role_open", "menu_user_build", "menu_user_collect", "message_notice_new",
+    "profile_roles_section", "reset_composer", "rich_text_set_text", "rtc_panel_text", "shown_notice_clear", "shown_notice_dismiss_click",
+    "spotify_auto_pause_poll", "voice_name_leaf", "volume_to_slider_position",
+];
+
+/// `_native_symbols`: a symbol by its pattern, else by its fallback.
+fn by_pattern(s: &Scan, name: &str) -> R<u64> {
+    let why = match patterns::symbol(s, name) { Ok(f) => return Ok(f), Err(e) => e };
+    let why = why.msg();
+    if NOT_PORTED.contains(&name) { miss!("{why}; scan: cinder-scan does not have phxpatch's finder yet"); }
+    let Some((_, find)) = FALLBACKS.iter().find(|f| f.0 == name) else { miss!("{why}") };
+    find(s, name).map_err(|e| match e {
+        Miss::Refused(m) => Miss::Refused(format!("{why}; scan: {m}")),
+        e => Miss::Error(format!("{why}; scan: {}", e.msg())),
+    })
+}
 
 // ---------------------------------------------------------------- shared
 
@@ -54,9 +179,30 @@ fn caller_ranges(s: &Scan, target: u64) -> R<BTreeSet<(u64, u64)>> {
     s.call_sites(target).into_iter().map(|c| s.func_of(c)).collect()
 }
 
+/// The direct calls among `ins`.
+fn calls(ins: &[Ins]) -> impl DoubleEndedIterator<Item = &Ins> { ins.iter().filter(|x| x.mnemonic == "call" && x.op_str.starts_with("0x")) }
+
 /// `_calls_in(img, beg, end)`: the targets of the direct calls, in order.
-fn calls_in(ins: &[Ins]) -> impl Iterator<Item = u64> + '_ {
-    ins.iter().filter(|x| x.mnemonic == "call" && x.op_str.starts_with("0x")).filter_map(|x| parse_int(&x.op_str)).map(|v| v as u64)
+fn calls_in(ins: &[Ins]) -> impl DoubleEndedIterator<Item = u64> + '_ { calls(ins).filter_map(|x| parse_int(&x.op_str)).map(|v| v as u64) }
+
+/// (count, value) pairs, the highest count first and among equal ones the highest value, as
+/// Python's `sorted(((n, v) ..), reverse=True)`.
+fn ranked(counts: impl IntoIterator<Item = (u64, usize)>) -> Vec<(usize, u64)> {
+    let mut v: Vec<(usize, u64)> = counts.into_iter().map(|(x, n)| (n, x)).collect();
+    v.sort_by(|a, b| b.cmp(a));
+    v
+}
+
+/// `ranked`, of functions by how many call sites they have.
+fn ranked_by_calls(s: &Scan, funcs: impl IntoIterator<Item = u64>) -> Vec<(usize, u64)> { ranked(funcs.into_iter().map(|f| (f, s.call_sites(f).len()))) }
+
+/// The most called of `funcs`, the highest of equally called ones.
+fn most_called(s: &Scan, funcs: impl IntoIterator<Item = u64>) -> Option<u64> { ranked_by_calls(s, funcs).first().map(|x| x.1) }
+
+/// Where case `k` of the jump table at `table` goes: table + its i32 entry.
+fn jumps_through(s: &Scan, table: u64, k: u64) -> Option<u64> {
+    let b = s.img.bytes(table.checked_add(4 * k)?, 4)?;
+    Some(table.wrapping_add_signed(i32::from_le_bytes(b.try_into().unwrap()) as i64) & 0xffff_ffff)
 }
 
 fn has(ins: &[Ins], mnemonic: &str, op: impl Fn(&str) -> bool) -> bool {
@@ -316,12 +462,6 @@ fn net_symbol(s: &Scan, name: &str) -> R<u64> {
         "bytes_static_clone" => net::static_clone(s, b"\x48\x89\xc8\x4c\x89\x41\x08\x4c\x89\x49\x10",
             [b"\x48\x83\x61\x18\x00", b"\x48\xc7\x41\x18\x00\x00\x00\x00"]),
         "rest_request" => rest_request(s),
-        "rest_future_drop" => {
-            let (drop, (t0, n)) = (net::rest_future(s)?.drop, s.img.text());
-            // a vtable's drop can be null (nothing to drop): Python then makes an address below the image
-            if !(t0..t0 + n).contains(&drop) { miss!("rest_future_drop: the future's vtable has no drop function"); }
-            Ok(drop)
-        }
         _ => Err(Miss::Error(format!("the net group has no {name}"))),
     }
 }

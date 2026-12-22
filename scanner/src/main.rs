@@ -94,7 +94,7 @@ fn dump_index(path: &str, needles: &[String]) -> Result<(), Box<dyn std::error::
     out.insert("disasm".into(), serde_json::json!([n, hex(h.finalize())]));
     out.insert("seconds".into(), serde_json::json!({"open": t_open, "total": t.elapsed().as_secs_f64()}));
     out.insert("rss_mib".into(), serde_json::json!({
-        "peak": status_kib("VmHWM") / 1024, "anon": status_kib("RssAnon") / 1024, "file": status_kib("RssFile") / 1024}));
+        "peak": memory_mib().0, "anon": status_kib("RssAnon") / 1024, "file": status_kib("RssFile") / 1024}));
     println!("{}", serde_json::to_string_pretty(&out)?);
     Ok(())
 }
@@ -108,7 +108,8 @@ fn sha256_file(path: &str) -> std::io::Result<String> {
 
 /// `scan <binary> [--only a,b,...] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX]`: the
 /// symbol map as patcher/linux.py writes vp-symbols.json ({"version", "symbols", "fields"},
-/// indent 2). "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
+/// indent 2), plus "fallbacks" when a symbol was not found by its own finder: {name: {"by": "anchor",
+/// "why": what its finder said}}. "version" is linux-<the sha256's first 12 digits>, osx-x64-<...> for an Intel Mac
 /// build and win-x64-<...> for a Windows one. --progress (needs --out) prints one JSON line per event on stdout:
 /// {"names": [...]} first, then {"look": [i, n, name]} as each symbol's finder starts and
 /// {"hit": [name, rva]} as one finds its symbol, for linux.py's progress_text.ScanReport. Finders
@@ -169,7 +170,11 @@ fn scan(args: &[String]) -> Result<(), Box<dyn std::error::Error>> {
     }
     let mut fields = serde_json::Map::new();
     for (n, v) in &found.fields { fields.insert(n.clone(), serde_json::json!(v)); }
-    let map = serde_json::json!({"version": format!("{}-{}", img.system(), &sha[..12]), "symbols": syms, "fields": fields});
+    let mut map = serde_json::json!({"version": format!("{}-{}", img.system(), &sha[..12]), "symbols": syms, "fields": fields});
+    if !found.fallbacks.is_empty() {
+        let by: serde_json::Map<_, _> = found.fallbacks.iter().map(|(n, f)| (n.clone(), serde_json::json!({"by": f.by, "why": f.why}))).collect();
+        map["fallbacks"] = by.into();
+    }
     let text = serde_json::to_string_pretty(&map)?;
     match out { Some(p) => std::fs::write(p, text)?, None => println!("{text}") }
     let errors: Vec<_> = found.errors.iter().map(|(n, m)| serde_json::json!([n, m])).collect();
@@ -203,7 +208,7 @@ fn main() {
         Some("dump-index") if args.len() >= 3 => dump_index(&args[2], &args[3..]),
         Some("scan") if args.len() >= 3 => scan(&args[2..]),
         _ => {
-            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n<phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice), or a Windows x64 one (Discord.exe: so far only the symbols Cinder requires)\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
+            eprintln!("usage: cinder-scan scan <phoenix binary> [--only a,b] [--out map.json] [--errors errors.json] [--progress] [--sha256 HEX] [--threads N] [--profile]\n       cinder-scan dump-index <phoenix binary> [strings...]\n<phoenix binary>: a Linux build (x86-64 ELF), or an Intel Mac one (x86-64 Mach-O, or a fat file's x86_64 slice), or a Windows x64 one (Discord.exe: not every symbol yet)\n--threads N: 1 to 256 threads (default: $CINDER_SCAN_THREADS, also 1 to 256, else the usable CPUs, at most 16)");
             std::process::exit(2)
         }
     };

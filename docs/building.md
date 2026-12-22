@@ -160,8 +160,10 @@ copies it into `~/.local/share/cinder/app`. It needs Rust 1.85 or newer (`rust-v
 https://rustup.rs. It reads an Intel Mac Phoenix too (an x86-64 Mach-O, or a fat file's x86_64
 slice) with the same finders, and names that map `osx-x64-<sha256, 12 digits>` instead of
 `linux-<...>`; nothing on Linux uses that. A Windows Discord.exe (x64) is read too (`win-x64-<...>`),
-so far for the symbols Cinder requires there and nothing else: the Windows install still scans with
-`phxpatch.py`, which `scanner/tests/golden_win.py` compares it with. The release build is a static musl binary made in an
+so far for part of the symbols and no struct offsets: the Windows install still scans with
+`phxpatch.py`, which `scanner/tests/golden_win.py` compares it with. Its byte patterns and anchor
+rules are `patcher/native_patterns.py` and `native_anchors.py`: after changing those, run
+`python scanner/gen_tables.py`. The release build is a static musl binary made in an
 Alpine container (docker), so it runs on any x86-64 Linux; `make_manifest.py --collect` refuses one
 that is dynamically linked or not x86-64. Its licenses (the crates it links, mimalloc, Capstone,
 musl) are in `THIRD_PARTY_NOTICES.md`, which goes into the release bundle with it;

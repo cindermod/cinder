@@ -24,6 +24,8 @@ The addresses come from `patcher/phxpatch.py`:
   carries what the function references (`refs`: the Discord source files named by its panic
   Locations, the start of its string literals); a hit must share one of them, so a short prologue
   cannot land on an unrelated function.
+  `cinder-scan` has its own copy of them and of the anchor rules (`native_anchors.py`): run
+  `python scanner/gen_tables.py` after changing either.
 - **Derived symbols**, checked two ways where a wrong answer would be called (`modal_open`,
   `modal_close`, `context_menu_open` through Phoenix's workspace hook table;
   `modal_opts_vtable_lea`; `chat_pane_type_id`; `theme_tokens_json`).
