@@ -44,67 +44,100 @@ function settle(v) {
 
 const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id, guildId: r.guild_id, type: r.type, failIfNotExists: r.fail_if_not_exists };
 
+// A deep copy of what a listener may change (plain data: text, flags, mention and sticker lists,
+// the reply target).
+const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
+
 // Runs the listeners in order. True when one cancelled the message: that is final, the ones after it
 // aren't asked (what the host does with it: js/cinder.js httpStep). Where the host can't wait inside
 // the request, an async listener makes this a promise of that, and the listeners after it run when
 // it is done; once the host has its answer (over(): the time is up), no other listener starts.
-// save() keeps what listeners may change and returns a function that puts it back; done() hands the
-// body after each finished listener to the host side (info.progress), running(o) the plugin at work.
-// pick(l): the listeners this run is for (the guard's or the ordinary ones, below).
-function run(listeners, args, what, save, over, done, running, key, pick) {
+// Each listener works on copies of its own (fresh(): { args, ... }); keep(c) makes them the
+// message once it finished, so what a listener that failed, ran out of time or was switched off
+// changed (or changes later, holding on to its copies) never reaches the message or the next
+// listener. done() hands the body after each finished listener to the host side (info.progress),
+// running(o) the plugin at work, left(fn) a function that names the protecting plugin still to
+// finish (js/cinder.js unguarded, at the time limit). pick(l): the listeners this run is for (the
+// guard's or the ordinary ones, below).
+// A listener counts only under the start of its plugin it was called in (C.startOf): switched off
+// while it worked, it is left out however it ends; switched on again meanwhile, it runs once more.
+function run(listeners, what, fresh, keep, over, done, running, key, pick, left, finished) {
     const owner = l => C.ownerOf(l);
     const list = [...listeners].filter(pick);
     const waits = C.host.has("wait");
     const cancelled = r => !!r?.cancel;
-    // A listener failed or ran out of time: its changes undone; true when the message must stop
-    // (a protecting plugin's, where the host can stop it). One switched off while it worked is left
-    // out however it ended (finished or failed, as js/cinder.js switchedOff): never a failure.
-    const lost = (l, undo, why) => {
-        undo();
-        if (!listeners.has(l)) return false;
+    const live = (l, st) => listeners.has(l) && C.startOf(owner(l)) === st;
+    // list[i] as it is now: the same listener, the one its plugin added anew when it was switched off
+    // and on again (a bound function of its own), or null while it is off.
+    const current = i => {
+        const l = list[i];
+        if (listeners.has(l)) return l;
         const o = owner(l);
-        return !!(C.protects(o) && C.protectFailed(o, key, why));
+        if (!o || !C.startOf(o)) return null;
+        const x = [...listeners].find(n => owner(n) === o && pick(n) && !list.includes(n));
+        if (x) list[i] = x;
+        return x ?? null;
     };
+    let at = 0;   // the listener at work, or the next one
+    left?.(() => {
+        for (let j = at; j < list.length; j++) {
+            const l = current(j);
+            if (l && C.protects(owner(l))) return owner(l);
+        }
+        return null;
+    });
+    // A listener failed or ran out of time: true when the message must stop (a protecting plugin's,
+    // where the host can stop it). One switched off meanwhile is never a failure.
+    const lost = (l, st, why) => {
+        if (!live(l, st)) return false;
+        const o = owner(l);
+        if (!C.protects(o)) return false;
+        if (C.protectFailed(o, key, why)) return true;
+        finished?.(o);   // a host that can't stop it: logged, its turn is over
+        return false;
+    };
+    const rerun = new Set();   // indexes run once more already (once each)
+    const once = i => { if (rerun.has(i) || !current(i)) return false; rerun.add(i); return true; };
     const from = i => {
         for (; i < list.length; i++) {
+            at = i;
             if (over()) return false;   // answered already: nothing done now has an effect
-            const l = list[i];
-            if (!listeners.has(l)) continue;   // its plugin stopped meanwhile
-            const undo = save();
+            const l = current(i);
+            if (!l) continue;   // its plugin stopped meanwhile
+            const st = C.startOf(owner(l));
+            const c = fresh();
             try {
                 running(owner(l));
-                let r = C.callOwned(l, undefined, ...args);   // under the owner that added it
+                let r = C.callOwned(l, undefined, ...c.args);   // under the owner that added it
                 if (waits) {
                     const got = settle(r);
-                    if (!listeners.has(l)) { undo(); continue; }   // switched off while it worked: left out
-                    if (!got.ok) { if (lost(l, undo, "failed or took too long")) return true; done(); continue; }
+                    if (!live(l, st)) { if (once(i)) i--; continue; }   // switched off meanwhile (on again: once more)
+                    if (!got.ok) { if (lost(l, st, "failed or took too long")) return true; continue; }
                     r = got.value;
                 } else if (r && typeof r.then === "function") {
-                    const next = i + 1;
                     const after = v => {
                         if (over()) return false;
-                        if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
+                        if (!live(l, st)) return from(once(i) ? i : i + 1);   // switched off meanwhile: left out (on again: once more)
                         if (cancelled(v)) return true;
-                        done();
-                        return from(next);
+                        keep(c); finished?.(owner(l)); done();
+                        return from(i + 1);
                     };
                     return Promise.resolve(r).then(after, e => {
                         console.error("[MessageEvents] listener failed", e);
                         if (over()) return false;
-                        if (!listeners.has(l)) { undo(); return from(next); }   // switched off while it worked: left out
-                        if (lost(l, undo, "failed")) return true;
-                        done();
-                        return from(next);
+                        if (!live(l, st)) return from(once(i) ? i : i + 1);
+                        if (lost(l, st, "failed")) return true;
+                        return from(i + 1);
                     });
                 }
                 if (cancelled(r)) return true;
-                done();
+                keep(c); finished?.(owner(l)); done();
             } catch (e) {
                 console.error(`[MessageEvents] ${what}: Listener encountered an unknown error\n`, e);
-                if (lost(l, undo, "failed")) return true;
-                done();
+                if (lost(l, st, "failed")) return true;
             }
         }
+        at = list.length;
         return false;
     };
     return from(0);
@@ -118,41 +151,42 @@ const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 const guarding = l => !!C.protects(C.ownerOf(l));
 const ordinary = l => !guarding(l);
 const onSend = base => (body, info) => {
-    const { path, isAnswered, progress, running } = info;
-    const ran = info.ranAtEnter;   // listeners that ran at Enter (preSend below): never twice
+    const { path, isAnswered, progress, running, guardsLeft, finished } = info;
+    // the listeners that ran at Enter (preSend below), in the start they ran in: never twice
+    const ran = ranAtEnter.get(info);
     const pick = ran ? l => base(l) && !ran.has(l) : base;
     if (![...sendListeners].some(pick) || typeof body !== "object" || !body) return;
     const channelId = path.split("/")[2];
-    const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
-    const options = {
-        messageReference: toCamelRef(body.message_reference),
-        // Discord's default when a client sends none: everything pings, replies ping the author.
-        // Copies, never the body's own arrays: a listener's change must be undoable (save() below), and
-        // the body stays what Phoenix sent (sendBody compares against it).
-        allowedMentions: body.allowed_mentions
-            ? { parse: [...body.allowed_mentions.parse ?? []], repliedUser: body.allowed_mentions.replied_user ?? true }
-            : { parse: ["users", "roles", "everyone"], repliedUser: true },
-        stickerIds: Array.isArray(body.sticker_ids) ? [...body.sticker_ids] : body.sticker_ids,
-        location: "chat_input",
-        flags: body.flags ?? 0,
+    // The message as the listeners that finished left it; each listener gets copies of it (run).
+    // Copies of the body too, never its own arrays: it stays what Phoenix sent (sendBody compares).
+    const state = {
+        m: { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] },
+        o: {
+            messageReference: toCamelRef(body.message_reference),
+            // Discord's default when a client sends none: everything pings, replies ping the author.
+            allowedMentions: body.allowed_mentions
+                ? { parse: [...body.allowed_mentions.parse ?? []], repliedUser: body.allowed_mentions.replied_user ?? true }
+                : { parse: ["users", "roles", "everyone"], repliedUser: true },
+            stickerIds: clone(body.sticker_ids),
+            location: "chat_input",
+            flags: body.flags ?? 0,
+        },
     };
-    const props = {
-        content: messageObj.content, channel: ChannelStore.getChannel(channelId),
-        hasStickers: !!body.sticker_ids?.length, hasAttachments: !!body.attachments?.length,
-        openWarningPopout() { },
-    };
-    const save = () => {
-        const { content, tts } = messageObj, { flags, allowedMentions } = options;
-        const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
-        return () => {   // (a copy each time: what is put back is never an object a listener holds)
-            Object.assign(messageObj, { content, tts });
-            Object.assign(options, { flags, allowedMentions: mentions && { ...mentions, parse: [...mentions.parse] } });
+    const channel = ChannelStore.getChannel(channelId);
+    const fresh = () => {
+        const m = clone(state.m), o = clone(state.o);
+        const props = {
+            content: m.content, channel,
+            hasStickers: !!body.sticker_ids?.length, hasAttachments: !!body.attachments?.length,
+            openWarningPopout() { },
         };
+        return { m, o, args: [channelId, m, o, props] };
     };
-    const done = () => progress?.(sendBody(body, messageObj, options));
-    return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:POST /channels/:id/messages", pick),
-    cancelled => cancelled ? C.CANCEL : sendBody(body, messageObj, options));
+    const keep = c => { state.m = c.m; state.o = c.o; };
+    const done = () => progress?.(sendBody(body, state.m, state.o));
+    return thenDo(run(sendListeners, "MessageSendHandler", fresh, keep, isAnswered ?? (() => false),
+        done, o => running?.(o), "req:POST /channels/:id/messages", pick, guardsLeft, finished),
+    cancelled => cancelled ? C.CANCEL : sendBody(body, state.m, state.o));
 };
 
 function sendBody(body, messageObj, options) {
@@ -166,15 +200,16 @@ function sendBody(body, messageObj, options) {
     return out;
 }
 
-const onEdit = pick => (body, { path, isAnswered, progress, running }) => {
+const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft, finished }) => {
     if (![...editListeners].some(pick) || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
-    const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
-    const save = () => { const content = messageObj.content; return () => { messageObj.content = content; }; };
-    const done = () => progress?.({ ...body, content: messageObj.content });
-    return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick),
-    cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
+    const state = { m: { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] } };
+    const fresh = () => { const m = clone(state.m); return { m, args: [channelId, messageId, m] }; };
+    const keep = c => { state.m = c.m; };
+    const done = () => progress?.({ ...body, content: state.m.content });
+    return thenDo(run(editListeners, "MessageEditHandler", fresh, keep, isAnswered ?? (() => false),
+        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick, guardsLeft, finished),
+    cancelled => cancelled ? C.CANCEL : { ...body, content: state.m.content });
 };
 
 // ---- at Enter (the desktop core: ui/composer.cpp, feature "message.cancel") ---------------------
@@ -218,112 +253,140 @@ function settleFor(v, ms) {
     return got;
 }
 
+// A run at Enter: the listeners in order, each on copies of its own (fresh), which become the message
+// once it finished (keep), as on the request (run above). A listener counts only in the start of
+// its plugin it was called in: switched off while it works, it is left out however that ends;
+// switched on again meanwhile, it runs once more (once). run.ran: listener -> the start it ran in.
 function newRun(text, channelId) {
-    const run = { channelId, typed: text, ran: new Set(), wanted: false, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
-    const want = v => { run.wanted = true; return v; };
-    run.messageObj = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
-    run.options = {
-        get messageReference() { return want(undefined); }, get stickerIds() { return want(undefined); },
-        allowedMentions: DEFAULT_MENTIONS(), location: "chat_input", flags: 0,
-    };
-    run.props = {
-        content: text, channel: ChannelStore.getChannel(channelId),
-        get hasStickers() { return want(false); }, get hasAttachments() { return want(false); },
-        openWarningPopout() { },
-    };
+    const run = { channelId, typed: text, ran: new Map(), rerun: new Set(), wanted: false, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
+    run.m = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
+    run.o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0 };
+    run.channel = ChannelStore.getChannel(channelId);
     run.list = [...[...sendListeners].filter(guarding), ...[...sendListeners].filter(ordinary)];
     return run;
 }
 
-function snapshot(run) {
-    const { messageObj, options } = run, { content, tts } = messageObj, { flags, allowedMentions } = options;
-    const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
-    return () => {
-        Object.assign(messageObj, { content, tts });
-        Object.assign(options, { flags, allowedMentions: mentions && { ...mentions, parse: [...mentions.parse] } });
+// Copies for one listener. What only the request knows (the reply target, stickers, attachments)
+// marks the run as wanted: that listener and the rest run on the request.
+function fresh(run) {
+    const want = v => { run.wanted = true; return v; };
+    const m = clone(run.m);
+    const o = {
+        get messageReference() { return want(undefined); }, set messageReference(v) { want(); },
+        get stickerIds() { return want(undefined); }, set stickerIds(v) { want(); },
+        allowedMentions: clone(run.o.allowedMentions), location: "chat_input", flags: run.o.flags,
     };
+    const props = {
+        content: m.content, channel: run.channel,
+        get hasStickers() { return want(false); }, get hasAttachments() { return want(false); },
+        openWarningPopout() { },
+    };
+    return { m, o, args: [run.channelId, m, o, props] };
 }
+const keepAt = (run, c) => {
+    run.m = { content: c.m.content, tts: !!c.m.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
+    run.o = { allowedMentions: clone(c.o.allowedMentions), flags: c.o.flags };
+};
+const startOf = l => C.startOf(C.ownerOf(l));
+const liveAt = (l, st) => sendListeners.has(l) && startOf(l) === st;
+// run.list[i] as it is now: itself, the one its plugin added anew after an off and on, or null.
+function currentAt(run, i) {
+    const l = run.list[i];
+    if (sendListeners.has(l)) return l;
+    const o = C.ownerOf(l);
+    if (!o || !C.startOf(o)) return null;
+    const x = [...sendListeners].find(n => C.ownerOf(n) === o && guarding(n) === guarding(l) && !run.list.includes(n));
+    if (x) run.list[i] = x;
+    return x ?? null;
+}
+// Switched off and on while it worked: once more (true), else left out.
+const onceAt = (run, i) => { if (run.rerun.has(i) || !currentAt(run, i)) return false; run.rerun.add(i); return true; };
 
 // The run's listeners from i on: "DONE" (run.entry: what the ones that ran changed, or null),
 // "CANCEL", or "WAIT" (a protecting one answers later: the run goes on in the background).
 function step(run, i, atEnter) {
-    const { list, channelId, messageObj, options, props } = run;
-    for (; i < list.length; i++) {
-        const l = list[i];
-        if (!sendListeners.has(l)) continue;
-        const undo = snapshot(run), o = C.ownerOf(l), guard = !!C.protects(o);
+    for (; i < run.list.length; i++) {
+        const l = currentAt(run, i);
+        if (!l) continue;   // its plugin is off
+        const o = C.ownerOf(l), guard = !!C.protects(o), st = startOf(l);
+        const c = fresh(run);
         run.wanted = false;
         let r;
         try {
-            r = C.callOwned(l, undefined, channelId, messageObj, options, props);
+            r = C.callOwned(l, undefined, ...c.args);
         } catch (e) {
-            undo();
             if (run.wanted) break;   // (it failed on what it couldn't know yet): on the request
             console.error("[MessageEvents] MessageSendHandler: Listener encountered an unknown error\n", e);
             if (guard) return notSent(o, "failed");
-            run.ran.add(l);   // its changes undone, done with
+            run.ran.set(l, st);   // its changes dropped, done with
             continue;
         }
-        if (run.wanted) { undo(); break; }   // on the request, with the reply and the attachments
+        if (run.wanted) break;   // on the request, with the reply and the attachments
         if (r && typeof r.then === "function") {
-            if (!guard) { undo(); break; }   // ordinary, answers later: it and the rest on the request
+            if (!guard) break;   // ordinary, answers later: it and the rest on the request
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
-            if (!got.done) { later(run, i, r, undo, o); return "WAIT"; }
-            if (!sendListeners.has(l)) { undo(); continue; }   // switched off while it worked: left out
-            if (!got.ok) { undo(); return notSent(o, "failed"); }
+            if (!got.done) { later(run, i, r, c, o, st); return "WAIT"; }
+            if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
+            if (!got.ok) return notSent(o, "failed");
             r = got.value;
         }
         if (r?.cancel) return "CANCEL";
-        run.ran.add(l);
+        keepAt(run, c);
+        run.ran.set(l, st);
     }
     run.entry = run.ran.size ? {
-        channelId, typed: run.typed, content: messageObj.content, tts: messageObj.tts, flags: options.flags,
-        mentions: sameMentions(options.allowedMentions, DEFAULT_MENTIONS()) ? null : options.allowedMentions,
+        channelId: run.channelId, typed: run.typed, content: run.m.content, tts: run.m.tts, flags: run.o.flags,
+        mentions: sameMentions(run.o.allowedMentions, DEFAULT_MENTIONS()) ? null : run.o.allowedMentions,
         ran: run.ran, at: nowMs(),
     } : null;
     return "DONE";
 }
 
+// An entry (or a run that is through) still stands while every listener that ran is on, in the start
+// it ran in: one switched off, or off and on, since makes it stale (a fresh run or the request does
+// it all again, from what was typed, so nothing counts twice and nothing of an old start counts).
+const stands = ran => [...ran].every(([l, st]) => liveAt(l, st));
+
 const drop = run => { if (waiting.get(run.channelId) === run) waiting.delete(run.channelId); };
 
-// list[i], a protecting listener, answers later: the run waits for it in the background, at most
-// until run.deadline, then goes on from i + 1.
-function later(run, i, r, undo, o) {
+// list[i], a protecting listener called in start st, answers later on copies c: the run waits for it
+// in the background, at most until run.deadline. Switched off meanwhile, it is left out however it
+// ends (finished, cancelled, failed or out of time) and the run goes on; switched on again, it runs
+// once more.
+function later(run, i, r, c, o, st) {
     run.state = "pending";
     waiting.set(run.channelId, run);
     let over = false;
     const l = run.list[i];
-    // The rest of the run, from i + 1, in the background.
-    const goOn = () => {
-        const out = step(run, i + 1, false);
+    // The rest of the run, from j, in the background.
+    const goOn = j => {
+        const out = step(run, j, false);
         if (out === "WAIT") return;
         if (out === "CANCEL") { drop(run); return; }
         run.state = "ready";
         run.at = nowMs();
         toast("Checked: press Enter to send", "success");
     };
+    const left = () => goOn(onceAt(run, i) ? i : i + 1);
     const timer = setTimeout(() => {
         if (over) return;
         over = true;
         if (waiting.get(run.channelId) !== run) return;
-        undo();
-        if (!sendListeners.has(l)) return goOn();   // switched off: left out, not a failure
+        if (!liveAt(l, st)) return left();   // switched off: not a failure
         drop(run); notSent(o, "took too long");
     }, Math.max(0, run.deadline - nowMs()));
     const end = () => { over = true; clearTimeout(timer); return waiting.get(run.channelId) === run; };
-    // Switched off while it worked: left out however it ends (finished, cancelled or failed), as on
-    // the request (js/cinder.js switchedOff); what ran before it stays.
     r.then(v => {
         if (over || !end()) return;
-        if (!sendListeners.has(l)) { undo(); return goOn(); }
+        if (!liveAt(l, st)) return left();
         if (v?.cancel) { drop(run); return; }
-        run.ran.add(l);
-        goOn();
+        keepAt(run, c);
+        run.ran.set(l, st);
+        goOn(i + 1);
     }, e => {
         if (over || !end()) return;
         console.error("[MessageEvents] MessageSendHandler: listener failed\n", e);
-        undo();
-        if (!sendListeners.has(l)) return goOn();
+        if (!liveAt(l, st)) return left();
         drop(run); notSent(o, "failed");
     });
 }
@@ -336,7 +399,9 @@ function preSend(text, channelId) {
         if (w.typed.trim() === text.trim()) {
             if (w.state === "pending") return "CANCEL";   // still at work: one waiting send per channel
             waiting.delete(channelId);
-            if (nowMs() - w.at <= PREPARED_MS) {   // through: this Enter sends it
+            // through: this Enter sends it, unless a listener that ran was switched off (or off and
+            // on) since: then a fresh run below
+            if (nowMs() - w.at <= PREPARED_MS && stands(w.ran)) {
                 if (w.entry) prepared.push(w.entry);
                 return "";
             }
@@ -361,13 +426,16 @@ C.preSendAtEnterStuck = () => {
 
 // The request of a message preSend began: what its listeners at Enter changed goes into the body
 // first (this handler runs before all others: cinderFirst), and they are not asked again.
+const ranAtEnter = new WeakMap();   // a request's info -> the listeners that ran at Enter
 function enterSend(body, info) {
     if (!prepared.length || typeof body?.content !== "string") return;
     const channelId = info.path.split("/")[2], t = body.content.trim();
     const i = prepared.findIndex(e => e.channelId === channelId && e.typed.trim() === t && nowMs() - e.at <= PREPARED_MS);
     if (i === -1) return;
     const e = prepared.splice(i, 1)[0];
-    info.ranAtEnter = e.ran;
+    if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed
+    ranAtEnter.set(info, new Set(e.ran.keys()));
+    for (const l of e.ran.keys()) info.finished?.(C.ownerOf(l));   // (js/cinder.js owed(): done at Enter)
     const out = { ...body, content: e.content, tts: e.tts };
     if (e.flags) out.flags = e.flags; else delete out.flags;
     if (e.mentions) {
@@ -379,8 +447,15 @@ function enterSend(body, info) {
 enterSend.cinderFirst = true;
 
 const guardSend = onSend(guarding), guardEdit = onEdit(guarding);
-guardSend.cinderProtects = () => [...sendListeners].some(guarding);
-guardEdit.cinderProtects = () => [...editListeners].some(guarding);
+// (the name of the first protecting plugin with a listener, or "")
+const firstGuard = set => { for (const l of set) if (guarding(l)) return C.ownerOf(l); return ""; };
+guardSend.cinderProtects = () => firstGuard(sendListeners);
+guardEdit.cinderProtects = () => firstGuard(editListeners);
+// (the protecting plugins with a listener: js/cinder.js owed())
+const guardsOf = set => [...new Set([...set].filter(guarding).map(l => C.ownerOf(l)))];
+// For the body as it came (null: not JSON): none when the interceptor leaves it alone (onSend, onEdit).
+guardSend.cinderGuards = body => body && typeof body === "object" ? guardsOf(sendListeners) : [];
+guardEdit.cinderGuards = body => body && typeof body === "object" && typeof body.content === "string" ? guardsOf(editListeners) : [];
 addHttpInterceptor("request", "POST /channels/:id/messages", enterSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
@@ -400,13 +475,20 @@ export function removeMessageClickListener(listener) { return clickListeners.del
 
 // definePlugin({ onBeforeMessageSend, onBeforeMessageEdit }), registered while the plugin runs
 // (onMessageClick is called by the core itself).
+// (what each start added, kept here and not on the plugin: a second copy of this module, as in a
+// test bundle, keeps its own, so stop always takes away what that copy's start added)
+const added = new WeakMap();
 globalThis.__cinder.pluginHooks.add({
     start(p) {
-        if (p.onBeforeMessageSend) addMessagePreSendListener(p.__preSend = p.onBeforeMessageSend.bind(p));
-        if (p.onBeforeMessageEdit) addMessagePreEditListener(p.__preEdit = p.onBeforeMessageEdit.bind(p));
+        added.set(p, {
+            send: p.onBeforeMessageSend ? addMessagePreSendListener(p.onBeforeMessageSend.bind(p)) : null,
+            edit: p.onBeforeMessageEdit ? addMessagePreEditListener(p.onBeforeMessageEdit.bind(p)) : null,
+        });
     },
     stop(p) {
-        if (p.__preSend) removeMessagePreSendListener(p.__preSend);
-        if (p.__preEdit) removeMessagePreEditListener(p.__preEdit);
+        const a = added.get(p);
+        added.delete(p);
+        if (a?.send) removeMessagePreSendListener(a.send);
+        if (a?.edit) removeMessagePreEditListener(a.edit);
     },
 });
