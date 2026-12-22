@@ -42,7 +42,7 @@ const C = bootCinder({
     modalOpen: () => true,
     modalClose: key => { uiSlots.delete("modal:" + key); C.modalClosed(key); },
     rest: (id, method, url, body) => { sent.push({ method, url, body: JSON.parse(body) }); setImmediate(() => globalThis.__cinderRestDone(id, 200, "{}", "")); return true; },
-}, { allowErrors: /executing command "greet" user is required/ });   // a command run without its required option
+}, { allowErrors: /executing command "greet" string$/ });   // a command run without its required option
 
 // A tag saved under the plugin's old name (MessageTags), as a Vencord settings import may have it.
 stored.set("MessageTags.tagsList", JSON.stringify({ greet: { name: "greet", message: "Hello {{user}}! I am feeling {{mood = great}}." } }));

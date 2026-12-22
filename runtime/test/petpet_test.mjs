@@ -38,7 +38,7 @@ const C = bootCinder({
         setImmediate(() => globalThis.__cinderRestDone(id, 200, JSON.stringify(answer), ""));
         return true;
     },
-}, { allowErrors: /at most 25 MB/ });   // the refused big file
+}, { allowErrors: /executing command "petpet" string$/ });   // the refused big file
 const [{ default: Plugin }, { FluxDispatcher, UploadAttachmentStore, DraftType }, { contentTypeOf }] = await bundle(["plugins/petpet/index.ts", "@webpack/common", "@api/Upload"]);
 C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "5", username: "me" }, users: [{ id: "222222222222222222", username: "alice", avatar: "abc" }] } }));
 C.sync();

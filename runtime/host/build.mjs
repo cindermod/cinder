@@ -55,6 +55,7 @@ export function protects(p) {
     if (!Array.isArray(words) || !words.length) wrong(`must be a list with some of: ${Object.keys(contract.protects).join(", ")}`);
     const routes = Object.keys(p.httpRequest ?? {}), does = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
+        "activity.hide": p.hidesActivity ? ["activities"] : [],
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
     const on = {};
@@ -88,7 +89,7 @@ export const reactNative = plugins => bundleFolder("react-native", `import { sta
      if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
 
-const SELECT = 4;   // OptionType in js/cinder.js
+const SELECT = 4, CUSTOM = 7;   // OptionType in js/cinder.js
 const ids = new Set([...contract.features, ...contract.closed].map(f => f.id).concat(Object.keys(contract.hooks).map(h => `hook.${h}`)));
 
 const wrap = code => `(function (require, exports, module) {${code}\n})`;
@@ -107,7 +108,7 @@ export async function runtime(only) {
     // First: it can take half a minute, and esbuild ends when nothing answers it for that long.
     const modules = {}, number = only ? "0.0.0" : version();
     modules.host = await bundleFolder("features", `import { createHost } from "./kernel.mjs";`,
-        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions }) => ({ id, functions })), hooks: contract.hooks })});`,
+        `createHost(globalThis.__link, features, ${JSON.stringify({ features: contract.features.map(({ id, functions, phone }) => ({ id, functions, phone })), hooks: contract.hooks })});`,
         { target: "safari16" });
     modules.cinder = readFileSync(join(root, "js/cinder.js"), "utf8");
     await Promise.all(readdirSync(join(root, "js"), { recursive: true }).map(f => f.replaceAll("\\", "/")).filter(f => f.endsWith(".js") && f !== "cinder.js")
@@ -151,6 +152,9 @@ export async function runtime(only) {
         // A file gets its name in its upload, whatever message.send does.
         const guarding = Object.keys(guard?.on ?? {}).filter(f => f !== "message.send" || !onlyFiles(guard.words));
         const needs = needsOf(p, code[folder], { fields, menus, startsItself, guarding, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
+        // Saves lists or data of its own, which stay when it is switched off. Its page says so.
+        const keeps = p.keepsData || code[folder].includes('"@api/DataStore"')
+            || Object.values(p.settings?.def ?? {}).some(d => d.type === CUSTOM) || undefined;
         // What is left out isn't shipped.
         const leftOut = isLeftOut(folder);
         if (leftOut) delete modules[`plugin:${folder}`];
@@ -159,7 +163,7 @@ export async function runtime(only) {
         if (reads !== undefined && typeof reads !== "boolean") wrong("readsMessages is true or false");
         if (!leftOut && !needs.needs.includes("cpp") && carries(p).length && reads !== true && !about.reads) wrong(`it changes whole messages (${carries(p)[0]}): add readsMessages: true to its definePlugin({ ... })`);
         if (found && reads === undefined && !about.reads) wrong(`it reads message contents (.${found}): add readsMessages: true to its definePlugin({ ... }), or readsMessages: false if that is something else`);
-        return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder] };
+        return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder], keeps };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });
