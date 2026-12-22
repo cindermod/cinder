@@ -7,7 +7,9 @@ import sys
 import pytest
 
 import real_home
-import cinder
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))     # also when this file runs alone
+import cinder  # noqa: E402
 
 
 def test_cinders_paths_are_in_the_temp_home():
