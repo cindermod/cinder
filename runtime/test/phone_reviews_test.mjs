@@ -10,7 +10,7 @@ const review = (id, by, comment, more) => ({ id, comment, star: 0, timestamp: 17
 const session = activities => [{ session_id: "a", status: "online", active: true, activities }];
 const listening = metadata => ({ id: "spotify:1", type: 2, name: "Spotify", sync_id: TRACK, details: "Song", state: "Ann; Bob", assets: { large_text: "Album" }, ...metadata && { metadata } });
 
-async function start(plugins, { settings, inject = false, activity, reply } = {}) {
+async function start(plugins, { settings, inject = false, activity, reply, without = [] } = {}) {
     const box = makeBox(), d = makeDiscord(), asked = [], rest = [], system = others();
     for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait", "image.inline", "gateway.inject"]) delete system[id];
     let p;
@@ -21,7 +21,7 @@ async function start(plugins, { settings, inject = false, activity, reply } = {}
     } };
     system.rest = new Proxy({}, { get: (_, name) => (...a) => { rest.push([name, ...a]); } });
     // The app leaves gateway.inject out for now (Loader.m).
-    p = await startPhone({ plugins, settings, system, without: inject ? undefined : ["gateway.inject"], discord: { ...d.files, ...box.files } });
+    p = await startPhone({ plugins, settings, system, without: [...inject ? [] : ["gateway.inject"], ...without], discord: { ...d.files, ...box.files } });
     p.next = async () => { for (let i = 0; i < 5; i++) { p.tick(300); await p.settle(); await new Promise(r => setImmediate(r)); } };
     p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, session_id: "x", private_channels: [{ id: "1", type: 1, recipient_ids: ["20"] }], sessions: activity ? session([activity]) : [] } }));
     p.C.flux("SESSIONS_REPLACE", JSON.stringify({ d: activity ? session([activity]) : [] }));
@@ -53,6 +53,20 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     const def = p.C.plugins.find(q => q.name === "ReviewDB").settings.def;
     check("no settings for a login", [def.account.hidden, def.notifyReviews.hidden, !!def.showWarning.hidden], [true, true, false]);
     ok("its page says who learns what", /learns whose/.test(p.status("ReviewDB").notes.join(" ")));
+}
+{   // ---- nobody reviews somebody who doesn't want it ----
+    const x = await start(["reviewDB"], { reply: () => [200, { reviewCount: 0, hasNextPage: false, hasOptedOut: true, reviews: [] }] });
+    const plugin = x.p.C.plugins.find(q => q.name === "ReviewDB"), items = [];
+    x.p.C.runAs("ReviewDB", plugin.contextMenus["user-context"], plugin, items, { user: { id: USER, username: "ann" } });
+    items[0].props.action();
+    await x.p.next();
+    const text = x.d.sheets.at(-1).root.text();
+    check("opted out: that, and no advice to write one", [/opted out/.test(text), /To write a review/.test(text)], [true, false]);
+}
+{   // ---- a way in ----
+    const state = async without => { const { p } = await start(["reviewDB"], { without }); const { state, started, missing, without: lost } = p.status("ReviewDB"); return [state, started, missing, lost.filter(f => f.startsWith("menu."))]; };
+    check("one of the two menus is enough", [await state(["menu.user"]), await state(["menu.guild"])], [["yes", true, [], ["menu.user"]], ["yes", true, [], ["menu.guild"]]]);
+    check("without both it doesn't run, and says what is missing", await state(["menu.user", "menu.guild"]), ["no", false, ["menu.user", "menu.guild"], []]);
 }
 {   // ---- a login from somewhere else is neither read nor sent ----
     const { p, asked } = await start(["reviewDB"], { settings: { ReviewDB: { token: "old" } } });
@@ -90,8 +104,16 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     sendBotMessage("1", { content: "It failed:\n```\nbecause\n```" });
     sendBotMessage("1", { content: "a".repeat(300) });
     sendBotMessage("1", { embeds: [{}] });
+    sendBotMessage("1", { content: null, embeds: [{}] });
     await p.next();
     check("as a toast: without marks, not too long, never an empty one", toasts(d), ["It failed:\nbecause", `${"a".repeat(200)}...`]);
+    d.log.length = 0;
+    const long = text => { sendBotMessage("1", { content: text }); };
+    long(`${"a".repeat(199)}😀 and more`);
+    long(`${"a".repeat(198)}👩‍👩‍👧 and more`);
+    long("😀".repeat(200));
+    await p.next();
+    check("cut between characters, never inside an emoji", [toasts(d), toasts(d).every(t => t.isWellFormed())], [[`${"a".repeat(199)}😀...`, `${"a".repeat(198)}👩...`, "😀".repeat(200)], true]);
     const y = await start([], { inject: true }), shown = [];
     y.p.C.flux = (flux => (type, ...a) => { if (type === "MESSAGE_CREATE") shown.push(JSON.parse(a[0]).d.content); return flux(type, ...a); })(y.p.C.flux);
     y.p.shim("@api/Commands").sendBotMessage("1", { content: "hello" });

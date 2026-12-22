@@ -903,9 +903,11 @@
    "modal",
    "fetch"
   ],
-  "also": [
+  "oneOf": [
    "menu.user",
-   "menu.guild",
+   "menu.guild"
+  ],
+  "also": [
    "links",
    "toast"
   ],

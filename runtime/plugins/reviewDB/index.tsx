@@ -766,7 +766,7 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
                     <Button size="small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
                 </div>
             )}
-            {!canLogIn && <span style={{ color: "var(--text-muted)", fontSize: 12, paddingTop: 12 }}>To write a review, use ReviewDB on a computer.</span>}
+            {!canLogIn && data && !data.hasOptedOut && <span style={{ color: "var(--text-muted)", fontSize: 12, paddingTop: 12 }}>To write a review, use ReviewDB on a computer.</span>}
             {canLogIn && data && !data.hasOptedOut && (
                 <div style={{ paddingTop: 12 }}>
                     <ReviewInput profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
