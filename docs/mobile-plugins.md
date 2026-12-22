@@ -69,6 +69,8 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 
 A plugin that keeps something private says so in its file with one or more of these words: `protects: ["file names"]`. While it is on and can’t do its work, exactly this waits for the user, or isn’t sent ([host-contract.md](host-contract.md)). `--plugins` says which plugin protects what.
 
+That is so in Discord’s React Native client. In its Phoenix client on iOS only `file names` and `message text` wait. The rest goes out, and the page of each such plugin says so there.
+
 <!-- protects -->
 
 | Word | What waits |

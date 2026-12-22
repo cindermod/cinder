@@ -83,8 +83,9 @@ static CinderHold *holdRules(void) {
 // user must hear of it. Nothing of the plugins runs here, so it can't be what the app died with.
 static void hookProtection(void) {
     CinderHost.shared.messagesLeftOut = YES;
+    CinderHost.shared.holdsNothing = YES;   // also when a plugin is switched on later in this start
     if (![CinderHost.shared unprotected:YES]) return;
-    CinderHookRequests(^BOOL(const void *caller) { return CinderIsPhoenix(caller); },
+    CinderHost.shared.holdsNothing = !CinderHookRequests(^BOOL(const void *caller) { return CinderIsPhoenix(caller); },
                        ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { done(CinderOutcomeSame, nil); }, holdRules(), ^{});
 }
 
@@ -113,6 +114,7 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
     BOOL hooked = CinderHookRequests(ours, watched, rules, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
+    CinderHost.shared.holdsNothing = !hooked;
     status(hooked ? @"messages-ready" : @"messages-missing", 0);
     [CinderPhoenixClient.shared messagesHooked:hooked];
     // The request hook stays the one that counts: without it a change that the box can't make is lost.

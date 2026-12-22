@@ -36,7 +36,7 @@ enum Bundled {
         var protectsText: Bool { protects?.contains("message text") == true }
         var protectsMessages: Bool { protectsText || protects?.contains("file names") == true }
 
-        /// What waits, or isn't sent, when the plugin is on and can't do its work.
+        /// What waits, or isn't sent, when the plugin is on and can't do its work. Not for a client in which nothing waits.
         var protectsLine: String? {
             guard let protects, !protects.isEmpty else { return nil }
             return "Protects: " + protects.joined(separator: ", ")
@@ -136,7 +136,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     }
     private let thread = EngineThread(name: "Cinder")
     private let lock = NSLock()
-    private var clients: [Int: Client] = [:], lastSession = 0, live = false
+    private var clients: [Int: Client] = [:], lastSession = 0, live = false, phoenix = false, unhooked = false
     private var isLive: Bool { lock.withLock { live } }
     // Only on Cinder's thread:
     private var context: JSContext?, phone: JSValue?, kernel: JSValue?
@@ -183,11 +183,6 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
-
-    /// Whether Discord's Phoenix client runs. It has fewer of Cinder's parts, and holds back only messages.
-    var isPhoenix: Bool { lock.withLock { clients.max { $0.key < $1.key }?.value.name == "phoenix" } }
-    /// Whether what a plugin protects waits when it can't work here. Only then may its switch say on.
-    func holds(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && isOn(plugin) && (!isPhoenix || plugin.protectsMessages) }
 
     /// Why a feature that this client has doesn't work yet, in a sentence for the settings. nil: nothing to say.
     @objc(explain:why:) public func explain(_ feature: String, _ why: String?) {
@@ -276,6 +271,33 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// The plugins that the user has on and that protect something, for a start in which nothing of Cinder runs.
     @objc public var protectors: [String] { Bundled.info.plugins.filter { $0.protects != nil && isOn($0.name) }.map(\.name) }
+
+    /// Whether Discord's Phoenix client runs; the loader sees that before a client connects. It has fewer of Cinder's
+    /// parts, and holds back only messages and their files. Typing and tracking don't come by Cinder there at all.
+    @objc public var isPhoenix: Bool {
+        get { lock.withLock { phoenix || clients.max { $0.key < $1.key }?.value.name == "phoenix" } }
+        set { lock.withLock { phoenix = newValue } }
+    }
+    /// Discord's requests in Phoenix don't come by Cinder in this start, so nothing at all is held back.
+    @objc public var holdsNothing: Bool {
+        get { lock.withLock { unhooked } }
+        set { lock.withLock { unhooked = newValue } }
+    }
+    /// Whether this plugin says that it protects something and can't, whatever its switch says.
+    func protectsNothing(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && isPhoenix && (!plugin.protectsMessages || holdsNothing) }
+    /// Whether what a plugin protects waits when it can't work here.
+    func holds(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && isOn(plugin.name) && !protectsNothing(plugin) }
+
+    /// The plugins that protect nothing, that the user has switched on, and has not been told that about. Not one that is
+    /// always on: nobody chose it, and its page says it.
+    @objc public var untold: [String] {
+        let told = store.defaults.stringArray(forKey: Self.toldKey) ?? []
+        return Bundled.info.plugins.filter { protectsNothing($0) && !$0.required && isOn($0.name) && !told.contains($0.name) }.map(\.name)
+    }
+    @objc public func told(_ names: [String]) {
+        store.defaults.set(Set(names + (store.defaults.stringArray(forKey: Self.toldKey) ?? [])).sorted(), forKey: Self.toldKey)
+    }
+    private static let toldKey = "Cinder.iOS.unprotectedTold"
 
     /// Whether a crash has switched this plugin off, although the user has it on (isOn). While that is so,
     /// what it protects isn't sent (docs/host-contract.md).
