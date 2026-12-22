@@ -772,6 +772,7 @@
         } else plugins.push(p);
         byName.set(p.name, p);
         reloading?.push(p.name);
+        try { noteGuarded(); } catch { }   // (the core's default holds from its registration on, before its start)
         return p;
     }
 
@@ -788,7 +789,7 @@
         if (out) { console.warn(`[${out}] http ${key}: blocked, as ${out} isn't running and protects ${protects(out)}`); return true; }
         fns = protectFirst(fns);
         // (cut off while a protecting one is still to answer: blocked, see dueFallback)
-        let held = false;
+        let held = guardedKeys.has(key) ? true : false;   // (the core starts as noteGuarded told it)
         const hold = i => { const h = fns.slice(i).some(guards); if (h !== held) { held = h; fallback(h ? "BLOCK" : ""); } };
         for (let i = 0; i < fns.length; i++) {   // (MessageEvents adds no block)
             const [who, fn, self, o] = fns[i];
@@ -1714,14 +1715,18 @@
     }
     // Handler f protects something in this body (f[6]: its plugin's guard said no).
     const due = f => guards(f) && !f[6];
-    // A protecting plugin that is switched on but not running: its start failed, or was cut off by
-    // the time budget (afterInterrupt), so it has no handlers now. Where it has one for this route
+    // A protecting plugin that is switched on but not running: its turn to start hasn't come yet,
+    // or its start failed or was cut off by the time budget (afterInterrupt), so it has no
+    // handlers now. Where it has one for this route
     // (field: httpRequest / httpBlock), the request is held back as if it had failed on it: none of
-    // it goes unchecked. Its name, or null. (A plugin that checks only through MessageEvents'
-    // listeners has nothing to show here: its listener is gone with its start.)
+    // it goes unchecked. Its name, or null. A pre-send or pre-edit listener given as a plugin field
+    // (onBeforeMessageSend / onBeforeMessageEdit) counts for its message route the same way; one a
+    // plugin adds in its start() (addMessagePreSendListener) can't be known while it isn't running.
+    const LISTENS = { "POST /channels/:id/messages": "onBeforeMessageSend", "PATCH /channels/:id/messages/:id": "onBeforeMessageEdit" };
+    const handles = (p, route, field) => !!(p[field]?.[route] || (field === "httpRequest" && typeof p[LISTENS[route]] === "function"));
     function down(route, field, body, info) {
         for (const p of plugins)
-            if (!p.started && (p.cinderStarting || p.cinderFailed) && protects(p.name) && p[field]?.[route] && isEnabled(p)
+            if (!p.started && protects(p.name) && handles(p, route, field) && isEnabled(p)
                 && !(field === "httpRequest" && light(p, route, body, info))) return p.name;
         return null;
     }
@@ -1804,7 +1809,7 @@
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn), 0]);
         fns = protectFirst(fns);
         const queued = laterQueues.get(queueOf(key))?.length > 0;
-        const downs = !res && plugins.some(p => !p.started && (p.cinderStarting || p.cinderFailed) && p.httpRequest?.[route]);
+        const downs = !res && plugins.some(p => !p.started && protects(p.name) && handles(p, route, "httpRequest"));
         if (!fns.length && !queued && !downs) return "";
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
@@ -1815,6 +1820,7 @@
         // until here the core's own default holds, core/http_guard.h)
         const guardedRoute = fns.some(due), fb = guardedRoute ? dueFallback(key, text) : null;
         if (fb !== null) fallback(fb);
+        else if (guardedKeys.has(key)) fallback("");   // (nothing to protect in it: not the core's default)
         if (downs) {
             const o = down(route, "httpRequest", json ? JSON.parse(text) : text, info);
             if (o) { const s = failSafe({ key, first: text }, o, "isn't running (its start failed or was cut off)"); if (s !== null) return s; }
@@ -2035,22 +2041,24 @@
     // request route a protecting handler is on for, "refuse" or "names" (__native.httpGuarded;
     // core/js.cpp cinder_js_http), or "block" for a request it may block. Told again when it changes:
     // after a plugin starts, stops or fails to, and after each request (a listener added later).
-    let guardedSent = null;
+    let guardedSent = null, guardedKeys = new Set();
     function noteGuarded() {
         if (hostFull() || !realFn("httpGuarded")) return;
         const out = {};
         // (a protecting plugin's httpGuards can't be asked there: a message without files is refused
         // too in that moment, the rare cut before the first line of JavaScript)
         const mark = key => { out[key] = key.startsWith("block:") ? "block" : !key.startsWith("req:") ? "none" : refusable(key) ? "refuse" : key === SLOT_KEY ? "names" : "none"; };
-        for (const p of plugins) if (protects(p.name) && (p.started || ((p.cinderStarting || p.cinderFailed) && isEnabled(p)))) {
+        for (const p of plugins) if (protects(p.name) && (p.started || isEnabled(p))) {
             for (const r of Object.keys(p.httpRequest ?? {})) mark("req:" + r);
             for (const r of Object.keys(p.httpBlock ?? {})) mark("block:" + r);
+            for (const [r, field] of Object.entries(LISTENS)) if (typeof p[field] === "function") mark("req:" + r);
         }
         for (const [key, list] of httpInterceptors) for (const fn of list) if (typeof fn?.cinderProtects === "function" && fn.cinderProtects()) mark(key);
         for (const k of Object.keys(out)) if (out[k] === "none") delete out[k];
         const t = JSON.stringify(out);
         if (t === guardedSent) return;
         guardedSent = t;
+        guardedKeys = new Set(Object.keys(out));
         try { N.httpGuarded(t); } catch (e) { report("httpGuarded", e); }
     }
     function holdFallback(job) {

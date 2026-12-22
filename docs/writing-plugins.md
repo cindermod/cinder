@@ -676,7 +676,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
   listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
   the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
-  listener that fails or is too slow loses only its own changes. Not checked at all: forum posts,
+  listener that fails or is too slow loses only its own changes. While such a plugin is switched
+  on but not running (its start hasn't come yet, failed or ran out of time), what it checks is held
+  back too: Cinder knows this from its `httpRequest` / `httpBlock` routes and from
+  `onBeforeMessageSend` / `onBeforeMessageEdit` given as fields. A listener that it adds only in
+  `start()` (`addMessagePreSendListener`) can't be known then, so give such a plugin a route of
+  its own (the field, or an `httpRequest` handler). Not checked at all: forum posts,
   threads started with a message, and the text of slash commands (#408).
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
