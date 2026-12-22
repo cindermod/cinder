@@ -46,7 +46,7 @@ class Image:
         return [I(beg + k, *line.partition(" ")[::2]) for k, line in enumerate(self.funcs[beg][1])]
 
 
-def rows(funcs, crate="discord-desktop-channel-members/"):
+def rows(funcs, crate="discord-desktop-channel-members/", args={}):
     img = Image(funcs)
     sites = {}
     for f in funcs:
@@ -56,7 +56,8 @@ def rows(funcs, crate="discord-desktop-channel-members/"):
     files = {"hosted_row.rs": {HOSTED}, "mana_member_list.rs": {LIST}}
     fakes = {"_location_funcs_any": lambda img, path: files[path.rsplit("\\", 1)[1]] if crate in path else set(),
              "funcs_referencing": lambda img, text: {(f, f + 1) for f in (A, B, C, POPOUT) if f in funcs},
-             "_call_sites": lambda img, f: sites.get(f, [])}
+             "_call_sites": lambda img, f: sites.get(f, []),
+             "_stack_args": lambda img, f: args.get(f, 5)}
     saved = {n: getattr(P, n) for n in fakes}
     try:
         for n, f in fakes.items():
@@ -101,6 +102,18 @@ def test_the_props_have_to_be_the_ones_the_runtime_writes():
 def test_the_servers_id_has_to_be_in_the_props():
     refused("does not store the server's id", LIST=("mov qword ptr [rbp + 0x328], rcx", "nop"))
     refused("does not store the server's id", LIST=("lea rcx, [rbp + 0x320]", "lea rcx, [rbp + 0x400]"))
+
+
+def test_the_builders_arguments_fit_the_hook():
+    assert rows(build(), args={C: 12})["c"] == C
+    for f in (A, B, C):
+        for n, why in ((13, "takes 13 arguments, not up to 12"), (None, "takes an unknown number of arguments")):
+            try:
+                rows(build(), args={f: n})
+            except P.PatchError as e:
+                assert f"{f:#x} {why}" in str(e), e
+            else:
+                raise AssertionError(f"{f:#x} with {n} arguments was taken")
 
 
 def test_each_list_draws_its_own_row():

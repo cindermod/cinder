@@ -3457,6 +3457,11 @@ def _member_rows(img):
     # member_row.cpp also reads the server's id at +8. Not every build's builder does, but the list puts it there.
     if not any(_puts_guild_id(img, f, b) for f in over[b] & lists):
         raise PatchError(f"member_row_b: the member list does not store the server's id in {b:#x}'s props")
+    # member_row.cpp passes on 12 arguments. A builder with more would read the rest from Cinder's stack.
+    for f in rows:
+        args = _stack_args(img, f)
+        if args is None or args > 12:
+            raise PatchError(f"member rows: {f:#x} takes {args or 'an unknown number of'} arguments, not up to 12")
     cache.update(a=a, b=b, c=next(f for f in rows if f not in (a, b)))
     return cache
 
