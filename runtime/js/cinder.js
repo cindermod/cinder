@@ -1292,8 +1292,7 @@
     // "<submenu>: <item>". A disabled submenu disables its items.
     // Each item records the stock item before it in the tree ($after), so the native side can keep
     // it there (Translate spliced right after "copy-text") instead of at the end of the section.
-    // A phone's sheets have submenus and switches: rowOf() below tells them which submenus an item is
-    // in (path) and what it is (type).
+    // rowOf() below tells a phone's sheets which submenus an item is in ($path) and what it is ($type).
     // An item that can't be read is left out; the others stay.
     function collect(children, stock, out, prefix = "", disabled = false, path = []) {
         for (const c of [].concat(children ?? [])) {
@@ -1322,10 +1321,25 @@
     }
     const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
     const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
-    // What only a phone's menus show: the item's own label, its submenus, its tick, and whether a tap
-    // does anything. Phoenix's flat menus get the joined label and nothing of this.
-    const rowOf = it => !hostFull() ? undefined : {
-        text: it.$label, path: it.$path,
+    // A phone's host lists its features (docs/host-contract.md). It draws menus and elements itself, so it
+    // is told more than Phoenix can show. What a desktop core gets stays exactly the same.
+    const hostDraws = hostFull;
+    // An icon that a plugin draws itself, as SVG text: icon={<svg>...</svg>} or a component that returns one.
+    function iconSvg(icon) {
+        if (!icon || typeof icon === "string" || icon.cinderIcon) return undefined;
+        const find = n => {
+            if (Array.isArray(n)) { for (const c of n) { const svg = find(c); if (svg) return svg; } return undefined; }
+            if (!n || typeof n !== "object") return undefined;
+            if (n.type === "svg") return n;
+            return find(typeof n.type === "function" ? n.type(n.props ?? {}) : n.props?.children);
+        };
+        try { const svg = find(typeof icon === "function" ? h(icon, { width: 24, height: 24 }) : icon); return svg && svgMarkup(svg, true); }
+        catch (e) { report("menu icon", e); return undefined; }   // the item stays, without its icon
+    }
+    // What only such a host gets of an item: its own label, its submenus, its tick, and whether a tap does
+    // anything. Phoenix's flat menus have the joined label.
+    const rowOf = it => !hostDraws() ? undefined : {
+        text: it.$label, path: it.$path, svg: iconSvg(it.icon),
         type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
         checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
         plain: typeof it.action !== "function" && !it.phoenixAction || undefined,
@@ -2079,7 +2093,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu,
+        messageMenu, menuAction, navMenu, openContextMenu, hostDraws, iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
