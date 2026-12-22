@@ -2,7 +2,7 @@
 // draws a second component with the channel itself, except the one of a forum post: { thread }.
 // Private chats with one person have the same sheet; their entries are those of a user (menu.user.js).
 import { edit, hook, ui } from "./lib/ui.js";
-import { between, group } from "./lib/menu.js";
+import { between, group, on } from "./lib/menu.js";
 
 const SHEETS = new Set([
     "modules/channel/native/ChannelLongPressActionSheet.tsx",
@@ -12,7 +12,7 @@ const SHEETS = new Set([
 export const DM = 1, GROUP = 3, THREADS = new Set([10, 11, 12]);
 
 export default cinder => ({
-    late: true,
+    late: true, on,
     several: true,
     module(exports, { path }) {
         if (!SHEETS.has(path)) return;

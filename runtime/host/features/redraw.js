@@ -29,8 +29,9 @@ export default host => {
     }
     const all = () => { what.all = true; return soon(); };
     const some = kind => (...ids) => {
-        if (!ids.length) return all();
-        for (const id of ids) what[kind].add(String(id));
+        // .then(requestRedraw) and the like hand over something that is no name: then it is anything.
+        if (!ids.length || !ids.every(id => typeof id === "string" && id)) return all();
+        for (const id of ids) what[kind].add(id);
         return soon();
     };
     return { alone: true, native: { requestRedraw: some("places"), decorationsChanged: some("users") }, connected: all };

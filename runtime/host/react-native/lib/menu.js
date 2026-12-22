@@ -8,6 +8,10 @@ const ask = (cinder, target) => {
     return menu && Array.isArray(menu.entries) ? menu : { n: 0, entries: [] };   // hide: see hiding()
 };
 
+// The menus on screen. on, for every feature with a menu: a plugin has more to show in it (requestRedraw).
+const shown = new Set();
+export const on = { again() { for (const f of [...shown]) f(); } };
+
 // The flat list as a tree: a submenu is { id, text, items }.
 function nest(entries) {
     const top = [];
@@ -29,6 +33,12 @@ const under = (list, path) => path.reduce((items, { plugin, id }) => (items.find
 function useMenu(cinder, target, close, { path = [], first, once } = {}) {
     const { part, React, open, close: closeSheet, openProfile } = ui(cinder);
     const [menu, setMenu] = React.useState(first || (() => ask(cinder, target)));
+    React.useEffect(() => {
+        if (once) return undefined;
+        const again = () => setMenu(ask(cinder, target));
+        shown.add(again);
+        return () => { shown.delete(again); };
+    }, []);
     const args = e => ["act", menu.n, target, e.plugin, e.id];
     return {
         menu, items: under(nest(menu.entries), path),

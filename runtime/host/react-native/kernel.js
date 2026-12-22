@@ -22,12 +22,13 @@
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
 //   note(feature)                    this feature changes Discord now; "" when it is done
 //   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
+// always: parts that run whatever the runtime or the crash notes say, and that nobody can switch off (always/gate.js).
 //   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
 //                                    plugins may change messages at all. Must not need the runtime
 //   isOff(name)                      whether it is off all the same, because of a crash (docs/crash-notes.md)
 //   decide(name, again)              what the user says to that: run it again, or switch it off
 // guards: what protecting plugins protect, and what each needs (build.mjs)
-export function start(bridge, features, guards = []) {
+export function start(bridge, features, guards = [], always = []) {
     const TIMEOUT = 5000;
     const hasOwn = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
     // Discord's translation tables are proxies that have a function for every name you ask for, and
@@ -108,8 +109,25 @@ export function start(bridge, features, guards = []) {
     const searching = new Set();   // the features that still want to see modules
     let contents;                  // whether a plugin that is on reads messages (host/kernel.mjs)
 
-    // A plugin that lacks something here doesn't run, and its settings say so. The system's features aren't known here.
-    const there = id => !(bridge.without || []).includes(id) && !(running.has(id) && running.get(id).state === "missing");
+    // Whether this part can't work here: left out after a crash, or not in this Discord. The system's features aren't known here.
+    const lacks = id => (bridge.without || []).includes(id) || running.has(id) && running.get(id).state === "missing";
+    // The user's own switches. What can't be read is as it was the last time, and else on: a plugin that protects
+    // something must not go off because its switch can't be found.
+    const switches = new Map();
+    const userHas = name => {
+        const now = tell("isOn", name);
+        if (typeof now === "boolean") switches.set(name, now);
+        return switches.has(name) ? switches.get(name) : true;
+    };
+    // The plugins that protect something on this route, or anywhere, and that the user has on: { name, what, files, on }.
+    // files: only the files in it, which nobody changes while "Change my messages" is off. on: { feature: routes }.
+    // Whether they run, and whether this client has what they need, is another question: see whyNot.
+    const protectors = route => guards.filter(g => (route === undefined || Object.keys(g.on).some(f => g.on[f].includes(route)))
+        && userHas(g.name) && (!g.files || userHas("Cinder")));
+    // Why a protector can't do its work: "off" after a crash, "part" when something it needs isn't there. undefined: nothing
+    // speaks against it. That it really runs is for the runtime to say. A file in a message gets its name in lib/http.js
+    // too, so what protects files can do without message.send.
+    const whyNot = g => tell("isOff", g.name) === true ? "off" : [...g.needs, ...Object.keys(g.on).filter(f => !g.files || f !== "message.send")].some(lacks) ? "part" : undefined;
 
     function setState(id, state) {
         const f = running.get(id);
@@ -118,6 +136,13 @@ export function start(bridge, features, guards = []) {
         if (state === "yes" && !f.feature.several) searching.delete(id);
         tell("state", session, id, state);
     }
+
+    // What always runs. It only finds Discord's modules, and has no word with the runtime.
+    const shared = { own, value, replace, find, library, load, loadUser, protectors, whyNot, report: word => tell("report", word),
+        isOn: userHas, decide: (name, again) => { tell("decide", name, again); },
+        // A feature that should have been there by now, for example because something went out without it.
+        overdue(id) { const f = running.get(id); if (f && f.state === "starting") setState(id, "missing"); } };
+    let gates = always.map(make => make(Object.assign({}, shared)));
 
     for (const id of Object.keys(features)) {
         const cinder = {
@@ -157,18 +182,8 @@ export function start(bridge, features, guards = []) {
             report: word => tell("report", word),
             // Whether what is in messages may go to the runtime. undefined: it hasn't said yet (lib/message.js).
             contents: () => contents,
-            // The routes of this feature on which a plugin protects something that the user has on. It reads the
-            // saved settings each time, so it is right before the runtime has started, when the runtime fails, and
-            // as soon as the user switches that plugin off.
-            guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(there) && tell("isOn", g.name) === true).map(g => g[id])),
-            isOn: name => tell("isOn", name) === true,
-            // The plugin that protects something on this route of the feature, and that the user has on, but that
-            // is off after a crash: { name, what }. The user never switched it off, so nothing goes out without it.
-            crashed(route) {
-                const g = guards.find(g => g[id] && g[id].includes(route) && g.needs.every(there) && tell("isOn", g.name) === true && tell("isOff", g.name) === true);
-                return g && { name: g.name, what: g.what };
-            },
-            decide: (name, again) => { tell("decide", name, again); },
+            // See above.
+            protectors, whyNot, isOn: userHas, overdue: shared.overdue, decide: shared.decide,
         };
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
@@ -222,6 +237,7 @@ export function start(bridge, features, guards = []) {
     function inspect(exports, info) {
         if (!exports || typeof exports !== "object" && typeof exports !== "function") return;
         watchPaths(exports);
+        gates = gates.filter(g => { try { return g.module(exports, info) !== true; } catch (e) { tell("report", "gate"); return true; } });
         for (const id of [...searching]) {
             const f = running.get(id);
             if (!f.feature.module) { setState(id, "yes"); continue; }
@@ -246,6 +262,7 @@ export function start(bridge, features, guards = []) {
     function count() {
         if (ran >= RUNNING || ++ran < RUNNING) return;
         tell("report", "running");
+        setTimeout(() => { for (const g of gates) try { g.failed(); } catch (e) { tell("report", "gate"); } }, SETTLED);
         setTimeout(() => { for (const id of searching) if (running.get(id).state === "starting" && !running.get(id).feature.late) setState(id, "missing"); }, SETTLED);
     }
 
@@ -260,7 +277,7 @@ export function start(bridge, features, guards = []) {
                 metroRequire = require;
                 if (path === undefined) packages.push({ id, module });
                 else { loaded.set(path, module); numbers.set(path, id); }
-                if (searching.size) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
+                if (searching.size || gates.length) try { inspect(module.exports, { path, id, deps, require }); } catch (e) { tell("failed", String(e && e.message)); }
             }, id, dependencies);
         };
     }

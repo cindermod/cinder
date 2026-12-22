@@ -207,6 +207,7 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     const after = async f => { asked.length = 0; f(); await settle(); return [...new Set(asked.map(a => a.replace("undefined", "null")))].sort(); };
     const all = await after(() => { globalThis.__native.requestRedraw(); });
     ok("anything may have changed: all of it", ALL.every(a => all.includes(a)) && all.length === ALL.length, JSON.stringify(all));
+    for (const [what, value] of [["a promise's value", undefined], ["an event", { type: "x" }], ["a number", 5]]) check(`handed ${what} instead of a name: all`, await after(() => { globalThis.__native.requestRedraw(value); }), ALL);
     const typing = (channel, id) => ({ channel_id: channel, guild_id: "2", user_id: id, member: { user: user(id), roles: [], nick: null } });
     const presence = id => ({ user: { id }, guild_id: "2", status: "idle", client_status: { mobile: "idle" }, activities: [] });
     const NOBODY = ["colour null"];   // whose colour that is isn't known, so any change may be about it
@@ -234,5 +235,14 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     check("both at once", await after(() => { C.storeFeed("PRESENCE_UPDATE", presence("5")); C.paneChannel("1"); }), ["channel 1", ...FIVE]);
     check("very many people at once: all", await after(() => { for (let i = 0; i < 300; i++) C.storeFeed("PRESENCE_UPDATE", presence(String(5000 + i))); }), ALL);
     check("nothing went wrong", p.log.filter(l => l.startsWith("error")), []);
+}
+{   // ---- an open menu ----
+    const p = await startPhone({ client: ["menu.message", "gateway.events"] });
+    for (const id of ["menu.message", "gateway.events"]) p.client.state(id, "yes");
+    p.client.from("menu.message", "entries", MESSAGE);
+    const asked = async f => { p.sent.length = 0; f(); for (let i = 0; i < 6; i++) { p.tick(100); await p.settle(); } return p.sent.filter(s => s[1] === "again").length; };
+    await asked(() => { });
+    check("isn't built again for a status or for somebody who types", [await asked(() => p.C.storeFeed("PRESENCE_UPDATE", { user: { id: "5" }, status: "idle", client_status: {}, activities: [] })), await asked(() => { globalThis.__native.requestRedraw("text.channelRow"); })], [0, 0]);
+    check("but when a plugin asks for it", [await asked(() => { globalThis.__native.requestRedraw(); }), await asked(() => { globalThis.__native.requestRedraw("menu.message"); })], [1, 1]);
 }
 done();
