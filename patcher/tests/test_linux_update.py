@@ -692,7 +692,7 @@ def test_a_file_of_the_users_in_app_survives_updates():
     h = staged_home()
     write(os.path.join(h.app, "notes.txt"), "mine")                      # goes aside with the old app
     write(os.path.join(h.root, "app.prev", "older.txt"), "mine too")     # kept back by the update before
-    write(os.path.join(h.root, "app.prev", "VERSION"), "0.13.0\n")
+    write(os.path.join(h.root, "app.prev", "libcinder.so"), b"\x7fELF older")
     with contextlib.redirect_stderr(io.StringIO()):
         assert h.apply(now=3000) == LU.EXIT_RELAUNCH
     assert h.read("app.prev", "notes.txt") == "mine" and h.read("app.kept", "older.txt") == "mine too"
@@ -704,10 +704,21 @@ def test_a_file_of_the_users_in_app_survives_a_failed_update():
     h.install_rc = 1
     write(os.path.join(h.app, "notes.txt"), "mine")
     write(os.path.join(h.root, "app.failed", "older.txt"), "mine too")
+    write(os.path.join(h.root, "app.failed", "libcinder.so"), b"\x7fELF older")
     with contextlib.redirect_stderr(io.StringIO()):
         h.apply(now=3000)
     assert h.read("app", "VERSION").strip() == OLD and h.read("app", "notes.txt") == "mine"
     assert h.read("app.kept", "older.txt") == "mine too" and not os.path.exists(os.path.join(h.root, "app.failed"))
+
+
+def test_an_update_stops_at_a_folder_that_is_not_cinders():
+    h = staged_home()
+    write(os.path.join(h.root, "app.prev", "VERSION"), "my own file")
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err), contextlib.redirect_stdout(err):
+        assert h.apply(now=3000) == 0
+    assert not h.runs and h.read("app", "VERSION").strip() == OLD and h.read("app.prev", "VERSION") == "my own file"
+    assert h.state()["state"] != "applying" and "in the way" in h.state()["last"]["why"], h.state()
 
 
 def test_an_install_cut_short_is_put_back():

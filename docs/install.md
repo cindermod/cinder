@@ -346,8 +346,8 @@ entry that cannot be put back stops `linux.py --uninstall` before it deletes any
 that cannot delete a file goes on with the rest and names what it kept.
 
 On Linux an install or an update replaces Cinder's `app` folder. A file in it that isn't Cinder's is kept in
-`app.kept` in the data folder, which Cinder never deletes, also not with `--purge`. No folder with another disk
-mounted in it is deleted.
+`app.kept` in the data folder, which Cinder never deletes, also not with `--purge`. An `app` folder that
+isn't Cinder's at all stops the install and stays as it is. No folder with another disk mounted in it is deleted.
 
 On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a

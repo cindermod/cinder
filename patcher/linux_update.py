@@ -534,11 +534,11 @@ def _put_back(root, lx):
     app, prev = os.path.join(root, "app"), os.path.join(root, "app.prev")
     if os.path.isdir(prev):
         bad = os.path.join(root, "app.failed")
-        lx.take_apart(root, "app.failed")
+        lx.tidy_up(root, "app.failed")
         if os.path.isdir(app):
             os.replace(app, bad)
         os.replace(prev, app)
-        lx.take_apart(root, "app.failed")
+        lx.tidy_up(root, "app.failed")
     if os.path.isfile(_backup(root)):
         os.replace(_backup(root), os.path.join(root, "linux.json"))
     # The failed install's scan may have left the new runtime in <data>/runtime: the next start
@@ -654,7 +654,14 @@ def _apply(paths, root, lx, s, run, now, tell):
     tries = U.update_state(paths, begin) or 1
     _log(f"installing Cinder {build} (from {cur}), try {tries} of {APPLY_TRIES}")
     shutil.copy2(os.path.join(root, "linux.json"), _backup(root))
-    lx.take_apart(root, "app.prev")   # (a file of the user's in it is kept)
+    try:
+        lx.take_apart(root, "app.prev")   # (a file of the user's in it is kept)
+    except OSError as e:
+        _log(f"Cinder {build} was not installed: {e.filename} is in the way ({e.strerror})")
+        with contextlib.suppress(OSError):
+            os.remove(_backup(root))
+        rolled_back(paths, version, discord, tries, f"{e.filename} is in the way", now)
+        return 0
     os.replace(app, prev)
     U.update_state(paths, lambda st: st["applying"].__setitem__("swapped", True))
     cmd = [sys.executable, os.path.join(bundle, "patcher", "linux.py"), "--install",

@@ -99,15 +99,38 @@ def test_a_file_of_the_users_in_app_survives_installs():
         assert not code and sorted(os.listdir(root)) == ["app.kept", "app.kept-2"] and "app.kept" in said, said
 
 
-def test_a_folder_called_app_that_never_was_cinders_is_kept():
+def test_a_folder_that_never_was_cinders_stops_the_install():
+    """VERSION is a name Cinder uses too: alone it proves nothing."""
+    for name in ("app", "app.old", "app.new"):
+        with made_up_home() as home:
+            root = os.path.join(home, "stuff")
+            write(os.path.join(root, name, "photo.jpg"))
+            write(os.path.join(root, name, "VERSION"), "my own file")
+            before = tree(root)
+            try:
+                install(home, root)
+                raise AssertionError(f"went on with {name}")
+            except SystemExit as e:
+                assert "isn't Cinder's" in str(e.code) and os.path.join(root, name) in str(e.code), e.code
+            assert tree(root) == before
+
+
+def test_what_cannot_be_deleted_is_not_called_the_users():
     with made_up_home() as home:
-        root = os.path.join(home, "stuff")
-        for name in ("app", "app.old", "app.new"):
-            write(os.path.join(root, name, "photo.jpg"), name)
+        root = os.path.join(home, "data")
         install(home, root)
-        kept = [v for k, v in tree(root).items() if k.endswith("photo.jpg")]
-        assert sorted(kept) == ["app", "app.new", "app.old"], tree(root)
-        assert os.path.isfile(os.path.join(root, "app", "patcher", "linux.py"))
+        stuck, remove = os.path.join(root, "app.old", "patcher", "keep.py"), os.remove
+
+        def fails(path, *a, **k):
+            if path == stuck:
+                raise PermissionError(13, "Permission denied", path)
+            return remove(path, *a, **k)
+        with mock.patch.object(linux.os, "remove", fails):
+            said = install(home, root)                                    # the new one is in all the same
+        assert "left " in said and "app.kept" not in said and sorted(os.listdir(root)) == ["app", "app.old"], said
+        assert os.path.isfile(os.path.join(root, "app", linux.MODULE_LIST))
+        assert "app.old" in linux.our_folders(root)
+        assert install(home, root) == "" and os.listdir(root) == ["app"]  # and the next install finishes it
 
 
 def test_an_app_that_is_a_link_is_not_followed():
