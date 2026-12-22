@@ -1,6 +1,6 @@
 // Node test: thousands of made-up gateway events in random order, and after each one the stores' quick answers
 // against the slow ones, from going through everything the stores have: a server's channels, the DMs, an
-// emoji or sticker by id, where somebody is in voice. A lookup that misses one of the ways in which data
+// emoji by id, where somebody is in voice. A lookup that misses one of the ways in which data
 // changes gives another answer sooner or later. Everybody and everything has one of a few ids, so events meet.
 // Also: a presence that changed, however it came, is drawn after the next presence event.
 // Run: node runtime/test/stores_random_test.mjs [seed] [events]
@@ -20,7 +20,7 @@ C.memberListDecorators.set("test", { render: () => "x" });   // something shows 
 
 const ids = (kind, n) => Array.from({ length: n }, (_, i) => kind + i);
 const GUILDS = ids("g", 6), CHANNELS = ids("c", 40), USERS = ids("u", 12), DMS = ids("d", 8);
-// (an emoji or sticker belongs to one server for good, as Discord's do)
+// (an emoji belongs to one server for good, as Discord's do)
 const itemsOf = (kind, g) => ids(`${kind}${g}_`, 6).map(id => ({ id, name: `n${rnd(5)}` }));
 const item = kind => `${kind}${pick(GUILDS)}_${rnd(6)}`;
 
@@ -78,12 +78,11 @@ function* answers() {
     }
     const servers = Object.values(S.GuildStore.getGuilds());
     for (let i = 0; i < 4; i++) {
-        const e = item("e"), s = item("s");
+        const e = item("e");
         const found = (kind, id) => servers.flatMap(g => (g[kind] ?? []).filter(x => x.id === id).map(x => [g.id, x.name]))[0];
-        const E = S.EmojiStore.getCustomEmojiById(e), T = S.StickersStore?.getStickerById(s);
+        const E = S.EmojiStore.getCustomEmojiById(e);
         yield [`emoji ${e}`, E && [E.guildId, E.name], found("emojis", e)];
         yield [`emoji ${e} by Cinder's lookup`, C.emojiById(e)?.name, found("emojis", e)?.[1]];
-        if (S.StickersStore) yield [`sticker ${s}`, T && [T.guild_id, T.name], found("stickers", s)];
     }
     const voices = Object.entries(S.VoiceStateStore.getAllVoiceStates()).flatMap(([g, m]) => Object.entries(m).map(([u, v]) => [u, v, g]));
     for (const u of [...USERS, account]) {

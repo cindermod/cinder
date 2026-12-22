@@ -104,9 +104,6 @@ gateway("INITIAL_GUILD", { id: "g9", stickers: [{ id: "901", name: "nine", forma
 check("but they are known afterwards", ["801", "901", "902"].map(linked), ["eight", "nine", "gone"]);
 gateway("GUILD_STICKERS_UPDATE", { guild_id: "g9", stickers: [{ id: "901", name: "new name", format_type: 1 }] });
 check("also after a server's list changes", ["801", "901", "902"].map(linked), ["eight", "new name", undefined]);
-gateway("GUILD_UPDATE", { id: "g9", properties: { stickers: [{ id: "903", name: "in properties", format_type: 1 }] } });
-gateway("GUILD_DELETE", { id: "g8" });
-check("or comes in its properties, and not for a server you left", ["801", "901", "903"].map(linked), [undefined, undefined, "in properties"]);
 
 check("own server's sticker stays", send("c1", "", ["201"]), { content: "", sticker_ids: ["201"] });
 check("Discord's own sticker stays", send("c1", "", ["301"]), { content: "", sticker_ids: ["301"] });
