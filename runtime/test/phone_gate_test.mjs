@@ -6,6 +6,7 @@ import { api, http, PATH, placed, uploader } from "./phone_http.mjs";
 import { protects } from "../host/build.mjs";
 import { check, done, ok } from "./harness.mjs";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -765,7 +766,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     }
 }
 {   // ---- a plugin that protects names and texts ----
-    const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), tmp = fs.mkdtempSync(path.join(R, "out-gate-"));
+    const R = path.resolve(path.dirname(fileURLToPath(import.meta.url)), ".."), tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-gate-"));
     process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
     fs.writeFileSync(path.join(tmp, "index.ts"), `import definePlugin from "@utils/types";
         const hide = f => ({ ...f, filename: "x.png" });

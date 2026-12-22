@@ -20,8 +20,8 @@
 // member list and after the time in message headers (Cinder draws <svg> elements inside text).
 // Profile badges: Phoenix draws a profile's badges itself and loads their images only from Discord's
 // CDN, so each icon in each status colour is a custom emoji on a Cinder server (BADGE_EMOJI), with
-// the platform's name as the badge's tooltip. Not on Phoenix yet: tooltips outside message headers
-// (there they go in the time's tooltip) and the mobile avatar mask patch.
+// the platform's name as the badge's tooltip. In message headers the tooltips go in the time's own
+// tooltip. Not on Phoenix yet: the mobile avatar mask patch.
 
 import { addProfileBadge, BadgePosition, BadgeUserArgs, ProfileBadge, removeProfileBadge } from "@api/Badges";
 import { addMemberListDecorator, removeMemberListDecorator } from "@api/MemberListDecorators";
@@ -60,7 +60,7 @@ const platformMap = {
     vr: "VR"
 };
 
-// The badge images: custom emoji ids on the test server, `${platform}_${status}` (Vencord's icons as
+// The badge images: custom emoji ids on a Discord server of Cinder's, `${platform}_${status}` (Vencord's icons as
 // PNGs in the status colours). A platform or status without one gets no badge.
 export const BADGE_EMOJI: Record<string, string> = {
     desktop_online: "1583686558735933480", desktop_idle: "1583686587999322342",
@@ -121,7 +121,8 @@ const settings = definePluginSettings({
     ),
     colorMobileIndicator: {
         type: OptionType.BOOLEAN,
-        description: "Whether to make the mobile indicator match the color of the user status. (not on Phoenix yet)",
+        description: "Whether to make the mobile indicator match the color of the user status.",
+        unavailable: "Not on Cinder yet: Discord draws the phone on the avatar itself.",
         default: true,
         restartNeeded: true
     }

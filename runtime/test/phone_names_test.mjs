@@ -47,9 +47,9 @@ const coloured = root => root.all("RNText").map(t => [root.text([t]), t.props.st
     check("three people, in Discord's order", root.text(), "ann|, |bob| and |cat| are typing...");
     check("somebody without a coloured role keeps the text's", coloured(root), [["ann", RED], ["bob", GREEN]]);
     await p.types("2", "3", "4", "5");
-    check("more people: names and a number", root.text(), "ann, bob, and 2 others are typing...");
+    check("more people: names and a number", root.text(), "ann, |bob, and 2 others are typing...");
     await p.types("2", "3", "4", "5", "6");
-    check("a fifth person, whom Discord's text doesn't count", root.text(), "ann, bob, cat, and 3 others are typing...");
+    check("a fifth person, whom Discord's text doesn't count", root.text(), "ann, |bob, and 3 others are typing...");
     check("Discord still draws a text", root.all("Text").at(-1).props.variant, "body-xs/medium");
 
     lists.discord.selected = "c9";

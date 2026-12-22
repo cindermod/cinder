@@ -15,15 +15,17 @@ const C = bootCinder({
     rest: (id, method, url) => {
         requests.push(`${method} ${url}`);
         const [status, body] = answer(url);
-        setImmediate(() => globalThis.__cinderRestDone(id, status, body, ""));
+        setImmediate(() => globalThis.__cinderRestDone(id, status, body, status < 300 ? "" : `HTTP ${status}`));
         return true;
     },
 });
-const { default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } = await bundle("plugins/messageLinkEmbeds/index.tsx");
+const [{ default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines }, { MessageStore }] = await bundle(["plugins/messageLinkEmbeds/index.tsx", "@webpack/common"]);
 const { describe } = await bundle("js/cinder/ui.js");
 C.sync();
 
-const settle = async () => { for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); now += 1000; };
+// Time goes on: a second at a time, or ms at once.
+const wait = async ms => { now += ms; C.tick(); for (let i = 0; i < 10; i++) await new Promise(r => setImmediate(r)); };
+const settle = async () => { for (let i = 0; i < 3; i++) await wait(1000); };
 
 // Ids long enough for Discord's link pattern (17-20 digits).
 const G = "100000000000000001", GEN = "100000000000000010", SECRET = "100000000000000011", DM = "100000000000000012";
@@ -37,6 +39,7 @@ C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: {
     merged_members: [[{ user_id: ME, roles: [] }]],
     private_channels: [{ id: DM, type: 1, recipient_ids: [ALICE] }],
 } }));
+C.setSelected(GEN);
 const msg = (id, channel_id, content, extra = {}) => ({ id, channel_id, guild_id: channel_id === DM ? undefined : G, author: { id: ALICE, username: "alice", global_name: "Alice", avatar: "a1" },
     content, timestamp: "2026-12-01T10:00:00.000Z", attachments: [], embeds: [], ...extra });
 const gw = (t, d) => C.flux(t, JSON.stringify({ op: 0, t, d }));
@@ -114,7 +117,7 @@ requests.length = 0;
 answer = () => [200, "[]"];
 const gone = msg("400000000000000005", GEN, link(GEN, "400000000000000099"));
 view(gone); await settle(); view(gone); await settle();
-check("missing message: asked once, no card", [requests.length, view(gone)], [1, null]);
+check("missing message: asked once, no card", [requests.filter(r => r.includes("around=")).length, view(gone)], [1, null]);
 
 // Channels you can't see, unknown channels, the list, the 5-link cap.
 requests.length = 0;
@@ -148,4 +151,228 @@ check("clearing the cache asks for a missing message again", requests.length, 1)
 check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     fileLines({ attachments: [{ filename: "a", size: 2048 }, { filename: "b", size: 5 * 1048576 }, { filename: "c", size: 2 * 1073741824 }] }).map(l => l.match(/[\d.]+ [KMG]?B/)?.[0]),
     ["2.0 KB", "5.0 MB", "2.0 GB"]);
+// ---- a chat full of links ----
+{
+    const ids = Array.from({ length: 50 }, (_, i) => `4100000000000000${10 + i}`);
+    const links = ids.map((id, i) => msg(`4200000000000000${10 + i}`, GEN, link(GEN, id)));
+    const asked = () => requests.filter(r => r.includes("around=")).map(r => /around=(\d+)/.exec(r)[1]), fresh = async () => { for (let i = 0; i < 400; i++) await wait(1000); messageCache.clear(); requests.length = 0; };   // what still waits comes first
+    const draw = () => links.map(view).filter(Boolean).length;   // as Cinder does: all of them, once a second
+    const pass = async s => { for (let i = 0; i < s; i++) { draw(); await wait(1000); } };
+    let status = 200, extra = {};
+    answer = url => status === 200 ? [200, JSON.stringify([msg(/around=(\d+)/.exec(url)[1], GEN, "linked")])] : [status, JSON.stringify(extra)];
+
+    await fresh();
+    draw(); draw();
+    await wait(0);
+    check("drawn: one request, for the newest", asked(), [ids[49]]);
+    await pass(10);
+    check("ten seconds later: one at a time, the newest first", [asked().length <= 6, asked().length >= 5, asked()], [true, true, ids.slice(-asked().length).reverse()]);
+    await pass(120);
+    check("in the end each once, and all have their preview", [asked().length, new Set(asked()).size, draw()], [50, 50, 50]);
+    await pass(60);
+    check("and never again", asked().length, 50);
+
+    await fresh();
+    await pass(4);
+    const before = asked().length;
+    C.setSelected(DM);
+    for (let i = 0; i < 60; i++) await wait(1000);
+    check("the user leaves the chat: no more requests", [before > 0, asked().length], [true, before]);
+    C.setSelected(GEN);
+    await pass(120);
+    check("and comes back: the others follow, none twice", [asked().length, new Set(asked()).size], [50, 50]);
+
+    await fresh();
+    status = 429; extra = { retry_after: 100, message: "rate limited" };
+    await pass(99);
+    check("a rate limit: it waits as long as Discord says", asked().length, 1);
+    await pass(3);
+    check("then one more", asked().length, 2);
+    status = 500; extra = {};
+    await fresh();
+    await pass(60);
+    const minute = asked().length;
+    await pass(3600);
+    check("errors of Discord's: fewer and fewer, at most one in five minutes", [minute <= 5, asked().length - minute <= 14, asked().length > minute], [true, true, true]);
+    status = 200;
+    await pass(301 + 120);
+    check("it works again: all get their preview", draw(), 50);
+
+    // As without internet: Cinder answers with status 0 and an error.
+    await fresh();
+    const { rest } = globalThis.__native;
+    globalThis.__native.rest = (id, method, url) => { requests.push(`${method} ${url}`); setImmediate(() => globalThis.__cinderRestDone(id, 0, "", "network")); return true; };
+    await pass(30);
+    check("no internet: a few tries", asked().length <= 5, true);
+    globalThis.__native.rest = rest;
+    await pass(60 + 120);
+    check("back online: nothing was given up", draw(), 50);
+
+    // Discord takes ten seconds to answer.
+    await fresh();
+    let open = 0, most = 0;
+    globalThis.__native.rest = (id, method, url) => {
+        requests.push(`${method} ${url}`);
+        most = Math.max(most, ++open);
+        C.timers.setTimeout(() => { open--; const [code, body] = answer(url); globalThis.__cinderRestDone(id, code, body, ""); }, 10_000);
+        return true;
+    };
+    await pass(65);
+    check("slow answers: never two at once, and none twice", [most, asked().length, new Set(asked()).size], [1, 6, 6]);
+    globalThis.__native.rest = rest;
+    await pass(15);
+
+    await fresh();
+    draw();
+    await wait(0);
+    Plugin.stop();
+    for (let i = 0; i < 60; i++) await wait(1000);
+    check("switched off: nothing more is asked for", asked().length, 1);
+    Plugin.start();
+
+    // ---- off and on again changes nothing about the waiting ----
+    const offOn = async ms => { Plugin.stop(); await wait(ms); Plugin.start(); draw(); await wait(0); };
+    await fresh();
+    status = 429; extra = { retry_after: 100 };
+    draw(); await wait(0);
+    status = 200;
+    await offOn(500);
+    await pass(98);
+    check("off and on during a rate limit: it still waits as long as Discord said", asked().length, 1);
+    await pass(3);
+    check("and then goes on", asked().length, 2);
+    await fresh();
+    draw(); await wait(0);
+    await offOn(100);
+    check("the pause between two requests as well", asked().length, 1);
+    await wait(1500);
+    check("and no longer than that", asked().length, 2);
+    await fresh();
+    let answers = [], hold = true;   // hold: Discord's answers come when the test says so
+    globalThis.__native.rest = (id, method, url) => { requests.push(`${method} ${url}`); answers.push(() => { const [code, body] = answer(url); globalThis.__cinderRestDone(id, code, body, code < 300 ? "" : `HTTP ${code}`); }); if (!hold || !url.includes("around=")) setImmediate(answers.pop()); return true; };
+    const reply = async () => { answers.shift()(); await wait(0); };
+    draw(); await wait(0);
+    for (let i = 0; i < 5; i++) await offOn(1000);
+    await pass(10);
+    check("off and on while a request is under way: never a second one", asked().length, 1);
+    Plugin.stop();
+    status = 429; extra = { retry_after: 50 };
+    await reply();
+    for (let i = 0; i < 10; i++) await wait(1000);
+    Plugin.start();
+    await pass(38);
+    check("its answer comes while it is off, a rate limit: that counts too", asked().length, 1);
+    await pass(4);
+    check("then the next one", asked().length, 2);
+    status = 200;
+    await reply();
+    check("and its answer is shown", draw(), 1);
+
+    hold = false; while (answers.length) await reply();
+    await fresh();
+    hold = true;
+    draw(); await wait(0);
+    Plugin.stop();
+    status = 500; extra = {};
+    await reply();
+    for (let i = 0; i < 600; i++) await wait(1000);
+    check("an error comes while it is off: nothing is asked for until it is on", asked().length, 1);
+    status = 200;
+    Plugin.start();
+
+    hold = false; while (answers.length) await reply();
+    await fresh();
+    hold = true;
+    draw(); await wait(0);
+    Plugin.stop();
+    const { uiSchedule } = C, { getMessage } = MessageStore;
+    let did = [];
+    C.uiSchedule = () => { did.push("redraw"); };
+    MessageStore.getMessage = () => { did.push("store"); };
+    await reply();
+    C.uiSchedule = uiSchedule; MessageStore.getMessage = getMessage;
+    check("the message comes while it is off: not kept, not drawn, no store read", [did, messageCache.size], [[], 0]);
+    Plugin.start();
+    draw(); await wait(1400);
+    check("but the pause after it counts", asked().length, 1);
+    await wait(100);
+    check("on again: it is asked for as any other", asked().length, 2);
+    await reply();
+    draw(); await wait(1500);
+    Plugin.stop(); await wait(200); Plugin.start(); draw();
+    await reply();
+    check("off and on before the answer: it is shown", draw(), 2);
+
+    // ---- what changed between wanting and asking, and between asking and the answer ----
+    const again = async () => { hold = false; while (answers.length) await reply(); await fresh(); hold = true; };
+    let [a, b, c] = links;
+    await again();
+    const idOf = m => /(\d+)$/.exec(m.content)[1];
+    [a, b, c].map(view); await wait(0);      // c is asked for, b and a wait
+    gw("MESSAGE_CREATE", msg(idOf(b), GEN, "came by itself"));
+    await reply();
+    await wait(1500);
+    check("Discord sent it meanwhile: not asked for, and its preview is there", [asked(), view(b).text.includes("came by itself")], [[idOf(c), idOf(a)], true]);
+    messageCache.set(`${GEN}:${idOf(a)}`, msg(idOf(a), GEN, "also by itself"));   // the preview works,
+    const nothing = answer;
+    answer = () => [200, "[]"];              // and the request that is under way finds nothing
+    await reply();
+    check("an answer never takes away a preview that is there", view(a)?.text.includes("also by itself"), true);
+    answer = nothing;
+
+    [, , , a, b, c] = links;
+    await again();
+    [a, b, c].map(view); await wait(0);
+    Plugin.settings.store.idList = ALICE;    // who wrote the messages with the links
+    await reply();
+    for (let i = 0; i < 20; i++) await wait(1000);
+    check("excluded while it waited: not asked for", asked(), [idOf(c)]);
+    Plugin.settings.store.idList = "";
+    [a, b, c].map(view); await wait(0);
+    check("no longer excluded: asked for, also the one whose answer came while it was", [asked(), answers.length], [[idOf(c), idOf(c)], 1]);
+
+    // ---- the same link in two chats ----
+    await again();
+    globalThis.__native.rest = rest;
+    const here = links[7], there = msg("430000000000000001", DM, here.content);
+    view(here);
+    C.setSelected(DM);                       // before the first request goes out
+    view(there);
+    await wait(0);
+    check("the other chat's link is asked for at once, once", asked(), [idOf(here)]);
+    check("and has its preview", view(there)?.text.includes("linked"), true);
+    C.setSelected(GEN);
+    await fresh();
+    status = 500; extra = {};
+    view(here); await wait(0);
+    status = 200;
+    C.setSelected(DM); view(there); C.setSelected(GEN);
+    await wait(3000);
+    check("wanted by both, back in the first: asked for", [asked().length, view(here)?.text.includes("linked")], [2, true]);
+}
+// Pictures marked as spoilers: covered, and not even loaded, until they are clicked.
+{
+    const png = (n, extra = {}) => ({ id: n, content_type: "image/png", filename: `${n}.png`, url: `https://cdn.discordapp.com/attachments/1/2/${n}.png`, width: 400, height: 200, ...extra });
+    const shows = id => view(msg("4000000000000009" + id, GEN, link(GEN, "4100000000000000" + id)));
+    const cover = v => v.text.filter(t => t.includes("Spoiler, click to show")).length;
+    const pics = v => v.img.filter(u => u.includes("/attachments/") || u.includes("example.com"));
+    const click = el => {
+        if (el == null || typeof el !== "object") return false;
+        if (Array.isArray(el)) return el.some(click);
+        if (typeof el.type === "function") return click(el.type(el.props ?? {}));
+        if (el.props?.onClick) { el.props.onClick(); return true; }
+        return click(el.props?.children);
+    };
+    gw("MESSAGE_CREATE", msg("410000000000000011", GEN, "", { attachments: [png("open"), png("flag", { flags: 8 }), png("name", { filename: "SPOILER_name.png" })] }));
+    check("a spoiler by its flag and one by its name are covered, the open one is not", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png"], 2]);
+    const el = Plugin.renderMessageAccessory({ message: msg("400000000000000911", GEN, link(GEN, "410000000000000011")) });
+    check("a click", click(el), true);
+    check("shows that one and leaves the other covered", [pics(shows("11")).map(u => u.split("/").pop()), cover(shows("11"))], [["open.png", "flag.png"], 1]);
+    const embed = url => ({ type: "image", url, thumbnail: { url, width: 100, height: 100 } });
+    gw("MESSAGE_CREATE", msg("410000000000000012", GEN, "look ||https://example.com/a.png|| and https://example.com/b.png", { embeds: [embed("https://example.com/a.png"), embed("https://example.com/b.png")] }));
+    check("a picture from a link in hidden text is covered, the other link's is not", [pics(shows("12")), cover(shows("12"))], [["https://example.com/b.png"], 1]);
+    stored.set("MessageLinkEmbeds.automodEmbeds", JSON.stringify("always"));
+    gw("MESSAGE_CREATE", msg("410000000000000013", GEN, "", { attachments: [png("small", { flags: 8 })] }));
+    check("the small preview covers it too", [pics(shows("13")), cover(shows("13"))], [[], 1]);
+}
 done();

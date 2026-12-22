@@ -345,7 +345,7 @@ const patchChannelContextMenu: NavContextMenuPatchCallback = (children, { channe
 export default definePlugin({
     name: "MessageLogger",
     description: "Temporarily logs deleted and edited messages",
-    authors: [Devs.Cinder],
+    authors: [Devs.rushii, Devs.Ven, Devs.AutumnVN, Devs.Nickyux, Devs.Kyuuhachi, Devs.sadan, Devs.f3tch, Devs.Cinder],
     readsMessages: here,   // on phones only ids come here, and the one history that the user opens
     enabledByDefault: true,
     keepsData: true,

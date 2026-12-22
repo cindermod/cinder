@@ -25,8 +25,6 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
   "status": "supported",
   "discord": { "build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable" },
   "cinder_min": "0.36.0",
-  "runtime": { "platform": "win", "arch": "x64", "name": "vpcore.dll",
-               "size": 123456, "sha256": "…", "base64": "…" },
   "files": {
     "Discord.exe": { "stock_sha256": "…", "patched_sha256": "…" }
   },
@@ -67,22 +65,20 @@ One file per Discord build, platform, arch and channel. Channels don't share bui
 
 ## Bundling a runtime
 
-Each map includes one native library for its exact platform and architecture. The Ed25519 signature covers the library bytes, its fixed filename, its size in bytes and its lowercase SHA-256 digest. The index repeats the metadata and omits the base64 data. A map is limited to 16 MiB including the signature and base64 expansion.
+A map can carry the Cinder library for its platform and architecture in an optional `runtime` part: `{"platform", "arch", "name", "size", "sha256", "base64"}`. Desktop maps have none, because every desktop Cinder brings its own runtime. Only the iOS builder adds one, and only when a build is staged.
 
-Stage a trusted release build on the map builder and signer. Run the command for the target from the repository root. Each command validates the library header and prints the digest and destination.
+The Ed25519 signature covers the library's bytes, its fixed filename, its size and its SHA-256. The index repeats all of that except the bytes.
 
 ```sh
-python3 tools/stage_runtime.py win x64 runtime/out/vpcore.dll
-python3 tools/stage_runtime.py linux x64 runtime/out/libcinder.so
-python3 tools/stage_runtime.py osx arm64 runtime/out/mac/libcinder.dylib
 runtime/platform/ios/build-runtime.sh
+python3 tools/stage_runtime.py <platform> <arch> <library>
 ```
 
-By default the tools read `runtime/out/runtimes/<platform>/<arch>/<name>`. Set `CINDER_RUNTIME_DIR` to an absolute path for a separate, operator-controlled release directory. Keep it separate from incoming maps. The signing machine must have the identical artifact. Copy the original release bytes there if the builder and signer differ. Recompiling the same source can change the hash. Android maps require an Android `libcinder.so` built for that architecture. Until that exists, the builder will refuse to produce an Android map.
-
-- The builder reads the staged artifact. Both signing paths compare the complete record against the local release. A header check catches common packaging mistakes. Release provenance depends on the operator controlling that directory.
-- A client verifies the signature and map target before validating the payload. Validation never loads executable code. Existing desktop installers still use their installed runtime. An Apple host must embed and sign its framework at build time.
-- For a runtime update or a legacy map, use a fresh output directory. Rebuild, repeat static checks and live attestation as applicable, then sign. A signed map is never edited in place. The new reader refuses maps without a runtime, so migrate all targets before rolling it out. Publishing stops if an otherwise publishable signed map still lacks its runtime and has no replacement. Uploading an empty index also fails.
+- The tools read `runtime/out/runtimes/<platform>/<arch>/<name>`, or the folder in `CINDER_RUNTIME_DIR` (an absolute path). Keep that folder apart from maps that come from elsewhere: whoever can write there decides what is signed.
+- Signing compares the map's runtime with the staged library, so the signing machine needs the same bytes. Building the same source again can change the hash.
+- `tools/mapshape.py` knows no `runtime` part, so the usual ways to sign refuse such a map. `sign MAP --unchecked` signs one by hand.
+- A client checks the signature and the map's target first, then the runtime's target, size and digest. A map with a wrong runtime is refused; a map without one is fine. Checking never loads the library. An Apple host has to embed and sign its framework when it is built.
+- Uploading an empty index fails.
 
 ## `tools/discord_manifests.py`
 
@@ -123,7 +119,7 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 - **`sign`** signs the map with Ed25519, after the same check as the pipeline's `sign` (below); `--unchecked` leaves it out.
   - The private key is a base64 32-byte seed, read from `--key FILE` or the `CINDER_MAP_SIGNING_KEY` environment variable (a CI secret later).
-  - The real key is stored only on the map build machine, protected for the job's user (`key-setup`, [map-schedule.md](map-schedule.md)). It is never written anywhere in the repo.
+  - The real key is the maintainer's, who signs by hand. It is stored only if the automatic signer gets one, and then protected for that signer's user (`key-setup`, [map-schedule.md](map-schedule.md#a-stored-key)). The job that makes maps never has it, and it is never written anywhere in the repo.
   - Its public half is `PUBLIC_KEY` in `patcher/map_pubkey.py` (`JWzcF4OamjkgA2olQrE8dghVTnYNe65knRUFEXcGUGY=`).
 - **`debug`** writes the commented debug copy of a map (below); `build -o <name>.json` writes it too.
 - **`verify-signature`** checks the signature against `--pubkey`, or by default against `PUBLIC_KEY` in `patcher/map_pubkey.py`. It exits 0 when the signature is valid, 1 when it isn't, and 2 when there is no key.
@@ -144,12 +140,14 @@ python tools/patchmap.py debug <map.json> [--folder <patched folder>] [-o out.de
 
 ## Making maps: `tools/mappipeline.py`
 
-Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli`.
+To make the maps of every build at once, with one table at the end, use [`tools/allmaps.py`](all-maps.md). It is built on this script.
+
+Maps are made on a build machine, not in GitHub Actions. The script is plain Python and runs on any host OS (Windows, Linux or macOS): no tar, 7z or other host tools, host paths through `os.path` only, map paths always with `/`. The win scan needs `patcher/requirements-scan.txt`, the linux scan needs `cinder-scan` or those same packages (below), and `fetch` needs `brotli` 1.2 or newer.
 
 ```
 python tools/mappipeline.py build <stock phoenix-<build> folder> --channel stable --cinder-min 0.36.0 --out maps/
 python tools/mappipeline.py build <stock phoenix-<build> folder> --platform linux --channel stable --cinder-min 0.36.0 --out maps/
-python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary] [--platforms win,linux] [--keep-downloads]
+python tools/mappipeline.py fetch --out maps/ --work work/ --cinder-min 0.36.0 [--channels stable,ptb,canary] [--platforms win,linux]
 python tools/mappipeline.py sign maps/stable-win-x64-2.0.101989.json
 python tools/mappipeline.py index maps/
 python tools/mappipeline.py status --out maps/ [--channels stable,ptb,canary] [--json]
@@ -173,13 +171,13 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
   - If all of that passes, the status is `verified-static`. Otherwise it is `experimental`. `checks.static` says which, and why. `build` exits 1 when the gate fails.
 - **Output:** `<out>/<channel>-<platform>-<arch>-<build>.json` (unsigned), its `.debug.jsonc` and `<out>/index.json`. The index lists each map's name, discord, status, cinder_min, checks, whether it is signed, and its sha256. A signed map is never overwritten.
 - **`fetch`** asks Discord's manifest feed (`tools/discord_manifests.py`) for the latest build of every channel, platform and arch it serves. For each target an adapter can scan, and that has no map in `--out` yet, it:
-  - downloads the full `.distro` and checks its sha256;
-  - unpacks it in Python (a brotli tar; the app is under `files/`) into `<work>/stock/<platform>-<arch>/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
+  - downloads the full `.distro` and checks its sha256 ([what it doesn't trust](all-maps.md#what-it-doesnt-trust));
+  - unpacks it in Python (a brotli tar; the app is under `files/`) into a new folder of this run, `<work>/run-<random>/<channel>-<platform>-<arch>-<build>/stock/<Discord|DiscordPTB|DiscordCanary>/phoenix-<build>`;
   - builds the map.
   - A target no adapter can scan is listed as `not scannable: <why>`, and one that fails as `failed: <error>`. Neither stops the run.
-  - `--platforms` limits the run to some platforms. `--keep-downloads` keeps each `.distro` in `<work>/downloads` and reuses it on the next run while its sha256 still matches the feed (otherwise it is deleted once unpacked).
+  - `--platforms` limits the run to some platforms. Packages stay in `<work>` and are used again while their sha256 still matches the feed. Nothing in `<work>` is deleted; [Disk space](map-schedule.md#disk-space) says how to free it.
 - **Timing:** `fetch` and `build` print one stderr line per phase as it ends, `time: <channel>-<platform>-<arch>-<build> <phase> 12.3 s`, for the feed poll, `download` (with its size in MB, or `cached`), `unpack`, `scan`, `map + static gate` (with the symbol and field counts) and each target's `total`. The run ends with `time: fetch total … s, peak RAM … MB`: the peak working set of the process on Windows (with psutil installed; the win scan runs in that process), elsewhere the larger of the process's and its largest child's (cinder-scan) peak RSS.
-- **Signing on a schedule:** `tools/mapjob.py` runs fetch, signs what passed the static gate with a key stored on the build machine (`key-setup`, `sign --all --key-store`) and publishes: see [map-schedule.md](map-schedule.md).
+- **On a schedule:** `tools/mapjob.py` runs fetch as a user without the signing key, and leaves the maps unsigned. Signing is done by hand. `tools/mapsign.py` can do it, and is switched off: see [map-schedule.md](map-schedule.md).
 - **`sign`** by hand is the maintainer's step.
   - It asks for the map signing password, without echo. The key stays in memory.
   - It writes the signed map only if the key is `PUBLIC_KEY` in `patcher/map_pubkey.py` and the new signature verifies. Then it updates the index.
@@ -209,7 +207,7 @@ the symbols each one lacks: the maps to rebuild. It reads only the maps and `pat
 
 ### The osx and ios adapters
 
-Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which is the shared `native_anchors` rules plus arm64 locators, and `patcher/mac_ui_symbols.py`. Their maps include the runtime, symbols and fields. For both platforms `edits` is empty, and the binary's `patched_sha256` is its `stock_sha256`. Packaging the runtime is a separate step from running it.
+Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which is the shared `native_anchors` rules plus arm64 locators, and `patcher/mac_ui_symbols.py`. Their maps are symbols and fields only: `edits` is empty, and the binary's `patched_sha256` is its `stock_sha256`.
 - **`read_sections`:** the Mach-O's file-backed segments, with RVAs counted from `__TEXT`'s vmaddr as `macho.py` counts them. The gate checks the heads against those segments.
 - **osx:**
   - Exe: `Discord.app/Contents/MacOS/Discord`, from the osx-arm64 `.distro` (`Discord PTB` and `Discord Canary` in both places on those channels); the unpack keeps it and `Info.plist`.
@@ -218,7 +216,7 @@ Both scan an arm64 Mach-O with the mac finders: `patcher/mac_symbols.py`, which 
   - Exe: `Payload/Discord.app/Frameworks/PhoenixFatClient.framework/PhoenixFatClient` in a decrypted IPA.
   - `unpack` reads the IPA (a zip) in Python and keeps only that binary and `Payload/Discord.app/Info.plist`.
   - The stock folder is named `phoenix-<app version>`, for example `phoenix-359.0`. The app's `CFBundleVersion` becomes the map's `discord.app_build`. A map is keyed by the app version (its name), that build, and the binary's sha256 (`files`).
-  - The [iOS framework](../runtime/platform/ios/README.md) runs local draft plugins without requiring host symbols. Its arm64 device binary is packaged as `CinderRuntime`. A macOS or simulator binary is rejected.
+  - The [iOS framework](../runtime/platform/ios/README.md) runs local draft plugins without requiring host symbols. A map can carry its arm64 device binary, `CinderRuntime` ([above](#bundling-a-runtime)). A macOS or simulator binary is rejected.
   - The mobile client has no gpui UI, so the desktop UI symbols are listed in `missing`. Since 359.0 iOS also ships a Phoenix UI. It draws with UIKit views through a Swift host, and Cinder hooks that host without symbols (see the [iOS README](../runtime/platform/ios/README.md#how-the-phoenix-hooks-work)).
 - `macho.py` also looks for strings in `__RODATA`, where the iOS framework keeps them. `mac_symbols.build_map_binary(path, version)` scans a bare Mach-O.
 
@@ -256,7 +254,7 @@ Android's Phoenix is the same Rust core, built as an arm64 ELF: `lib/arm64-v8a/l
 
 ### The linux adapter
 
-Linux preloads the runtime. Its map includes the runtime, symbols and fields. `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
+Linux never patches the Phoenix binary (the runtime is preloaded), so a linux map is symbols and fields only: `edits` is empty, and `files` has one entry, `bin/discord-phoenix`, whose `patched_sha256` is its `stock_sha256`. `patcher/linux.py` takes such a map for a binary with that sha256 (it matches the entry by the file's name, `discord-phoenix`).
 
 - **Unpack:** the linux-x64 `.distro` is a brotli tar like Windows'. Only `files/bin/discord-phoenix` is written, matched exactly (so a case variant never lands on it on a case-insensitive host). Links are skipped and never followed: a binary that is a symlink or hardlink in the tar leaves no binary, and the scan says so. Absolute paths, `..`, empty parts and drive letters are never written.
 - **Scan:** `cinder-scan scan bin/discord-phoenix --out … --errors … --sha256 … --progress` when the host has it, else `patcher/phxpatch.py`'s Linux finders in this Python, as `linux.py` runs them (they need numpy, capstone and pefile: `patcher/requirements-scan.txt`). The two write the same map for a build (`scanner/tests/golden.sh`).
@@ -290,7 +288,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   - `result` is `pass` only when every file matches and every check passed. `attest` exits 1 otherwise, and writes the attestation anyway, as a record of the failure.
 - **`promote`** checks the attestation against the map and writes it with `"status": "verified"` and `checks.live` (`result`, `by`, `cinder`, `when`, the checks as one string, and the attestation's sha256). Only a `verified-static` map can be promoted.
   - The status is part of the signed bytes, so promotion comes before signing. A signed map is never rewritten: with one, `--out` must be another folder, and the promoted map there is unsigned until it is signed again. The folder's `index.json` is rewritten.
-- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it. Signing (`sign MAP` by hand, `sign --all`, the stored key and the scheduled job) and `publish` refuse a `verified` or `supported` map without one, so a status that was only typed in never gets signed or served; the job reports such a map as a problem (exit 2).
+- `mapverify.live_ok(m)` says whether a map's `verified` or `supported` status has a passing `checks.live` behind it. `sign MAP`, `sign --all` (both also with a stored key) and `publish` refuse a `verified` or `supported` map without one, so a status that was only typed in never gets signed or served; `sign` then exits 1. The automatic signer (`tools/mapsign.py`) signs only `verified-static` maps, and the scheduled job signs nothing.
 - An attestation (`<name>.live.json`) can sit next to its map: `index.json`, `sign --all`, the job and `publish` skip it (and any other JSON that isn't a map), and it is never uploaded.
 - Tests: `tools/test_mapverify.py`, with made-up attestations (no live run).
 
@@ -302,7 +300,7 @@ python tools/mappipeline.py promote <map.json> --attestation <name>.live.json [-
   1. `CINDER_MAP_URL`, when it names one map (a URL ending in `.json`, or a file) or a folder of maps.
   2. The release's `maps/` folder: next to Cinder.exe on Windows, the bundle's `maps/` on Linux.
   3. `<builds>/maps` on Windows, `<data dir>/maps` on Linux. Maps taken from the hosted tree are cached here.
-  4. The hosted map tree (below), `https://cinder.inimi.dev/maps` (`mapapply.DEFAULT_MAP_BASE`), or the base URL `CINDER_MAP_URL` names (an http(s) URL not ending in `.json`). `CINDER_MAP_URL=off` (or `none`, `0`) turns remote maps off; the local folders are still read.
+  4. The hosted map tree (below), `https://cinder.inimi.dev/maps` (`mapapply.DEFAULT_MAP_BASE`), or the base URL `CINDER_MAP_URL` names (an https URL not ending in `.json`; http only for 127.0.0.1 and localhost, for tests). `CINDER_MAP_URL=off` (or `none`, `0`) turns remote maps off; the local folders are still read.
 
   In a folder, a map is named `<channel>-<platform>-<arch>-<build>.json`. A map `CINDER_MAP_URL` names is taken as it is. Otherwise the best local map is compared with the hosted one, which is taken only when it supersedes the local map ([below](#stale-maps)). If the index gives the local map's own sha256, nothing is downloaded; if the server can't be reached, the local map is used. Both installers look for a map only when a Discord build or the patcher is new to them (Windows: the build step; Linux: when the binary's symbols aren't cached), so the hosted tree is asked once per Discord or Cinder update, and now and then while the map is stale.
 - **A map is applied only when**:
@@ -357,10 +355,10 @@ maps/<channel>-<platform>-<arch>-<build>.json      signed maps only, byte for by
   - A map older than the one in the tree (`made`) is not copied over it, so the job's `maps/` folder can't undo a rebuild.
   - Maps already in the tree stay, so clients on older Discord builds keep finding theirs; a map in the tree that no longer passes those checks is left out of the index.
   - `index.json` is written last, and `--to` copies the maps first and `index.json` last (rsync when the host has it, else scp), so the server never has an index naming a map it doesn't have. It sends only `index.json` and the maps it lists, each checked again (sha256 as indexed, signed with the key) into a staging folder first; anything else left in the tree, such as a map `publish` refused, stays behind, and an index that doesn't check stops the upload before anything is sent. Nothing is deployed unless `--to` is given.
-  - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "runtime", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`. The pipeline's own `<out>/index.json` has the same entries.
+  - `index.json` (format 1): `{"format": 1, "maps": [{"name", "discord", "status", "cinder_min", "checks", "signed", "sha256", "files": {file: stock_sha256}}]}`, and `runtime` (without its bytes) for a map that has one. The pipeline's own `<out>/index.json` has the same entries.
 - **The client** (`mapapply.find_map(..., hosted=True, cache_dir=…)`, used by `update.try_map` and `linux.map_symbols`):
   - It reads `<base>/index.json`, then the map for this Discord: on Windows `map_name` of the build, channel, platform and arch, if the index lists it as signed; on Linux, which doesn't know the build or channel, the signed entries for its platform and arch whose `files` give the binary's sha256 (at most 3, newest first).
   - The index isn't signed and is only a hint. Map names are rebuilt from the index entry's `discord` values (lowercase letters, digits, `.` and `_` only), never taken as paths; the downloaded map's sha256 must be the index's; and the map is then checked exactly like a local one (signature, `discord` block, and for Linux the binary's hash), and its `discord` block must give the name it was served under.
-  - Everything is read in a background thread that is given up after `HOSTED_DEADLINE` (5 s) in all, DNS included, with at most 1 MiB for the index and 16 MiB for a map. Any error (no network, DNS, TLS, HTTP 404/500, a bad index) just means no hosted map.
+  - Everything is read in a background thread that is given up after `HOSTED_DEADLINE` (5 s, on Windows 20 s, where a scan takes minutes) in all, DNS included, with at most 1 MiB for the index and 16 MiB for a map. Any error (no network, DNS, TLS, HTTP 404/500, a bad index) just means no hosted map.
   - A hosted map that passes, and supersedes the local one if there is one, is written to the local cache (`<builds>/maps` or `<data dir>/maps`) as `map_name`, where the next lookup finds it. Only the verified bytes are written.
 - Tests: `patcher/tests/test_hosted_maps.py` and `tools/test_mappublish.py` serve their tree from 127.0.0.1; `patcher/tests/conftest.py` turns the default server off for every other test.

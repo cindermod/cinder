@@ -2,6 +2,7 @@
 what `open` gets. Only temp dirs and fake files; nothing is built or started. Runs anywhere:
 `python -m pytest launcher/tests/test_cinder_mac.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import hashlib, json, os, plistlib, sys
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -266,14 +267,6 @@ def test_check_update_runs_the_saved_installer_once(tmp_path):
     cm.check_update(str(script), runner)
     assert calls == [(["/bin/sh", str(script), "--check-update", "--gui"], "1")]
 
-if __name__ == "__main__":   # without pytest
-    import inspect, pathlib, tempfile
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")
-             and "monkeypatch" not in inspect.signature(f).parameters]   # those need pytest
-    for n, f in tests:
-        f(*([pathlib.Path(tempfile.mkdtemp())] if inspect.signature(f).parameters else []))
-    print(f"{len(tests)} passed")
-
 
 # ---------------------------------------------------------------- one Discord (takeover)
 
@@ -412,3 +405,12 @@ def test_install_sh_knows_the_permission_wait():
     sh = open(os.path.join(os.path.dirname(__file__), "..", "..", "install", "install.sh"), encoding="utf-8").read()
     assert f'MAC_WAIT_TEXT="{cm.WAIT_TEXT}"' in sh
     assert f"MAC_WAIT_SECONDS={cm.WAIT_SECONDS}" in sh
+
+
+if __name__ == "__main__":   # without pytest
+    import inspect, pathlib, tempfile
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_")
+             and "monkeypatch" not in inspect.signature(f).parameters]   # those need pytest
+    for n, f in tests:
+        f(*([pathlib.Path(tempfile.mkdtemp())] if inspect.signature(f).parameters else []))
+    print(f"{len(tests)} passed")

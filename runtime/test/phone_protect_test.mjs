@@ -20,7 +20,7 @@ async function begin({ plugins = ["anonymiseFileNames"], settings = {}, ...optio
         p, server, sent, toasts, rest,
         listen: f => events.addMessagePreSendListener(f), listenEdit: f => events.addMessagePreEditListener(f),
         // One that protects something, as a plugin of its own.
-        protect(name, more) { const plugin = p.C.definePlugin({ name, description: "", authors: [], protects: "x", ...more }); plugin.started = true; for (const h of p.C.pluginHooks) if (h.start) p.C.runAs(name, h.start, h, plugin); return plugin; },
+        protect(name, more) { const plugin = p.C.definePlugin({ name, description: "", authors: [], protects: "x", required: true, ...more }); p.C.syncOne(name); return plugin; },
         // What goes out: { text, names, options } or "held".
         async send(content, files = [{ filename: MINE }], options = {}) {
             const n = sent.length;

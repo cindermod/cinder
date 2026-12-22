@@ -3,7 +3,7 @@
   python installer/build.py            (runtime\\build.cmd must have built runtime\\out\\vpcore.dll)
 
 Steps: draw the icon, freeze launcher/cinder.py with the patcher into Cinder.exe (PyInstaller,
-one folder, no console), add vpcore.dll next to it, pack that folder into payload.bin (format in
+one folder, no console), add vpcore.dll and the licenses (licenses.py) next to it, pack that folder into payload.bin (format in
 installer.cpp), then compile installer.cpp with the payload, version and icon as resources.
 Needs: pip install -r installer/requirements-build.txt (checked first); MSVC (vcvars64).
 brotli: Cinder.exe --expand-brotli unpacks Discord's package for install.ps1 on a Windows
@@ -80,6 +80,17 @@ def need_brotli():
         sys.exit("the brotli module is missing (pip install brotli): Cinder.exe --expand-brotli needs it")
 
 
+def check_truststore(app):
+    """The frozen Cinder.exe carries truststore: without it no update check or map download works on a new
+    Windows (patcher/net.py), and nothing would say so."""
+    from PyInstaller.archive.readers import CArchiveReader
+    exe = os.path.join(app, "Cinder.exe")
+    frozen = CArchiveReader(exe).open_embedded_archive("PYZ.pyz").toc
+    missing = [m for m in ("net", "truststore", "truststore._windows") if m not in frozen]
+    if missing:
+        sys.exit(f"{exe} lacks {', '.join(missing)}: https would fail on a new Windows")
+
+
 def check_brotli(app):
     """The frozen app carries brotli's native module (PyInstaller found it through the hidden import)."""
     for root, _, files in os.walk(app):
@@ -99,6 +110,23 @@ def patcher_data():
     return out
 
 
+# Packages PyInstaller would freeze although Cinder never uses them: only optional imports
+# inside numpy (yaml in numpy.__config__.show, charset_normalizer in numpy.f2py) and the standard
+# library and numpy.testing (pywin32: logging.handlers' NTEventLogHandler, which falls back without
+# it, and numpy.testing's memory helper) lead there.
+# requests is not frozen today; it is listed so a future optional import cannot pull it in. tkinter
+# stays: the launcher's dialogs use it.
+EXCLUDED = ("yaml", "requests", "urllib3", "charset_normalizer", "pywintypes", "pythoncom", "win32api",
+            "win32con", "win32evtlog", "win32evtlogutil", "win32pdh", "winerror")
+
+
+def excluded():
+    out = []
+    for name in EXCLUDED:
+        out += ["--exclude-module", name]
+    return out
+
+
 def freeze(icon):
     need_requirements()
     need_brotli()
@@ -109,8 +137,8 @@ def freeze(icon):
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
                     "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
-                    "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519",
-                    *patcher_data(),
+                    "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519", "--hidden-import", "net", "--hidden-import", "truststore",
+                    *patcher_data(), *excluded(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
 
@@ -133,7 +161,6 @@ def pack(folder, path):
 def lzms(raw):
     """Compresses with Windows' own LZMS (cabinet.dll), which the installer undoes with the same API."""
     import ctypes
-    from ctypes import wintypes
     cab = ctypes.WinDLL("cabinet")
     h = ctypes.c_void_p()
     if not cab.CreateCompressor(5, None, ctypes.byref(h)):   # COMPRESS_ALGORITHM_LZMS
@@ -158,15 +185,24 @@ def main():
     draw_icon(icon)
     app = os.path.join(OUT, "pyi", "dist", "Cinder") if "--no-freeze" in sys.argv else freeze(icon)
     check_brotli(app)
+    check_truststore(app)
     shutil.copy2(dll, os.path.join(app, "vpcore.dll"))
+    sys.path.insert(0, HERE)
+    import licenses
+    licenses.write(app)     # in the zip (make_manifest.py --collect) and in CinderInstaller.exe
     n = pack(app, os.path.join(OUT, "payload.bin"))
     raw = open(os.path.join(OUT, "payload.bin"), "rb").read()
+    sys.path.insert(0, os.path.join(REPO, "tools"))
+    from installer_runtime import runtime_stamp
+    payload = b"CNDRLZMS" + struct.pack("<Q", len(raw)) + lzms(raw)
     with open(os.path.join(OUT, "payload.lz"), "wb") as f:
-        f.write(b"CNDRLZMS" + struct.pack("<Q", len(raw)) + lzms(raw))
+        f.write(payload)
+    with open(os.path.join(OUT, "runtime.stamp"), "wb") as f:
+        f.write(runtime_stamp(raw, payload))
     ver = version()
     open(os.path.join(OUT, "version.txt"), "w").write(ver)
     with open(os.path.join(OUT, "installer.rc"), "w") as f:
-        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n')
+        f.write('100 ICON "cinder.ico"\n1 RCDATA "payload.lz"\n2 RCDATA "version.txt"\n3 RCDATA "runtime.stamp"\n')
         f.write('1 24 "../manifest.xml"\n')
     script = os.path.join(OUT, "compile.cmd")
     with open(script, "w") as f:

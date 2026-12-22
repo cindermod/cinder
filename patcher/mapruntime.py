@@ -1,4 +1,5 @@
-"""One self-contained, target-specific Cinder runtime per patch map.
+"""A self-contained, target-specific Cinder runtime inside a patch map. Only maps for iOS are built with one (BUNDLED);
+every other Cinder brings its own runtime, and its maps have none.
 
 The payload is inside the map signature. This module validates data only. It never
 loads a shared library, chooses a download URL or writes to an installation.
@@ -9,6 +10,7 @@ import struct
 
 NAMES = {"win": "vpcore.dll", "linux": "libcinder.so", "android": "libcinder.so",
          "osx": "libcinder.dylib", "ios": "CinderRuntime"}
+BUNDLED = {"ios"}
 MAX_RUNTIME = 12 * 1024 * 1024  # base64 plus JSON must still fit the 16 MiB map limit
 
 
@@ -86,5 +88,12 @@ def unpack(m):
     return data
 
 
+def check(m):
+    """A map without a runtime is fine. One that has it has to have a right one."""
+    if "runtime" in m:
+        unpack(m)
+
+
 def summary(m):
-    return {k: m["runtime"][k] for k in ("platform", "arch", "name", "size", "sha256")}
+    """What the index says about a map's runtime, or None."""
+    return "runtime" in m and {k: m["runtime"][k] for k in ("platform", "arch", "name", "size", "sha256")} or None

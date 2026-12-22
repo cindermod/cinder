@@ -23,6 +23,7 @@ struct PluginOption {
     std::vector<SelectChoice> choices = {}; // Select only
     bool multiline = false;                 // String only: edited in a multi-line box (Vencord's STRING multiline)
     std::vector<double> markers = {};       // Number from a SLIDER: -/+ step between these (sorted); empty = step 1
+    bool unavailable = false;               // of Vencord's, but not on Cinder: always disabled, and its page says so
 };
 
 struct PluginDef {
@@ -60,6 +61,13 @@ struct NativePatch {
 };
 // Runs every registered NativePatch's install() (only the portable ones when portable_only).
 void cinder_install_native_patches(bool portable_only = false);
+#if defined(_M_ARM64)
+// Installs none and logs which plugins' native sides stay off, and why (Windows ARM64).
+void cinder_log_native_patches_skipped(const char* why);
+// Whether a plugin has a native side (a NativePatch or a NativeHelper): Cinder's plugin page says
+// when that is off (Windows ARM64).
+bool cinder_plugin_has_native(const std::string& plugin);
+#endif
 
 // A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's
 // native.ts. The plugin calls it as VencordNative.pluginHelpers.<Plugin>.<name>(...args); fn gets

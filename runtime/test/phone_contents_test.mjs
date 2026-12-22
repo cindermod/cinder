@@ -2,6 +2,7 @@
 // "Message contents"). Everything a message can go through is used here, with the plugins' normal files: the gateway,
 // the chat, a long press, a double tap, sending, editing, the draft, the history and a plugin's own request.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { R, check, done, ok } from "./harness.mjs";
 import { PATH, http } from "./phone_http.mjs";
@@ -156,7 +157,7 @@ const clean = it => [it.p.failed, it.p.log.filter(l => /^(error|warn)/.test(l) &
     check("a message that is sent is among them, and goes out", [calls.includes("message.send message"), it.sent.slice(0, 2)], [true, ["PRIVATE draft", "PRIVATE file"]]);
 }
 {   // ---- the build: whoever reads them has to say so ----
-    const tmp = fs.mkdtempSync(path.join(R, "out-contents-"));
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "cinder-contents-"));
     process.on("exit", () => fs.rmSync(tmp, { recursive: true, force: true }));
     let n = 0;
     const build = async fields => {

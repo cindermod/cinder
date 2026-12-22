@@ -3,13 +3,13 @@
     python tools/patchmap.py build <patched folder> --platform win --arch x64 --channel stable
                                    --cinder-min 0.36.0 [--status supported|experimental] [-o map.json]
     python tools/patchmap.py verify <map.json> <install folder> [--exe Discord.exe|DiscordPTB.exe|DiscordCanary.exe]
-    python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json]
+    python tools/patchmap.py sign <map.json> [--key FILE] [-o signed.json] [--unchecked]
     python tools/patchmap.py verify-signature <map.json> [--pubkey BASE64]
 
 A map (format 1, docs/patch-maps.md, issue #173) says exactly what Cinder does to one Discord
 build on one platform and arch: the files' stock and patched hashes, every byte edit (with the
 original bytes, so it doubles as the unpatch record), the symbols with the first bytes of each
-function, the fields, what is missing and a target-specific runtime from CINDER_RUNTIME_DIR. `build` reads the folder's build.json and
+function, the fields, what is missing and, for iOS, the runtime staged in CINDER_RUNTIME_DIR. `build` reads the folder's build.json and
 vp-symbols.json, which the patcher writes, with "signature": null. `sign` signs signing_bytes()
 (the map without "signature", as canonical JSON) with Ed25519: the private key is a base64 32-byte
 seed, from --key FILE or the CINDER_MAP_SIGNING_KEY environment variable. `verify-signature` checks
@@ -145,9 +145,9 @@ def runtime_for(platform, arch):
 
 def check_release(m):
     """Never let an unsigned input choose the executable that the signer approves."""
-    mapruntime.unpack(m)
+    mapruntime.check(m)
     d = m["discord"]
-    if m["runtime"] != runtime_for(d["platform"], d["arch"]):
+    if "runtime" in m and m["runtime"] != runtime_for(d["platform"], d["arch"]):
         raise ValueError("runtime changed since the map was built; rebuild and retest")
     check_size(m)
 
@@ -207,15 +207,18 @@ def build_map(folder, platform, arch, channel, cinder_min, status="experimental"
         "status": status,
         "discord": {"build": build, "platform": platform, "arch": arch, "channel": channel},
         "cinder_min": cinder_min,
-        "runtime": runtime_for(platform, arch),
         "files": files,
         "edits": edits,
         "symbols": symbols,
         "fields": vp.get("fields", {}),
         "missing": missing,
+        # when the finders ran. Signed: it says which of two maps for a build is newer (mapapply.supersedes)
+        "made": int(os.path.getmtime(os.path.join(folder, "build.json"))),
         "checks": checks or {},
         "signature": None,
     }
+    if platform in mapruntime.BUNDLED and runtime_path(platform, arch).is_file():
+        m["runtime"] = runtime_for(platform, arch)
     check_size(m)
     check_plain(m)        # the canonical JSON rule: ASCII keys and strings, ints, lists, objects, null
     return m
@@ -283,7 +286,7 @@ def verify(m, install, exe=None, sections=None):
     if m.get("format") != FORMAT:
         return [f"unknown map format {m.get('format')!r}"], states
     try:
-        mapruntime.unpack(m)
+        mapruntime.check(m)
     except ValueError as exc:
         problems.append(str(exc))
     for rel, h in m.get("files", {}).items():
@@ -488,6 +491,9 @@ def main(argv=None):
     sg.add_argument("map")
     sg.add_argument("--key", help=f"file with the base64 private key (default: ${KEY_ENV})")
     sg.add_argument("-o", "--out", help="write here instead of over the map")
+    sg.add_argument("--unchecked", action="store_true",
+                    help="sign it although it doesn't look like a map Cinder's tools make (mapshape.py). Only after "
+                         "looking at every edit in it yourself")
     d = sub.add_parser("debug", help="write the commented debug copy (<name>.debug.jsonc) of a map")
     d.add_argument("map")
     d.add_argument("--folder", help="the patcher output folder it came from (adds build.json's edit notes)")
@@ -497,8 +503,15 @@ def main(argv=None):
     vs.add_argument("--pubkey", help="base64 public key (default: patcher/map_pubkey.py)")
     a = ap.parse_args(argv)
     if a.cmd == "sign":
+        import mapshape
         with open(a.map, encoding="utf-8") as f:
-            m = sign_map(json.load(f), load_signing_key(a.key))
+            m = json.load(f)
+        why = None if a.unchecked else mapshape.why_not(
+            os.path.basename(a.map), {**m, "signature": None} if isinstance(m, dict) else m, ("verified-static", "verified", "supported"))
+        if why:
+            print(mapshape.shown(f"{a.map}: {why}: nothing was written"), file=sys.stderr)
+            return 1
+        m = sign_map(m, load_signing_key(a.key))
         with open(a.out or a.map, "w", encoding="utf-8") as f:
             f.write(json.dumps(m, indent=1) + "\n")
         return 0

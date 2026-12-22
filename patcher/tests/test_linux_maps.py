@@ -6,7 +6,8 @@ test_linux_scan.py's.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_maps.py`.
 """
-import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
+import base64, contextlib, hashlib, io, json, os, platform, sys, tempfile, time, unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -14,9 +15,8 @@ sys.path.insert(0, HERE)
 import ed25519  # noqa: E402
 import linux  # noqa: E402
 import map_pubkey  # noqa: E402
-from runtime_samples import sample  # noqa: E402
 import mapapply  # noqa: E402
-from test_linux_scan import runs, setup  # noqa: E402
+from test_linux_scan import runs, runs_scanner, setup  # noqa: E402
 
 SEED = hashlib.sha256(b"made-up test key, not Cinder's").digest()
 PUB = base64.b64encode(ed25519.public_key(SEED)).decode()
@@ -34,7 +34,6 @@ def linux_map(phoenix, **over):
     """A signed Linux map for phoenix's binary, with over applied before signing."""
     m = {"format": 1, "status": "supported",
          "discord": {"build": "2.0.101989", "platform": "linux", "arch": "x64", "channel": "stable"},
-         "runtime": sample("linux"),
          "cinder_min": "0.36.0",
          "files": {os.path.basename(phoenix): {"stock_sha256": linux.sha256_file(phoenix),
                                                "patched_sha256": linux.sha256_file(phoenix)}},
@@ -168,6 +167,7 @@ def test_a_map_never_reads_the_scanner():
             linux.sha256_file = real
 
 
+@runs_scanner
 def test_a_cached_map_outlives_a_new_scanner():
     """A new cinder-scan changes the patcher hash (a cached scan rescans); a cached map does not
     depend on the scanner, so it stays, with no scan and no new map lookup."""
@@ -199,6 +199,7 @@ def refused_maps(phoenix):
     }
 
 
+@runs_scanner
 def test_a_refused_map_falls_back_to_the_scan():
     """A map that fails its signature, names another binary or platform, or carries edits is refused
     with the reason logged; cinder-scan runs and the source says so (also from the cache)."""
@@ -220,6 +221,7 @@ def test_a_refused_map_falls_back_to_the_scan():
             assert f"source     {source(root)}" in st and ", scanned " in st, (case, st)
 
 
+@runs_scanner
 def test_a_refused_map_and_a_hung_scan_stop_without_cinder():
     """A refused map, then a scanner that hangs: the timeout stops it, the launcher gets the reason
     (Discord starts without Cinder), and nothing is cached or stamped; no map is claimed."""
@@ -249,6 +251,7 @@ def test_a_refused_map_and_a_hung_scan_stop_without_cinder():
             linux.SCAN_TIMEOUT = timeout
 
 
+@runs_scanner
 def test_a_map_after_an_internal_error_ends_the_retry():
     """A scan that failed in itself leaves stamp.retry and no stamp (the next start scans again).
     If a valid map has turned up by then, that start uses it: no scan, stamped, the retry mark gone,
@@ -286,5 +289,8 @@ def test_no_map_and_no_scanner_stops():
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
         if name.startswith("test_"):
-            fn()
+            try:
+                fn()
+            except unittest.SkipTest as e:
+                print("skipped", name, "-", e)
     print("ok")

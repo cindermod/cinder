@@ -14,15 +14,18 @@
 #                       install moves to another Phoenix)
 #   --check-update      is the Discord build installed (or about to be) supported by a Cinder release?
 #                       If not, ask: pause Cinder, skip the Discord update, or uninstall
-#   --mode replace|alongside   opening "Discord" opens Cinder (replace, default), or Cinder is a
-#                       separate app next to stock Discord (alongside)
+#   --mode replace|alongside   opening "Discord" opens Cinder (replace), or Cinder is a separate app
+#                       next to stock Discord (alongside). Without it Linux keeps the last install's
+#                       mode, else takes alongside when a regular Discord app is installed and replace
+#                       when not. macOS asks (replace is the default)
 #   --phoenix PATH      use this Phoenix install
 #   --channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel
 #   --dir DIR           where a downloaded Phoenix goes (Linux; default ~/.local/opt/cinder-phoenix;
 #                       macOS always uses ~/Applications, where Cinder.app looks)
 #   --yes               no questions, take the defaults
 #   --verbose           show every command
-#   --dry-run           show what would happen, change nothing (downloads go to a temp folder)
+#   --dry-run           show what would happen, change nothing (it still downloads Cinder and, if needed,
+#                       Discord's app, to check them: into a temp folder, and says so first)
 #   --window            Linux: the install in windows (zenity) instead of a terminal: the question,
 #                       a progress window and the result. The cinder-setup package's menu entry runs it
 #
@@ -40,6 +43,7 @@ CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with --channel).
 DOWNLOAD_PHOENIX_ALLOWED=1
 DISCORD_API=https://discord.com/api/updates/distributions/phoenix/manifests/latest
+CHECK_NET_SECS=10   # what a launcher's --check-update may spend on the network before Discord starts
 
 main() {
    set -u
@@ -88,24 +92,24 @@ main() {
    detect_system
    case $action in
       install | repair | update) do_install ;;
-      uninstall) do_uninstall ;;
+      uninstall) do_uninstall || exit 1 ;;
       check) do_check_update ;;
    esac
 }
 
 usage() {
    cat <<'EOF'
-Cinder installer (Linux and macOS)
+Cinder installer (Linux and macOS) for Discord plugins
 
   sh install.sh [--mode replace|alongside] [--phoenix PATH] [--channel stable|ptb|canary] [--dir DIR]
   sh install.sh --update | --repair | --check-update
   sh install.sh --uninstall [--purge] [--keep-phoenix]
 
-  --mode replace     opening Discord opens Cinder (menu entry, discord:// links, `discord` command;
-                     on macOS the Dock tile, links and login item). The default.
-  --mode alongside   Cinder is its own app; stock Discord stays as it is
+  --mode replace     launch Discord with Cinder from the menu, discord:// links or the `discord` command.
+                     On macOS this applies to the Dock, links and login item.
+  --mode alongside   open Cinder separately and keep your usual Discord shortcuts
   --yes              no questions (defaults), --verbose every command, --dry-run change nothing
-  --window           Linux: install in windows (zenity), no terminal needed
+  --window           use the Linux graphical installer (zenity) without a terminal
   CINDER_BASE_URL    where releases come from (now: see the top of this script)
   CINDER_ALLOW_LOCAL=1  testing only: CINDER_BASE_URL may be a local release folder
 EOF
@@ -119,6 +123,8 @@ ui_setup() {
    # Recording the screen in tests (install/tests/record.py): draw as on a terminal.
    [ -n "${CINDER_TEST_TTY:-}" ] && [ -n "$dry_run" ] && tty_out=1 unicode=1
    if [ -z "$yes" ] && (exec 3<>/dev/tty) 2>/dev/null; then tty_in=1; fi
+   # Tests (install/tests/run_sh.sh): take the defaults, also when a developer runs them in a terminal.
+   [ -n "${CINDER_TEST_NO_TTY:-}" ] && [ -n "$dry_run" ] && tty_in=
    [ -n "$tty_out" ] && [ -z "${NO_COLOR:-}" ] && color=1
    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8* | *utf8* | *UTF8* | *utf-8*) unicode=1 ;; esac
    [ "$(uname -s 2>/dev/null)" = Darwin ] && unicode=1
@@ -149,6 +155,7 @@ cleanup() {
    # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
+   [ -n "${cu_say:-}" ] && kill "$cu_say" 2>/dev/null
    # A step still running (Ctrl-C, or a kill): it runs in the background, where a script's jobs
    # ignore SIGINT, so it would go on installing (and its download, unpack or linux.py with it).
    if [ -n "${step_pid:-}" ]; then
@@ -158,7 +165,7 @@ cleanup() {
    fi
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
-   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || rm -rf "$state_dir/.brotli-venv"
+   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || remove_brotli_venv
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -176,22 +183,90 @@ kill_tree() {
    return 0
 }
 
+# The log on stdin without what nobody should share when they ask for help: what follows the site in an address, the
+# user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py, for lines of this script. LC_ALL=C: a
+# byte that isn't UTF-8 must not stop it.
+clean_log() {
+   LC_ALL=C sed -E -e 's!([A-Za-z0-9+.-][A-Za-z0-9]:(\\*/){2})([^[:space:]/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(:[0-9]+)?)[^[:space:]"<>`]*!\1\4!g' \
+      -e 's!([A-Za-z0-9+.-][A-Za-z0-9]%(25)*3[Aa](%(25)*2[Ff]){2})[^[:space:]"<>`]*!\1!g' \
+      -e 's!((:|[/\\][A-Za-z])[/\\]+[Uu][Ss][Ee][Rr][Ss][/\\]+|\\[/\\]*[Uu][Ss][Ee][Rr][Ss][/\\]+|/[/\\]*[Uu][Ss][Ee][Rr][Ss]\\[/\\]*)[^\\/:"<>|]+!\1~!g' \
+      -e 's!(/+Users/+|/+home/+)[^\\/:"<>|[:space:]]+!\1~!g' -e 's!(^|[^0-9.]|[^0-9][.])([1-9][0-9]{15,})!\1:id!g'
+}
+
+# People can put anything where a log is expected: a link to another file, a second name of one (a hard link), a folder.
+# A shell can't look at a file and write to the same one, so it never writes to a log at all: it makes a new file beside
+# it and gives that the log's name. Renaming replaces the name and never follows it, so nothing behind it is touched even
+# if somebody swaps it in between. plain_log keeps what isn't a plain file with one name just where it is.
+# (open_log in patcher/buildinfo.py. This runs before there is a Python.)
+plain_log() {
+   if [ ! -e "$1" ] && [ ! -L "$1" ]; then return 0; fi
+   [ -w "$1" ] && [ -n "$(find "$1" -prune -type f -links 1 2>/dev/null)" ]   # (renaming could replace a read-only one)
+}
+# put_log FILE: stdin becomes this log.
+put_log() {
+   put_tmp=$(mktemp "$(dirname "$1")/.log.XXXXXX" 2>/dev/null) || return 1
+   if cat >"$put_tmp" 2>/dev/null && plain_log "$1" && mv -f "$put_tmp" "$1" 2>/dev/null; then return 0; fi
+   rm -f "$put_tmp"
+   return 1
+}
+
+# The first line of every log says what isn't in it. One that Cinder wrote before that line was there is started
+# again, and one that begins like nothing Cinder ever wrote is somebody else's: it stays as it is (restart_old_logs in patcher/buildinfo.py). Only in a folder of the user's own; it may be a link to one.
+# Never in the folders inside it (ptb, canary): this script writes no log there, and a link could lead anywhere.
+log_note="Cinder's log (2). "
+# log_start FILE: "now" (begins with that line), "older" (as Cinder's logs did before), "empty" or "foreign".
+# As log_start in patcher/buildinfo.py, with the cases in runtime/test/log_starts.json.
+log_start() {
+   [ -s "$1" ] || { echo empty; return 0; }
+   head -c 4096 "$1" 2>/dev/null | tr -d '\000\r' | LC_ALL=C awk -v name="${1##*/}" -v note="$log_note" '
+      BEGIN { d = "[0-9]"; dd = d d; day = dd dd "-" dd "-" dd; time = dd ":" dd ":" dd
+              launcher = "^" day " " time "," dd d " "
+              shape = name ~ /^(vpcore|cinder)[.]/ ? "^" time "[.]" dd d " " : name ~ /^install[.]/ ? "^===== " day "T" time "  install[.]" : launcher }
+      NR == 1 { sub(/^\357\273\277/, "") }
+      /^[ \t]*$/ { next }
+      !seen { seen = 1
+         if (index($0, "Cinder\047s log") == 1) { said = index($0, note) == 1 ? "now" : "older"; exit }
+         if ($0 ~ shape) { said = "older"; exit }
+         if (name !~ /^launcher[.]/) { said = "foreign"; exit } }
+      $0 ~ launcher || /^(cinder: |Cinder: |Cinder |Discord .* Cinder)/ { said = "older"; exit }
+      END { print said ? said : seen ? "foreign" : "older" }'
+}
+restart_old_logs() {
+   [ -O "$1" ] || return 0
+   for old_log in vpcore cinder launcher redirect install; do
+      for old_log in "$1/$old_log.log" "$1/$old_log.log.1"; do
+         [ -s "$old_log" ] && plain_log "$old_log" || continue
+         [ "$(log_start "$old_log")" != older ] || first_line | put_log "$old_log"
+      done
+   done 2>/dev/null
+   return 0
+}
+first_line() { printf '%sNo names, texts, links or ids\n' "$log_note"; }
+
 # Every run's log goes on the end of install.log in the state folder, under a header line
 # (install.log.1 holds the older runs once it passes 1 MB). A finished uninstall took install.log
 # away with the rest and adds nothing. A dry run keeps only its own log, in the temp folder.
 keep_run_log() {
    [ -n "${log:-}" ] && [ -s "$log" ] || return 0
    if [ -n "${dry_run:-}" ]; then
-      cp "$log" "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" 2>/dev/null
+      { first_line; clean_log <"$log"; } | put_log "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}"
       return 0
    fi
    [ -n "${state_dir:-}" ] || return 0
    [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
    mkdir -p "$state_dir" 2>/dev/null || return 0
+   restart_old_logs "$state_dir"
    kept=$state_dir/install.log
-   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
+   if ! [ -O "$state_dir" ] || ! plain_log "$kept" || [ "$(log_start "$kept")" = foreign ]; then
+      printf '  This run is not logged: %s is not a log of Cinder. Move away what is there.\n' "$kept" >&2
+      return 0
+   fi
+   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ] && plain_log "$kept.1" && [ "$(log_start "$kept.1")" != foreign ]; then mv -f "$kept" "$kept.1"; fi
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
-   { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } >>"$kept" 2>/dev/null
+   {
+      if [ -s "$kept" ]; then cat "$kept"; else first_line; fi
+      { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log
+   } 2>/dev/null | put_log "$kept"
    return 0
 }
 
@@ -235,13 +310,25 @@ cols() {
 }
 
 banner() {
-   [ -n "$tty_out" ] || { say "Cinder installer"; return; }
+   [ -n "$tty_out" ] || { say "Cinder installer for Discord plugins"; return; }
    printf '\n'
    printf '   %s    )%s\n' "$c_flame" "$c_reset"
    printf '   %s   ) \\%s    %sCinder%s\n' "$c_flame" "$c_reset" "$c_bold$c_ember" "$c_reset"
    printf '   %s  / ) (%s   %splugins for Discord'"'"'s new desktop app%s\n' "$c_ember" "$c_reset" "$c_dim" "$c_reset"
    printf '   %s  \\(_)/%s   %s%s%s\n' "$c_ember" "$c_reset" "$c_dim" "$1" "$c_reset"
    printf '\n'
+}
+
+# cinder_cmd: what starts Cinder in this user's terminal (Linux): `cinder`, or its full path when the folder
+# is not on PATH (often so until the next login) or another program of that name comes first.
+cinder_cmd() {
+   [ "$os" = linux ] || { printf cinder; return 0; }
+   case ":$PATH:" in
+      *":$bindir:"*)
+         cc_is=$(command -v cinder 2>/dev/null)
+         case $cc_is in '' | "$bindir/cinder") printf cinder; return 0 ;; esac ;;
+   esac
+   printf '%s/cinder' "$(tilde "$bindir")"
 }
 
 # A path for a command line a person can paste: ~/"rest" (the ~ outside the quotes expands).
@@ -635,7 +722,7 @@ scan_end() {
       )
    elif [ -n "$scan_req" ]; then
       se_1="$c_warn! Some of Cinder's features are off on this version of Discord$c_reset $c_dim(found $scan_found of $scan_total functions)$c_reset"
-      se_rest="      ${c_dim}details: cinder --status$c_reset"
+      se_rest="      ${c_dim}details: $(cinder_cmd) --status$c_reset"
    else
       se_1="$c_ok$g_ok$c_reset Cinder works with this version of Discord $c_dim(found $scan_found of $scan_total functions)$c_reset" se_rest=
    fi
@@ -739,7 +826,12 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
-   need curl || need wget || die "needs curl or wget"
+   if ! need curl; then
+      need wget || die "needs curl or wget"
+      # (an uninstall downloads nothing)
+      [ "$action" = uninstall ] || wget_fits ||
+         die "this wget can't be limited to https with TLS 1.2 or newer. Install curl or GNU Wget 1.16.1 or newer, then run this again"
+   fi
    if command -v sha256sum >/dev/null 2>&1; then sha_cmd=sha256sum
    elif command -v shasum >/dev/null 2>&1; then sha_cmd="shasum -a 256"
    else die "needs sha256sum or shasum"; fi
@@ -886,8 +978,88 @@ fetch() {
       return
    fi
    vlog "GET $f_url"
+   if [ -n "${net_by:-}" ]; then   # a launcher waits (do_check_update): retries and all, done by then
+      f_left=$((net_by - $(date +%s)))
+      [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+      if need curl; then
+         by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
+      else wget_https "$f_url" "$f_dest"; fi
+      return
+   fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
-   else wget -q --https-only -O "$f_dest" "$f_url"; fi
+   else wget_https "$f_url" "$f_dest"; fi
+}
+
+# wget_https URL DEST: only follows https redirects, as curl does with --proto-redir. wget takes one step
+# at a time (--max-redirect=0) and says with -S where the next one is: its --https-only doesn't count for redirects.
+# In wget2 (Fedora's wget) it does, and -S says nothing about a redirect without a text, so wget2 follows them itself.
+# People share the log, so only the status and the site a redirect leads to go into it.
+wget_https() {
+   wh_url=$1 wh_n=0 wh_steps="-S --max-redirect=0"
+   case $(wget --version 2>/dev/null) in *"GNU Wget2"*) wh_steps="--max-redirect=10 --no-metalink" ;; esac
+   wh_tls=$(wget_tls)
+   : >"$2" || return 1   # (nothing old may look like the answer)
+   while [ "$wh_n" -lt 10 ]; do
+      wh_n=$((wh_n + 1))
+      if [ -n "${net_by:-}" ]; then
+         wh_left=$((net_by - $(date +%s)))
+         [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+         by_deadline wget -q --https-only --secure-protocol="$wh_tls" $wh_steps --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
+      else wget -q --https-only --secure-protocol="$wh_tls" $wh_steps -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+      wh_rc=$?
+      LC_ALL=C sed -n 's!^ *\(HTTP/[0-9.]\{1,3\} [0-9]\{3\}\).*!\1!p' "$work/wget.txt" >>"$log"
+      wh_to=$(tr -d '\r' <"$work/wget.txt" | LC_ALL=C sed -n 's/^ *[Ll][Oo][Cc][Aa][Tt][Ii][Oo][Nn]: *\([^ ]*\).*/\1/p' | tail -n 1)
+      rm -f "$work/wget.txt"
+      if [ "$wh_rc" = 0 ]; then
+         [ -s "$2" ] && return 0
+         vlog "nothing came: an empty file, too many redirects or one that isn't https"   # (no error for wget2)
+         return 1
+      fi
+      case $wh_to in
+         '') vlog "wget ended with $wh_rc"; return "$wh_rc" ;;
+         https://*) wh_url=$wh_to ;;
+         //*) wh_url=https:$wh_to ;;
+         /*) wh_host=${wh_url#https://} wh_url=https://${wh_host%%/*}$wh_to ;;
+         *) wh_to=$(web_site "$wh_to"); vlog "redirected to ${wh_to:-another address} (not https)"; return 1 ;;
+      esac
+      vlog "redirected to $(web_site "$wh_url")"
+   done
+   vlog "too many redirects"
+   return 1
+}
+
+# web_site URL: only its scheme, name and port. Nothing for an address without a site.
+web_site() { printf '%s\n' "$1" | LC_ALL=C sed -n 's!^\([A-Za-z]*://\)\([^/?#]*@\)\{0,1\}\([A-Za-z0-9.-]*\(:[0-9]*\)\{0,1\}\).*!\1\3!p'; }
+
+# wget_tls: the value of --secure-protocol for TLS 1.2 or newer. That is TLSv1_2 in wget (built with OpenSSL before
+# 1.1.0 it uses exactly 1.2) and in wget2. The first wget2 (Debian 12's 1.99.1) doesn't know that name, gives it to
+# GnuTLS as it is and then can't connect at all, so it gets what newer ones make of it.
+wget_tls() {
+   case $(wget --version 2>/dev/null) in
+      *"GNU Wget2 1.99."[01]*) echo NORMAL:-VERS-SSL3.0:-VERS-TLS1.0:-VERS-TLS1.1 ;;
+      *) echo TLSv1_2 ;;
+   esac
+}
+
+# wget_fits: does this wget know the options of wget_https? An old or small one doesn't, and says so before --version.
+wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --version >/dev/null 2>&1; }
+
+# by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
+# counts silence. (Not timeout(1): macOS and small systems have none.)
+by_deadline() {
+   "$@" &
+   step_pid=$!   # cleanup ends it too
+   while kill -0 "$step_pid" 2>/dev/null; do
+      if [ "$(date +%s)" -ge "$net_by" ]; then
+         vlog "no answer in time"
+         kill -9 "$step_pid" 2>/dev/null
+         break
+      fi
+      sleep 0.1 2>/dev/null || sleep 1
+   done
+   wait "$step_pid" 2>/dev/null
+   bd_rc=$? step_pid=
+   return "$bd_rc"
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run): the URL minus https://; Discord's API by its query.
@@ -969,7 +1141,7 @@ load_manifest() {
    check_base
    man=$work/manifest.txt
    fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
-      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt"
+      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
@@ -1032,22 +1204,45 @@ discord_url_ok() {
    case ${1#https://"$h"} in /distro/phoenix/*) return 0 ;; *) return 1 ;; esac
 }
 
+# url_channel URL: the channel a Discord package belongs to, from its address.
+url_channel() {
+   case $1 in
+      */distro/phoenix/ptb/*) printf ptb ;;
+      */distro/phoenix/canary/*) printf canary ;;
+      *) printf stable ;;
+   esac
+}
+
+# own_channel: the channel an update may take Discord builds from: the one asked for with --channel, else
+# the one the downloaded app is from. "pinned" is a tested build of stable.
+own_channel() {
+   case ${channel:-${phx_channel:-${prev_channel:-}}} in
+      ptb) printf ptb ;;
+      canary) printf canary ;;
+      *) printf stable ;;
+   esac
+}
+
 # A JSON string or number field from a flat object (Discord's manifest is small and regular).
 json_field() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",}]*\).*/\1/p" | head -n 1; }
 
-# phoenix_offers: lines "label|version|url|sha256|size|tested" in $work/offers, the tested pin first.
+# phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first. For
+# --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
+# answered for with a package of another one, which is never taken.
 phoenix_offers() {
-   offers=$work/offers
+   offers=$work/offers po_wrong=
    : >"$offers"
+   po_channels=${channel:-stable ptb canary}
+   [ "$action" = update ] && po_channels=$(own_channel)
    case $os in linux) plat=linux ;; macos) plat=osx ;; esac
    case $arch in x86_64) cdn_arch=x64 ;; *) cdn_arch=arm64 ;; esac
    awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k { print ($7 == 1 ? 0 : 1) "\t" $0 }' "$man" | sort -n | cut -f2- |
       while IFS='	' read -r _ _ v size sha url _; do
          discord_url_ok "$url" || continue
          supported "$v" && ok=1 || ok=0
-         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" >>"$offers"
+         printf 'Phoenix %s (tested with Cinder: %s)|%s|%s|%s|%s|%s|%s\n' "$v" "$cp_status" "$v" "$url" "$sha" "$size" "$ok" "$(url_channel "$url")" >>"$offers"
       done
-   for ch in ${channel:-stable ptb canary}; do
+   for ch in $po_channels; do
       j=$work/latest-$ch.json
       fetch "$DISCORD_API?channel=$ch&platform=$plat&arch=$cdn_arch" "$j" 2>>"$log" || continue
       full=$(tr -d '\n' <"$j" | sed -n 's/.*"full": *{\([^}]*\)}.*/\1/p')
@@ -1055,9 +1250,10 @@ phoenix_offers() {
       sha=$(printf '%s' "$full" | json_field package_sha256)
       v=$(printf '%s' "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
       discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
+      case ${url#https://*/} in distro/phoenix/"$ch"/*) ;; *) vlog "skipping $ch: $url is not a package of this channel"; po_wrong="$po_wrong $ch"; continue ;; esac
       grep -q "|$v|$url|" "$offers" && continue
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
-      printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" >>"$offers"
+      printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
    done
 }
 
@@ -1185,6 +1381,9 @@ phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")
 # filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
+# cinders_phoenix DIR: a Phoenix this script put there (its marker file), and not a link to one.
+cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
+
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (.old) and the new one still in the
 # unpack folder: the old one goes back first, so there is always a Phoenix. Only a .old of Cinder's
@@ -1193,7 +1392,7 @@ phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basenam
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
-   if [ ! -e "$pl_t" ] && [ -f "$pl_t.old/.cinder-phoenix" ]; then mv "$pl_t.old" "$pl_t"; fi
+   if ! there "$pl_t" && cinders_phoenix "$pl_t.old"; then mv "$pl_t.old" "$pl_t"; fi
    rm -rf "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
 }
@@ -1263,15 +1462,22 @@ needs_brotli_venv() {
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
 # brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none
+# (brotli_python), and never gets the name of the one in the data folder, which is a real install's.
 brotli_venv() {
    if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
+}
+# (a folder of that name that is no venv, or a link, is not from here)
+remove_brotli_venv() {
+   if [ ! -L "$state_dir/.brotli-venv" ] && [ -f "$state_dir/.brotli-venv/pyvenv.cfg" ]; then rm -rf "$state_dir/.brotli-venv"; fi
 }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
 brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
+   # (whatever an earlier look at python3 said: a dry run neither makes, uses nor deletes a venv)
+   [ -z "$dry_run" ] || { echo "a dry run sets up no Python venv for brotli" >&2; return 1; }
    bp_venv=$(brotli_venv)
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
@@ -1311,7 +1517,7 @@ unpack_phoenix() {
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
-      [ "$up_py" = python3 ] || rm -rf "$(brotli_venv)"
+      [ "$up_py" = python3 ] || remove_brotli_venv
    else
       echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
@@ -1343,9 +1549,13 @@ install_phoenix() {
          un=$(phoenix_stage "$target")
          mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
       fi
-      unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
-      linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
-      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      if [ -n "$dry_run" ] && needs_brotli_venv; then
+         echo "Discord's package stays packed: a dry run fetches no brotli module"
+      else
+         unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
+         linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
+         printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      fi
       if [ -n "$dry_run" ]; then
          act mkdir -p "$(dirname "$target")"
          act rm -rf "$target.old"
@@ -1461,9 +1671,12 @@ do_install() {
    fi
 
    # (an install made some other way is taken over: no install.conf or saved install.sh yet)
-   if [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
-      [ "$installed_version" = "$release_build" ] &&
-      { [ -z "$phx_owned" ] || ! pinned_newer; }; then
+   same_cinder=
+   [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
+      [ "$installed_version" = "$release_build" ] && same_cinder=1
+   # (with --channel the user asks for a Discord build too: looked for first)
+   # (with no Discord app there, there is something to do: choose_phoenix)
+   if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
       section "Up to date"
       say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
       return 0
@@ -1471,8 +1684,13 @@ do_install() {
 
    # ---- questions first, then the work runs without stopping
    want_phoenix=
-   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && pinned_newer; }; then
+   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && maybe_newer; }; then
       choose_phoenix
+   fi
+   if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
+      section "Up to date"
+      say "  Cinder $release_build is installed, and no newer Discord build for it was found."
+      return 0
    fi
    if [ -z "$mode" ]; then
       if [ -n "$prev_mode" ] && { [ "$action" != install ] || [ -n "$yes" ] || [ "$os" = linux ]; }; then mode=$prev_mode
@@ -1527,9 +1745,14 @@ do_install() {
       say "  $g_dot Mode: $mode"
    fi
    [ "$action" = install ] && plain_plan
+   if [ -n "$dry_run" ]; then
+      dl_n=${a_size:-0}
+      script_asset && dl_n=$((dl_n + ${a_size:-0}))
+      dry_downloads "$dl_n"
+   fi
    if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
    if [ -n "$win" ] && [ "$action" = install ]; then
-      win_dialog --question "Install Cinder $release?
+      win_dialog --question "Install Cinder $release to use plugins in Discord?
 
 Cinder will:$win_plan
 
@@ -1574,9 +1797,30 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
 
 main_role() { [ "$os" = linux ] && echo bundle || echo installer; }
 
+# (the tested build of the user's own channel only: a PTB or Canary app doesn't move to stable's)
 pinned_newer() {
    p=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $3 }' "$man")
+   pn_url=$(awk -F'\t' -v k="$osarch" '$1 == "phoenix" && $2 == k && $7 == 1 { print $6 }' "$man")
+   [ "$(url_channel "$pn_url")" = "$(own_channel)" ] || return 1
    [ -n "$p" ] && [ -n "$phx_version" ] && [ "$p" != "$phx_version" ] && version_ge "$p" "$phx_version"
+}
+
+# maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
+# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
+maybe_newer() {
+   pinned_newer && return 0
+   [ "$action" = update ] && [ "$(own_channel)" != stable ]
+}
+
+# newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
+# newer than VERSION, else $keep.
+newest_offer() {
+   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" '
+      function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
+         for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
+         return 1 }
+      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+      END { print (line ? line : keep) }' "$offers"
 }
 
 choose_phoenix() {
@@ -1586,28 +1830,64 @@ choose_phoenix() {
       die "no Phoenix install found. Install Discord's new desktop app first (or pass --phoenix PATH)."
    fi
    [ -z "$phx" ] && vlog "No Phoenix install found. Cinder can download it from Discord's own servers."
-   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; a newer tested build is available."
+   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; looking for a newer build."
    phoenix_offers
-   [ -s "$offers" ] || { [ -n "$phx" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
+   # cp_switch: another channel than the app's was asked for (or there is no app of Cinder's yet)
+   cp_own=$(own_channel) cp_gone='' cp_switch=''
+   if [ -n "$channel" ] && { [ -z "$phx_owned" ] || [ "$(channel=''; own_channel)" != "$cp_own" ]; }; then cp_switch=1; fi
+   case $cp_own in ptb) cp_name=PTB ;; canary) cp_name=Canary ;; *) cp_name=stable ;; esac
+   # (for stable the release's own tested build is still right)
+   case " $po_wrong " in *" $cp_own "*) grep -q "|$cp_own\$" "$offers" ||
+      die "Discord's answer for its $cp_name channel names a package of another channel. Nothing was changed. Try again later" ;; esac
+   [ -s "$offers" ] || { [ -n "$phx" ] && [ -z "$cp_switch" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
    set --
    while IFS='|' read -r label _; do set -- "$@" "Download $label"; done <"$offers"
    if [ -n "$phx" ]; then set -- "$@" "Keep Phoenix $phx_version"; else set -- "$@" "Cancel (install Phoenix yourself, then run this again)"; fi
    keep=$#
-   if [ "$action" = update ]; then
-      # --update: the newest build this release supports, and never older than what is installed.
-      pick=$(awk -F'|' -v cur="${phx_version:-0}" -v keep="$keep" '
-         function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
-            for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
-            return 1 }
-         $6 == 1 && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
-         END { print (line ? line : keep) }' "$offers")
+   # The PTB or Canary app Cinder downloaded is gone: only that channel again, never another one unasked.
+   [ -z "$phx" ] && [ -z "$channel" ] && [ "$cp_own" != stable ] && { [ -z "$verbose" ] || [ -z "$tty_in" ]; } && cp_gone=1
+   # --channel ptb or canary with nobody to ask (--yes, no terminal): that channel's build, or none
+   cp_named=''
+   [ -n "$channel" ] && [ "$cp_own" != stable ] && [ -z "$tty_in" ] && cp_named=1
+   if [ "$action" = update ] || [ -n "$cp_gone$cp_named" ]; then
+      # The newest build of the user's own channel that this release supports, and never older than what
+      # is installed from that channel.
+      cp_cur=${phx_version:-0}
+      [ -z "$cp_switch" ] || cp_cur=0
+      pick=$(newest_offer "$cp_cur")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
-      menu pick 1 "Which Phoenix build?" "$@"
+      cp_line=1   # with --channel ptb or canary, that channel's build
+      if [ -n "$channel" ] && [ "$cp_own" != stable ]; then
+         cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
+      fi
+      # Never an older build than the installed one by itself: a repair keeps the app that is there, and so does an
+      # install over Cinder's own app of that channel. Only a choice in the menu goes back.
+      if [ -n "$phx_version" ] && [ "$cp_line" != "$keep" ] &&
+         { { [ -n "$phx_owned" ] && [ -z "$cp_switch" ]; } || { [ -z "$phx_owned" ] && [ "$action" = repair ] && [ "$cp_own" = stable ]; }; }; then
+         cp_new=$(sed -n "${cp_line}p" "$offers" | cut -d'|' -f2)
+         if version_ge "$phx_version" "$cp_new"; then
+            cp_line=$keep cp_switch=
+            if ! supported "$phx_version"; then
+               cp_line=$(newest_offer "$phx_version")
+               [ "$cp_line" != "$keep" ] ||
+                  say "  Cinder $release does not support Discord $phx_version yet. It stays, because the newest build Cinder supports is older. To go back to one, run this installer in a terminal with --channel $cp_own, without --yes, and choose it."
+            fi
+         fi
+      fi
+      menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
       pick=1   # the build this release was tested with (phoenix_offers lists it first)
       vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
+      if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
+      else cp_why="Discord named no $cp_name build for $osarch"; fi
+      cp_ways="Nothing was changed. To install $cp_name anyway, run this installer in a terminal with --channel $cp_own, without --yes or --update, and choose its build. To use the stable app instead, run it with --channel stable."
+      [ -z "$cp_gone" ] || die "The Discord $cp_name app that Cinder downloaded is gone, and $cp_why. $cp_ways"
+      if [ -n "$cp_switch" ] && { [ -z "$tty_in" ] || [ "$action" = update ]; }; then   # (nobody chose to keep it)
+         [ "$cp_own" != stable ] || die "$cp_why. Nothing was changed."
+         die "$cp_why. $cp_ways"
+      fi
       [ -n "$phx" ] && return 0
       die "no Phoenix to install Cinder for"
    fi
@@ -1616,13 +1896,13 @@ choose_phoenix() {
    pick_url=$(printf '%s' "$line" | cut -d'|' -f3)
    pick_sha=$(printf '%s' "$line" | cut -d'|' -f4)
    pick_size=$(printf '%s' "$line" | cut -d'|' -f5)
-   pick_channel=
-   case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
+   pick_channel=$(printf '%s' "$line" | cut -d'|' -f7)
+   case $line in Latest\ *) ;; *) [ "$pick_channel" = stable ] && pick_channel= ;; esac   # (saved as "pinned")
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   if ! unbrotli_cmd >/dev/null; then
-      if [ "$os" = macos ]; then cp_h="brew install brotli"; else cp_h=$(pkg_hint brotli); fi
-      die "unpacking Discord's package needs brotli (or node, or on Linux python3): $cp_h"
+   # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
+   if [ "$os" = macos ] && ! unbrotli_cmd >/dev/null; then
+      die "unpacking Discord's package needs brotli (or node): brew install brotli"
    fi
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
       die "$owned_default/Discord.app is there and Cinder did not put it there; it stays. Use it with --phoenix, or move it."
@@ -1634,7 +1914,7 @@ choose_phoenix() {
 head_size() {
    [ -n "$dry_run" ] && [ -n "${CINDER_FIXTURES:-}" ] && { wc -c <"$(fixture_path "$1")" | tr -d ' '; return; }
    need curl || return 0
-   curl -fsSIL --proto '=https' --proto-redir '=https' "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
+   curl -fsSIL --proto '=https' --proto-redir '=https' --tlsv1.2 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
 }
 
 # Discord's access gate, said before anything is downloaded: Discord opens its new desktop app
@@ -1645,9 +1925,10 @@ gate_note() {
    [ "$action" = install ] || return 0
    section "Good to know"
    win_gate=
-   gate_line "Cinder runs on Discord's new desktop app, which Discord has opened to some accounts only."
-   gate_line "If yours isn't one of them yet, Discord shows \"No Access\" after you log in. Cinder can't"
-   gate_line "change that, and your regular Discord keeps working either way."
+   gate_line "Cinder runs on Discord's new desktop app (Phoenix). Only some accounts have access."
+   gate_line "If your account lacks access, Discord shows \"No Access\" after you log in."
+   gate_line "Cinder can't grant access. Your regular Discord keeps working either way."
+   gate_line "Client mods are against Discord's Terms of Service and can put your account at risk."
    return 0
 }
 # A line of the gate note: on the terminal, and in --window's question as one paragraph.
@@ -1687,9 +1968,23 @@ plain_plan() {
    [ -n "$want_phoenix" ] && plan_line "download Discord's new desktop app${pick_version:+ ($pick_version)} from Discord ($(human "${pick_size:-0}"))"
    if [ "$mode" = replace ]; then plan_line "open whenever you open Discord"
    else plan_line "be its own app in your menu; your regular Discord stays as it is"; fi
-   [ -n "$want_phoenix" ] && plan_line "ask you to log in to Discord once, in the new app"
+   [ -n "$want_phoenix" ] && plan_line "ask you to log in once in Discord's new app"
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
+}
+# dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
+# this run needs it), said before it starts.
+dry_downloads() {
+   [ -n "$dry_run" ] || return 0
+   dd_what=${1:+"Cinder ($(human "$1"))"}
+   if [ -n "$want_phoenix" ]; then
+      dd_size="size unknown"
+      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) dd_size=$(human "$pick_size") ;; esac
+      dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"
+   fi
+   say ""
+   say "  Dry run: this downloads $dd_what into a temporary folder,"
+   say "  checks it and deletes it again. Nothing else on this system changes."
 }
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
@@ -1747,6 +2042,9 @@ pkg_hint() {
 # offers to install what is missing through the distribution's package manager (sudo asks for the
 # password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
+   if [ -n "$dry_run" ] && needs_brotli_venv; then
+      say "  would fetch the brotli module from PyPI into a temporary folder, to unpack Discord's package"
+   fi
    pf_missing
    [ -z "$miss" ] && return 0
    preflight_cmds
@@ -1755,10 +2053,10 @@ linux_preflight() {
    # Never from the launchers (--gui, output in launcher.log): a password prompt there would wait
    # where nobody sees it.
    if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
-      section "One thing first"
-      say "  Cinder needs$miss, not installed yet. This installs it:"
+      section "Required Linux packages"
+      say "  Cinder needs$miss. The installer can run this command for you."
       say "    sudo $pf_cmd"
-      if confirm "Install it now? (your password may be asked)"; then
+      if confirm "Install the required packages now? (sudo may ask for your Linux password)"; then
          if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
             pf_missing
             [ -z "$miss" ] && { say "  $c_ok$g_ok$c_reset installed"; return 0; }
@@ -1845,10 +2143,40 @@ patch_source() {
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
 # uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
+
+# own_backup: is backup/bin, where the user's own `discord` waits, really in Cinder's folder? This script makes
+# folders: what is behind a link is somebody else's, and nothing is written, moved or deleted there (as linux.py).
+own_backup() { [ ! -L "$state_dir/backup" ] && [ ! -L "$state_dir/backup/bin" ]; }
+
+# keep_once SRC DEST: saves a file before something takes its place, as patcher/keep.py: a backup is written
+# once, read back, and never written over. As DEST, or DEST.kept-1, -2, ... beside it. Fails when it cannot be
+# saved; the caller then changes nothing.
+keep_same() {   # A B: the same file content, or links with the same text
+   if [ -L "$1" ] || [ -L "$2" ]; then [ -L "$1" ] && [ -L "$2" ] && [ "$(readlink "$1")" = "$(readlink "$2")" ]
+   else [ -f "$1" ] && [ -f "$2" ] && cmp -s "$1" "$2"; fi
+}
+keep_once() {
+   if [ -n "$dry_run" ]; then vlog "would save $1 as $2 (never over another backup)"; return 0; fi
+   mkdir -p "$(dirname "$2")" || return 1
+   ko_n=0
+   while [ "$ko_n" -lt 1000 ]; do
+      ko=$2; [ "$ko_n" = 0 ] || ko=$2.kept-$ko_n
+      ko_n=$((ko_n + 1))
+      if there "$ko"; then keep_same "$1" "$ko" && return 0; continue; fi
+      # With its mode (this very file goes back), and under another name until it is whole: one that was
+      # cut short never looks like a backup.
+      rm -f "$2.part"
+      (umask 077; cp -pP "$1" "$2.part") && keep_same "$1" "$2.part" && mv "$2.part" "$ko" && return 0
+      rm -f "$2.part"
+      return 1
+   done
+   return 1
+}
+
 linux_mode() {
    # Switching modes or reinstalling: put back what the last install's extras replaced. Only now,
    # after linux.py succeeded: a failed install keeps the old mode's extras and its undo list.
-   undo_extras
+   undo_extras || { fail_step; return 1; }
    launcher=$bindir/cinder
    apps=$data_home/applications
    undo=$state_dir/installer-undo
@@ -1857,18 +2185,21 @@ linux_mode() {
       if there "$cmd"; then
          if ours "$cmd" cinder-install; then :
          else
-            act mkdir -p "$state_dir/backup/bin"
-            act mv "$cmd" "$state_dir/backup/bin/discord"
-            add_undo "restore	$state_dir/backup/bin/discord	$cmd"
+            # (it stays where it is until Cinder's is written over it)
+            if ! own_backup; then
+               echo "$state_dir/backup or the bin in it is a link, so your own $cmd was not saved there and nothing was changed: put the folder itself in its place"; fail_step; return 1; fi
+            keep_once "$cmd" "$state_dir/backup/bin/discord" && add_undo "restore	$state_dir/backup/bin/discord	$cmd" || {
+               echo "could not save your own $cmd, so nothing was changed: check that $state_dir is writable"; fail_step; return 1; }
          fi
       fi
-      write_file "$cmd" 755 "#!/bin/sh
+      # (noted first: what the list does not name could stay behind)
+      add_undo "remove	$cmd	cinder-install" && write_file "$cmd" 755 "#!/bin/sh
 # cinder-install: \`discord\` starts Discord with Cinder (install.sh --mode replace)
-exec $(sh_quote "$launcher") \"\$@\""
-      add_undo "remove	$cmd	cinder-install"
+exec $(sh_quote "$launcher") \"\$@\"" || {
+         echo "could not write $cmd: check that its folder and $state_dir are writable"; fail_step; return 1; }
    else
       entry=$apps/dev.inimi.Cinder.desktop
-      write_file "$entry" 644 "[Desktop Entry]
+      add_undo "remove	$entry	X-Cinder=true" && write_file "$entry" 644 "[Desktop Entry]
 Type=Application
 Name=Cinder
 Comment=Discord with Cinder
@@ -1877,8 +2208,7 @@ TryExec=$launcher
 Icon=com.discord.libdiscord
 Categories=Network;InstantMessaging;
 Terminal=false
-X-Cinder=true"
-      add_undo "remove	$entry	X-Cinder=true"
+X-Cinder=true" || { echo "could not write $entry: check that its folder and $state_dir are writable"; fail_step; return 1; }
       need update-desktop-database && act update-desktop-database "$apps"
    fi
    return 0
@@ -1890,64 +2220,155 @@ sh_quote() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }
 write_file() {
    if [ -n "$dry_run" ]; then vlog "would write $1 (mode $2)"; return 0; fi
    mkdir -p "$(dirname "$1")"
-   printf '%s\n' "$3" >"$1.new" && chmod "$2" "$1.new" && mv "$1.new" "$1"
+   # (beside it, under a name nobody has yet)
+   wf=$(mktemp "$(dirname "$1")/.$(basename "$1").XXXXXX") || return 1
+   printf '%s\n' "$3" >"$wf" && chmod "$2" "$wf" && mv "$wf" "$1" && return 0
+   rm -f "$wf"
+   return 1
 }
 
 add_undo() {
    if [ -n "$dry_run" ]; then vlog "would note in installer-undo: $1"; return 0; fi
    mkdir -p "$state_dir"
-   grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null || printf '%s\n' "$1" >>"$state_dir/installer-undo"
+   grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null && return 0
+   # (a last line that was cut off gets its end, so this one is a line of its own)
+   if [ -s "$state_dir/installer-undo" ] && [ -n "$(tail -c 1 "$state_dir/installer-undo")" ]; then echo >>"$state_dir/installer-undo"; fi
+   printf '%s\n' "$1" >>"$state_dir/installer-undo"
+   grep -qxF "$1" "$state_dir/installer-undo"
 }
 
-# ours PATH MARKER: PATH is the installer's: a file that contains MARKER, or a link whose own text
-# does. A link to a file with the marker is not (the installer writes files, never such a link).
+# ours PATH MARKER: PATH is the installer's: a file that contains MARKER. A link is not (the installer writes
+# files, never links).
 ours() {
-   if [ -L "$1" ]; then
-      case $(readlink "$1" 2>/dev/null) in *"$2"*) return 0 ;; *) return 1 ;; esac
-   fi
-   [ -f "$1" ] && grep -qF -- "$2" "$1" 2>/dev/null
+   [ -f "$1" ] && [ ! -L "$1" ] && grep -qF -- "$2" "$1" 2>/dev/null
 }
 
 # there PATH: something is at PATH, a link too (dangling or not).
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 
+# undo_why TEXT: why a line stays, for the log and for undo_note.
+undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
+
 # Same rules as linux.py's undo_installer_extras, last line first: remove what is still ours (see
-# ours), restore a backup unless something is there now. A line that fails stays in the list (its
-# backup with it: linux.py --uninstall keeps backup/ then); the rest go.
+# ours), restore a backup. A line that fails stays in the list (its backup with it: linux.py
+# --uninstall keeps backup/ then); the rest go. In an uninstall (undo_all) that includes a restore
+# whose backup is gone or whose place is taken; an install goes on with what is there.
+# undo_line_ok WHAT A B: the installer writes only these: remove of its `discord` or its menu entry, each with
+# its mark, and restore of the user's own `discord`. A damaged or foreign line touches nothing.
+undo_line_ok() {
+   case $2 in /*) ;; *) return 1 ;; esac
+   case $1 in
+      remove) case "${2##*/} $3" in "discord cinder-install" | "dev.inimi.Cinder.desktop X-Cinder=true") return 0 ;; *) return 1 ;; esac ;;
+      restore)
+         case $3 in /*/discord | /discord) ;; *) return 1 ;; esac
+         [ "$2" = "$state_dir/backup/bin/discord" ] ;;
+      *) return 1 ;;
+   esac
+}
+
 undo_extras() {
    undo=$state_dir/installer-undo
-   [ -f "$undo" ] || return 0
+   # (a list that did not get written whole, with a full disk, is not an empty one)
+   { undo_lines && echo end; } >"$work/undo.all" && [ "$(tail -n 1 "$work/undo.all")" = end ] && sed '$d' "$work/undo.all" >"$work/undo.lines" &&
+      [ "$(wc -l <"$work/undo.all")" -eq $(($(wc -l <"$work/undo.lines") + 1)) ] || {
+      echo "could not read $undo or write to $work, so nothing was put back: is the disk full?"; return 1; }
+   if [ ! -s "$work/undo.lines" ]; then
+      drop_undo
+      return 0
+   fi
    left=$work/undo.left
    : >"$left"
    # A remove that fails fails the restores of its path too (linux_mode writes the restore of the
    # user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
    # would otherwise only be left in backup/ with no line pointing at it.
+   ue_t=$(printf '\t')
    not_removed=$work/undo.not-removed
    : >"$not_removed"
-   sed -n '1!G;h;$p' "$undo" | while IFS='	' read -r what a b; do
+   sed -n '1!G;h;$p' "$work/undo.lines" | while IFS= read -r line; do
+      what=${line%%"$ue_t"*} a=${line#*"$ue_t"} b=
+      case $a in *"$ue_t"*) b=${a#*"$ue_t"} a=${a%%"$ue_t"*} ;; esac
       ue_rc=0
+      if ! undo_line_ok "$what" "$a" "$b"; then
+         ue_rc=1; undo_why "a line in $undo is not one the installer writes, so nothing was done for it: look at it, then delete it"
+         what=skip
+      elif [ "$what" = restore ] && there "$a" && ! own_backup; then
+         ue_rc=1; undo_why "$state_dir/backup or the bin in it is a link, and Cinder only uses a folder of its own there: put the folder itself in its place"
+         what=skip
+      elif [ "$what" = restore ] && there "$a" && [ ! -L "$a" ] && [ ! -f "$a" ]; then
+         ue_rc=1; undo_why "$a is not a file, so it is not what Cinder saved: look at it, and move it away"
+         what=skip
+      fi
       case $what in
-         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; }; fi ;;
+         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
          restore)
             if grep -qxF -- "$b" "$not_removed"; then ue_rc=1
-            elif there "$a" && ! there "$b"; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
+            elif there "$a" && keep_same "$a" "$b"; then   # (it was saved, but nothing took its place)
+               act rm -f "$a" || { ue_rc=1; undo_why "could not remove $a: check that its folder is writable"; }
+            elif there "$a" && ! there "$b"; then
+               { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || { ue_rc=1; undo_why "could not put $b back from $a: check that its folder is writable"; }
+            elif [ -n "${undo_all:-}" ] && there "$a"; then
+               ue_rc=1; undo_why "something else is at $b now: move it away to get your own back, or delete $a to keep it"
+            elif [ -n "${undo_all:-}" ] && ! there "$b"; then
+               ue_rc=1; undo_why "$b was yours before Cinder, but its backup is gone ($a): put it back yourself"
+            fi ;;
       esac
-      [ "$ue_rc" = 0 ] || printf '%s\t%s\t%s\n' "$what" "$a" "$b" >>"$left"
-   done
+      # (word for word: a line that is not understood stays as it is)
+      [ "$ue_rc" = 0 ] || printf '%s\n' "$line" >>"$left" || ue_lost=1
+      [ -z "${ue_lost:-}" ]   # (what the loop ends with)
+   done || {
+      echo "could not note what is left to put back, so all of $undo stays: is the disk full?"; return 1; }
    if [ -s "$left" ]; then
       echo "could not put back everything the installer changed; what is left stays in $undo"
       # (for the summary: this runs in a step, whose output only goes to the log)
       printf '%s\n' "$undo" >"$work/undo.failed"
-      if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo"; fi
+      if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo" || rm -f "$undo.new"; fi   # (else the whole list stays)
    else
-      act rm -f "$undo"
+      drop_undo
    fi
+   return 0
+}
+
+# The list goes once everything in it is undone. Still there: that is not "done" either.
+drop_undo() {
+   if there "$undo" && ! act rm -f "$undo"; then
+      undo_why "everything in $undo is undone, but the list could not be removed: check that its folder is writable"
+      printf '%s\n' "$undo" >"$work/undo.failed"
+   fi
+}
+
+# installer-undo's whole lines (a last one without its line end was cut off). It can be missing too, so
+# an uninstall adds those that belong there by what linux_mode makes: its `discord`, the user's own in
+# backup/ (which goes back after Cinder's is removed: first in the list) and the "Cinder" menu entry.
+# The same as linux.py's undo_lines.
+undo_lines() {
+   undo=$state_dir/installer-undo
+   ul=$work/undo.whole ul_t=$(printf '\t')
+   : >"$ul" || return 1
+   if [ -f "$undo" ]; then
+      if [ -n "$(tail -c 1 "$undo")" ]; then sed '$d' "$undo"; else cat "$undo"; fi | grep -v '^[[:space:]]*$' >"$ul" || [ $? = 1 ] || return 1   # (1: no such line)
+   fi
+   ul_cmd=$bindir/discord ul_bak=$state_dir/backup/bin/discord ul_entry=$data_home/applications/dev.inimi.Cinder.desktop
+   if [ -n "${undo_all:-}" ] && there "$ul_bak" && ! grep -qF "restore$ul_t$ul_bak$ul_t" "$ul"; then
+      printf 'restore\t%s\t%s\n' "$ul_bak" "$ul_cmd"
+   fi
+   cat "$ul"
+   [ -n "${undo_all:-}" ] || return 0
+   undo_line_for "$ul_cmd" cinder-install
+   undo_line_for "$ul_entry" X-Cinder=true
+   return 0
+}
+undo_line_for() {
+   if [ ! -L "$1" ] && ours "$1" "$2" && ! grep -qF "remove$ul_t$1$ul_t" "$ul"; then printf 'remove\t%s\t%s\n' "$1" "$2"; fi
 }
 
 # After the steps: an undo line that failed (undo_extras) is said where the user sees it.
 undo_note() {
    [ -f "$work/undo.failed" ] || return 0
    un_msg="could not put back everything the installer changed: what is left is listed in $(tilde "$(cat "$work/undo.failed")"), the originals are in $(tilde "$state_dir/backup")"
+   [ -s "$work/undo.why" ] && un_msg="$un_msg
+$(sed 's/^/  - /' "$work/undo.why")"
+   [ -n "${undo_all:-}" ] && [ -f "$state_dir/install.sh" ] && un_msg="$un_msg
+  Then run this again: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
    warn "$un_msg"
    win_result="${win_result:+$win_result
 }! $un_msg"
@@ -1995,11 +2416,11 @@ summary_install() {
       else open_line="Open Cinder from your app menu."; fi
    elif [ "$mode" = replace ]; then open_line="Open Discord, as always."
    else open_line="Open Cinder from Applications or the Dock."; fi
-   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app; after that it opens with Cinder." || login_line=
+   [ "$action" = install ] && [ -n "$want_phoenix" ] && login_line="Log in once in Discord's new app to start using Cinder." || login_line=
    if [ -n "$verbose" ]; then
       if [ "$os" = linux ]; then
-         start="cinder (or Discord in your app menu)"
-         [ "$mode" = alongside ] && start="cinder (or Cinder in your app menu)"
+         start="$(cinder_cmd) (or Discord in your app menu)"
+         [ "$mode" = alongside ] && start="$(cinder_cmd) (or Cinder in your app menu)"
          where="$(tilde "$state_dir") (launcher: $(tilde "$bindir/cinder"))"
       else
          start="Discord (or Cinder in ~/Applications)"
@@ -2016,7 +2437,7 @@ summary_install() {
       [ -n "$win" ] && win_done
       return 0
    fi
-   if [ "$os" = linux ]; then later="Later: cinder --update to update, cinder --uninstall to remove it."
+   if [ "$os" = linux ]; then later="Run $(cinder_cmd) --update to update Cinder or $(cinder_cmd) --uninstall to remove it."
    else later="Later: sh $(tilde_cmd "$state_dir/install.sh") --update (or --uninstall)."; fi
    box "Cinder $release is ready${dry_run:+ (dry run: nothing changed)}" \
       "$open_line" \
@@ -2036,7 +2457,7 @@ $win_result
 $open_line${login_line:+
 $login_line}
 
-To remove Cinder later, run cinder --uninstall in a terminal.${CINDER_SETUP_VERSION:+
+To remove Cinder later, run $(cinder_cmd) --uninstall in a terminal.${CINDER_SETUP_VERSION:+
 (Cinder Setup $CINDER_SETUP_VERSION)}" --ok-label="$wd_open" --cancel-label=Close || return 0
    [ -n "$dry_run" ] && { vlog "would open $bindir/cinder"; return 0; }
    # (fd 9: cinder-setup's lock, which Discord must not keep)
@@ -2058,11 +2479,14 @@ discord_build_now() {
 # ===================================================================== uninstall
 
 do_uninstall() {
+   undo_all=1
    banner "uninstall · $os"
    phoenix_leftovers
    find_phoenix
    show_facts
+   # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
+      { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
    remove_owned=
    if [ -n "$prev_owned" ] && [ -z "$keep_phoenix" ]; then
@@ -2084,50 +2508,123 @@ do_uninstall() {
    run_step "$s_files" remove_installer_files
    end_plan
    undo_note
+   if [ -f "$work/undo.failed" ]; then
+      section "Not finished"
+      box "Cinder is removed, but not everything it changed is put back yet (above)."
+      return 1
+   fi
    section "Done"
    box "Cinder is uninstalled${dry_run:+ (dry run: nothing changed)}" \
       "Discord's own files were never changed." \
       "$([ -n "$purge" ] && echo "Settings and plugins were deleted." || echo "Settings and plugins stay in $(tilde "$state_dir")")"
+   # files Cinder did not put into its own folders (linux.py remove_folder leaves them)
+   if [ "$os" = linux ] && [ -z "$dry_run" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
+      du_own=$(cd "$state_dir" 2>/dev/null && find app app.new app.old app.prev app.failed updates runtime ! -type d 2>/dev/null | head -n 10)
+      [ -z "$du_own" ] || say "  Still in $(tilde "$state_dir"), Cinder did not put it there: $(printf '%s' "$du_own" | tr '\n' ',' | sed 's/,/, /g')"
+   fi
+}
+
+same_folder() { [ "$1" = "$2" ] || { [ -d "$1" ] && [ -d "$2" ] && [ "$(cd "$1" && pwd -P)" = "$(cd "$2" && pwd -P)" ]; }; }
+
+# cinders_launcher FILE: is it the `cinder` that linux.py wrote (its is_our_launcher)?
+cinders_launcher() { [ -f "$1" ] && [ ! -L "$1" ] && grep -qF 'linux.py --install' "$1" 2>/dev/null; }
+
+# launcher_value FILE NAME: data (the data folder) or cli (its linux.py) of this `cinder` command, as linux.py's shlex.quote
+# wrote it. Nothing: it isn't Cinder's, or doesn't say.
+launcher_value() {
+   cinders_launcher "$1" || return 0
+   lf=$(sed -n "s/^$2=//p" "$1" | head -n 1)
+   case $lf in "'"*) lf=$(printf '%s' "$lf" | sed "s/^'//; s/'\$//; s/'\"'\"'/'/g") ;; esac
+   printf '%s' "$lf"
 }
 
 # CINDER_INSTALLER=1: linux.py's --uninstall would otherwise hand off to the saved install.sh (as
 # `cinder --uninstall` does), back to this.
 linux_uninstall() {
-   undo_extras
+   undo_extras || { fail_step; return 1; }
    if [ -f "$state_dir/app/patcher/linux.py" ]; then
       set -- --uninstall --force
       [ -n "$purge" ] && set -- "$@" --purge
       act env CINDER_INSTALLER=1 CINDER_DATA_DIR="$state_dir" python3 "$state_dir/app/patcher/linux.py" "$@" || { fail_step; return 1; }
-   elif [ -x "$bindir/cinder" ]; then
+   elif [ -x "$bindir/cinder" ] && lu=$(launcher_value "$bindir/cinder" data) && [ -n "$lu" ] && same_folder "$lu" "$state_dir"; then
+      # (one of the user's with that name is not started, nor one that is for another folder)
       act env CINDER_INSTALLER=1 "$bindir/cinder" "$([ -n "$purge" ] && echo --purge || echo --uninstall)" || { fail_step; return 1; }
    fi
+   # What an earlier try could not delete completely, with linux.py gone already: the files it deletes last
+   # (linux.py APP_LAST), and a venv under a name only Cinder uses.
+   if [ -z "$dry_run" ] && [ ! -L "$state_dir/app" ] && [ ! -L "$state_dir/app/patcher" ] && [ ! -e "$state_dir/app/patcher/linux.py" ]; then
+      for lu in patcher/keep.py patcher/buildinfo.py libcinder.so cinder-modules.txt; do
+         if [ -f "$state_dir/app/$lu" ]; then act rm -f "$state_dir/app/$lu" || { fail_step; return 1; }; fi
+      done
+      rmdir "$state_dir/app/patcher/__pycache__" "$state_dir/app/patcher" "$state_dir/app" 2>/dev/null
+   fi
+   lu=$state_dir/venv.cinder-removing
+   if [ -d "$lu" ] && [ ! -L "$lu" ]; then act rm -rf "$lu" || { fail_step; return 1; }; fi
+   return 0
+}
+
+# Something of Discord's is still Cinder's: by its record, or, as that can be broken (cut off) or
+# missing, by a login item that opens Cinder. A record that is not whole counts as something left.
+mac_takeover_left() {
+   tl=$state_dir/takeover.json tl_a=$home/Library/LaunchAgents
+   there "$tl_a/dev.inimi.cinder.redirect.plist" && return 0
+   # (a plist can be binary: its text is still in it, here and there with NUL bytes between)
+   for tl_i in "$tl_a"/com.discord.launcher*.plist; do
+      [ -f "$tl_i" ] && LC_ALL=C tr -d '\000' <"$tl_i" | LC_ALL=C grep -aqF 'Applications/Cinder.app' && return 0
+   done
+   if ! there "$tl"; then
+      for tl_i in "$state_dir"/takeover/*; do
+         case $tl_i in *.kept-*|*.part) continue ;; esac   # (added beside an original: nothing to give back)
+         there "$tl_i" && return 0
+      done
+      return 1
+   fi
+   grep -qE '"(url_prev|dock|login_items)":|"enabled": *true' "$tl" 2>/dev/null && return 0
+   case $(tr -d ' \n\r\t' <"$tl" 2>/dev/null) in '{'*'}') return 1 ;; *) return 0 ;; esac
 }
 
 mac_uninstall() {
    ui="$home/Applications/Cinder.app/Contents/MacOS/CinderUI"
    set -- --uninstall --yes
    [ -n "$purge" ] && set -- "$@" --purge
+   # (a failure ends the uninstall here: the app, its record and this script stay)
    if [ -x "$ui" ] || [ -n "$dry_run" ]; then act "$ui" "$@" || { fail_step; return 1; }
+   elif mac_takeover_left; then
+      echo "Discord's links, Dock tile or login item still belong to Cinder, and Cinder.app, which gives them back, is gone."
+      echo "Install Cinder again (sh $(tilde_cmd "$state_dir/install.sh") --repair), then uninstall it. Nothing was deleted."
+      fail_step; return 1
    else echo "Cinder.app is gone; nothing for its uninstaller to do"; fi
 }
 
 remove_owned_phoenix() {
    if [ "$os" = linux ]; then
-      [ -f "$1/.cinder-phoenix" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
-      act rm -rf "$1" "$(phoenix_stage "$1")" "$(phoenix_package "$1")"
+      cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
+      # (the marker last: without it a second try would not touch the folder)
+      act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" &&
+         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
    else
       m=$(dirname "$1")/.cinder-phoenix
       [ -f "$m" ] && [ "$(sed -n 3p "$m")" = "$(basename "$1")" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
-      act rm -rf "$1"
-      act rm -f "$m"
+      act rm -rf "$1" && act rm -f "$m"
    fi
 }
 
 remove_installer_files() {
-   # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras)
-   for f in install.sh install.conf paused install.log progress-detail.txt; do
-      [ -e "$state_dir/$f" ] && act rm -f "$state_dir/$f"
+   # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras,
+   # with this script and install.conf, which the next try needs)
+   # (this script last: a second try starts from it)
+   for f in paused install.log progress-detail.txt install.conf install.sh; do
+      case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
+      # (a folder of that name is not the installer's)
+      if [ -f "$state_dir/$f" ] || [ -L "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
    done
+   # (keep_once, cut short: never a backup)
+   if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
+   # a second try, after the first one removed the app: only empty folders are left
+   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then
+      if own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
+      rmdir "$state_dir" 2>/dev/null
+   fi
    return 0
 }
 
@@ -2143,7 +2640,19 @@ do_check_update() {
    [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
+   # A launcher waits for this check before it starts Discord, so the network gets a deadline (the
+   # questions don't). Without an answer the launcher goes on; `cinder --status` shows the note.
+   cu_note=$state_dir/runtime/check-failed
+   if [ -n "${CINDERLAUNCH_CHECKED:-}" ]; then
+      net_by=$(($(date +%s) + CHECK_NET_SECS))
+      [ -d "$state_dir/runtime" ] && [ -z "$dry_run" ] &&
+         printf '%s: could not ask whether a Cinder release supports this Discord (no connection, or no answer within %s s)\n' "$(date '+%Y-%m-%d %H:%M')" "$CHECK_NET_SECS" >"$cu_note"
+      # An answer usually takes no second. When it does, say that something is going on.
+      (sleep 2; gui_note "Getting Discord ready. It opens in a moment.") &
+      cu_say=$!
+   fi
    load_manifest
+   [ -n "$dry_run" ] || rm -f "$cu_note"
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2151,12 +2660,13 @@ do_check_update() {
    offered=
    if [ -n "$phx_owned" ]; then
       # Cinder's own Phoenix only changes when this script installs a build: ask Discord what is new.
-      ch=${phx_channel:-${prev_channel:-stable}}
-      [ "$ch" = pinned ] && ch=stable
-      channel=$ch
+      channel=
+      channel=$(own_channel)
       phoenix_offers
       offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
    fi
+   net_by=
+   [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
    target=${offered:-$current}
    [ -n "$target" ] || { say "Could not tell which Discord build is installed."; return 1; }
    if [ "$target" = "$skipped_build" ]; then say "Discord $target: skipped earlier; nothing to do."; return 0; fi
@@ -2165,7 +2675,49 @@ do_check_update() {
       say "Discord $target is supported by Cinder $release ($cp_status)."
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
-      if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
+      if [ -n "$need_cinder" ] && [ -n "$gui" ] && [ "$os" = linux ] && [ -f "$state_dir/app/patcher/linux_update.py" ] &&
+         { [ -z "$offered" ] || [ "$offered" = "$current" ]; }; then
+         # From the launcher: a release install updates itself (patcher/linux_update.py: modes, a
+         # rollback, a release given up after failed installs). Never install here; ask it.
+         # Asked only when this Discord build needs the newer release (as install.ps1 -Gui does);
+         # otherwise the updater's mode decides.
+         # A Discord build the installed Cinder does not support pauses it until that release is in
+         # (linux_update.py lifts the pause), as install.ps1 -Gui does.
+         mine=${installed_version%%[+-]*}
+         if [ -n "$cp_cinder" ] && ! version_ge "$mine" "$cp_cinder"; then
+            pause_for "$target"
+            if grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then
+               say "Discord $target needs Cinder $release, but Cinder updates are off (launcher.json \"updates\"), so Cinder stays paused."
+            else
+               # The request names the release and its exact build: the updater installs only that
+               # one (another build of it, or a newer release, waits to be asked for again). They
+               # come from the unsigned manifest and go into JSON: version characters only.
+               rq_build=${release_build:-$release}
+               case "$release/$rq_build" in
+                  /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
+                  *) # The manifest is not signed yet: the updater is asked only after the user's yes
+                     # (as check_run_update asks), unless the user set "updates": "auto".
+                     su_rc=0
+                     grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||
+                        { ask_update "Update Cinder to $release for Discord $target?"; su_rc=$?; }
+                     if [ "$su_rc" = 0 ]; then
+                        rq="{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"version\": \"$release\", \"build\": \"$rq_build\"}"
+                        vlog "asking the updater: $rq"
+                        write_file "$state_dir/update-request.json" 644 "$rq"
+                        say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
+                     else
+                        say "Not updated; Cinder stays paused for Discord $target. To update: $(cinder_cmd) --update-now"
+                        [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run $(cinder_cmd) --update-now to install it."
+                     fi ;;
+               esac
+            fi
+         else
+            say "Cinder $release is out; the launcher's updater installs it (launcher.json \"updates\")."
+            unpause   # (this Cinder supports $target too)
+            conf_set discord_build "$target"
+            repatch
+         fi
+      elif [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
          # A pause is lifted by save_record, once the release that supports $target is in: a failed
          # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
@@ -2233,8 +2785,10 @@ install_offered() {
    step "Unpack and install Phoenix"
    # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
    # can decode the package), so it stops before downloading, not while unpacking.
-   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
+   want_phoenix=1
+   if [ "$os" = linux ]; then linux_preflight; fi
    phoenix_room
+   dry_downloads
    draw_plan "Updating Phoenix"
    get_phoenix 1 2
    end_plan
@@ -2249,7 +2803,7 @@ install_offered() {
 # later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
 # manifest-signing PR).
 check_run_update() {
-   if [ "$os" = linux ]; then cru_how="cinder --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
+   if [ "$os" = linux ]; then cru_how="$(cinder_cmd) --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
    # the version comes from the unsigned manifest and goes into a window: version characters only
    case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
    ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
@@ -2266,7 +2820,6 @@ check_run_update() {
    fi
    say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
    action=update yes=1
-   [ -n "$offered" ] && [ "$offered" != "$current" ] && channel=${phx_channel:-stable}
    do_install
 }
 
@@ -2397,7 +2950,7 @@ win_open() {
    win_ok || return 0
    if ! mkfifo "$work/win.fifo" 2>/dev/null; then
       vlog "no progress window: mkfifo failed in $work"
-      win_dialog --info "Installing Cinder. This takes a few minutes; a window says when it is done." --timeout=5 || :
+      win_dialog --info "Installing Cinder may take a few minutes. A window will appear when setup finishes." --timeout=5 || :
       return 0
    fi
    win_bg "$work/win.fifo" --progress --title=Cinder --width=520 --text="Installing Cinder" --percentage=0 \

@@ -8,8 +8,6 @@ import sys
 
 import pytest
 
-pytestmark = pytest.mark.usefixtures("runtime_artifacts")
-
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import mappipeline as mp  # noqa: E402
 import mapverify as mv  # noqa: E402
@@ -25,8 +23,7 @@ def sha(b):
 
 
 def a_map(status="verified-static"):
-    from patchmap import runtime_for
-    return {"runtime": runtime_for("win", "x64"), "format": 1, "status": status,
+    return {"format": 1, "status": status,
             "discord": {"build": "2.0.101989", "platform": "win", "arch": "x64", "channel": "stable"},
             "cinder_min": "0.39.0",
             "files": {"Discord.exe": {"stock_sha256": sha(b"stock"), "patched_sha256": sha(EXE)},
@@ -125,7 +122,7 @@ def test_cli_and_signed_maps_are_never_rewritten(tmp_path, capsys):
 
 
 def test_an_attestation_next_to_its_map_is_not_a_map(tmp_path):
-    # The reviewer, #201: write_index took <name>.live.json (format 1 too) for a map with discord/status null
+    # write_index took <name>.live.json (format 1 too) for a map with discord/status null
     maps = tmp_path / "maps"
     maps.mkdir()
     m = a_map()

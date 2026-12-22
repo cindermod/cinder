@@ -100,8 +100,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     const sending = status(http(q).post(upload));
     await round(q);
     check("it waits", server2.sent.length, 0);
-    for (const a of later.splice(0)) q.host.from(...a);
-    await round(q);
+    for (let i = 0; i < 2; i++) { for (const a of later.splice(0)) q.host.from(...a); await round(q); }   // the request, then its answer
     ok("and is sent with another name", await sending === 200 && server2.sent[0].body.files[0].filename !== "my name.png");
 
     // It fails after it has said what to ask about.

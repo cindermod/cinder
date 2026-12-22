@@ -16,7 +16,7 @@ const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id 
         return true;
     },
     fetch(id) { setImmediate(() => globalThis.__cinderFetchDone(id, "200", "", "[]", new ArrayBuffer(0))); return true; } },
-    { allowErrors: /executing command "hold" string$/ });
+    { allowErrors: /executing command "hold" \(a text\)$/ });
 const [{ parseArgs, registerCommand, sendBotMessage, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };

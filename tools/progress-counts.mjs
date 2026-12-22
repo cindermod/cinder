@@ -69,6 +69,7 @@ export function fixReadme(text, rows) {
         if (fixed !== was) stale.push(`README.md\n    is:        ${was.replace(/\s+/g, " ")}\n    should be: ${fixed.replace(/\s+/g, " ")}`);
         return fixed;
     });
+    if (!found) stale.push("README.md: the sentence with the counts of PROGRESS.md is gone or worded differently (fixReadme in tools/progress-counts.mjs)");
     return { text, stale };
 }
 
@@ -126,7 +127,7 @@ export function run(write, root = ROOT) {
         writeAs(files.readme, r.text, readme.crlf);
         writeAs(files.detail, q.text, detail.crlf);
     }
-    return [...p.stale, ...q.stale];
+    return [...p.stale, ...r.stale, ...q.stale];
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

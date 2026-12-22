@@ -124,9 +124,15 @@ interface TranslationValue { sourceLanguage: string; text: string; }
 
 const serviceName = () => settings.store.service === "google" ? "Google Translate" : settings.store.service === "kagi" ? "Kagi" : "DeepL";
 
-// Vencord's error also has the message and the service's answer. Errors end up in logs, so here only the
-// languages and the status.
+// Vencord puts the text and the answer into this error. Cinder's log gets it, and people share that.
 const failed = (from: string, to: string, status: number) => new Error(`Failed to translate (${from} -> ${to}): ${status}`);
+
+// An answer that isn't JSON, or isn't what it should be: the error of the parser would repeat it.
+const UNREADABLE = "The answer of the translation service wasn't readable";
+async function readable<T>(read: () => T | Promise<T>): Promise<T> {
+    try { return await read(); } catch { throw UNREADABLE; }
+}
+const isText = (v: unknown): v is string => typeof v === "string";
 
 async function googleTranslate(text: string, sourceLang: string, targetLang: string): Promise<TranslationValue> {
     const url = "https://translate-pa.googleapis.com/v1/translate?" + new URLSearchParams({
@@ -139,8 +145,10 @@ async function googleTranslate(text: string, sourceLang: string, targetLang: str
     });
     const res = await fetch(url);
     if (!res.ok) throw failed(sourceLang, targetLang, res.status);
-    const { sourceLanguage, translation } = await res.json();
-    return { sourceLanguage: GoogleLanguages[sourceLanguage] ?? sourceLanguage, text: translation };
+    const answer: any = await readable(() => res.json());
+    if (!isText(answer?.translation)) throw UNREADABLE;
+    const { sourceLanguage, translation } = answer;
+    return { sourceLanguage: GoogleLanguages[sourceLanguage] ?? (isText(sourceLanguage) ? sourceLanguage : "?"), text: translation };
 }
 
 function fallbackToGoogle(text: string, sourceLang: string, targetLang: string) {
@@ -188,27 +196,27 @@ async function deeplTranslate(text: string, sourceLang: string, targetLang: stri
             throw failed(sourceLang, targetLang, status);
     }
 
-    const { translations } = JSON.parse(data);
-    const src = translations[0].detected_source_language;
-    return { sourceLanguage: DeeplLanguages[src] ?? src, text: translations[0].text };
+    const first = (await readable(() => JSON.parse(data)))?.translations?.[0];
+    if (!isText(first?.text)) throw UNREADABLE;
+    const src = first.detected_source_language;
+    return { sourceLanguage: DeeplLanguages[src] ?? (isText(src) ? src : "?"), text: first.text };
 }
 
 async function kagiTranslate(text: string, sourceLang: string, targetLang: string): Promise<TranslationValue> {
-    let status: number, data: any;
+    let res: Response | undefined;
     try {
-        const res = await fetch("https://translate.kagi.com/api/translate", {
+        res = await fetch("https://translate.kagi.com/api/translate", {
             method: "POST",
             headers: { "Content-Type": "application/json", "Cookie": `kagi_session=${settings.store.kagiSession}` },
             body: JSON.stringify({ text, from: sourceLang, to: targetLang, model: "standard" }),
         });
-        status = res.status;
-        data = await res.json();
-    } catch {
-        status = -1;
-    }
+    } catch { }
+    const status = res?.status ?? -1;
     if (status === 401) throw "Invalid or expired Kagi session token";
     if (status !== 200) throw failed(sourceLang, targetLang, status);
-    return { sourceLanguage: data.detected_language.label, text: data.translation };
+    const data: any = await readable(() => res!.json());
+    if (!isText(data?.translation)) throw UNREADABLE;
+    return { sourceLanguage: isText(data.detected_language?.label) ? data.detected_language.label : "?", text: data.translation };
 }
 
 export async function translate(kind: "received" | "sent", text: string): Promise<TranslationValue> {
@@ -401,11 +409,13 @@ export default definePlugin({
         render: TranslateChatBarIcon,
     },
 
-    async onBeforeMessageSend(_, message) {
+    // Not async: a promise only when there is something to translate, so a message waits for
+    // Translate only with Auto Translate on (where the host can't wait, a promise makes the send an
+    // answer that comes later).
+    onBeforeMessageSend(_, message) {
         if (!settings.store.autoTranslate) return;
         if (!message.content) return;
-        const trans = await translate("sent", message.content);
-        message.content = trans.text;
+        return translate("sent", message.content).then(trans => { message.content = trans.text; });
     },
 
     stop() {
