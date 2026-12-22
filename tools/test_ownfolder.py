@@ -171,6 +171,16 @@ def test_clean_takes_whole_run_folders_after_a_yes(tmp_path):
     assert of.clean(work, swap, log=said.append) == (1, 0) and (tmp_path / os.path.basename(a) / "x.txt").exists()
     shutil.rmtree(a)
     os.rename(tmp_path / "aside", a)
+
+    def copy(text):                                             # the same name and marker, and a file of somebody's
+        os.rename(a, tmp_path / "aside")
+        shutil.copytree(tmp_path / "aside", a, symlinks=True, ignore=shutil.ignore_patterns("away"))
+        make(tmp_path / os.path.basename(a) / "mine.txt")
+        return True
+    assert of.clean(work, copy, log=said.append) == (1, 0) and (tmp_path / os.path.basename(a) / "mine.txt").exists()
+    assert runs(work) == [] and of.clean(work, lambda text: 1 / 0, log=said.append) == (0, 0)
+    shutil.rmtree(a)
+    os.rename(tmp_path / "aside", a)
     assert of.clean(work, lambda text: True, log=said.append) == (1, 1) and not os.path.exists(a)
     assert all(p.exists() for p in theirs) and snapshot(tmp_path / "theirs") == before
 
@@ -242,6 +252,38 @@ def test_put_all_or_nothing(tmp_path, monkeypatch):
     old = {p.name.split("-")[-1]: p for p in (tmp_path / "aside").iterdir()}
     assert {n: p.read_text() for n, p in old.items()} == {"a.json": "a1", "b.json": "b1"}       # the old ones are whole
     assert all(f"{tmp_path / n} is at {p} now" in str(e.value) for n, p in old.items())         # and the error says where
+
+
+def test_two_files_with_the_same_name(tmp_path, monkeypatch):
+    at, a, b = place(tmp_path), make(tmp_path / "a" / "one.txt", "a1"), make(tmp_path / "b" / "one.txt", "b1")
+    real, left = os.rename, [4]
+
+    def last_fails(*args):
+        left[0] -= 1
+        if left[0] == 0:
+            raise OSError("disk full")
+        return real(*args)
+    with monkeypatch.context() as m:
+        m.setattr(of.os, "rename", last_fails)
+        with pytest.raises(OSError, match="as it was"):
+            put({str(a): "a2", str(b): "b2"}, **at)
+    assert (a.read_text(), b.read_text()) == ("a1", "b1")
+    put({str(a): "a2", str(b): "b2"}, **at)
+    assert (a.read_text(), b.read_text()) == ("a2", "b2")
+    assert sorted(p.read_text() for p in (tmp_path / "aside").iterdir()) == ["a1", "b1"]
+
+
+def test_write_whole_touches_nothing_else(tmp_path, monkeypatch):
+    path, theirs = tmp_path / "x.json", make(tmp_path / "x.json.part")
+    of.write_whole(str(path), "one")
+    of.write_whole(str(path), "two")
+    with monkeypatch.context() as m:
+        m.setattr(of.os, "replace", lambda *a: (_ for _ in ()).throw(OSError("disk full")))
+        with pytest.raises(OSError):
+            of.write_whole(str(path), "three")
+    with pytest.raises(UnicodeEncodeError):
+        of.write_whole(str(path), "\ud800")
+    assert path.read_text() == "two" and theirs.read_text() == "somebody's" and sorted(os.listdir(tmp_path)) == ["x.json", "x.json.part"]
 
 
 @pytest.mark.parametrize("kind", ["link", "folder"])

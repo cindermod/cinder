@@ -26,7 +26,7 @@ WINDOWS = os.name == "nt"
 MARKER = ".cinder-maps.json"
 MARK = {"kind": "cinder-allmaps", "format": 1,
         "about": "This folder belongs to Cinder's tools/allmaps.py."}
-RUN_MARKER = "cinder-run.json"   # in each run folder: {"kind": "cinder-run", "folder": its name, "for", "when"}
+RUN_MARKER = "cinder-run.json"   # in each run folder: {"kind": "cinder-run", "folder": its name, "number", "for", "when"}
 
 
 class NotOurs(Exception):
@@ -115,20 +115,21 @@ def new_run(parent, what, **about):
     path = os.path.join(parent, f"{what}-{os.urandom(8).hex()}")
     os.mkdir(path)                                    # fails when there is one, so it is new
     with open(os.path.join(path, RUN_MARKER), "x", encoding="utf-8", newline="\n") as f:
-        json.dump({"kind": "cinder-run", "folder": os.path.basename(path), "for": what, "when": int(time.time())} | about, f)
+        json.dump({"kind": "cinder-run", "folder": os.path.basename(path), "number": os.lstat(path).st_ino, "for": what, "when": int(time.time())} | about, f)
     return path
 
 
 def about_run(path):
-    """The marker of a run folder, or None when path isn't one: a link, no marker, or a marker with
-    another name in it (a renamed or copied folder is somebody's)."""
+    """The marker of a run folder, or None when path isn't one: a link, no marker, or a marker of another
+    folder. A copy or a restored backup is another one, also under the same name: the file system
+    gives it another number."""
     marker = os.path.join(path, RUN_MARKER)
     if is_link(path) or is_link(marker):
         return None
     about = read_json(marker)
     name = os.path.basename(path)
     if about.get("kind") != "cinder-run" or about.get("folder") != name or not re.fullmatch(r"[a-z-]+-[0-9a-f]{16}", name) \
-            or not isinstance(about.get("when"), int):
+            or not isinstance(about.get("when"), int) or about.get("number") != os.lstat(path).st_ino:
         return None
     return about
 
@@ -226,6 +227,23 @@ def _staged(folder, path, data):
     return tmp
 
 
+def write_whole(path, text):
+    """Replace path with a finished file, by way of a temporary one next to it that is new for sure."""
+    tmp = f"{path}.{os.urandom(4).hex()}.part"
+    with open(tmp, "x", encoding="utf-8", newline="\n") as f:
+        try:
+            f.write(text)
+        except BaseException:
+            f.close()
+            os.remove(tmp)
+            raise
+    try:
+        os.replace(tmp, path)
+    except BaseException:
+        os.remove(tmp)
+        raise
+
+
 def _same(path, data):
     try:
         with open(path, "rb") as f:
@@ -257,11 +275,11 @@ def put(files, aside, run):
         if os.path.lexists(path) and (is_link(path) or not os.path.isfile(path)):
             raise NotOurs(f"{path} is a link or a folder, so nothing was changed")
     staged = {p: _staged(run, p, data) for p, data in todo.items() if not _same(p, data)}
-    stamp, back = f"{time.strftime('%Y%m%d-%H%M%S')}-{os.urandom(3).hex()}", []     # (from, to), to be undone
+    stamp, back = time.strftime("%Y%m%d-%H%M%S"), []                                # (from, to), to be undone
     try:
         for path, new in staged.items():
             if os.path.lexists(path):
-                old = os.path.join(aside, f"{stamp}-{os.path.basename(path)}")
+                old = os.path.join(aside, f"{stamp}-{os.urandom(4).hex()}-{os.path.basename(path)}")
                 os.rename(path, old)
                 back.append((path, old))
             os.rename(new, path)
