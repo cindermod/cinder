@@ -497,8 +497,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `option:value` pairs (`/petpet user:@someone delay:30`, quotes for spaces). `execute` may be
   async. As on Discord, a `BUILT_IN_TEXT` command (like `/shrug`) sends the `{ content }` it
   returns; other commands send what they want themselves (`sendMessage`), and
-  `sendBotMessage(channelId, { content })` shows a message only you see. On a phone it can come as a note above the message
-  box, and only from the code that a command or a tap of the user started. An `ATTACHMENT` option is
+  `sendBotMessage(channelId, { content })` shows a message only you see (for phones, see below).
+  An `ATTACHMENT` option is
   named on its own (`/petpet image`, or `image:`): when the command runs, the system Open dialog asks
   for the file (one dialog per option; cancelling one cancels the command, and files over 25 MB
   are refused), and `execute` finds it as on Discord,
@@ -511,6 +511,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   typed in full. Enter sends a Cinder command even while Phoenix's command picker is open, except
   when the picker shows a match for the name (it matches loosely: `/artist` lists `/gif`): then
   Enter picks that match, so type a space after the name.
+- On a phone, `sendBotMessage` can come as a note above the message box. There only the code that a
+  command or a tap of the user started may use it, also after an `await` or a `setTimeout`: three
+  answers for each, only in the chat it came from. A `flux` handler or an interval shows nothing.
+  Cinder can't tell why a command waits: one that waits for an event on purpose (the next message,
+  say) and then shows what it got still has its three answers. So do that only when that is what the
+  user asked for, and never show what somebody else wrote as a side effect.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its
