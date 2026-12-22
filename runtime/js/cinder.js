@@ -9,10 +9,75 @@
     const byName = new Map();
 
     // ---- console / logging -------------------------------------------------------------------
-    const fmt = a => typeof a === "string" ? a
-        : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
-        : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // People share the log when they ask for help. The text of an error can have anything in it: the address that was
+    // asked, with what somebody typed, or a piece of the answer. So an error is logged as its kind, a status number and
+    // where in the code it was, never with its text. What the JavaScript engine itself says is always the same few
+    // sentences, so those are logged, in the words of this list and without the name in them: the place in the code
+    // leads to that. After the first text of a warning or an error comes what went wrong: a text or an object there may
+    // be a thrown text or an answer, so it is only named.
+    const REASONS = [
+        [/^cannot read propert.* of (undefined|null)$|^cannot read properties of (undefined|null)/i, m => `cannot read property of ${m[1] ?? m[2]}`],
+        [/^cannot set propert.* of (undefined|null)$|^cannot set properties of (undefined|null)/i, m => `cannot set property of ${m[1] ?? m[2]}`],
+        ...Object.entries({
+            "not a function": /\bnot a function$/, "is not defined": /\bis not defined$/, "is not iterable": /\bnot iterable\b/, "not an object": /\bnot an object$/,
+            "not a constructor": /\bnot a constructor$/, "is read-only": /\bread[- ]only\b|^assignment to constant/i, "used before it was made": /\bnot initialized$|before initialization$/,
+            "too much recursion": /^stack overflow$|^maximum call stack/i, "out of memory": /^out of memory$/, "interrupted": /^interrupted$/, "invalid array length": /^invalid array (length|index)/i,
+            "refers to itself": /^circular reference$|^converting circular/i, "invalid date": /^invalid time value$|^date value is nan$/i, "invalid regular expression": /^invalid regular expression|\bregexp?\b/i,
+        }).map(([words, how]) => [how, () => words]),
+    ];
+    const reasonOf = (name, text) => {
+        for (const [how, words] of REASONS) { const m = how.exec(text); if (m) return words(m); }
+        // What can't be parsed is data: the code itself was compiled long before.
+        return name === "SyntaxError" ? "invalid JSON" : undefined;
+    };
+    // Cinder's own words to the author of a plugin, with nothing in them but what that plugin's code says.
+    const ours = new WeakSet();
+    const mistake = text => { const e = new Error(text); ours.add(e); return e; };
+    // What anybody hands over can fail when it is read. Writing a line into the log must never break anything.
+    const read = (o, k) => { try { return o[k]; } catch { return undefined; } };
+    const isError = v => { try { return v instanceof Error; } catch { return false; } };
+    // The files of ours that a place in the code can be in. An error's text can have a line that looks like a place, so
+    // only these count: Cinder's modules (test/private_logs_test.mjs compares them with js/), and the files that plugins
+    // are defined in, added when they are.
+    const FILES = new Map(Object.entries({
+        "": "@webpack cinder",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
+        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer margins",
+        "@utils": "Logger clipboard constants discord misc modal react types",
+        "@vencord/discord-types": "enums",
+        "@webpack": "common",
+        "cinder": "canvas collate host keys markdown rest stores timers ui url welcome",
+    }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
+    const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
+    // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
+    const MODULES = new Set(FILES.keys());
+    function learnFile() {
+        const file = placesOf(read(new Error(), "stack")).map(m => m[1]).find(f => !MODULES.has(f) && f !== "<anonymous>");
+        if (file && !FILES.has(file) && FILES.size < 2000) FILES.set(file, file.startsWith("plugins/") || file.startsWith("plugin:") ? file : file.split(/[\\/]/).pop());
+    }
+    const KINDS = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "InternalError", "EvalError", "URIError", "AggregateError", "AbortError"]);
+    const errorWords = e => {
+        const name = read(e, "name"), text = read(e, "message"), status = read(e, "status"), code = read(e, "code") ?? read(read(e, "body") ?? {}, "code");
+        const reason = ours.has(e) ? text : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined;
+        const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1])).map(m => `    at ${FILES.get(m[1])}:${m[2]}`);
+        return [KINDS.has(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
+            + (where.length ? `\n${where.join("\n")}` : "");
+    };
+    const json = a => { try { return JSON.stringify(a) ?? String(a); } catch { return "(can't be read)"; } };
+    const answerWords = status => Number.isInteger(status) ? `(an answer, status ${status})` : "(an object)";
+    const fmt = (a, named) => isError(a) ? errorWords(a)
+        : typeof a === "string" ? (named && a ? "(a text)" : a)
+        : named && typeof a === "symbol" ? "(a text)"
+        : named && a && (typeof a === "object" || typeof a === "function") ? answerWords(read(a, "status"))
+        : json(a);
+    // The last look, also for a plugin of the user's own: no ids, and of an address only the site. After that everything
+    // goes until white space, or a character that no address has. A bracket and an apostrophe can be in one.
+    const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
+    const log = level => (...args) => {
+        let line;
+        try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
+        N.log(level, line);
+    };
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
     function report(where, e) {
@@ -582,13 +647,16 @@
     }
     globalThis.Headers = Headers;
     globalThis.Response = Response;
+    // An error of fetch often ends in the log, which people share. An address can have what somebody typed in it (a
+    // text to translate, a search), so only the site is named.
+    const siteOf = url => /^\w+:\/\/[^/?#@]+(?=[/?#]|$)/.exec(url)?.[0] ?? "";
     globalThis.fetch = (input, init = {}) => new Promise((resolve, reject) => {
         const url = String(input?.url ?? input);
         const headers = {};
         new Headers(init.headers).forEach((v, k) => { headers[k] = v; });
         // As a browser's fetch: no CR, LF or NUL in a header (core/js.cpp checks again, header_ok).
         for (const [k, v] of Object.entries(headers))
-            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k) || /[\r\n\0]/.test(v)) return reject(new TypeError(`fetch ${url}: bad header ${JSON.stringify(k)}`));
+            if (!/^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/.test(k) || /[\r\n\0]/.test(v)) return reject(new TypeError(`fetch ${siteOf(url)}: bad header ${JSON.stringify(k)}`));
         let body = init.body ?? "";
         if (typeof body !== "string" && !(body instanceof ArrayBuffer) && !ArrayBuffer.isView(body)) {
             if (typeof URLSearchParams !== "undefined" && body instanceof URLSearchParams) { body = body.toString(); headers["content-type"] ??= "application/x-www-form-urlencoded"; }
@@ -611,7 +679,10 @@
         const f = fetches.get(id);
         if (!f) return;
         fetches.delete(id);
-        if (status === "0") return f.reject(new TypeError(`fetch ${f.url}: ${error || "failed"}`));
+        if (status === "0") {
+            // Only a reason of Cinder's own (core/js.cpp). The system's may have the address in it.
+            return f.reject(new TypeError(`fetch ${siteOf(f.url)}: ${/^redirect: manual not supported on \w+$/.test(error) ? error : "failed"}`));
+        }
         const headers = new Headers();
         for (const line of rawHeaders.split("\r\n").slice(1)) {
             const i = line.indexOf(":");
@@ -785,9 +856,10 @@
         }
     }
     function definePlugin(p) {
-        if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
+        if (!p || typeof p.name !== "string") throw mistake("definePlugin: name required");
+        learnFile();
         const old = byName.get(p.name);
-        if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
@@ -863,7 +935,7 @@
             try { r = runAs(o, fn, self, url, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
             if (r === undefined || r === null) continue;
             if (urlOk(r)) url = r;
-            else report(`${who} http ${key}`, new Error(`not an API path with URL characters only, ignored: ${typeof r === "string" ? JSON.stringify(r.slice(0, 80)) : typeof r}`));
+            else report(`${who} http ${key}`, mistake(`not an API path with URL characters only, ignored (${typeof r})`));
         }
         return url === path ? "" : url;
     }
@@ -984,7 +1056,7 @@
         const out = [];
         for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
             const vk = keyVk(b?.key);
-            if (vk < 0) { report(`${p.name} keybinds`, new Error(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
+            if (vk < 0) { report(`${p.name} keybinds`, mistake(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
             const mac = primaryIsCmd();
             const ctrl = b.ctrl || (b.primary && !mac), meta = b.meta || (b.primary && mac);
             out.push([vk, (ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0) | (meta ? 8 : 0)]);
