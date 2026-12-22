@@ -158,7 +158,7 @@ export class PretendDiscord {
         const { authorization: login, cookie: _, ...headers } = req.headers;
         entry.headers = headers;
         // Everything of the request as text, for mentions(); not written to the files of a run.
-        Object.defineProperty(entry, "text", { writable: true, value: `${req.url}\n${decodeURIComponent(url.pathname)}\n${JSON.stringify(headers)}\n${raw.toString()}\n${body && host !== UPLOADS ? JSON.stringify(body) : ""}` });
+        Object.defineProperty(entry, "text", { writable: true, value: `${req.url}\n${decodeURIComponent(url.pathname)}\n${JSON.stringify(entry.query)}\n${JSON.stringify(headers)}\n${raw.toString()}\n${body && host !== UPLOADS ? JSON.stringify(body) : ""}` });
         Object.defineProperty(entry, "packed", { value: packed });
         let answer;
         if (entry.path.startsWith("/auth/")) { entry.body = null; entry.text = ""; }   // a typed password is never kept
