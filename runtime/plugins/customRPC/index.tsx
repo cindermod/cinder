@@ -38,6 +38,7 @@ import { Logger } from "@utils/Logger";
 import definePlugin, { OptionType } from "@utils/types";
 import { ActivityType } from "@vencord/discord-types/enums";
 import { RestAPI } from "@webpack/common";
+import { assetResolver, isLink, showCurrentGameOf } from "cinder/activities";
 
 import { RPCSettings } from "./RpcSettings";
 
@@ -149,44 +150,13 @@ export function selectProfile(id: string | undefined) {
     }
 }
 
-// ---- Discord's fetchAssetIds (ApplicationAssetUtils) ----------------------------------------------
-const isLink = (key: string) => key.startsWith("http:") || key.startsWith("https:");
-// A link with a host and a path: a half-typed one is not sent to Discord.
-const isWholeLink = (key: string) => /^https?:\/\/[^/\s]+\.[^/\s]+\/\S+$/.test(key);
-const failedLinks = new Set<string>();   // this session: never posted again until changed
-const appAssets = new Map<string, Record<string, { id: string; }>>();
-
-async function fetchAppAssets(appID: string) {
-    const { body } = await RestAPI.get({ url: `/oauth2/applications/${appID}/assets` });
-    const byName: Record<string, { id: string; }> = {};
-    for (const asset of Array.isArray(body) ? body : []) if (asset?.name) byName[asset.name] = asset;
-    appAssets.set(appID, byName);
-    return byName;
-}
-
-async function getApplicationAsset(appID: string, key: string): Promise<string> {
-    if (isLink(key)) {
-        const cacheKey = `${appID} ${key}`;
-        const cached = settings.store.externalAssets?.[cacheKey];
-        if (cached) return `mp:${cached}`;
-        if (failedLinks.has(cacheKey)) throw new Error("image link not resolved earlier");
-        if (!isWholeLink(key)) throw new Error("not a whole image link");
-        try {
-            const { body } = await RestAPI.post({ url: `/applications/${appID}/external-assets`, body: { urls: [key] } });
-            const path = (Array.isArray(body) ? body : []).find(a => a?.url === key)?.external_asset_path;
-            if (!path) throw new Error("no external asset for an image link");
-            settings.store.externalAssets = { ...plain(settings.store.externalAssets), [cacheKey]: path };
-            return `mp:${path}`;
-        } catch (e) {
-            failedLinks.add(cacheKey);
-            throw e;
-        }
-    }
-    // An asset name: the application's asset id, fetched again once when it is not there.
-    let assets = appAssets.get(appID) ?? await fetchAppAssets(appID);
-    if (!assets[key] && appAssets.has(appID)) assets = await fetchAppAssets(appID);
-    return assets[key]?.id ?? null as any;
-}
+// ---- Discord's fetchAssetIds (cinder/activities) --------------------------------------------------
+// Links that were resolved are kept in the plugin's settings.
+const assets = assetResolver({
+    get: key => settings.store.externalAssets?.[key],
+    set: (key, path) => settings.store.externalAssets = { ...plain(settings.store.externalAssets), [key]: path },
+});
+const getApplicationAsset = assets.resolve;
 
 const isTruthy = <T,>(v: T): v is NonNullable<T> => Boolean(v);
 
@@ -322,54 +292,6 @@ export async function createActivity(profile: RpcProfile, resolveAsset: AssetRes
 // version it has cached, so READY often leaves the proto out: then it is fetched
 // (GET /users/@me/settings-proto/1), as the kept value may be from before a change made elsewhere,
 // or missing (on, Discord's default) the first time.
-const PRELOADED_STATUS = 11, STATUS_SHOW_CURRENT_GAME = 3;
-
-// A protobuf reader over a base64 string that decodes only the bytes it reads: skipping a
-// length-delimited field costs nothing, so finding one field in READY's settings is a few dozen
-// lookups, not a decode of the whole proto.
-const B64_INDEX = new Int8Array(128).fill(-1);
-for (let i = 0; i < 64; i++) B64_INDEX["ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/".charCodeAt(i)] = i;
-function sextet(s: string, i: number) {
-    const c = s.charCodeAt(i), v = c < 128 ? B64_INDEX[c] : -1;
-    if (v < 0) throw new Error("not base64");
-    return v;
-}
-function byteAt(s: string, k: number) {
-    const q = (k / 3 | 0) * 4, r = k % 3;
-    if (r === 0) return sextet(s, q) << 2 | sextet(s, q + 1) >> 4;
-    if (r === 1) return (sextet(s, q + 1) & 15) << 4 | sextet(s, q + 2) >> 2;
-    return (sextet(s, q + 2) & 3) << 6 | sextet(s, q + 3);
-}
-const byteLength = (s: string) => { let n = s.length; while (n && s.charCodeAt(n - 1) === 61) n--; return n * 3 >> 2; };
-// The last field number `field` (wire type `wire`) between start and end: [start, end) of a
-// length-delimited one, or { value } of a varint. A repeated message field: the last one wins,
-// as protobuf merges them, which is enough for the singular fields read here.
-function lastField(s: string, field: number, wire: number, start: number, end: number) {
-    let i = start;
-    let found: { value?: number; start?: number; end?: number; } | null = null;
-    const varint = () => { let r = 0, m = 1, c; do { if (i >= end) throw new Error("truncated"); c = byteAt(s, i++); r += (c & 0x7f) * m; m *= 128; } while (c & 0x80); return r; };
-    while (i < end) {
-        const key = varint(), f = Math.floor(key / 8), w = key & 7;
-        if (w === 0) { const v = varint(); if (f === field && w === wire) found = { value: v }; }
-        else if (w === 2) { const len = varint(); if (f === field && w === wire) found = { start: i, end: i + len }; i += len; }
-        else if (w === 1) i += 8;
-        else if (w === 5) i += 4;
-        else throw new Error("unknown wire type");
-    }
-    if (i > end) throw new Error("truncated");
-    return found;
-}
-// status.showCurrentGame (a BoolValue) of a PreloadedUserSettings proto; undefined when not in it.
-function showCurrentGameOf(base64: string): boolean | undefined {
-    try {
-        const status = lastField(base64, PRELOADED_STATUS, 2, 0, byteLength(base64));
-        if (!status) return undefined;
-        const game = lastField(base64, STATUS_SHOW_CURRENT_GAME, 2, status.start!, status.end!);
-        if (!game) return undefined;
-        return Boolean(lastField(base64, 1, 0, game.start!, game.end!)?.value);   // BoolValue: false is an empty message
-    } catch { return undefined; }
-}
-
 function setActivitySharing(on: boolean) {
     if (settings.store.activitySharing !== on) settings.store.activitySharing = on;
 }
@@ -391,7 +313,7 @@ export const activitySharingEnabled = () => settings.store.activitySharing !== f
 // itself, an asset name from the application's assets if already fetched.
 function previewAsset(appID: string, key: string) {
     if (isLink(key)) return key;
-    const id = appAssets.get(appID)?.[key]?.id;
+    const id = assets.known(appID, key);
     return id ? `https://cdn.discordapp.com/app-assets/${appID}/${id}.png` : null;
 }
 export const previewActivity = (profile: RpcProfile) => createActivity(profile, previewAsset);
