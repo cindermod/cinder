@@ -164,9 +164,7 @@ export function uploaded(body, answer, message) {
         if (!file) return;
         places.set(place.upload_filename, file.filename);
         if (places.size > LIMIT) places.delete(places.keys().next().value);
-    });
-    given.forEach(place => {
-        if (place && typeof place.upload_url === "string") storage.add(bare(place.upload_url));
+        if (typeof place.upload_url === "string") storage.add(bare(place.upload_url));
         if (storage.size > LIMIT) storage.delete(storage.keys().next().value);
     });
 }

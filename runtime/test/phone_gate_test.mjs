@@ -577,6 +577,11 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     b.server.sent.length = 0;
     check("goes, whatever it is, also in parts", [await put(place.upload_url), await put(`${place.upload_url}&part=2`), await put(place.upload_url, { uri: "file:///x", filename: MINE }), b.d.alerts.length], [200, 200, 200, 0]);
     check("another address waits", [await put("https://discord-attachments-uploads-prd.storage.googleapis.com/y?upload_id=1"), await put("https://example.com/x"), b.d.alerts.length], ["waits", "waits", 2]);
+    // Discord's answer doesn't say which of two files a place is for, so neither has its name for certain.
+    const u = await begin(), at = n => `https://discord-attachments-uploads-prd.storage.googleapis.com/unclear${n}?upload_id=1`;
+    u.server.reply = r => ({ ...r, body: { attachments: [0, 1].map(n => ({ upload_filename: `0c5e/other${n}`, upload_url: at(n) })) } });
+    await u.end(http(u.p).post({ url: "/channels/1/attachments", body: { files: [{ id: "0", filename: MINE, file_size: 1 }, { id: "1", filename: "Anna passport.pdf", file_size: 1 }] } }));
+    check("one that could be for either of two files waits", [await u.end(http(u.p).put({ url: at(0), body: new Uint8Array([1]) })), u.d.alerts.length], ["waits", 1]);
     // One that Discord named for a file nobody saw: its request for places never came by us.
     const c = await begin();
     check("one that we never heard of waits", [await c.end(http(c.p).put({ url: place.upload_url, body: new Uint8Array([1]) })), c.d.alerts.length], ["waits", 1]);
