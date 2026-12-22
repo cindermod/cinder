@@ -1103,6 +1103,18 @@ def launcher_path(conf=None):
     return (conf or {}).get("launcher") or os.path.expanduser("~/.local/bin/cinder")
 
 
+def cinder_command(conf=None):
+    """What starts Cinder in the user's terminal: `cinder`, or its full path when its folder is not on PATH or
+    another program of that name comes first (install.sh's cinder_cmd)."""
+    launcher = launcher_path(conf)
+    if shutil.which("cinder") == launcher:
+        return "cinder"
+    home = os.path.expanduser("~") + "/"
+    if launcher.startswith(home):
+        return "~/" + shlex.quote(launcher[len(home):])
+    return shlex.quote(launcher)
+
+
 def git_version(src):
     """X.Y.Z+hash from the commit titles (tools/version.py), else git describe. A release bundle
     (install.sh's cinder-linux-<arch>.tar.gz) carries it in VERSION instead."""
