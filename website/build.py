@@ -49,7 +49,7 @@ def ratings(mark, note):
 
 def plugin_key(folder):
     # The progress table and library links use the plugin's declared name.
-    return {'secretRingTone': 'SecretRingToneEnabler'}.get(folder.name, folder.name).lower()
+    return {'secretRingTone': 'SecretRingToneEnabler', 'vcDoubleClick': 'VoiceChatDoubleClick'}.get(folder.name, folder.name).lower()
 
 
 def catalog():
