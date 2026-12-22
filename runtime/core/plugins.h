@@ -60,6 +60,8 @@ struct NativePatch {
 };
 // Runs every registered NativePatch's install() (only the portable ones when portable_only).
 void cinder_install_native_patches(bool portable_only = false);
+// Installs none and logs which plugins' native sides stay off, and why (Windows ARM64).
+void cinder_log_native_patches_skipped(const char* why);
 
 // A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's
 // native.ts. The plugin calls it as VencordNative.pluginHelpers.<Plugin>.<name>(...args); fn gets

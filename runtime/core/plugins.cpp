@@ -60,6 +60,16 @@ std::vector<std::string> cinder_native_helper_names(const std::string& plugin) {
     return names;
 }
 
+void cinder_log_native_patches_skipped(const char* why) {
+    std::string names;
+    for (const NativePatch* n : native_patches())
+        if (n->install) names += std::string(names.empty() ? "" : ", ") + n->plugin;
+    std::string helpers;
+    for (const NativeHelper* h : native_helpers())
+        if (helpers.find(h->plugin) == std::string::npos) helpers += std::string(helpers.empty() ? "" : ", ") + h->plugin;
+    vp_log("native plugin code off (%s): patches of %s; helpers of %s", why, names.empty() ? "none" : names.c_str(),
+           helpers.empty() ? "none" : helpers.c_str());
+}
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 
 json cinder_default_settings() {
