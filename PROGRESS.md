@@ -71,7 +71,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | CopyUserURLs | ✅ |  | Adds a 'Copy User URL' option to the user context menu. | User menu item; not checked live yet |
 | CrashHandler | 🚫 | ⭐ | Utility plugin for handling and possibly recovering from crashes without a restart | React crash recovery |
 | CustomCommands | ✅ |  | Allows you to create custom slash commands / tags | Vencord's tags as slash commands, /tags create dialog; checked live |
-| CustomIdle | ⚠️ |  | Allows you to set the time before Discord goes idle (or disable auto-idle) | Only "never go idle" (timeout 0): Phoenix's auto-idle presence goes out as online. A custom timeout needs a hook on Phoenix's idle timer |
+| CustomIdle | ⚠️ |  | Allows you to set the time before Discord goes idle (or disable auto-idle) | Windows: your minutes (0: never) go into Phoenix's idle timer; a short time also starts phone notifications earlier. Linux and macOS: only 0. No "remain in idle". The timer is not checked live yet |
 | CustomRPC | ⚠️ |  | Add a fully customisable Rich Presence (Game status) to your Discord profile | Activity added to your presence; shows at the next presence update |
 | Dearrow | ✅ |  | Makes YouTube embed titles and thumbnails less sensationalist, powered by Dearrow | YouTube embeds get DeArrow's title and thumbnail; Vencord's button is a message menu item (Restore Original / Dearrow) |
 | Decor | ❌ |  | Create and use your own custom avatar decorations, or pick your favorite from the presets. | Triage: external decoration assets; Phoenix draws Discord CDN ones only |

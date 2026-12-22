@@ -15,7 +15,7 @@
  * changes). Turning it off shows them again at Phoenix's next such change. Windows only for now.
  */
 
-import { Devs } from "@utils/constants";
+import { Devs, IS_MOBILE } from "@utils/constants";
 import definePlugin from "@utils/types";
 
 // Absent where the native side is not built (macOS): the plugin then does nothing.
@@ -23,9 +23,12 @@ const Native = VencordNative.pluginHelpers.NoSystemBadge as { clearOverlay?(): v
 
 export default definePlugin({
     name: "NoSystemBadge",
-    description: "Disables the taskbar and system tray unread count badge.",
+    description: IS_MOBILE ? "Removes the number on Discord's app icon. A notification can bring it back until you open Discord." : "Disables the taskbar and system tray unread count badge.",
     tags: ["Notifications", "Appearance"],
     authors: [Devs.rushii],
+
+    // For hosts that read choices (phones): the number on the app icon.
+    choices: { "app.badge": "none" },
 
     start() {
         Native?.clearOverlay?.();
