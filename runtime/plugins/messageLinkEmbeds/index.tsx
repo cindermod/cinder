@@ -133,9 +133,9 @@ async function ask() {
     const again = failed?.status === 0 || failed?.status === 429 || failed?.status >= 500;
     pause = again ? Math.min(pause * 2, LONGEST) : PAUSE;
     next = now() + Math.max(pause, (again && failed.body?.retry_after || 0) * 1000);
-    if (again) {
-        if (running) queue.push(w);
-    } else if (known(w.key, w.channelId, w.messageId)) redraw();
+    if (!running) return;   // switched off meanwhile
+    if (again) queue.push(w);
+    else if (known(w.key, w.channelId, w.messageId)) redraw();
     else if (links(w)) {
         remember(w.key, message);
         if (message) redraw();

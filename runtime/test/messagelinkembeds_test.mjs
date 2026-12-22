@@ -19,7 +19,7 @@ const C = bootCinder({
         return true;
     },
 });
-const { default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines } = await bundle("plugins/messageLinkEmbeds/index.tsx");
+const [{ default: Plugin, messageCache, plainText, requiresRichEmbed, useAutomod, fileLines }, { MessageStore }] = await bundle(["plugins/messageLinkEmbeds/index.tsx", "@webpack/common"]);
 const { describe } = await bundle("js/cinder/ui.js");
 C.sync();
 
@@ -279,6 +279,29 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     check("an error comes while it is off: nothing is asked for until it is on", asked().length, 1);
     status = 200;
     Plugin.start();
+
+    hold = false; while (answers.length) await reply();
+    await fresh();
+    hold = true;
+    draw(); await wait(0);
+    Plugin.stop();
+    const { uiSchedule } = C, { getMessage } = MessageStore;
+    let did = [];
+    C.uiSchedule = () => { did.push("redraw"); };
+    MessageStore.getMessage = () => { did.push("store"); };
+    await reply();
+    C.uiSchedule = uiSchedule; MessageStore.getMessage = getMessage;
+    check("the message comes while it is off: not kept, not drawn, no store read", [did, messageCache.size], [[], 0]);
+    Plugin.start();
+    draw(); await wait(1400);
+    check("but the pause after it counts", asked().length, 1);
+    await wait(100);
+    check("on again: it is asked for as any other", asked().length, 2);
+    await reply();
+    draw(); await wait(1500);
+    Plugin.stop(); await wait(200); Plugin.start(); draw();
+    await reply();
+    check("off and on before the answer: it is shown", draw(), 2);
 
     // ---- what changed between wanting and asking, and between asking and the answer ----
     const again = async () => { hold = false; while (answers.length) await reply(); await fresh(); hold = true; };
