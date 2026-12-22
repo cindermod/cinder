@@ -39,14 +39,14 @@ const BROKEN = { type: "MenuItem", props: { id: "broken", get label() { throw Er
 async function menus(info, extra = () => []) {
     const { C } = await start(info), did = [];
     C.definePlugin({ name: "Demo", description: "", authors: [], start() { }, contextMenus: {
-        message(children) { children[2].props.children.splice(1, 0, ...items(C, did)); children.push(...extra()); children[3].props.children.pop(); },
+        message(children) { children[2].props.children.splice(1, 0, ...items(C, did)); children.push(...extra()); const { children: last } = children[3].props; last.splice(last.findIndex(c => c.props.id === "delete"), 1); },
         "guild-context"(children) { children.push(...items(C, did), ...extra()); },
     } });
     C.sync();
     return { C, did, message: C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" })), guild: C.navMenu("guild-context", "3") };
 }
 
-const MESSAGE = `{"hide":["report"],"add":[{"id":"plain","label":"Plain","icon":"At","danger":false,"disabled":false,"after":"copy-text"},{"id":"sw","label":"More: Switch","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"leaf","label":"More: Deeper: Leaf","icon":"","danger":false,"disabled":true,"after":"copy-text"},{"id":"ra","label":"A","icon":"","danger":true,"disabled":false,"after":"copy-text"},{"id":"info","label":"5 members","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"vol","label":"Volume: 50","icon":"","danger":false,"disabled":true,"after":"copy-text"},{"id":"vol|-","label":"Lower to 40","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"vol|+","label":"Raise to 60","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"own","label":"Own icon","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"component","label":"Component","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"an-id-longer-than-phoen","label":"an-id-longer-than-phoenix-keeps","icon":"","danger":false,"disabled":false,"after":"copy-text"}]}`;
+const MESSAGE = `{"hide":["delete"],"add":[{"id":"plain","label":"Plain","icon":"At","danger":false,"disabled":false,"after":"copy-text"},{"id":"sw","label":"More: Switch","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"leaf","label":"More: Deeper: Leaf","icon":"","danger":false,"disabled":true,"after":"copy-text"},{"id":"ra","label":"A","icon":"","danger":true,"disabled":false,"after":"copy-text"},{"id":"info","label":"5 members","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"vol","label":"Volume: 50","icon":"","danger":false,"disabled":true,"after":"copy-text"},{"id":"vol|-","label":"Lower to 40","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"vol|+","label":"Raise to 60","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"own","label":"Own icon","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"component","label":"Component","icon":"","danger":false,"disabled":false,"after":"copy-text"},{"id":"an-id-longer-than-phoen","label":"an-id-longer-than-phoenix-keeps","icon":"","danger":false,"disabled":false,"after":"copy-text"}]}`;
 const GUILD = `[{"plugin":"Demo","id":"plain","label":"Plain","icon":"At","danger":false,"disabled":false},{"plugin":"Demo","id":"sw","label":"More: Switch","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"leaf","label":"More: Deeper: Leaf","icon":"","danger":false,"disabled":true},{"plugin":"Demo","id":"ra","label":"A","icon":"","danger":true,"disabled":false},{"plugin":"Demo","id":"info","label":"5 members","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"vol","label":"Volume: 50","icon":"","danger":false,"disabled":true},{"plugin":"Demo","id":"vol|-","label":"Lower to 40","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"vol|+","label":"Raise to 60","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"own","label":"Own icon","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"component","label":"Component","icon":"","danger":false,"disabled":false},{"plugin":"Demo","id":"an-id-longer-than-phoenix-keeps","label":"an-id-longer-than-phoenix-keeps","icon":"","danger":false,"disabled":false}]`;
 for (const [name, info] of CORES) {
     const { C, did, message, guild } = await menus(info);
@@ -69,6 +69,25 @@ for (const [name, info] of CORES) {
     check("switches, choices, and what a tap does nothing on", [by.sw, by.ra, by.info, by.plain].map(i => [i.type, i.checked, i.plain]), [["check", true, undefined], ["radio", false, undefined], [undefined, undefined, true], [undefined, undefined, undefined]]);
     check("icons a plugin draws, from an element and a component", [by.own.svg, by.component.svg, by.plain.svg],
         ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M0 0h24v24z"></path></svg>', '<svg xmlns="http://www.w3.org/2000/svg" width="24" viewBox="0 0 24 24"></svg>', undefined]);
+}
+
+// ---- hiding Discord's own rows ----
+for (const [name, info] of [...CORES, ["a phone", PHONE]]) {
+    const { C } = await start(info);
+    let patch;
+    C.definePlugin({ name: "Demo", description: "", authors: [], start() { }, contextMenus: { message: c => patch(c) } });
+    C.sync();
+    const hidden = change => {
+        patch = change;
+        return JSON.parse(C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" }))).hide;
+    };
+    let all;
+    const none = hidden(c => { all = c.flatMap(g => g.props.children.map(i => i.props.id)); });
+    check(`${name}: nothing is hidden by itself`, none, []);
+    check(`${name}: a plugin that takes out everything doesn't get Report and Copy ID`, hidden(c => { c.length = 0; }), all.filter(id => !["report", "copy-id"].includes(id)));
+    check(`${name}: nor one that takes out only those`, hidden(c => { for (const g of c) g.props.children = g.props.children.filter(i => !["report", "copy-id", "reply"].includes(i.props.id)); }), ["reply"]);
+    check(`${name}: a row nobody knows is never hidden`, hidden(c => { c.push(C.h("MenuItem", { id: "new-row" })); c.pop(); }), []);
+    if (info === PHONE) check("rows about safety and blocked users, should there be any", ["block", "unblock", "blocked-users", "ignore-user", "report-spam", "safety-tools", "copy-id", "edit", "mark-unread", "apps"].filter(C.mayHideRow), ["edit", "mark-unread", "apps"]);
 }
 
 // ---- what the drawing of an entry starts ends with it, and the rest with the plugin ----

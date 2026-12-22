@@ -492,6 +492,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   disabled at the ends). Each click closes the menu, as Phoenix's items do: no dragging. `props.message`
   is the cached message (`id`, `channel_id`, `content`, `author`, `deleted`, `editHistory`) or
   just `{ id }` when Cinder has not seen it.
+- Taking one of Phoenix's stock items out of `children` hides it. Report, Copy ID, and items about safety
+  or blocked users always stay.
 - `contextMenus: { "user-context"(children, props) {...} }`, and `"channel-context"`,
   `"gdm-context"`, `"guild-context"`, `"expression-picker"`, `"dev-context"`, `"user-profile-actions"`
   (also through `addContextMenuPatch`): the user menu (members, avatars, DM list), a server
