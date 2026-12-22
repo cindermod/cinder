@@ -139,5 +139,5 @@ void probes_install(const std::wstring& list_path, uint8_t* exe_base) {
     }
     fclose(f);
     MH_ApplyQueued();
-    vp_log("probes: %d installed, %d failed (marker \"%s\")", ok, bad, kMarker);
+    vp_log("probes: %d installed, %d failed. DON'T SHARE THIS LOG: probes.txt puts pieces of messages into it", ok, bad);
 }

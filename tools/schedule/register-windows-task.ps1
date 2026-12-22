@@ -1,5 +1,5 @@
 # Registers the scheduled map job (docs/map-schedule.md) with Windows Task Scheduler, for the user
-# running this script. Inimi runs it himself, once, on the map build machine, after
+# running this script. Run it by hand, once, on the map build machine, after
 # `python tools\mappipeline.py key-setup` as that same user. It is not run by anything else.
 #
 #   powershell -ExecutionPolicy Bypass -File tools\schedule\register-windows-task.ps1 `

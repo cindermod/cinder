@@ -1,4 +1,4 @@
-// Node test: answers that come later (docs/host-contract.md "Answers that come later"). On a host
+// Node test: answers that come later. On a host
 // that can't wait inside a request (Apple's engine runs no jobs while a call is open; Node can't
 // either), an http handler's promise makes __cinder.http answer {"pending": n}, and
 // __native.httpDone(n, answer) follows exactly once: "", a new body or CANCEL. Messages are answered

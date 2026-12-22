@@ -49,6 +49,7 @@ const readme = "One 5.\n\nThe [table](PROGRESS.md) covers 9 plugins and features
 const rd = T.fixReadme(readme, T.progressRows(progress));
 check("README counts from the table", rd.text, "One 5.\n\nThe [table](PROGRESS.md) covers 3 plugins and features. It counts 2 as done,\n0 built into Cinder and 0 with partial support. 9 stays.\n");
 check("a stale README is reported, a fixed one not", [rd.stale.length, T.fixReadme(rd.text, T.progressRows(progress)).stale.length], [1, 0]);
+check("a README without the sentence is reported", T.fixReadme("Nothing.\n", []).stale.length, 1);
 
 // plugin-status.md: the counts of its rows.
 const detail = [
@@ -72,7 +73,7 @@ try {
     fs.writeFileSync(path.join(tmp, "PROGRESS.md"), crlf(p.text));
     fs.writeFileSync(path.join(tmp, "README.md"), crlf(readme));
     fs.writeFileSync(path.join(tmp, "docs", "plugin-status.md"), crlf(detail));
-    check("CRLF files: the same stale lines as with LF", T.run(false, tmp), T.fixDetail(detail).stale);
+    check("CRLF files: the same stale lines as with LF", T.run(false, tmp), [...rd.stale, ...T.fixDetail(detail).stale]);
     T.run(true, tmp);
     const fixed = fs.readFileSync(path.join(tmp, "docs", "plugin-status.md"), "utf8");
     const fixedReadme = fs.readFileSync(path.join(tmp, "README.md"), "utf8");
