@@ -1596,13 +1596,14 @@ def clean_stages(paths, *, validate=staged_latest):
             keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
             # A manifest check can stop before it replaces the previous target. Preserve
             # that exact, complete build without changing the state or granting approval.
-            if st.get("state") == "checking" and validate(paths, st):
-                keep = st.get("latest")
+            bad = None
+            if st.get("state") == "checking":
+                keep, bad = (st.get("latest"), None) if validate(paths, st) else (None, st.get("latest"))
             a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
             # Nothing is settled while a newer one is only found, or its download failed: complete ones stay until
             # it is recorded.
             whole = [n for n in (os.listdir(paths.updates) if os.path.isdir(paths.updates) else [])
-                     if VERSION_RE.fullmatch(n) and os.path.isfile(os.path.join(paths.updates, n, "staged.json"))] \
+                     if n != bad and VERSION_RE.fullmatch(n) and os.path.isfile(os.path.join(paths.updates, n, "staged.json"))] \
                 if st.get("state") in ("available", "checking", "downloading", "failed") else []
             _prune_stages(paths, (keep, a.get("version"), *whole))
     except TimeoutError:
