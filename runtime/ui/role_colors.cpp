@@ -20,10 +20,12 @@
 #include <unordered_map>
 #include "MinHook.h"
 #include "core/symbols.h"
+#include "ui/name_colors.h"
 
 #include "core/log.h"
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb);   // core/js.cpp
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb);    // core/js.cpp
+uint64_t cinder_js_open_guild();   // core/js.cpp
 
 namespace {
 using u64 = uint64_t;
@@ -108,27 +110,11 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
 
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
 // "@Name" mention, "roleHeader" for a member list group header. 0xRRGGBB or -1. Called from the text
-// paint hook (plugins/messageLogger/render.cpp), so answers are cached 3 s, and longer while JS is
-// busy or the plugin has no list yet: a name must not lose its colour for one frame.
+// paint hook (plugins/messageLogger/render.cpp), so answers are kept for a while (ui/name_colors.h).
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
-    std::string key = std::string(kind) + ":" + std::string(name, n);
-    ULONGLONG now = GetTickCount64();
-    int32_t before = -1;
-    {
-        std::lock_guard<std::mutex> lk(g_mu);
-        auto it = g_cache.find(key);
-        if (it != g_cache.end()) {
-            if (now - it->second.at < 3000) return it->second.rgb;
-            // (not for long: it may be from another server, or the role changed)
-            if (now - it->second.at < 10000) before = it->second.rgb;
-        }
-    }
-    int32_t rgb = -1;
-    if (!cinder_js_name_color(kind, std::string(name, n), &rgb)) return before;
-    std::lock_guard<std::mutex> lk(g_mu);
-    if (g_cache.size() > 2000) g_cache.clear();
-    g_cache[key] = {rgb, now};
-    return rgb;
+    static NameColors colors;
+    const std::string text(name, n);
+    return colors.get(kind, text, GetTickCount64(), cinder_js_open_guild, [&](int32_t* rgb) { return cinder_js_name_color(kind, text, rgb); });
 }
 
 bool role_colors_install() {

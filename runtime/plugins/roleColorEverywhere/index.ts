@@ -28,10 +28,16 @@ import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserSto
 // Painting only looks a name up: it has a few ms, and a big server has tens of thousands of members.
 // The lists are made outside of it, a slice at a time, and the ones before stay until they are complete.
 // (slices by number: Date.now moves in steps of up to 16 ms on Windows)
-const SLICE = 200, PAUSE_MS = 10, FRESH_MS = 5000;
+const SLICE = 200, PAUSE_MS = 10, FRESH_MS = 5000, RETRY_MS = 5000, MAX_RETRY_MS = 5 * 60_000;
 type Names = { guildId: string, colors: Map<string, string | number>; };
 let mentions: Names | undefined, headers: Names | undefined;
 let listing: string | undefined, nextList = 0, timer: ReturnType<typeof setTimeout> | undefined;
+// When a slice that failed counts as lost: one that throws, or that Cinder cuts off, sets no next one. Then the list is begun again.
+let lostAt = 0, retryMs = RETRY_MS;
+function next(slice: () => void, ms: number) {
+    lostAt = Date.now() + ms + retryMs;
+    timer = setTimeout(slice, ms);
+}
 
 function listHeaders(guildId: string) {
     const colors: Names["colors"] = new Map();
@@ -60,21 +66,23 @@ function listNames(guildId: string) {
                 if (shown && !colors.has(shown)) colors.set(shown, color);
             }
         if (at < ids.length) {
-            timer = setTimeout(slice, PAUSE_MS);
+            next(slice, PAUSE_MS);
             return;
         }
         const first = mentions?.guildId !== guildId;
         mentions = { guildId, colors };
         listing = timer = undefined;
+        retryMs = RETRY_MS;
         nextList = Date.now() + Math.max(FRESH_MS, ids.length / 2);   // a member takes about 10 µs: 2% of the time
         if (first && colors.size) requestRedraw();
     };
-    timer = setTimeout(slice, 0);
+    next(slice, 0);
 }
 function forgetNames() {
     clearTimeout(timer);
     listing = timer = mentions = headers = undefined;
     nextList = 0;
+    retryMs = RETRY_MS;
 }
 // The colour from one of the lists; null while there is none for the open server.
 function colorOf(which: "mention" | "roleHeader", name: string) {
@@ -84,6 +92,11 @@ function colorOf(which: "mention" | "roleHeader", name: string) {
     if (listing && listing !== guildId) {
         clearTimeout(timer);
         listing = timer = undefined;
+        retryMs = RETRY_MS;
+    } else if (listing && Date.now() >= lostAt) {
+        clearTimeout(timer);
+        listing = timer = undefined;
+        retryMs = Math.min(retryMs * 2, MAX_RETRY_MS);   // (each failure is a line in the log)
     }
     if (listing !== guildId && (guildId !== mentions?.guildId || guildId !== headers?.guildId || Date.now() >= nextList)) listNames(guildId);
     const names = which === "mention" ? mentions : headers;

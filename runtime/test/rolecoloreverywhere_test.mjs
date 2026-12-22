@@ -6,6 +6,7 @@ let now = 1_000_000, step = 0;
 // Cinder's clock and timers, by hand. Every look at the clock takes `step` ms, so slices end.
 const timers = new Map();
 let nextTimer = 1, redraws = 0;
+const opened = [];
 const real = { Date: globalThis.Date.now };
 Date.now = () => now += step;
 function runTimers(limit = 1e6) {
@@ -19,7 +20,7 @@ function runTimers(limit = 1e6) {
 
 const stored = new Map();
 const C = bootCinder({
-    now: () => now, pluginEnabled: () => true, requestRedraw: () => { redraws++; },
+    now: () => now, pluginEnabled: () => true, requestRedraw: () => { redraws++; }, guildOpen: id => { opened.push(id); },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
 });
 const [{ default: P }, { GuildMemberStore, GuildStore }] = await bundle(["plugins/roleColorEverywhere/index.ts", "@webpack/common"]);
@@ -107,6 +108,30 @@ runTimers(1);
 check("and this one's headers are read again", [header("Helpers"), header("group 3")], [0xabcdef, 0x445566]);
 runTimers();
 
+check("the core knows which server is open, and is told once each time", opened, ["g1", "g2", "g1", "g2", "g1", "g2", "g1"]);
+
+// A slice that fails: nothing of it stays behind, and it is tried again, at first after 5 s.
+const paint = () => color("u1");
+for (const [what, breaks] of [["throws", () => { GuildMemberStore.getMemberIds = () => { throw new Error("not now"); }; runTimers(1); }], ["is cut off", () => timers.clear()]]) {
+    P.stop();
+    const working = GuildMemberStore.getMemberIds;
+    paint();
+    try { breaks(); } catch { }
+    GuildMemberStore.getMemberIds = working;
+    check(`a slice that ${what}: not known yet, and not asked for again at once`, [paint(), timers.size], [null, 0]);
+    now += 5001;
+    check("... after 5 s it is", [paint(), timers.size], [null, 1]);
+    runTimers();
+    check("... and the colour is there", paint(), "#abcdef");
+}
+P.stop();
+GuildMemberStore.getMemberIds = () => { throw new Error("never"); };
+let tries = 0;
+for (let s = 0; s < 3600; s++) { now += 1000; paint(); if (timers.size) { tries++; try { runTimers(1); } catch { } } }
+GuildMemberStore.getMemberIds = own;
+ok(`one that always fails is tried ${tries} times in an hour`, tries > 5 && tries < 25);
+
+P.stop();
 now += 10 * 60 * 1000;
 color("u1");
 P.stop();
