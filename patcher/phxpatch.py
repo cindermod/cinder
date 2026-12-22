@@ -7816,6 +7816,39 @@ def _lx_most_called(img, cands, what):
     return best
 
 
+def _lx_takes_two_strs(ins):
+    """Whether a SelectOption constructor has the arguments Cinder passes (SelOptNewStr in
+    native_page.cpp: out rdi, value rsi and rdx, label rcx and r8). It keeps the label's length from r8
+    and hands it on as a &str's length, in rdx. Its twin for a label that is a SharedString already
+    takes a pointer to that in rcx, and would read Cinder's text as one."""
+    kept = [x.op_str[:-len(", r8")] for x in ins[:20] if x.mnemonic == "mov" and x.op_str.endswith(", r8")]
+    return any(x.mnemonic == "mov" and x.op_str == f"rdx, {n}" for n in kept for x in ins)
+
+
+def _lx_code(ins):
+    """A function's code without what differs between two copies of it: its own address in jumps, and
+    distances to data. Calls keep their targets."""
+    start, out = ins[0].address if ins else 0, []
+    for x in ins:
+        if x.mnemonic != "call" and x.op_str.startswith("0x"):
+            out.append(f"{x.mnemonic} +{int(x.op_str, 16) - start:#x}")
+        else:
+            out.append(f"{x.mnemonic} [rip]" if "[rip" in x.op_str else f"{x.mnemonic} {x.op_str}")
+    return out
+
+
+def _lx_one_function(cands, what):
+    """Of candidates (address, code, callers) the most called one, when all of them are copies of one
+    function (generic code is compiled more than once). Otherwise a PatchError: how often a function is
+    called says nothing about which one it is."""
+    if not cands:
+        raise PatchError(f"{what}: not found")
+    kinds = {tuple(code) for _, code, _ in cands}
+    if len(kinds) > 1:
+        raise PatchError(f"{what}: {len(kinds)} different functions fit")
+    return max(sorted(cands), key=lambda c: c[2])[0]
+
+
 def _lx_rc_slot(img, size, what):
     """Offset of the Rc<dyn Fn> slot Phoenix's setters fill most often on a value of `size`
     bytes: `mov [rbx + X], r; lea rax, [rip + vtable]; mov [rbx + X + 8], rax; mov edx, size`."""
@@ -8072,14 +8105,20 @@ def _linux_native_find(img, cache):
         raise PatchError(f"ui_select setters: label {label}, value {value}, options {options}")
     S.update({"ui_select_label": label, "ui_select_value": value, "ui_select_options": options})
     # SelectOption::new(out, value: &str, label: &str): both converted to SharedStrings, value at
-    # +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8.
+    # +0x28, label at +0x40, and the option's last field (a u16 0xffff) at size - 8. The twin that takes
+    # the label as a SharedString looks the same but for its arguments, and is the most called one
+    # since 2.0.101989.
     tail = (opt_size - 8).to_bytes(4, "little")
     so = []
     for f in _lx_scan(img, re.escape(b"\x66\xc7\x83" + tail + b"\xff\xff"), 0x140):
-        ops = [x.op_str for x in _lx_body(img, f)]
-        if "xmmword ptr [rbx + 0x28], xmm0" in ops and "xmmword ptr [rbx + 0x40], xmm0" in ops:
-            so.append(f)
-    S["ui_select_option_new_str"] = _lx_most_called(img, so, "ui_select_option_new_str")
+        body = list(_lx_body(img, f))
+        ops = [x.op_str for x in body]
+        if "xmmword ptr [rbx + 0x28], xmm0" in ops and "xmmword ptr [rbx + 0x40], xmm0" in ops and _lx_takes_two_strs(body):
+            so.append((f, _lx_code(body), _lx_ncallers(img, f)))
+    try:                                    # missed alone: the functions after it don't depend on it
+        S["ui_select_option_new_str"] = _lx_one_function(so, "ui_select_option_new_str")
+    except PatchError as e:
+        cache["_option_error"] = str(e)
     F.update({"ui_select_size": sel_size, "ui_select_option_size": opt_size,
               "ui_select_slot": _lx_rc_slot(img, sel_size, "ui_select on_change")})
 
@@ -8301,7 +8340,12 @@ def _linux_native_text(img, S, F):
 
 
 def _lxn(name):
-    return lambda img: _linux_native(img)[name]
+    def find(img):
+        found = _linux_native(img)
+        if name == "ui_select_option_new_str" and "_option_error" in found:
+            raise PatchError(found["_option_error"])
+        return found[name]
+    return find
 
 
 def _linux_themes(img):
