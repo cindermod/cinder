@@ -40,7 +40,11 @@ for (const [name, id] of [["voice", VOICE], ["stage", STAGE]]) {
     check(`${name}: which the next one completes`, click(id), false);
 }
 now += 5000;
-check("two channels don't add up", [click(VOICE), click(OTHER), click(VOICE)], [true, true, false]);
+check("a click on another channel starts over", [click(VOICE), click(OTHER), click(VOICE), click(VOICE)], [true, true, true, false]);
+now += 5000;
+check("so does one on a text channel", [click(VOICE), click(TEXT), click(VOICE)], [true, false, true]);
+now += 5000;
+check("so does the keyboard", [click(VOICE), click(VOICE, 0), click(VOICE)], [true, false, true]);
 now += 5000;
 check("text channels open with one click", [click(TEXT), click(TEXT)], [false, false]);
 check("the keyboard and screen readers join at once", [click(VOICE, 0), click(VOICE, 0)], [false, false]);
@@ -51,6 +55,19 @@ check("(in the voice channel now)", SelectedChannelStore.getVoiceChannelId(), VO
 now += 5000;
 check("the channel you're in: one click", [click(VOICE), click(VOICE)], [false, false]);
 check("another one still takes two", [click(OTHER), click(OTHER)], [true, false]);
+
+// A click, another channel joined with the keyboard, a click: not a double click.
+now += 5000;
+const start = [click(VOICE), click(OTHER)];   // (VOICE is the current channel)
+now += 5000;
+const a = click(OTHER);
+now += 110;
+const b = click(STAGE, 0);
+flux("VOICE_STATE_UPDATE", { user_id: "1", channel_id: STAGE, guild_id: "10", session_id: "s" });
+now += 110;
+check("joining another channel by keyboard in between", [start, a, b, click(OTHER)], [[false, true], true, false, true]);
+now += 5000;
+check("a click on the current channel in between", [click(OTHER), click(STAGE), click(OTHER)], [true, false, true]);
 
 // The clock going back never joins by itself, and turning the plugin off forgets a first click.
 now += 5000;
