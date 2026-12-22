@@ -101,6 +101,29 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(saved, ["plugins": ["SendTimestamps": ["enabled": true]]])
     }
 
+    /// A protection that says on must be on. If it can't run, the user hears of it before something goes out.
+    func testAProtectionThatIsntRunning() throws {
+        let store = try defaults(), host = CinderHost(defaults: store), all = { (_: String) in true }, name = "AnonymiseFileNames"
+        XCTAssertEqual(host.notRunning(all), [], "nothing is on")
+        XCTAssertNil(host.unprotected(true))
+        host.store.set(name, "enabled", true)
+        XCTAssertEqual(host.notRunning(all), [], "it runs")
+        let lost = host.notRunning { $0 != "http.request" }
+        XCTAssertEqual(lost.map(\.onlyFiles), [true])
+        XCTAssertEqual(lost.first?.why, "AnonymiseFileNames is on and protects file names, but it isn’t running, so this message would go out without it.")
+        host.messagesLeftOut = true
+        XCTAssertEqual(host.notRunning(all), lost, "the whole part is left out")
+        XCTAssertEqual(host.unprotected(true), lost.first?.why)
+        XCTAssertNil(host.unprotected(false), "a text has no file names")
+        host.store.changesMessages = false
+        XCTAssertNil(host.unprotected(true), "the user has switched it all off")
+        host.store.changesMessages = true
+        host.store.set(name, "enabled", false)
+        XCTAssertNil(host.unprotected(true))
+        store.set(Data("not json".utf8), forKey: SettingsStore.key)
+        XCTAssertNotNil(CinderHost(defaults: store).unprotected(false), "nobody can tell")
+    }
+
     /// When the settings can't be read: what the marker says, or that nobody can tell.
     func testProtectionWithoutSettings() throws {
         let store = try defaults()

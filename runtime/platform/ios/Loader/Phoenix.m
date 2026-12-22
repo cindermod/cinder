@@ -26,7 +26,7 @@ static void whenGone(UIViewController *shown, dispatch_block_t gone) {
 }
 
 // One question at a time, each about one message.
-static void askAboutMessage(void (^answer)(CinderChoice)) {
+static void askAboutMessage(NSString *lost, BOOL (^still)(void), void (^answer)(CinderChoice)) {
     static NSMutableArray<dispatch_block_t> *questions;   // main thread only. The first one is on the screen
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!questions) questions = [NSMutableArray new];
@@ -36,14 +36,16 @@ static void askAboutMessage(void (^answer)(CinderChoice)) {
             over = YES;
             answer(choice);
             [questions removeObjectAtIndex:0];
-            if (questions.count) questions[0]();
+            dispatch_block_t next = questions.firstObject;   // kept while it runs
+            if (next) next();
         };
         dispatch_block_t question = ^{
-            NSString *why = CinderHost.shared.protection == CinderProtectionYes
+            if (!still()) return end(CinderChoiceAgain);
+            NSString *why = lost ?: CinderHost.shared.protection == CinderProtectionYes
                 ? @"Cinder couldn't run your plugins on this message, and one of them protects something in it."
                 : @"Cinder couldn't run your plugins on this message, and can't tell whether one of them protects something in it.";
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Not sent yet"
-                message:[why stringByAppendingString:@"\n\n\u201cSend anyway\u201d sends it as you wrote it, without your plugins."] preferredStyle:UIAlertControllerStyleAlert];
+                message:[why stringByAppendingString:@"\n\n\u201cSend anyway\u201d sends it without that protection."] preferredStyle:UIAlertControllerStyleAlert];
             void (^add)(NSString *, UIAlertActionStyle, CinderChoice) = ^(NSString *title, UIAlertActionStyle style, CinderChoice choice) {
                 [alert addAction:[UIAlertAction actionWithTitle:title style:style handler:^(UIAlertAction *action) { end(choice); }]];
             };
@@ -56,8 +58,25 @@ static void askAboutMessage(void (^answer)(CinderChoice)) {
             end(CinderChoiceNot);
         };
         [questions addObject:[question copy]];
-        if (questions.count == 1) questions[0]();
+        if (questions.count == 1) question();
     });
+}
+
+static CinderHold *holdRules(void) {
+    CinderHold *rules = [CinderHold new];
+    rules.fault = ^BOOL { return NO; };
+    rules.unprotected = ^NSString *(BOOL files) { return [CinderHost.shared unprotected:files]; };
+    rules.ask = ^(NSString *why, BOOL (^still)(void), void (^answer)(CinderChoice)) { askAboutMessage(why, still, answer); };
+    return rules;
+}
+
+// Messages go without the plugins in this start. If one of them says on and protects something in messages, the
+// user must hear of it. Nothing of the plugins runs here, so it can't be what the app died with.
+static void hookProtection(void) {
+    CinderHost.shared.messagesLeftOut = YES;
+    if (![CinderHost.shared unprotected:YES]) return;
+    CinderHookRequests(^BOOL(const void *caller) { return CinderIsPhoenix(caller); },
+                       ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) { done(CinderOutcomeSame, nil); }, holdRules(), ^{});
 }
 
 static void hookMessages(CinderRecovery *notes, CinderTransform transform, CinderPhoenixStatus status, dispatch_block_t draft) {
@@ -74,15 +93,15 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
             done(outcome, changed);
         });
     };
-    // Cinder failed with a message. YES: it is held.
-    BOOL (^fault)(void) = ^BOOL {
+    CinderHold *rules = holdRules();
+    rules.fault = ^BOOL {
         BOOL held = CinderHost.shared.protection != CinderProtectionNo;
         os_log_error(os_log_create("dev.inimi.cinder", "phoenix"), "no answer for a message, %{public}s", held ? "held until the user decides" : "sent as Discord wrote it");
         if (CinderHost.shared.onReport) CinderHost.shared.onReport(held ? @"held" : @"unanswered");
         return held;
     };
-    watched = CinderInTime(watched, kAnswerSeconds, fault);
-    BOOL hooked = CinderHookRequests(ours, watched, fault, ^(void (^answer)(CinderChoice)) { askAboutMessage(answer); }, ^{
+    watched = CinderInTime(watched, kAnswerSeconds, rules.fault);
+    BOOL hooked = CinderHookRequests(ours, watched, rules, ^{
         dispatch_once(&reported, ^{ dispatch_async(dispatch_get_main_queue(), ^{ status(@"messages", 0); }); });
     });
     status(hooked ? @"messages-ready" : @"messages-missing", 0);
@@ -132,7 +151,10 @@ void CinderHookPhoenix(CinderTransform transform, dispatch_block_t openSettings,
     CinderRecovery *features = [CinderRecovery notesFor:@"phoenix-features"];
     [CinderPhoenixClient.shared startWithFeatures:[features begin] && [features arm]];
     if (first) hookMessages(messages, transform, status, draft);
-    else status(transform ? @"messages-skipped" : @"messages-off", messages.skipsLeft);
+    else {
+        status(transform ? @"messages-skipped" : @"messages-off", messages.skipsLeft);
+        hookProtection();
+    }
     if (second) hookSettings(settings, openSettings, status);
     else status(@"settings-skipped", settings.skipsLeft);
     dispatch_block_t settle = ^{

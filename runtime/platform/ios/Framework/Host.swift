@@ -17,8 +17,10 @@ enum Bundled {
         let needs: [String], also: [String]
         /// Where it protects something (definePlugin({ protects })). Without an answer nothing goes out there.
         struct Protects: Decodable {
-            let messages: [String]?
-            enum CodingKeys: String, CodingKey { case messages = "message.send" }
+            let what: String?, messages: [String]?, requests: [String]?
+            enum CodingKeys: String, CodingKey { case what, messages = "message.send", requests = "http.request" }
+            /// Names of files: then there is nothing to protect in a message without one.
+            var isAboutFiles: Bool { requests?.contains("POST /channels/:id/attachments") == true }
         }
         let protects: Protects?
         let options: [Option]
@@ -175,7 +177,28 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             now = guardsMessages(CinderHost.existsInPhoenix) ? .yes : .no
             if now == .yes { defaults.set(true, forKey: Self.protects) } else { defaults.removeObject(forKey: Self.protects) }
         }
-        protectionLock.withLock { protectionNow = now }
+        let lost = notRunning(CinderHost.existsInPhoenix)
+        protectionLock.withLock { (protectionNow, lostNow) = (now, lost) }
+    }
+
+    /// Set when messages go out without the plugins in this start, because the app died with that part.
+    @objc public var messagesLeftOut = false { didSet { noteProtection() } }
+    /// A plugin that says on, protects something in messages and doesn't run.
+    struct Lost: Equatable { let why: String, onlyFiles: Bool }
+    private var lostNow: [Lost] = []
+    func notRunning(_ exists: (String) -> Bool) -> [Lost] {
+        guard store.changesMessages else { return [] }
+        if store.isBroken { return [Lost(why: "Cinder can’t read its settings, so it can’t tell whether one of your plugins protects something in this message.", onlyFiles: false)] }
+        return Bundled.info.plugins.compactMap { plugin -> Lost? in
+            guard let protects = plugin.protects, protects.isAboutFiles || protects.messages?.isEmpty == false, isOn(plugin),
+                  plugin.verdict != "no", plugin.verdict != "ask" else { return nil }
+            if !messagesLeftOut, plugin.needs.allSatisfy(exists), !isOff(plugin.name) { return nil }
+            return Lost(why: "\(plugin.name) is on and protects \(protects.what ?? "something"), but it isn’t running, so this message would go out without it.", onlyFiles: protects.isAboutFiles)
+        }
+    }
+    /// Why a message can't go out just like that, for the user. nil: nothing is wrong. Read at once, like `protection`.
+    @objc(unprotected:) public func unprotected(_ files: Bool) -> String? {
+        protectionLock.withLock { lostNow.first { files || !$0.onlyFiles }?.why }
     }
     func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains { $0.protects?.messages?.isEmpty == false } }
 
@@ -449,6 +472,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// Call it after changing a setting in the store.
     func changed(_ plugin: String, _ key: String) {
+        noteProtection()   // a plugin can be back after a crash without a change in the settings
         thread.async { [weak self] in
             guard let self, self.start() else { return }
             if key != "enabled" { _ = self.from(0, "settings.component", "changed", JSON.text([plugin, key]) ?? "[]") }

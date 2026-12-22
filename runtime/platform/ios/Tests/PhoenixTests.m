@@ -271,11 +271,20 @@ static NSData *g_answer;
     static int faults;
     static NSMutableArray<void (^)(CinderChoice)> *questions;
     questions = [NSMutableArray new];
-    static BOOL works;
+    static BOOL works, lost, needed;
+    static NSString *said;
+    CinderHold *rules = [CinderHold new];
+    rules.fault = ^BOOL { faults++; return held; };
+    rules.unprotected = ^NSString *(BOOL files) { return lost && files ? @"names" : nil; };
+    rules.ask = ^(NSString *why, BOOL (^still)(void), void (^answer)(CinderChoice)) {
+        said = why;
+        needed = still();
+        @synchronized (questions) { [questions addObject:[answer copy]]; }
+    };
     CinderTransform answers = at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return [text isEqual:@"stop"] ? kStop : loud(text, channel, edited); });
     XCTAssertTrue(CinderHookRequests(^BOOL(const void *address) { caller = address; return mine; }, ^(NSString *text, NSString *channel, NSString *edited, void (^done)(CinderOutcome, NSString *)) {
         if ([text isEqual:@"odd"] && !works) done(CinderOutcomeChanged, nil); else answers(text, channel, edited, done);
-    }, ^BOOL { faults++; return held; }, ^(void (^answer)(CinderChoice)) { @synchronized (questions) { [questions addObject:[answer copy]]; } }, ^{ seen++; }));
+    }, rules, ^{ seen++; }));
     NSURLSessionConfiguration *config = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     config.protocolClasses = @[Wire.class];
     Waiter *waiter = [Waiter new];
@@ -366,6 +375,48 @@ static NSData *g_answer;
         }
     works = NO;
     held = NO;
+    XCTAssertNil(said, @"a fault has no sentence of its own");
+    // A protection that says on and doesn't run: a text goes out, files ask once for the upload and their message.
+    lost = YES;
+    NSURL *messages = send.URL, *uploads = [NSURL URLWithString:@"https://discord.com/api/v9/channels/123/attachments"];
+    void (^put)(NSURL *, id) = ^(NSURL *url, id what) { body = json(what); send.URL = url; send.HTTPBody = body; g_body = nil; [questions removeAllObjects]; };
+    __block int over = 0;
+    void (^sent)(void) = ^{ over = 0; [start(1, ^{ over++; }) resume]; };
+    id file = @{@"files": @[@{@"filename": @"a.png"}]}, withFile = @{@"content": @"hi", @"attachments": @[@{@"id": @"0", @"filename": @"a.png"}]};
+    put(messages, @{@"content": @"hi"});
+    sent();
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(parsed(g_body), @{@"content": @"HI in 123"});
+    XCTAssertEqual(asked(), 0);
+    for (id what in @[file, withFile]) {   // not let through: neither goes
+        put(what == file ? uploads : messages, what);
+        sent();
+        wait(^BOOL { return asked() == 1; });
+        XCTAssertEqualObjects(said, @"names");
+        XCTAssertTrue(needed);
+        questions[0](CinderChoiceNot);
+        wait(^BOOL { return over == 1; });
+        XCTAssertNil(g_body);
+    }
+    put(uploads, file);
+    sent();
+    wait(^BOOL { return asked() == 1; });
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(g_body, body, @"the upload as it was");
+    put(messages, withFile);
+    sent();
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqual(asked(), 0, @"the same message isn't asked about twice");
+    XCTAssertEqualObjects(parsed(g_body)[@"content"], @"HI in 123", @"and the other plugins still run");
+    put(messages, withFile);
+    sent();
+    wait(^BOOL { return asked() == 1; });   // the next one is
+    questions[0](CinderChoiceAnyway);
+    wait(^BOOL { return over == 1; });
+    XCTAssertEqualObjects(parsed(g_body)[@"content"], @"HI in 123");
+    lost = NO;
+    send.URL = messages;
     // What Discord loads of a chat comes to us as well, after Discord has it.
     void (^ask)(NSString *, NSString *) = ^(NSString *method, NSString *url) {
         XCTestExpectation *done = [self expectationWithDescription:@"answered"];

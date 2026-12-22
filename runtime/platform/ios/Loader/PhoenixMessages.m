@@ -279,20 +279,73 @@ BOOL CinderHookHistory(BOOL (^ours)(const void *), void (^history)(NSData *), di
     return classes.count > 0;
 }
 
+@implementation CinderHold
+@end
+
 typedef NS_ENUM(NSInteger, Fate) { FateGo, FateStop, FateHold };
 
-// `body` becomes the changed one, or nil when it goes out as it is.
-static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransform transform, BOOL (^fault)(void)) {
+// The channel of a request that names files for a message, before the message itself. nil: another request.
+static NSString *uploadIn(NSURLRequest *request) {
+    static NSRegularExpression *route;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ route = [NSRegularExpression regularExpressionWithPattern:@"^/api/(?:v[0-9]+/)?channels/([0-9]+)/attachments$" options:0 error:nil]; });
+    NSString *path = request.URL.path;
+    if (!path || !isAPI(request.URL) || ![request.HTTPMethod isEqualToString:@"POST"]) return nil;
+    NSTextCheckingResult *match = [route firstMatchInString:path options:0 range:NSMakeRange(0, path.length)];
+    return match ? [path substringWithRange:[match rangeAtIndex:1]] : nil;
+}
+
+// Whether a message comes with files of its own. One that can't be read may have some.
+static BOOL hasFiles(NSData *body) {
+    NSDictionary *message = body.length ? [NSJSONSerialization JSONObjectWithData:body options:0 error:nil] : nil;
+    if (![message isKindOfClass:NSDictionary.class]) return YES;
+    if ([message[@"message"] isKindOfClass:NSDictionary.class]) message = message[@"message"];   // a new post
+    NSArray *files = message[@"attachments"];
+    return [files isKindOfClass:NSArray.class] && files.count > 0;
+}
+
+// Channels whose files the user has let through without a protection. That counts for the message they belong to,
+// which comes after them, and not for the next one.
+static const NSTimeInterval kLetThrough = 600;
+static BOOL letThrough(NSString *channel, BOOL set, BOOL uses) {
+    static NSMutableDictionary<NSString *, NSDate *> *until;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ until = [NSMutableDictionary new]; });
+    @synchronized (until) {
+        if (set) until[channel] = [NSDate dateWithTimeIntervalSinceNow:kLetThrough];
+        BOOL yes = until[channel].timeIntervalSinceNow > 0;
+        if (uses) [until removeObjectForKey:channel];
+        return yes;
+    }
+}
+
+// Why the request can't go out just like that. nil: nothing is wrong. An edit keeps the files it has.
+static NSString *whyNot(NSURLRequest *request, NSData *body, CinderHold *rules, NSString **channel) {
+    NSString *upload = uploadIn(request);
+    NSTextCheckingResult *message = upload ? nil : messageIn(request);
+    if (!upload && !message) return nil;
+    BOOL files = upload || ([request.HTTPMethod isEqualToString:@"POST"] && hasFiles(body));
+    *channel = upload ?: [request.URL.path substringWithRange:[message rangeAtIndex:1]];
+    NSString *why = rules.unprotected(files);
+    return why && !letThrough(*channel, NO, NO) ? why : nil;
+}
+
+// `body` becomes the changed one, or nil when it goes out as it is. `why`: for the user, when a protection isn't running.
+static Fate fateOf(NSURLRequest *request, NSData *__strong *body, CinderTransform transform, CinderHold *rules, NSString *__strong *why) {
     NSData *original = *body;
     BOOL cancelled = NO;
+    NSString *channel;
     *body = nil;
+    *why = whyNot(request, original, rules, &channel);
+    if (*why) return FateHold;
+    if (channel && messageIn(request) && hasFiles(original)) letThrough(channel, NO, YES);
     @try {
         *body = CinderRewriteMessage(request, original, transform, &cancelled);
         return cancelled ? FateStop : FateGo;
     } @catch (NSException *problem) {
         *body = nil;
         if ([problem.name isEqualToString:kHeld]) return FateHold;   // `fault` was asked already
-        return messageIn(request) && fault() ? FateHold : FateGo;
+        return messageIn(request) && rules.fault() ? FateHold : FateGo;
     }
 }
 
@@ -300,27 +353,34 @@ typedef void (^Done)(NSData *, NSURLResponse *, NSError *);
 
 // Until the user has decided, Discord's code waits as for a slow connection: `done` hasn't been called. `go` sends
 // it, with a changed body or as it was.
-static void hold(NSURLRequest *request, NSData *body, CinderTransform transform, BOOL (^fault)(void), CinderAsk ask, void (^go)(NSData *changed), Done done) {
-    ask(^(CinderChoice choice) {
+static void hold(NSURLRequest *request, NSData *body, NSString *why, CinderTransform transform, CinderHold *rules, void (^go)(NSData *changed), Done done) {
+    NSString *(^now)(void) = ^NSString * { NSString *channel; return whyNot(request, body, rules, &channel); };
+    rules.ask(why, ^BOOL { return !why || now() != nil; }, ^(CinderChoice choice) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSData *changed = body;
+            NSData *changed = nil;
+            NSString *next;
             Fate fate = choice == CinderChoiceAnyway ? FateGo : FateStop;
-            if (choice == CinderChoiceAgain) fate = fateOf(request, &changed, transform, fault); else changed = nil;
-            if (fate == FateHold) hold(request, body, transform, fault, ask, go, done);
+            // "Send anyway" gives up the protection that isn't running, not the other plugins.
+            if (choice == CinderChoiceAnyway && why) letThrough(uploadIn(request) ?: [request.URL.path substringWithRange:[messageIn(request) rangeAtIndex:1]], YES, NO);
+            if (choice == CinderChoiceAgain || (choice == CinderChoiceAnyway && why)) {
+                changed = body;
+                fate = fateOf(request, &changed, transform, rules, &next);
+            }
+            if (fate == FateHold) hold(request, body, next, transform, rules, go, done);
             else if (fate == FateGo) go(changed);
             else done(nil, nil, [NSError errorWithDomain:NSURLErrorDomain code:NSURLErrorCancelled userInfo:nil]);
         });
     });
 }
 
-BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, BOOL (^fault)(void), CinderAsk ask, dispatch_block_t seen) {
-    Fate (^rewrite)(const void *, NSURLRequest *, NSData *__strong *) = ^Fate(const void *caller, NSURLRequest *request, NSData *__strong *body) {
+BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, CinderHold *rules, dispatch_block_t seen) {
+    Fate (^rewrite)(const void *, NSURLRequest *, NSData *__strong *, NSString *__strong *) = ^Fate(const void *caller, NSURLRequest *request, NSData *__strong *body, NSString *__strong *why) {
         if (!ours(caller) || !isAPI(request.URL)) {
             *body = nil;
             return FateGo;
         }
         seen();
-        return fateOf(request, body, transform, fault);
+        return fateOf(request, body, transform, rules, why);
     };
     // Before it starts, so nothing goes out. The app hears of it as of any request that fails.
     id (^stopped)(Fate, id) = ^id(Fate fate, NSURLSessionTask *task) {
@@ -333,8 +393,9 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
         SEL selector = @selector(dataTaskWithRequest:);
         return ^id(id session, NSURLRequest *request) {
             NSData *body = request.HTTPBody;
+            NSString *why;
             // There is nobody to answer later, so one that is held is stopped.
-            Fate fate = rewrite(__builtin_return_address(0), request, &body);
+            Fate fate = rewrite(__builtin_return_address(0), request, &body, &why);
             return stopped(fate, ((id (*)(id, SEL, id))original)(session, selector, body ? withBody(request, body) : request));
         };
     };
@@ -342,12 +403,13 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
         SEL selector = @selector(dataTaskWithRequest:completionHandler:);
         return ^id(id session, NSURLRequest *request, Done done) {
             NSData *body = request.HTTPBody;
-            Fate fate = rewrite(__builtin_return_address(0), request, &body);
+            NSString *why;
+            Fate fate = rewrite(__builtin_return_address(0), request, &body, &why);
             NSURLSessionTask *(^start)(NSData *, Done) = ^NSURLSessionTask *(NSData *changed, Done then) {
                 return ((id (*)(id, SEL, id, id))original)(session, selector, changed ? withBody(request, changed) : request, then);
             };
             if (fate != FateHold || !done) return stopped(fate, start(body, done));
-            hold(request, request.HTTPBody, transform, fault, ask, ^(NSData *changed) { [start(changed, done) resume]; }, done);
+            hold(request, request.HTTPBody, why, transform, rules, ^(NSData *changed) { [start(changed, done) resume]; }, done);
             return stopped(fate, start(nil, nobody));
         };
     };
@@ -355,12 +417,13 @@ BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transf
         SEL selector = @selector(uploadTaskWithRequest:fromData:completionHandler:);
         return ^id(id session, NSURLRequest *request, NSData *data, Done done) {
             NSData *body = data;
-            Fate fate = rewrite(__builtin_return_address(0), request, &body);
+            NSString *why;
+            Fate fate = rewrite(__builtin_return_address(0), request, &body, &why);
             NSURLSessionTask *(^start)(NSData *, Done) = ^NSURLSessionTask *(NSData *changed, Done then) {
                 return ((id (*)(id, SEL, id, id, id))original)(session, selector, changed ? withLength(request, changed) : request, changed ?: data, then);
             };
             if (fate != FateHold || !done) return stopped(fate, start(body, done));
-            hold(request, data, transform, fault, ask, ^(NSData *changed) { [start(changed, done) resume]; }, done);
+            hold(request, data, why, transform, rules, ^(NSData *changed) { [start(changed, done) resume]; }, done);
             return stopped(fate, start(nil, nobody));
         };
     };

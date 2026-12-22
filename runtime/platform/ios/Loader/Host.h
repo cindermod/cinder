@@ -14,8 +14,18 @@ typedef NS_ENUM(NSInteger, CinderChoice) {
     CinderChoiceAgain,   ///< ask the plugins again
     CinderChoiceAnyway,  ///< send it as Discord wrote it
 };
-/// Asks the user. `answer` is called once, on any thread.
-typedef void (^CinderAsk)(void (^answer)(CinderChoice choice));
+/// What becomes of a message that Cinder can't vouch for. The blocks can come on any thread.
+@interface CinderHold : NSObject
+/// Something of ours failed with a message, or it can't be read. YES holds it (CinderInTime).
+@property(nonatomic, copy) BOOL (^fault)(void);
+/// Asked for every message, before the plugins: a sentence for the user when a plugin says on, protects something in
+/// messages and doesn't run. `files`: the message has files, or this is their upload.
+@property(nonatomic, copy) NSString *_Nullable (^unprotected)(BOOL files);
+/// Asks the user. why: that sentence, nil after a fault. `still` says NO when the question isn't needed any more, for
+/// example because the user has just let the files of the same message through; the answer is CinderChoiceAgain then.
+/// `answer` is called once.
+@property(nonatomic, copy) void (^ask)(NSString *_Nullable why, BOOL (^still)(void), void (^answer)(CinderChoice choice));
+@end
 /// Runs the plugins on a message the user sends, or edits when `edited` is that message's id. `done` is
 /// called once, on any thread, at once or later, but never later than about five seconds.
 typedef void (^CinderTransform)(NSString *text, NSString *channel, NSString *_Nullable edited, void (^done)(CinderOutcome outcome, NSString *_Nullable text));

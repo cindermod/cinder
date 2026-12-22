@@ -34,12 +34,11 @@ FOUNDATION_EXPORT BOOL CinderIsWaiting(NSString *text);
 
 /// Runs the plugins on messages in the requests that code for which `ours` says YES gives to
 /// URLSession. A cancelled message fails like one without a connection, and nothing reaches Discord.
-/// `fault` is asked when something of ours fails with a message there, or when it can't be read: YES holds it
-/// (Host.h, CinderInTime). Then `ask` lets the user decide, and Discord's code waits for that as for a slow
-/// connection. Other requests are never held.
+/// `rules` says which messages are held until the user has decided. Discord's code waits for that as for a slow
+/// connection. Besides messages only the upload of their files is held, never another request.
 /// `seen` is called for each request to Discord's API from there. NO if there is nothing to hook. Call
 /// it once.
-FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, BOOL (^fault)(void), CinderAsk ask, dispatch_block_t seen);
+FOUNDATION_EXPORT BOOL CinderHookRequests(BOOL (^ours)(const void *caller), CinderTransform transform, CinderHold *rules, dispatch_block_t seen);
 
 /// Calls `history` with Discord's answer when that code asks for the messages of a chat, and `signOut`
 /// when it signs out. Discord gets its answer as always. NO if there is nothing to hook. Call it once.
