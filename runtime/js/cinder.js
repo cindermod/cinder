@@ -234,6 +234,7 @@
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
+        if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: #408)
         if (p.protects && (p.onBeforeMessageSend || p.onBeforeMessageEdit))
             lines.push("Not checked: forum posts, threads started with a message, and the text of slash commands");
@@ -782,7 +783,16 @@
         let fns = [];
         for (const p of plugins) { const fn = p.started && p.httpBlock?.[route]; if (fn) fns.push([p.name, fn, p, p.name]); }
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn)]);
-        for (const [who, fn, self, o] of protectFirst(fns)) {   // (MessageEvents adds no block)
+        // A protecting plugin that is on but not running (its start failed or was cut off): blocked.
+        const out = down(route, "httpBlock", null, info);
+        if (out) { console.warn(`[${out}] http ${key}: blocked, as ${out} isn't running and protects ${protects(out)}`); return true; }
+        fns = protectFirst(fns);
+        // (cut off while a protecting one is still to answer: blocked, see dueFallback)
+        let held = false;
+        const hold = i => { const h = fns.slice(i).some(guards); if (h !== held) { held = h; fallback(h ? "BLOCK" : ""); } };
+        for (let i = 0; i < fns.length; i++) {   // (MessageEvents adds no block)
+            const [who, fn, self, o] = fns[i];
+            hold(i);
             try { if (runAs(o, fn, self, info) === true) return true; } catch (e) {
                 report(`${who} http ${key}`, e);
                 // A protecting plugin that fails (SilentTyping): blocked, never sent without it. This
@@ -790,6 +800,7 @@
                 if (protects(o)) { console.warn(`[${o}] http ${key}: failed; blocked, as ${o} protects ${protects(o)}`); return true; }
             }
         }
+        hold(fns.length);
         return false;
     }
 
@@ -882,6 +893,45 @@
     let startSeq = 0;
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
     const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
+    // A protecting plugin that is on but not running: a notice that stays until it is switched off
+    // (and the line on its page, hostNotes). Others only log it, as before.
+    function downNotice(p, why) {
+        if (!protects(p.name)) return;
+        p.cinderDown = why;
+        try { if (realFn("noticeShow")) N.noticeShow(`cinder-down-${p.name}`, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). Switch it off and on to try again.`, "", 4); } catch { }
+        noteGuarded();
+    }
+    function downCleared(p) {
+        if (!p.cinderDown) return;
+        p.cinderDown = "";
+        try { if (realFn("noticeClear")) N.noticeClear(`cinder-down-${p.name}`); } catch { }
+    }
+    // afterInterrupt: p's start was cut off. Its clean-up and the second try run from the next turn,
+    // with p still marked starting and in busy, so a cut in them is noticed the same way (and one in
+    // here, before the timer is set, is done again by the next afterInterrupt: nothing is marked
+    // before it).
+    function cutStart(p) {
+        const name = p.name, again = !!p.cinderCut;
+        if (again) {
+            console.warn(`plugin ${name}: its start was cut off by the time budget again; it doesn't protect ${protects(name)} until it is switched off and on`);
+            try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
+        } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
+        p.cinderRedo = addTimer(() => {
+            busy.add(name);
+            if (p.started) { stopPlugin(p); busy.add(name); }
+            else {   // (start() itself was cut: its timers go too, as on a start that threw)
+                const left = timersOf(name);
+                try { runAs(name, p.stop ?? noop, p); } catch (e) { report(`${name} stop`, e); }
+                clearLeft(left);
+            }
+            p.cinderStarting = false;
+            busy.delete(name);
+            if (again) { p.cinderFailed = true; downNotice(p, "couldn't start in time"); }
+            else globalThis.__cinder.syncOne(name);
+        }, 0, false, [], null);
+        p.cinderCut = true;
+        noteGuarded();   // (held back meanwhile: down())
+    }
     function startPlugin(p) {
         if (p.started) return;
         globalThis.__cinder.currentPlugin = p.name;
@@ -899,6 +949,7 @@
             busy.delete(p.name);
             clearLeft(left);
             console.warn(`plugin ${p.name} failed to start`);
+            downNotice(p, "failed to start");
             return;
         }
         p.started = true;
@@ -906,6 +957,8 @@
         for (const h of pluginHooks) try { if (h.start) runAs(p.name, h.start, h, p); } catch (e) { report(`${p.name} start hook`, e); }
         busy.delete(p.name);
         console.info(`plugin ${p.name} started`);
+        downCleared(p);
+        noteGuarded();
     }
     // After stop(), the plugin's timers that were running before it are cleared: an interval the
     // plugin forgot to clear no longer runs once it is off. Timers its stop() (or a stop hook)
@@ -922,6 +975,7 @@
         busy.delete(p.name);
         const n = clearLeft(left);
         console.info(`plugin ${p.name} stopped` + (n ? `; it left ${n} timer(s) running, cleared` : ""));
+        noteGuarded();
     }
     function clearLeft(ids) {
         let n = 0;
@@ -1649,6 +1703,28 @@
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
     const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
+    // A protecting plugin's handler can say a body has nothing for it (definePlugin({ httpGuards:
+    // { "POST /route"(body, req) { return false; } } }): a message without files for
+    // AnonymiseFileNames). For that body it protects nothing: failing or cut off, the request isn't
+    // held back for it. Anything but false (or a guard that fails) counts as something to protect.
+    function light(p, route, body, info) {
+        const g = p?.httpGuards?.[route];
+        if (typeof g !== "function") return false;
+        try { return runAs(p.name, g, p, body, info) === false; } catch (e) { report(`${p.name} httpGuards ${route}`, e); return false; }
+    }
+    // Handler f protects something in this body (f[6]: its plugin's guard said no).
+    const due = f => guards(f) && !f[6];
+    // A protecting plugin that is switched on but not running: its start failed, or was cut off by
+    // the time budget (afterInterrupt), so it has no handlers now. Where it has one for this route
+    // (field: httpRequest / httpBlock), the request is held back as if it had failed on it: none of
+    // it goes unchecked. Its name, or null. (A plugin that checks only through MessageEvents'
+    // listeners has nothing to show here: its listener is gone with its start.)
+    function down(route, field, body, info) {
+        for (const p of plugins)
+            if (!p.started && (p.cinderStarting || p.cinderFailed) && protects(p.name) && p[field]?.[route] && isEnabled(p)
+                && !(field === "httpRequest" && light(p, route, body, info))) return p.name;
+        return null;
+    }
     // Every protecting handler before every ordinary one, of both kinds (stable). Before all of them
     // a shared module's handler that must come first (MessageEvents' enterSend: what the listeners
     // at Enter changed, the body as if Phoenix had sent it so).
@@ -1664,7 +1740,7 @@
             const f = job.fns[i];
             if (f[3] && !startOf(f[3])) continue;   // off: doesn't count
             if (i === job.i && job.guardsLeft) { const o = job.guardsLeft(); if (o) return o; continue; }
-            if (protects(f[3])) return f[3];
+            if (protects(f[3])) { if (!f[6]) return f[3]; continue; }
             const g = typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects();
             if (g) return typeof g === "string" ? g : f[0];
         }
@@ -1728,20 +1804,28 @@
         for (const fn of httpInterceptors.get(key) ?? []) fns.push(["interceptor", fn, undefined, ownerOf(fn), 0]);
         fns = protectFirst(fns);
         const queued = laterQueues.get(queueOf(key))?.length > 0;
-        if (!fns.length && !queued) return "";
-        // (cut off before any handler ran: never the body as it came while a protecting one is due)
-        const guardedRoute = fns.some(guards), fb = guardedRoute ? dueFallback(key, text) : null;
-        if (fb !== null) fallback(fb);
+        const downs = !res && plugins.some(p => !p.started && (p.cinderStarting || p.cinderFailed) && p.httpRequest?.[route]);
+        if (!fns.length && !queued && !downs) return "";
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
+        // (each protecting plugin's guard on its own copy: it can't change what the next one sees)
+        for (const f of fns) if (f[2] && protects(f[3]) && light(f[2], route, json ? JSON.parse(text) : text, info)) f[6] = true;
+        // (cut off before any handler ran: never the body as it came while a protecting one is due;
+        // until here the core's own default holds, core/http_guard.h)
+        const guardedRoute = fns.some(due), fb = guardedRoute ? dueFallback(key, text) : null;
+        if (fb !== null) fallback(fb);
+        if (downs) {
+            const o = down(route, "httpRequest", json ? JSON.parse(text) : text, info);
+            if (o) { const s = failSafe({ key, first: text }, o, "isn't running (its start failed or was cut off)"); if (s !== null) return s; }
+        }
         // snap: the body after the last handler that finished, as sent; first: the same before any.
         const first = json ? JSON.stringify(body) : text;
         // guarded: the protecting plugins on for it (MessageEvents' guard: its listeners' plugins);
         // doneBy: who finished on it, in which start.
         const guarded = new Set();
         for (const f of fns) {
-            if (protects(f[3])) guarded.add(f[3]);
+            if (protects(f[3]) && !f[6]) guarded.add(f[3]);
             // (the guard says whose listeners are due for this body: none when it leaves it alone)
             for (const o of (typeof f[1]?.cinderGuards === "function" && f[1].cinderGuards(json ? body : null)) || []) guarded.add(o);
         }
@@ -1765,6 +1849,7 @@
         // MessageEvents and AnonymiseFileNames read the channel from, the callbacks above).
         for (const k of Object.keys(info)) Object.defineProperty(info, k, { value: info[k], writable: false, enumerable: true, configurable: false });
         const out = runHttp(job);
+        noteGuarded();
         if (out === LATER || queued) return later(job, out);
         job.over = true;   // answered: a promise left out starts nothing more
         return out;
@@ -1834,7 +1919,7 @@
             let r;
             try { r = runAs(o, fn, self, work, job.info); } catch (e) {
                 report(`${who} http ${job.key}`, e);
-                if (protects(o) && protectFailed(o, job.key, "failed")) return stopped();
+                if (protects(o) && !f[6]) { const s = failSafe(job, o, "failed"); if (s !== null) return s; }
                 settled(job, o);
                 continue;
             }
@@ -1845,7 +1930,7 @@
                     if (switchedOff(f)) { idle(job); if (again(job)) job.i--; continue; }
                     if (!got.done || got.failed) {
                         const by = job.running && !gone(job.running) ? job.running[0] : o;
-                        if (protects(by) && protectFailed(by, job.key, got.failed ? "failed" : "took too long")) return stopped();
+                        if (protects(by) && !(by === o && f[6])) { const s = failSafe(job, by, got.failed ? "failed" : "took too long"); if (s !== null) return s; }
                         settled(job, by);
                         keepFinished(job);   // MessageEvents: its listeners that finished still count (info.progress)
                         continue;
@@ -1869,10 +1954,21 @@
         if (job.over) return sofar(job);
         // each one owed: stops it (a host that can stop it), else logged, once
         for (let o; (o = owed(job));) {
-            if (protectFailed(o, job.key, "was switched off and on while it was sent")) return stopped();
+            const s = failSafe(job, o, "was switched off and on while it was sent");
+            if (s !== null) return s;
             settled(job, o);
         }
         return sofar(job);
+    }
+    // A protecting plugin o failed (or ran out of time, or is owed) on a request: the answer that
+    // keeps it safe, or null to go on without it (logged; nothing safe is known for this route).
+    // Stopped where the host can; else a message refused, an upload slot with neutral names.
+    function failSafe(job, o, why) {
+        if (protectFailed(o, job.key, why)) return stopped();
+        const s = hostFull() ? "" : dueFallback(job.key, job.first);
+        if (!s) return null;
+        console.warn(`[${o}] http ${job.key}: sent with neutral file names instead`);
+        return s;
     }
     // One handler's answer r: "CANCEL" when it stops the request (the end), else undefined.
     function httpStep(job, who, r, work) {
@@ -1896,6 +1992,11 @@
             // What the handlers before it did stays: the protecting ones ran first, and a cancel the
             // host can't carry out must not send what they kept out (only the canceller's own
             // unfinished changes are dropped).
+            // (an upload slot cancelled before a protecting plugin had its turn: neutral names)
+            if (job.fns.slice(job.i + 1).some(f => !(f[3] && !startOf(f[3])) && due(f)) || owed(job)) {
+                const s = dueFallback(job.key, job.first);
+                if (s) { console.warn(`[${who}] http ${job.key}: cancelled before the protecting plugins were through; sent with neutral file names`); idle(job); return s; }
+            }
             console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent with the changes made before the cancel`);
             // the protecting plugins it still owes (switched off and on while it was sent): logged, as
             // at the end of runHttp
@@ -1917,8 +2018,10 @@
     // name gets out. A route with no protecting handler sets none.
     const fallback = t => { if (!hostFull() && realFn("httpFallback")) N.httpFallback(t); };
     const SLOT_KEY = "req:POST /channels/:id/attachments";
-    const ENDING = /(\.tar)?\.[a-z0-9]{1,5}$/i;
-    const neutral = n => (n.startsWith("SPOILER_") ? "SPOILER_" : "") + "file" + (n.replace(/^SPOILER_/, "").match(ENDING)?.[0] ?? "");
+    // (the ending as AnonymiseFileNames keeps it: cinder/fileTypes, by cinder/fallbackNames; without
+    // it, none)
+    const endingOf = n => { try { const f = globalThis.__cinder.fileEndingOf; const e = typeof f === "function" ? f(n) : ""; return typeof e === "string" ? e : ""; } catch { return ""; } };
+    const neutral = n => { const sp = n.startsWith("SPOILER_") ? "SPOILER_" : ""; return sp + "file" + endingOf(n.slice(sp.length)); };
     function dueFallback(key, text) {
         if (refusable(key)) return REFUSED;
         if (key !== SLOT_KEY) return "";
@@ -1928,16 +2031,41 @@
             return JSON.stringify({ ...b, files: b.files.map(f => typeof f?.filename === "string" ? { ...f, filename: neutral(f.filename) } : f) });
         } catch { return ""; }
     }
+    // The core's own default, before any JavaScript of a call runs (a cut that early): for each
+    // request route a protecting handler is on for, "refuse" or "names" (__native.httpGuarded;
+    // core/js.cpp cinder_js_http), or "block" for a request it may block. Told again when it changes:
+    // after a plugin starts, stops or fails to, and after each request (a listener added later).
+    let guardedSent = null;
+    function noteGuarded() {
+        if (hostFull() || !realFn("httpGuarded")) return;
+        const out = {};
+        // (a protecting plugin's httpGuards can't be asked there: a message without files is refused
+        // too in that moment, the rare cut before the first line of JavaScript)
+        const mark = key => { out[key] = key.startsWith("block:") ? "block" : !key.startsWith("req:") ? "none" : refusable(key) ? "refuse" : key === SLOT_KEY ? "names" : "none"; };
+        for (const p of plugins) if (protects(p.name) && (p.started || ((p.cinderStarting || p.cinderFailed) && isEnabled(p)))) {
+            for (const r of Object.keys(p.httpRequest ?? {})) mark("req:" + r);
+            for (const r of Object.keys(p.httpBlock ?? {})) mark("block:" + r);
+        }
+        for (const [key, list] of httpInterceptors) for (const fn of list) if (typeof fn?.cinderProtects === "function" && fn.cinderProtects()) mark(key);
+        for (const k of Object.keys(out)) if (out[k] === "none") delete out[k];
+        const t = JSON.stringify(out);
+        if (t === guardedSent) return;
+        guardedSent = t;
+        try { N.httpGuarded(t); } catch (e) { report("httpGuarded", e); }
+    }
     function holdFallback(job) {
         if (!job.guardedRoute || hostFull() || !realFn("httpFallback")) return;
-        const due = job.fns.slice(job.i).some(f => !(f[3] && !startOf(f[3])) && guards(f)) || !!owed(job);
+        const left = job.fns.slice(job.i).some(f => !(f[3] && !startOf(f[3])) && due(f)) || !!owed(job);
         // (while due, on the body as it came: what a protecting handler did is still unchecked)
-        const t = due ? dueFallback(job.key, job.first) : sofar(job);
+        const t = left ? dueFallback(job.key, job.first) : sofar(job);
         if (t !== job.fb) { job.fb = t; fallback(t); }
     }
 
     // A promise waited for inside the request (the desktop core): its jobs, network callbacks and
     // the timers of o, the handler's plugin, run here (waitHere). { done, value }; not done after 5 s.
+    // Not yet: answers for other plugins that arrive during this wait (waitIO) run here too, on this
+    // request's time budget, so a slow one of them can cut this request off (it then goes as
+    // dueFallback says, never unchecked).
     function settleHere(v, where, o) {
         const got = waitHere(v, 5000, [o]);
         if (got.done && !got.ok) report(where, got.error);
@@ -2103,7 +2231,7 @@
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
-            if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; return stopPlugin(p); }
+            if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; downCleared(p); if (!p.started) noteGuarded(); return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
             startPlugin(p);
@@ -2463,30 +2591,18 @@
         // Nothing here switches a plugin off. One that protects something (definePlugin({ protects }))
         // whose start was cut off is started again, once, from the JS thread's next turn (its stop()
         // first undoes what the cut start did): left half started, its checks would be missing while
-        // it shows as on. Cut off again, it is stopped the same way and counts as failed to start (as
-        // one whose start() threw): off until it is switched off and on, and the log and a note say so.
+        // it shows as on. Cut off again (or in that clean-up), it is stopped the same way and counts as
+        // failed to start (as one whose start() threw): until it is switched off and on its routes are
+        // held back (down()), and the log, a toast and a notice that stays say so.
         afterInterrupt() {
             owner = null;
             waitDepth = 0;
-            const cut = [...busy];
-            busy.clear();
             globalThis.__cinder.currentPlugin = undefined;
-            for (const name of cut) {
+            // (a name leaves busy only once its restart is set: cut off in here, the next call finds it)
+            for (const name of [...busy]) {
                 const p = byName.get(name);
-                if (!p?.cinderStarting || !protects(name)) continue;
-                const again = !!p.cinderCut;
-                p.cinderCut = true;
-                if (again) {
-                    console.warn(`plugin ${name}: its start was cut off by the time budget again; it doesn't protect ${protects(name)} until it is switched off and on`);
-                    try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
-                } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
-                addTimer(() => {
-                    p.cinderStarting = false;
-                    if (p.started) stopPlugin(p);
-                    else try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
-                    if (again) p.cinderFailed = true;
-                    else globalThis.__cinder.syncOne(name);
-                }, 0, false, [], null);
+                if (p?.cinderStarting && !timers.has(p.cinderRedo) && protects(name)) cutStart(p);
+                busy.delete(name);
             }
         },
 

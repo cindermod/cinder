@@ -1,0 +1,33 @@
+// core/http_guard.h: what a request call sends when it is cut off before any of its JavaScript ran.
+#include "core/http_guard.h"
+#include <cassert>
+#include <cstdio>
+
+int main() {
+    bool ok = false;
+    auto g = http_guard_parse(R"({"req:POST /channels/:id/messages":"refuse","req:POST /channels/:id/attachments":"names","block:POST /channels/:id/typing":"block","x":1})", &ok);
+    assert(ok && g.size() == 3);
+    // a request a protecting plugin may block: blocked
+    assert(http_guard_default(g, "block:POST /channels/:id/typing", "") == "BLOCK");
+    const std::string body = R"({"content":"secret","nonce":"1"})";
+    // a message: refused, whatever its body
+    assert(http_guard_default(g, "req:POST /channels/:id/messages", body) == "{}");
+    assert(http_guard_default(g, "req:POST /channels/:id/messages", "not json") == "{}");
+    // the upload slot: neutral names, nothing of the original left (dotfiles, endings, the mark)
+    auto slot = nlohmann::json::parse(http_guard_default(g, "req:POST /channels/:id/attachments",
+        R"({"files":[{"filename":"Anna.png","id":"0"},{"filename":"SPOILER_.note","id":"1"},{"filename":".anna","id":"2"},{"id":"3"}]})"));
+    assert(slot["files"][0]["filename"] == "file" && slot["files"][0]["id"] == "0");
+    assert(slot["files"][1]["filename"] == "SPOILER_file");
+    assert(slot["files"][2]["filename"] == "file");
+    assert(!slot["files"][3].contains("filename"));
+    assert(slot.dump().find("Anna") == std::string::npos && slot.dump().find("note") == std::string::npos);
+    // unreadable slot body, or another route: as it came
+    assert(http_guard_default(g, "req:POST /channels/:id/attachments", "[1]").empty());
+    assert(http_guard_default(g, "req:PATCH /users/@me", body).empty());
+    // nothing protecting on: nothing set
+    assert(http_guard_default({}, "req:POST /channels/:id/messages", body).empty());
+    // an unreadable list is refused (the caller keeps the one it had)
+    http_guard_parse("[", &ok);
+    assert(!ok);
+    std::puts("http_guard: ok");
+}

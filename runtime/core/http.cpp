@@ -443,7 +443,10 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                         vp_log("http: %s page cut back to limit=%ld%s", req->route.c_str(), req->limit_from, req->limit_tail ? " (oldest)" : "");
                     res = std::move(cut);
                 }
-                if (!res.empty()) set_bytes(body, res);
+                if (!res.empty() && !set_bytes(body, res)) {
+                    static std::atomic<int> failed{0};
+                    if (failed++ < 5) vp_log("http: ERROR %s: the answer Cinder said could not be put in; Phoenix gets it as it came", key.c_str());
+                }
             }
         }
     }
@@ -482,7 +485,12 @@ void* __fastcall hook_encode(int64_t* out, void* json, void* opts) {
         std::string clean = msglog_guard_outgoing(req->method, req->path, res.empty() ? text : res);
         if (!clean.empty()) res = std::move(clean);
     }
-    if (!res.empty()) set_bytes(body, res);
+    // (not replaced: the request goes as Phoenix built it. Rare (set_bytes logs why); an error in
+    // the log, never silent. Failing the request instead needs the layout of encode's error.)
+    if (!res.empty() && !set_bytes(body, res)) {
+        static std::atomic<int> failed{0};
+        if (failed++ < 5) vp_log("http: ERROR %s: the body Cinder said could not be put in; it goes as Phoenix built it", req->route.c_str());
+    }
     return r;
 }
 }  // namespace
