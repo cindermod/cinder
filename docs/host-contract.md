@@ -307,14 +307,27 @@ export default cinder => {
 | `color.user` | `kind, guildId, userId, name` | `"#rrggbb"` |
 
 - `get` gives `undefined` for "leave it as it is".
+- **While no plugin adds anything, do nothing.** The runtime tells the client with `wanted(yes)`, for the names and the header of messages so far: a feature gives `drawn` a function for it. In a React Native half, `names.wanted` is false then, `get` asks nothing, and `drawn(cinder, changed, { started })` calls `started` when a plugin begins. A client that ignores `wanted` stays right, only slower.
+- Keep the objects of a question. The same ones cost nothing, other ones are compared as text.
 - A text is `{ parts: ["12 ms ", { icon }], tip }`. Pictures only come when `image.inline` is `yes`, which a client says when it can draw them.
+- **A place that can't show pictures** says so with `onlyWords: true`. Then it gets the label of each icon (`aria-label`, or the text of its tooltip): "delay of 3 seconds". So a plugin's icon should have one.
 - `message` is written as Discord's API does (`channel_id`, not `channelId`), with only the fields of the shape `message` in `gateway.json`.
 - `redraw` needs nothing from a client. The runtime's half does it alone.
 - **Elements** (`slot.message`, `slot.serverList`, `slot.account`, `slot.settingsFooter`) come by themselves: `on.set(name, tree)` gets the tree of a place, or null when it is empty. A tap goes back with `cinder.post("click", id)`, typing with `cinder.post("input", id, text)`.
-- **A double tap** (`message.click`) is no drawing: there `cinder.call("click", message)` is right.
+- **A double tap** (`message.click`) is no drawing: there `cinder.call("click", message)` is right. Discord's own double tap, a reaction, happens unless the answer says `prevented`.
 - An empty file in `react-native/` would claim that the feature is being looked for. Add it when it finds something.
 
 `runtime/test/phone_drawn_test.mjs` has an example for every one of these. Start your half's test from it.
+
+### Rows of messages in React Native
+
+A message in a chat is a native view. Its React Native side is only data, made by `generateMessageRowData` and sent as JSON. `react-native/lib/rows.js` is the one place that changes it, for the time, the name and what is above and below a message. A new addition to messages is a `list.add({ wanted, change })` there, not another hook.
+
+- Discord makes the data of every message again at each change, but sends only the rows whose message changed. So changing the data isn't enough: `list.again(ids)` sends the rows it is about, through the function Discord has for keeping "5 minutes ago" right. When Discord holds back changes, it tries again after a second.
+- `change` gets the fields as Discord made them and returns the ones to be different. It must not change what it gets: Discord keeps the text of a message for the next time.
+- What a row can show is what the native side knows: texts, markup, embeds. The time and the name are plain texts. Unknown markup is skipped there, but an embed without a field it needs could lose the whole row: `lib/blocks.js` has the ones it needs.
+- A text with `onClick` becomes a link whose target is an object. `lib/taps.js` gets the tap before Discord does.
+- `runtime/test/phone_chat.mjs` is a chat for tests. Like the native list, it only shows what it was sent.
 
 ### Before you open a pull request
 
@@ -383,7 +396,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.channelRow` | The name of a channel in a server’s list. | `channelListRows` | `channelListName` | plugin ShowHiddenChannels |
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
-| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @utils/misc, cinder/stores, plugin Updater |
+| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MessageDecorations, @utils/misc, cinder/stores, plugin Updater |
 | `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui, plugin TypingTweaks |
 | `image.decode` | The pixels of a picture, to draw on a canvas. | `decodeImage` | - | cinder/canvas |
 | `files.pick` | Let the user choose a file. | `openFile` | `fileDone` | @api/Upload |
