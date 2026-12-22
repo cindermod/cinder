@@ -922,65 +922,51 @@ def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable
         assert h.apply(now=2000 + 2 * LU.CHECK_EVERY) == LU.EXIT_RELAUNCH
 
 
-def test_the_staged_release_stays_until_the_new_one_is_recorded():
-    # update.json cannot be written at the very end, or the write is lost
-    for how in ("full disk", "lost"):
-        h = Home("auto")
-        h.tick(Web(), now=1000)
-        write_json, failed = U.write_json, []
-
-        def last_write(path, obj):
-            if path == h.paths.state and obj.get("state") == "staged":
-                failed.append(how)
-                if how == "full disk":
-                    raise OSError(28, "No space left on device")
-                return None
-            return write_json(path, obj)
-        w = Web(build=REPLACEMENT)
-        U.write_json = last_write
-        try:
-            LU.stage(h.paths, w.manifest, BASE, w.open)
-        except OSError as e:
-            assert "could not save the download" in str(e)
-        else:
-            raise AssertionError(f"{how}: said to be staged")
-        finally:
-            U.write_json = write_json
-        assert failed and _updates(h) == ["0.15.0"], (how, _updates(h))
-        assert LU.staged(h.paths, "0.15.0", NEW) and staged_build(h) == NEW, how
-        U.clean_stages(h.paths, validate=LU.staged_latest)      # (the next start)
-        assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW), how
-        LU.stage(h.paths, w.manifest, BASE, w.open)
-        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) and _updates(h) == ["0.15.0"], how
+def next_start(paths):
+    U.clean_stages(paths, validate=LU.staged_latest, intact=LU._intact)
 
 
-def test_the_folder_is_the_one_the_record_names():
-    # update.json is written, but cannot be read right after: the new download stays with its own record
-    for how in ("one failed read", "no read at all"):
-        h = Home("auto")
-        h.tick(Web(), now=1000)
-        load, write_json, written, failed = json.load, U.write_json, [], []
+def test_a_record_that_fails_leaves_one_download_that_is_ready():
+    # the write of the new receipt or of "staged" fails, is lost, or update.json can't be opened from then on
+    for what in ("receipt", "staged"):
+        for how in ("full disk", "lost", "unreadable"):
+            h = Home("auto")
+            h.tick(Web(), now=1000)
+            U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+            before, write_json, hit, where = h.state(), U.write_json, [], (what, how)
 
-        def last_write(path, obj):
-            write_json(path, obj)
-            if path == h.paths.state and obj.get("state") == "staged":
-                written.append(how)
+            def write_(path, obj):
+                if path == h.paths.state and not hit and (obj["state"] == "staged" if what == "staged" else
+                                                          obj["stage_sha256"] != before["stage_sha256"]):
+                    hit.append(how)
+                    if how == "full disk":
+                        raise OSError(28, "No space left on device")
+                    if how == "lost":
+                        return None
+                return write_json(path, obj)
 
-        def read(f, *a, **k):
-            if written and getattr(f, "name", None) == h.paths.state and (how == "no read at all" or not failed):
-                failed.append(how)
-                raise OSError(5, "read error")
-            return load(f, *a, **k)
-        w = Web(build=REPLACEMENT)
-        U.write_json, json.load = last_write, read
-        try:
-            LU.stage(h.paths, w.manifest, BASE, w.open)
-        finally:
-            U.write_json, json.load = write_json, load
-        assert written and failed, how
-        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) and LU.staged(h.paths, "0.15.0", NEW) is None, how
-        h.tick(Web(build=REPLACEMENT), now=1001)
-        assert _updates(h) == ["0.15.0"] and staged_build(h) == REPLACEMENT, how
+            def opened(path, *a, **k):
+                if hit and how == "unreadable" and path == h.paths.state:
+                    raise PermissionError("in use")
+                return open(path, *a, **k)
+            w = Web(build=REPLACEMENT)
+            U.write_json, U.open = write_, opened
+            try:
+                LU.stage(h.paths, w.manifest, BASE, w.open)
+            except OSError as e:
+                assert "could not record the download" in str(e), where
+            finally:
+                U.write_json = write_json
+                del U.open
+            assert hit, where
+            next_start(h.paths)
+            assert _updates(h) == ["0.15.0"], (where, _updates(h))
+            assert LU.staged(h.paths, "0.15.0", REPLACEMENT if what == "staged" else NEW), where
+            assert h.state()["latest_build"] == REPLACEMENT, where      # nothing else in it is lost
+            h.tick(w, now=1001)
+            h.tick(w, now=1000 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and staged_build(h) == REPLACEMENT, (where, h.state())
+            assert h.apply(now=2000 + LU.CHECK_EVERY) == LU.EXIT_RELAUNCH, where
 
 
 def power_cuts(home, action, after):
@@ -1042,7 +1028,7 @@ def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
 
     def one(root, step):
         paths = U.Paths(root)
-        U.clean_stages(paths, validate=LU.staged_latest)
+        next_start(paths)
         assert os.listdir(paths.updates) == ["0.15.0"], (step, os.listdir(paths.updates))
         s = LU.staged(paths, "0.15.0")      # (checks the receipt and every file)
         assert s, step
@@ -1054,7 +1040,7 @@ def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
         shutil.copytree(root, copy)
         build = one(copy, step)
         ends.append(build)
-        power_cuts(root, lambda: U.clean_stages(U.Paths(root), validate=LU.staged_latest),
+        power_cuts(root, lambda: next_start(U.Paths(root)),
                    lambda inner, at: check(one(inner, (step, at)) == build, (step, at)))
         shutil.rmtree(made)
 
@@ -1063,6 +1049,47 @@ def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
     steps = power_cuts(h.root, lambda: LU.stage(h.paths, w.manifest, BASE, w.open), again)
     assert "after replace 0.15.0 .old-0.15.0" in steps and "after replace .new-0.15.0 0.15.0" in steps, steps
     assert ends == sorted(ends, key=[NEW, REPLACEMENT].index) and set(ends) == {NEW, REPLACEMENT}
+
+
+CUT = """
+import os, sys
+sys.path[:0] = sys.argv[1:3]
+import test_linux_update as T
+paths, cut, rename = T.U.Paths(sys.argv[3]), int(sys.argv[4]), T.U._rename
+
+def counted(src, dst, *a):
+    global cut
+    if not cut:
+        os._exit(9)
+    cut -= 1
+    rename(src, dst, *a)
+    if not cut:
+        os._exit(9)
+T.U._rename = counted
+w = T.Web(build=T.REPLACEMENT)
+T.LU.stage(paths, w.manifest, T.BASE, w.open)
+"""
+
+
+def test_a_killed_process_leaves_the_new_download_ready():
+    # really killed after its receipt is recorded: before, between and after the two renames
+    here = os.path.dirname(os.path.abspath(__file__))
+    for n, left in enumerate(([".new-0.15.0", "0.15.0"], [".new-0.15.0", ".old-0.15.0"], [".old-0.15.0", "0.15.0"])):
+        h = Home("notify")
+        h.tick(Web(), now=1000)
+        U.write_json(h.paths.request, {"action": "install", "version": "0.15.0", "build": NEW})
+        h.tick(Web(), now=1001)
+        assert h.state()["state"] == "staged", h.state()
+        # the release came out again, and the user asked for that one
+        U.save_state(h.paths, dict(h.state(), state="available", latest_build=REPLACEMENT, wanted=True,
+                                   wanted_for={"version": "0.15.0", "build": REPLACEMENT}))
+        r = subprocess.run([sys.executable, "-c", CUT, here, PATCHER, h.root, str(n)], timeout=120)
+        assert r.returncode == 9 and _updates(h) == left, (n, r.returncode, _updates(h))
+        w = Web(build=REPLACEMENT)
+        h.tick(w, now=1002)
+        assert not w.asked and _updates(h) == ["0.15.0"], (n, _updates(h))       # nothing is downloaded again
+        assert h.state()["state"] == "staged" and LU.staged(h.paths, "0.15.0", REPLACEMENT), (n, h.state())
+        assert h.apply(now=1003) == LU.EXIT_RELAUNCH, n       # as the user asked
 
 
 def test_the_next_start_cleans_a_download_cut_short():

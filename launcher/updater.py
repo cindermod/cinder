@@ -394,10 +394,20 @@ def save_state(paths, st):
     return True
 
 
+def record_saved(paths, st):
+    """save_state, and what a rollback goes by ("state", "applying") reads back from the disk as it is in st."""
+    if not save_state(paths, st):
+        return False
+    disk = read_json(paths.state)
+    return all(disk.get(k) == st.get(k) for k in ("state", "applying"))
+
+
 def update_state(paths, fn):
     """load, fn(state), save, all under update.json.lock (the launcher and the watcher both write)."""
     try:
         with file_lock(paths.state + ".lock", timeout=10):
+            with contextlib.suppress(FileNotFoundError):   # load_state takes one it can't open for an empty one,
+                open(paths.state, "rb").close()            # and writing that back would lose everything in it
             st = load_state(paths)
             r = fn(st)
             st["schema"] = SCHEMA
@@ -651,7 +661,8 @@ def check(paths, cfg, record, discord_build, opener=open_url, now=None):
         # nothing the user could have asked to install: a stale request must not keep the watcher busy
         for k in ("restart", "wanted", "wanted_for"):
             st.pop(k, None)
-    save_state(paths, st)
+    if not save_state(paths, st):   # on the disk "latest" is another release: a download now would be recorded as that one
+        return st, None, None
     return st, m, fbase
 
 
@@ -673,64 +684,89 @@ def _prune_stages(paths, keep):
             shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
 
 
-def _recorded(paths, want, tries=5):
-    """Whether update.json on the disk holds want, or None when it cannot be read at all. Not read_json: for
-    that one, a file that cannot be read for a moment is an empty one."""
-    for i in range(tries):
-        try:
-            with open(paths.state, encoding="utf-8-sig") as f:
-                st = json.load(f)
-            return isinstance(st, dict) and all(st.get(k) == v for k, v in want.items())
-        except (OSError, ValueError):
-            if i < tries - 1:
-                time.sleep(0.1)
-    return None
+def _intact(folder, version):
+    """A complete Windows stage of version, with every file as its own record says."""
+    try:
+        s = read_json(os.path.join(folder, "staged.json")) if _directory(folder) else {}
+        return (s.get("version") == version and parse_version(s.get("build")) == parse_version(version)
+                and s.get("payload") == _payload(os.path.join(folder, "app"), os.path.join(folder, "install.ps1")))
+    except (OSError, ValueError):
+        return False
+
+
+def _settle_stages(paths, intact, tries=20):
+    """new_stage was cut short (power cut, killed process): put the stage that counts in its place before anything
+    is deleted. That is the one update.json's receipt names. When none is, it is a complete one: the one in place,
+    else the one from before, else the new one, and update.json gets its receipt. Under the stage lock. Cut short
+    itself, it goes on the next time. OSError when a folder is in use or update.json can't be written."""
+    st = load_state(paths)
+    names = os.listdir(paths.updates) if os.path.isdir(paths.updates) else []
+    versions = {n[5:] for n in names if n.startswith((".new-", ".old-")) and VERSION_RE.fullmatch(n[5:])}
+    if st["state"] == "downloading" and st.get("latest") in names and VERSION_RE.fullmatch(st["latest"]):
+        versions.add(st["latest"])   # (only its receipt may be missing)
+    for version in sorted(versions):
+        dest, old, work = paths.stage(version), *(os.path.join(paths.updates, p + version) for p in (".old-", ".new-"))
+        whole = [f for f in (dest, old, work) if intact(f, version)]
+        named = [f for f in whole if _digest(os.path.join(f, "staged.json")) == st.get("stage_sha256")]
+        if not whole:
+            continue
+        take = (named or whole)[0]
+        if not named and version == st.get("latest") and (take != dest or st["state"] == "downloading"):
+            sha = _digest(os.path.join(take, "staged.json"))   # first: from here on it is the one that is named
+            if not update_state(paths, lambda st: st.update(stage_sha256=sha) or True):
+                raise OSError("could not record the download in update.json")
+        if take != dest:
+            aside = old if take == work else work
+            if os.path.lexists(dest):
+                shutil.rmtree(aside, ignore_errors=True)
+                _rename(dest, aside, tries)
+            _rename(take, dest, tries)
 
 
 @contextlib.contextmanager
-def new_stage(paths, version, *, receipt=False):
+def new_stage(paths, version, *, receipt=False, intact=_intact):
     """Publish only a complete download. The lock also excludes startup cleanup until
     the staged state is visible. Prefixes cannot collide with legal versions such as 1.0.0+a.new.
+    Its receipt is recorded before it takes its place, and the other downloads go only once "staged" is
+    recorded too. OSError when one of them could not be.
     """
+    def record(**new):   # (update_state only warns, and returns what the function does)
+        if not update_state(paths, lambda st: st.update(new) or True):
+            raise OSError("could not record the download in update.json")
     dest = paths.stage(version)
     work = os.path.join(paths.updates, ".new-" + version)
     old = os.path.join(paths.updates, ".old-" + version)
     with file_lock(os.path.join(paths.home, "update-stage.lock")):
-        update_state(paths, lambda st: st.update(state="downloading"))
+        _settle_stages(paths, intact)   # (.new- and .old- are deleted below)
+        record(state="downloading")
+        before = load_state(paths).get("stage_sha256")
         shutil.rmtree(work, ignore_errors=True)
         try:
             os.makedirs(work)
         except (FileExistsError, PermissionError) as e:
             raise OSError("An unfinished download is in use. Close programs using it and try again.") from e
-        moved = placed = False
+        moved = False
         try:
             yield work
-            extra = {"stage_sha256": _digest(os.path.join(work, "staged.json"))} if receipt else {}
+            if receipt:
+                sha = _digest(os.path.join(work, "staged.json"))
+                record(stage_sha256=sha)
+                if read_json(paths.state).get("stage_sha256") != sha:   # what is on the disk decides
+                    raise OSError("could not record the download in update.json")
             if os.path.isdir(dest):
                 shutil.rmtree(old, ignore_errors=True)
                 _rename(dest, old)
                 moved = True
             _rename(work, dest)
-            placed = True
-            # The folder has to be the one update.json names, so what is on the disk decides: this download
-            # stays if it is named there, else the stage from before comes back. If update.json cannot be
-            # read, whether it could be written decides, and the stage from before is not deleted yet.
-            saved = update_state(paths, lambda st: st.update(state="staged", error=None, **extra) or True)
-            named = _recorded(paths, {"state": "staged", **extra})
-            if not (saved if named is None else named):
-                raise OSError("could not save the download in update.json")
         except BaseException:
-            if placed:
-                try:
-                    _rename(dest, work)
-                except OSError:   # (in use: what can go goes, to make room for the one from before)
-                    shutil.rmtree(dest, ignore_errors=True)
             shutil.rmtree(work, ignore_errors=True)
             if moved:
                 _rename(old, dest)
+            if receipt:   # the one that is still there
+                update_state(paths, lambda st: st.update(stage_sha256=before))
             raise
-        if named:
-            _prune_stages(paths, (version,))
+        record(state="staged", error=None)   # (not saved: it is complete and has its receipt, tick() finds it)
+        _prune_stages(paths, (version,))
 
 
 def stage(paths, m, fbase, opener=open_url):
@@ -833,7 +869,13 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
                 st = load_state(paths)  # a live download may just have finished
                 if st["state"] != "downloading":
                     return None
-                st.update(state="failed", error="The download was interrupted. Check for updates to try again.")
+                with contextlib.suppress(OSError):   # (a folder in use: the next start or download tries again)
+                    _settle_stages(paths, _intact, tries=3)
+                st = load_state(paths)
+                if _verified_stage(paths, st, discord_build):   # only its last record is missing
+                    st.update(state="staged", error=None)
+                else:
+                    st.update(state="failed", error="The download was interrupted. Check for updates to try again.")
                 save_state(paths, st)
         except (TimeoutError, OSError):
             return None
@@ -966,7 +1008,8 @@ def tick(paths, cfg, record, discord_build, *, start, my_pid, opener=open_url, p
         return None
     st["attempts"] = {"version": version, "count": n + 1}
     hold_off(st, version, now)   # if the copy dies at once: not again before this
-    save_state(paths, st)
+    if not save_state(paths, st):   # (a try that cannot be counted would be made every round)
+        return None
     exe = os.path.join(paths.stage(version), "app", "Cinder.exe")
     args = ["--apply-update", version, "--wait-pid", str(my_pid)] + (["--restart"] if st.get("restart") else [])
     if discord_build:
@@ -1006,8 +1049,8 @@ def give_up(paths, st, version, discord_build, why, result="rolled-back"):
                                              "result": result, "discord": discord_build, "why": why})
     for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for", "applying"):
         st.pop(k, None)
-    save_state(paths, st)
-    shutil.rmtree(paths.stage(version), ignore_errors=True)
+    if record_saved(paths, st):   # (else the record still offers it, so the download stays)
+        shutil.rmtree(paths.stage(version), ignore_errors=True)
     _warn("%s", why)
 
 
@@ -1155,9 +1198,17 @@ def roll_back(paths):
                 _rename(bad, paths.app)
         if os.path.isdir(paths.app):
             return False
-        shutil.copytree(paths.prev, paths.app)   # last resort: never no app\
+        copy_back(paths)   # last resort: never no app\
     shutil.rmtree(bad, ignore_errors=True)
     return True
+
+
+def copy_back(paths):
+    """app.prev, which cannot be renamed, copied to the app folder: beside it first, so app is never half a copy."""
+    new = paths.app + ".new"
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.copytree(paths.prev, new)
+    _rename(new, paths.app)
 
 def recover(paths):
     """A swap cut short (power loss between the two renames): app missing, app.prev there."""
@@ -1203,7 +1254,7 @@ def unpause(paths, s, st):
     if p and (p in (s.get("discord_builds") or []) or s.get("unlisted") == "try"):
         # A crash after the config write must still leave a usable rollback record.
         st["applying"]["paused"] = raw
-        if not save_state(paths, st):
+        if not record_saved(paths, st):
             raise OSError("could not save the previous pause for rollback")
         del cfg["paused"]
         write_json(paths.config, cfg)
@@ -1213,9 +1264,10 @@ def unpause(paths, s, st):
 
 
 def repause(paths, raw):
-    """A rollback: the previous release does not support that build, so Cinder is paused again."""
+    """A rollback: the previous release does not support that build, so Cinder is paused again. False when
+    launcher.json could not be written now: the record must stay, for another try."""
     if not raw:
-        return
+        return True
     try:
         # unpause() removed one key from an existing object. A missing file or
         # a partial write during rollback is not an empty configuration.
@@ -1224,11 +1276,15 @@ def repause(paths, raw):
         if not isinstance(cfg, dict):
             raise ValueError("expected an object")
         if "paused" in cfg:  # someone changed it after unpause()
-            return
+            return True
         cfg["paused"] = raw
         write_json(paths.config, cfg)
-    except (OSError, ValueError) as e:
+    except (FileNotFoundError, ValueError) as e:   # nothing whole to put it back into, now or later
         _warn("could not restore the pause in launcher.json: %s", e)
+    except OSError as e:
+        _warn("could not restore the pause in launcher.json: %s; trying again later", e)
+        return False
+    return True
 
 def set_display_version(build):
     """Apps & Features shows the installed version (install.ps1 Register-Cinder wrote the key)."""
@@ -1277,7 +1333,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
             except OSError as e:   # app.prev cannot be renamed: a copy, never no app\
                 _warn("could not put app.prev back (%s): copying it", e)
                 with contextlib.suppress(OSError):
-                    shutil.copytree(paths.prev, paths.app)
+                    copy_back(paths)
         try:
             start(app_exe, ["--watch"])
             if restart and not discord_open:
@@ -1307,7 +1363,9 @@ def _apply(paths, version, run, procs, discord_build):
         return 1, True
     st.update(state="applying", applying={"version": version, "from": old, "at": now_iso(), "swapped": False})
     st.pop("confirm", None)   # an older install's: app.prev is about to be this one's way back
-    save_state(paths, st)
+    if not record_saved(paths, st):   # without the record nobody could put it back
+        _warn("could not record the install of Cinder %s: nothing was changed; trying again later", version)
+        return 1, False
     try:
         recover(paths)
         swap_in(paths, version, expected=s["payload"])
@@ -1319,11 +1377,12 @@ def _apply(paths, version, run, procs, discord_build):
         save_state(paths, st)
         return 1, False
     st["applying"]["swapped"] = True
-    save_state(paths, st)
     # --build-only does nothing for a build Cinder is paused for: unpause first when this release
     # lists it (put back on a rollback), so the patch really runs.
     was_paused = None
     try:
+        if not record_saved(paths, st):   # (rolled back below; cut short, the first record is enough for that)
+            raise OSError("could not record the swap")
         was_paused = unpause(paths, s, st)
         rc = run([app_exe, "--build-only"])
     except Exception as e:   # the patch's own process could not run, or ran too long
@@ -1334,16 +1393,16 @@ def _apply(paths, version, run, procs, discord_build):
     last = {"version": version, "from": old, "at": now_iso(), "discord": discord_build}
     final = True
     if rc == 0:
-        set_installed(paths, s.get("build") or version)
-        with contextlib.suppress(OSError):
+        try:
             _save_installer(paths, version, s["payload"]["install.ps1"])
+        except OSError as e:   # (the old one is still whole, and uninstalls this release too)
+            _warn("could not save the new install.ps1: %s", e)
         last.update(result="ok")
         st.update(state="idle", current=s.get("build") or version, error=None, last=last, confirm=True)
         for k in ("attempts", "retry_after", "retry_for"):
             st.pop(k, None)
-        _log("Cinder %s is installed (was %s)", version, old)
     else:
-        repause(paths, was_paused)
+        paused = repause(paths, was_paused)
         try:
             back = roll_back(paths)
         except OSError as e:
@@ -1355,6 +1414,8 @@ def _apply(paths, version, run, procs, discord_build):
             st.pop("restart", None)
             save_state(paths, st)
             _warn("%s", st["error"])
+            return 1, False
+        if not paused:   # the record keeps the pause: a later round puts it back and settles the rest
             return 1, False
         reported = rc == EXIT_REPORTED
         tries = attempts(st, version)
@@ -1377,7 +1438,15 @@ def _apply(paths, version, run, procs, discord_build):
     if final:
         st.pop("wanted", None)
         st.pop("wanted_for", None)
-    save_state(paths, st)
+    # Only this makes it final. Until it is on the disk the record says "applying", and a later round puts
+    # app.prev back: for that the staged copy stays, and nothing else says the new version is installed.
+    if not record_saved(paths, st):
+        _warn("could not record how the install of Cinder %s ended: %s", version,
+              "it works, but the previous release comes back and it is tried again" if rc == 0 else "looking at it again later")
+        return 1, False
+    if rc == 0:
+        set_installed(paths, s.get("build") or version)
+        _log("Cinder %s is installed (was %s)", version, old)
     if final:
         shutil.rmtree(paths.stage(version), ignore_errors=True)
     return (0 if rc == 0 else 1), False
@@ -1415,7 +1484,8 @@ def _finish_rollback(paths, version):
 
 def rolled_back(paths, st, version, a):
     """Record a cut-short install as rolled back: tried again after RETRY_EVERY."""
-    repause(paths, a.get("paused"))
+    if not repause(paths, a.get("paused")):
+        return   # the record stays as it is: the next round tries again
     why = f"The update to Cinder {version} was interrupted. The previous version is back."
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
               last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
@@ -1426,35 +1496,32 @@ def rolled_back(paths, st, version, a):
     _warn("%s", why)
 
 
-def _receipted(paths, st, validate):
-    """The version of the complete stage that update.json's receipt belongs to, or None. After a download that
-    could not be recorded that is the one from before, though "latest" names the new one by then."""
-    receipt = st.get("stage_sha256")
-    for name in os.listdir(paths.updates) if receipt and os.path.isdir(paths.updates) else ():
-        try:
-            record = os.path.join(paths.updates, name, "staged.json")
-            if VERSION_RE.fullmatch(name) and os.path.isfile(record) and _digest(record) == receipt and \
-                    validate(paths, dict(st, latest=name, latest_build=read_json(record).get("build") or name)):
-                return name
-        except OSError:
-            continue
-    return None
-
-
-def clean_stages(paths, *, validate=staged_latest):
-    """Prune abandoned stages at startup. Never wait for or disturb a live download."""
+def clean_stages(paths, *, validate=staged_latest, intact=_intact):
+    """Prune abandoned stages at startup, after a swap cut short is settled. Never wait for or disturb a live
+    download. Nothing is deleted while that can't be done or update.json can't be read."""
     try:
         with file_lock(os.path.join(paths.home, "update-stage.lock"), timeout=0):
+            if os.path.exists(paths.state) and not read_json(paths.state):
+                return
+            try:
+                _settle_stages(paths, intact, tries=3)
+            except OSError as e:
+                _warn("could not put a download back in its place: %s", e)
+                return
             st = load_state(paths)
             keep = st.get("latest") if st.get("state") in ("staged", "applying", "rollback-pending") else None
             # A manifest check can stop before it replaces the previous target. Preserve
             # that exact, complete build without changing the state or granting approval.
-            if st.get("state") == "checking" and validate(paths, st):
-                keep = st.get("latest")
-            if st.get("state") in ("downloading", "failed"):
-                keep = _receipted(paths, st, validate)
+            bad = None
+            if st.get("state") == "checking":
+                keep, bad = (st.get("latest"), None) if validate(paths, st) else (None, st.get("latest"))
             a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
-            _prune_stages(paths, (keep, a.get("version")))
+            # Nothing is settled while a newer one is only found, or its download failed: complete ones stay until
+            # it is recorded.
+            whole = [n for n in (os.listdir(paths.updates) if os.path.isdir(paths.updates) else [])
+                     if n != bad and VERSION_RE.fullmatch(n) and os.path.isfile(os.path.join(paths.updates, n, "staged.json"))] \
+                if st.get("state") in ("available", "checking", "downloading", "failed") else []
+            _prune_stages(paths, (keep, a.get("version"), *whole))
     except TimeoutError:
         return
 
@@ -1470,6 +1537,9 @@ def confirmed(paths):
               and have is not None and parse_version(last.get("version")) == have)
         return bool(ok)
     if update_state(paths, take):
+        build = installed_build(paths)
+        if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
+            set_installed(paths, build)
         shutil.rmtree(paths.prev, ignore_errors=True)
         return True
     return False
