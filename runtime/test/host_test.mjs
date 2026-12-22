@@ -204,4 +204,22 @@ for (const [label, hookFeatures] of [["arm64, hooks off", { "gateway.events": fa
     }
 }
 
+// ---- ARM64: hostInfo read again once the hooks are in (core/js.cpp cinder_js_start: hostReread) ---
+{
+    const hooks = { "gateway.send": false, "http.request": false, "message.send": false };
+    const C = bootCinder({ ...base, pluginEnabled: () => true,
+        hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "arm64", hookFeatures: hooks }) });
+    const m = await bundle({ ts: `
+        import definePlugin from "@utils/types";
+        export const g = definePlugin({ name: "GuardLater", description: "d", authors: [], protects: "file names",
+            start() { this.ran = true; }, httpRequest: { "POST /channels/:id/messages"(b) { return b; } } });
+    ` });
+    check("before the hooks: the protecting plugin can't be used", describe(C).GuardLater.unusable, true);
+    Object.assign(hooks, { "gateway.send": true, "http.request": true, "message.send": true });
+    C.hostReread();
+    check("hostReread: usable now, and nothing started by it", ["unusable" in describe(C).GuardLater, m.g.started], [false, false]);
+    C.sync();
+    check("... the core's own start then starts it", m.g.started, true);
+}
+
 done();

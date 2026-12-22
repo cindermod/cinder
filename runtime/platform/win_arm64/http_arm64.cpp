@@ -73,7 +73,11 @@ std::string route_of(const std::string& path) {
 bool set_bytes(uint64_t* b, const std::string& s) {
     if (!g_static_vtable) return false;
     BytesDrop drop = (BytesDrop)arm64_bytes_drop_checked(b);   // vtable and drop in Phoenix's image
-    if (!drop) return false;
+    if (!drop) {
+        static std::atomic<int> told{0};
+        if (told.fetch_add(1) < 3) vp_log("http: body not rewritten, its Bytes vtable is not in Phoenix's image");
+        return false;
+    }
     uint8_t* buf = (uint8_t*)malloc(s.size() ? s.size() : 1);
     if (!buf) return false;
     memcpy(buf, s.data(), s.size());

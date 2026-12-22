@@ -72,7 +72,19 @@ static uint8_t* make_targets(int n, int base) {
 }
 static int gen_detour() { return -1; }
 
+// Limits: no part of this test may run away. The whole program ends itself after
+// kWatchdogMs, whatever it is doing; each part with threads has its own deadline.
+constexpr DWORD kWatchdogMs = 30000;
+constexpr ULONGLONG kPartMs = 10000;
+static bool past(ULONGLONG start) { return GetTickCount64() - start > kPartMs; }
+
 int main() {
+    std::thread([] {
+        Sleep(kWatchdogMs);
+        std::printf("minhook_detours_test: watchdog: still running after %lu ms, ended\n", (unsigned long)kWatchdogMs);
+        std::fflush(stdout);
+        ExitProcess(3);
+    }).detach();
     CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_ERROR_NOT_INITIALIZED);
     CHECK(MH_Initialize() == MH_OK);
     CHECK(MH_Initialize() == MH_ERROR_ALREADY_INITIALIZED);
@@ -142,10 +154,12 @@ int main() {
         });
         while (calls2 == 0) std::this_thread::yield();
         int made = 0;
-        for (int i = 0; targets && i < kNew; i++)
+        const ULONGLONG t0 = GetTickCount64();
+        for (int i = 0; targets && i < kNew && !past(t0); i++)
             if (MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr) == MH_OK) made++;
         stop2 = true;
         caller.join();
+        CHECK(!past(t0));
         CHECK(made == kNew);
         CHECK(bad2 == 0 && calls2 > 0);
         if (targets) {
@@ -153,6 +167,58 @@ int main() {
             CHECK(((G)(targets + 5 * 32))() == 7005);            // disabled: the original
             CHECK(MH_EnableHook(targets + 5 * 32) == MH_OK);
             CHECK(((G)(targets + 5 * 32))() == -1);
+        }
+    }
+
+    // hooks made while threads start and end: every hook must still be made. Capped: at most
+    // kTotal threads in all, kLive alive at once, and kPartMs for the whole part.
+    {
+        constexpr int kNew = 100, kTotal = 2000, kLive = 64;
+        uint8_t* targets = make_targets(kNew, 9000);
+        CHECK(targets != nullptr);
+        const ULONGLONG t0 = GetTickCount64();
+        std::atomic<bool> stop3{false};
+        std::atomic<int> started{0};
+        std::thread spawner([&] {
+            HANDLE live[kLive];
+            int n = 0;
+            auto reap = [&](DWORD wait_ms) {
+                if (!n) return;
+                DWORD w = WaitForMultipleObjects((DWORD)n, live, FALSE, wait_ms);
+                if (w >= WAIT_OBJECT_0 && w < WAIT_OBJECT_0 + (DWORD)n) {
+                    CloseHandle(live[w - WAIT_OBJECT_0]);
+                    live[w - WAIT_OBJECT_0] = live[--n];
+                }
+            };
+            while (!stop3 && started < kTotal && !past(t0)) {
+                if (n == kLive) { reap(100); continue; }
+                HANDLE h = CreateThread(nullptr, 64 * 1024, [](LPVOID) -> DWORD { return 0; }, nullptr,
+                                        STACK_SIZE_PARAM_IS_A_RESERVATION, nullptr);
+                if (!h) break;
+                live[n++] = h;
+                started++;
+                reap(0);
+            }
+            if (n) WaitForMultipleObjects((DWORD)n, live, TRUE, 2000);
+            for (int i = 0; i < n; i++) CloseHandle(live[i]);
+        });
+        while (started == 0 && !past(t0)) std::this_thread::yield();
+        int made = 0, failed = 0;
+        MH_STATUS last = MH_OK;
+        for (int i = 0; targets && i < kNew && !past(t0); i++) {
+            MH_STATUS st = MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr);
+            if (st == MH_OK) made++; else { failed++; last = st; }
+        }
+        stop3 = true;
+        spawner.join();
+        if (failed) std::printf("thread churn: %d of %d hooks failed (last %s), %d threads started\n", failed, kNew,
+                                MH_StatusToString(last), started.load());
+        CHECK(!past(t0));
+        CHECK(made == kNew);
+        CHECK(started <= kTotal);
+        if (targets) {
+            using G = int (*)();
+            CHECK(((G)(targets + 7 * 32))() == 9007);
         }
     }
 

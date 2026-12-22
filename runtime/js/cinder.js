@@ -2180,6 +2180,12 @@
             addStandIns();
             globalThis.__cinder.sync();
         },
+        // The same without starting or stopping anything: for a core that reads hostInfo again
+        // just before it starts the plugins itself (Windows ARM64, once its hooks are in).
+        hostReread() {
+            readHost();
+            addStandIns();
+        },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.

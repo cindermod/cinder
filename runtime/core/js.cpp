@@ -82,6 +82,15 @@ bool ui_open_deep_link(const std::string& url);   // ui/navigate.cpp; platform/m
 // whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
 extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
 
+#if defined(_M_ARM64)
+// platform/win_arm64: which of the ported Phoenix hooks really run (n_host_info's hookFeatures).
+bool gateway_arm64_events_on();
+bool gateway_arm64_send_on();
+bool gateway_arm64_inject_on();
+bool http_arm64_request_on();
+bool http_arm64_response_on();
+#endif
+
 namespace {
 
 // For the log line: "97251ae", "97251ae-dirty" or "unknown".
@@ -877,8 +886,6 @@ JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
     // "hookFeatures" says which of the features that need a hook into Phoenix run here (js/cinder.js
     // takes a false one as "no"), so a plugin that needs one, above all one that protects something,
     // shows as not available instead of looking as if it worked.
-    extern bool gateway_arm64_events_on(), gateway_arm64_send_on(), gateway_arm64_inject_on();
-    extern bool http_arm64_request_on(), http_arm64_response_on();
     const bool ev = gateway_arm64_events_on(), req = http_arm64_request_on(), res = http_arm64_response_on();
     json hooks = {{"gateway.events", ev}, {"gateway.rewrite", ev}, {"gateway.send", gateway_arm64_send_on()},
                   {"gateway.inject", gateway_arm64_inject_on()}, {"http.request", req}, {"http.response", res},
@@ -1161,6 +1168,17 @@ JSValue n_flux_unwant(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     return JS_UNDEFINED;
 }
 
+#if defined(_M_ARM64)
+// A plugin of describe() that can't run here (unusable): why, from its notes; else nullptr.
+const char* arm64_off_of(const json& p) {
+    if (!p.value("unusable", false)) return nullptr;   // a part it needs isn't ported (or not on)
+    std::string why;
+    if (p.contains("notes") && p["notes"].is_array())
+        for (const json& n : p["notes"]) if (n.is_string()) why += (why.empty() ? "" : "\n") + n.get<std::string>();
+    return keep(why.empty() ? std::string("Not available on Windows ARM64 yet") : why);
+}
+#endif
+
 void register_plugins() {
     // A plugin keybind pressed in Phoenix (already swallowed there): the plugins' onKeyDown in JS.
     cinder_set_key_listener([](int vk, int mods, bool repeat) {
@@ -1203,12 +1221,7 @@ void register_plugins() {
             d.options.push_back(std::move(opt));
         }
 #if defined(_M_ARM64)
-        if (p.value("unusable", false)) {   // a part it needs isn't ported to Windows ARM64 (or not on)
-            std::string why;
-            if (p.contains("notes") && p["notes"].is_array())
-                for (const json& n : p["notes"]) if (n.is_string()) why += (why.empty() ? "" : "\n") + n.get<std::string>();
-            d.arm64_off = keep(why.empty() ? std::string("Not available on Windows ARM64 yet") : why);
-        }
+        d.arm64_off = arm64_off_of(p);
 #endif
         if (!p.value("hidden", false)) cinder_register_plugin(d);
         JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false)};
@@ -1473,6 +1486,17 @@ void cinder_js_start() {
     // sync; a READY that arrives meanwhile (or since the plugins were loaded) waits for every plugin
     // to start (g_startup), rather than being rewritten by the few started so far. The message menu
     // patches below go in after: READY doesn't wait for them.
+#if defined(_M_ARM64)
+    // Windows ARM64: hostInfo's hookFeatures were read at load, before the hooks went in. Read them
+    // again now, and set the cards' reasons from that, before any plugin starts.
+    {
+        JsScope js(1000);
+        call_cinder("hostReread", {});
+        json list = json::parse(call_cinder("describe", {}), nullptr, false);
+        if (list.is_array())
+            for (const json& p : list) cinder_plugin_set_arm64_off(p.value("name", ""), arm64_off_of(p));
+    }
+#endif
     uint64_t t0 = plat::now_ms();
     vp_log("js: starting the plugins, %llu ms after they were loaded (Cinder's hooks went in meanwhile)",
            (unsigned long long)(t0 - g_loaded_ms));

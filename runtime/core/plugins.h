@@ -72,6 +72,9 @@ void cinder_log_native_patches_skipped(const char* why);
 // Whether a plugin has a native side (a NativePatch or a NativeHelper): Cinder's plugin page says
 // when that is off (Windows ARM64).
 bool cinder_plugin_has_native(const std::string& plugin);
+// Sets (why: the reason) or clears (nullptr) a plugin's arm64_off by name: core/js.cpp after the
+// hooks went in (Windows ARM64).
+void cinder_plugin_set_arm64_off(const std::string& plugin, const char* why);
 #endif
 
 // A function a plugin's native.cpp offers to its index.ts, like an export of a Vencord plugin's
