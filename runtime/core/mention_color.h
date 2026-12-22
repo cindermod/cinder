@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 // Which painted text is a user mention: its colour says so (RoleColorEverywhere gives it the user's role colour).
 // The same for all systems: plugins/messageLogger/render.cpp and platform/mac/colors_mac.cpp ask is() for "@Name" texts.

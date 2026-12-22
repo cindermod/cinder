@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 // Which painted text can be a role's header in the member list: its colour says so (RoleColorEverywhere gives it the role's
 // colour). Only texts that are the name of a role shown there are asked about; the colour tells the header from a message or
