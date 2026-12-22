@@ -63,7 +63,8 @@ function makePlaces() {
             const [type, setType] = React.useState(null), items = type === "FAVORITES" ? x.favorites : [];
             const favoritesCategory = x.favorites.length && !hideFavorites ? { type: "FAVORITES", name: "Favorites" } : undefined;
             const select = t => { setType(t); bottomSheetRef.current?.expandActionSheet(); };
-            if (initialQuery) return jsx("Results", { query: initialQuery });
+            const [query, setQuery] = React.useState(initialQuery);
+            if (query) return jsx("Results", { query, clear: () => setQuery("") });
             return items.length ? jsx("Favorites", { back: () => setType(null), press: () => onPressGIF(items[0]) }) : jsx(r(P.start).default, { favoritesCategory, onSelectCategory: select });
         }) })),
         [P.tabs]: lazy(r => ({ default: memo(props => jsx(r(P.picker).default, { bottomSheetRef: props.bottomSheetRef, onPressGIF: props.onPressGIF, initialQuery: props.initialGifQuery, hideFavorites: props.hideGifFavorites })) })),
@@ -108,6 +109,7 @@ const HOOKS = ["emojiAutocomplete", "linkTrust", "relativeTime", "imageLink", "t
 {   // ---- AlwaysTrust: only "leaving Discord" ----
     const { x, p } = await start(["alwaysTrust"]);
     check("links", ["https://discord.com/a", "https://x.org", "https://x.org/a.exe", "https://blocked.org", "steam://x"].map(u => x.tapLink(p, u)), ["opened", "opened", "dangerous file", "blocked site", "other scheme"]);
+    check("its page says what stays", p.status("AlwaysTrust").notes.length === 1 && /still warns about files/.test(p.status("AlwaysTrust").notes[0]), true);
     globalThis.__link.native.settingSet("AlwaysTrust", "domain", "false");
     p.host.from(0, "settings.component", "changed", JSON.stringify(["AlwaysTrust", "domain"]));
     await p.next();
@@ -155,6 +157,7 @@ const HOOKS = ["emojiAutocomplete", "linkTrust", "relativeTime", "imageLink", "t
     let r = await run(["favoriteEmojiFirst"]);
     check("favorites first, also one that didn't make Discord's cut; the list is as long as before", r.ask(), ["cat9 catz cat0 cat1", 1, 1]);
     check("what Discord locks stays locked", (r.x.liked = ["catl"], r.ask()), ["cat0 cat1 cat2 cat3", 1, 1]);
+    r.x.liked = ["catz"];
     check("the bar that suggests emoji for words is left alone", r.ask({ matchComparator() { } }), ["cat0 cat1 cat2 cat3", 1, 1]);
     r = await run(["noServerEmojis"]);
     check("no emoji of servers; a pack isn't one", r.ask({ maxCount: 0 }), ["cat0 cat1 cat2 cat3 cat4 cat5 cat6 cat7 cat8 cat9 cat10 cat11 catp", 0, 1]);
@@ -193,6 +196,10 @@ const HOOKS = ["emojiAutocomplete", "linkTrust", "relativeTime", "imageLink", "t
     root.all("Tiles")[0].props.onSelectCategory("FAVORITES");
     check("picking a category works as before", [root.all("Favorites").length, x.log.splice(0)], [1, ["expanded"]]);
     check("a search keeps its results", x.openTabs(p, { initialGifQuery: "cat" }).all("Results").length, 1);
+    root = x.openTabs(p, { initialGifQuery: "cat" });
+    root.tree();
+    root.all("Results")[0].props.clear();
+    check("and clearing it shows the start page, not the favorites", [root.all("Tiles").length, root.all("Favorites").length], [1, 0]);
     root = x.openTabs(p, { channel: { id: "2" } });
     root.all("Favorites")[0].props.press();
     check("the box on screen belongs to another chat: Discord's way", [x.log.splice(0), chat.text()], [[["sent", "https://gif/1"]], "look https://gif/1 "]);
@@ -251,7 +258,7 @@ const HOOKS = ["emojiAutocomplete", "linkTrust", "relativeTime", "imageLink", "t
 {   // ---- what the settings say when two disagree ----
     const { p } = await start(["overrideForumDefaults", "gifPaste"], { settings: { OverrideForumDefaults: { defaultLayout: 2 } } });
     p.C.plugins.push({ name: "AForumPlugin", started: true, choices: { "forums.layout": "list", "gifs.tap": "insert" } });
-    check("the page of the one that lost", [p.status("OverrideForumDefaults").overruled, p.status("GifPaste").overruled], [["AForumPlugin decides here: the layout of forums"], []]);
+    check("the page of the one that lost", [p.status("OverrideForumDefaults").notes, p.status("GifPaste").notes], [["AForumPlugin decides here: the layout of forums"], []]);
 }
 {   // ---- a Discord that is different: only that plugin is off ----
     const odd = { [P.emoji]: () => ({ default: {} }), [P.links]: () => ({ default: { isTrustedDomain: 5 } }), [P.markup]: () => ({}), [P.dots]: () => ({}), [P.forum]: () => ({ useForumChannelStoreApi: () => ({}) }), [P.counter]: () => ({}), [P.picker]: () => ({}) };

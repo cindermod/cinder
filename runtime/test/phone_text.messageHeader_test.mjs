@@ -23,7 +23,7 @@ const times = chat => chat.list.filter(r => r.message).map(r => r.message.timest
 
 {   // ---- MessageLatency, ShowMeYourName: from the first look to a change ----
     const { p, chat } = await start({ plugins: ["messageLatency", "showMeYourName"] });
-    check("Discord hasn't loaded a chat yet", [p.state("text.messageHeader"), p.state("text.authorName"), p.status("MessageLatency")], ["starting", "starting", { state: "yes", missing: [], without: ["image.inline"].filter(f => p.state(f) !== "starting"), started: true, overruled: [] }]);
+    check("Discord hasn't loaded a chat yet", [p.state("text.messageHeader"), p.state("text.authorName"), p.status("MessageLatency")], ["starting", "starting", { state: "yes", missing: [], without: ["image.inline"].filter(f => p.state(f) !== "starting"), started: true, notes: [] }]);
     const id = ms => String(BigInt(ms) << 22n);
     const late = message(id(9000), { nonce: id(4000) }), intime = message(id(9500), { nonce: id(9400), author: { ...late.author, id: "6", username: "bob", globalName: "Bob" } });
     chat.open(p, "1", [late, intime]);
