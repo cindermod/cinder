@@ -39,6 +39,7 @@ export default cinder => {
     }
 
     return {
+        late: true,   // both load when the user opens Discord's settings
         module(exports) {
             if (!setting && cinder.own(exports, "SETTING_RENDERER_CONFIG")) addSetting(exports);
             if (!section && cinder.own(exports, "createList") && cinder.own(exports, "createPressable")) addSection(exports);

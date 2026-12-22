@@ -37,7 +37,8 @@ const bytecode = path.join(dir, "Generated/host.hbc");
 if (process.platform !== "win32") fs.chmodSync(hermes, 0o755);
 const script = path.join(dir, "Generated/react-native.js");
 fs.writeFileSync(script, await reactNative());
-execFileSync(hermes, ["-emit-binary", "-O", "-g0", "-Wno-undefined-variable", "-out", bytecode, script], { stdio: "inherit" });
+// Without -Xes6-block-scoping every turn of a loop shares one const, and functions made in it all see the last.
+execFileSync(hermes, ["-emit-binary", "-O", "-g0", "-Xes6-block-scoping", "-Wno-undefined-variable", "-out", bytecode, script], { stdio: "inherit" });
 const code = fs.readFileSync(bytecode);
 assert.equal(code.readBigUInt64LE(0), 0x1F1903C103BC1FC6n, "not Hermes bytecode");
 assert.equal(code.readUInt32LE(8), 98, "wrong Hermes bytecode version");

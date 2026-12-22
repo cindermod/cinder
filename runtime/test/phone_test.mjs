@@ -178,6 +178,12 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     check("still looking", p.state("toast"), "starting");
     p.discord.fire(60000);
     check("missing", p.state("toast"), "missing");
+    check("what loads with its first use isn't", [p.state("message.send"), p.state("settings.open")], ["starting", "starting"]);
+}
+{   // ---- there, and still looking for its other places ----
+    const p = await startPhone({ discord: { "modules/routing/router_utils.tsx": () => ({ transitionTo() { } }), ...Object.fromEntries(Array.from({ length: 200 }, (_, i) => [`m${i}.tsx`, () => ({ i })])) } });
+    p.discord.fire(60000);
+    check("stays", p.state("navigate"), "yes");
 }
 {   // ---- a module that can't be looked at ----
     const odd = () => ({ works: true, default: new Proxy({}, { getOwnPropertyDescriptor() { throw Error("no looking"); } }) });
