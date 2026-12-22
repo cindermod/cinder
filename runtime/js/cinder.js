@@ -310,6 +310,15 @@
     const clearTimer = id => { timers.delete(id); };
     // The ids of the timers `name` owns now.
     const timersOf = name => { const ids = []; for (const [id, t] of timers) if (t.owner === name) ids.push(id); return ids; };
+    // Draws something of a plugin's that stays as it is, as the icon in a menu. A timer that it sets
+    // meanwhile could change nothing any more, so it ends here. (A timer without an owner may be one of
+    // Cinder's own, such as the next draw of the elements: those stay.)
+    function drawStill(draw) {
+        const before = timerSeq;
+        try { return draw(); } finally {
+            for (const [id, t] of timers) if (id > before && t.owner !== null && t.owner === owner) timers.delete(id);
+        }
+    }
     // btoa / atob as in browsers: binary strings (one char per byte) to and from base64.
     if (!globalThis.btoa) {
         const B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -1307,8 +1316,7 @@
     // "<submenu>: <item>". A disabled submenu disables its items.
     // Each item records the stock item before it in the tree ($after), so the native side can keep
     // it there (Translate spliced right after "copy-text") instead of at the end of the section.
-    // A phone's sheets have submenus and switches: rowOf() below tells them which submenus an item is
-    // in (path) and what it is (type).
+    // rowOf() below tells a phone's sheets which submenus an item is in ($path) and what it is ($type).
     // An item that can't be read is left out; the others stay.
     function collect(children, stock, out, prefix = "", disabled = false, path = []) {
         for (const c of [].concat(children ?? [])) {
@@ -1330,17 +1338,33 @@
         if (c.type === "MenuSeparator" || !p.id) return;
         const off = disabled || !!p.disabled;
         if (p.children) {
-            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: labelOf(p), icon: iconName(p.icon), disabled: off }]);
+            collect(p.children, stock, out, `${prefix}${p.label ?? p.id}: `, off, [...path, { id: String(p.id), label: ownLabel(p), icon: iconName(p.icon), disabled: off }]);
             if (!p.action) return;
         }
-        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: labelOf(p), $type: c.type });
+        out.push({ ...p, label: prefix + (p.label ?? p.id), disabled: off, ...place(), $label: ownLabel(p), $type: c.type });
     }
     const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
-    const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
-    // What only a phone's menus show: the item's own label, its submenus, its tick, and whether a tap
-    // does anything. Phoenix's flat menus get the joined label and nothing of this.
+    // Only for rowOf().
+    const ownLabel = p => !hostFull() ? undefined
+        : (typeof p.label === "object" ? drawStill(() => trimText(textOf(p.label))) : String(p.label ?? "")) || String(p.id);
+    // An icon that a plugin draws itself, as SVG text: icon={<svg>...</svg>} or a component that returns one.
+    function iconSvg(icon) {
+        if (!icon || typeof icon === "string" || icon.cinderIcon) return undefined;
+        const find = n => {
+            if (Array.isArray(n)) { for (const c of n) { const svg = find(c); if (svg) return svg; } return undefined; }
+            if (!n || typeof n !== "object") return undefined;
+            if (n.type === "svg") return n;
+            return find(typeof n.type === "function" ? n.type(n.props ?? {}) : n.props?.children);
+        };
+        try { const svg = find(typeof icon === "function" ? h(icon, { width: 24, height: 24 }) : icon); return svg && svgMarkup(svg, true); }
+        catch (e) { report("menu icon", e); return undefined; }   // the item stays, without its icon
+    }
+    // What only a host that draws menus itself gets of an item (a phone: hostFull): its own label, its
+    // submenus, its tick, and whether a tap does anything. Phoenix's flat menus have the joined label, and
+    // the desktop core gets exactly what it always got. The icon is the plugin's code, so this runs under
+    // the owner of the menu.
     const rowOf = it => !hostFull() ? undefined : {
-        text: it.$label, path: it.$path,
+        text: it.$label, path: it.$path, svg: drawStill(() => iconSvg(it.icon)),
         type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
         checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
         plain: typeof it.action !== "function" && !it.phoenixAction || undefined,
@@ -1383,7 +1407,7 @@
             const id = cutId(String(it.id));
             setAction(`${pluginName}\0${id}`, it, pluginName);
             const icon = iconName(it.icon);
-            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...rowOf(it) };
+            return { id, label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, after: it.$after, ...runAs(pluginName, rowOf, undefined, it) };
         });
         return JSON.stringify({ hide, add });
     }
@@ -1417,12 +1441,13 @@
         if (navId.startsWith("cinder-open:")) {
             const stock = new Set(), added = [], out = [];
             const open = openMenus.get(navId);
+            if (byName.get(open?.owner)?.started === false) return "[]";   // switched off since it opened
             runAs(open?.owner, collect, undefined, open?.tree, stock, added);
             for (const it of added) {
                 setAction(`Cinder\0${navId}|${it.id}`, it, open?.owner);
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
+                out.push({ plugin: "Cinder", id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(open?.owner, rowOf, undefined, it) });
             }
             return JSON.stringify(out);
         }
@@ -1448,7 +1473,7 @@
                 setAction(`${p.name}\0${navId}|${it.id}`, it, p.name);   // same id may be in several menus
                 const icon = iconName(it.icon);
                 const phoenixAction = it.phoenixAction && typeof it.phoenixAction === "object" ? it.phoenixAction : undefined;
-                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...rowOf(it) });
+                out.push({ plugin: p.name, id: String(it.id), label: String(it.label ?? it.id), icon, danger: it.color === "danger", disabled: !!it.disabled, phoenixAction, ...runAs(p.name, rowOf, undefined, it) });
             }
         }
         return JSON.stringify(out);
@@ -1456,7 +1481,7 @@
 
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
-        if (typeof a?.fn !== "function") return;
+        if (typeof a?.fn !== "function" || byName.get(a.owner)?.started === false) return;   // switched off while the menu was open
         try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
@@ -2094,7 +2119,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu,
+        messageMenu, menuAction, navMenu, openContextMenu, iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,

@@ -42,6 +42,7 @@ export function createHost(link, features, contract) {
     // ---- states -------------------------------------------------------------------------------
     function stateOf(id) {
         if (id === "core" || system.has(id) || modules.get(id)?.alone) return "yes";
+        if (modules.get(id)?.onlySystem) return "no";   // no client will ever bring it
         const client = sessions.get(active);
         // Before a client has started, nobody knows. A client says what it has when it connects.
         return client ? client.states.get(id) ?? "no" : modules.has(id) ? "starting" : "no";

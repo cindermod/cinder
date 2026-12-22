@@ -1,5 +1,6 @@
 // The entries of plugins in Discord's own menus, drawn with Discord's own rows. The runtime's half is
 // features/lib/menu.js. Entries are asked for once, when the menu opens, and again after a switch in it.
+import { iconOf } from "./picture.js";
 import { ui } from "./ui.js";
 
 const ask = (cinder, target) => {
@@ -24,7 +25,8 @@ function nest(entries) {
 const under = (list, path) => path.reduce((items, { plugin, id }) => (items.find(e => e.items && e.id === id && e.plugin === plugin) || { items: [] }).items, list);
 
 // The state of an open menu: what is in it, and what a tap does. close() closes the menus around it.
-function useMenu(cinder, target, close, path = [], first) {
+// once: the menu was made when it opened and can't be asked again, so every tap closes it.
+function useMenu(cinder, target, close, { path = [], first, once } = {}) {
     const { part, React, open, close: closeSheet, openProfile } = ui(cinder);
     const [menu, setMenu] = React.useState(first || (() => ask(cinder, target)));
     const args = e => ["act", menu.n, target, e.plugin, e.id];
@@ -33,10 +35,10 @@ function useMenu(cinder, target, close, path = [], first) {
         tap(e) {
             if (e.items) {
                 const key = `CINDER-MENU-${path.length}`, inside = path.concat(e);
-                return open(key, SubMenu, { cinder, target, path: inside, first: menu, close: () => { closeSheet(key); close(); } });
+                return open(key, SubMenu, { cinder, target, path: inside, first: menu, once, close: () => { closeSheet(key); close(); } });
             }
             // A switch or a choice stays open and shows what became of it, so it waits for the plugin.
-            if (e.type) { cinder.call(...args(e)); setMenu(ask(cinder, target)); return; }
+            if (e.type && !once) { cinder.call(...args(e)); setMenu(ask(cinder, target)); return; }
             close();
             const action = e.phoenixAction;
             if (action && action.type === "openUserProfile" && part("showUserProfile")) openProfile(action);
@@ -46,11 +48,11 @@ function useMenu(cinder, target, close, path = [], first) {
 }
 
 function rows(cinder, { items, tap }, icons) {
-    const { h, part, icon, Boundary } = ui(cinder);
+    const { h, part, Boundary } = ui(cinder);
     const Row = part("Row"), SwitchRow = part("SwitchRow");
-    const picture = name => { const IconComponent = icon(name); return IconComponent && h(Row.Icon, { IconComponent }); };
+    const picture = (name, svg) => { const IconComponent = iconOf(cinder, { name, svg }); return IconComponent && h(Row.Icon, { IconComponent }); };
     return h(Row.Group, { hasIcons: icons }, items.map((e, i) => {
-        const props = { label: String(e.text || e.label), icon: icons ? picture(e.icon) : undefined, disabled: !!e.disabled, variant: e.danger ? "danger" : "default" };
+        const props = { label: String(e.text || e.label), icon: icons ? picture(e.icon, e.svg) : undefined, disabled: !!e.disabled, variant: e.danger ? "danger" : "default" };
         const row = e.type === "check" && SwitchRow ? h(SwitchRow, Object.assign(props, { value: !!e.checked, onValueChange: () => tap(e) }))
             : h(Row, Object.assign(props, {
                 arrow: e.items ? true : undefined,
@@ -61,12 +63,21 @@ function rows(cinder, { items, tap }, icons) {
     }));
 }
 
-function SubMenu({ cinder, target, path, first, close }) {
+function SubMenu({ cinder, target, path, first, once, close }) {
     const { h, part, Boundary } = ui(cinder);
-    const menu = useMenu(cinder, target, close, path, first);
+    const menu = useMenu(cinder, target, close, { path, first, once });
     return h(part("ActionSheet"), null,
-        h(Boundary, { key: "title" }, h(part("Title"), { title: path[path.length - 1].text })),
+        path.length ? h(Boundary, { key: "title" }, h(part("Title"), { title: path[path.length - 1].text })) : null,
         h(Boundary, { key: "rows" }, rows(cinder, menu, true)));
+}
+
+// A menu of its own, over what is open. False when there is nothing in it.
+export function openMenu(cinder, target) {
+    const { open, close } = ui(cinder), key = "CINDER-MENU";
+    const first = ask(cinder, target);
+    if (!first.entries.length) return false;
+    open(key, SubMenu, { cinder, target, path: [], first, once: true, close: () => close(key) });
+    return true;
 }
 
 // A group of rows for a sheet of Discord's.
