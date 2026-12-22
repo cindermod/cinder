@@ -33,7 +33,7 @@ FAIL = "exit 6"
 NET = """#!/bin/sh
 echo "net $(basename "$0") $*" >>"$T/net"
 for x; do case $x in https://cinder*) a=cinder ;; https://discord*) a=discord ;; esac; done
-while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; --max-time) most=$2 ;; esac; shift; done
+while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; esac; shift; done
 . "$T/$a.net" >"$out"
 """
 
@@ -97,6 +97,11 @@ class World:
         except OSError:
             return ""
 
+    def running(self):
+        """The stand-ins for curl and wget that still run."""
+        out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+        return [x for x in out.splitlines() if self.path("bin/curl") in x or self.path("bin/wget") in x]
+
     def log(self):
         return self.read("log").splitlines()
 
@@ -115,12 +120,8 @@ def world():
 
 def test_a_network_that_never_answers_only_costs_the_deadline():
     for how in (STALL, TRICKLE):
-        for without in ((), ("curl",), ("curl", "notify-send"), ("timeout",)):
-            if how == TRICKLE and "timeout" in without:
-                continue    # (then only the real curl's own --max-time ends it)
+        for without in ((), ("curl",), ("curl", "notify-send"), ("timeout",), ("curl", "timeout")):
             with world() as w:
-                if "timeout" in without:    # as on macOS: curl keeps the time itself (--max-time)
-                    how = 'sleep "$most"; exit 28'
                 w.net(how)
                 secs = w.start(w.tools(*without))
                 assert SECS - 1 <= secs < SECS + 6, (how, without, secs)
@@ -129,6 +130,7 @@ def test_a_network_that_never_answers_only_costs_the_deadline():
                 assert "Discord starts without this check" in w.read("data/launcher.log")
                 assert f"no answer within {SECS} s" in w.note
                 assert not os.listdir(w.path("tmp"))
+                assert not w.running(), (how, without)      # the download has ended with it
 
 
 def test_the_normal_discord_opens_when_the_scan_fails_too():

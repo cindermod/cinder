@@ -889,16 +889,33 @@ fetch() {
    fi
    vlog "GET $f_url"
    if [ -n "${net_by:-}" ]; then   # a launcher waits (do_check_update): retries and all, done by then
-      f_left=$((net_by - $(date +%s))) f_by=
+      f_left=$((net_by - $(date +%s)))
       [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
-      need timeout && f_by="timeout -k 1 $f_left"   # (macOS has none, but curl)
       if need curl; then
-         $f_by curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
-      else $f_by wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
+         by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
+      else by_deadline wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
       return
    fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget -q --https-only -O "$f_dest" "$f_url"; fi
+}
+
+# by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
+# counts silence. (Not timeout(1): macOS and small systems have none.)
+by_deadline() {
+   "$@" &
+   step_pid=$!   # cleanup ends it too
+   while kill -0 "$step_pid" 2>/dev/null; do
+      if [ "$(date +%s)" -ge "$net_by" ]; then
+         vlog "no answer in time"
+         kill -9 "$step_pid" 2>/dev/null
+         break
+      fi
+      sleep 0.1 2>/dev/null || sleep 1
+   done
+   wait "$step_pid" 2>/dev/null
+   bd_rc=$? step_pid=
+   return "$bd_rc"
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run): the URL minus https://; Discord's API by its query.
