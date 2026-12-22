@@ -387,7 +387,14 @@
   ],
   "phone": "Only what this phone shows. Phones report little: Spotify, activities in Discord, and games that tell Discord themselves.",
   "android": "same",
-  "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own."
+  "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own.",
+  "protects": {
+   "name": "GameActivityToggle",
+   "what": "what you are doing",
+   "activity.hide": [
+    "activities"
+   ]
+  }
  },
  "gifPaste": {
   "verdict": "hook",
@@ -446,7 +453,14 @@
   ],
   "android": "same",
   "phone": "Only what this phone shows. What a computer shows on the same account is hidden there.",
-  "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own."
+  "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own.",
+  "protects": {
+   "name": "IgnoreActivities",
+   "what": "what you are doing",
+   "activity.hide": [
+    "activities"
+   ]
+  }
  },
  "iLoveSpam": {
   "verdict": "as-is",
@@ -549,25 +563,21 @@
  },
  "messageLogger": {
   "verdict": "hook",
-  "needs": [
-   "gateway.rewrite",
-   "http.request",
-   "http.response",
+  "needs": [],
+  "also": [
    "menu.message",
    "menu.channel",
    "menu.user",
-   "modal",
-   "gateway.events"
-  ],
-  "also": [
-   "slot.message"
+   "modal"
   ],
   "hook": "deletedLook",
   "android": "same",
   "cpp": {
    "does": "Keeps messages, turns deletes into marked edits, stores the history, colours the marks.",
-   "shared": "Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines."
-  }
+   "shared": "No. On phones the same work is JavaScript on Discord’s side, so that message texts stay there."
+  },
+  "phone": "Discord’s side keeps, marks and draws the messages itself, only in memory. No message text goes to the plugins, except the history a tap on “(edited)” opens.",
+  "note": "On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file."
  },
  "mutualGroupDMs": {
   "verdict": "as-is",

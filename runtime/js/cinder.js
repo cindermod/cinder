@@ -1713,12 +1713,23 @@
         info.isAnswered = () => job.over;
         // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
         // and the plugin whose listener runs now (who failed, when the time runs out).
-        info.progress = v => { if (!job.over) job.partial = serial(job, v); };
+        info.progress = v => {
+            if (job.over) return;
+            const t = serial(job, v);
+            if (!refused(job, t)) job.partial = t;
+        };
         info.running = o => { if (!job.over) job.running = o ?? null; };
         const out = runHttp(job);
         if (out === LATER || queued) return later(job, out);
         job.over = true;   // answered: a promise left out starts nothing more
         return out;
+    }
+    // A host may set __cinder.checkBody(key, first, now): why Discord wouldn't take what a request has become, or "".
+    // A handler's change that can't be sent counts for nothing, as if it had failed. Desktop sets none.
+    let checkBody = null;
+    function refused(job, t) {
+        if (!checkBody || !job.json || t === job.snap) return "";
+        try { return checkBody(job.key, job.first, t) || ""; } catch (e) { report(`checkBody ${job.key}`, e); return "bad"; }
     }
     const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
     // The answer from what finished: the last snapshot ("" when nothing changed).
@@ -1791,6 +1802,16 @@
             if (hostFull()) return "CANCEL";
             console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
             return "";
+        }
+        const why = refused(job, serial(job, r !== undefined ? r : work));
+        if (why) {
+            console.warn(`[${who}] http ${job.key}: what it made of it can't be sent (${why}); left out`);
+            const f = job.fns[job.i], by = f && guards(f) ? protects(f[3]) ? f[3] : who : null;
+            if (by && protectFailed(by, job.key, "made something of it that can't be sent")) return "CANCEL";
+            // MessageEvents: up to its last listener that made something that can be sent
+            if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+            job.partial = job.running = null;
+            return undefined;
         }
         commit(job, r, work);
         return undefined;
@@ -1891,6 +1912,7 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,
@@ -2021,12 +2043,26 @@
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
             }
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
+            // What the next handler gets when this one fails: the payload as it was before, without what
+            // the failed one had changed in it so far. Only made again when one fails.
+            let changed = false, good = null;
+            for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) {
+                    report(`${who} gateway ${type}`, e);
+                    frame.d = good === null ? JSON.parse(frameText).d : JSON.parse(good);
+                    if (token !== undefined) frame.d.token = TOKEN_HIDDEN;
+                    continue;
+                }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
-                if (r !== undefined) { frame.d = r; changed = true; }
+                if (r === undefined) continue;
+                if (i < fns.length - 1) try { good = JSON.stringify(r) ?? null; } catch (e) {   // nothing that can be sent
+                    report(`${who} gateway ${type}`, e);
+                    frame.d = good === null ? JSON.parse(frameText).d : JSON.parse(good);
+                    continue;
+                }
+                frame.d = r;
+                changed = true;
             }
             if (!changed) return "";   // native sends the frame it had, byte for byte
             if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
