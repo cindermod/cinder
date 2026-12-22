@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import XCTest
 @testable import CinderRuntime
 
@@ -223,6 +224,47 @@ final class RuntimeTests: XCTestCase {
     @MainActor private func until(_ what: String, _ condition: @MainActor () -> Bool) async throws {
         for _ in 0..<200 where !condition() { try await Task.sleep(nanoseconds: 50_000_000) }
         XCTAssertTrue(condition(), what)
+    }
+
+    func testSpeech() {
+        XCTAssertFalse(SpeechFeature.voices().isEmpty)
+        XCTAssertTrue(SpeechFeature.voices().allSatisfy { $0["name"] is String && $0["voiceURI"] is String && $0["lang"] is String && $0["default"] is Bool })
+        XCTAssertEqual(SpeechFeature.rate(1), AVSpeechUtteranceDefaultSpeechRate)
+        XCTAssertLessThan(SpeechFeature.rate(0.5), SpeechFeature.rate(1))
+        XCTAssertGreaterThan(SpeechFeature.rate(2), SpeechFeature.rate(1))
+        XCTAssertEqual(SpeechFeature.rate(10), AVSpeechUtteranceMaximumSpeechRate)
+    }
+
+    func testPictures() throws {
+        // Two pixels next to each other: red, and green at half strength.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 1), format: format).pngData {
+            UIColor(red: 1, green: 0, blue: 0, alpha: 1).setFill(); $0.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            UIColor(red: 0, green: 1, blue: 0, alpha: 0.5).setFill(); $0.fill(CGRect(x: 1, y: 0, width: 1, height: 1), blendMode: .copy)
+        }
+        let image = try XCTUnwrap(ImageDecodeFeature.decode(picture)), pixels = [UInt8](image.pixels)
+        XCTAssertEqual([image.width, image.height, pixels.count], [2, 1, 8])
+        XCTAssertEqual(Array(pixels[0..<4]), [255, 0, 0, 255])
+        XCTAssertEqual([pixels[4], pixels[6]], [0, 0])
+        XCTAssertGreaterThan(pixels[5], 250)   // not multiplied with the alpha
+        XCTAssertEqual(Int(pixels[7]), 128, accuracy: 1)
+        XCTAssertNil(ImageDecodeFeature.decode(Data("no picture".utf8)))
+        XCTAssertNil(ImageDecodeFeature.decode(picture.prefix(20)))
+    }
+
+    func testChosenFiles() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("chosen.bin")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data([1, 2, 3]).write(to: file)
+        XCTAssertEqual(try FilesPickFeature.read(file).get(), Data([1, 2, 3]))
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(FilesPickFeature.largest) + 1)
+        try handle.close()
+        XCTAssertThrowsError(try FilesPickFeature.read(file).get()) { XCTAssertEqual($0 as? FilesPickFeature.Failure, .tooLarge) }
+        XCTAssertThrowsError(try FilesPickFeature.read(file.appendingPathExtension("gone")).get())
     }
 
     @MainActor func testPluginList() async throws {

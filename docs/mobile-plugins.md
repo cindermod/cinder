@@ -19,15 +19,14 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 
 | | Plugins |
 | --- | --- |
-| Works from the same file as on desktop | 69 |
+| Works from the same file as on desktop | 72 |
 | Works, with a part of its own for phones | 17 |
-| Waits for something | 13 |
+| Waits for something | 10 |
 | Left out on purpose | 5 |
 | Makes no sense on a phone, or can’t be there | 15 |
 
 | Waits | For |
 | --- | --- |
-| AddAttachments | `files.pick` |
 | BetterSessions | `signin` |
 | CustomRPC | `gateway.send` |
 | GameActivityToggle | `gateway.send` |
@@ -35,11 +34,9 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | MessageLogger | `hook.deletedLook` its own C++ (entries, guardOutgoing, toggleHighlight, clearHistory, historyIds, remember, ownDelete) |
 | NoMaskedUrlPaste | `hook.pasteLink` |
 | OpenInApp | `links.hook` |
-| petpet | `files.pick` `image.decode` |
 | ReviewDB | `signin` |
 | SpotifyControls | `signin` |
 | SpotifyShareCommands | `signin` |
-| VcNarrator | `speech` |
 
 ## Order of the work
 

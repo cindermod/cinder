@@ -61,6 +61,11 @@ static CinderLoader *loader;
     CinderHost.shared.openPage = ^(NSURL *url) {
         [[loader topController] presentViewController:[[SFSafariViewController alloc] initWithURL:url] animated:YES completion:nil];
     };
+    CinderHost.shared.present = ^BOOL(NSObject *screen) {
+        UIViewController *top = [loader topController];
+        [top presentViewController:(UIViewController *)screen animated:YES completion:nil];
+        return top != nil;
+    };
     CinderPhoenixClient.shared.onState = ^(NSString *part) { [loader phoenix:part skipsLeft:0]; };
     if (on) loader.transform = ^(NSString *text, NSString *channel) { return [CinderPhoenixClient.shared message:text channel:channel]; };
     CinderHookWatch *watch = [[CinderHookWatch alloc] initWithRecovery:[CinderRecovery notesFor:@"react-native"]
