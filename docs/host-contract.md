@@ -143,6 +143,14 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - What a plugin asks with `rest` doesn't go through `http.*`.
 - `http.request` leaves out sending and editing messages: `message.send` had them already.
 
+**The message box and commands on phones** (`composer.*`, `commands`, `slot.chatbar`)
+- A refused message stays in the box with its text, its files and its reply. A message cancelled later (`message.send`) has left the box by then, so it is put back: text in front of what was typed since, files and reply unless there are new ones, or into the draft of its channel.
+- Only a plugin that is on and has `refuseSend` makes a message wait, for a second at most. Without an answer it is sent, and counted as `refuse-late`.
+- A command never goes out as a message. Plugins' commands are in Discord's own list. One typed by hand is run too. If it can't run, the text stays in the box and a short message says so. Only when nothing has ever said which commands there are is a text with `/` a message like any other.
+- A command that needs a file isn't in the list yet.
+- What is typed goes to the runtime only once a plugin has asked for it, and never into a log.
+- Buttons next to the box have an icon and a name that is read out (`aria-label`, or the tooltip). A long press is the right click.
+
 **Changing what Discord receives** (`gateway.rewrite`, `gateway.inject`, `http.response`)
 - On phones this comes last.
 - It never touches sign-in, experiments, Discord's rollout, what an account has bought, Nitro, or whether a client is modified.
