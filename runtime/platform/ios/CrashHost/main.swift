@@ -51,6 +51,7 @@ default: break
 host.appIsOpen(true)
 let done = DispatchSemaphore(value: 0)
 let client = host.connect("discord", features: ["toast", "message.send"]) { feature, name, _ in
+    guard feature == "toast" else { return }   // what no plugin has asked for
     // As Host.mm: what a plugin asked for is done on Discord's thread, a moment later.
     let plugin = host.pluginNow
     DispatchQueue.global().async {
