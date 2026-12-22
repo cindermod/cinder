@@ -60,7 +60,7 @@ def catalog():
             continue
         row = rows.get(plugin_key(folder))
         if row:
-            name, mark, _, description, note = row
+            name, mark, description, note = row
         elif folder.name == 'updater':
             name, mark = 'Updater', '➖'
             description, note = 'Shows the installed version and changelog.', 'No progress entry yet.'

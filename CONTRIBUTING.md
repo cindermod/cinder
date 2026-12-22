@@ -10,7 +10,7 @@ plugin(ShowAllMessageButtons): find hover_bar_render on 2.0.101652
 plugin(PinDMs, BetterUploadButton): port to 2.0.101652
 fix(mac): keep the symbol map loaded from the constructor
 feat(installer): progress window on Linux
-docs: plugin-status for 2.0.101652
+docs: plugin status for 2.0.101652
 feat(core)!: drop the old symbol map format
 ```
 
