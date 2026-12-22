@@ -45,19 +45,16 @@ std::string ask(LPCWSTR file) {
     if (t_inside) return {};
     t_inside = true;
     std::string url = narrow(file);
-    size_t host_end = url.find('/', url.find("//") + 2);
-    vp_log("links: opening %s", url.substr(0, host_end).c_str());   // scheme and host only
+    vp_log("links: opening one (%zu bytes)", url.size());
     std::string r = cinder_js_open_link(url);
     t_inside = false;
     if (r == "CANCEL") vp_log("links: a plugin stopped it");
     if (!r.empty() && r != "CANCEL" && !allowed_replacement(r)) {
-        size_t end = r.find(':');
-        vp_log("links: refused a plugin's replacement link (scheme \"%s\" not allowed)", r.substr(0, end == std::string::npos ? 16 : end).c_str());
+        vp_log("links: refused a plugin's replacement link (%s)", r.find(':') == std::string::npos ? "it has no scheme" : "its scheme is not allowed");
         return {};
     }
     if (!r.empty() && r != "CANCEL") {
-        size_t end = r.find(':');
-        vp_log("links: a plugin replaced it (%s:)", r.substr(0, end).c_str());
+        vp_log("links: a plugin replaced it");
     }
     return r;
 }

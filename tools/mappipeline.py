@@ -32,9 +32,8 @@ attest / promote: the live launch gate (tools/mapverify.py). The live check reco
 build made from a verified-static map as an attestation; promote checks it against the map and
 writes the map as "verified" (unsigned, before signing).
 
-sign: Inimi's step. Asks for the map signing
-password without echo; the key stays in memory. Nothing is written
-unless the key is the one in patcher/map_pubkey.py.
+sign: done by hand. Asks for the map signing password without echo; the key stays in memory. Nothing is
+written unless the key is the one in patcher/map_pubkey.py.
 
 Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
 or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
@@ -69,7 +68,6 @@ import ownfolder  # noqa: E402
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
 WORK_LOCK = "work.lock"          # in a work folder: whoever writes there holds it (ownfolder.Lock)
-KEY_ITEM = "map signing key"
 
 
 # --- timing
@@ -335,7 +333,7 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
     return done
 
 
-# --- sign (Inimi's step)
+# --- sign (by hand)
 
 SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
 
@@ -615,7 +613,7 @@ def main(argv=None):
         return 0
     if a.cmd == "key-setup":
         import mapkey
-        password = getpass.getpass(f"The map signing password: ")
+        password = getpass.getpass("The map signing password: ")
         try:
             path = mapkey.store(mapkey.seed_from_password(password), a.key_store or None)
         except mapkey.KeyStoreError as e:
@@ -638,7 +636,7 @@ def main(argv=None):
                 print(e, file=sys.stderr)
                 return 2
         else:
-            password = getpass.getpass(f"The map signing password: ")
+            password = getpass.getpass("The map signing password: ")
             seed = hashlib.sha256(password.encode("utf-8")).digest()
             del password
         try:

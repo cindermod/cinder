@@ -113,7 +113,7 @@ def test_a_scan_that_fails_in_itself_twice_is_remembered():
         assert list(state(h.root)["failed"]) == ["another"]
 
 
-def test_a_start_with_cinder_forgets_a_failed_scan():
+def test_a_start_with_cinder_clears_a_failed_scan():
     with temp_root() as h:
         linux.scan_failed(h.root, KEY, "the scan failed (cinder-scan exited with 3)")
         assert linux.exited(h.root, KEY, 0, 200, told()[1]) == 0

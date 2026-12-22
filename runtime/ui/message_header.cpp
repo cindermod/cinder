@@ -192,7 +192,7 @@ u64 __fastcall time_hook(ARGS20) {
     memcpy((void*)a10, &ours, sizeof ours);
     if (old.cap) g_dealloc(old.ptr, old.cap, 1);
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 5) vp_log("header: message %llu: \"%s\"", (unsigned long long)a1, full.c_str());
+    if (logged.fetch_add(1) < 5) vp_log("header: message %llu: %zu bytes added to the time", (unsigned long long)a1, full.size() - (size_t)old.len);
     return g_orig(PASS20);
 }
 

@@ -1,6 +1,7 @@
 //! A Linux Phoenix ELF, as patcher/phxpatch.py's ElfImage sees it: addressed by RVA (load base 0),
 //! with R_X86_64_RELATIVE relocations applied, functions from .eh_frame_hdr, and the indexes the
-//! finders query (rip-relative references, GOT calls).
+//! finders query (rip-relative references, GOT calls). An Intel Mac Phoenix, an x86-64 Mach-O, is
+//! read into the same `Elf` (macho.rs).
 //!
 //! Memory: the file is mapped copy-on-write instead of read into a buffer. Only the pages the
 //! relocations write become private memory; everything else stays file-backed, shared with the page
@@ -11,6 +12,9 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::sync::atomic::{AtomicIsize, AtomicUsize, Ordering};
 use std::sync::OnceLock;
+
+#[path = "macho.rs"]
+mod macho;
 
 /// The threads one scan may use, as one budget: every sweep, parallel sort and par_map takes its
 /// threads from the Pool it is given (an image's is `Elf::pool`), never from a global. A thread
@@ -173,6 +177,8 @@ struct Load { vaddr: u64, off: u64, filesz: u64, mem: u64 }
 pub type Span = (u64, u64);
 
 pub struct Elf {
+    /// What the map's "version" calls the build's system: "linux", or "osx-x64" for a Mach-O.
+    pub system: &'static str,
     map: MmapMut,
     loads: Vec<Load>,
     pub size_of_image: u64,
@@ -269,13 +275,15 @@ fn headers(raw: &[u8]) -> Result<(Vec<Load>, u64, HashMap<String, (u64, u64, u64
 
 impl Elf {
     /// The image at `path`; its indexes, and the scan of it, use `threads` threads. A file that is
-    /// not a well-formed x86-64 ELF64 is an error here, never a panic later: every header, table and
-    /// section the scan reads is checked against the file, and every PT_LOAD against the others.
+    /// not a well-formed x86-64 ELF64 (or Mach-O: macho.rs) is an error here, never a panic later:
+    /// every header, table and section the scan reads is checked against the file, and every PT_LOAD
+    /// against the others.
     pub fn open(path: &str, threads: usize) -> Result<Elf> {
         let f = File::open(path).map_err(|e| Error(format!("{path}: {e}")))?;
         // SAFETY: a private (copy-on-write) mapping; Phoenix is not rewritten while it is scanned
         // (the launcher scans before it starts Discord, and updates replace the file).
         let mut map = unsafe { MmapOptions::new().map_copy(&f) }.map_err(|e| Error(format!("{path}: {e}")))?;
+        if macho::is_macho(&map) { return macho::open(map, threads).map_err(|e| Error(format!("{path}: {}", e.0))); }
         let (loads, top, by_name) = headers(&map).map_err(|e| Error(format!("{path}: {}", e.0)))?;
         let sections: HashMap<String, Span> = by_name.iter().filter(|(_, v)| v.0 != 0).map(|(k, v)| (k.clone(), (v.0, v.2))).collect();
         for (n, &(a, size)) in &sections {
@@ -307,6 +315,7 @@ impl Elf {
         let ro_end = [".rodata", ".data.rel.ro", ".got"].iter().filter_map(|n| sections.get(*n)).map(|(a, n)| a + n).max().unwrap();
         let got = sections.get(".got").copied().unwrap_or((0, 0));
         Ok(Elf {
+            system: "linux",
             map, loads, size_of_image: top, sections, text, rodata, rdata: (rodata.0, ro_end - rodata.0), got,
             funcs: OnceLock::new(), rip: OnceLock::new(), got_calls: OnceLock::new(), pool: Pool::new(threads),
         })
