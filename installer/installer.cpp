@@ -84,7 +84,8 @@ constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.
 constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
-    L"change that. You can still use your regular Discord app if installed.";
+    L"change that. You can still use your regular Discord app if installed. "
+    L"Client mods are against Discord's Terms of Service and can put your account at risk.";
 
 
 struct State {
@@ -879,7 +880,7 @@ constexpr const wchar_t* kOurFiles[] = {
     // written beside a file and renamed over it: left behind when that was cut short
     L"launcher.json.*.tmp", L"launcher-state.*.tmp", L"update.json.*.tmp", L"update-request.json.*.tmp",
     L"install.json.*.tmp", L"install.ps1.*.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
-    L"launcher.json.broken*", L"install.json.broken*"};
+    L"launcher.json.broken*", L"install.json.broken*", L".log-????????????????????????????????"};
 // What the runtime keeps there, removed with "purge": the same names as install.ps1's $CinderData. Anything
 // else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
 // a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
@@ -893,7 +894,7 @@ constexpr const wchar_t* kOurData[] = {
 bool matches(const wchar_t* pattern, const wchar_t* name) {
     if (*pattern == L'*') return matches(pattern + 1, name) || (*name && matches(pattern, name + 1));
     if (!*pattern || !*name) return *pattern == *name;
-    return towlower(*pattern) == towlower(*name) && matches(pattern + 1, name + 1);
+    return (*pattern == L'?' || towlower(*pattern) == towlower(*name)) && matches(pattern + 1, name + 1);
 }
 
 // The names in dir, without "." and "..".
@@ -912,7 +913,7 @@ std::vector<std::pair<std::wstring, bool>> entries(const std::wstring& dir) {   
 
 std::wstring path_leaf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
 
-// Deletes the files (not folders) in dir that match name, which may have a "*". Returns those it could not, one per line.
+// Deletes the files (not folders) in dir that match name, which may have "*" and "?". Returns those it could not, one per line.
 std::wstring delete_files(const std::wstring& dir, const std::wstring& name) {
     std::wstring stuck;
     for (const auto& [entry, folder] : entries(dir)) {
@@ -1565,7 +1566,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(464)};
+    RECT r{0, 0, px(600), px(500)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);
