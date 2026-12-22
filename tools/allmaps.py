@@ -3,6 +3,7 @@
     python tools/allmaps.py [run] [--root DIR] [--channels stable,ptb,canary] [--platforms win,linux,osx]
                                   [--arches x64,arm64] [--force] [--ai]
     python tools/allmaps.py check [--root DIR] ...        only look: what is new, what would be made
+    python tools/allmaps.py doctor [--install]            what this machine still needs
     python tools/allmaps.py clean [--root DIR] [--older-than 7d] [--yes]        free the disk space of old runs
 
 run asks Discord which builds it offers, and for every one without an up-to-date map: downloads it
@@ -30,10 +31,12 @@ and why); 3 another run is going on in ROOT; 4 the run itself stopped with an er
 AI left or never came, and what is open waits in ROOT/waiting for the next run with --ai.
 """
 import argparse
+import concurrent.futures
 import json
 import os
 import re
 import sys
+import threading
 import time
 import traceback
 import urllib.parse
@@ -47,6 +50,7 @@ import mapimpact  # noqa: E402
 import maplook  # noqa: E402
 import mappipeline as mp  # noqa: E402
 import mapplatforms  # noqa: E402
+import mapsetup  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
 import discord_manifests as dm  # noqa: E402
@@ -519,7 +523,7 @@ class AiLook:
     def __init__(self, root, run, args, reviewer, state, download, run_worker, ask, log, plugin_index):
         self.root, self.run, self.args, self.reviewer, self.state = root, run, args, reviewer, state
         self.download, self.run_worker, self.ask, self.log, self.plugin_index = download, run_worker, ask, log, plugin_index
-        self.allowed, self.answer, self.stock = set(), None, None
+        self.allowed, self.answer, self.gone = set(), None, None
 
     def patches(self, t):
         """The finder patches handed in for these finders so far, the oldest first: [{"id", "edits", ...}].
@@ -824,18 +828,12 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
         look = None
         if reviewer:
             look = AiLook(root, folder, args, reviewer, state, download, run_worker, ask, log, plugin_index)
-        for i, t in enumerate(todo, 1):
-            log(f"[{i}/{len(todo)}] {label(t)}, {t['channel']} {t['build']}: {t['why']}")
-            old = previous(t, root, served)
-            try:
-                if look:
-                    answer = look.target(t, *old)
-                else:
-                    answer = make(t, root, folder, args, download, run_worker)
-                    judge(t, answer, *old, plugin_index)
-            except mapai.Gone as e:
-                gone, answer = str(e), look.answer
-                log(f"      {e}: this one waits for an AI")
+        for t, answer in _with_ai_one_by_one(todo, look, root, served, log) if look else \
+                _side_by_side(todo, root, folder, args, state, download, run_worker, log):
+            if look:
+                gone = look.gone
+            else:
+                judge(t, answer, *previous(t, root, served), plugin_index)
             try:
                 put_away(t, answer, root, folder)
             except (OSError, NotOurs) as e:           # what was there before is still there
@@ -845,11 +843,7 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
                     "finders": t["finders"], "package": t["feed"]["package_sha256"], "result": t["result"], "ai": t.get("ai"),
                     "why": t["why"], "seconds": t["seconds"], "peak_mb": t["peak_mb"], "when": int(time.time())}
                 root.save_state(state, folder)
-            log(f"      {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))
-            if gone:
-                for rest in todo[i:]:
-                    rest["why"] = f"not begun: {gone}"
-                break
+            log(f"{_short(t)}: {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))
     unsigned = len([1 for _, status in mp.unsigned_maps(root.maps) if status in mp.SIGNABLE]) if root.exists else 0
     for t in targets:
         for k in ("feed", "waits"):
@@ -864,6 +858,43 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
         write_own(os.path.join(root.path, "report.md"), report_md(report), folder)
         log(f"\nReport: {os.path.join(root.path, 'report.md')}")
     return report["exit"], report
+
+
+def _short(t):
+    return f"{label(t)}, {t['channel']} {t['build']}"
+
+
+def _with_ai_one_by_one(todo, look, root, served, log):
+    """(target, answer) of each target, the AI's word included. When the AI is gone, the rest isn't begun."""
+    for i, t in enumerate(todo, 1):
+        log(f"[{i}/{len(todo)}] {_short(t)}: {t['why']}")
+        try:
+            answer = look.target(t, *previous(t, root, served))
+        except mapai.Gone as e:
+            look.gone, answer = str(e), look.answer
+            log(f"{_short(t)}: {e}: this one waits for an AI")
+            for rest in todo[i:]:
+                rest["why"] = f"not begun: {e}"
+        yield t, answer
+        if look.gone:
+            return
+
+
+def _side_by_side(todo, root, run, args, state, download, run_worker, log):
+    """(target, answer) of each target as it ends. As many at once as fit into the free memory (at most
+    --jobs); they begin in the order of todo, and one that fits may overtake one that doesn't yet."""
+    room, numbers, say = mapsetup.Room(args.jobs), {id(t): i for i, t in enumerate(todo, 1)}, threading.Lock()
+
+    def one(t):
+        with room.take(mapsetup.needs(t, state)) as tight:
+            with say:
+                log(f"[{numbers[id(t)]}/{len(todo)}] {_short(t)}: {t['why']}"
+                    + (" (there is less free memory than it needs, so it will be slow)" if tight else ""))
+            return make(t, root, run, args, download, run_worker)
+    with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
+        waiting = {pool.submit(one, t): t for t in todo}
+        for done in concurrent.futures.as_completed(waiting):
+            yield waiting[done], done.result()
 
 
 def _ask(text):
@@ -904,6 +935,8 @@ def parser():
         p.add_argument("--cinder-min", default=CINDER_MIN, help="the oldest Cinder the maps are for (default: %(default)s)")
         p.add_argument("--timeout", type=int, default=SCAN_TIMEOUT,
                        help="seconds before a scan is stopped (default: %(default)s)")
+        p.add_argument("--jobs", type=int, default=None, metavar="N",
+                       help="at most this many scans at once (default: as many as fit into the free memory; with --ai always one)")
         if cmd == "run":
             p.add_argument("--ai", action="store_true", help="an AI connects first, and has to approve or fix every map (docs/ai-maps.md)")
             p.add_argument("--ai-wait", type=int, default=60, metavar="MINUTES",
@@ -911,12 +944,42 @@ def parser():
             p.add_argument("--ai-patches", choices=("ask", "run", "never"),
                            help="finder patches from the AI are code that runs here: ask a person first (default when one is "
                                 "at the terminal), run them (default when nobody is), or never run any")
+    p = sub.add_parser("doctor", help="what this machine has and what it still needs")
+    p.add_argument("--root", default=os.path.join(os.path.expanduser("~"), "cinder-maps"), help="the folder run will use")
+    p.add_argument("--install", action="store_true", help="offer to install what is missing, for your user only, one question each")
+    p.add_argument("--yes", action="store_true", help="with --install: don't ask")
     p = sub.add_parser("clean", help="list the folders of earlier runs and the packages, and delete them after a yes")
     p.add_argument("--root", default=os.path.join(os.path.expanduser("~"), "cinder-maps"),
                    help="the folder given to run (default: cinder-maps in your home folder)")
     p.add_argument("--older-than", type=age, default=0, metavar="AGE", help="only those at least this old: 7d, 12h, 30m")
     p.add_argument("--yes", action="store_true", help="don't ask (for a timer)")
     return ap
+
+
+def doctor(args, log=print, poll=dm.poll):
+    """What this machine has. Returns 0 when everything Discord offers and Cinder can scan could be made
+    here, else 1."""
+    root = Root(args.root)
+    if args.install:
+        mapsetup.install((lambda text: log(text) or True) if args.yes else _ask, log)
+    state, can = root.state(), []
+    for platform, arch in ORDER:
+        try:
+            mapplatforms.adapter(platform, arch, need_scan=False)
+            can += [{"platform": platform, "arch": arch}] * len(dm.CHANNELS)
+        except mapplatforms.NotScannable:
+            pass
+
+    def feed():
+        poll(("stable",), ("win",), ("x64",))
+    found = mapsetup.look(root.path, can, state, feed)
+    log(mapsetup.text(found))
+    room, free = mapsetup.Room(), (hostinfo.memory()[1] or 0)
+    small = min(mapsetup.needs(t, state) for t in can)
+    log(f"\nScans at once with the memory that is free now: up to {max(1, min(room.jobs, (free - mapsetup.SPARE) // small))}.")
+    good = all(ok is not False for ok, _, _ in found)
+    log("Everything is here." if good else "Not everything is here" + ("." if args.install else ": python tools/allmaps.py doctor --install offers what it can."))
+    return 0 if good else 1
 
 
 def _with_ai(root, args, log=print, **kw):
@@ -959,6 +1022,8 @@ def main(argv=None):
     try:
         if args.cmd == "check":                       # changes nothing, so it may look during a run
             return run(args)[0]
+        if args.cmd == "doctor":
+            return doctor(args)
         root = Root(args.root)
         if args.cmd == "clean" and not root.exists:
             print(f"{root.path}: there is nothing of this tool's here.")

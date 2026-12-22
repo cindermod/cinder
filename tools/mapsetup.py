@@ -1,0 +1,169 @@
+"""What this machine needs to make patch maps, and how many scans fit at once (docs/all-maps.md).
+
+    python tools/allmaps.py doctor [--install]
+
+look() says what is there and what is missing, each with what can't be done without it. install()
+gets only what a user can install for themselves, after a yes for each: Python packages into the
+running environment, and cinder-scan built with a Rust that is there already. Nothing here asks for
+admin rights, and nothing is downloaded from anywhere but PyPI and crates.io.
+
+Memory decides how many scans run at once. What one needs is what it took on this machine before
+(state.json), else NEEDS.
+"""
+import importlib.util
+import os
+import subprocess
+import sys
+import threading
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+import hostinfo  # noqa: E402
+import mapfix  # noqa: E402
+import mapplatforms  # noqa: E402
+
+PACKAGES = {"brotli": "nothing can be unpacked", "numpy": "no Python scan runs (Windows, Mac)",
+            "capstone": "no Python scan runs (Windows, Mac)", "pefile": "Windows builds can't be scanned"}
+NEEDS = {("win", "x64"): 2100, ("linux", "x64"): 2300, ("osx", "arm64"): 2500}    # MB for the Python scans
+NATIVE_NEEDS = 800                       # MB for cinder-scan
+OTHER = 2500                             # a target nobody has measured
+SPARE = 700                              # MB that stay free for everything else on the machine
+PACKAGE, WINDOWS_COPY = 360, 350         # MB on disk: a package, and what a Windows scan leaves
+
+
+def native():
+    """The cinder-scan this machine uses, or None."""
+    return mapplatforms.PLATFORMS["linux"].native()[0]
+
+
+def needs(target, state=None):
+    """MB of memory a target's scan takes: measured here before, else known from elsewhere."""
+    seen = [t.get("peak_mb") or 0 for name, t in ((state or {}).get("targets") or {}).items()
+            if f"-{target['platform']}-{target['arch']}-" in name]
+    if any(seen):
+        return round(max(seen) * 1.15)
+    if hasattr(mapplatforms.PLATFORMS.get(target["platform"]), "native") and native():
+        return NATIVE_NEEDS
+    return NEEDS.get((target["platform"], target["arch"]), OTHER)
+
+
+class Room:
+    """Lets scans begin while their memory fits. One is always let in when none runs, because waiting
+    wouldn't help it; `with room.take(mb)` then says so by its value."""
+
+    def __init__(self, jobs=None, free=lambda: hostinfo.memory()[1]):
+        self.jobs, self.free, self.running, self.change = jobs or (os.cpu_count() or 2), free, [], threading.Condition()
+        self.start = free()
+
+    def _fits(self, mb):
+        if not self.running:
+            return True
+        if len(self.running) >= self.jobs or self.start is None:
+            return False
+        # both must hold: what was free before anything ran covers all of them, and enough is free now
+        return sum(self.running) + mb + SPARE <= self.start and mb + SPARE <= (self.free() or 0)
+
+    def take(self, mb):
+        room = self
+
+        class Taken:
+            def __enter__(self):
+                with room.change:
+                    while not room._fits(mb):
+                        room.change.wait(5)
+                    self.tight = not room.running and room.start is not None and mb > (room.free() or 0)
+                    room.running.append(mb)
+                    return self.tight
+
+            def __exit__(self, *_):
+                with room.change:
+                    room.running.remove(mb)
+                    room.change.notify_all()
+        return Taken()
+
+
+# --- the doctor
+
+def look(root_path, targets=(), state=None, feed=None):
+    """[(ok, what, detail)] about this machine. ok: True, False (something can't be done), or None (only
+    good to know). targets: the ones to be made, for the disk and memory they take. feed(): raises
+    OSError when Discord's feed can't be reached."""
+    out = []
+
+    def say(ok, what, detail=""):
+        out.append((ok, what, detail))
+    v = sys.version_info
+    say(v >= (3, 11), f"Python {v.major}.{v.minor}", "" if v >= (3, 11) else "3.11 or newer is needed")
+    for name, without in PACKAGES.items():
+        there = importlib.util.find_spec(name) is not None
+        say(there, f"Python package {name}", "" if there else f"missing: {without}")
+    helper, cargo = native(), mapfix.cargo()
+    if helper:
+        say(True, "cinder-scan", helper)
+    else:
+        say(None, "cinder-scan", "not here: Linux maps take minutes and over 2 GB instead of seconds and 0.7 GB. "
+            + ("It can be built here" if cargo else "Building it needs Rust (https://rustup.rs) and a C compiler"))
+    say(True if cargo else None, "Rust", cargo or "not here: only needed to build cinder-scan and for --ai to change Linux finders")
+    total, free = hostinfo.memory()
+    if total is None:
+        say(None, "Memory", "this system doesn't say how much there is")
+    else:
+        most = max([needs(t, state) for t in targets] or [0])
+        say(free >= most if targets else None, f"Memory: {free} MB free of {total} MB",
+            f"the largest scan takes about {most} MB" + ("" if free >= most else ": it will be slow. Close something big first") if targets else "")
+    disk = hostinfo.disk_free(root_path)
+    want = sum(PACKAGE + (WINDOWS_COPY if t["platform"] == "win" else 0) for t in targets)
+    if disk is not None:
+        say(disk > want + 2000, f"Disk: {disk // 1024} GB free", f"about {want / 1024:.1f} GB for what is to be made" if targets else "")
+    if feed:
+        try:
+            feed()
+            say(True, "Discord's build list", "")
+        except OSError as e:
+            say(False, "Discord's build list", f"can't be reached: {e}")
+    return out
+
+
+def missing_packages():
+    return [name for name in PACKAGES if importlib.util.find_spec(name) is None]
+
+
+def pip_command(names):
+    """How to get these packages for this user only."""
+    alone = sys.prefix != sys.base_prefix                       # in a virtual environment they go there
+    return [sys.executable, "-m", "pip", "install", *([] if alone else ["--user"]), *names]
+
+
+def install(ask, log=print, run=subprocess.run):
+    """Offer what a user can install for themselves. Returns whether everything that was tried worked."""
+    good, names = True, missing_packages()
+    if names:
+        cmd = pip_command(names)
+        if ask(f"Install {', '.join(names)} for your user? ({' '.join(cmd[1:])})"):
+            r = run(cmd, capture_output=True, text=True)
+            good = r.returncode == 0
+            if good:
+                log(f"Installed {', '.join(names)}.")
+            elif "externally-managed-environment" in (r.stderr or ""):
+                log("This system's Python doesn't take packages. Make one of your own and use it from now on:\n"
+                    "  python3 -m venv ~/cinder-maps-python\n  ~/cinder-maps-python/bin/python tools/allmaps.py doctor --install")
+            else:
+                log(f"That didn't work:\n{(r.stderr or r.stdout or '').strip()[-1500:]}")
+    if not native() and mapfix.cargo():
+        if ask("Build cinder-scan here? It makes Linux maps fast, and takes from a few minutes to a quarter of an hour."):
+            r = run([mapfix.cargo(), "build", "--release", "--locked", "--jobs", str(build_jobs())], cwd=os.path.join(REPO, "scanner"),
+                    capture_output=True, text=True, encoding="utf-8", errors="replace")
+            good = good and r.returncode == 0
+            log("Built it." if r.returncode == 0 else f"That didn't work:\n{(r.stderr or '').strip()[-1500:]}")
+    return good
+
+
+def build_jobs():
+    """How many compilers at once, by free memory."""
+    return max(1, min(os.cpu_count() or 1, (hostinfo.memory()[1] or 4000) // SPARE))
+
+
+def text(found):
+    mark = {True: "ok   ", False: "NO   ", None: "note "}
+    return "\n".join(f"{mark[ok]} {what}" + (f": {detail}" if detail else "") for ok, what, detail in found)

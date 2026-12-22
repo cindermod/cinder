@@ -101,9 +101,18 @@ Nothing in `allmaps.py` signs, publishes or knows a key. It never touches the Di
 
 A build that failed isn't scanned again until its finders change, because the answer would be the same. The exit code stays 1. What can pass by itself (no network, no memory, a full disk) is tried again in the next run.
 
-## Needs
+## What the machine needs
 
-Python 3.11 or newer, `brotli`, and the packages in `patcher/requirements-scan.txt`. For Linux maps also `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`. Without it, the Python scan runs. It takes minutes and more than 2 GB.
+```
+python tools/allmaps.py doctor              # what is there and what is missing
+python tools/allmaps.py doctor --install    # offers to get it, one question each
+```
+
+- Python 3.11 or newer, `brotli`, and the packages in `patcher/requirements-scan.txt`.
+- For Linux maps `cinder-scan`, on `PATH`, in `$CINDER_SCAN` or built in `scanner/`. Without it the Python scan runs, which takes minutes and more than 2 GB.
+- `doctor --install` installs Python packages for your user only, and builds `cinder-scan` when Rust is there. It never asks for admin rights.
+
+**Memory decides how many scans run at once.** A scan begins when what it needs fits beside the others, with 700 MB to spare. What it needs is what the same kind of scan took on this machine before. One scan always runs, also with little memory, and the script says when that will be slow. `--jobs N` sets an upper limit.
 
 It runs on Windows, Linux and macOS, and every target can be made on every one of them.
 

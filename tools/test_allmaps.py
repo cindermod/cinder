@@ -164,7 +164,7 @@ def test_new_builds_come_first_and_the_public_maps_count(tmp_path, monkeypatch):
     assert r["headline"] == ("stable 2.0.9 still has no map: Linux x64. canary moved to 2.0.12 and nobody has a map "
                              "for it: Mac arm64. Discord's feed didn't answer for every target, so a new build may be missing here.")
     assert w.scans == [] and not (tmp_path / "root" / "report.json").exists()
-    w.run("--channels", "stable,canary")
+    w.run("--channels", "stable,canary", "--jobs", "1")
     assert w.scans == ["stable-linux-x64-2.0.9.json", "canary-osx-arm64-2.0.12.json", "stable-win-x64-2.0.9.json"]
 
 
