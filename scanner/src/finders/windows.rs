@@ -1,0 +1,347 @@
+//! The Windows finders: phxpatch.py's SYMBOLS for discord.exe, in the same order, so the map this
+//! writes is the one the Python scan writes. So far only the symbols a Windows build is refused
+//! without (`required` for "w" in patcher/cinder_symbols.py), and no fields.
+//!
+//! Each names the Python it ports; the docstrings there say what the function is and how it was
+//! told apart. The code is the Linux build's Rust compiled for the Win64 ABI (arguments in rcx,
+//! rdx, r8, r9, then the stack; the result's address first when it does not fit in rax), so a
+//! finder that only follows strings, calls and vtables is the Linux one (gateway::gateway_peek,
+//! net, settings::symbol), and one that reads registers is its own.
+//!
+//! Python first tries a pattern for some of these, on the one exe the patterns were generated from
+//! (`_fast`). Here the scan always decides, as it does in Python on every other build.
+use super::util::{one, parse_int, rip_target, rmatch, Miss, Scan, R};
+use super::{gateway, net, settings, Finder};
+use crate::dis::Ins;
+use crate::miss;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
+
+/// phxpatch's SYMBOLS that are ported, in its order: (name, its group, the group's finder).
+pub const SYMBOLS: &[(&str, &str, Finder)] = &[
+    ("gateway_peek", "gateway", gateway_symbol),
+    ("gateway_parse_a", "gateway", gateway_symbol),
+    ("gateway_parse_b", "gateway", gateway_symbol),
+    ("text_paint", "text", text_symbol),
+    ("wrapped_line_paint", "text", text_symbol),
+    ("shaped_line_paint", "text", text_symbol),
+    ("shaped_line_paint_runs", "text", text_symbol),
+    ("rich_text_glyph_runs", "text", text_symbol),
+    ("gateway_decode", "gateway", gateway_symbol),
+    ("gateway_on_message", "gateway", gateway_symbol),
+    ("gateway_decode_text", "gateway", gateway_symbol),
+    ("gateway_poll", "gateway", gateway_symbol),
+    ("gateway_ws_next", "gateway", gateway_symbol),
+    ("icon_names", "settings", settings::symbol),
+    ("ws_buffer_frame_a", "net", net::symbol),
+    ("ws_buffer_frame_b", "net", net::symbol),
+    ("bytes_static_clone", "net", net_symbol),
+    ("rest_request", "net", net_symbol),
+    ("rest_encode_body", "net", net::symbol),
+    ("rest_future_poll", "net", net::symbol),
+    ("rest_future_drop", "net", net_symbol),
+];
+
+// ---------------------------------------------------------------- shared
+
+/// `{img.func_of(c)[0] for c in _call_sites(img, target)}`: a site outside any function is an error.
+fn caller_funcs(s: &Scan, target: u64) -> R<BTreeSet<u64>> {
+    s.call_sites(target).into_iter().map(|c| Ok(s.func_of(c)?.0)).collect()
+}
+
+/// `{img.func_of(c) for c in _call_sites(img, target)}`, as (start, end).
+fn caller_ranges(s: &Scan, target: u64) -> R<BTreeSet<(u64, u64)>> {
+    s.call_sites(target).into_iter().map(|c| s.func_of(c)).collect()
+}
+
+/// `_calls_in(img, beg, end)`: the targets of the direct calls, in order.
+fn calls_in(ins: &[Ins]) -> impl Iterator<Item = u64> + '_ {
+    ins.iter().filter(|x| x.mnemonic == "call" && x.op_str.starts_with("0x")).filter_map(|x| parse_int(&x.op_str)).map(|v| v as u64)
+}
+
+fn has(ins: &[Ins], mnemonic: &str, op: impl Fn(&str) -> bool) -> bool {
+    ins.iter().any(|x| x.mnemonic == mnemonic && op(&x.op_str))
+}
+
+// ---------------------------------------------------------------- gateway
+
+fn gateway_symbol(s: &Scan, name: &str) -> R<u64> {
+    match name {
+        "gateway_peek" => gateway::gateway_peek(s),
+        "gateway_parse_a" => Ok(gateway_parsers(s)?.0),
+        "gateway_parse_b" => Ok(gateway_parsers(s)?.1),
+        "gateway_decode" => gateway_decode(s),
+        "gateway_on_message" => gateway_on_message(s),
+        "gateway_decode_text" => gateway_decode_text(s),
+        "gateway_poll" => gateway_poll(s),
+        "gateway_ws_next" => Ok(gateway_ws(s)?.next),
+        _ => Err(Miss::Error(format!("the gateway group has no {name}"))),
+    }
+}
+
+/// `_gateway_parsers`: the two callers of gateway_peek, by address (one per transport path).
+fn gateway_parsers(s: &Scan) -> R<(u64, u64)> {
+    let r = s.memo("_gateway_parsers", || {
+        let fns: Vec<u64> = caller_funcs(s, gateway::gateway_peek(s)?)?.into_iter().collect();
+        let [a, b] = fns[..] else { miss!("gateway_parse: expected 2 callers of gateway_peek, found {}", fns.len()) };
+        for f in [a, b] {
+            if !has(&s.disasm(f, f + 0x40)?, "call", |_| true) { miss!("gateway_parse: {f:#x} does not look like a parser"); }
+        }
+        Ok((a, b))
+    })?;
+    Ok(*r)
+}
+
+/// `sym_gateway_decode`: the one function that calls both parsers.
+fn gateway_decode(s: &Scan) -> R<u64> {
+    let r = s.memo("sym_gateway_decode", || {
+        let (a, b) = gateway_parsers(s)?;
+        let both = &caller_funcs(s, a)? & &caller_funcs(s, b)?;
+        if both.len() != 1 { miss!("gateway_decode: expected 1 function calling both parsers, found {}", both.len()); }
+        Ok(both.into_iter().next().unwrap())
+    })?;
+    Ok(*r)
+}
+
+/// `sym_gateway_on_message`: gateway_decode's caller that takes the inflater's address in the
+/// transport (`lea reg, [rdx + 0x3xx]`).
+fn gateway_on_message(s: &Scan) -> R<u64> {
+    let r = s.memo("sym_gateway_on_message", || {
+        let mut fns = Vec::new();
+        for f in caller_funcs(s, gateway_decode(s)?)? {
+            if has(&s.disasm(f, f + 0x60)?, "lea", |o| rmatch(r"r\w+, \[rdx \+ 0x[0-9a-f]{3}\]$", o).is_some()) { fns.push(f); }
+        }
+        if fns.len() != 1 { miss!("gateway_on_message: expected 1 caller of gateway_decode using the inflater, found {}", fns.len()); }
+        Ok(fns[0])
+    })?;
+    Ok(*r)
+}
+
+/// `sym_gateway_decode_text`: gateway_decode's small caller that stores ptr (r8) and len (r9) as the
+/// frame slice.
+fn gateway_decode_text(s: &Scan) -> R<u64> {
+    let r = s.memo("sym_gateway_decode_text", || {
+        let mut out = Vec::new();
+        for (b, e) in caller_ranges(s, gateway_decode(s)?)? {
+            if e - b > 0x60 { continue; }
+            let ins = s.disasm(b, e)?;
+            let op = |want: &str| ins.iter().any(|x| x.op_str == want);
+            if op("qword ptr [rsp + 0x38], r8") && op("qword ptr [rsp + 0x40], r9") { out.push(b); }
+        }
+        if out.len() != 1 { miss!("gateway_decode_text: expected 1 text-frame wrapper of gateway_decode, found {}", out.len()); }
+        Ok(out[0])
+    })?;
+    Ok(*r)
+}
+
+/// `sym_gateway_poll`: the one caller of gateway_on_message.
+fn gateway_poll(s: &Scan) -> R<u64> {
+    let r = s.memo("sym_gateway_poll", || {
+        let fns = caller_funcs(s, gateway_on_message(s)?)?;
+        if fns.len() != 1 { miss!("gateway_poll: expected 1 caller of gateway_on_message, found {}", fns.len()); }
+        Ok(fns.into_iter().next().unwrap())
+    })?;
+    Ok(*r)
+}
+
+/// The gateway websocket's Stream::poll_next, and the tag of its Ready(Message) result (the field
+/// ws_message_tag).
+struct GatewayWs { next: u64, #[allow(dead_code)] message_tag: u64 }
+
+/// A decimal or 0x number as capstone prints immediates (`5`, `0x1f`).
+fn int0(t: &str) -> Option<u64> {
+    match t.strip_prefix("0x") { Some(h) => u64::from_str_radix(h, 16).ok(), None => t.parse().ok() }
+}
+
+/// `_gateway_ws`: the one call in gateway_poll whose result tag is compared with -2 (Pending) and
+/// then dispatched through a jump table on tag - N; the Message kind is the case whose code goes on
+/// to gateway_decode_text.
+///
+/// Python reads the number of kinds as decimal only (`ecx, (\d+)`), which capstone prints up to 9:
+/// here `0xa`..`0xc` count too, as its own limit of 12 means.
+fn gateway_ws(s: &Scan) -> R<Arc<GatewayWs>> {
+    s.memo("_gateway_ws", || {
+        let decode_text = gateway_decode_text(s)?;
+        let (b, e) = s.func_of(gateway_poll(s)?)?;
+        let ins = s.disasm(b, e)?;
+        // called function -> (N, how many kinds, the cases reaching decode_text)
+        let mut out: BTreeMap<u64, (u64, u64, Vec<u64>)> = BTreeMap::new();
+        for (k, call) in ins.iter().enumerate() {
+            if call.mnemonic != "call" || !call.op_str.starts_with("0x") { continue; }
+            let after = |from: usize, to: usize| &ins[(k + from).min(ins.len())..(k + to).min(ins.len())];
+            let Some(reg) = after(1, 5).iter().find(|x| x.mnemonic == "cmp" && x.op_str.ends_with(", -2"))
+                .map(|x| x.op_str.split(',').next().unwrap()) else { continue };
+            if reg.contains(' ') { continue; }   // a comparison in memory
+            let body = after(1, 60);
+            for j in 0..body.len().saturating_sub(3) {
+                let w = &body[j..];
+                if !(w[0].mnemonic == "mov" && w[0].op_str == format!("rax, {reg}") && w[1].mnemonic == "sub" && w[2].mnemonic == "mov") { continue; }
+                let number = |x: &Ins, pat: &str| rmatch(pat, &x.op_str).and_then(|m| int0(&m[1]));
+                let (Some(base), Some(kinds)) = (number(&w[1], r"rax, (0x[0-9a-f]+)$"), number(&w[2], r"ecx, (0x[0-9a-f]+|\d+)$")) else { continue };
+                if !(0x10..=0x40).contains(&base) || !(5..=12).contains(&kinds) { continue; }
+                let Some(table) = body[j + 3..body.len().min(j + 8)].iter().find(|x| x.mnemonic == "lea" && x.op_str.contains("rip")).and_then(rip_target) else { continue };
+                let mut msg = Vec::new();
+                for case in 0..kinds {
+                    let Some(entry) = table.checked_add(4 * case).and_then(|at| s.img.bytes(at, 4)) else {
+                        miss!("gateway_ws_next: the jump table at {table:#x} is not in the image")
+                    };
+                    let at = table.wrapping_add_signed(i32::from_le_bytes(entry.try_into().unwrap()) as i64);
+                    if at >= e { continue; }   // no code of gateway_poll's
+                    // The case's own code: up to its first direct jmp or ret (a case that only
+                    // jumps elsewhere is a shared tail, not the Message case).
+                    let code = s.disasm(at, e.min(at + 0x400))?;
+                    let own = code.iter().position(|x| x.mnemonic == "ret" || (x.mnemonic == "jmp" && x.op_str.starts_with("0x"))).unwrap_or(code.len());
+                    if calls_in(&code[..own]).any(|t| t == decode_text) { msg.push(case); }
+                }
+                out.insert(parse_int(&call.op_str).unwrap() as u64, (base, kinds, msg));
+                break;
+            }
+        }
+        if out.len() != 1 { miss!("gateway_ws_next: expected 1 websocket poll_next in gateway_poll, found {}", out.len()); }
+        let (next, (base, kinds, msg)) = out.into_iter().next().unwrap();
+        if msg.len() != 1 {
+            miss!("gateway_ws_next: expected 1 Message case (code reaching gateway_decode_text) of the {kinds} at tag - {base:#x}, found {msg:?}");
+        }
+        Ok(GatewayWs { next, message_tag: base + msg[0] })
+    })
+}
+
+// ---------------------------------------------------------------- text paint
+
+fn text_symbol(s: &Scan, name: &str) -> R<u64> {
+    match name {
+        "text_paint" => text_paint(s),
+        "wrapped_line_paint" => line_paint_wrapper(s, "2"),
+        "shaped_line_paint" => line_paint_wrapper(s, "0x21"),
+        "shaped_line_paint_runs" => shaped_line_paint_runs(s),
+        "rich_text_glyph_runs" => rich_text_glyph_runs(s),
+        _ => Err(Miss::Error(format!("the text group has no {name}"))),
+    }
+}
+
+/// phxpatch's GPUI_TEXT_RS.
+const GPUI_TEXT_RS: &str = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/desktop/vendor/gpui-pre/src\\elements\\text.rs";
+
+/// `sym_text_paint`: gpui's TextLayout::paint, the one function with panic Locations in
+/// elements/text.rs that steps over 0x38-byte lines and 0x5c-byte decoration runs.
+fn text_paint(s: &Scan) -> R<u64> {
+    let r = s.memo("sym_text_paint", || {
+        let mut hits = Vec::new();
+        for f in s.location_funcs_any(GPUI_TEXT_RS) {
+            let body = s.lx_body(f, None)?;
+            if has(&body, "imul", |o| o.ends_with("0x38")) && has(&body, "imul", |o| o.ends_with("0x5c")) { hits.push(f); }
+        }
+        if hits.len() != 1 {
+            miss!("text_paint: expected 1 text.rs function with the line/run strides (0x38/0x5c), found {}", hex_list(&hits));
+        }
+        Ok(hits[0])
+    })?;
+    Ok(*r)
+}
+
+/// Python's `[hex(h) for h in hits]`.
+fn hex_list(hits: &[u64]) -> String { format!("[{}]", hits.iter().map(|h| format!("'{h:#x}'")).collect::<Vec<_>>().join(", ")) }
+
+/// `_small_caller_caps(img, func)`: the N of each `cmp rcx, N` in the functions of at most 0x400 bytes
+/// calling `func` (sites outside any function are skipped).
+fn small_caller_caps(s: &Scan, func: u64) -> R<BTreeSet<String>> {
+    let mut caps = BTreeSet::new();
+    for (b, e) in s.call_sites(func).into_iter().filter_map(|c| s.lx_fn(c)).collect::<BTreeSet<_>>() {
+        if e - b > 0x400 { continue; }
+        caps.extend(s.disasm(b, e)?.iter().filter(|x| x.mnemonic == "cmp").filter_map(|x| x.op_str.strip_prefix("rcx, ")).map(str::to_string));
+    }
+    Ok(caps)
+}
+
+/// `_paint_line`: gpui's paint_line, text_paint's one callee that WrappedLine::paint (`cmp rcx, 2`)
+/// and ShapedLine::paint (`cmp rcx, 0x21`) call too, with at most 16 callers.
+fn paint_line(s: &Scan) -> R<u64> {
+    let r = s.memo("_paint_line", || {
+        let callees: BTreeSet<u64> = calls_in(&s.lx_body(text_paint(s)?, None)?).collect();
+        let mut hits = Vec::new();
+        for f in callees {
+            if s.lx_fn(f).map(|x| x.0) != Some(f) || s.call_sites(f).len() > 16 { continue; }
+            let caps = small_caller_caps(s, f)?;
+            if caps.contains("2") && caps.contains("0x21") { hits.push(f); }
+        }
+        if hits.len() != 1 {
+            miss!("paint_line: expected 1 callee of text_paint that the line wrappers (cmp rcx, 2 / 0x21) call, found {}", hex_list(&hits));
+        }
+        Ok(hits[0])
+    })?;
+    Ok(*r)
+}
+
+/// `_line_paint_wrapper(img, cap)`: paint_line's small caller that compares a SmallVec's capacity
+/// with `cap`: 2 for WrappedLine::paint, 0x21 for ShapedLine::paint.
+fn line_paint_wrapper(s: &Scan, cap: &str) -> R<u64> {
+    let mut hits = BTreeSet::new();
+    for (b, e) in caller_ranges(s, paint_line(s)?)? {
+        if e - b <= 0x400 && has(&s.disasm(b, e)?, "cmp", |o| o.strip_prefix("rcx, ") == Some(cap)) { hits.insert(b); }
+    }
+    one(hits, &format!("line paint wrapper (cmp rcx, {cap})"))
+}
+
+/// `sym_shaped_line_paint_runs`: paint_line's small caller that reads no SmallVec capacity and takes
+/// its runs from the stack (entry rsp + 0x40).
+fn shaped_line_paint_runs(s: &Scan) -> R<u64> {
+    let r = s.memo("sym_shaped_line_paint_runs", || {
+        let mut hits = BTreeSet::new();
+        for (b, e) in caller_ranges(s, paint_line(s)?)? {
+            if e - b > 0x200 { continue; }
+            let body = s.disasm(b, e)?;
+            if !has(&body, "cmp", |o| o.starts_with("rcx, ")) && has(&body, "movups", |o| o == "xmm0, xmmword ptr [rsp + 0xe8]") { hits.insert(b); }
+        }
+        one(hits, "shaped_line_paint_runs")
+    })?;
+    Ok(*r)
+}
+
+/// `sym_rich_text_glyph_runs`: mana rich_text's span painter, shaped_line_paint_runs' caller that
+/// reads the span's text at self + 0x28.
+fn rich_text_glyph_runs(s: &Scan) -> R<u64> {
+    let mut hits = BTreeSet::new();
+    for (b, e) in caller_ranges(s, shaped_line_paint_runs(s)?)? {
+        if has(&s.disasm(b, e)?, "add", |o| o == "rcx, 0x28") { hits.insert(b); }
+    }
+    if hits.len() != 1 { miss!("rich_text_glyph_runs: expected 1 span painter calling shaped_line_paint_runs, found {}", hits.len()); }
+    Ok(hits.into_iter().next().unwrap())
+}
+
+// ---------------------------------------------------------------- outgoing frames and REST
+
+fn net_symbol(s: &Scan, name: &str) -> R<u64> {
+    match name {
+        // mov rax, rcx; mov [rcx+8], r8; mov [rcx+0x10], r9; and/mov qword [rcx+0x18], 0
+        "bytes_static_clone" => net::static_clone(s, b"\x48\x89\xc8\x4c\x89\x41\x08\x4c\x89\x49\x10",
+            [b"\x48\x83\x61\x18\x00", b"\x48\xc7\x41\x18\x00\x00\x00\x00"]),
+        "rest_request" => rest_request(s),
+        "rest_future_drop" => {
+            let (drop, (t0, n)) = (net::rest_future(s)?.drop, s.img.text());
+            // a vtable's drop can be null (nothing to drop): Python then makes an address below the image
+            if !(t0..t0 + n).contains(&drop) { miss!("rest_future_drop: the future's vtable has no drop function"); }
+            Ok(drop)
+        }
+        _ => Err(Miss::Error(format!("the net group has no {name}"))),
+    }
+}
+
+/// `sym_rest_request`: the stack-pinning shim (`mov eax, size; call __chkstk; ..; mov byte [rax +
+/// state], 0`, under 0x80 bytes) that is the one caller of the function boxing the request future.
+fn rest_request(s: &Scan) -> R<u64> {
+    let fut = net::rest_future(s)?;
+    let Some(state) = fut.size.checked_sub(8).and_then(|n| u32::try_from(n).ok()) else { miss!("rest_request: a future of {:#x} bytes", fut.size) };
+    let store = [&b"\xc6\x80"[..], &state.to_le_bytes(), b"\x00"].concat();
+    let mut boxers = BTreeSet::new();
+    for x in s.refs(fut.vtable) { boxers.insert(s.func_of(x)?.0); }
+    let mut hits = BTreeSet::new();
+    for boxer in boxers {
+        for f in net::callers(s, boxer) {
+            let (b, e) = s.func_of(f)?;
+            if e - b >= 0x80 { continue; }
+            let code = s.img.read(b, e - b);
+            if code.first() == Some(&0xB8) && code.get(5) == Some(&0xE8) && code.windows(store.len()).any(|w| w == store) { hits.insert(b); }
+        }
+    }
+    one(hits, "rest_request")
+}

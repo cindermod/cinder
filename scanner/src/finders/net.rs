@@ -1,6 +1,7 @@
 //! Ports `sym_bytes_static_clone`, `_ws_buffer_frames`, `sym_rest_encode_body` and `_rest_future`
-//! (phxpatch.py): outgoing gateway frames and the REST hooks. These are Windows finders that also
-//! hold on Linux; only the ELF paths are ported (`img.is_elf` is true, `img.base` is 0).
+//! (phxpatch.py): outgoing gateway frames and the REST hooks. They follow strings, calls and a
+//! vtable, so they hold on Linux and Windows alike; only bytes_static_clone's bytes differ (the
+//! Windows ones: windows.rs).
 use super::util::{one, Fields, Miss, Scan, R};
 use crate::miss;
 use std::collections::BTreeSet;
@@ -8,7 +9,9 @@ use std::sync::Arc;
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
     match name {
-        "bytes_static_clone" => bytes_static_clone(s),
+        // mov rax, rdi; mov [rdi+8], rdx; mov [rdi+0x10], rcx; and/mov qword [rdi+0x18], 0
+        "bytes_static_clone" => static_clone(s, b"\x48\x89\xf8\x48\x89\x57\x08\x48\x89\x4f\x10",
+            [b"\x48\x83\x67\x18\x00", b"\x48\xc7\x47\x18\x00\x00\x00\x00"]),
         "ws_buffer_frame_a" => Ok(ws_buffer_frames(s)?[0]),
         "ws_buffer_frame_b" => Ok(ws_buffer_frames(s)?[1]),
         "rest_encode_body" => rest_encode_body(s),
@@ -23,12 +26,9 @@ pub fn rest_future_size(s: &Scan) -> R<Fields> {
     Ok(vec![("rest_future_size".to_string(), rest_future(s)?.size as i64)])
 }
 
-/// `sym_bytes_static_clone`: bytes::Bytes STATIC_VTABLE.clone, by its SysV byte pattern
-/// (`mov rax, rdi; mov [rdi+8], rdx; mov [rdi+0x10], rcx; and/mov qword [rdi+0x18], 0; lea rcx, [rip+..]`).
-/// The Windows (PE) pattern is left out.
-fn bytes_static_clone(s: &Scan) -> R<u64> {
-    let head: &[u8] = b"\x48\x89\xf8\x48\x89\x57\x08\x48\x89\x4f\x10";
-    let zeros: [&[u8]; 2] = [b"\x48\x83\x67\x18\x00", b"\x48\xc7\x47\x18\x00\x00\x00\x00"];
+/// `sym_bytes_static_clone`: bytes::Bytes STATIC_VTABLE.clone, by its bytes: `head` (the first three
+/// fields stored), one of `zeros` (the fourth zeroed), `lea rcx, [rip+..]`.
+pub fn static_clone(s: &Scan, head: &[u8], zeros: [&[u8]; 2]) -> R<u64> {
     let t = s.img.text_bytes();
     let mut hits = Vec::new();
     for zero in zeros {
@@ -77,7 +77,7 @@ fn rest_encode_body(s: &Scan) -> R<u64> {
 
 /// `_callers(img, target)`: functions with a call (rel32 or GOT) to target; sites outside any
 /// function are skipped.
-fn callers(s: &Scan, target: u64) -> BTreeSet<u64> {
+pub fn callers(s: &Scan, target: u64) -> BTreeSet<u64> {
     s.call_sites(target).into_iter().filter_map(|x| s.lx_fn(x).map(|f| f.0)).collect()
 }
 
@@ -105,20 +105,19 @@ pub struct RestFuture {
 }
 
 /// `_rest_future`: libdiscord http client.rs's boxed request future vtable {drop, size, align, poll}.
-fn rest_future(s: &Scan) -> R<Arc<RestFuture>> {
+pub fn rest_future(s: &Scan) -> R<Arc<RestFuture>> {
     s.memo("_rest_future", || {
         let exe = one(s.funcs_referencing("rest gate: waiting out the route's pause")?.into_iter().map(|f| f.0), "rest executor")?;
         let captcha: BTreeSet<u64> = s.funcs_referencing("captcha: retry answered")?.into_iter().map(|f| f.0).collect();
         let poll = one(callers_upto(s, exe, &captcha, 3), "rest future poll")?;
-        // `want = img.base + poll`; base is 0 on ELF
         let secs = s.qword_sections();
         let mut hits = Vec::new();
-        for at in s.qword_hits(poll) {
+        for at in s.pointers_to(poll) {
             let (sec, _) = *secs.iter().find(|(a, n)| at >= *a && at < a + n).unwrap();
             if (at - sec) / 8 < 3 { continue; }
             let (size, align) = (s.qword(at - 16), s.qword(at - 8));
             if (0x1000..=0x10000).contains(&size) && (align == 8 || align == 16) {
-                hits.push((at - 24, s.qword(at - 24), size));
+                hits.push((at - 24, s.qword(at - 24).wrapping_sub(s.img.base()), size));
             }
         }
         let (vtable, drop, size) = one(hits, "rest future vtable")?;
