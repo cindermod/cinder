@@ -1948,7 +1948,11 @@ undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
 # whose backup is gone or whose place is taken; an install goes on with what is there.
 undo_extras() {
    undo=$state_dir/installer-undo
-   [ -f "$undo" ] || return 0
+   undo_lines >"$work/undo.lines"
+   if [ ! -s "$work/undo.lines" ]; then
+      [ -e "$undo" ] && act rm -f "$undo"
+      return 0
+   fi
    left=$work/undo.left
    : >"$left"
    # A remove that fails fails the restores of its path too (linux_mode writes the restore of the
@@ -1956,7 +1960,7 @@ undo_extras() {
    # would otherwise only be left in backup/ with no line pointing at it.
    not_removed=$work/undo.not-removed
    : >"$not_removed"
-   sed -n '1!G;h;$p' "$undo" | while IFS='	' read -r what a b; do
+   sed -n '1!G;h;$p' "$work/undo.lines" | while IFS='	' read -r what a b; do
       ue_rc=0
       case $what in
          remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
@@ -1978,8 +1982,34 @@ undo_extras() {
       printf '%s\n' "$undo" >"$work/undo.failed"
       if [ -z "$dry_run" ]; then sed -n '1!G;h;$p' "$left" >"$undo.new" && mv "$undo.new" "$undo"; fi
    else
-      act rm -f "$undo"
+      [ -e "$undo" ] && act rm -f "$undo"
    fi
+   return 0
+}
+
+# installer-undo's whole lines (a last one without its line end was cut off). It can be missing too, so
+# an uninstall adds those that belong there by what linux_mode makes: its `discord`, the user's own in
+# backup/ (which goes back after Cinder's is removed: first in the list) and the "Cinder" menu entry.
+# The same as linux.py's undo_lines.
+undo_lines() {
+   undo=$state_dir/installer-undo
+   ul=$work/undo.whole ul_t=$(printf '\t')
+   : >"$ul"
+   if [ -f "$undo" ]; then
+      if [ -n "$(tail -c 1 "$undo")" ]; then sed '$d' "$undo"; else cat "$undo"; fi |
+         grep -E "^(remove|restore)$ul_t[^$ul_t]+$ul_t[^$ul_t]+\$" >"$ul" || :
+   fi
+   ul_cmd=$bindir/discord ul_bak=$state_dir/backup/bin/discord ul_entry=$data_home/applications/dev.inimi.Cinder.desktop
+   if [ -n "${undo_all:-}" ] && there "$ul_bak" && ! grep -qF "restore$ul_t$ul_bak$ul_t" "$ul"; then
+      printf 'restore\t%s\t%s\n' "$ul_bak" "$ul_cmd"
+   fi
+   cat "$ul"
+   [ -n "${undo_all:-}" ] || return 0
+   undo_line_for "$ul_cmd" cinder-install
+   undo_line_for "$ul_entry" X-Cinder=true
+}
+undo_line_for() {
+   if [ ! -L "$1" ] && ours "$1" "$2" && ! grep -qF "remove$ul_t$1$ul_t" "$ul"; then printf 'remove\t%s\t%s\n' "$1" "$2"; fi
 }
 
 # After the steps: an undo line that failed (undo_extras) is said where the user sees it.
@@ -2105,7 +2135,9 @@ do_uninstall() {
    phoenix_leftovers
    find_phoenix
    show_facts
+   # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
+      { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
    remove_owned=
    if [ -n "$prev_owned" ] && [ -z "$keep_phoenix" ]; then
@@ -2146,13 +2178,23 @@ linux_uninstall() {
    fi
 }
 
+# Something of Discord's is still Cinder's: by its record, or, as that can be broken (cut off) or
+# missing, by a login item that opens Cinder. A record that is not whole counts as something left.
+mac_takeover_left() {
+   tl=$state_dir/takeover.json
+   grep -lF "$home/Applications/Cinder.app" "$home"/Library/LaunchAgents/com.discord.launcher*.plist >/dev/null 2>&1 && return 0
+   [ -e "$tl" ] || return 1
+   grep -qE '"(url_prev|dock|login_items)":|"enabled": *true' "$tl" 2>/dev/null && return 0
+   case $(tr -d ' \n\r\t' <"$tl" 2>/dev/null) in '{'*'}') return 1 ;; *) return 0 ;; esac
+}
+
 mac_uninstall() {
    ui="$home/Applications/Cinder.app/Contents/MacOS/CinderUI"
    set -- --uninstall --yes
    [ -n "$purge" ] && set -- "$@" --purge
    # (a failure ends the uninstall here: the app, its record and this script stay)
    if [ -x "$ui" ] || [ -n "$dry_run" ]; then act "$ui" "$@" || { fail_step; return 1; }
-   elif grep -qE '"(url_prev|dock|login_items)":|"enabled": true' "$state_dir/takeover.json" 2>/dev/null; then
+   elif mac_takeover_left; then
       echo "Discord's links, Dock tile or login item still belong to Cinder, and Cinder.app, which gives them back, is gone."
       echo "Install Cinder again (sh $(tilde_cmd "$state_dir/install.sh") --repair), then uninstall it. Nothing was deleted."
       fail_step; return 1

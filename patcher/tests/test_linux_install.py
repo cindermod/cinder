@@ -414,6 +414,49 @@ def test_uninstall_keeps_what_a_second_try_needs():
                 assert os.path.isfile(backup) == (how == "in the way") and says in err.getvalue()
 
 
+def test_a_lost_record_is_not_nothing_to_do():
+    """installer-undo missing or cut off: what linux_mode makes is found by itself. linux.json gone: saved
+    menu entries of any desktop id go back. Nothing of the user's goes with backup/."""
+    for undo in (None, "", "remove\t/x\nrestore\t/a\t/tmp/nowhere-cut"):
+        with temp_home() as h:
+            cmd = write(os.path.join(h.home, ".local", "bin", "discord"), "#!/bin/sh\n# cinder-install\n")
+            backup = write(os.path.join(h.root, "backup", "bin", "discord"), "# the user's own\n")
+            apps = linux.apps_dir()
+            entry = write(os.path.join(apps, "dev.inimi.Cinder.desktop"), "X-Cinder=true\n")
+            saved = write(os.path.join(h.root, "backup", "applications", "my.discord.desktop"), "Name=Mine\n")
+            write(os.path.join(apps, "my.discord.desktop"), linux.MARK + "\n")
+            write(os.path.join(h.root, "linux.json"), '{"desktop_id": "my.disc')
+            if undo is not None:
+                write(os.path.join(h.root, "installer-undo"), undo)
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.uninstall(h.root, purge=True, force=True)
+            assert open(cmd).read() == "# the user's own\n" and not os.path.exists(entry)
+            assert open(os.path.join(apps, "my.discord.desktop")).read() == "Name=Mine\n"
+            assert not os.path.exists(backup) and not os.path.exists(saved)
+
+
+def test_a_menu_entry_in_the_way_stops_the_uninstall():
+    with temp_home() as h:
+        apps = linux.apps_dir()
+        name = linux.desktop_files({})[0]
+        saved = write(os.path.join(h.root, "backup", "applications", name), "Name=Mine\n")
+        path = write(os.path.join(apps, name), "Name=Newer\n")
+        write(os.path.join(h.root, "settings.json"), "{}")
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                linux.uninstall(h.root, purge=True, force=True)
+            raise AssertionError("went on")
+        except SystemExit as e:
+            assert "not uninstalled yet" in str(e.code)
+        assert "something else is there now" in err.getvalue()
+        assert os.path.isfile(saved) and open(path).read() == "Name=Newer\n" and os.path.exists(os.path.join(h.root, "settings.json"))
+        os.remove(saved)                                      # the user keeps the newer one
+        with contextlib.redirect_stderr(io.StringIO()):
+            linux.uninstall(h.root, purge=True, force=True)
+        assert open(path).read() == "Name=Newer\n" and not os.path.exists(h.root)
+
+
 def test_choose_phoenix_among_several():
     """The layouts of install/tests/make_fixtures.py several_phoenix, which run_sh.sh gives
     install.sh find_phoenix: both pick the same install (the newest binary by whole seconds, ties

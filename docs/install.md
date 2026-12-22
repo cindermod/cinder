@@ -249,7 +249,10 @@ also fails the `restore` lines for the same path. `linux_mode` writes the restor
 `discord` before the remove of Cinder's, and undo runs last line first. Without this rule, the
 restore would see Cinder's file still there, drop its line, and leave the user's command only in
 `backup/`. When a line fails, the summary says why and what to do, naming `installer-undo` and
-`backup/`, and `install.sh` and `install.conf` stay too: run its `--uninstall` again afterwards. A `--purge`
+`backup/`, and `install.sh` and `install.conf` stay too: run its `--uninstall` again afterwards. The list can be missing or cut off:
+an uninstall also looks for what `linux_mode` makes (its `discord`, the user's own in `backup/`, the
+"Cinder" menu entry), and without a readable `linux.json` for saved menu entries of any desktop id. A menu
+entry that cannot be put back stops `linux.py --uninstall` before it deletes anything. A `--purge`
 that cannot delete a file goes on with the rest and names what it kept. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,

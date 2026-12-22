@@ -271,8 +271,15 @@ The installer's Uninstall runs `Cinder --takeover off` first (it also works on i
 - `takeover.json` then only records `"enabled": false`, so Repair / Update keeps it off. The
   installer's Uninstall deletes it, the backups and `stock-allowed`.
 
-When one of these cannot be put back (a read-only folder, something else in its place, a missing
-backup), the uninstall stops there and deletes nothing: Cinder.app, `takeover.json` and the backups
+A broken or missing `takeover.json` never means "nothing to do". Then what really points at Cinder
+counts: each of Discord's login items that opens Cinder goes back from its backup (without one it is
+pointed at Discord again, or removed when Discord is not installed), discord:// goes to Discord if it
+opens Cinder Link, and Cinder's Dock tile becomes Discord's. A broken file is kept as
+`takeover.json.broken` until the uninstall is through. The installer looks at the login items itself
+afterwards.
+
+When one of these cannot be put back (a read-only folder, something else or something unreadable in
+its place), the uninstall stops there and deletes nothing: Cinder.app, `takeover.json` and the backups
 are what a second try needs. The message names each thing and what to do about it. What did work
 leaves `takeover.json`, so the second try only does the rest. The same goes when Cinder.app is gone
 while the record still has something to give back: install Cinder again, then uninstall.

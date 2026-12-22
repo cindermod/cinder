@@ -940,20 +940,33 @@ def desktop_files(conf):
     return (f"{i}.desktop", f"{i}.url-handler.desktop") if i else ()
 
 
-def remove_desktop(root, names):
-    """Cinder's entries with these names go; the ones they replaced come back."""
+def remove_desktop(root, names, conf_lost=False):
+    """Cinder's entries with these names go; the ones they replaced come back. conf_lost: linux.json,
+    which knows the names, is gone or broken; then every saved entry and every one of Cinder's counts.
+    Returns the entries that could not be put back (their backup stays)."""
     apps = apps_dir()
     backup = os.path.join(root, "backup", "applications")
+    names, left = list(names), []
+    for d, ours in ((backup, lambda p: True), (apps, is_ours)) if conf_lost else ():
+        if os.path.isdir(d):
+            names += [n for n in sorted(os.listdir(d)) if n.endswith(".desktop") and n not in names and ours(os.path.join(d, n))]
     for name in names:
-        path = os.path.join(apps, name)
-        if is_ours(path):
-            os.remove(path)
-        saved = os.path.join(backup, name)
-        if os.path.isfile(saved):
-            shutil.move(saved, path)
-            log(f"restored {path}")
+        path, saved = os.path.join(apps, name), os.path.join(backup, name)
+        try:
+            if is_ours(path):
+                os.remove(path)
+            if os.path.isfile(saved):
+                if os.path.lexists(path):
+                    raise OSError(f"something else is there now: move it away to get your own back, or delete {saved} to keep it")
+                os.makedirs(apps, exist_ok=True)
+                shutil.move(saved, path)
+                log(f"restored {path}")
+        except OSError as e:
+            log(f"could not put back {path}: {e}")   # (is_ours reads a file it cannot open as not ours)
+            left.append(name)
     if names and shutil.which("update-desktop-database"):
         subprocess.call(["update-desktop-database", apps], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    return left
 
 
 def write_desktop(root, launcher, conf):
@@ -1085,11 +1098,13 @@ def undo_installer_extras(root):
     user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
     would otherwise only be left in backup/ with no line pointing at it.
     A line that fails stays in the file (the rest go), so its backup is not lost with the list;
-    returns those lines."""
+    returns those lines.
+    The list can be missing or cut off: what the installer writes is looked for itself too."""
     path = os.path.join(root, "installer-undo")
-    try:
-        lines = open(path).read().splitlines()
-    except OSError:
+    lines = undo_lines(root, path)
+    if not lines:
+        if os.path.lexists(path):
+            os.remove(path)
         return []
     failed, not_removed = [], set()
     for line in reversed(lines):
@@ -1126,9 +1141,35 @@ def undo_installer_extras(root):
         with open(path + ".new", "w") as f:
             f.write("".join(line + "\n" for line in failed))
         os.replace(path + ".new", path)
-    else:
+    elif os.path.lexists(path):
         os.remove(path)
     return failed
+
+
+def undo_lines(root, path):
+    """installer-undo's whole lines (a last one without its line end was cut off), and those that belong
+    there by what linux_mode of install.sh makes: its `discord` command, the user's own in backup/ (which
+    goes back after Cinder's is removed: first in the list) and the "Cinder" menu entry."""
+    try:
+        with open(path, errors="replace") as f:
+            text = f.read()
+    except OSError:
+        text = ""
+    lines = [line for line in text[:text.rfind("\n") + 1].splitlines()
+             if line.split("\t")[0] in ("remove", "restore") and len(line.split("\t")) == 3 and all(line.split("\t"))]
+    cmd = os.path.expanduser("~/.local/bin/discord")
+    saved = os.path.join(root, "backup", "bin", "discord")
+    if os.path.lexists(saved) and not any(line.startswith(f"restore\t{saved}\t") for line in lines):
+        lines.insert(0, f"restore\t{saved}\t{cmd}")
+    for target, marker in ((cmd, "cinder-install"), (os.path.join(apps_dir(), "dev.inimi.Cinder.desktop"), "X-Cinder=true")):
+        try:
+            with open(target, errors="replace") as f:
+                ours = not os.path.islink(target) and marker in f.read()
+        except OSError:
+            continue
+        if ours and not any(line.startswith(f"remove\t{target}\t") for line in lines):
+            lines.append(f"remove\t{target}\t{marker}")
+    return lines
 
 
 def uninstall(root, purge, force):
@@ -1149,8 +1190,12 @@ def uninstall(root, purge, force):
     if keep:
         log(f"could not put back everything the installer changed: see {os.path.join(root, 'installer-undo')} "
             f"(the originals are in {os.path.join(root, 'backup')})")
-    remove_desktop(root, desktop_files(conf))
+    if remove_desktop(root, desktop_files(conf), conf_lost=not conf):   # only this program can: it stays
+        sys.exit("cinder: not uninstalled yet: a menu entry of Discord's could not be put back (above). "
+                 "Then uninstall again. Settings, backups and Cinder itself were not deleted.")
     launcher = launcher_path(conf)
+    if not conf and not os.path.isfile(launcher):
+        launcher = shutil.which("cinder") or launcher
     if os.path.isfile(launcher) and "linux.py --install" in open(launcher).read():
         os.remove(launcher)
         log(f"removed {launcher}")

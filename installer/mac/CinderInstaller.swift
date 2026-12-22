@@ -220,10 +220,32 @@ func takeoverChoice() -> Bool? {
 
 func takeoverEnabled() -> Bool { takeoverChoice() ?? false }
 
-/// Something of Discord's is still Cinder's, by the record (mac_takeover.py takeover_off empties it).
+/// Discord's login items (LaunchAgents com.discord.launcher*.plist) that open Cinder now.
+func loginItemsTaken() -> [String] {
+    let dir = home + "/Library/LaunchAgents"
+    let names = (try? fm.contentsOfDirectory(atPath: dir)) ?? []
+    return names.filter { n in
+        guard n.hasPrefix("com.discord.launcher"), n.hasSuffix(".plist"),
+              let d = NSDictionary(contentsOfFile: dir + "/" + n),
+              let args = d["ProgramArguments"] as? [Any] else { return false }
+        return args.contains { ($0 as? String).map { $0 == installedApp || $0 == installedApp + "/" } ?? false }
+    }
+}
+
+/// discord:// opens Cinder Link now.
+func linksTaken() -> Bool {
+    guard let u = URL(string: "discord://"), let app = NSWorkspace.shared.urlForApplication(toOpen: u) else { return false }
+    return Bundle(url: app)?.bundleIdentifier == "dev.inimi.cinder.link"
+}
+
+/// Something of Discord's is still Cinder's: by the record (mac_takeover.py takeover_off empties it), or,
+/// as a record can be broken or missing, by what really points at Cinder. A record that cannot be read
+/// counts as something left.
 func takeoverLeft() -> Bool {
+    if !loginItemsTaken().isEmpty || linksTaken() { return true }
+    guard exists(takeoverState) else { return false }
     guard let d = try? Data(contentsOf: URL(fileURLWithPath: takeoverState)),
-          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return true }
     return o["enabled"] as? Bool == true || ["url_prev", "dock", "login_items"].contains { o[$0] != nil }
 }
 
@@ -408,12 +430,15 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     var failed: [String] = []
     // First, and nothing is removed before it worked: only the installed Cinder can give these back,
     // from its record (takeover.json) and backups (takeover/), all of which go below.
-    // Only when it was ever switched on: an older Cinder has no --takeover.
-    if exists(cinderExe) && (exists(takeoverState) || exists(agentPlist)) {
+    // Only when there is a sign it was ever switched on: an older Cinder has no --takeover.
+    let backups = cinderHome + "/takeover"
+    if exists(cinderExe) && (exists(takeoverState) || exists(agentPlist) || exists(backups) || takeoverLeft()) {
         let (ok, out) = setTakeover(false)
-        if !ok {
+        let still = loginItemsTaken()   // an older Cinder does not look when its record is broken
+        if !ok || !still.isEmpty {
             let lines = out.split(separator: "\n").map(String.init)
-            let left = lines.filter { $0.hasPrefix("! ") }.map { String($0.dropFirst(2)) }
+            var left = lines.filter { $0.hasPrefix("! ") }.map { String($0.dropFirst(2)) }
+            if ok { for n in still { left.append("login item \(n) still opens Cinder: turn \"open at login\" off in Discord") } }
             return "!Cinder is still installed: not everything could be given back to Discord.\n"
                 + (left.isEmpty ? lines : left).map { "- " + $0 }.joined(separator: "\n")
                 + "\nThen uninstall again. Nothing was deleted."
@@ -428,7 +453,7 @@ func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Removing Cinder...")
     removeFromDock()
     for p in [installedApp, buildsDir, progressPath, cinderHome + "/install.tmp", cinderHome + "/install.old",
-              cinderHome + "/takeover", cinderHome + "/stock-allowed", takeoverState]
+              backups, cinderHome + "/stock-allowed", takeoverState, takeoverState + ".broken"]
         where exists(p) {
         do { try fm.removeItem(atPath: p) } catch { failed.append(p) }
     }

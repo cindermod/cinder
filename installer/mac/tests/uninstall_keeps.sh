@@ -28,4 +28,16 @@ check() {   # NAME TEXT
 check "a restore that failed: everything stays" "- login item a.plist: its backup is gone"
 rm "$app/Contents/MacOS/Cinder"; before=$(cd "$h" && find . -type f | sort)
 check "Cinder.app incomplete, things still to give back: everything stays" "Install Cinder again"
+# no record, or a broken one, but a login item that opens Cinder: something is left
+mkdir -p "$h/Library/LaunchAgents"; item=$h/Library/LaunchAgents/com.discord.launcher.stable.plist
+/usr/bin/plutil -create xml1 "$item"; /usr/bin/plutil -insert ProgramArguments -json "[\"/usr/bin/open\", \"-a\", \"$app\"]" "$item"
+for how in missing cut; do
+   if [ $how = missing ]; then rm "$c/takeover.json"; else printf '{"enabled": tr' >"$c/takeover.json"; fi
+   before=$(cd "$h" && find . -type f | sort)
+   check "the record is $how, Cinder.app incomplete: everything stays" "Install Cinder again"
+done
+# an installed Cinder from before this rule, which says all is well when it cannot read its record
+printf '#!/bin/sh\nexit 0\n' >"$app/Contents/MacOS/Cinder"; chmod +x "$app/Contents/MacOS/Cinder"
+before=$(cd "$h" && find . -type f | sort)
+check "the login item still opens Cinder afterwards: everything stays" "still opens Cinder"
 exit $fail

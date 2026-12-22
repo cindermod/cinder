@@ -272,7 +272,7 @@ def test_takeover_off_records_the_choice(tmp_path, monkeypatch):
     assert tk.load_state() == {"enabled": False}   # off, not "never chosen"
 
 
-RESTORE = tk.login_items_restore
+RESTORE, TAKEN = tk.login_items_restore, tk.login_items_taken
 
 
 class Mac:
@@ -297,7 +297,11 @@ class Mac:
             "set_url_handler": self.set_handler, "dock_item_path": self.dock_item, "dock_read": lambda: self.dock, "dock_write": lambda d: True,
         }.items():
             monkeypatch.setattr(tk, name, value)
-        monkeypatch.setattr(tk, "login_items_restore", lambda state, app: RESTORE(state, app, self.agents))
+        monkeypatch.setattr(tk, "login_items_restore", lambda state, app: RESTORE(state, app, self.agents, self.backups, (self.discord,)))
+        taken = TAKEN
+        monkeypatch.setattr(tk, "login_items_taken", lambda app, agents=self.agents, **k: taken(app, agents, **k))
+        monkeypatch.setattr(tk, "BACKUP_DIR", self.backups)
+        monkeypatch.setattr(tk, "INSTALLED_APP", self.app)
         state = {"enabled": True, "app": self.app, "url_prev": "com.example.browser",
                  "dock": tk.pack({"index": 0, "item": tile(self.discord)})}
         tk.login_items_apply(state, self.app, (self.discord,), self.agents, self.backups)
@@ -315,7 +319,7 @@ class Mac:
         ok, lines = tk.takeover_off()
         bad = [line for line in lines if line.startswith("! ")]
         assert ok == (not left) == (not bad), lines
-        assert set(tk.load_state()) - {"app"} == {"enabled", *left} and not tk.load_state()["enabled"]
+        assert set(tk.load_state()) - {"app", "lost"} == {"enabled", *left} and not tk.load_state()["enabled"]
         return bad
 
     def finish(self):
@@ -356,20 +360,24 @@ def test_a_read_only_login_items_folder(tmp_path, monkeypatch):
     m.finish()
 
 
-def test_a_missing_login_item_backup_is_not_done(tmp_path, monkeypatch):
-    m = Mac(tmp_path, monkeypatch)
+def test_a_login_item_without_its_backup_starts_discord_again(tmp_path, monkeypatch):
+    for damage in (os.remove, lambda p: open(p, "wb").close()):
+        m = Mac(tmp_path / damage.__name__.strip("<>"), monkeypatch)
+        damage(m.backup)
+        m.off()
+        assert plistlib.load(open(m.plist, "rb")) == plistlib.loads(m.original)
+    m = Mac(tmp_path / "no-discord", monkeypatch)           # nothing it could start: it goes
     os.remove(m.backup)
-    assert "its backup is gone" in m.off("login_items")[0]
-    with open(m.plist, "wb") as f:                          # the user switches it off and on in Discord
-        f.write(m.original)
-    m.finish()
+    os.rmdir(m.discord)
+    m.off()
+    assert not os.path.exists(m.plist)
 
 
 def test_something_in_the_way_of_the_login_item(tmp_path, monkeypatch):
     m = Mac(tmp_path, monkeypatch)
     os.remove(m.plist)
     os.mkdir(m.plist)
-    assert "something else is at" in m.off("login_items")[0] and os.path.isfile(m.backup)
+    assert "something else" in m.off("login_items")[0] and os.path.isfile(m.backup)
     os.rmdir(m.plist)
     m.off()                                                 # gone, as when Discord removed it: nothing to do
 
@@ -400,6 +408,74 @@ def test_a_dock_that_cannot_be_changed(tmp_path, monkeypatch):
     m.off("dock")
     monkeypatch.setattr(tk, "dock_read", lambda: {"persistent-apps": [tile(m.discord)]})   # done by hand
     m.finish()
+
+
+def lose(how):
+    """takeover.json gone, cut off, or saying nothing of what was taken over."""
+    if how == "missing":
+        os.remove(tk.STATE_PATH)
+    else:
+        text = open(tk.STATE_PATH).read()
+        with open(tk.STATE_PATH, "w") as f:
+            f.write({"cut off": text[:len(text) // 2], "empty": "", "a list": "[]", "off already": '{"enabled": false}',
+                     "just begun": '{"enabled": true}'}[how])
+
+
+def test_a_lost_record_is_not_nothing_to_do(tmp_path, monkeypatch):
+    for how in ("missing", "cut off", "empty", "a list", "just begun"):
+        m = Mac(tmp_path / how, monkeypatch)
+        lose(how)
+        m.finish()                                          # the login item from its backup, the links to Discord
+        assert m.handler == tk.DISCORD_ID and tk.dock_paths(m.dock) == [m.discord]
+        assert tk.load_state() == {"enabled": False}
+
+
+def test_a_lost_record_with_only_the_login_item_left(tmp_path, monkeypatch):
+    # The reviewer's case: the links are Discord's again, a backup and a login item pointing at Cinder remain
+    for how in ("missing", "cut off", "off already"):
+        for backup in (True, False):
+            m = Mac(tmp_path / f"{how} {backup}", monkeypatch)
+            m.handler, m.dock = "com.hnc.discord", {"persistent-apps": [tile(m.discord)]}
+            lose(how)
+            if not backup:
+                os.remove(m.backup)
+                os.rmdir(m.backups)
+            m.off()
+            assert plistlib.load(open(m.plist, "rb")) == plistlib.loads(m.original)
+
+
+def test_a_lost_record_that_cannot_be_put_right_is_not_done(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    lose("cut off")
+
+    def denied(path, data):
+        raise PermissionError(13, "Permission denied", path)
+    real = tk._write_plist_file
+    monkeypatch.setattr(tk, "_write_plist_file", denied)
+    monkeypatch.setattr(tk, "dock_read", lambda: None)
+    m.refuses = (tk.DISCORD_ID,)
+    assert len(m.off("login_items")) == 3 and os.path.isfile(m.backup) and os.path.isfile(tk.STATE_PATH + ".broken")
+    monkeypatch.setattr(tk, "_write_plist_file", real)
+    monkeypatch.setattr(tk, "dock_read", lambda: m.dock)
+    m.refuses = ()
+    m.finish()
+    m = Mac(tmp_path / "unreadable", monkeypatch)            # what cannot be read is not ours: said, left alone
+    lose("missing")
+    with open(m.plist, "wb") as f:
+        f.write(b"bplist00 cut")
+    assert "cannot be read" in m.off("login_items")[0] and open(m.plist, "rb").read() == b"bplist00 cut"
+
+
+def test_never_switched_on_has_nothing_to_give_back(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    lose("missing")
+    os.remove(m.backup)
+    os.rmdir(m.backups)
+    with open(m.plist, "wb") as f:
+        f.write(m.original)
+    m.handler = "com.hnc.discord"                           # and Cinder's own tile in the Dock, the user's choice
+    m.off()
+    assert tk.dock_paths(m.dock) == [m.app] and open(m.plist, "rb").read() == m.original
 
 
 def test_dock_write_writes_again_when_the_dock_puts_its_tiles_back(monkeypatch):

@@ -42,6 +42,25 @@ if [ "$(uname -s)" = Linux ]; then
    says "$cmd was yours before Cinder, but its backup is gone ($bak): put it back yourself"
    printf '#!/bin/sh\n# put back\n' >"$cmd"; finished "# put back"
 
+   # the record itself is missing, or cut off: what is really there counts
+   for how in missing cut empty; do
+      case="the record is $how"; home_with "rec-$how"
+      printf '[Desktop Entry]\nX-Cinder=true\n' >"$tmp/entry"; mkdir -p "$h/.local/share/applications"
+      cp "$tmp/entry" "$h/.local/share/applications/dev.inimi.Cinder.desktop"
+      case $how in
+         missing) rm "$d/installer-undo" ;;
+         cut) printf 'remove\t%s\tcinder-install\nrestore\t%s\t%s' "$cmd" "$bak" "$h/.local/bi" >"$d/installer-undo" ;;
+         empty) : >"$d/installer-undo" ;;
+      esac
+      uninstall "$script"
+      [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$bak" ] && [ ! -e "$h/.local/bi" ] && [ ! -e "$h/.local/share/applications/dev.inimi.Cinder.desktop" ] && [ ! -e "$d/installer-undo" ]
+      ok $? "$case: everything is back"
+   done
+   case="the whole record of the install is gone"; home_with conf; rm -rf "$d/install.conf" "$d/installer-undo" "$d/app"
+   uninstall "$script"; [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: still something to do, and done"
+   case="never installed"; h=$tmp/never; d=$h/.local/share/cinder; mkdir -p "$h/.local/bin"; printf '#!/bin/sh\n# mine\n' >"$h/.local/bin/discord"
+   uninstall "$script"; says "Nothing to do"; [ -f "$h/.local/bin/discord" ]; ok $? "$case: nothing is touched"
+
    case="nothing wrong"; home_with fine; uninstall "$script"
    [ "$(sed -n 2p "$cmd")" = "# the user's own" ] && [ ! -e "$d/installer-undo" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: back, and the script is gone"
 fi
@@ -61,5 +80,12 @@ rm "$ui"; printf '{\n  "enabled": false,\n  "url_prev": null\n}' >"$s/takeover.j
 case="macOS, the app is gone"; mac "$h"; [ $? != 0 ] && [ -f "$s/takeover.json" ]; ok $? "$case: the uninstall stops, the record stays"; says "Install Cinder again"
 printf '{\n  "enabled": false\n}' >"$s/takeover.json"
 case="macOS, nothing left to give back"; mac "$h"; ok $? "$case: it goes on"
+for how in '{"enabled": fal' ''; do
+   printf '%s' "$how" >"$s/takeover.json"
+   case="macOS, the app is gone and the record is cut off ($how)"; mac "$h"; [ $? != 0 ]; ok $? "$case: the uninstall stops"
+done
+rm "$s/takeover.json"; case="macOS, no record and nothing taken"; mac "$h"; ok $? "$case: it goes on"
+mkdir -p "$h/Library/LaunchAgents"; printf '<string>%s/Applications/Cinder.app</string>\n' "$h" >"$h/Library/LaunchAgents/com.discord.launcher.stable.plist"
+case="macOS, no record but the login item opens Cinder"; mac "$h"; [ $? != 0 ]; ok $? "$case: the uninstall stops"
 echo "$fail failed"
 [ "$fail" = 0 ]

@@ -558,13 +558,31 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
     return changed
 
 
-def login_items_restore(state, app, agents=LAUNCH_AGENTS):
+def login_items_taken(app, agents=LAUNCH_AGENTS, unreadable=False):
+    """Discord's login items that point at Cinder now, whatever the record says; unreadable: those that
+    cannot be read too."""
+    try:
+        names = sorted(os.listdir(agents))
+    except OSError:
+        return []
+    found = [(n, _read_plist(os.path.join(agents, n))) for n in names
+             if n.startswith(DISCORD_AGENT_PREFIX) and n.endswith(".plist")]
+    return [n for n, d in found if points_at(d, app) or (unreadable and d is None)]
+
+
+def login_items_restore(state, app, agents=LAUNCH_AGENTS, backups=BACKUP_DIR, hosts=STOCK_HOSTS):
     """Put Discord's login items back, only where they still point at Cinder (if Discord removed
-    or rewrote one meanwhile, that stays). Returns (names restored, what could not be done); an item
-    that could not be restored stays in state, for the next try."""
+    or rewrote one meanwhile, that stays): those in the record and any other that points there.
+    Without its backup an item is pointed at Discord again, or removed when Discord is not installed.
+    Returns (names restored, what could not be done); an item that could not be restored stays in
+    state, for the next try."""
     restored, problems, left = [], [], {}
-    for name, rec in (state.get("login_items") or {}).items():
-        path, backup = os.path.join(agents, name), rec.get("backup") or ""
+    rec = state.get("login_items")
+    rec = {n: r for n, r in rec.items() if isinstance(r, dict)} if isinstance(rec, dict) else {}
+    for name in login_items_taken(app, agents, unreadable=bool(state.get("lost"))):
+        rec.setdefault(name, {"backup": os.path.join(backups, name)})
+    for name, r in rec.items():
+        path, backup = os.path.join(agents, name), r.get("backup") or ""
         if not os.path.lexists(path):
             continue
         d = _read_plist(path)
@@ -572,16 +590,23 @@ def login_items_restore(state, app, agents=LAUNCH_AGENTS):
             continue
         try:
             if d is None:
-                raise OSError(f"something else is at {path}: move it away")
-            if not os.path.isfile(backup):
-                raise OSError(f"its backup is gone ({backup}): turn Discord's own \"open at login\" setting off "
-                              "and on again")
-            with open(backup, "rb") as f:
-                _write_plist_file(path, f.read())
+                raise OSError(f"{path} cannot be read or is something else: move it away")
+            old = _read_plist(backup)
+            if old is not None and not points_at(old, app):
+                with open(backup, "rb") as f:
+                    _write_plist_file(path, f.read())
+            else:
+                host = next((h for h in hosts if os.path.isdir(h)), None)
+                if host is None:
+                    os.remove(path)
+                    continue
+                old = dict(d, ProgramArguments=[host if isinstance(a, str) and a.rstrip("/") == app.rstrip("/") else a
+                                                for a in d["ProgramArguments"]])
+                _write_plist_file(path, plistlib.dumps(old))
             restored.append(name)
         except OSError as e:
             problems.append(f"login item {name}: {e}")
-            left[name] = rec
+            left[name] = r
     if left:
         state["login_items"] = left
     else:
@@ -674,7 +699,9 @@ def takeover_off(app=None):
     and the uninstaller removes nothing before this is ok (CinderInstaller.swift doUninstall)."""
     lines, bad = [], []
     state = load_state()
-    app = (app or state.get("app") or INSTALLED_APP).rstrip("/")
+    app = str(app or state.get("app") or INSTALLED_APP).rstrip("/")
+    if record_lost(state, app):   # then what points at Cinder now is all there is to go by
+        state["lost"] = True
     agent_stop()
     try:
         os.remove(AGENT_PATH)
@@ -689,9 +716,9 @@ def takeover_off(app=None):
     if links and os.path.isdir(os.path.join(app, LINK_REL)):   # (else they still open Cinder, not nothing)
         _run([LSREGISTER, "-u", os.path.join(app, LINK_REL)])   # no Cinder Link left to pick
 
-    if state.get("dock"):
+    if state.get("dock") or state.get("lost"):
         if _dock_restore_now(state, app, lines):
-            state.pop("dock")
+            state.pop("dock", None)
         else:
             bad.append("Dock: could not put Discord's tile back: drag Discord into the Dock yourself")
     restored, problems = login_items_restore(state, app)
@@ -701,8 +728,32 @@ def takeover_off(app=None):
     # The choice stays recorded ("off" is not "never chosen", which the installer ticks by
     # default). What is left to undo is kept only if something could not be undone.
     state["enabled"] = False
+    if state.get("lost") and not load_state() and os.path.isfile(STATE_PATH):
+        try:
+            os.replace(STATE_PATH, STATE_PATH + ".broken")
+        except OSError:
+            pass
     save_state(state if bad else {"enabled": False})
     return not bad, lines + ["! " + b for b in bad]
+
+
+def record_lost(state, app):
+    """True when takeover.json does not say what was taken over although something was: it is there but
+    cannot be read, or it is missing (or says "never") while a backup, the watcher's plist, a login item
+    or the links are still Cinder's. A broken or missing record is never "nothing to do"."""
+    if state.get("lost"):
+        return True
+    if any(k in state for k in ("url_prev", "dock", "login_items")):
+        return False
+    if not state and os.path.lexists(STATE_PATH):
+        return True
+    if state.get("enabled") is False:
+        return bool(login_items_taken(app))
+    try:
+        linked = (url_handler() or "").lower() == LINK_ID
+    except OSError:
+        linked = False
+    return bool(linked or os.path.lexists(AGENT_PATH) or os.path.isdir(BACKUP_DIR) or login_items_taken(app))
 
 
 def _links_restore(state, lines, bad):
@@ -712,12 +763,12 @@ def _links_restore(state, lines, bad):
         try:
             return (url_handler() or "").lower()
         except OSError:
-            return LINK_ID if "url_prev" in state else ""   # not known: not done
+            return LINK_ID if "url_prev" in state or state.get("lost") else ""   # not known: not done
     if now() != LINK_ID:
         state.pop("url_prev", None)
         return True
     rc = None
-    for prev in dict.fromkeys((state.get("url_prev") or DISCORD_ID, DISCORD_ID)):
+    for prev in dict.fromkeys((str(state.get("url_prev") or DISCORD_ID), DISCORD_ID)):
         try:
             rc = set_url_handler(prev)
         except OSError as e:
@@ -736,14 +787,20 @@ def _links_restore(state, lines, bad):
 
 
 def _dock_restore_now(state, app, lines):
-    """Discord's Dock tile back (or already there). False: not done."""
-    domain, saved = dock_read(), unpack(state["dock"])
+    """Discord's Dock tile back (or already there). False: not done. Without a readable record of it,
+    Cinder's tile becomes Discord's."""
+    domain, saved = dock_read(), unpack(state.get("dock") or "")
     if domain is None:
         return False
     items = domain.get("persistent-apps") or []
+    if not (isinstance(saved, dict) and isinstance(saved.get("item"), dict)):
+        host = next((h for h in STOCK_HOSTS if os.path.isdir(h)), None)
+        if host is None or app not in dock_paths(domain):
+            return True   # nothing of Cinder's to turn back (the uninstall removes Cinder's own tile)
+        saved = {"index": len(items), "item": dock_tile(host, "Discord", DISCORD_ID)}
     new = dock_restore(items, saved, app, STOCK_HOSTS)
-    if new == items:   # Discord is there already, or the record cannot be read
-        return bool(saved) or any(dock_item_path(i) in STOCK_HOSTS for i in items)
+    if new == items:   # Discord is there already
+        return True
     domain["persistent-apps"] = new
     if not dock_write(domain):
         return False
