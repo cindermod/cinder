@@ -3,9 +3,12 @@ stage (launcher/updater.py new_stage, clean_stages). Temp folders and a fake web
 Run with `python -m pytest launcher/tests`.
 """
 import os, sys
+from pathlib import Path
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from test_updater import TAG, Home, Web, updater  # noqa: E402
+from test_updater import TAG, Home, Web, _staged_home, updater  # noqa: E402
 
 
 def listing(h):
@@ -17,6 +20,42 @@ def staged_015(h):
     updater.stage(h.paths, w.manifest, TAG, w.open)
     assert updater.staged(h.paths, "0.15.0") and listing(h) == ["0.15.0"]
     return w
+
+
+@pytest.mark.parametrize("entry", ["tick", "_apply"])
+@pytest.mark.parametrize("change", [
+    "0.16.0+abc", "0.15.0+abc", "app/vpcore.dll", "app/Cinder.exe", "install.ps1",
+    "app/version.txt", "app/_internal/extra.txt",
+])
+def test_stale_or_damaged_stage_cannot_run(entry, change):
+    # Stage 0.15.0+def while 0.14.0 is installed. A separate install or damage can
+    # happen before the watcher hands off, or between handoff and the actual swap.
+    h, w = _staged_home()
+    stage = Path(h.paths.stage("0.15.0"))
+    if change.startswith("0."):
+        (Path(h.paths.app) / "version.txt").write_text(change, encoding="utf-8")
+        h.record["version"] = change
+        updater.write_json(h.paths.record, h.record)
+    elif change.endswith("extra.txt"):
+        (stage / change).write_bytes(b"unexpected")
+    else:
+        target = stage / change
+        original = target.read_bytes()
+        target.write_bytes(original[:-1] + b"X")  # same size, different content
+        assert target.read_bytes() != original
+
+    installed = updater.installed_build(h.paths)
+    if entry == "tick":
+        result = h.tick(w, now=h.state()["checked_at"] + 1)  # no new check due
+        assert h.started == [] and result is None
+    else:
+        runs = []
+        code, busy = updater._apply(h.paths, "0.15.0", lambda cmd: runs.append(cmd) or 0, {}, "2.0.7")
+        assert not runs and code != 0 and not busy
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+    assert updater.installed_build(h.paths) == updater.read_json(h.paths.record)["version"] == installed
+    assert h.read("install.ps1") == b"# install.ps1 old"
+    assert not os.path.exists(h.paths.prev)
 
 
 def test_a_wrong_checksum_leaves_no_folder():
@@ -206,3 +245,177 @@ def test_failed_final_rename_cannot_erase_a_release_ending_in_old():
             raise AssertionError("swap should fail")
     assert listing(h) == [base + ".old"]
     assert updater.staged(h.paths, base + ".old")
+
+
+@pytest.mark.parametrize("damage", ["empty", "receipt", "legacy", "unknown", "bad encoding"])
+def test_failed_checks_leave_the_installed_app_and_a_fresh_download_can_recover(damage):
+    h, w = _staged_home()
+    stage = Path(h.paths.stage("0.15.0"))
+    receipt = stage / "staged.json"
+    version = Path(h.paths.app) / "version.txt"
+    if damage == "empty":
+        (stage / "app/vpcore.dll").write_bytes(b"")
+    elif damage == "receipt":
+        receipt.write_bytes(receipt.read_bytes() + b" ")
+    elif damage == "legacy":
+        st = h.state()
+        st.pop("stage_sha256")
+        updater.save_state(h.paths, st)
+        old = updater.read_json(receipt)
+        old.pop("payload")
+        updater.write_json(receipt, old)
+    else:
+        version.write_bytes(b"unknown" if damage == "unknown" else b"\xff")
+    assert updater._apply(h.paths, "0.15.0", lambda cmd: pytest.fail(str(cmd)), {}, "2.0.7") == (1, False)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old"
+    if damage == "legacy":
+        assert "installer" in h.state()["error"].lower()
+    if damage in ("unknown", "bad encoding"):
+        assert not h.state().get("wanted")
+        return
+    w.asked.clear()
+    h.request("check")
+    assert h.tick(w) == "exit" and len(w.asked) == 4
+    assert (stage / "app/vpcore.dll").read_bytes() == w.files["vpcore-windows-x86_64.dll"]
+
+
+@pytest.mark.parametrize("current", ["0.16.0+abc", "0.15.0+manual", "0.14.5+manual"])
+@pytest.mark.parametrize("entry", ["watcher", "applier"])
+def test_manual_install_supersedes_stale_rollback(current, entry):
+    h, w = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
+    updater.save_state(h.paths, st)
+    (Path(h.paths.app) / "version.txt").write_text(current, encoding="utf-8")
+    if entry == "watcher":
+        assert h.tick(w, now=st["checked_at"] + 1) is None and not h.started
+    else:
+        assert updater._finish_rollback(h.paths, "0.15.0") == 1
+    assert updater.installed_build(h.paths) == current
+    assert h.state()["state"] == "idle" and "applying" not in h.state()
+    assert h.read("app.prev", "Cinder.exe") == b"MZ Cinder old"
+
+
+def test_recovery_never_starts_a_changed_launcher():
+    h, w = _staged_home()
+    updater.swap_in(h.paths, "0.15.0")
+    st = h.state()
+    st.update(state="applying", applying={"version": "0.15.0", "from": "0.14.0+abc", "swapped": True})
+    updater.save_state(h.paths, st)
+    (Path(h.paths.stage("0.15.0")) / "app/Cinder.exe").write_bytes(b"")
+    assert h.tick(w) is None and not h.started
+    assert h.state()["state"] == "rollback-pending" and "repair" in h.state()["error"]
+
+
+def test_recheck_refreshes_compatibility_of_the_same_build():
+    h, _ = _staged_home()
+    h.request("check")
+    assert h.tick(Web(discord=["2.0.7", "2.0.8"]), discord="2.0.8") == "exit"
+    assert "2.0.8" in updater.staged_latest(h.paths, h.state())["discord_builds"]
+
+
+def test_applier_refuses_another_build_after_an_approved_handoff():
+    h, _ = _staged_home()
+    st = h.state()
+    st.update(mode="notify", wanted=True, wanted_for=updater.approval_of(st, "2.0.7"))
+    updater.save_state(h.paths, st)
+    w = Web(build="0.15.0+other")
+    updater.check(h.paths, dict(h.cfg, updates="notify"), h.record, "2.0.7", w.open)
+    updater.stage(h.paths, w.manifest, TAG, w.open)
+    assert updater._apply(h.paths, "0.15.0", lambda cmd: pytest.fail(str(cmd)), {}, "2.0.7") == (1, False)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and not h.state().get("wanted")
+
+
+def test_copy_checked_before_swap(monkeypatch):
+    h, _ = _staged_home()
+    real = updater.shutil.copytree
+
+    def corrupt(src, dst, *args, **kwargs):
+        result = real(src, dst, *args, **kwargs)
+        if dst == h.paths.app + ".new":
+            (Path(dst) / "vpcore.dll").write_bytes(b"")
+        return result
+
+    monkeypatch.setattr(updater.shutil, "copytree", corrupt)
+    assert updater._apply(h.paths, "0.15.0", lambda cmd: pytest.fail(str(cmd)), {}, "2.0.7") == (1, False)
+    assert h.read("app", "Cinder.exe") == b"MZ Cinder old" and not os.path.exists(h.paths.prev)
+
+
+def test_an_installer_changed_during_the_build_does_not_replace_the_saved_copy():
+    h, _ = _staged_home()
+
+    def build(cmd):
+        (Path(h.paths.stage("0.15.0")) / "install.ps1").write_bytes(b"")
+        return 0
+
+    assert updater._apply(h.paths, "0.15.0", build, {}, "2.0.7") == (0, False)
+    assert h.read("install.ps1") == b"# install.ps1 old"
+
+
+def test_unreadable_version_never_uses_stale_registry(monkeypatch):
+    h, w = _staged_home()
+    real = open
+
+    def locked(path, *args, **kwargs):
+        if path == os.path.join(h.paths.app, "version.txt"):
+            raise PermissionError
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(updater, "open", locked, raising=False)
+    monkeypatch.setattr(updater, "display_version", lambda: "0.14.0+abc")
+    assert h.tick(w) is None and not h.started and h.state()["state"] == "idle"
+
+
+@pytest.mark.parametrize("build", ["0.13.0+old", "invalid"])
+def test_build_id_must_match_the_release(build):
+    h = Home()
+    assert h.tick(Web(build=build)) is None and not h.started
+    assert h.state()["state"] == "failed" and not listing(h)
+
+
+def test_killed_download_retries_at_the_failure_interval(monkeypatch):
+    h, w = Home(), Web()
+
+    def interrupt(*args):
+        raise KeyboardInterrupt
+
+    h.request("check")
+    with monkeypatch.context() as m, pytest.raises(KeyboardInterrupt):
+        m.setattr(updater, "_stage_windows", interrupt)
+        h.tick(w, now=1000)
+    updater.clean_stages(h.paths)
+    assert h.tick(w, now=1000 + updater.RETRY_EVERY - 1) is None
+    assert h.tick(w, now=1000 + updater.RETRY_EVERY) == "exit"
+
+
+def test_live_download_keeps_requests_for_the_next_watcher_round():
+    h, w = Home(), Web()
+    updater.save_state(h.paths, {"state": "downloading"})
+    h.request("check")
+    with updater.file_lock(os.path.join(h.paths.home, "update-stage.lock")):
+        assert h.tick(w) is None and not w.asked
+    assert h.state()["state"] == "downloading" and os.path.exists(h.paths.request)
+    assert h.tick(w) == "exit"
+
+
+@pytest.mark.parametrize("when", ["copy", "build"])
+def test_manual_install_during_a_slow_update_stays_installed(when, monkeypatch):
+    h, _ = _staged_home()
+    version = Path(h.paths.app) / "version.txt"
+    real = updater.shutil.copytree
+
+    def copy(src, dst, *args, **kwargs):
+        result = real(src, dst, *args, **kwargs)
+        if when == "copy" and dst == h.paths.app + ".new":
+            version.write_text("0.16.0+manual", encoding="utf-8")
+        return result
+
+    def build(cmd):
+        assert when == "build"
+        version.write_text("0.16.0+manual", encoding="utf-8")
+        return 1
+
+    monkeypatch.setattr(updater.shutil, "copytree", copy)
+    assert updater._apply(h.paths, "0.15.0", build, {}, "2.0.7") == (1, False)
+    assert updater.installed_build(h.paths) == "0.16.0+manual"

@@ -220,10 +220,18 @@ next check, so it cannot keep the watcher busy.
 
 The order is fixed, and each step can fail without leaving the user without Discord:
 
-1. **Stage** (Discord may be running): download and check the files into
-   `updates/<version>/`; unpack there; write `staged.json` last. A half-written stage has no
-   `staged.json` and is deleted at watcher start or by the next stage.
-2. **Wait** until no Discord started by Cinder is running (or a `restart` request).
+1. **Stage** while Discord is running. The Windows watcher checks the downloads in
+   `updates/.new-<version>/`, unpacks them and records every app file and `install.ps1`
+   in `staged.json`. It publishes the folder as `updates/<version>/` and saves the receipt's
+   SHA-256 in `update.json`. The stage lock keeps cleanup away until publication finishes.
+   These local checks detect changes after download. They do not authenticate the publisher.
+2. **Wait** for Discord to close. Before launching the staged app and again before installing,
+   Windows checks the receipt, the installed files to be copied and that the update is newer.
+   It checks the copy before moving the existing app. An interrupted manifest check can resume
+   an eligible download with its original approval. A damaged or older-format download needs
+   a fresh check and download. If the installed watcher predates these checks, run the latest
+   Cinder installer once. Set `min_updater` on releases that require this format so earlier
+   watchers offer that installer up front.
 3. **Swap**: the new app goes in as `app.new` and is renamed into place; the old one is kept as
    `app.prev` (not deleted). A swap cut short (power loss) is finished or undone at the next start
    of the installer or the applier: `app` missing and `app.prev` present means put `app.prev` back.
