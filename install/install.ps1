@@ -1780,7 +1780,8 @@ function Do-Uninstall {
 # A Phoenix this script downloaded: only what it and Discord's updater put there. Anything else in the
 # folder (-Dir can be any folder) stays, and then the folder too.
 function Remove-OwnedPhoenix([string]$Folder) {
-    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force)) {
+    # (the marker last: without it a second try would leave the folder alone)
+    foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
         if ($e.Name -notmatch '^phoenix-\d+\.\d+\.\d+(\.[a-z]+(-\d+)?)?$' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
     }
@@ -1815,10 +1816,10 @@ $script:StayedBehind = ''
 
 function Remove-Cinder {
     $n = $script:LnkName
-    Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n -ErrorAction SilentlyContinue }
+    if ($null -ne (Get-RegValue $script:RunKey $n)) { Act "remove the sign-in watcher ($($script:RunKey)\$n)" { Remove-ItemProperty -LiteralPath $script:RunKey -Name $n } }
     # left by a self-update cut short between its two renames (launcher/updater.py way_back)
     $once = 'CinderUpdate' + $(if ($script:Side -ne 'stable') { "-$($script:Side)" })
-    if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once -ErrorAction SilentlyContinue } }
+    if ($null -ne (Get-RegValue $script:RunOnceKey $once)) { Act "remove $($script:RunOnceKey)\$once" { Remove-ItemProperty -LiteralPath $script:RunOnceKey -Name $once } }
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
@@ -1850,7 +1851,7 @@ function Remove-UninstallEntry {
         $p = Join-Path $script:CinderHome $f
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
     }
-    Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
+    if (Test-Path -LiteralPath $script:UninstallKey) { Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force } }
     if ($Purge) { Remove-EmptyFolder $script:CinderHome }
 }
 

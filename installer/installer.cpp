@@ -582,10 +582,14 @@ std::vector<std::pair<std::wstring, bool>> entries(const std::wstring& dir) {   
 
 std::wstring path_leaf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
 
-// Deletes the files (not folders) in dir that match name, which may have a "*".
-void delete_files(const std::wstring& dir, const std::wstring& name) {
-    for (const auto& [entry, folder] : entries(dir))
-        if (!folder && matches(name.c_str(), entry.c_str())) DeleteFileW((dir + L"\\" + entry).c_str());
+// Deletes the files (not folders) in dir that match name, which may have a "*". Returns those it could not, one per line.
+std::wstring delete_files(const std::wstring& dir, const std::wstring& name) {
+    std::wstring stuck;
+    for (const auto& [entry, folder] : entries(dir)) {
+        std::wstring path = dir + L"\\" + entry;
+        if (!folder && matches(name.c_str(), entry.c_str()) && !DeleteFileW(path.c_str()) && exists(path)) stuck += L"\n" + path;
+    }
+    return stuck;
 }
 
 // install.ps1 -Uninstall, for an install that script made: it gives Discord its shortcuts and
@@ -714,21 +718,22 @@ std::wstring do_uninstall(bool purge) {
         return L"!" + lnk_name() + L" is not uninstalled yet: Discord's own shortcuts or links could not be given back." +
                (exists(app + L"\\Cinder.exe") ? L" Cinder is still installed." : L"") + left + L"\nThen uninstall again.";
     }
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
-    // left by a self-update cut short between its two renames (launcher/updater.py way_back)
-    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
-                       (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
-    DeleteFileW(start_menu_lnk().c_str());
-    DeleteFileW(desktop_lnk().c_str());
-    for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
-        DeleteFileW((known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk").c_str());
-    std::wstring stuck;   // what something still uses
+    std::wstring stuck;   // what could not be removed, mostly as something still uses it
     auto gone = [&](const std::wstring& path, bool folder) {
         if (folder ? !remove_tree(path) : (!DeleteFileW(path.c_str()) && exists(path))) stuck += L"\n" + path;
     };
+    LSTATUS run = RegDeleteKeyValueW(HKEY_CURRENT_USER, kRunKey, lnk_name().c_str());
+    if (run != ERROR_SUCCESS && run != ERROR_FILE_NOT_FOUND) stuck += L"\nthe sign-in entry " + lnk_name() + L" (Task Manager, Startup apps)";
+    // left by a self-update cut short between its two renames (launcher/updater.py way_back)
+    RegDeleteKeyValueW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce",
+                       (std::wstring(L"CinderUpdate") + (S.channel ? std::wstring(L"-") + kChannelId[S.channel] : L"")).c_str());
+    gone(start_menu_lnk(), false);
+    gone(desktop_lnk(), false);
+    for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
+        gone(known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk", false);
     for (const wchar_t* d : kOurDirs) gone(home + L"\\" + d, true);
     RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
-    for (const wchar_t* f : kOurFiles) delete_files(home, f);
+    for (const wchar_t* f : kOurFiles) stuck += delete_files(home, f);
     if (!in_app || last != app) gone(app, true);
     std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
     if (purge) {
@@ -739,11 +744,14 @@ std::wstring do_uninstall(bool purge) {
                 gone(path, folder);
             } else if (folder && name == L"phoenix" && exists(path + L"\\.cinder-phoenix")) {
                 // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there
+                size_t before = stuck.size();
                 for (const auto& [part, sub] : entries(path)) {
                     if (sub && (matches(L"phoenix-*.*.*", part.c_str()) || part == L"install-state")) gone(path + L"\\" + part, true);
                 }
-                DeleteFileW((path + L"\\.cinder-phoenix").c_str());
-                RemoveDirectoryW(path.c_str());   // only when empty
+                if (stuck.size() == before) {   // (the marker last: without it a second try would leave the folder alone)
+                    gone(path + L"\\.cinder-phoenix", false);
+                    RemoveDirectoryW(path.c_str());   // only when empty
+                }
             }
         }
         for (const auto& [name, folder] : entries(home))
@@ -751,12 +759,14 @@ std::wstring do_uninstall(bool purge) {
     }
     if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
     // Last of all what a second try needs: the record, the script and the entry in Windows' settings.
+    if (stuck.empty())
+        for (const wchar_t* f : {L"install.json", L"install.ps1"}) stuck += delete_files(home, f);
     if (!stuck.empty()) {
         back_in_app();
-        return L"!" + lnk_name() + L" is not completely uninstalled: a program still uses these files. Close it, then uninstall again." + stuck;
+        return L"!" + lnk_name() + L" is not completely uninstalled. These could not be removed, mostly because a program still uses them. Close it, then uninstall again." + stuck;
     }
-    for (const wchar_t* f : {L"install.json", L"install.ps1"}) delete_files(home, f);
-    RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
+    LSTATUS entry = RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
+    if (entry != ERROR_SUCCESS && entry != ERROR_FILE_NOT_FOUND) stayed += L"\nIts line in Windows' apps list could not be removed.";
     if (in_app) {
         // This installer's own file goes once this process has exited (or all of app, when it could
         // not be moved out of it). The helper waits on its pid (a fixed delay lost the race whenever
