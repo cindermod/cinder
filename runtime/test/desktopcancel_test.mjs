@@ -7,15 +7,17 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
 const SEND = "req:POST /channels/:id/messages";
 const logs = [], toasts = [];
+let now = 1000;
+const settled = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true, log: (l, t) => logs.push([l, String(t)]),
+    now: () => now, pluginEnabled: () => true, log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, toast: m => { toasts.push(String(m)); return true; },
 }, { allowErrors: /Listener encountered|boom/ });
 check("windows core with its Enter hook: message.cancel", [C.host.has("message.cancel"), C.host.full()], [true, false]);
 
-const calls = [];
-globalThis.dc = { calls };
+const calls = [], gates = {};
+globalThis.dc = { calls, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
 await bundle({ ts: `
     import definePlugin from "@utils/types";
     const D = globalThis.dc;
@@ -36,6 +38,7 @@ await bundle({ ts: `
             if (!m.content.includes("key")) return;
             // (thenables that settle when asked: Node can't run its promise jobs inside a synchronous
             // call, the core's runJobs does; the wait itself is MessageEvents' settle)
+            if (m.content.includes("keylate")) return D.gate("late").then(() => { m.content = m.content.replace("key", "***"); });
             if (m.content.includes("keyhang")) return { then() { } };   // never answers
             if (m.content.includes("keyfail")) return { then(_, no) { no(new Error("boom")); } };
             return { then(ok) { m.content = m.content.replace("key", "***"); ok(); } };
@@ -85,10 +88,9 @@ check("... with a toast", [toasts.length, /Guard.*secrets/.test(toasts[0] ?? "")
 
 // ---- an ordinary one answers later at Enter: all of them on the request, as before -------------
 reset();
-check("an async ordinary listener at Enter: sent, nothing prepared", C.preSend("async teh", "1"), "");
+check("an async ordinary listener at Enter: sent", C.preSend("async teh", "1"), "");
 calls.length = 0;
-// (the Enter run is dropped: the request runs all of them, Later waited for there)
-check("... on the request every listener runs", [rest("async teh").content, calls.length], ["async the", 6]);
+check("... it and the ones after it on the request, the others not again", [rest("async teh").content, calls], ["async the", ["Later"]]);
 
 // ---- a protecting listener that answers later is waited for at Enter -----------------------------
 reset();
@@ -99,9 +101,44 @@ reset();
 check("a protecting async listener fails at Enter: CANCEL, kept in the box", C.preSend("keyfail", "1"), "CANCEL");
 check("... with a toast", /GuardLate.*keys/.test(toasts[0] ?? ""), true);
 
+// ---- a protecting listener not there in 50 ms: kept in the box at once, the run goes on ----------
+// (Phoenix's UI thread never waits longer; Enter again sends what the run did)
 reset();
-check("a protecting async listener not done in 5 s at Enter: CANCEL, kept in the box", C.preSend("keyhang", "1"), "CANCEL");
-check("... with a toast", /GuardLate.*keys/.test(toasts[0] ?? ""), true);
+let t0 = Date.now();
+check("answers later: CANCEL at once (the box kept)", C.preSend("keylate x", "1"), "CANCEL");
+check("... after a short wait only", Date.now() - t0 < 1000, true);
+check("... no toast yet", toasts, []);
+check("a second Enter meanwhile: kept again, not sent twice", C.preSend("keylate x", "1"), "CANCEL");
+gates.late.ok(); await settled();
+check("through: a toast asks for Enter", toasts.length === 1 && /press Enter/.test(toasts[0]), true);
+check("... the others ran in the background", calls.slice(1), ["Replace", "Veto", "Silent", "Reply", "Later"]);
+calls.length = 0;
+check("Enter again: sent", C.preSend("keylate x", "1"), "");
+check("... with what the run did, nobody asked again", [rest("keylate x").content, calls], ["***late x", []]);
+
+reset();
+C.preSend("keylate y", "1");
+check("other text while it runs: a fresh run, sent", C.preSend("hello", "1"), "");
+gates.late.ok(); await settled();
+check("... the late answer is dropped (no toast)", toasts, []);
+check("... and the old text needs a run of its own", C.preSend("keylate y", "1"), "CANCEL");
+gates.late.ok(); await settled();
+C.preSend("keylate y", "1");   // (sends it: clears the channel's run)
+
+reset();
+C.preSend("keylate z", "2");
+now += 5000; C.tick(); await settled();
+check("not through 5 s after Enter: the not-sent toast, the text stays", toasts.length === 1 && /GuardLate.*keys.*took too long/.test(toasts[0]), true);
+gates.late.ok(); await settled();
+check("... a later answer changes nothing", toasts.length, 1);
+check("... Enter again: a fresh run", C.preSend("keylate z", "2"), "CANCEL");
+gates.late.no(new Error("boom")); await settled();
+check("failed in the background: the not-sent toast", /GuardLate.*keys.*failed/.test(toasts[1] ?? ""), true);
+
+reset();
+check("never answers: kept in the box at once", C.preSend("keyhang", "1"), "CANCEL");
+now += 5000; C.tick(); await settled();
+check("... the toast after 5 s", /GuardLate.*keys.*took too long/.test(toasts[0] ?? ""), true);
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
 reset();
