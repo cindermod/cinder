@@ -2309,7 +2309,7 @@
         },
 
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
-        readsMessages: name => readers.has(name), contentsWanted, bareMessage, askedFor,
+        readsMessages: name => readers.has(name), readers: () => plugins.filter(p => readers.has(p.name)).map(p => ({ name: p.name, on: p.started })), contentsWanted, bareMessage, askedFor,
         // Whether a plugin that is on wants to see what is sent ("send") or edited ("edit"). MessageEvents adds its listeners.
         sendingWanted(kind) {
             const [field, route] = kind === "send" ? ["onBeforeMessageSend", "POST /channels/:id/messages"] : ["onBeforeMessageEdit", "PATCH /channels/:id/messages/:id"];

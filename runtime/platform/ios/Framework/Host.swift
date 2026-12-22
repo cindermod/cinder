@@ -18,6 +18,8 @@ enum Bundled {
         let leftOut: String?
         let options: [Option]
         let hides: [String]?
+        /// It says that it reads what is in messages. While none does that is on, nothing of it comes to Cinder.
+        let reads: Bool?
 
         /// Which of Discord's own rows it can hide in a menu. The menu itself doesn't say so.
         var hidesLine: String? {

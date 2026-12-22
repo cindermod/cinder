@@ -13,8 +13,10 @@
  * Cinder's native ones (ui/native_page.cpp).
  */
 
+import { definePluginSettings } from "@api/Settings";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
-import definePlugin from "@utils/types";
+import definePlugin, { OptionType } from "@utils/types";
 import { addSlotRenderer, removeSlotRenderer } from "cinder/ui";
 import { gitHash, version } from "cinder/version";
 
@@ -30,12 +32,29 @@ function InfoRows() {
     );
 }
 
+// Cinder: which plugins read what is in messages. Each says so in its own file (readsMessages).
+function Readers() {
+    const all = (globalThis as any).__cinder.readers() as { name: string, on: boolean; }[];
+    const names = (on: boolean) => all.filter(p => p.on === on).map(p => p.name).sort().join(", ") || "none";
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+            <Paragraph>{`Plugins that are on and read what is in your messages: ${names(true)}`}</Paragraph>
+            <Paragraph>{`Plugins that would, if you turn them on: ${names(false)}`}</Paragraph>
+        </div>
+    );
+}
+
+const settings = definePluginSettings({
+    readers: { type: OptionType.COMPONENT, description: "", component: Readers },
+});
+
 export default definePlugin({
     name: "Settings",
     description: "Adds Settings UI and debug info",
     authors: [Devs.Ven, Devs.Megu],
     requires: ["slot.settingsFooter"],
     required: true,
+    settings,
 
     start() {
         addSlotRenderer("settings-footer", InfoRows);

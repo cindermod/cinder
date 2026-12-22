@@ -26,13 +26,15 @@
 //
 // reads: true           a plugin that reads messages is on (docs/host-contract.md, "Message contents")
 //        "sending"      and it wants to see what is sent and edited
+// built                 what an earlier runtime(plugins) made, for a test that starts many phones
+// patch: { cinder: text => text }   a module of the runtime, changed: to look inside
 // crashed: ["NoTrack"]   names of plugins that are on, but off after a crash
 import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, reads, discord, client, without, bridge, crashed = [] } = {}) {
-    const { modules, info } = await runtime(plugins);
+export async function startPhone({ plugins = [], settings = {}, system = {}, reads, built, patch = {}, discord, client, without, bridge, crashed = [] } = {}) {
+    const { modules, info } = built ?? await runtime(plugins);
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
@@ -43,7 +45,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, rea
     let queue = [], gen = 1, now = 1000, sessions = 0;
     globalThis.__link = {
             info: { platform: "test", arch: "none" },
-            source: name => modules[name],
+            source: name => patch[name] ? patch[name](modules[name]) : modules[name],
             system: Object.keys(system),
             send(session, feature, name, args) {
                 if (session === 0) {
@@ -103,11 +105,12 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, rea
     // Discord's engine: a world of its own, with a small copy of Metro, its module system.
     const script = discord && new vm.Script(await reactNative(info.plugins), { filename: "cinder-react-native.js" });
     function startDiscord(files) {
-        const timers = [];
-        const clear = n => { if (timers[n - 1]) timers[n - 1].f = () => { }; };
+        const timers = new Map();   // only those still to come
+        let last = 0;
+        const clear = n => { timers.delete(n); }, later = again => (f, ms) => { timers.set(++last, { f, ms, again }); return last; };
         // The global object itself. Around an ordinary one, Node 26 writes what was assigned over what the setter of
         // __d has put there.
-        const ctx = Object.assign(vm.createContext(vm.constants.DONT_CONTEXTIFY), { setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: clear, setInterval: (f, ms) => timers.push({ f, ms, again: true }), clearInterval: clear });
+        const ctx = Object.assign(vm.createContext(vm.constants.DONT_CONTEXTIFY), { setTimeout: later(false), clearTimeout: clear, setInterval: later(true), clearInterval: clear });
         let session;
         ctx.__cinderHost = {
             without,
@@ -148,7 +151,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, rea
             for (const [path, , , lazy] of files) if (!lazy) __r(path);
         `, ctx);
         // fire(ms): the timers up to this long have run out.
-        return { r: ctx.__r, session, ctx, fire: ms => { for (const t of [...timers]) if (t.ms <= ms) { const f = t.f; if (!t.again) t.f = () => { }; f(); } } };
+        return { r: ctx.__r, session, ctx, timers, fire: ms => { for (const [n, t] of [...timers]) if (t.ms <= ms && timers.has(n)) { if (!t.again) timers.delete(n); t.f(); } } };
     }
     if (client) out.client = out.startClient(client);
     if (discord) out.discord = startDiscord(discord);

@@ -8,7 +8,7 @@ export function head(m) {
     return out;
 }
 // What a plugin's code looks like when it reads them. build.mjs asks its author when it finds this.
-export const READS = /\.(content|embeds|attachments|sticker_items|stickerItems|message_snapshots|messageSnapshots|referenced_message|getDraft|draftText)\b/;
+export const READS = /\.(content|embeds|attachments|sticker_items|stickerItems|message_snapshots|messageSnapshots|referenced_message|reactions|getDraft|draftText)\b/;
 // Routes and events that carry whole messages. Who changes those has to have them.
 const ROUTE = /^[A-Z]+ \/(channels|guilds)\/:id\/(messages(\/:id|\/search|\/pins)?|pins)$/;
 const some = (o, methods) => Object.keys(o ?? {}).filter(r => methods.test(r) && ROUTE.test(r));

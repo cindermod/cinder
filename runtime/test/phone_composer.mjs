@@ -21,7 +21,8 @@ export function makeBox() {
         "modules/replies/PendingReplyStore.tsx": store({ getPendingReply: id => replies.get(id) }),
         "modules/replies/PendingReplyActionCreators.tsx": [() => ({ createPendingReply(r) { replies.set(r.channel.id, r); }, deletePendingReply(id) { replies.delete(id); } }), [], "lazy"],
         "actions/MessageActionCreators.tsx": () => ({ default: { _sendMessage() { }, getSendMessageOptions() { }, editMessage() { }, sendMessage(channelId, message, wait, options) { sent.push([channelId, message, options]); return Promise.resolve(); } } }),
-        [PATHS.send]: r => ({
+        // As in the app, it depends on the module that sends.
+        [PATHS.send]: [r => ({
             chatInputHandleSendText({ text, params: { channel, chatInputRef, pendingReply, hasAttachmentsToUpload } }) {
                 if (!text.length && !hasAttachmentsToUpload) return;
                 r("actions/DraftActionCreators.tsx").default.saveDraft(channel.id, "", 0);
@@ -33,7 +34,7 @@ export function makeBox() {
                 r("actions/MessageActionCreators.tsx").default.sendMessage(channel.id, { content: text, tts: false }, undefined, { location: "chat_input", attachmentsToUpload: files,
                     ...(pendingReply ? { messageReference: { channel_id: channel.id, message_id: pendingReply.message.id } } : {}) });
             },
-        }),
+        }), ["actions/MessageActionCreators.tsx"]],
         [PATHS.refs]: () => ({
             default({ chatInputProps, ref }) {
                 const text = React.useRef({ text: drafts.get(chatInputProps.channel.id) ?? "" }), channel = React.useRef(null);
