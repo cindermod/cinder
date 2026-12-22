@@ -1,0 +1,214 @@
+"""The release check before a start (install.sh --check-update, #334) when the network doesn't answer:
+the real launcher script and the real installer, with stand-ins for curl, wget, the scan, Discord and
+notify-send, in a temp home. Linux only; no request leaves the machine.
+
+Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_check_deadline.py`.
+"""
+import contextlib, io, os, subprocess, sys, tempfile, time, unittest
+
+PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, PATCHER)
+import linux  # noqa: E402
+
+LINK = "discord://-/channels/1/2"
+SECS = 4        # the deadline here (CHECK_NET_SECS)
+MANIFEST = "cinder\t1\nversion\t1.0.0\nbuild\t1.0.0\n" + "".join(
+    f"compat\tlinux-{a}\t2.0.1\tok\t1.0.0\nunlisted\tlinux-{a}\tpause\n" for a in ("x86_64", "aarch64"))
+SCAN = """#!/bin/sh
+case "$*" in *--scan-only*) ;; *) exit 0 ;; esac
+echo scan >>"$T/log"
+[ "$(cat "$T/result")" = ok ] || exit 1
+: >"$T/data/runtime/libcinder.so"
+printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/phoenix/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$T/data/runtime/stamp"
+"""
+DISCORD = """#!/bin/sh
+how=stock; case "${LD_PRELOAD:-}" in *libcinder.so*) how=cinder ;; esac
+unset LD_PRELOAD
+echo "discord $how $*" >>"$T/log"
+"""
+STALL = "sleep 60"
+TRICKLE = "while :; do printf x; sleep 0.2; done"
+FAIL = "exit 6"
+# curl and wget: the answers per host in $T/cinder and $T/discord; -o or -O names the file.
+NET = """#!/bin/sh
+echo "net $(basename "$0") $*" >>"$T/net"
+for x; do case $x in https://cinder*) a=cinder ;; https://discord*) a=discord ;; esac; done
+while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; esac; shift; done
+. "$T/$a.net" >"$out"
+"""
+
+
+class World:
+    def __init__(self, tmp):
+        self.tmp = tmp
+        data = os.path.join(tmp, "home/.local/share/cinder")      # where the installer looks
+        for d in ("bin", os.path.join(data, "runtime"), "phoenix", "tmp"):
+            os.makedirs(os.path.join(tmp, d))
+        os.symlink(data, os.path.join(tmp, "data"))
+        for name, text in {"phoenix/discord": DISCORD, "python": SCAN, "libcinder.so": "", "result": "ok",
+                           "phoenix/discord-packaging.json": "{}", "bin/curl": NET, "bin/wget": NET,
+                           "bin/notify-send": '#!/bin/sh\necho "notify $4" >>"$T/log"\n'}.items():
+            self.write(name, text)
+        with open(os.path.join(os.path.dirname(PATCHER), "install", "install.sh"), encoding="utf-8") as f:
+            sh = f.read()
+        assert "\nCHECK_NET_SECS=10 " in sh
+        self.write("data/install.sh", sh.replace("\nCHECK_NET_SECS=10 ", f"\nCHECK_NET_SECS={SECS} "))
+        self.write("data/install.conf", f"version=1.0.0\nphoenix={self.path('phoenix')}\ndiscord_build=2.0.0\n")
+        self.launcher = linux.write_launcher({"python": self.path("python"), "cli": "linux.py", "phoenix": self.path("phoenix/discord"),
+                                              "runtime": self.path("libcinder.so"), "launcher": self.path("home/cinder")}, data)
+
+    def path(self, name):
+        return os.path.join(self.tmp, name)
+
+    def write(self, name, text=""):
+        with open(self.path(name), "w", encoding="utf-8") as f:
+            f.write(text)
+        os.chmod(self.path(name), 0o755)
+
+    def net(self, cinder, discord=FAIL):
+        self.write("cinder.net", cinder + "\n")
+        self.write("discord.net", discord + "\n")
+
+    def tools(self, *without):
+        """A PATH of links to what is there, without some programs."""
+        for d in ("/usr/bin", "/bin"):
+            for n in os.listdir(d):
+                if n not in ("curl", "wget", "zenity", "kdialog", *without) and not os.path.lexists(self.path("bin/" + n)):
+                    with contextlib.suppress(OSError):
+                        os.symlink(f"{d}/{n}", self.path("bin/" + n))
+        for n in without:
+            with contextlib.suppress(OSError):
+                os.remove(self.path("bin/" + n))
+        return self.path("bin")
+
+    def start(self, path=None):
+        """Seconds until Discord was started."""
+        env = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY") and not k.startswith(("XDG_", "CINDER"))}
+        env.update(T=self.tmp, HOME=self.path("home"), TMPDIR=self.path("tmp"), PATH=path or self.path("bin") + ":" + env["PATH"])
+        t0 = time.monotonic()
+        subprocess.run(["sh", self.launcher, LINK], env=env, timeout=40, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL)
+        return time.monotonic() - t0
+
+    def read(self, name):
+        try:
+            with open(self.path(name), encoding="utf-8") as f:
+                return f.read()
+        except OSError:
+            return ""
+
+    def running(self):
+        """The stand-ins for curl and wget that still run."""
+        out = subprocess.run(["ps", "-eo", "args"], capture_output=True, text=True).stdout
+        return [x for x in out.splitlines() if self.path("bin/curl") in x or self.path("bin/wget") in x]
+
+    def log(self):
+        return self.read("log").splitlines()
+
+    @property
+    def note(self):
+        return self.read("data/runtime/check-failed")
+
+
+@contextlib.contextmanager
+def world():
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("Linux: the shell launcher")
+    with tempfile.TemporaryDirectory(prefix="cinder-check-") as t:
+        yield World(t)
+
+
+def test_a_network_that_never_answers_only_costs_the_deadline():
+    for how in (STALL, TRICKLE):
+        for without in ((), ("curl",), ("curl", "notify-send"), ("timeout",), ("curl", "timeout")):
+            with world() as w:
+                w.net(how)
+                secs = w.start(w.tools(*without))
+                assert SECS - 1 <= secs < SECS + 6, (how, without, secs)
+                said = [] if "notify-send" in without else ["notify Getting Discord ready. It opens in a moment."]
+                assert w.log() == [*said, "scan", f"discord cinder {LINK}"], (how, without, w.log())
+                assert "Discord starts without this check" in w.read("data/launcher.log")
+                assert f"no answer within {SECS} s" in w.note
+                assert not os.listdir(w.path("tmp"))
+                assert not w.running(), (how, without)      # the download has ended with it
+
+
+def test_the_normal_discord_opens_when_the_scan_fails_too():
+    for without in ((), ("notify-send",)):
+        with world() as w:
+            w.write("result", "no")
+            w.net(STALL)
+            assert w.start(w.tools(*without)) < SECS + 6
+            said, told = ([], []) if without else (["notify Getting Discord ready. It opens in a moment."],
+                                                   ["notify Starting Discord without it. Details: cinder --status"])
+            assert w.log() == [*said, "scan", *told, f"discord stock {LINK}"]
+
+
+def test_a_failure_right_away_waits_for_nothing():
+    with world() as w:
+        w.net(FAIL)
+        assert w.start() < SECS
+        time.sleep(2.5)     # nor does it say so afterwards
+        assert w.log() == ["scan", f"discord cinder {LINK}"] and w.note
+
+
+def test_a_saved_pause_still_counts():
+    with world() as w:
+        w.net(STALL)
+        st = os.stat(w.path("phoenix/discord"))
+        w.write("data/paused", f"2.0.1\n{st.st_size} {int(st.st_mtime)} {st.st_ino}\n")
+        w.start()
+        assert w.log()[1:] == [f"discord stock {LINK}"] and w.log()[0].startswith("notify Getting")
+
+
+def test_an_answer_clears_the_note_and_discords_own_list_has_the_same_deadline():
+    with world() as w:
+        w.write("manifest", MANIFEST)
+        # the installer's own Phoenix: Discord is asked for a newer build, and doesn't answer
+        w.write("phoenix/.cinder-phoenix", "2.0.1\nstable\n")
+        os.makedirs(w.path("phoenix/bin"))
+        w.write("phoenix/bin/discord-phoenix", "\x7fELF")
+        w.write("data/runtime/check-failed", "old\n")
+        w.net('sleep 2.5; cat "$T/manifest"', STALL)
+        assert SECS - 1 <= w.start() < SECS + 2     # one deadline for both, not one each
+        assert "discord.com" in w.read("net") and not w.note
+        assert "Discord 2.0.1 is supported by Cinder 1.0.0" in w.read("data/launcher.log")
+        assert w.log()[1:] == ["scan", f"discord cinder {LINK}"] and w.log()[0].startswith("notify Getting")
+
+
+def test_a_check_by_hand_has_no_deadline():
+    with world() as w:
+        w.net(FAIL)
+        env = {**os.environ, "T": w.tmp, "HOME": w.path("home"), "TMPDIR": w.path("tmp"), "CINDER_DATA_DIR": w.path("data"),
+               "PATH": w.path("bin") + ":" + os.environ["PATH"]}
+        env.pop("CINDERLAUNCH_CHECKED", None)
+        r = subprocess.run(["sh", w.path("data/install.sh"), "--check-update"], env=env, stdin=subprocess.DEVNULL, capture_output=True, text=True)
+        assert r.returncode == 1 and "without this check" not in r.stderr and "--max-time" not in w.read("net") and not w.note
+
+
+def test_status_shows_the_note():
+    with tempfile.TemporaryDirectory() as t:
+        os.makedirs(os.path.join(t, "runtime"))
+        linux.save_conf(t, {"phoenix": os.path.join(t, "gone"), "launcher": os.path.join(t, "cinder")})
+        note = "2026-12-22 14:00: could not ask whether a Cinder release supports this Discord"
+        with open(os.path.join(t, "runtime", "check-failed"), "w") as f:
+            f.write(note + "\n")
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            linux.status(t)
+        assert f"  check      {note}\n" in out.getvalue()
+
+
+if __name__ == "__main__":
+    bad = 0
+    for name, fn in list(globals().items()):
+        if name.startswith("test_") and callable(fn):
+            try:
+                fn()
+                print("ok  ", name)
+            except unittest.SkipTest as e:
+                print("skip", name, e)
+            except Exception as e:
+                bad += 1
+                print("FAIL", name, type(e).__name__, e)
+    sys.exit(1 if bad else 0)
