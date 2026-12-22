@@ -15,9 +15,14 @@ processes share no file. If /Zi is ever added, /FS is added with it.
 includes (cl /sourceDependencies), changed. Another compiler, other flags, another MSVC environment
 (CL, _CL_, INCLUDE, CINDER_MSVC_ARM64) or a newer tools\\cl_build.py throws all objects away first.
 Without --dev every file is compiled. Objects of deleted sources are removed in both modes.
+An object is reused only if its own hash and every input's hash are the ones recorded when it was
+compiled: what is compiled loses its entry (on disk) and its old object and dependency file first,
+an input saved while cl ran (it is newer than the compile's start, or the source's hash moved) gets
+no entry, and a missing or broken dependency list gets none either. Each of these compiles the file
+again next time.
 Run from runtime\\. Standard library only.
 """
-import argparse, ctypes, glob, hashlib, json, os, subprocess, sys, threading
+import argparse, ctypes, glob, hashlib, json, os, subprocess, sys, threading, time
 from concurrent.futures import ThreadPoolExecutor
 
 sys.stdout.reconfigure(line_buffering=True)
@@ -93,34 +98,57 @@ def file_hash(path):
     return h
 
 
+def fresh_hash(path):
+    """file_hash without the cache: for what may have changed during this run."""
+    try:
+        with open(path, "rb") as f:
+            return hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        return "missing"
+
+
 def own_includes(dep_file):
-    """The headers of this tree a source included, from cl's /sourceDependencies file.
+    """The headers of this tree a source included, from cl's /sourceDependencies file; None when
+    the file is missing or has no Includes list (the caller deleted any old one before compiling).
     Headers of the compiler and the SDK are covered by the stamp."""
     try:
         with open(dep_file, encoding="utf-8") as f:
-            data = json.load(f).get("Data", {})
-    except (OSError, ValueError):
+            data = json.load(f).get("Data")
+    except (OSError, ValueError, AttributeError):
+        return None
+    includes = data.get("Includes") if isinstance(data, dict) else None
+    if not isinstance(includes, list) or not all(isinstance(p, str) for p in includes):
         return None
     root = os.path.normcase(ROOT) + os.sep
     out = set()
-    for p in data.get("Includes", []):
+    for p in includes:
         n = os.path.normcase(os.path.abspath(p))
         if n.startswith(root):
             out.add(os.path.relpath(n, os.path.normcase(ROOT)))
     return sorted(out)
 
 
-def inputs_hash(src, includes):
-    return {p: file_hash(os.path.join(ROOT, p)) for p in [src, *includes]}
+def changed_since(path, start_ns):
+    try:
+        return os.stat(path).st_mtime_ns >= start_ns
+    except OSError:
+        return True
 
 
 def up_to_date(entry, obj, src):
     if not entry or not os.path.isfile(obj) or os.path.getsize(obj) == 0:
         return False
     hashes = entry.get("inputs", {})
-    if src not in hashes:
+    if src not in hashes or entry.get("object") != fresh_hash(obj):
         return False
     return all(file_hash(os.path.join(ROOT, p)) == h for p, h in hashes.items())
+
+
+def save_state(path, stamp_now, objects):
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump({"stamp": stamp_now, "objects": objects}, f, indent=1)
+    os.replace(tmp, path)
 
 
 def quote(p):
@@ -181,6 +209,14 @@ def main(argv=None):
 
     todo = [(s, o) for s, o in units if not up_to_date(objects.get(o), o, s)]
     objects = {o: e for o, e in objects.items() if o in {u[1] for u in units}}
+    # What is compiled now loses its entry on disk first, and its old object and dependency file:
+    # an interrupted build then compiles it again instead of trusting an object of other sources.
+    for _, o in todo:
+        objects.pop(o, None)
+        for p in (o, o[:-4] + ".dep.json"):
+            if os.path.exists(p):
+                os.remove(p)
+    save_state(state_path, now, objects)
     jobs, why = job_count(a.jobs, len(todo))
     if a.dev:
         names = ", ".join(src for src, _ in todo[:12]) + (", ..." if len(todo) > 12 else "")
@@ -198,6 +234,8 @@ def main(argv=None):
         os.makedirs(os.path.dirname(obj), exist_ok=True)
         dep = obj[:-4] + ".dep.json"
         cmd = f"{CL} {flags} /sourceDependencies {quote(dep)} /Fo{quote(obj)} {quote(src)}"
+        start = time.time_ns()
+        before = fresh_hash(os.path.join(ROOT, src))
         r = subprocess.run(cmd, shell=os.name != "nt", capture_output=True, text=True, errors="replace")
         text = (r.stdout + r.stderr).strip()
         with lock:
@@ -213,18 +251,26 @@ def main(argv=None):
                 if "warning" in line:
                     print(line)
         includes = own_includes(dep)
-        entry = {"inputs": inputs_hash(src, includes)} if includes is not None else None
+        entry, why_not = None, "no dependency list"
+        if includes is not None:
+            paths = [src, *includes]
+            inputs = {p: fresh_hash(os.path.join(ROOT, p)) for p in paths}
+            if inputs[src] != before or any(changed_since(os.path.join(ROOT, p), start) for p in paths):
+                why_not = "an input was saved while it compiled"
+            else:
+                entry = {"inputs": inputs, "object": fresh_hash(obj)}
         with lock:
             if entry:
                 objects[obj] = entry
             else:
-                objects.pop(obj, None)   # no dependency list: compile it again next time
+                objects.pop(obj, None)   # compiled again next time
+                if a.dev:
+                    print(f"dev build: {src}: {why_not}, it is compiled again next time")
 
     with ThreadPoolExecutor(max_workers=jobs) as pool:
         list(pool.map(compile_one, todo))
 
-    with open(state_path, "w", encoding="utf-8") as f:
-        json.dump({"stamp": now, "objects": objects}, f, indent=1)
+    save_state(state_path, now, objects)
     if failed:
         print(f"cl_build: {len(failed)} file(s) failed: {', '.join(failed)}")
         return 1

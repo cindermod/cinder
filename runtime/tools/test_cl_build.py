@@ -39,8 +39,11 @@ def visit(path):
 visit(src)
 with open(obj, "w") as f:
     f.write(h.hexdigest())
-with open(dep, "w") as f:
-    json.dump({"Version": "1.2", "Data": {"Source": os.path.abspath(src), "Includes": seen}}, f)
+mode = os.environ.get("FAKE_CL_DEP", "")   # "none": no dependency file; "broken": no Includes
+if mode != "none":
+    with open(dep, "w") as f:
+        data = {"Source": os.path.abspath(src)} if mode == "broken" else {"Source": os.path.abspath(src), "Includes": seen}
+        json.dump({"Version": "1.2", "Data": data}, f)
 '''
 
 
@@ -185,3 +188,94 @@ def test_jobs(monkeypatch):
     assert cl_build.job_count(0, 10)[0] == 1
     monkeypatch.setattr(cl_build, "free_mb", lambda: None)
     assert cl_build.job_count(0, 3)[0] == 3
+
+
+# --- review of #355: three ways an old object was reused
+
+def test_interrupted_build_does_not_keep_an_object_of_other_sources(tree, monkeypatch):
+    """Compile A, change b.cpp to B, stop the build after B's object is written (before its entry):
+    back to A must compile b.cpp again, not take B's object for A's."""
+    tree()
+    b = tree.root / "core" / "b.cpp"
+    a_text = b.read_text()
+    b.write_text("int b_changed;\n")
+
+    def stop(*_):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(cl_build, "own_includes", stop)
+    with pytest.raises(KeyboardInterrupt):
+        tree()
+    monkeypatch.undo()
+    monkeypatch.setenv("FAKE_CL_LOG", str(tree.root.parent / "cl.log"))
+    b.write_text(a_text)
+    assert tree() == (0, ["b.cpp"])
+    assert tree() == (0, [])
+
+
+def test_object_changed_outside_the_build_is_compiled_again(tree):
+    tree()
+    (tree.root / "out" / "obj" / "core" / "b.obj").write_text("someone else's object")
+    assert tree() == (0, ["b.cpp"])
+
+
+def test_source_saved_while_it_compiles_gets_no_entry(tree, monkeypatch):
+    """The compiler read the old text; the save lands before it returns. The new text must not be
+    recorded for the old object, and the same for a header."""
+    tree()
+    run = cl_build.subprocess.run
+
+    def save_during(path, text):
+        def fake_run(*args, **kw):
+            r = run(*args, **kw)
+            path.write_text(text)
+            return r
+        return fake_run
+    b = tree.root / "core" / "b.cpp"
+    b.write_text('#include "direct.h"\nint b2;\n')
+    monkeypatch.setattr(cl_build.subprocess, "run", save_during(b, '#include "direct.h"\nint b3;\n'))
+    assert tree() == (0, ["b.cpp"])
+    monkeypatch.setattr(cl_build.subprocess, "run", run)
+    assert tree() == (0, ["b.cpp"])     # compiled again with the saved text
+    assert tree() == (0, [])
+    h = tree.root / "core" / "direct.h"
+    (tree.root / "ui" / "c.cpp").write_text('#include "../core/direct.h"\n')
+    monkeypatch.setattr(cl_build.subprocess, "run", save_during(h, "#define DIRECT 9\n"))
+    assert tree() == (0, ["c.cpp"])
+    monkeypatch.setattr(cl_build.subprocess, "run", run)
+    assert tree() == (0, ["b.cpp", "c.cpp"])   # b.cpp: the header changed; c.cpp: saved during its compile
+    assert tree() == (0, [])
+
+
+def test_source_saved_during_the_first_build_gets_no_entry(tree, monkeypatch):
+    """As above on a first build (nothing hashed yet): the later text must not be taken for the
+    object the earlier one made."""
+    run = cl_build.subprocess.run
+    b = tree.root / "core" / "b.cpp"
+
+    def fake_run(*args, **kw):
+        r = run(*args, **kw)
+        if "b.cpp" in args[0]:
+            b.write_text('#include "direct.h"\nint b_saved;\n')
+        return r
+    monkeypatch.setattr(cl_build.subprocess, "run", fake_run)
+    assert tree() == (0, ["a.cpp", "b.cpp", "c.cpp"])
+    monkeypatch.setattr(cl_build.subprocess, "run", run)
+    assert tree() == (0, ["b.cpp"])
+    assert tree() == (0, [])
+
+
+@pytest.mark.parametrize("mode", ["none", "broken"])
+def test_compile_without_a_new_dependency_list_keeps_no_old_one(tree, monkeypatch, mode):
+    """b.cpp gains a header and compiles, but no (or no usable) dependency file is written: the old
+    .dep.json must not stand in for it, so editing the new header still rebuilds b.cpp."""
+    tree()
+    (tree.root / "core" / "new.h").write_text("#define NEW 1\n")
+    (tree.root / "core" / "b.cpp").write_text('#include "direct.h"\n#include "new.h"\nint b;\n')
+    monkeypatch.setenv("FAKE_CL_DEP", mode)
+    assert tree() == (0, ["b.cpp"])
+    assert not (tree.root / "out" / "obj" / "core" / "b.dep.json").exists() or mode == "broken"
+    monkeypatch.delenv("FAKE_CL_DEP")
+    assert tree() == (0, ["b.cpp"])     # no entry: compiled again, now with its list
+    (tree.root / "core" / "new.h").write_text("#define NEW 2\n")
+    assert tree() == (0, ["b.cpp"])
+    assert tree() == (0, [])
