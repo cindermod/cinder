@@ -211,6 +211,28 @@ def test_an_empty_folder_of_the_users_stays():
             assert os.path.join("app", "patcher", "empty") in said, said
 
 
+def test_the_last_report_survives_what_it_cannot_read():
+    """A folder that goes away, or that cannot be read, when the uninstall says at its end what is left."""
+    real = os.scandir
+    for error, said_so in ((PermissionError(13, "Permission denied"), True), (FileNotFoundError(2, "No such file"), False)):
+        with t.temp_home() as h:
+            setup(h)
+            with contextlib.redirect_stderr(io.StringIO()):
+                install(h)
+            private = os.path.dirname(t.write(os.path.join(h.root, "runtime", "private", "a.txt"), "theirs", 0o644))
+            t.write(os.path.join(h.root, "app", "notes.txt"), "theirs", 0o644)
+
+            def scandir(path="."):
+                if path == private:
+                    raise type(error)(*error.args, private)
+                return real(path)
+            with mock.patch.object(os, "scandir", scandir):
+                rc, said = uninstall(h)
+            assert rc == 0 and os.path.join("app", "notes.txt") in said, said
+            assert (os.path.join("runtime", "private") + " (could not look into it)" in said) == said_so, said
+            assert os.path.isfile(os.path.join(private, "a.txt"))
+
+
 def test_a_file_of_the_users_in_app_or_runtime_stays():
     """In its place, under the folder's own name, whatever step fails; and the log names it."""
     def before(h):

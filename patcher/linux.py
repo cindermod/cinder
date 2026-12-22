@@ -1600,8 +1600,12 @@ def our_folders(root):
     there, and what is left of a venv that an earlier uninstall could not delete completely."""
     def has(d, *names):
         return any(os.path.isfile(os.path.join(root, d, *n.split("/"))) for n in names)
+    try:
+        updates = bool(stages(root))
+    except OSError:
+        updates = True   # (it cannot be read: remove_folder says so)
     return {d for d in APP_FOLDERS if has(d, *APP_LAST)} | \
-        ({"updates"} if stages(root) else set()) | \
+        ({"updates"} if updates else set()) | \
         ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) else set()) | \
         ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set()) | \
         ({"venv" + REMOVING} if os.path.isdir(os.path.join(root, "venv" + REMOVING)) else set())
@@ -1636,10 +1640,23 @@ def our_files(folder):
 
 
 def not_ours(root):
-    """What is left in Cinder's folders (files, links, empty folders), which Cinder did not put there."""
-    return [os.path.relpath(os.path.join(d, n), root) for f in (*APP_FOLDERS, "runtime", "updates") if not os.path.islink(os.path.join(root, f))
-            for d, dirs, files in os.walk(os.path.join(root, f))
-            for n in sorted(files + [x for x in dirs if os.path.islink(os.path.join(d, x)) or not os.listdir(os.path.join(d, x))])]
+    """What is left in Cinder's folders (files, links, empty folders), which Cinder did not put there. Only a
+    report: a folder that cannot be read is named as such, one that is gone by now is not."""
+    found = []
+
+    def unreadable(e):
+        if not isinstance(e, (FileNotFoundError, NotADirectoryError)):
+            found.append(f"{os.path.relpath(e.filename, root)} (could not look into it)")
+    for f in (*APP_FOLDERS, "runtime", "updates"):
+        top = os.path.join(root, f)
+        if os.path.islink(top):
+            continue
+        for d, dirs, files in os.walk(top, onerror=unreadable):
+            here = files + [x for x in dirs if os.path.islink(os.path.join(d, x))]
+            found += [os.path.relpath(os.path.join(d, n), root) for n in sorted(here)]
+            if not files and not dirs and d != top:
+                found.append(os.path.relpath(d, root))
+    return found
 
 
 def remove_folder(root, name, left):
@@ -1763,7 +1780,10 @@ def uninstall(root, purge, force):
             os.rmdir(root)
         except OSError:
             pass
-        rest = sorted(os.listdir(root)) if os.path.isdir(root) else []
+        try:
+            rest = sorted(os.listdir(root))
+        except OSError:   # gone, as it should be
+            rest = []
         log(f"removed Cinder's files in {root} (settings, themes, user plugins, logs)"
             + (f"; left there, not Cinder's or still needed: {', '.join(rest)}" if rest else ""))
     log("uninstalled; Phoenix itself was never modified" if not keep else
