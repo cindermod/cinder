@@ -25,6 +25,7 @@ function makePresence() {
         const now = store.getLocalPresence();
         if (kept && Object.keys(now).every(k => now[k] === kept[k])) return;
         kept = now;
+        x.sent0 = () => now;
         x.wire.push(now.activities.map(a => a.name));
         x.sent = now;
     };
@@ -75,9 +76,9 @@ const names = l => l.map(a => a.name);
     check("what a computer shows is still there, on your profile too", names(x.store.getActivities()), ["Custom Status", "Film", "Pong"]);
     const both = [x.store.getActivities(), x.store.getActivities(false)];
     check("a list that didn't change is the same one, also when both are asked for in turn", [x.store.getActivities() === both[0], x.store.getActivities(false) === both[1]], [true, true]);
-    const changes = x.changes;
+    const count = x.wire.length;
     await p.set("GameActivityToggle", "unrelated", 1);
-    check("an option that changes no answer: Discord hears nothing", x.changes, changes);
+    check("an option that changes no answer: nothing is sent", x.wire.length, count);
     p.setPlugin("GameActivityToggle", false);
     await p.next();
     check("switched off: Discord's own again", [x.wire.at(-1), x.sent.activities === x.local], [["Custom Status", "Film", "Chess"], true]);
@@ -174,7 +175,7 @@ const names = l => l.map(a => a.name);
     const { p, x } = await start(["gameActivityToggle"], { GameActivityToggle: { showCurrentGame: false } });
     const own = p.C.plugins.find(q => q.name === "GameActivityToggle"), { hidesActivity } = own;
     const now = async f => { own.hidesActivity = f; x.set([{ ...GAME, name: `game ${Math.random()}` }, MUSIC]); await p.next(); return x.sent.activities; };
-    check("an error in a plugin: Discord's own, and only its kind is logged", [(await now(a => { throw Error(a.name); })).length, p.log.splice(0).filter(l => l.startsWith("error"))], [2, ["error [host] activity.hide: GameActivityToggle: Error"]]);
+    check("an error in a plugin is no answer: that one isn't shown, and only the kind is logged", [names(await now(a => { if (a.type === 2) return false; throw Error(a.name); })), p.log.splice(0).filter(l => l.startsWith("error"))], [["Spotify"], ["error [host] activity.hide: GameActivityToggle: Error, so an activity isn't shown"]]);
     check("something else than yes", (await now(() => ({ name: "Mine" }))).length, 2);
     let out = await now(a => { a.name = "Mine"; a.type = 1; return false; });
     check("what it is given is a copy", [out.length, out.every((a, i) => a === x.local[i]), out[1].name], [2, true, "Spotify"]);
@@ -184,25 +185,155 @@ const names = l => l.map(a => a.name);
     await p.next();
     check("one that hides everything: your custom status stays", names(x.sent.activities), ["New Status"]);
     own.hidesActivity = hidesActivity;
-    for (const [what, answer] of [["another list", '[{"name":"Mine"}]'], ["too many", "[true,true,true]"], ["no list", "true"], ["nothing", undefined]]) {
-        p.answer = (session, id, name, args) => {
-            if (name !== ":ask") return undefined;
-            const [n] = JSON.parse(args);
-            globalThis.__link.send(session, id, ":asked", `[${n},${answer ?? "null"}]`);
+    for (const [what, answer] of [["another list", '{"number":9e15,"hides":[{"name":"Mine"}]}'], ["too many", '{"number":9e15,"hides":[false,false,false]}'], ["no number", '{"hides":[false]}'], ["an old one", '{"number":1,"hides":[false]}'], ["no list", "true"], ["nothing", undefined]]) {
+        const { p, x } = await start(["gameActivityToggle"]), { from } = p.host;
+        p.host.from = (session, id, name, args) => {
+            if (id !== "activity.hide" || name !== ":ask") return from(session, id, name, args);
+            globalThis.__link.send(session, id, ":asked", `[${JSON.parse(args)[0]},${answer ?? "null"}]`);
         };
-        const list = [{ ...GAME, name: `game ${what}` }];
+        const list = [STATUS, { ...GAME, name: `game ${what}` }];
         x.set(list);
         await p.next();
-        check(`${what} from the runtime: Discord's own, unchanged`, [x.sent.activities === list, p.reports.includes("activity")], [true, true]);
+        const before = names(x.sent.activities);
+        p.discord.fire(5000);
+        await p.next();
+        check(`${what} from the runtime: not shown, and after 5 seconds Discord's own, unchanged`, [before, x.sent.activities === list, p.reports.includes("activity-late")], [["Custom Status"], true, true]);
     }
-    p.answer = () => undefined;
-    const late = [{ ...GAME, name: "late" }];
-    x.set(late);
+    {
+        const { p, x } = await start(["gameActivityToggle"], { GameActivityToggle: { showCurrentGame: false } }), { from } = p.host;
+        p.host.from = (session, id, name, args) => id === "activity.hide" && name === ":ask" ? undefined : from(session, id, name, args);
+        x.set([STATUS, GAME, WATCH]);
+        await p.next();
+        for (let i = 0; i < 4; i++) { p.discord.fire(5000); await p.next(); }
+        check("no answer about a film: it is shown after 5 seconds, the hidden game never", x.wire.at(-1), ["Custom Status", "Film"]);
+        check("one line about it, not one every 5 seconds", p.log.filter(l => /5 seconds/.test(l)).length, 1);
+        p.host.from = from;
+        p.discord.fire(5000);
+        await p.next();
+        check("answers again: the same, and nothing is left of it", [x.wire.at(-1), x.sent.activities.length], [["Custom Status", "Film"], 2]);
+    }
+}
+{   // ---- the newest settings win, whatever comes when (#337, the reviewer's three cases) ----
+    const held = async (...a) => {
+        const s = await start(...a), late = [];
+        // hold: what the runtime answers stays on its way until it is let go.
+        const { send } = globalThis.__link;
+        s.hold = false;
+        globalThis.__link.send = (session, id, name, args) => id === "activity.hide" && name === ":asked" && s.hold ? void late.push([session, id, name, args]) : send(session, id, name, args);
+        s.release = async () => { for (const m of late.splice(0)) send(...m); await s.p.next(); };
+        return s;
+    };
+    let s = await held(["gameActivityToggle"]);
+    const chess = [STATUS, { ...GAME, name: "Go" }];
+    s.x.set([STATUS]);
+    await s.p.next();
+    s.hold = true;
+    s.x.set(chess);
+    await s.p.next();
+    s.hold = false;
+    await s.p.set("GameActivityToggle", "showCurrentGame", false);
+    check("the answer for the new settings hides the game", names(s.x.sent.activities), ["Custom Status"]);
+    await s.release();
+    s.x.store.emitChange();
+    await s.p.next();
+    check("the older one that allowed it comes later: still hidden", [names(s.x.sent.activities), s.x.wire.some(w => w.includes("Go"))], [["Custom Status"], false]);
+
+    // IgnoreActivities is off after a crash, the other one runs.
+    const y = makePresence(), system = others();
+    delete system["gateway.send"];
+    const q = await startPhone({ plugins: ["ignoreActivities", "gameActivityToggle"], crashed: ["IgnoreActivities"], system, settings: { IgnoreActivities: { ignorePlaying: true }, GameActivityToggle: { showSpotify: false } },
+        discord: { ...makeDiscord().files, ...y.files, "modules/gateway/LocalPresenceStateManager.tsx": r => { r(STORE); y.connect(); return {}; } } });
+    const next = async () => { for (let i = 0; i < 4; i++) { q.tick(100); await q.settle(); } };
+    for (let i = 0; i < 3; i++) { await next(); q.discord.fire(5000); }
+    check("a plugin that runs doesn't end what another's crash holds back", [q.status("GameActivityToggle").started, q.status("IgnoreActivities").started, y.wire], [true, false, [["Custom Status"]]]);
+    q.setPlugin("IgnoreActivities", false);
+    await next(); q.discord.fire(5000); await next();
+    check("once the user switches that one off, the other decides", y.wire.at(-1), ["Custom Status", "Chess"]);
+
+    s = await start(["ignoreActivities"]);
+    for (let i = 0; i < 53; i++) { s.x.set([STATUS, { ...GAME, name: `game ${i}` }]); await s.p.next(); }
+    check("53 games, all allowed", s.x.wire.at(-1), ["Custom Status", "game 52"]);
+    s.x.set([STATUS, GAME]);
+    await s.p.next();
+    await s.p.set("IgnoreActivities", "ignoredNames", "Chess");
+    check("one that was allowed before is hidden with the new settings", s.x.wire.at(-1), ["Custom Status"]);
+    s.x.set([STATUS]); await s.p.next();
+    s.x.set([STATUS, { ...GAME }]); await s.p.next();
+    check("also when it comes back", s.x.wire.at(-1), ["Custom Status"]);
+    await s.p.set("IgnoreActivities", "ignoredNames", "");
+    check("and shown once it may be", s.x.wire.at(-1), ["Custom Status", "Chess"]);
+}
+{   // ---- a plugin that is switched on, or that is just starting ----
+    const { p, x } = await start(["gameActivityToggle"]);
+    p.setPlugin("GameActivityToggle", false);
     await p.next();
-    check("no answer yet: not shown", names(x.sent.activities), []);
-    p.discord.fire(500);
+    const count = x.wire.length;
+    p.setPlugin("GameActivityToggle", true);
     await p.next();
-    check("none at all: Discord's own", x.sent.activities === late, true);
+    check("switched on: what is on show doesn't go away and come back", x.wire.length, count);
+    await p.set("GameActivityToggle", "showCurrentGame", false);
+    p.C.plugins.find(q => q.name === "GameActivityToggle").started = false;
+    x.set([STATUS, { ...GAME, name: "Go" }]);
+    await p.next();
+    check("nobody there to ask: that isn't a yes", x.wire.at(-1), ["Custom Status"]);
+}
+{   // ---- at random: settings, plugins and activities change while messages are on their way ----
+    // What the runtime says arrives late and in any order, and an answer sometimes never. Every list that goes out is
+    // checked: what is new in it must be allowed by settings that arrived and are no older than the newest ones announced.
+    const SEEDS = Number(process.env.SEEDS ?? 12), STEPS = 150, wrong = [];
+    let lists = 0, kept = 0;
+    for (let seed = 1; seed <= SEEDS && !wrong.length; seed++) {
+        let state = seed;
+        const random = n => { state = state + 0x6D2B79F5 | 0; let t = Math.imul(state ^ state >>> 15, 1 | state); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) % n; };
+        const { p, x } = await start(["gameActivityToggle", "ignoreActivities"]);
+        const now = { game: true, music: true, names: "", toggle: true, ignore: true };
+        const may = (a, s) => a.type === 4 || !(s.toggle && (a.type === 0 && !s.game || a.type === 2 && !s.music) || s.ignore && s.names.split(",").includes(a.name.toLowerCase()));
+        const arrived = new Set(), said = new Map();   // number -> the settings it stands for
+        let announced = -1, before = x.sent.activities, way = [];
+        const { send } = globalThis.__link, numberOf = (name, args) => { const [a, b] = JSON.parse(args); return name === "wanted" ? b : b?.number; };
+        globalThis.__link.send = (session, id, name, args) => {
+            if (id !== "activity.hide") return send(session, id, name, args);
+            const n = numberOf(name, args);
+            if (n !== undefined && !said.has(n)) said.set(n, { ...now });
+            way.push([session, id, name, args]);
+        };
+        const arrive = async i => { const m = way.splice(i, 1)[0], n = numberOf(m[2], m[3]); if (n !== undefined) arrived.add(n); if (m[2] === "wanted" && n > announced) announced = n; send(...m); await p.settle(); };
+        const { push } = x.wire;
+        x.wire.push = function (list) {
+            lists++;
+            const { activities } = x.sent0(), all = x.local, sets = [...arrived].filter(n => n >= announced).map(n => said.get(n));
+            let at = -1;
+            for (const a of activities) {
+                const i = all.indexOf(a);
+                if (i <= at) wrong.push([seed, "not Discord's own, in its order", a.name]);
+                at = i;
+                if (!before.some(b => b.name === a.name && b.type === a.type) && !sets.some(set => may(a, set))) wrong.push([seed, "shown although it is hidden", a.name, sets]);
+            }
+            if (activities.length < all.length) kept++;
+            before = activities;
+            return push.call(this, list);
+        };
+        const change = async (plugin, option, value) => { globalThis.__link.native.settingSet(plugin, option, JSON.stringify(value)); p.host.from(0, "settings.component", "changed", JSON.stringify([plugin, option])); };
+        for (let step = 0; step < STEPS; step++) {
+            const what = random(12);
+            if (what === 0) { now.game = !now.game; change("GameActivityToggle", "showCurrentGame", now.game); }
+            else if (what === 1) { now.music = !now.music; change("GameActivityToggle", "showSpotify", now.music); }
+            else if (what === 2) { now.names = ["", "chess", "chess,go", "spotify"][random(4)]; change("IgnoreActivities", "ignoredNames", now.names); }
+            else if (what === 3) { const which = random(2) ? "toggle" : "ignore"; now[which] = !now[which]; p.setPlugin(which === "toggle" ? "GameActivityToggle" : "IgnoreActivities", now[which]); }
+            else if (what < 6) x.set([STATUS, ["Chess", "Go", "Pong"].filter(() => random(3) === 0).map(name => ({ type: 0, name })), random(2) ? [{ type: 2, name: "Spotify" }] : []].flat());
+            else if (what < 9 && way.length) await arrive(random(way.length));
+            else if (what === 9) { const i = way.findIndex(m => m[2] === ":asked"); if (i >= 0) way.splice(i, 1); }
+            else if (what === 10) p.discord.fire(500);
+            else { p.tick(100); await p.settle(); }
+        }
+        // Everything arrives, and nothing changes any more.
+        for (let i = 0; i < 8; i++) { p.tick(100); await p.settle(); while (way.length) await arrive(0); p.discord.fire(500); await p.settle(); }
+        const want = x.local.filter(a => may(a, now)), got = x.store.getLocalPresence().activities;
+        if (names(want).join() !== names(got).join()) wrong.push([seed, "at the end", names(want), names(got), now]);
+        if (p.failed.length) wrong.push([seed, p.failed]);
+    }
+    check(`${SEEDS} times ${STEPS} steps: nothing hidden is ever shown anew, and the newest settings win at the end`, wrong.slice(0, 3), []);
+    ok("and there was something to see", lists > 100 && kept > 40, [lists, kept]);
 }
 {   // ---- the comparison itself ----
     const { checked, onlyLess } = await import("../host/react-native/activity.hide.js");

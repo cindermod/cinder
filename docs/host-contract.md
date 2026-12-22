@@ -182,9 +182,12 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 
 **What the account shows, on phones**
 - `activity.hide` can only take away. A plugin has `hidesActivity({ type, application_id, name })` and says yes or no for each activity. It never gets the list that Discord sends and never gives one back.
-- The client's half keeps Discord's own objects and compares the shorter list with Discord's, piece by piece, before it is used. If anything isn't as it should be, or no answer comes, Discord's own list goes out unchanged.
+- The client's half keeps Discord's own objects and compares the shorter list with Discord's, piece by piece, before it is used. If it isn't only less, Discord's own list goes out unchanged.
 - A custom status is never asked about and never hidden.
-- Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status. After 5 seconds without an answer Discord's own list goes out, with a line in Cinder's log. If such a plugin is off after a crash, activities stay out until the user decides about it.
+- Each change of the settings has a number, and so has each answer. The newest settings win: an answer with an older number is thrown away, and an activity that went and came back is asked about again.
+- Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status.
+- In doubt nothing more is shown, for a user who hides something. After 5 seconds without a good answer, what has none goes out as Discord has it, with a line in Cinder's log. What a plugin has hidden stays hidden.
+- If such a plugin is off after a crash, activities stay out until the user decides about it, whatever other plugins say.
 - `activity.own` shows one activity of the user's own, and only CustomRPC can use it. The host reads what is saved in that plugin's settings and compares: a text or number that isn't in there means that nothing is shown. When it began is the only thing that may come from the clock.
 - It is taken away at once when the plugin is off, when the user signs out, and after a crash that turned the plugin off, because it is only kept in memory. Another account that signs in doesn't get it.
 - A change waits until the user has stopped typing for 3 seconds, and 15 seconds after the last one.
@@ -283,7 +286,7 @@ The runtime sees the same event. The host decides what the user does for it.
 
 - **`message.send`:** a listener gets and may change the text, `tts`, the flags (`SilentMessageToggle`) and the mentions of a reply (`NoReplyMention`). It can read which message is replied to, the stickers, and whether there are attachments. A host passes all of these, under the names of Discord's API.
 - **Icons in menus** are names from Phoenix's icon list, for example `At`. A host without that icon shows the entry without one.
-- **`navigate(path, inClient)`** opens `/channels/<server or @me>/<channel>[/<message>]` or `/users/<id>` in the client that runs, and returns whether it did. With `inClient`, a host that can't do that returns false and doesn't hand the link to the system; the runtime then decides what to do. On phones it never goes to the system, with or without `inClient`.
+- **`navigate(path, inClient)`** opens `/channels/<server or @me>/<channel>[/<message>]` or `/users/<id>` in the client that runs, and returns whether it did. Where the client works on another thread (phones), true only means that it was asked. If it can't, the page opens in Discord's own browser instead, and `navigate` returns false for that kind from then on. With `inClient`, a host that can't do that returns false and doesn't hand the link to the system; the runtime then decides what to do. On phones it never goes to the system, with or without `inClient`.
 - **`openUserProfile`** with a server opens that server's profile. In a menu entry, plugins give it as `phoenixAction`. On phones the host does it through `navigate`.
 - **Timers** stop while the phone keeps Discord in the background, and go on when it is open again.
 
