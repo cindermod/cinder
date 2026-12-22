@@ -120,12 +120,13 @@ def running_from(folder, unsure=False):
     and most of it be deleted, when nothing in it is open and the program was started in another directory.
     Asked of the exes and not of the process list: that goes on naming a moved program's old place. Windows
     refuses to open a running exe for writing (32, a sharing violation), wherever it is now.
-    An exe that can't be opened for another reason (5: read-only, no right to) may be running or not:
-    unsure=True counts it, for a caller that is about to delete."""
+    An exe that can't be opened for another reason (5: read-only, no right to) may be running or not, and
+    so may one in a folder that can't be read: unsure=True counts both, for a caller that is about to delete."""
     if os.name != "nt":
         return None     # (elsewhere a running program keeps its files when they are moved or deleted)
     import _winapi, time
-    for root, _, files in os.walk(folder):
+    unread = []
+    for root, _, files in os.walk(folder, onerror=unread.append):
         for f in files:
             if not f.lower().endswith(".exe"):
                 continue
@@ -141,6 +142,9 @@ def running_from(folder, unsure=False):
                 time.sleep(0.1)
             else:
                 return f
+    unread = [e for e in unread if getattr(e, "winerror", None) not in (2, 3)]     # (2, 3: gone)
+    if unsure and unread:
+        return f"a program in {os.path.basename(unread[0].filename or folder)} (can't be read)"
     return None
 
 

@@ -447,6 +447,34 @@ def test_discord_started_during_the_work_still_stops_the_swap(tmp_path, monkeypa
     assert read(dst / "Discord.exe") == b"the previous build" and not (out / f"phoenix-{BUILD}.partial").exists()
 
 
+@pytest.mark.parametrize("runs", ["Discord.exe", None])
+def test_a_refused_move_asks_again_whether_discord_runs(tmp_path, monkeypatch, capsys, runs):
+    """Discord starts after the look right before the move, and Windows refuses the move. Asked before the new build is
+    cleared away: Discord may be closed again after that. A move refused for another reason stays a plain failure."""
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    monkeypatch.setattr(update, "RENAME_PAUSE", 0)
+    partial, looks, real = out / f"phoenix-{BUILD}.partial", [], os.replace
+
+    def running_from(folder, unsure=False):
+        looks.append((folder, partial.exists()))
+        return runs if len(looks) == 3 else None
+
+    def refused(a, b):
+        if str(a) == str(dst):
+            raise PermissionError(13, "Access is denied")
+        return real(a, b)
+    monkeypatch.setattr(update.buildinfo, "running_from", running_from)
+    monkeypatch.setattr(os, "replace", refused)
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == (buildinfo.IN_USE if runs else 1), said
+    assert looks == [(str(dst), False), (str(dst), True), (str(dst), True)]
+    assert ("Discord.exe runs from it: close Discord first" in said) == bool(runs) and "could not be moved aside" in said, said
+    assert read(dst / "Discord.exe") == b"the previous build" and not partial.exists()
+
+
 def test_a_program_started_right_before_the_move_keeps_its_files(tmp_path, monkeypatch, capsys):
     pytest.importorskip("pefile")
     import update
@@ -472,7 +500,27 @@ def test_a_read_only_exe_is_only_taken_for_running_before_a_delete(tmp_path):
         assert buildinfo.running_from(str(tmp_path)) is None and buildinfo.running_from(str(tmp_path), unsure=True) == "Helper.EXE"
     finally:
         exe.chmod(0o666)
-    assert buildinfo.running_from(str(tmp_path / "gone")) is None
+    for unsure in (False, True):
+        assert buildinfo.running_from(str(tmp_path / "gone"), unsure=unsure) is None
+
+
+def test_a_folder_that_cannot_be_read_is_only_taken_for_running_before_a_delete(tmp_path):
+    """A program may run in there, nobody can say."""
+    if sys.platform != "win32":
+        pytest.skip("Windows")
+    closed = tmp_path / "build" / "modules"
+    closed.mkdir(parents=True)
+    (closed / "Helper.exe").write_bytes(b"x")
+    everyone = "*S-1-1-0"
+    subprocess.run(["icacls", str(closed), "/deny", everyone + ":(RD)"], check=True, capture_output=True)
+    try:
+        with pytest.raises(PermissionError):
+            os.listdir(closed)
+        assert buildinfo.running_from(str(tmp_path / "build")) is None
+        assert "modules" in (buildinfo.running_from(str(tmp_path / "build"), unsure=True) or "")
+    finally:
+        subprocess.run(["icacls", str(closed), "/remove:d", everyone], check=True, capture_output=True)
+    assert buildinfo.running_from(str(tmp_path / "build"), unsure=True) is None
 
 
 def test_a_backup_name_taken_in_the_same_second_is_not_in_use(tmp_path, monkeypatch, capsys):

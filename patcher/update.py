@@ -147,7 +147,12 @@ def swap_in(tmp, dst):
         try:
             rename(dst, old)
         except OSError as e:
+            # Started since the look above? Asked before the clean-up, which takes a while: it may be closed again by then.
+            running = in_use(e) and buildinfo.running_from(dst)
             shutil.rmtree(tmp, ignore_errors=True)
+            if running:
+                print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {running} runs from it: close Discord first ({e})")
+                return buildinfo.IN_USE
             if in_use(e):
                 print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {why_held(e)} ({e})")
                 return SWAP_IN_USE
