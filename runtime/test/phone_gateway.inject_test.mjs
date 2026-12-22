@@ -113,7 +113,7 @@ const errors = p => p.log.filter(l => l.startsWith("error"));
     ], [200, 200, 200, ["POST", "GET", "DELETE"]]);
     let heard;
     check("deleting it is done here", [await result(HTTP.del({ url: `${path}/${m.id}` }, r => { heard = r.status; })), heard, !!chat.message(p, m.id), !!chat.message(p, b.id), server.sent.length], [204, 204, false, true, 3]);
-    check("counted, without what it was", p.reports.filter(r => r.startsWith("inject")), Array(6).fill("inject-stopped"));
+    check("counted, without what it was", p.reports.filter(r => r === "inject-stopped"), Array(6).fill("inject-stopped"));
 
     // Discord loads the channel again, or starts again.
     const lists = D(LISTS).default;
@@ -258,12 +258,12 @@ const reply = more => message({ type: 19, message_reference: { type: 0, channel_
     bot(p, { content: "x", author: user(10) });
     dispatch(p, { type: "MESSAGE_UPDATE", message: { ...m, referenced_message: null, mentions: [user(50)] } });
     await chat.rest(p);
-    check("with less of Discord it does less", [p.failed, chat.list(p).at(-1).author.id, p.reports.filter(r => r.startsWith("inject"))], [[], "1", ["inject-open"]]);
+    check("with less of Discord it does less", [p.failed, chat.list(p).at(-1).author.id, p.reports.filter(r => r === "inject-open")], [[], "1", ["inject-open"]]);
 }
 {   // ---- as it ships for now: off, and the plugins that need it say so ----
     const loader = readFileSync(new URL("../platform/ios/Loader/Loader.m", import.meta.url), "utf8");
     const off = ["gateway.inject", "gateway.rewrite"];
-    check("the app leaves both out", [off.every(id => /\[without addObjectsFromArray:.*;/.exec(loader)[0].includes(`@"${id}"`)), /CinderHookReactNative\(without,/.test(loader)], [true, true]);
+    check("the app leaves both out", [off.every(id => /notReady = .*;/.exec(loader)[0].includes(`@"${id}"`)), /in notReady\) if \(!\[CinderHost.shared.triedFeatures containsObject:feature\]\) \[without addObject:feature\];/.test(loader), /CinderHookReactNative\(without,/.test(loader)], [true, true, true]);
     const chat = makeChat(), p = await start(chat, { plugins: ["previewMessage", "iLoveSpam", "silentTyping"], without: off, system: others("gateway") });
     check("not there", off.map(p.state), ["no", "no"]);
     check("off, with the reason; one that only loses something is on", ["PreviewMessage", "iLoveSpam", "SilentTyping"].map(n => { const s = p.status(n); return [s.started, ...s.missing, ...s.without]; }),

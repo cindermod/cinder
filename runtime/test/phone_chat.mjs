@@ -53,9 +53,9 @@ export function makeChat({ without = [], files = {}, guildId = "2" } = {}) {
                 const m = item.message, head = item.isFirst && !item.renderContentOnly;
                 chat.generated++;
                 if (m.type === 7) return { type: MESSAGE, changeType: item.changeType, message: { id: m.id, channelId: m.channel_id, type: m.type, timestamp: "Today at 1:00", content: [{ type: "text", content: `${m.author.username} joined` }] } };
-                if (!markup.has(m)) markup.set(m, Object.freeze(m.content ? [Object.freeze({ type: "text", content: m.content })] : []));
+                if (!markup.has(m)) markup.set(m, Object.freeze(m.content ? [Object.freeze(/^```.*```$/.test(m.content) ? { type: "codeBlock", content: m.content.slice(3, -3) } : { type: "text", content: m.content })] : []));
                 return {
-                    type: MESSAGE, changeType: item.changeType, swipeActions: options.enableSwipeActions ? 2 : 0,
+                    type: MESSAGE, changeType: item.changeType, swipeActions: options.enableSwipeActions ? 2 : 0, backgroundHighlight: m.mentioned ? { backgroundColor: 1, gutterColor: 2 } : undefined,
                     message: {
                         id: m.id, channelId: m.channel_id, guildId: guildId ?? undefined, type: m.type, state: m.state,
                         username: head ? m.author.globalName : undefined, timestamp: head ? "Today at 1:00" : undefined, timestampAccessibilityLabel: head ? "Today, 1 o'clock" : undefined,

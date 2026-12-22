@@ -896,7 +896,7 @@
   "appBadge": "PushNotification: the number on the app icon",
   "volume": "UserProfileVoiceSettings: where the volume sliders end. AudioSettingsPending: what the account gets",
   "pasteLink": "What pasting a link over selected text does",
-  "deletedLook": "How a deleted message looks in its row (colour)",
+  "deletedLook": "Dispatcher.addInterceptor and ChannelMessages: deleted messages stay in the chat. MessageWithContent: their look, and old versions of edited ones",
   "friendBadge": "MessageRequestsButton and FriendsScreen: how many requests there are",
   "callIdle": "CallIdleManager: the timer that ends a call nobody else is in",
   "soundVolume": "SoundUtils: the volume of Discord’s own sounds",

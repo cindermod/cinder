@@ -63,7 +63,9 @@ starting ---------> yes ------------------------------------------------> starti
 
 - When a feature becomes `yes`, its module is told once (`connected`). There it sends the client what is wanted now, for example the list of events.
 - When it stops being `yes`, for any reason, its module is told once (`disconnected`). There it forgets everything that belonged to that client.
-- Neither changes a saved setting, and neither stops a plugin. So changing the client never leaves two listeners.
+- Neither changes a saved setting.
+- A plugin that can’t work without the feature (`needs`) keeps running while its state is `starting`, for example because the client is being replaced. When the state becomes `no` or `missing`, the plugin stops, and it starts again by itself, once, when the feature is there. So changing the client never leaves two listeners.
+- A client says everything it reports anew when it is told that it is wanted, also “nothing”: for example which channel is open. What the client before it said doesn’t count any more.
 - A host without `hostInfo` is an old desktop core. There the runtime takes a feature as `yes` when its functions exist.
 - `hostInfo` holds no names, ids or account data.
 
@@ -74,7 +76,7 @@ import { hostHas } from "cinder/host";
 if (hostHas("menu.message")) { ... }
 ```
 
-`IS_WINDOWS`, `IS_MAC` and `IS_LINUX` in `@utils/constants` must come from `platform`. Today they are fixed to Windows.
+`IS_WINDOWS`, `IS_MAC` and `IS_LINUX` in `@utils/constants` come from `platform`. On a host without `hostInfo` that is Windows. `IS_MOBILE` is Cinder’s own addition: iOS or Android.
 
 ## Choices
 
@@ -155,7 +157,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - The same goes for `http.block` and `composer.refuse`.
 
 **Failure**
-- Only a failure of Cinder itself falls back to Discord's original: the runtime throws, answers with something invalid, or takes longer than 5 seconds. And only if nothing was cancelled, no plugin had finished before, and no plugin that protects something is on there (see “Answers after a failure or a timeout”).
+- Only a failure of Cinder itself falls back to Discord's original: the runtime throws, answers with something invalid, or takes longer than 5 seconds. And only if nothing was cancelled and no plugin that protects something is on there (see “Answers after a failure or a timeout”).
 - A message is changed at most once.
 - A host that crashed Discord at start leaves out its hooks next time.
 
@@ -231,15 +233,20 @@ Desktop differs here today: it passes whole gateway events, with only the token 
 **Answers after a failure or a timeout**
 
 A timeout or a failing plugin only undoes that plugin’s own changes. What plugins that finished changed stays.
-1. Cinder keeps the request body as it stood after the last handler (and, for messages, the last pre-send listener) that finished. A handler that fails, runs out of time (4.5 s), or whose plugin is switched off while it works counts for nothing; its edits, also ones made in place, are never sent. The answer, given at once or through `httpDone(n, …)`, is that last finished body (`""` when nothing changed it). Only a failure in Cinder itself, before any handler finished, answers `""` (the original).
+1. Cinder keeps the request body as it stood after the last handler (and, for messages, the last pre-send listener) that finished. A handler that fails, runs out of time (4.5 s), whose plugin is switched off while it works, or that makes something Discord can’t take, counts for nothing; its edits, also ones made in place, are never sent. The answer, given at once or through `httpDone(n, …)`, is that last finished body (`""` when nothing changed it). Only a failure in Cinder itself, before any handler finished, answers `""` (the original).
 2. A handler or listener that finished with cancel stands. The answer is `CANCEL`, exactly once, also if the limit passes afterwards.
-3. Requests that belong together stay consistent: a file named in its upload slot (`POST /channels/:id/attachments`) carries the same name in the message that sends it. Renames are kept per upload (channel and file): uploads waiting at the same time keep their own names.
+   What Discord can’t take, a host says through `__cinder.checkBody(key, first, now)`, asked after every handler (phones: `features/lib/checks.js`): a text that is empty, too long or no text, files that are gone, mixed up or without a name. It goes on with the last body that can be sent, never with the original. If a protecting plugin made it, that plugin has failed (4). Desktop sets no `checkBody`.
+3. Requests that belong together stay consistent: a file named in its upload slot (`POST /channels/:id/attachments`) carries the same name in the message that sends it. Renames are kept per upload (channel and file): uploads waiting at the same time keep their own names. On phones that holds in any order (`features/lib/names.js`): also when the message is made first, when either is sent again, for messages without a text of the user (a voice message, one sent again), and when message changes are switched off in between.
 4. Plugins that protect something declare it (`definePlugin({ protects: "file names" })`: AnonymiseFileNames, SilentTyping, NoTrack). Every protecting handler and listener runs before every ordinary one, across both kinds (raw request handlers and pre-send/pre-edit listeners). If one of them fails, or is on but hasn’t finished when the time runs out (whether at work or not yet started), the request is not sent without it. A host that can stop a request gets `CANCEL` and a short toast; it must keep the message in the box (text, attachments, reply target). A host that can’t (desktop today) sends it as before and logs it. A failing protecting block still blocks.
 5. Once the host has its answer, nothing that finishes later changes it. Every pending `n` gets exactly one `httpDone`.
 
 What a client has to do:
 - `CANCEL` on a message means: not sent, and the message box stays as it was.
-- If the runtime gives no answer at all in time, the original goes out, unless a plugin that is on protects something there. The runtime says beforehand where that is: `guarded(true)` for `message.send`, and the third list of `wanted(...)` for `http.block` and `http.request`. There the message goes back into the box and the request isn’t sent, and the user gets a short note. A held message must have a way out: once that plugin, or Cinder, is off in the saved settings, it goes out, also when the runtime is what fails. The saved settings count from the start of the app, before the runtime has said anything.
+- If the runtime gives no answer at all in time, or one that makes no sense, the original goes out, unless a plugin that is on protects something there. There the message goes back into the box and the request isn’t sent, and the user gets a short note.
+- Where that is, a client can know in two ways:
+  - The runtime’s lists: `guarded(true)` for `message.send`, and the third list of `wanted(...)` for `http.block` and `http.request`. They name what the plugins that run right now protect. They say nothing before the runtime has started, and stay as they were when it fails.
+  - The user’s saved settings, with `protects` in `plugins.json`. These are right at any time: from the start of the app, when the runtime fails, and as soon as the user changes something. Discord’s React Native client decides by them alone (`cinder.guarded()` in `react-native/kernel.js`), and doesn’t read the lists. A plugin that lacks a feature it needs here protects nothing.
+- A held message must have a way out: once that plugin, or Cinder, is off in the saved settings, it goes out, also when the runtime is what fails.
 - A protecting plugin that is off after a crash ([crash-notes.md](crash-notes.md)) still counts as on, because the user never switched it off. The runtime doesn’t run it and can’t say so; the client asks the native side: `isOn(name)` is the user’s own setting, `isOff(name)` says that a crash switched it off. While both are true, nothing goes out on the routes the plugin protects (`protects` in `plugins.json`), and nobody is asked for an answer:
   - Requests that Discord makes by itself (typing, tracking) are stopped without a word.
   - A message with files goes back into the box, and the upload of a file is stopped. The user is told which plugin it is and why, with both ways out: “Try again” runs the plugin again, “Switch it off” does that (`decide(name, again)`). Then they send again; Cinder never sends by itself. A message without files goes out normally.
