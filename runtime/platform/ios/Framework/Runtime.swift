@@ -111,11 +111,17 @@ import Combine
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + (status.notes ?? [])
     }
-    /// What a plugin that hides the names of files has to say while the user's switch for messages is off: they aren't hidden then.
-    func keepsNames(_ plugin: Bundled.Plugin) -> String? {
-        guard !changesMessages, plugin.protects?.contains("file names") == true, host.isOn(plugin.name) else { return nil }
-        return "“Change my messages” is off, so your files are sent with their real names."
+    /// What the page of a plugin that protects something says when it can't do that. nil: it can, or it is off.
+    func protectionLine(_ plugin: Bundled.Plugin) -> String? {
+        if host.protectsNothing(plugin) { return "Doesn’t protect anything in this version of Discord yet." }
+        // Then the names of files aren't hidden: that switch is a way out for them.
+        if !changesMessages, plugin.protects?.contains("file names") == true, host.isOn(plugin.name) { return "“Change my messages” is off, so your files are sent with their real names." }
+        return holds(plugin) ? "It is on, but it can’t work right now. What it protects isn’t sent without asking you." : nil
     }
+    /// On, but it can't work here. What it protects is held back all the same.
+    private func holds(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && !isAvailable(plugin) && host.isOn(plugin.name) }
+    /// Such a switch shows what is saved, and works: the user decides about it although the plugin does nothing here.
+    func isTheUsers(_ plugin: Bundled.Plugin) -> Bool { host.protectsNothing(plugin) || holds(plugin) }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.
