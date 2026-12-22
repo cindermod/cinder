@@ -838,6 +838,7 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         raise unittest.SkipTest("the shell launcher runs on Linux")
     with tempfile.TemporaryDirectory() as t:
         root = os.path.join(t, "data")
+        os.mkdir(root, 0o700)
         phoenix = write(os.path.join(t, "discord"), "#!/bin/sh\necho ran >>\"$T/runs\"\n")
         os.chmod(phoenix, 0o755)
         runtime = write(os.path.join(t, "libcinder.so"), b"\x7fELF")
