@@ -217,14 +217,16 @@ def test_only_the_downloaded_discord_goes(pc):
     theirs = os.path.join(pc.top, "theirs")
     os.mkdir(theirs)
     Path(theirs, "a.txt").write_text("mine")
-    for n in ("phoenix-2.0.9/Discord.exe", "phoenix-2.0.10.partial/x", "install-state/phoenix.toml", ".cinder-phoenix",
-              "phoenix-2.0.9.txt", "phoenix-my.own.files/a.txt"):
+    folders = ["phoenix-2.0.9.old-1", "phoenix-2.0.9.photos", "phoenix-2.0.9.photos-1", "phoenix-my.own.files"]
+    for n in ("phoenix-2.0.9/Discord.exe", "phoenix-2.0.10.partial/x", "phoenix-2.0.8.old-1700000000-1/x", "install-state/phoenix.toml",
+              ".cinder-phoenix", "phoenix-2.0.9.txt", *(f + "/a.jpg" for f in folders)):
         pc.put("phoenix/" + n)
     link = os.path.join(pc.home, "phoenix", "phoenix-3.0.0")
     subprocess.run(["cmd", "/c", "mklink", "/J", link, theirs], check=True, stdout=subprocess.DEVNULL)
     try:
         assert pc.start(f'"{pc.exe}" --uninstall', T_PURGE="1").startswith("+")
-        assert sorted(os.listdir(os.path.join(pc.home, "phoenix"))) == ["phoenix-2.0.9.txt", "phoenix-3.0.0", "phoenix-my.own.files"]
+        assert sorted(os.listdir(os.path.join(pc.home, "phoenix"))) == sorted(["phoenix-2.0.9.txt", "phoenix-3.0.0", *folders])
+        assert [f for f in folders if os.listdir(os.path.join(pc.home, "phoenix", f)) != ["a.jpg"]] == []
         assert os.listdir(theirs) == ["a.txt"]
     finally:
         if os.path.lexists(link):

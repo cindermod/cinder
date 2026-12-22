@@ -72,6 +72,19 @@ def test_no_name_in_the_lists_takes_any_text():
         assert f"'{part}'" in ps[:ps.index("\n}\n")] and expression in ps[:ps.index("\n}\n")] and f'L"{part}"' in cpp[:cpp.index("\n}\n")]
 
 
+def test_only_a_build_has_the_name_of_a_build():
+    """In the folder of a downloaded Discord, which can be any folder. The endings are the ones Cinder's patcher makes."""
+    rules = [re.search(r"\$e\.Name -notmatch '([^']+)' -and", PS)[1].replace(r"\z", r"\Z"), re.search(r'LR"\((phoenix-.+?)\)"', CPP)[1]]
+    update = (ROOT / "patcher/update.py").read_text(encoding="utf-8")
+    assert 'tmp = dst + ".partial"' in update and 'old = f"{dst}.old-{stamp}"' in update and 'old = f"{dst}.old-{stamp}-{n}"' in update
+    for rule in rules:
+        is_build = re.compile(rule, re.I | re.A).fullmatch
+        ours = ["phoenix-2.0.9" + end for end in ("", ".partial", ".old-1700000000", ".old-1700000000-1")]
+        assert [n for n in ours if not is_build(n)] == [], rule
+        theirs = ["phoenix-2.0.9" + end for end in (".photos", ".photos-1", ".bak", ".old", ".old-1", ".old-mine", ".partial-1", ".partial.zip", ".partials", "x", " copy", ".1")]
+        assert [n for n in theirs + ["my phoenix-2.0.9", "phoenix-2.0", "phoenix"] if is_build(n)] == [], rule
+
+
 def test_the_name_of_a_file_never_deletes_a_folder():
     folders = {n for n in DATA if n in ("userplugins", "themes")}
     assert len(folders) == 2
