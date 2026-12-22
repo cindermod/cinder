@@ -11,6 +11,7 @@ import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
+import { carries, READS } from "./message.mjs";
 import { needsOf } from "./needs.mjs";
 import { start } from "./phone.mjs";
 
@@ -158,6 +159,11 @@ export async function runtime(only) {
         // What is left out isn't shipped.
         const leftOut = isLeftOut(folder);
         if (leftOut) delete modules[`plugin:${folder}`];
+        // What is in messages: whoever reads it says so, and the settings show it.
+        const reads = p.readsMessages, found = READS.exec(code[folder])?.[1];
+        if (reads !== undefined && typeof reads !== "boolean") wrong("readsMessages is true or false");
+        if (!leftOut && !needs.needs.includes("cpp") && carries(p).length && reads !== true && !about.reads) wrong(`it changes whole messages (${carries(p)[0]}): add readsMessages: true to its definePlugin({ ... })`);
+        if (found && reads === undefined && !about.reads) wrong(`it reads message contents (.${found}): add readsMessages: true to its definePlugin({ ... }), or readsMessages: false if that is something else`);
         return { folder, ...about, ...needs, protects: guard?.words, holds: guard?.on, leftOut, note: decided.notes[folder], keeps };
     });
     // Starts it all on a phone, whose engine has no import of its own.

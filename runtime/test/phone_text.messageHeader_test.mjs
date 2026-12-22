@@ -10,7 +10,7 @@ import { check, done, ok } from "./harness.mjs";
 const TIME = "Today at 1:00";
 const start = async (options = {}, chatOptions) => {
     const chat = makeChat(chatOptions);
-    const p = await startPhone({ system: others({ "text.memberRow": {} }), ...options, discord: chat.files });
+    const p = await startPhone({ reads: true, system: others({ "text.memberRow": {} }), ...options, discord: chat.files });
     p.asks = [];
     const from = p.host.from;
     p.host.from = (...a) => { p.asks.push([a[1], a[2], a[3]]); return from(...a); };

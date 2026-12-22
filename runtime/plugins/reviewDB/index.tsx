@@ -785,6 +785,7 @@ export default definePlugin({
     description: "Review other users (Adds a new settings to profiles)",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
+    readsMessages: false,   // .content is a review's
     settings,
 
     // Vencord waits 4 s after start; here the account is checked once the login is known: at start

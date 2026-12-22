@@ -319,6 +319,22 @@ A plugin hides one of Discord's rows in the menu of a message by taking it out o
 - A menu that is open is asked again after `requestRedraw()`, so a plugin can show at once what it has, and the rest when it is there (`WhoReacted`: “loading”, then the names). Phoenix on a computer shows it from the next time the menu opens.
 - When it isn't certain which row is meant, nothing is hidden. In React Native a row is recognised by its label in Discord's own translation, which is also how Discord knows which one was tapped. A label that two rows have in this language hides neither.
 
+## Message contents
+
+On a phone, what is in messages reaches Cinder only while a plugin that is on reads messages. On a fresh install none does.
+
+- **Who reads:** a plugin with `readsMessages: true`, and one that protects something in what is sent (`protects`, with a listener for sending). It is taken when the plugin is defined.
+- **What stays with Discord otherwise:** everything but the head of a message: `HEAD` in `runtime/host/message.mjs`. Its id, channel, server, type, flags, times, author, and the id of the message it answers. A message without contents has `bare: true`. In the runtime its contents are empty, and a plugin that reads them all the same is named once in the log.
+- **How a client knows:** it asks when it starts, `from(session, ":host", "contents", "[]")`, which gives `true` or `false`, and it gets `:host` `contents(on)` at each change. As long as it doesn't know, it is false.
+- **Every way in:** the gateway, the rows of the chat, the menu, a tap, sending and editing, the message box, Discord's answers with messages in them, and what a plugin asks Discord for itself. In React Native, `messageOf` and `cinder.contents()` decide it for all of them. A new feature that passes on a message uses those.
+- **Sending:** the client asks only when a plugin listens (`listening(["send", "edit"])`). While none that is on reads messages, and as long as the runtime hasn't said whether one does, it gives the body without text and file names, and takes only the other fields back, such as the flags. A file keeps the name of its upload in every request, whichever plugins are on by then (`react-native/lib/filenames.js`).
+- **When the last one goes off,** the runtime forgets the messages it kept. When the first goes on, it loads those of the open chat once.
+- The build (`build.mjs`) refuses a plugin that reads contents without saying so, or that changes whole messages without having them.
+- On desktop nothing is held back. The settings of the Settings plugin list the same plugins there.
+- The settings count a plugin that the user has on, also when it hasn't started: it will read messages as soon as it does.
+
+`runtime/test/phone_contents_test.mjs` uses all of these ways with every plugin that doesn't say it reads messages.
+
 ## Still to do in the shared runtime
 
 1. `speech` as a host function, taken out of VcNarrator's C++.

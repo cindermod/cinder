@@ -4,7 +4,7 @@
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
 import { arrives, isOpen, kindOf, mayAsk, mayHaveSecrets, pathOf, routeOf, split, splitList, stopped } from "../../routes.mjs";
-import { hiddenNames, isStorage, settle, takeFiles, uploaded } from "./filenames.js";
+import { anyRenamed, hiddenNames, isStorage, settle, takeFiles, uploaded } from "./filenames.js";
 import { question } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
@@ -49,7 +49,8 @@ export function always(cinder, exports) {
 export function own(method, options) {
     const route = `${method} ${routeOf(pathOf(options.url))}`;
     let files = route === UPLOAD;
-    if (!files && any.protectors(UPLOAD).some(g => g.names)) try { const s = settle(options, { edit: route === EDIT }); files = s.unknown || s.files > 0; } catch (e) { files = true; }
+    const guarded = any.protectors(UPLOAD).some(g => g.names);
+    if (!files && (guarded || anyRenamed())) try { const s = settle(options, { edit: route === EDIT, given: !guarded }); files = s.unknown || s.files > 0; } catch (e) { files = true; }
     return (files && watched[method] || plain[method])(options);
 }
 // Requests that Cinder answers itself, whatever plugins are on: fn(method, options) gives { status, body } or
@@ -201,9 +202,17 @@ let asks = 0;
 function lastLook(method, options, path, hidden) {
     if (path === undefined || !options || typeof options === "string") return undefined;
     const guard = any.protectors(UPLOAD).find(g => g.names);
-    if (!guard || isStorage(String(options.url))) return undefined;
+    if (!guard && !anyRenamed() || isStorage(String(options.url))) return undefined;
     const route = `${method} ${routeOf(path)}`, { body } = options;
     let out;
+    // Switched off since: nothing waits any more, and what is uploaded already keeps its name, whoever sends it.
+    if (!guard) {
+        if (route === UPLOAD) return undefined;
+        try { out = settle(options, { edit: route === EDIT, given: true }); } catch (e) { report("files"); return undefined; }
+        if (out.body === body) return undefined;
+        report("name-set");
+        return { send: Object.assign({}, options, { body: out.body }) };
+    }
     // What asks for places was held by hold(), and through() remembers it. Here nothing else in it may be a name.
     try { out = settle(options, { edit: route === EDIT, asks: route === UPLOAD, hidden }); } catch (e) { report("files"); out = { unknown: true }; }
     if (out.unknown) {
@@ -313,7 +322,7 @@ async function through(held, original, options, callback, rest) {
         // The names as the plugins made them, or left them. Remembered as soon as Discord says where the files go.
         const { body } = send, given = original;
         original = (options, back, ...more) => {
-            const keep = r => { try { uploaded(body, r && r.body, message); } catch (e) { report("files"); } return r; };
+            const keep = r => { try { uploaded(body, r && r.body, message, held.given.body); } catch (e) { report("files"); } return r; };
             return given(options, back && (r => { keep(r); back(r); }), ...more).then(keep);
         };
     }

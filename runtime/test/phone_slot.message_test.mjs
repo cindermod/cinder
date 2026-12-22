@@ -7,7 +7,7 @@ import { check, done, ok } from "./harness.mjs";
 
 const start = async ({ system, ...options } = {}, chatOptions) => {
     const chat = makeChat(chatOptions);
-    const p = await startPhone({ system: others(system), ...options, discord: chat.files });
+    const p = await startPhone({ reads: true, system: others(system), ...options, discord: chat.files });
     p.next = async (ms = 300) => { for (let i = 0; i < 4; i++) { p.tick(ms); await p.settle(); p.discord.fire(30); } };
     // The runtime's stores know the messages from the gateway.
     p.know = (channel, ...list) => {

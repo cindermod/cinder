@@ -8,6 +8,7 @@ import { endingOf } from "../../../js/cinder/fileTypes.js";
 
 const LIMIT = 300;
 const places = new Map();   // the place of an upload -> the name it was uploaded under
+const renamed = new Set();  // those of them where that isn't the name Discord had
 const storage = new Set();  // where Discord said that those files themselves go: addresses without their query
 
 const ending = name => endingOf(unmarked(name));
@@ -157,6 +158,10 @@ export function takeFiles(body, channel) {
 const waiting = new Set();   // messages with a pass that have a place already
 function sentWith(used) { for (const m of [...waiting]) if (used.some(p => m.places.has(p))) { endPass(m); waiting.delete(m); } }
 
+// Whether a file was uploaded under another name since the start. Then the requests that use it say the same, also once
+// nothing protects names any more.
+export const anyRenamed = () => renamed.size > 0;
+
 // Whether all of these are uploaded already, so what happens to their names is settled.
 export const areUploaded = files => files.length > 0 && files.every(f => places.has(f.uploadedFilename));
 
@@ -168,8 +173,8 @@ const bare = url => url.split(/[?#]/)[0];
 // Whether this is where a file itself goes, by an address that Discord gave for one that has its name. What is sent there
 // is the file. (Discord may do that with the system's own functions instead. Those are never seen here.)
 export const isStorage = url => storage.has(bare(url));
-// message: whose pass it had, if it had one.
-export function uploaded(body, answer, message) {
+// message: whose pass it had, if it had one. own: the request as Discord made it.
+export function uploaded(body, answer, message, own) {
     const files = body && (typeof body === "string" ? JSON.parse(body) : body).files, given = answer && answer.attachments;
     if (!Array.isArray(files) || !Array.isArray(given)) return;
     given.forEach(place => {
@@ -182,7 +187,9 @@ export function uploaded(body, answer, message) {
         if (message) { message.places.add(place.upload_filename); waiting.add(message); }
         if (!file) return;
         places.set(place.upload_filename, file.filename);
-        if (places.size > LIMIT) places.delete(places.keys().next().value);
+        const was = isObject(own) && Array.isArray(own.files) && own.files[files.indexOf(file)];
+        if (was && was.filename !== file.filename) renamed.add(place.upload_filename);
+        for (const all of [places, renamed]) if (all.size > LIMIT) all.delete(all.keys().next().value);
         if (typeof place.upload_url === "string") storage.add(bare(place.upload_url));
         if (storage.size > LIMIT) storage.delete(storage.keys().next().value);
     });
@@ -257,15 +264,17 @@ export function hiddenNames(before, after) {
 //   edit     the request may name files that are at Discord
 //   asks     it asks for places: the names in its list of files are the plugins' answer, and nothing else may be one.
 //            hidden: the names that they replaced
+//   given    nothing protects names now: files that were uploaded under another name get it, everything else stays as it
+//            is, and nothing is unknown
 // Each object is looked at once, however often it is in there: this runs for every request.
-export function settle(options, { edit = false, asks = false, hidden = [] } = {}) {
+export function settle(options, { edit = false, asks = false, hidden = [], given = false } = {}) {
     const END = {}, state = { files: 0, names: new Set(), links: [], places: [], text: undefined };
     const inside = new Set();            // where this is now, to notice a circle
     const done = [new Map(), new Map()]; // object -> what came of it. In the second: lists of what the user writes
     let beside = false, mine = new Set();
-    const end = () => { throw END; };
+    const end = () => { if (!given) throw END; };
     // Beside the body only a file counts. What can't be read there is no part of what is sent, as far as we know.
-    const unread = v => beside ? v : end();
+    const unread = v => { if (!beside) end(); return v; };
     // key: the name it has where it stands.
     function look(v, key) {
         if (typeof v === "string") {
@@ -339,6 +348,7 @@ export function settle(options, { edit = false, asks = false, hidden = [] } = {}
     function file(v) {
         if (edit && isOld(v)) { state.names.add(v.filename); return v.filename; }
         const name = places.get(v.uploaded_filename);
+        if (given && !renamed.has(v.uploaded_filename)) return v.filename;
         if (name === undefined || asks) end();
         state.files++;
         state.places.push(v.uploaded_filename);
