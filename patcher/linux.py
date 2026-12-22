@@ -2113,6 +2113,27 @@ def our_files(folder):
     return [p for p in (os.path.join(folder, *n.split("/")) for n in names) if os.path.isfile(p) or os.path.islink(p)]
 
 
+MAP_NAME = re.compile(r"(?:[a-z0-9][a-z0-9._]{0,63}-){3}[a-z0-9][a-z0-9._]{0,63}\.json", re.A)   # mapapply.map_name
+MAP_CUT_SHORT = re.compile(r"tmp[a-z0-9_]{8}", re.A)   # mapapply._write_atomic: the name tempfile makes
+
+
+def remove_maps(root, left):
+    """The maps Cinder downloaded (signed_map), by the names only it gives them. The folder goes when it is empty then."""
+    folder = os.path.join(root, "maps")
+    if not is_folder(folder):
+        return
+    try:
+        for n in sorted(os.listdir(folder)):
+            path = os.path.join(folder, n)
+            if (MAP_NAME.fullmatch(n) or MAP_CUT_SHORT.fullmatch(n)) and os.path.isfile(path) and not os.path.islink(path):
+                os.remove(path)
+    except OSError as e:
+        log(f"could not remove the maps in {folder}: {e}")
+        left.append("maps")
+        return
+    remove_empty(root, "maps")
+
+
 def not_ours(root):
     """What is left in Cinder's folders (files, links, empty folders), which Cinder did not put there. Only a
     report: a folder that cannot be read is named as such, one that is gone by now is not."""
@@ -2122,7 +2143,7 @@ def not_ours(root):
         if not isinstance(e, (FileNotFoundError, NotADirectoryError)):
             found.append(f"{os.path.relpath(e.filename, root)} (could not look into it)")
     kept = [os.path.basename(p) for p in sorted(glob.glob(os.path.join(glob.escape(root), KEPT + "*")))]
-    for f in (*APP_FOLDERS, "runtime", "updates", *kept):
+    for f in (*APP_FOLDERS, "runtime", "updates", "maps", *kept):
         top = os.path.join(root, f)
         if os.path.islink(top):
             continue
@@ -2219,7 +2240,7 @@ def tidy_up(root, name):
 
 
 # The folders Cinder itself makes in its data folder, inner ones first. Only these are ever removed for being empty.
-FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates",
+FOLDERS = ("backup/applications", "backup/bin", "backup", "runtime", "updates", "maps",
            *(d + sub for d in APP_FOLDERS for sub in ("/patcher/__pycache__", "/patcher", "")))
 
 
@@ -2285,6 +2306,7 @@ def uninstall(root, purge, force):
         mark(root)   # before the other proofs go: a later --purge, or a second try, needs one
     for name in sorted(ours - {"app"}):
         remove_folder(root, name, left)
+    remove_maps(root, left)
     remove_ours(root, {n for n in mine if any(fnmatch.fnmatchcase(n, p) for p in OURS_FILES)} - keep - SECOND_TRY, left)
     if purge:
         remove_ours(root, {n for n in mine if any(fnmatch.fnmatchcase(n, p) for p in DATA_NAMES)} - keep, left)

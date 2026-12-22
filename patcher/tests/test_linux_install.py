@@ -653,6 +653,37 @@ def test_only_what_cinder_makes_is_deleted():
         assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
 
 
+def test_the_downloaded_maps_go():
+    """Under the names Cinder gives them. Other files in that folder, and a link in its place, stay."""
+    import mapapply
+    name = mapapply.map_name({"channel": "stable", "platform": "linux", "arch": "x64", "build": "2.0.101989"})
+    for purge in (False, True):
+        with temp_home() as h:
+            write(os.path.join(h.root, "linux.json"), record(h.root))
+            maps = os.path.join(h.root, "maps")
+            write(os.path.join(maps, name), "{}")
+            write(os.path.join(maps, "tmpab12cd_3"), "{")
+            assert quiet_uninstall(h, purge)[0] is None
+            assert not os.path.lexists(maps), purge
+        with temp_home() as h:
+            write(os.path.join(h.root, "linux.json"), record(h.root))
+            maps = os.path.join(h.root, "maps")
+            theirs = ["Town.json", "my-map.json", "notes.txt", "tmpab12cd_3.txt"]
+            for n in (name, *theirs):
+                write(os.path.join(maps, n), "")
+            code, said = quiet_uninstall(h, purge)
+            assert code is None and sorted(os.listdir(maps)) == theirs and os.path.join("maps", "notes.txt") in said, (purge, said)
+        with temp_home() as h:
+            write(os.path.join(h.root, "linux.json"), record(h.root))
+            write(os.path.join(h.home, "elsewhere", name), "{}")
+            try:
+                os.symlink(os.path.join(h.home, "elsewhere"), os.path.join(h.root, "maps"))
+            except OSError:     # (Windows without the right to make links)
+                continue
+            quiet_uninstall(h, purge)
+            assert os.path.isfile(os.path.join(h.home, "elsewhere", name)) and os.path.islink(os.path.join(h.root, "maps"))
+
+
 def test_only_cinders_own_unfinished_backups_are_deleted():
     """A copy that was cut short (keep.PART) goes, under the names Cinder uses. Any other file that ends like that
     is somebody's, in a folder of theirs, in Cinder's, and behind a link."""
