@@ -150,8 +150,9 @@ constexpr float kIconOverAdv = 1.12f, kIconOverLine = 1.08f;   // icon size agai
 using PaintImage = void* (*)(void* window, const float* bounds, const float* bounds2, const float* radii, void* arc,
                              size_t frame, uint8_t grayscale);
 PaintImage g_paint_image = nullptr;
-// render_image_shift: 0 or 8, or -1 when the patcher did not read RenderImage's constructor (an
-// older symbol map: Cinder's first layout, shift 0, without the constructor's other fields).
+// render_image_shift: 0 or 8, or -1 when the patcher did not read RenderImage's constructor. That is
+// Cinder's first layout (shift 0, without the constructor's other fields), and only right on the two
+// builds it was compared on: on any other one a missing field turns images off.
 int64_t g_ri_shift = -1;
 
 struct ImgSlot {
@@ -359,6 +360,12 @@ bool inline_icons_init(uint8_t* exe) {
         vp_log("inline icons: RenderImage shift %lld is not one Cinder knows, images are left blank", (long long)g_ri_shift);
         pi = nullptr;
     }
+#ifdef _WIN32
+    if (pi && g_ri_shift == -1 && !cinder_is_baseline() && strcmp(cinder_build(), "phoenix-2.0.101652") != 0) {
+        vp_log("inline icons: RenderImage's layout is unknown on this build, images are left blank");
+        pi = nullptr;
+    }
+#endif
     g_paint_image = (PaintImage)pi;
     vp_log("inline icons: paint_image %s", pi ? "found" : "not found on this build, images are left blank");
 #ifdef __linux__

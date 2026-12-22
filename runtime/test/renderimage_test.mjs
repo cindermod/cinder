@@ -27,6 +27,8 @@ const src = fs.readFileSync(path.join(R, "core/inline_icons.cpp"), "utf8");
 check("inline_icons: the shift from the symbol map, only 0 or 8",
     [/g_ri_shift = cinder_field_opt\("render_image_shift", -1\);/.test(src),
      /g_ri_shift != -1 && g_ri_shift != 0 && g_ri_shift != 8\) \{[\s\S]{0,200}pi = nullptr;/.test(src)], [true, true]);
+check("inline_icons: no shift in the map means the first layout, only on the builds it is right for",
+    /if \(pi && g_ri_shift == -1 && !cinder_is_baseline\(\) && strcmp\(cinder_build\(\), "phoenix-2\.0\.101652"\) != 0\) \{[\s\S]{0,200}pi = nullptr;[\s\S]{0,40}g_paint_image = /.test(src), true);
 check("inline_icons: fields placed with the shift, an Arc first when shifted",
     [/HEAP_ZERO_MEMORY, 0x150 \+ sh\)/.test(src), /\*\(uint64_t\*\*\)d = unit;/.test(src),
      /\*\(uint64_t\*\)\(d \+ 0xf0 \+ sh\) = id;/.test(src), /\*\(uint64_t\*\)\(d \+ 0xf8 \+ sh\) = 1;/.test(src),
