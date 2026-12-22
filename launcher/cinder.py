@@ -172,7 +172,7 @@ def report_progress(pct, text):
 
 def load_state(path=None):
     """launcher-state.json: {"failed": {build dir: {"key", "stock"}}, "crashes": {key: {"count", ...}},
-    "stock_started": {"at", "pid"}, "told": session, "opened_at" and "stock_wish": seconds, "links": [[time, args]]
+    "stock_started": {"at", "pid", "born"}, "told": session, "opened_at" and "stock_wish": seconds, "links": [[time, args]]
     (leave_link)}. Anything malformed is dropped: a broken file must never keep Discord from starting."""
     try:
         with open(path or STATE_PATH, encoding="utf-8") as f:
@@ -900,6 +900,27 @@ def is_stock(a, exe):
     return os.path.normcase(os.path.realpath(exe)).startswith(os.path.normcase(os.path.realpath(a.source)) + os.sep)
 
 
+def marked_runs(mark, procs):
+    """Whether the stock Discord that "stock_started" names is among procs (discord_procs): the same
+    process, not another one that got its id later."""
+    return isinstance(mark, dict) and mark.get("pid") in procs and mark.get("born") == updater.process_born(mark["pid"])
+
+
+def take_links_back(a, cfg):
+    """The watcher's reassert_url_handler. A stock Discord that Cinder started took discord:// too. That
+    one is the only stock Discord it is taken back from: one the user started keeps it."""
+    mark = load_state().get("stock_started")
+    if not mark:
+        reassert_url_handler(cfg)
+        return
+    procs = {pid: exe for pid, exe in discord_procs(a).items() if is_stock(a, exe)}
+    runs = marked_runs(mark, procs)
+    # It ended since the last look: once more, unless the user has started another one since
+    reassert_url_handler(cfg, stock_dirs=[a.source] if runs or not procs else ())
+    if not runs:
+        update_state(lambda st: st.pop("stock_started") if st.get("stock_started") == mark else None)
+
+
 def opened_meanwhile(a):
     """True when Discord runs and didn't when this start began: another start opened it, or the user."""
     if not hasattr(a, "was_open"):
@@ -974,18 +995,16 @@ def open_discord(a, exe):
             if is_crash_exit(rc) and stock:
                 raise OSError(f"Discord closed right after it was started (exit 0x{rc & 0xFFFFFFFF:08x})")
             if rc is None:      # (else it handed over to a Discord that was open already, or crashed)
-                stock_pids = {pid for pid, path in discord_procs(a).items() if is_stock(a, path)}
+                pid, procs = getattr(p, "pid", None), {i: path for i, path in discord_procs(a).items() if is_stock(a, path)}
 
                 def opened(st):
-                    """"stock_started" (reassert_url_handler) names the stock Discord it is about: written
-                    once that is open, and only taken away by a Discord with Cinder when that one is gone.
-                    (A process id Windows gave to something else since is no stock Discord.)"""
+                    """"stock_started" (take_links_back) names the stock Discord it is about: written once
+                    that is open, and only taken away by a Discord with Cinder when that one is gone."""
                     st["opened_at"] = time.time()
                     st.pop("stock_wish", None)
-                    was = st.get("stock_started")
                     if stock:
-                        st["stock_started"] = {"at": stamp(), "pid": getattr(p, "pid", None)}
-                    elif not (isinstance(was, dict) and was.get("pid") in stock_pids):
+                        st["stock_started"] = {"at": stamp(), "pid": pid, "born": updater.process_born(pid)}
+                    elif not marked_runs(st.get("stock_started"), procs):
                         st.pop("stock_started", None)
                 update_state(opened)
             a.link_sent = True
@@ -1388,8 +1407,7 @@ def watch(a):
                     return 0
                 woke = idle(a.interval)
                 continue
-            # stock Discord that Cinder started (paused, fallback) took discord:// too: take it back
-            reassert_url_handler(cfg, stock_dirs=[a.source] if load_state().get("stock_started") else ())
+            take_links_back(a, cfg)
             if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
                 retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
             name = pick_build(a.source, cfg)

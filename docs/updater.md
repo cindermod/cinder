@@ -309,9 +309,10 @@ empty, never as a reason not to start Discord.
 
 **Entry points while falling back.** When Cinder itself starts stock Discord (paused build,
 fallback), stock re-registers `discord://` to itself. Cinder notes that it started stock
-(`launcher-state.json` `stock_started`), and the watcher then takes the handler back from stock
-too (not only from a Cinder build), so links keep going through Cinder, which knows to start
-stock while it has to.
+(`launcher-state.json` `stock_started`: its process id and start time), and the watcher then takes
+the handler back from stock too (not only from a Cinder build), so links keep going through Cinder,
+which knows to start stock while it has to. Once that Discord has ended the note goes, and a stock
+Discord the user starts keeps the handler.
 
 ## Windows
 
