@@ -32,6 +32,7 @@ AI left or never came, and what is open waits in ROOT/waiting for the next run w
 """
 import argparse
 import concurrent.futures
+import contextlib
 import json
 import os
 import queue
@@ -236,6 +237,7 @@ def plan(targets, root, state, served=(), force=False, ai=False):
             continue
         try:
             t["finders"] = mapplatforms.adapter(*key(t)).finders()
+            t["scanner"] = mapsetup.scanner(t)
         except mapplatforms.NotScannable as e:
             t.update(result="current" if have else "setup", why="" if have else str(e))
             continue
@@ -864,22 +866,25 @@ def run(args, log=_say, poll=dm.poll, download=dm.download, run_worker=hostinfo.
         look = None
         if reviewer:
             look = AiLook(root, folder, args, reviewer, state, download, run_worker, ask, log, plugin_index)
-        for t, answer in _with_ai_one_by_one(todo, look, root, served, log) if look else \
-                _side_by_side(todo, root, folder, args, state, download, run_worker, log):
-            if look:
-                gone = look.gone
-            else:
-                judge(t, answer, *previous(t, root, served), plugin_index)
-            try:
-                put_away(t, answer, root, folder)
-            except (OSError, NotOurs) as e:           # what was there before is still there
-                t.update(result="failed", why=f"the map could not be put away: {type(e).__name__}: {e}", again=True)
-            if not t.pop("again") and t["result"] != "waiting":
-                state["targets"][t["name"]] = {
-                    "finders": t["finders"], "package": t["feed"]["package_sha256"], "result": t["result"], "ai": t.get("ai"),
-                    "why": t["why"], "seconds": t["seconds"], "peak_mb": t["peak_mb"], "when": int(time.time())}
-                root.save_state(state, folder)
-            log(f"{_short(t)}: {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))
+        results = _with_ai_one_by_one(todo, look, root, served, log) if look else \
+            _side_by_side(todo, root, folder, args, state, download, run_worker, log)
+        with contextlib.closing(results):             # also after an error here: then no other scan begins
+            for t, answer in results:
+                if look:
+                    gone = look.gone
+                else:
+                    judge(t, answer, *previous(t, root, served), plugin_index)
+                try:
+                    put_away(t, answer, root, folder)
+                except (OSError, NotOurs) as e:           # what was there before is still there
+                    t.update(result="failed", why=f"the map could not be put away: {type(e).__name__}: {e}", again=True)
+                if not t.pop("again") and t["result"] != "waiting":
+                    state["targets"][t["name"]] = {
+                        "finders": t["finders"], "package": t["feed"]["package_sha256"], "result": t["result"], "ai": t.get("ai"),
+                        "scanner": t.get("scanner"),
+                        "why": t["why"], "seconds": t["seconds"], "peak_mb": t["peak_mb"], "when": int(time.time())}
+                    root.save_state(state, folder)
+                log(f"{_short(t)}: {RESULTS[t['result']][0]}, {t['seconds']:.0f} s" + (f": {t['why']}" if t["why"] else ""))
     unsigned = len([1 for _, status in mp.unsigned_maps(root.maps) if status in mp.SIGNABLE]) if root.exists else 0
     for t in targets:
         for k in ("feed", "waits"):
@@ -921,17 +926,22 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
     """(target, answer) of each target as it ends. As many at once as fit into the free memory (at most
     --jobs); they begin in the order of todo, and one that fits may overtake one that doesn't yet."""
     room, numbers, say = mapsetup.Room(args.jobs), {id(t): i for i, t in enumerate(todo, 1)}, threading.Lock()
+    memory = {id(t): mapsetup.needs(t, state) for t in todo}      # before anything runs: the caller adds to state
 
     def one(t):
-        with room.take(mapsetup.needs(t, state)) as tight:
+        with room.take(memory[id(t)]) as tight:
             with say:
                 log(f"[{numbers[id(t)]}/{len(todo)}] {_short(t)}: {t['why']}"
                     + (" (there is less free memory than it needs, so it will be slow)" if tight else ""))
             return make(t, root, run, args, download, run_worker)
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
-        waiting = {pool.submit(one, t): t for t in todo}
-        for done in concurrent.futures.as_completed(waiting):
-            yield waiting[done], done.result()
+        try:
+            waiting = {pool.submit(one, t): t for t in todo}
+            for done in concurrent.futures.as_completed(waiting):
+                yield waiting[done], done.result()
+        finally:                                      # an error or Ctrl+C: what runs ends, nothing else begins
+            room.close()
+            pool.shutdown(wait=False, cancel_futures=True)
 
 
 _typed = queue.Queue()             # lines from the terminal, while _ask(text, stop) needs them
@@ -975,6 +985,12 @@ def _ask(text, stop=None):
         return False
 
 
+def _positive(text):
+    if not re.fullmatch(r"0*[1-9][0-9]{0,3}", text):
+        raise argparse.ArgumentTypeError("give a number from 1 on")
+    return int(text)
+
+
 def _list(allowed):
     def parse(text):
         got = tuple(dict.fromkeys(x.strip() for x in text.split(",") if x.strip()))
@@ -1002,7 +1018,7 @@ def parser():
         p.add_argument("--cinder-min", default=CINDER_MIN, help="the oldest Cinder the maps are for (default: %(default)s)")
         p.add_argument("--timeout", type=int, default=SCAN_TIMEOUT,
                        help="seconds before a scan is stopped (default: %(default)s)")
-        p.add_argument("--jobs", type=int, default=None, metavar="N",
+        p.add_argument("--jobs", type=_positive, default=None, metavar="N",
                        help="at most this many scans at once (default: as many as fit into the free memory; with --ai always one)")
         if cmd == "run":
             p.add_argument("--ai", action="store_true", help="an AI connects first, and has to approve or fix every map (docs/ai-maps.md)")

@@ -10,8 +10,9 @@ admin rights, and nothing is downloaded from anywhere but PyPI and crates.io.
 Memory decides how many scans run at once. What one needs is what it took on this machine before
 (state.json), else NEEDS.
 """
-import importlib.util
+import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -24,10 +25,10 @@ import mapfix  # noqa: E402
 import mapplatforms  # noqa: E402
 
 PACKAGES = {"brotli": "nothing can be unpacked (1.2 or newer is needed)", "numpy": "no Python scan runs (Windows, Mac)",
-            "capstone": "no Python scan runs (Windows, Mac)", "pefile": "Windows builds can't be scanned"}     # and what else patcher/requirements-scan.txt has:
+            "capstone": "no Python scan runs (Windows, Mac)", "pefile": "Windows builds can't be scanned"}
 if sys.platform == "win32":
     PACKAGES["truststore"] = "downloads can fail on a new PC"
-OLDEST = {"brotli": "1.2", "truststore": "0.10.5"}
+OLDEST = {"brotli": "1.2", "truststore": "0.10.5"}                # as in patcher/requirements-scan.txt
 NEEDS = {("win", "x64"): 2100, ("linux", "x64"): 2300, ("osx", "arm64"): 2500}    # MB for the Python scans
 NATIVE_NEEDS = 800                       # MB for cinder-scan
 OTHER = 2500                             # a target nobody has measured
@@ -35,14 +36,37 @@ SPARE = 700                              # MB that stay free for everything else
 PACKAGE, WINDOWS_COPY = 360, 350         # MB on disk: a package, and what a Windows scan leaves
 
 
-def has(name):
-    """Whether this Python package is here, and new enough: older brotlis can't unpack a bit at a time."""
-    if importlib.util.find_spec(name) is None:
-        return False
-    if name == "brotli":
-        import brotli
-        return hasattr(brotli.Decompressor, "can_accept_more_data")
-    return True
+_ASK_PYTHON = """
+import importlib, importlib.metadata, json, sys
+sys.path[:] = [p for p in sys.path if p]                  # not the folder this was started in
+out = {}
+for name in sys.argv[1:]:
+    try:
+        module = importlib.import_module(name)
+    except Exception:
+        continue
+    try:
+        version = importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        version = getattr(module, "__version__", "")
+    # brotlis before 1.2 can't unpack a bit at a time
+    whole = name != "brotli" or hasattr(getattr(module, "Decompressor", None), "can_accept_more_data")
+    out[name] = [str(version), whole]
+print("packages:" + json.dumps(out))
+"""
+
+
+def packages(names=None):
+    """{name: whether this Python has that package, and new enough}. Asked in a new interpreter: this one goes on
+    with what it has imported already, also after pip has put a newer one there."""
+    names = list(PACKAGES if names is None else names)
+    r = subprocess.run([sys.executable, "-c", _ASK_PYTHON, *names], stdin=subprocess.DEVNULL, capture_output=True, text=True)
+    got = json.loads(r.stdout.rpartition("packages:")[2]) if "packages:" in r.stdout else {}
+    return {n: n in got and got[n][1] and _version(got[n][0]) >= _version(OLDEST.get(n, "")) for n in names}
+
+
+def _version(text):
+    return [int(n) for n in re.match(r"[\d.]*", text)[0].split(".") if n]
 
 
 def native():
@@ -50,23 +74,35 @@ def native():
     return mapplatforms.PLATFORMS["linux"].native()[0]
 
 
+def scanner(target):
+    """What scans this target here: "cinder-scan" or "python"."""
+    return "cinder-scan" if hasattr(mapplatforms.PLATFORMS.get(target["platform"]), "native") and native() else "python"
+
+
 def needs(target, state=None):
-    """MB of memory a target's scan takes: measured here before, else known from elsewhere."""
+    """MB of memory a target's scan takes: measured here before with the same scanner, else known from elsewhere."""
+    with_this = scanner(target)
     seen = [t.get("peak_mb") or 0 for name, t in ((state or {}).get("targets") or {}).items()
-            if f"-{target['platform']}-{target['arch']}-" in name]
+            if f"-{target['platform']}-{target['arch']}-" in name and t.get("scanner") == with_this]
     if any(seen):
         return round(max(seen) * 1.15)
-    if hasattr(mapplatforms.PLATFORMS.get(target["platform"]), "native") and native():
+    if with_this == "cinder-scan":
         return NATIVE_NEEDS
     return NEEDS.get((target["platform"], target["arch"]), OTHER)
 
 
+class Closed(Exception):
+    """No scan begins any more."""
+
+
 class Room:
     """Lets scans begin while their memory fits. One is always let in when none runs, because waiting
-    wouldn't help it; `with room.take(mb)` then says so by its value."""
+    wouldn't help it; `with room.take(mb)` then says so by its value. After close(), who waits or comes gets
+    Closed."""
 
     def __init__(self, jobs=None, free=lambda: hostinfo.memory()[1]):
         self.jobs, self.free, self.running, self.change = jobs or (os.cpu_count() or 2), free, [], threading.Condition()
+        self.closed = False
         self.start = free()
 
     def _fits(self, mb):
@@ -77,14 +113,21 @@ class Room:
         # both must hold: what was free before anything ran covers all of them, and enough is free now
         return sum(self.running) + mb + SPARE <= self.start and mb + SPARE <= (self.free() or 0)
 
+    def close(self):
+        with self.change:
+            self.closed = True
+            self.change.notify_all()
+
     def take(self, mb):
         room = self
 
         class Taken:
             def __enter__(self):
                 with room.change:
-                    while not room._fits(mb):
+                    while not room.closed and not room._fits(mb):
                         room.change.wait(5)
+                    if room.closed:
+                        raise Closed
                     self.tight = not room.running and room.start is not None and mb > (room.free() or 0)
                     room.running.append(mb)
                     return self.tight
@@ -108,8 +151,9 @@ def look(root_path, targets=(), state=None, feed=None):
         out.append((ok, what, detail))
     v = sys.version_info
     say(v >= (3, 11), f"Python {v.major}.{v.minor}", "" if v >= (3, 11) else "3.11 or newer is needed")
+    here = packages()
     for name, without in PACKAGES.items():
-        there = has(name)
+        there = here[name]
         say(there, f"Python package {name}", "" if there else f"missing or too old: {without}")
     helper, cargo = native(), mapfix.cargo()
     if helper:
@@ -139,13 +183,16 @@ def look(root_path, targets=(), state=None, feed=None):
 
 
 def missing_packages():
-    return [name for name in PACKAGES if not has(name)]
+    return [name for name, there in packages().items() if not there]
+
+
+def _alone():
+    return sys.prefix != sys.base_prefix                        # in a virtual environment packages go there
 
 
 def pip_command(names):
     """How to get these packages for this user only."""
-    alone = sys.prefix != sys.base_prefix                       # in a virtual environment they go there
-    return [sys.executable, "-m", "pip", "install", *([] if alone else ["--user"]), *(f"{n}>={OLDEST[n]}" if n in OLDEST else n for n in names)]
+    return [sys.executable, "-m", "pip", "install", *([] if _alone() else ["--user"]), *(f"{n}>={OLDEST[n]}" if n in OLDEST else n for n in names)]
 
 
 def install(ask, log=print, run=subprocess.run):
@@ -153,11 +200,14 @@ def install(ask, log=print, run=subprocess.run):
     good, names = True, missing_packages()
     if names:
         cmd = pip_command(names)
-        if ask(f"Install {', '.join(names)} for your user? ({' '.join(cmd[1:])})"):
+        if ask(f"Install {', '.join(names)} {'into this virtual environment' if _alone() else 'for your user'}? ({' '.join(cmd[1:])})"):
             r = run(cmd, capture_output=True, text=True)
-            good = r.returncode == 0
+            still = missing_packages() if r.returncode == 0 else names
+            good = not still
             if good:
                 log(f"Installed {', '.join(names)}.")
+            elif r.returncode == 0:
+                log(f"pip says it is done, but this Python still doesn't find {', '.join(still)}, or an older one.")
             elif "externally-managed-environment" in (r.stderr or ""):
                 log("This system's Python doesn't take packages. Make one of your own and use it from now on:\n"
                     "  python3 -m venv ~/cinder-maps-python\n  ~/cinder-maps-python/bin/python tools/allmaps.py doctor --install")
