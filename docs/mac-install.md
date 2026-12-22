@@ -16,9 +16,9 @@
    start Cinder (see [One Discord](#one-discord-open-cinder-when-discord-opens)). Tick "Add to the
    Dock" if you want a Cinder icon and there is no Discord icon to take over. The installer then
    prepares Discord for Cinder once (about half a minute), with progress, and shows Cinder in Finder.
-4. Open **Cinder** in your Applications folder. If you enabled **Open Cinder when Discord opens**,
-   opening Discord also starts Cinder.
-   Hold **Option** while starting Cinder to get Discord without Cinder.
+4. If you left **Open Cinder when Discord opens** checked, use your usual Discord icon.
+   Hold **Option** while starting Cinder to open regular Discord once. If you cleared the
+   checkbox, open **Cinder** for plugins and **Discord** for regular Discord.
 
 If macOS asks for your OK (Discord's folder is protected on macOS 27), click **Open
 Settings**, then turn on Discord under Cinder. The install goes on by itself. See

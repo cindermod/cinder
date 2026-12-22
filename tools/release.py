@@ -37,6 +37,7 @@ sys.path.insert(0, HERE)
 sys.path.insert(0, os.path.join(REPO, "runtime", "tools"))
 import check_linux_abi  # noqa: E402
 import make_manifest  # noqa: E402
+from installer_runtime import QJS_MARK, runtime_evidence  # noqa: E402
 import version as cinder_version  # noqa: E402
 
 DOCS = os.path.join(REPO, "docs", "install.md")
@@ -194,6 +195,71 @@ def version_warnings(found, version, head):
             out.append(f"{name} says {v} without the commit it was built from")
         elif not head or not head.startswith(commit):
             out.append(f"{name} was built from commit {commit}, the release is commit {(head or '?')[:12]}")
+    return out
+
+
+# ---- the QuickJS each runtime was built with ---------------------------------------------------
+# core/js.cpp carries "CINDER-QUICKJS-COMMIT:<commit>" (runtime/tools/qjs_stamp.py header). A build
+# that reused QuickJS objects of an older submodule commit would ship the old engine silently.
+
+QJS_SUBMODULE = "runtime/third_party/quickjs"
+
+
+def runtime_binaries(path, name):
+    """The Cinder runtime binaries in an asset, as (where, bytes): the standalone and
+    installer copies of vpcore.dll (stamp only off Windows), the
+    libcinder.so in the Linux bundle, the libcinder.dylib in the macOS installer. [] for the rest."""
+    if name.startswith("CinderInstaller-windows-"):
+        return [(f"{name} vpcore.dll", runtime_evidence(pe_rcdata(path, 1), pe_rcdata(path, 3)))]
+    if name.startswith("vpcore-"):
+        with open(path, "rb") as f:
+            return [(name, f.read())]
+    if name.startswith("cinder-linux-"):
+        with tarfile.open(path, "r:gz") as t:
+            return [(f"{name} {m.name}", t.extractfile(m).read()) for m in t.getmembers()
+                    if m.isfile() and os.path.basename(m.name) == "libcinder.so"]
+    if name.startswith("CinderInstaller-macos-"):
+        with zipfile.ZipFile(path) as z:
+            return [(f"{name} {n}", z.read(n)) for n in z.namelist() if n.endswith("/libcinder.dylib")]
+    return []
+
+
+def quickjs_commit(data):
+    """The QuickJS commit a runtime binary says it was built with, None when it says none."""
+    m = QJS_MARK.search(data)
+    return m.group(1).decode() if m else None
+
+
+def submodule_quickjs(head="HEAD"):
+    """The QuickJS commit the release commit pins (the submodule's gitlink), None when unknown."""
+    try:
+        c = _git("rev-parse", f"{head}:{QJS_SUBMODULE}").strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    return c if re.fullmatch(r"[0-9a-f]{40}", c) else None
+
+
+def quickjs_warnings(found, expected):
+    """What is wrong with the QuickJS the runtimes were built with: each must say the submodule's
+    commit, without local changes."""
+    out = []
+    for name, path in sorted(found.items()):
+        try:
+            binaries = runtime_binaries(path, name)
+        except (OSError, ValueError, struct.error, tarfile.TarError, zipfile.BadZipFile) as e:
+            out.append(f"{name}: could not read its runtime to check QuickJS ({e.__class__.__name__}: {e})")
+            continue
+        for where, data in binaries:
+            c = quickjs_commit(data)
+            if c is None or c == "unknown":
+                out.append(f"{where} does not say which QuickJS it was built with (build it again)")
+            elif c.endswith("-dirty"):
+                out.append(f"{where} was built with local changes in QuickJS ({c[:12]}-dirty)")
+            elif not expected:
+                out.append(f"{where} was built with QuickJS {c[:12]}, and the submodule's commit could not be read")
+            elif c != expected:
+                out.append(f"{where} was built with QuickJS {c[:12]}, the submodule is {expected[:12]} "
+                           "(stale objects: build it again)")
     return out
 
 
@@ -501,13 +567,16 @@ def build(args):
     sums = os.path.join(assets, "SHA256SUMS")
     rows.append({"name": "SHA256SUMS", "path": sums, "size": os.path.getsize(sums), "sha256": sha256_file(sums)})
 
+    # Check the exact copies to be published. A concurrent build can replace the source files.
+    found = {name: os.path.join(assets, name) for name in found}
     notes = release_notes(version, messages, prev, [r["name"] for r in rows])
     with open(os.path.join(out, "notes.md"), "w", encoding="utf-8", newline="\n") as f:
         f.write(notes)
     return {
         "version": version, "build": build_id, "tag": tag, "head": head, "prev": prev, "since": since,
         "commits": len(messages), "names": names, "assets": rows, "missing": [n for n in names if n not in found],
-        "warnings": version_warnings(found, version, head), "out": out, "dl": dl, "notes": notes,
+        "warnings": version_warnings(found, version, head) + quickjs_warnings(found, submodule_quickjs(head or "HEAD")),
+        "out": out, "dl": dl, "notes": notes,
         "manifest_missing": manifest["missing"], "dirty": build_id.endswith("-dirty"), "version_source": source,
     }
 
