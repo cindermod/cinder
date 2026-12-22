@@ -26,6 +26,10 @@ int main() {
     assert(http_guard_default(g, "req:PATCH /users/@me", body).empty());
     // nothing protecting on: nothing set
     assert(http_guard_default({}, "req:POST /channels/:id/messages", body).empty());
+    // Enter: a message is held only when sending one is guarded, not an edit, an upload or typing alone
+    assert(http_guards_messages(g));
+    assert(!http_guards_messages({}));
+    assert(!http_guards_messages(http_guard_parse(R"({"req:PATCH /channels/:id/messages/:id":"refuse","req:POST /channels/:id/attachments":"names","block:POST /channels/:id/typing":"block"})")));
     // an unreadable list is refused (the caller keeps the one it had)
     http_guard_parse("[", &ok);
     assert(!ok);

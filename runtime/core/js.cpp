@@ -276,7 +276,10 @@ int interrupt_handler(JSRuntime*, void*) {
 // Calls __cinder.<fn>(args...) with string arguments; returns the result as a string ("" for
 // undefined/null or on error).
 std::string call_cinder(const char* fn, std::initializer_list<std::string> args, bool* threw = nullptr) {
-    if (g_mu.dead()) return {};   // as a plugin error: the caller goes on as without Cinder
+    if (g_mu.dead()) {   // after a fault: failed, so a caller with a safe default uses that
+        if (threw) *threw = true;
+        return {};
+    }
     JSValue global = JS_GetGlobalObject(g_ctx);
     JSValue cinder = JS_GetPropertyStr(g_ctx, global, "__cinder");
     JSValue f = JS_GetPropertyStr(g_ctx, cinder, fn);
@@ -355,10 +358,15 @@ JSValue n_http_fallback(JSContext* ctx, JSValueConst, int argc, JSValueConst* ar
 // __native.httpGuarded(json): the request routes a protecting plugin is on for (js/cinder.js
 // noteGuarded; core/http_guard.h). Set from JS and read in cinder_js_http, both with the JS lock held.
 std::unordered_map<std::string, std::string> g_http_guarded;
+// The same for sending a message alone (http_guards_messages), for Enter without the JS lock.
+std::atomic<bool> g_messages_guarded{false};
 JSValue n_http_guarded(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     bool ok = false;
     auto next = http_guard_parse(argc > 0 ? arg_str(ctx, argv[0]) : std::string(), &ok);
-    if (ok) g_http_guarded = std::move(next);   // (unreadable: kept as it was)
+    if (ok) {   // (unreadable: kept as it was)
+        g_http_guarded = std::move(next);
+        g_messages_guarded = http_guards_messages(g_http_guarded);
+    }
     return JS_UNDEFINED;
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
@@ -1293,6 +1301,16 @@ void dev_reload() {
     }
 }
 
+// After a fault (cinder_js_after_fault) no JavaScript can tell the user anything: this does, in
+// Discord's notice bar, where it stays until it is dismissed. Said again for each message kept back.
+void say_js_stopped() {
+    std::string text = "Cinder's plugins stopped after an error. Restart Discord to turn them on again.";
+    if (g_messages_guarded) text += " Until then your messages aren't sent, because a plugin that checks them can't run.";
+    if (notice_available()) return notice_show(UINT64_MAX, text, "", 3);
+    static std::atomic<bool> said{false};
+    if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
+}
+
 // ---- the JS thread ---------------------------------------------------------------------------------
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
@@ -1312,6 +1330,7 @@ void js_thread() {
         if (g_mu.dead()) {   // refuse later jobs, and drop what is left, on this thread: the one that
             js_queue_close(jsq());   // faulted may have held the queue's own lock
             vp_log("js: stopped after a fault, plugins are off until Discord is restarted");
+            say_js_stopped();
             return;
         }
         unsigned gen = cinder_settings_generation();
@@ -1560,10 +1579,37 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
     return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
 }
 
+// The JS lock for Enter, waited for at most kEnterWaitMs. 0: taken, the caller lets it go. Else no
+// answer can be had: 1: keep the message in the box (the user has been told), -1: send it.
+constexpr uint32_t kEnterWaitMs = 2000;
+static int enter_unanswered() {
+    // Phoenix asks twice at one Enter (refuseSend, then the pre-send listeners): one wait for both.
+    static thread_local uint64_t gave_up = 0;
+    bool again = gave_up && plat::now_ms() - gave_up < 200;
+    if (g_mu.lock_for(again ? 1 : kEnterWaitMs)) {
+        gave_up = 0;
+        if (!g_mu.dead()) return 0;
+        g_mu.unlock();
+        if (!g_messages_guarded) return -1;
+        say_js_stopped();
+        return 1;
+    }
+    gave_up = plat::now_ms();
+    if (!g_messages_guarded) return -1;
+    vp_log("js: busy for %u ms at Enter, the message stays in the box", kEnterWaitMs);
+    toast_show("Not sent: a plugin that checks your messages took too long. Try again.", 2);
+    return 1;
+}
+
 // Text sent from Phoenix's message box, any text, from the UI thread (ui/composer.cpp), before
 // commands: true when a plugin's refuseSend kept it from being sent.
+//
+// When JavaScript gives no answer, a message a protecting plugin would check stays in the box, and the
+// user is told: after a fault, or while JS stays busy for kEnterWaitMs. Without such a plugin it is sent.
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return false;
+    if (int held = enter_unanswered()) return held > 0;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(100);
     return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
 }
@@ -1577,6 +1623,8 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // while a protecting listener is still checking (preSend's "HOLD").
 int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return 0;
+    if (int held = enter_unanswered()) return held > 0;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     bool threw = false;
     {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
@@ -1750,7 +1798,8 @@ std::string cinder_js_message_click(uint64_t message_id, int clicks, const std::
 }
 
 // A guarded block on this thread faulted (core/seh.h). If it was inside JS, JS never runs again in
-// this session: every entry point answers as if no plugin wanted anything, and the lock is let go,
+// this session: every entry point answers as if no plugin wanted anything, except that what a
+// protecting plugin would check is refused (core/http_guard.h, Enter), and the lock is let go,
 // so nobody waits for it for good. Does nothing otherwise. Nothing of QuickJS is freed: it may have
 // been left half way through a change.
 bool cinder_js_after_fault() { return g_mu.abandon(); }
@@ -1827,7 +1876,8 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
     if (threw && !fallback.empty()) {
         vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", key.c_str());
         // (a refused message says why, from the JS thread, once this call is through)
-        if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
+        if (g_mu.dead()) say_js_stopped();   // (cinder.js can't)
+        else if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
         return fallback;
     }
     return out;
