@@ -1,5 +1,6 @@
 // What js/ and the plugins have for phones, seen from the desktop core: nothing of it may change desktop, apart
 // from what is checked here as different.
+import { readFileSync } from "node:fs";
 import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
 
 const calls = [];
@@ -32,5 +33,12 @@ const { h } = C;
     const time = back => C.messageReplyName(JSON.stringify({ id: id(noon - back) }), "Ann", JSON.stringify({ id: id(noon) }));
     C.sync?.();
     ok("the text of ReplyTimestamp, for a host that asks", /^Ann \[Yesterday at 12:00.PM\]$/.test(time(day)) && /^Ann \[Last Sunday at 12:00.PM\]$/.test(time(2 * day)), [time(0), time(day), time(2 * day)].join(" | "));
+}
+{   // ---- the values of a select: core/js.cpp must read them under the name they are sent with ----
+    const [picker] = await bundle(["plugins/noServerEmojis"], { imports: BOOT_IMPORTS });
+    const select = JSON.parse(C.describe()).find(p => p.name === picker.default.name).options.find(o => o.type === 4);
+    const field = Object.keys(select).find(k => Array.isArray(select[k]) && select[k].every(v => "label" in v && "value" in v));
+    const core = readFileSync(new URL("../core/js.cpp", import.meta.url), "utf8");
+    ok(`a select sends its values as ${field}, and the core reads that`, select[field].length === 3 && core.includes(`for (const json& c : o["${field}"]) opt.choices.push_back(`), JSON.stringify(select));
 }
 done();
