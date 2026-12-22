@@ -6,9 +6,9 @@ const uiSlots = new Map(), rests = [], opened = [];
 let now = 1000, answer = () => [200, "[]", ""];
 const C = bootCinder({
     now: () => now, pluginEnabled: () => true, openUrl: url => { opened.push(url); return true; },
-    uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, modalClose: key => C.modalClosed(key),
+    uiSet: (slot, json) => uiSlots.set(slot, json), modalOpen: () => true, imageMarker: src => `[img:${src}]`, modalClose: key => C.modalClosed(key),
     rest: (id, method, url) => {
-        rests.push(`${method} ${url}`);
+        if (/^\/(guilds|users\/\d)/.test(url)) rests.push(`${method} ${url}`);   // (Cinder's stores ask for settings of their own)
         const a = answer(url);
         if (a) queueMicrotask(() => globalThis.__cinderRestDone(id, String(a[0]), a[1], a[2]));
         else held.push(a => globalThis.__cinderRestDone(id, String(a[0]), a[1], a[2]));
@@ -24,7 +24,7 @@ const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
 const tree = () => JSON.parse([...uiSlots].filter(([k, v]) => k.startsWith("modal:") && v).map(([, v]) => v).pop() ?? "null");
 const close = async () => { for (const [k, v] of uiSlots) if (k.startsWith("modal:") && v) C.modalClosed(k.slice(6)); await settle(); };
-const rows = () => nodes(tree()).filter(x => x.click && nodes(x).some(n => n.t === "img")).map(x => text(x).trim());
+const rows = () => nodes(tree()).filter(x => x.click && text(x).startsWith("[img:")).map(x => text(x).replace(/^\[img:.*?\]/, "").trim());
 const button = label => nodes(tree()).filter(x => x.click && text(x).trim().startsWith(label)).pop();
 
 const G = "100", user = (id, name) => ({ id, username: name, discriminator: "0" });
@@ -59,7 +59,7 @@ await show("200");
 check("window: the role, how many, the server", [text(tree()).includes("Red — 3"), text(tree()).includes("Home")], [true, true]);
 check("window: the members", rows(), ["Annie", "Bob", "Unknown user"]);
 check("window: only unknown names are looked up", rests, ["GET /guilds/100/roles/200/member-ids", "GET /users/3", "GET /users/4"]);
-C.uiClick(nodes(tree()).find(x => x.click && text(x).trim() === "Bob").click, 0);
+C.uiClick(nodes(tree()).find(x => x.click && text(x).endsWith("]Bob")).click, 0);
 check("window: a click opens the profile", opened, ["https://discord.com/users/3"]);
 await close();
 
