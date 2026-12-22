@@ -67,15 +67,20 @@ flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
 check("a server that wasn't joined just now: left alone", take(), []);
 
 // ---- another account ---------------------------------------------------------------------------------
-const ready = id => flux("READY", { user: { id, username: "u" + id }, guilds: [{ id: "10", properties: { features: ["COMMUNITY"] } }], user_guild_settings: { entries: [entry("10", ON)] } });
-accept("10");
+const ready = id => flux("READY", {
+    user: { id, username: "u" + id }, guilds: ["10", "11"].map(g => ({ id: g, properties: { features: ["COMMUNITY"] } })),
+    user_guild_settings: { entries: [entry("10", ON), entry("11", ON)] },
+});
+flux("USER_GUILD_SETTINGS_UPDATE", entry("11", 0));
+accept("11");   // (its flags don't have the bit yet, so the plugin waits)
 take();
 ready("2");
-flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
-flux("GUILD_CREATE", { id: "10", features: ["COMMUNITY"] });
+flux("USER_GUILD_SETTINGS_UPDATE", entry("11", ON));
+flux("GUILD_CREATE", { id: "11", features: ["COMMUNITY"] });
 check("joined, then another account within the 10 seconds: its setting stays", asked.length, 0);
+asked.length = 0;
 ready("1");
-flux("USER_GUILD_SETTINGS_UPDATE", entry("10", ON));
+flux("USER_GUILD_SETTINGS_UPDATE", entry("11", ON));
 check("... also after switching back", asked.length, 0);
 
 const request = path => C.http("req:POST /invites/:code", path, 0, "{}");
