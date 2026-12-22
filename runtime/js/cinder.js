@@ -1890,7 +1890,9 @@
     // it goes unchecked. Its name, or null. A pre-send or pre-edit listener given as a plugin field
     // (onBeforeMessageSend / onBeforeMessageEdit) counts for its message route the same way; one a
     // plugin adds in its start() (addMessagePreSendListener) can't be known while it isn't running.
-    const LISTENS = { "POST /channels/:id/messages": "onBeforeMessageSend", "PATCH /channels/:id/messages/:id": "onBeforeMessageEdit" };
+    // (a send listener checks forum posts and slash commands too: MessageEvents)
+    const LISTENS = { "POST /channels/:id/messages": "onBeforeMessageSend", "PATCH /channels/:id/messages/:id": "onBeforeMessageEdit",
+        "POST /channels/:id/threads": "onBeforeMessageSend", "POST /interactions": "onBeforeMessageSend" };
     const handles = (p, route, field) => !!(p[field]?.[route] || (field === "httpRequest" && typeof p[LISTENS[route]] === "function"));
     function down(route, field, body, info) {
         for (const p of plugins)

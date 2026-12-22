@@ -13,7 +13,7 @@ const THREAD = "req:POST /channels/:id/threads", COMMAND = "req:POST /interactio
 const SLOT = "req:POST /channels/:id/attachments";
 const logs = [], toasts = [];
 let now = 1000;
-const off = new Set(["AnonymiseFileNames"]);   // plugins switched off
+const off = new Set(["AnonymiseFileNames", "Broken"]);   // plugins switched off
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const waitIO = ms => { const t = Date.now(); Atomics.wait(sleeper, 0, 0, ms); now += Date.now() - t; return false; };
 const stored = new Map();
@@ -22,7 +22,7 @@ const C = bootCinder({
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
     composerAtEnter: () => true, runJobs: () => { }, waitIO, toast: m => { toasts.push(String(m)); return true; },
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { allowErrors: /Listener encountered|listener failed|boom/ });
+}, { allowErrors: /Listener encountered|listener failed|boom|: Error\b/ });
 check("windows core: waits inside a request, can't stop one", [C.host.has("wait"), C.host.full()], [true, false]);
 
 globalThis.pt = { seen: [], ordinary: 0 };
@@ -38,6 +38,9 @@ const [, { default: Anon }] = await bundle([{ ts: `
             if (m.content.includes("hush")) m.content = "@silent " + m.content;
             m.content = m.content.replace("secret", "*****");
         } });
+    // (protecting, its start fails: on but not running)
+    export const Broken = definePlugin({ name: "Broken", description: "d", authors: [], protects: "posts",
+        start() { throw new Error("boom: start"); }, onBeforeMessageSend() { } });
     export const Replace = definePlugin({ name: "Replace", description: "d", authors: [],
         onBeforeMessageSend(_, m) { P.ordinary++; m.content = m.content.replace("teh", "the"); } });
 ` }, "plugins/anonymiseFileNames/index.ts"], { imports: BOOT_IMPORTS });
@@ -148,6 +151,14 @@ Anon.settings.store.method = 1; Anon.settings.store.consistent = "image";
     check("... the rest of the command as it was", [c.data.options, c.type, c.channel_id], [[{ type: 11, name: "file", value: 0 }], 2, "7"]);
 }
 off.add("AnonymiseFileNames"); off.delete("Guard"); C.syncOne("AnonymiseFileNames"); C.syncOne("Guard");
+
+// ---- a protecting plugin switched on but not running: its send listener (a field) counts here too --
+reset();
+off.delete("Broken"); C.syncOne("Broken");
+check("a protecting plugin whose start failed: a forum post and a command are held back",
+    [post("hello"), command([text("a", "hello")]), toasts.length > 0], ["{}", "{}", true]);
+off.add("Broken"); C.syncOne("Broken");
+check("... switched off: they go (checked by the plugins that are running)", [out(post("hello")).message?.content, command([text("a", "hello")])], ["hello", ""]);
 
 // ---- messages are as before -------------------------------------------------------------------------
 reset();
