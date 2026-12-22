@@ -543,7 +543,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   gateway, keyed by opcode name or number (`IDENTIFY`, `PRESENCE_UPDATE`, `VOICE_STATE_UPDATE`,
   `REQUEST_GUILD_MEMBERS`, ...). Return a changed `d` to send that instead; commands cannot be
   dropped. Your presence goes out in two of them: `PRESENCE_UPDATE`, and `IDENTIFY` (`d.presence`) at
-  every login. A plugin that hides something there handles both and has `protects: "..."`. It returns
+  every login. A plugin that hides something there handles both and has `protects: ["activities"]`. It returns
   the changed `d`, or nothing when there is nothing to hide; any other answer (`null`, a promise) counts
   as a failure. When it
   couldn't check a presence (not started yet, failed, over 0.1 s), it goes out without any activities.
@@ -692,7 +692,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   answers it as if nothing changed), and the note says so. A refused message's files are at Discord
   already by then (uploaded first, with the names the upload gave them), but no message shows them.
   Where the host can stop a request (a phone), it isn't sent.
-  A plugin that protects something (`definePlugin({ protects: "..." })`) runs first; when its
+  A plugin that protects something runs first (`definePlugin({ protects: ["file names"] })`, with one or more of
+  `file names`, `message text`, `typing`, `tracking`, `activities`; a text of your own works here too, but not on
+  phones). A user plugin's `protects` counts only once Cinder has loaded it: what Discord sends in the first moments of
+  its start, a login perhaps, goes out without it. When its
   listener fails, takes over 5 s, or the plugin was switched off and on while the message was sent,
   the message isn't sent either (kept in the box at Enter, refused on the request). An ordinary
   listener that fails or is too slow loses only its own changes. While such a plugin is switched

@@ -872,6 +872,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        checkProtects(p);
         if (protects(p.name) && !sendHandler(p, "send:2") !== !sendHandler(p, "send:3"))
             console.warn(`plugin ${p.name} protects a presence in ${sendHandler(p, "send:2") ? "IDENTIFY, but not in PRESENCE_UPDATE" : "PRESENCE_UPDATE, but not in IDENTIFY"}: the other one goes out unchecked`);
         hidden.set(p.name, hides);
@@ -1875,8 +1876,20 @@
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
     const laterTold = new Set();
-    // What a plugin protects (definePlugin({ protects })), or "" for one that protects nothing.
-    const protects = o => { const v = o && byName.get(o)?.protects; return typeof v === "string" && v ? v : ""; };
+    // What a plugin protects (definePlugin({ protects })), as the text people read, or "" for one that protects nothing:
+    // a list of words, the same as on phones, or a text of its own. Anything else is a mistake of the plugin (told when
+    // it is defined), but it meant to protect something, so it counts.
+    const PROTECTS = { "file names": "file names", "message text": "message text", typing: "that you are typing",
+        tracking: "your activity from Discord's analytics", activities: "what you play or listen to" };
+    const protectText = v => v === undefined || v === null || v === false ? ""
+        : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : w).join(", ") || "something";
+    const protects = o => o ? protectText(byName.get(o)?.protects) : "";
+    function checkProtects({ name, protects: v }) {
+        const words = Object.keys(PROTECTS).map(w => `"${w}"`).join(", "), says = text => console.error(`plugin ${name}: protects ${text}. It takes a list with some of ${words}, or a text`);
+        if (!protectText(v)) return;
+        if (Array.isArray(v) ? !v.length : typeof v !== "string" || !v) return says(Array.isArray(v) ? "is an empty list" : v === "" ? "is an empty text" : `is a ${typeof v}`);
+        for (const w of Array.isArray(v) ? v : []) if (typeof w !== "string" || !Object.hasOwn(PROTECTS, w)) says(`has ${typeof w === "string" ? `"${w}"` : `a ${typeof w}`} in its list, which isn't known`);
+    }
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
     const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));

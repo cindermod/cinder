@@ -9,7 +9,7 @@ const C = bootCinder({
     now: () => 1000, pluginEnabled: name => enabled.has(name),
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     toast: text => { toasts.push(text); return true; },
-}, { allowErrors: /(gateway send:3|IgnoreActivities start\w*).*Error/ }   /* (the log has no text of an error) */);
+}, { allowErrors: /(gateway send:[23]|IgnoreActivities start\w*).*Error/ }   /* (the log has no text of an error) */);
 // (before the others: it takes the game out in place and says nothing)
 C.definePlugin({ name: "First", description: "d", authors: [], gatewaySend: { PRESENCE_UPDATE(d) { d.activities = d.activities.filter(a => a.type !== 0); } } });
 const [{ default: Toggle }, { default: Ignore }] = await bundle(["plugins/gameActivityToggle", "plugins/ignoreActivities"]);
@@ -65,7 +65,7 @@ check("or no presence at all: held", hold("send:3")[0], "HOLD");
 const says = answer => { Ignore.gatewaySend.PRESENCE_UPDATE = () => answer; return hold("send:3")[0]; }, wrong = { null: null, false: false, true: true, "a number": 7, "a text": "x", "a list": [], "an empty object": {},
     "a promise": Promise.resolve(presence), "activities that are no list": { ...presence, activities: "Game" }, "something that hides itself": { toJSON() { } }, "something that throws": { get status() { throw new Error("boom"); } } };
 check("any other answer: held", Object.keys(wrong).filter(k => says(wrong[k]) !== "HOLD"), []);
-const login = Ignore.gatewaySend.IDENTIFY, saysAtLogin = f => { Ignore.gatewaySend.IDENTIFY = f; const r = C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "secret", presence } })); return [r.startsWith("HOLD"), r === "HOLD" || JSON.parse(r.slice(4)).d.token]; };
+const login = Ignore.gatewaySend.IDENTIFY, saysAtLogin = f => { Ignore.gatewaySend.IDENTIFY = f; const r = C.intercept("send:2", JSON.stringify({ op: 2, d: { token: "secret", presence } })); return [r.startsWith("HOLD"), r === "HOLD" || JSON.parse(r.slice(4)).d.token === "secret"]; };
 check("at the login too, and the token isn't lost with it", [() => null, () => false, () => [], () => ({}), () => ({ presence }), d => ({ ...d, presence: null }), d => ({ ...d, presence: 1 })].map(f => saysAtLogin(f)), Array(7).fill([true, true]));
 Ignore.gatewaySend.IDENTIFY = login;
 Ignore.gatewaySend.PRESENCE_UPDATE = d => { d.activities = []; };
@@ -97,6 +97,25 @@ Ordinary.gatewaySend = {};
 only("IgnoreActivities"); enabled.add("First"); C.sync();
 check("one before it hid the game in place, so it saw none: what it saw goes out", after(), ["Custom Status", "Spotify"]);
 check("other commands are never held", C.intercept("send:4", JSON.stringify({ op: 4, d: {} })), "");
+// protects: a list of words, as phones want it, or a text. Anything else is a mistake that is told, and counts all the same.
+{
+    const said = [], error = console.error;
+    console.error = (...a) => { said.push(a.join(" ")); };
+    let n = 0;
+    const tried = v => {
+        said.length = 0;
+        const { name } = C.definePlugin({ name: `Kind${++n}`, description: "d", authors: [], protects: v, gatewaySend: { PRESENCE_UPDATE() { }, IDENTIFY() { } } });
+        enabled.clear(); enabled.add(name);
+        const [holds] = hold("send:3");   // (on, not started)
+        return [C.protects(name), holds === "HOLD", said.length];
+    };
+    check("words, one and several, and a text", [["activities"], ["file names", "typing"], "my secrets", "activities"].map(tried),
+        [["what you play or listen to", true, 0], ["file names, that you are typing", true, 0], ["my secrets", true, 0], ["what you play or listen to", true, 0]]);
+    check("nothing", [undefined, null, false].map(tried), [["", false, 0], ["", false, 0], ["", false, 0]]);
+    check("mistakes: told, and held", [[], 7, true, {}, "", ["activity"], [7]].map(tried),
+        [["something", true, 1], ["something", true, 1], ["something", true, 1], ["something", true, 1], ["something", true, 1], ["activity", true, 1], ["something", true, 1]]);
+    console.error = error;
+}
 // core/js.cpp has their names for a login that comes before the plugins are loaded.
 const here = new URL("..", import.meta.url);
 const named = [.../kPresenceGuards\[\] = \{([^}]*)\}/.exec(readFileSync(new URL("core/js.cpp", here), "utf8"))[1].matchAll(/"(\w+)"/g)].map(m => m[1]).sort();
@@ -105,7 +124,7 @@ for (const dir of readdirSync(new URL("plugins/", here), { withFileTypes: true }
     const path = new URL(`plugins/${dir.name}/${file}`, here);
     if (!dir.isDirectory() || !existsSync(path)) continue;
     const text = readFileSync(path, "utf8"), sends = /\n    gatewaySend: \{[^]*?\n    \},/.exec(text)?.[0] ?? "";
-    if (/\n    protects: "/.test(text) && /IDENTIFY|PRESENCE_UPDATE/.test(sends)) theirs.push(/\n    name: "(\w+)"/.exec(text)[1]);
+    if (/\n    protects: \[?"/.test(text) && /IDENTIFY|PRESENCE_UPDATE/.test(sends)) theirs.push(/\n    name: "(\w+)"/.exec(text)[1]);
 }
 check("the core knows the plugins that protect a presence by name", named, theirs.sort());
 done();
