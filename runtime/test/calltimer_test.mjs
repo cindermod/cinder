@@ -84,6 +84,9 @@ event("VOICE_STATE_UPDATE", state("6", null, { guild_id: "10" }));
 check("left: no line", line("6"), undefined);
 
 clock += 93 * S;
+event("VOICE_STATE_UPDATE", { user_id: "66", guild_id: "10" });
+check("an event without a channel, about somebody not known", line("66"), undefined);
+
 Plugin.settings.store.format = "human";
 check("the format setting", line("3")[0], "In voice for 2m 43s");
 Plugin.settings.store.showInHoverCard = false;

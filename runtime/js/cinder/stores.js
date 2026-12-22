@@ -159,7 +159,7 @@ function putVoiceState(v, guildId, live = false) {
     const gid = v.guild_id ?? guildId ?? "@me";
     if (v.member) putMember(gid, v.member);
     const old = voiceStates.get(gid)?.get(uid);
-    const stayed = old?.channelId === v.channel_id && !otherSession(old?.sessionId, v.session_id);
+    const stayed = !!old && old.channelId === v.channel_id && !otherSession(old.sessionId, v.session_id);
     const connectedAt = Number(v.connected_at) || (!live ? null : stayed ? old.connectedAt : Date.now() / 1000) || null;
     for (const [g, list] of voiceStates) if (g !== gid) list.delete(uid);
     if (!v.channel_id) { voiceStates.get(gid)?.delete(uid); return; }
