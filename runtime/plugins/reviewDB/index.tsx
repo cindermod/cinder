@@ -32,6 +32,8 @@
  * URL; here the website opens as is and Appeal opens the appeal page, which has its own Discord login.
  * Not ported: the "User Reviews" card in profile popouts (Phoenix's profile is native). Review and
  * notification text is shown as written, without Discord's markdown.
+ * On phones it only reads: Cinder doesn't handle sign-in codes or tokens there (host "signin"), so there is no
+ * login, and nothing that needs one is shown or asked. ReviewDB is only asked when reviews are opened.
  */
 
 import * as DataStore from "@api/DataStore";
@@ -41,6 +43,10 @@ import { Devs } from "@utils/constants";
 import { hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
 import { Button, Menu, Modal, openModal, RelationshipStore, RestAPI, showToast, TextArea, Toasts, UserStore, useEffect, useRef, useState } from "@webpack/common";
+import { hostHas } from "cinder/host";
+
+// Whether this host lets a plugin sign in somewhere (phones don't).
+const canLogIn = hostHas("signin");
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 // Vencord's authorize modal's values: ReviewDB's Discord app, the identify scope, ReviewDB's redirect.
@@ -84,6 +90,7 @@ const settings = definePluginSettings({
         type: OptionType.BOOLEAN,
         description: "Notify about new reviews on startup",
         default: true,
+        hidden: !canLogIn,
     },
     showWarning: {
         type: OptionType.BOOLEAN,
@@ -110,6 +117,7 @@ const settings = definePluginSettings({
     },
     account: {
         type: OptionType.COMPONENT,
+        hidden: !canLogIn,
         component: () => <AccountSettings />
     },
     website: {
@@ -196,6 +204,7 @@ async function saveToken(uid: string, value: string, onlyIf?: string) {
 
 // The current account's token, at start and whenever the account may have changed (CONNECTION_OPEN).
 export async function loadToken() {
+    if (!canLogIn) return;
     const load = ++loads;
     if (settings.store.token) settings.store.token = "";
     const uid = myId();
@@ -234,7 +243,7 @@ const accountChanged = () => showToast("Your Discord account changed while loggi
 // Authorize was clicked, and dropped if the account changed before it came back.
 let authorizing = false;
 export async function login(): Promise<boolean> {
-    if (authorizing) return false;
+    if (!canLogIn || authorizing) return false;
     const uid = myId();
     if (!uid) return false;
     authorizing = true;
@@ -757,7 +766,8 @@ function ReviewsModal({ modalProps, discordId, name, type }: { modalProps: any; 
                     <Button size="small" disabled={page >= pages} onClick={() => setPage(page + 1)}>Next</Button>
                 </div>
             )}
-            {data && !data.hasOptedOut && (
+            {!canLogIn && <span style={{ color: "var(--text-muted)", fontSize: 12, paddingTop: 12 }}>To write a review, use ReviewDB on a computer.</span>}
+            {canLogIn && data && !data.hasOptedOut && (
                 <div style={{ paddingTop: 12 }}>
                     <ReviewInput profileId={discordId} name={name} isAuthor={data.reviews.some(r => r.type !== ReviewType.System && r.sender?.discordID === myId())} refetch={refetch} />
                 </div>
