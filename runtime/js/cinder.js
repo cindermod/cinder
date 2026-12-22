@@ -12,11 +12,15 @@
     const fmt = a => typeof a === "string" ? a
         : a instanceof Error ? `${a.name}: ${a.message}\n${a.stack ?? ""}`
         : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    const log = level => (...args) => N.log(level, args.map(fmt).join(" "));
+    // The third value is the plugin whose code runs: a phone writes only that to the system's log, and
+    // keeps the text in memory (docs/host-contract.md, "Privacy").
+    const log = level => (...args) => N.log(level, args.map(fmt).join(" "), globalThis.__cinder?.currentOwner?.() ?? "");
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
+    // Where it was starts with the plugin's name, if it was one's.
     function report(where, e) {
-        console.error(`${where}:`, e);
+        const [name] = where.split(" ", 1);
+        N.log("error", `${where}: ${fmt(e)}`, byName.has(name) ? name : globalThis.__cinder?.currentOwner?.() ?? "");
     }
 
     // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
@@ -1931,6 +1935,8 @@
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
+                // The settings with `secret: true`, also hidden ones. A phone keeps them in its keychain.
+                secrets: Object.entries(p.settings?.def ?? {}).filter(([, d]) => d?.secret === true).map(([key]) => key),
                 menus: Object.keys(p.contextMenus ?? {}),
                 flux: Object.keys(p.flux ?? {}),
                 gateway: [...Object.keys(p.gateway ?? {}), ...Object.keys(p.gatewaySend ?? {}).map(sendKey),

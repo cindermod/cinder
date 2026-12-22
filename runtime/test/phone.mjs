@@ -17,6 +17,8 @@
 //   phone.state("toast") what hostInfo says
 //   phone.status("TextReplace")   what the settings say: { state, missing, without, started }
 //   phone.settle()       runs everything that is waiting between the two worlds
+//   phone.about          the plugin or feature each line of phone.log is about, which is all that a phone's
+//                        system log gets
 //   phone.log            what Cinder logged; phone.reports and phone.outcomes, the fixed words of
 //                        Discord's side and of the runtime's
 //
@@ -36,7 +38,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
     const off = new Set(crashed);   // by name: on for the user, but off after a crash
     const trail = new Uint32Array(1024), notes = [];   // docs/crash-notes.md
-    const log = [], outcomes = [], reports = [], failed = [], sent = [];
+    const log = [], about = [], outcomes = [], reports = [], failed = [], sent = [];
     const receivers = new Map();   // session -> fn(feature, name, args)
     let queue = [], gen = 1, now = 1000, sessions = 0;
     globalThis.__link = {
@@ -50,11 +52,11 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
                 }
                 queue.push(() => receivers.get(session)?.(feature, name, args));
             },
-            log: (level, text) => log.push(`${level} ${text}`),
+            log: (level, text, who) => { log.push(`${level} ${text}`); about.push(who); },
             report: word => outcomes.push(word),
             trail,
             native: {
-                now: () => now, log: (level, text) => log.push(`${level} ${text}`),
+                now: () => now, log: (level, text, who) => { log.push(`${level} ${text}`); about.push(who); },
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
                 pluginEnabled: name => on.has(name) && !off.has(name), wake() { },
@@ -64,7 +66,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     const phone = start(info);
 
     const out = {
-        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, outcomes, reports, failed, sent, saved, info,
+        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, about, outcomes, reports, failed, sent, saved, info,
         state: id => JSON.parse(phone.host.info()).features[id],
         setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
         status: name => JSON.parse(phone.status())[name],

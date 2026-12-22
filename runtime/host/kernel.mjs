@@ -10,7 +10,8 @@
 //   system     ids of the features the native side implements itself, whatever client runs
 //   send(session, feature, name, args)   to the system (session 0) or to a client. args is JSON text.
 //              Returns JSON text, or nothing. Only the system may answer with a value.
-//   log(level, text), report(word)
+//   log(level, text, who)   who: the plugin or the feature it is about. Only that may reach a system's log.
+//   report(word)
 //
 // The native side calls the returned object (globalThis.__host):
 //   connect(client, ids, session)        a client of Discord's started ("react-native", "phoenix") that has
@@ -63,7 +64,7 @@ export function createHost(link, features, contract) {
         if (now !== announced) { announced = now; run("host", "hostChanged", () => cinder("hostChanged")); }
     }
     function run(id, what, fn) {
-        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${e?.stack ?? e}`); }
+        try { return fn?.(); } catch (e) { link.log("error", `[host] ${id} ${what}: ${e?.stack ?? e}`, id); }
     }
     function info() {
         const states = {};
@@ -82,7 +83,7 @@ export function createHost(link, features, contract) {
         const who = globalThis.__cinder?.currentOwner?.() ?? "Cinder";
         if (told.has(who + id)) return;
         told.add(who + id);
-        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`);
+        link.log("info", `[host] ${who} used ${id}: ${stateOf(id)} here`, who);
     }
     for (const [id, make] of Object.entries(features)) {
         if (!known.has(id)) throw new Error(`host: ${id} is not in contract.json`);
@@ -117,7 +118,7 @@ export function createHost(link, features, contract) {
             // A fixed word for diagnostics. Never anything from Discord.
             report: word => link.report?.(word),
             state: () => stateOf(id),
-            log: (level, text) => link.log(level, `[host] ${id}: ${text}`),
+            log: (level, text) => link.log(level, `[host] ${id}: ${text}`, id),
         }));
     }
     const waiting = new Map();   // see later()
@@ -140,7 +141,7 @@ export function createHost(link, features, contract) {
             return;
         }
         const fn = modules.get(id)?.from?.[name];
-        if (!fn) { link.log("error", `[host] ${id} has no ${name}`); return; }
+        if (!fn) { link.log("error", `[host] ${id} has no ${name}`, id); return; }
         const before = asking;
         asking = session;
         try {

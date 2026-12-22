@@ -47,6 +47,8 @@ If one of 3 to 5 fits, the older protection doesn't count this crash.
 - After five good starts (at least a minute, closed normally) with the plugin on, the first time is forgotten.
 - The user's own setting of a plugin isn't changed.
 
+"Reset Cinder" in the settings forgets all of this, also what the older protection has counted.
+
 The settings say what is off and why. "Discord closed while this plugin was running" is what rule 3 knows. For rules 4 and 5 it says "may have". One button tries everything again.
 
 A plugin that protects something (AnonymiseFileNames, SilentTyping, NoTrack) is left out like any other, but what it protects isn’t sent meanwhile. See “Answers after a failure or a timeout” in [host-contract.md](host-contract.md).

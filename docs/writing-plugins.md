@@ -332,6 +332,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `%LOCALAPPDATA%\Cinder\settings.json` under `plugins.<Name>`. An object or array value
   (`CUSTOM` settings) is saved when it is changed in place, as with Vencord's SettingsStore:
   `settings.store.list[id] ??= []`, `.push(...)`, `delete ...`.
+  A `STRING` with `secret: true` is a key or a password: `{ type: OptionType.STRING, secret: true, ... }`.
+  You use it like any other. Phones show it as a password and keep it in the keychain. Don't put
+  one into DataStore, a log or an error.
 - `start()` / `stop()`: run when the plugin is enabled/disabled (also at startup). After `stop()`
   the plugin's timers are cleared (see "Timers belong to their plugin").
 - `flux: { EVENT_TYPE(action) {...} }`: gateway dispatches, shaped like Discord's Flux actions
