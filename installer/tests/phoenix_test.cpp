@@ -51,7 +51,7 @@ void url(const wchar_t* sub, const std::wstring* set, std::wstring* get) {
 
 int wmain() {
     wchar_t tmp[MAX_PATH];
-    wchar_t full[MAX_PATH], guid[40];   // %TEMP% can be a short name (INIMI~1)
+    wchar_t full[MAX_PATH], guid[40];   // %TEMP% can be a short name (USERNA~1)
     GUID g;
     DWORD n = GetTempPathW(MAX_PATH, tmp);
     if (!n || n >= MAX_PATH || !(n = GetLongPathNameW(tmp, full, MAX_PATH)) || n >= MAX_PATH || FAILED(CoCreateGuid(&g)) || !StringFromGUID2(g, guid, 40)) return 2;
