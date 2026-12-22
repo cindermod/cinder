@@ -1773,9 +1773,12 @@ def install(a, root):
     # (the scanner is cinder-scan; install.sh makes its brotli venv beside Discord's app and deletes it after use).
     venv = os.path.join(root, "venv")
     if is_old_scanner_venv(venv):
+        stay = []
         with contextlib.suppress(OSError):
-            delete_tree(venv)
-        if os.path.exists(venv):
+            stay = delete_tree(venv, root)
+        if stay:
+            pass   # (delete_tree said so)
+        elif os.path.exists(venv):
             log(f"could not remove {venv} (the old scanner's Python packages, unused now)")
         else:
             log(f"removed {venv} (the old scanner's Python packages; the scanner is cinder-scan now)")
@@ -1989,11 +1992,34 @@ def mounted_in(path):
     return os.path.ismount(real) or any((p + b"/").startswith(here) for p in points)
 
 
-def delete_tree(path):
-    """A folder of Cinder's with everything in it, but never another disk's files."""
+def discord_places(root):
+    """The real folders of the Discord apps that are written down in root: the downloaded one and the one Cinder starts."""
+    conf, installer = load_conf(root), install_conf(root)
+    found = set()
+    for path in (installer.get("phoenix_owned"), installer.get("phoenix"), conf.get("phoenix")):
+        if isinstance(path, str) and os.path.isabs(path) and "\0" not in path and os.path.lexists(path):
+            found.add(phoenix_root(path) or os.path.realpath(path))
+    return found
+
+
+def delete_tree(path, root=None):
+    """A folder of Cinder's with everything in it, but never another disk's files. With root, a Discord app (discord_places)
+    that is in there stays, with the whole file or folder in path that holds it. Returns what stayed."""
     if mounted_in(path):
         raise OSError(errno.EBUSY, "another disk or folder is mounted in it, or that cannot be found out", path)
-    shutil.rmtree(path)
+    real = os.path.realpath(path)
+    apps = {os.path.relpath(p, real).split(os.sep)[0] for p in (discord_places(root) if root else ())
+            if p == real or p.startswith(real + os.sep)}
+    if not apps:
+        shutil.rmtree(path)
+        return []
+    stay = [path] if os.curdir in apps else [os.path.join(path, n) for n in sorted(apps)]
+    log(f"left {', '.join(stay)}: Discord's app is in there")
+    for name in sorted(os.listdir(path)) if os.curdir not in apps else ():
+        entry = os.path.join(path, name)
+        if name not in apps:
+            shutil.rmtree(entry) if is_folder(entry) else os.remove(entry)
+    return stay
 
 
 def remove_ours(root, names, left, folders=False):
@@ -2005,7 +2031,7 @@ def remove_ours(root, names, left, folders=False):
             if os.path.islink(path) or (not folders and os.path.isfile(path)):
                 os.remove(path)
             elif folders and os.path.isdir(path):
-                delete_tree(path)
+                delete_tree(path, root)
         except OSError as e:
             log(f"could not remove {path}: {e}")
             left.append(name)
@@ -2119,7 +2145,7 @@ def remove_folder(root, name, left):
         f = path
         try:
             for f in stages(root) if name == "updates" else our_files(path):
-                delete_tree(f) if name == "updates" else os.remove(f)
+                delete_tree(f, root) if name == "updates" else os.remove(f)
         except OSError as e:
             log(f"could not remove {f}: {e}")
             left.append(os.path.relpath(f, root))
@@ -2127,9 +2153,12 @@ def remove_folder(root, name, left):
         remove_empty(root, name)
         return
     if name == "venv" and not os.path.islink(path):
+        real = os.path.realpath(path)
         try:
-            if os.path.lexists(path + REMOVING):
-                delete_tree(path + REMOVING)
+            if os.path.lexists(path + REMOVING) and delete_tree(path + REMOVING, root) or \
+                    any(p == real or p.startswith(real + os.sep) for p in discord_places(root)):
+                delete_tree(path, root)   # (Discord's app is in one of them, and keeps its path)
+                return
             os.rename(path, path + REMOVING)
         except OSError as e:
             log(f"could not remove {path}: {e}")

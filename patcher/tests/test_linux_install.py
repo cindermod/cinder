@@ -1764,6 +1764,61 @@ def test_purge_says_so_when_something_stays():
         assert f"not completely uninstalled: settings.json in {h.root}" in said and f"removed {h.root}" not in said, said
 
 
+def discord_in(h, *where, owned=True):
+    """Discord's app somewhere in the data folder, written down as the downloaded one or as the user's own."""
+    app = os.path.join(h.root, *where)
+    phx = write(os.path.join(app, "bin", "discord-phoenix"), ELF, 0o755)
+    write(os.path.join(app, "discord-packaging.json"), "{}")
+    if owned:
+        write(os.path.join(app, ".cinder-phoenix"), "1\nstable\n")
+        write(os.path.join(h.root, "install.conf"), f"discord_build=1\nphoenix={phx}\nphoenix_owned={app}\n")
+    write(os.path.join(h.root, "linux.json"), record(h.root, phoenix=phx))
+    return app
+
+
+def test_a_purge_keeps_discords_app_and_says_so():
+    """It can be in a folder that --purge deletes whole. What else is in there goes."""
+    for owned in (True, False):
+        for where in (("userplugins", "Discord"), ("themes", "a", "b"), ("themes",), ("venv", "Discord"), ("venv.cinder-removing", "x")):
+            with temp_home() as h:
+                write(os.path.join(h.root, "themes", "mine.css"), "")
+                write(os.path.join(h.root, "userplugins", "mine.lua"), "")
+                write(os.path.join(h.root, "userplugins", "one", "two.lua"), "")
+                old_venv(h.root)
+                app = discord_in(h, *where, owned=owned)
+                os.environ["CINDER_INSTALLER"] = "1"
+                code, said = quiet_uninstall(h, purge=True)
+                assert os.path.isfile(os.path.join(app, "bin", "discord-phoenix")), (where, owned, said)
+                assert "Discord's app is in there" in said, (where, owned, said)
+                assert not code, (where, code, said)
+                top = os.path.join(h.root, where[0])
+                assert where == ("themes",) or os.listdir(top) == [where[1]], (where, os.listdir(top))
+                rest = {n for n in ("themes", "userplugins", "venv", "venv.cinder-removing") if n != where[0]}
+                assert not rest & set(os.listdir(h.root)), (where, os.listdir(h.root))
+
+
+def test_an_install_keeps_discords_app_in_the_old_venv():
+    with temp_home() as h:
+        old_venv(h.root)
+        app = discord_in(h, "venv", "Discord")
+        fake_install(h, checkout=False)
+        assert os.path.isfile(os.path.join(app, "bin", "discord-phoenix")) and os.listdir(os.path.join(h.root, "venv")) == ["Discord"]
+
+
+def test_the_installer_keeps_discords_app_in_a_folder_of_cinders():
+    """install.sh --uninstall --purge --keep-phoenix, with a venv that an earlier try left half deleted."""
+    if not sys.platform.startswith("linux"):
+        return
+    for where in (("venv.cinder-removing", "x"), ("userplugins", "Discord")):
+        with temp_home() as h:
+            fake_install(h, checkout=False)
+            app = discord_in(h, *where)
+            write(os.path.join(h.root, "venv.cinder-removing", "lib", "old.py"), "")
+            code, said = installer(h, "--uninstall", "--purge", "--yes", "--keep-phoenix", CINDER_TEST_HOME=h.home)
+            assert code == 0 and os.path.isfile(os.path.join(app, "bin", "discord-phoenix")), (where, code, said)
+            assert not os.path.exists(os.path.join(h.root, "venv.cinder-removing", "lib")), (where, said)
+
+
 def test_the_root_and_the_home_folder_are_never_the_data_folder():
     from unittest.mock import patch
 

@@ -1078,6 +1078,17 @@ remove_tree() {
 # cinders_phoenix DIR: a Phoenix this script put there (its marker file), and not a link to one.
 cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
 
+# holds_discord DIR: is DIR, or something in it, the Discord app this script downloaded or the one Cinder starts?
+holds_discord() {
+   hd_dir=$(cd "$1" 2>/dev/null && pwd -P) || return 1
+   for hd in "${prev_owned:-}" "${prev_phoenix:-}"; do
+      [ -n "$hd" ] && there "$hd" || continue
+      [ -d "$hd" ] || hd=$(dirname "$(readlink -f "$hd" 2>/dev/null || printf '%s' "$hd")")
+      case $(cd "$hd" 2>/dev/null && pwd -P) in "$hd_dir" | "$hd_dir"/*) return 0 ;; esac
+   done
+   return 1
+}
+
 # clear_old DIR: the Phoenix folder moved aside goes if it is Cinder's, or empty. 1: something is still there.
 clear_old() {
    there "$1" || return 0
@@ -2925,7 +2936,10 @@ linux_uninstall() {
       fi
    fi
    lu=$state_dir/venv.cinder-removing
-   if [ -d "$lu" ] && [ ! -L "$lu" ]; then remove_tree "$lu" || { fail_step; return 1; }; fi
+   if [ -d "$lu" ] && [ ! -L "$lu" ]; then
+      if holds_discord "$lu"; then echo "left $lu: Discord's app is in there"
+      else remove_tree "$lu" || { fail_step; return 1; }; fi
+   fi
    return 0
 }
 
@@ -2975,7 +2989,15 @@ remove_owned_phoenix() {
       phoenix_deletable "$1" || return 1
       # (the marker last: without it a second try would not touch the folder)
       remove_tree "$(phoenix_stage "$1")" && act rm -f "$(phoenix_package "$1")" &&
-         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
+         act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1" || return 1
+      # (the app can be in a folder that the uninstall left only because of it)
+      ro_dir=$(dirname "$1")
+      while case $ro_dir in
+         "$state_dir/venv" | "$state_dir/venv.cinder-removing" | "$state_dir/venv/"* | "$state_dir/venv.cinder-removing/"*) ;;
+         "$state_dir/themes" | "$state_dir/userplugins" | "$state_dir/themes/"* | "$state_dir/userplugins/"*) [ -n "${purge:-}" ] ;;
+         *) false ;;
+      esac && [ -z "$dry_run" ] && rmdir "$ro_dir" 2>/dev/null; do ro_dir=$(dirname "$ro_dir"); done
+      return 0
    else
       m=$(dirname "$1")/.cinder-phoenix
       [ -f "$m" ] && [ "$(sed -n 3p "$m")" = "$(basename "$1")" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }

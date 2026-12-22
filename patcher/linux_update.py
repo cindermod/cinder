@@ -327,7 +327,7 @@ def _safe_members(t, dest):
 def _drop(lx, folder):
     """An old download goes. One that cannot is only named."""
     try:
-        lx.delete_tree(folder)
+        lx.delete_tree(folder, os.path.dirname(os.path.dirname(folder)))   # (<root>/updates/<version>)
     except OSError as e:
         _log(f"left {folder}: {e.strerror or e}")
 
@@ -350,8 +350,8 @@ def stage(paths, m, fbase, lx, opener=U.open_url):
             if name != version and U.VERSION_RE.fullmatch(name.removeprefix(".new-").removeprefix(".old-")
                                                           .removesuffix(".new").removesuffix(".old")):
                 _drop(lx, os.path.join(paths.updates, name))
-    if os.path.lexists(dest):
-        lx.delete_tree(dest)
+    if os.path.lexists(dest) and lx.delete_tree(dest, os.path.dirname(paths.updates)):
+        raise OSError(f"{dest} is in the way: Discord's app is in it")
     receipt = _stage_files(dest, m, files, fbase, opener)
     st = U.load_state(paths)
     st.update(state="staged", error=None, stage_sha256=receipt)

@@ -348,7 +348,9 @@ that cannot delete a file goes on with the rest and names what it kept.
 On Linux an install or an update replaces Cinder's `app` folder. A file in it that isn't Cinder's is kept in
 `app.kept` in the data folder, which Cinder never deletes, also not with `--purge`. An `app` folder that
 isn't Cinder's at all stops the install and stays as it is. Before a folder is deleted whole, the scripts look
-whether another disk is mounted in it. If one is, or if that cannot be found out, the folder stays.
+whether another disk is mounted in it. If one is, or if that cannot be found out, the folder stays. When Discord's app
+is inside such a folder (`userplugins`, `themes`, an old `venv`), the file or folder in it that holds the app stays too,
+and the uninstall names it. The app itself goes only when you say so.
 
 On Linux an install, `--uninstall` and `--purge` touch a data folder with files in it only when something proves that
 it is Cinder's. Without a proof they stop before the first change. That holds for the default folder too, because
