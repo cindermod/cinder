@@ -1572,7 +1572,9 @@
         const what = protects(o) || "something";
         if (hostFull() && !key.startsWith("res:")) {
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
-            try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
+            // A toast for a message only (it stays in the box, to send again); a typing or tracking
+            // request that is dropped says nothing on screen.
+            if (MESSAGE_KEYS.has(key)) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
