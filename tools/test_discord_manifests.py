@@ -1,4 +1,6 @@
 """Tests for tools/discord_manifests.py, with no network: python -m pytest tools/test_discord_manifests.py"""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
 import hashlib
 import io
 import json

@@ -61,7 +61,7 @@ def test_good_maps_of_each_system():
 def test_it_is_off_until_a_person_switches_it_on(tmp_path, capsys):
     w = World(tmp_path, a_map())
     no_key = lambda path: 1 / 0                                  # noqa: E731  (it isn't even opened)
-    assert w.run(load_key=no_key) == 5 and w.signed() == [] and "switched off" in w.log[-1] and "Inimi only" in w.log[-1]
+    assert w.run(load_key=no_key) == 5 and w.signed() == [] and "switched off" in w.log[-1] and "maintainer only" in w.log[-1]
     assert w.run(sign=False, load_key=no_key) == 0 and "would be signed" in w.log[0]
     assert s.switch(w.own, True, ask=lambda text: s.PHRASE, terminal=False) == 1                 # a script
     assert s.switch(w.own, True, ask=lambda text: "yes", terminal=True) == 1                     # not the sentence
@@ -182,7 +182,7 @@ def test_the_same_check_as_by_hand(tmp_path):
     w.on()
     assert w.run() == 1 and w.signed() == []
     log = "\n".join(w.log)
-    assert "krisp-host-check isn't what the patcher does" in log and "Inimi does that by hand" in log and "status 'verified'" in log
+    assert "krisp-host-check isn't what the patcher does" in log and "the maintainer does that by hand" in log and "status 'verified'" in log
 
 
 def test_the_switch_is_the_signers_own(tmp_path):

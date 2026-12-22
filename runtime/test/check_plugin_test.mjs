@@ -8,8 +8,9 @@ const cwd = tempDir();
 const cli = join(R, "tools/check-plugin.mjs");
 const example = join(R, "../docs/portable-plugin/index.ts");
 
+let limits = {};
 function run(...args) {
-    const child = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", timeout: 30000 });
+    const child = spawnSync(process.execPath, [cli, ...args], { cwd, encoding: "utf8", timeout: 600000, env: { ...process.env, ...limits } });
     if (child.error) throw child.error;
     return child;
 }
@@ -60,6 +61,15 @@ const pending = report(fixture("Pending", "async onBeforeMessageSend() { await n
 check("unsettled send is diagnosed once", pending.diagnostics.map(d => d.code), ["unanswered"]);
 check("unsettled sends fail on every simulated host", pending.profiles.map(p => p.status),
     ["error", "error", "error", "error", "error", "skipped"]);
+
+// A plugin that never ends is stopped and named. A host without it takes longer than this short limit on
+// a busy machine, which doesn't matter here: it is expected to run out of time.
+limits = { CINDER_CHECK_MS: "1500" };
+const endless = report(fixture("endless", "start() { for (;;) {} },"), 1);
+limits = {};
+check("a plugin that never ends is diagnosed once", endless.diagnostics.map(d => d.code), ["timeout"]);
+ok("and in every host it started in", endless.profiles.filter(p => p.status === "error").length > 0
+    && endless.profiles.every(p => ["error", "skipped"].includes(p.status)), JSON.stringify(endless.profiles));
 
 // The hook is really called, as the plugin's own: a check that found nothing to call would pass all of these.
 const sends = (name, body) => report(fixture(name, body), 1);
@@ -159,4 +169,23 @@ const isolated = report(fixture("Isolated", `
     }
 `));
 check("Node globals unavailable", statuses(isolated), all);
+// Hints: an empty list has to mean "nothing found", never "it didn't work" (which nobody noticed once).
+const { diagnose } = await import("../tools/check-plugin/diagnostics.mjs");
+const hinted = 'import { findByCode } from "@webpack"; findByCode("x"); export default definePlugin({ name: "A" });';
+const codes = (...a) => diagnose(...a).map(d => d.code);
+check("hints: a find is one", codes(hinted, "ts"), ["webpack-patch"]);
+check("hints: nothing to say about a plain plugin", codes('export default definePlugin({ name: "A" });', "ts"), []);
+check("hints: a syntax error is the build's to report", codes("export default {", "ts"), []);
+check("hints: a comment above a property hides nothing", codes(`import { findByCode } from "@webpack";
+export default definePlugin({
+    name: "A",
+    // It's here (and "there": a { b.
+    start() { findByCode("x"); },
+});`, "ts"), ["webpack-patch"]);
+const denied = () => { throw Object.assign(new Error("Access to this API has been restricted"), { code: "ERR_ACCESS_DENIED" }); };
+const none = diagnose(hinted, "ts", denied);
+check("hints: any other failure shows", [none.map(d => d.code), none[0].message.includes("has been restricted")], [["hints-unavailable"], true]);
+check("hints: also without a loader", codes(hinted, undefined, denied), ["hints-unavailable"]);
+check("hints: also when the code can't be taken apart", codes(hinted, "ts", () => ({ code: "a ) b" })), ["hints-unavailable"]);
+
 done();

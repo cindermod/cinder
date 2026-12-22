@@ -104,7 +104,7 @@ def test_a_schedule_from_before_says_what_to_do(tmp_path, old, capsys):
 
 
 def test_a_fetch_that_raises_is_recorded(tmp_path):
-    # The reviewer, #202: the run used to write exit 0 / no problems to last-run.json and leave the
+    # the run used to write exit 0 / no problems to last-run.json and leave the
     # exception to whoever reads the log
     root = str(tmp_path / "job")
 
@@ -133,7 +133,7 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     (root / "last-run.json.part").write_text("somebody's")
     logged = []
     code, s = mapjob.run(str(root), "0.39.0", fetch=lambda *a, **k: [], log=logged.append)
-    assert code == 4 and s["exit"] == 4                     # the reviewer, #202: the summary said exit 0
+    assert code == 4 and s["exit"] == 4                     # the summary said exit 0
     assert any("last-run.json not written" in p for p in s["problems"])
     assert sorted(n for n in os.listdir(root) if n.startswith("last-run")) == ["last-run.json", "last-run.json.part"]
     assert (root / "last-run.json.part").read_text() == "somebody's"

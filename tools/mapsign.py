@@ -1,5 +1,5 @@
 """The map signer (docs/map-schedule.md): signs the maps the scheduled job made. It is SWITCHED OFF until
-Inimi switches it on, and he may never do that: signing by hand (`mappipeline.py sign --all DIR`) is the
+the maintainer switches it on, which may never happen: signing by hand (`mappipeline.py sign --all DIR`) is the
 normal way.
 
     python tools/mapsign.py check --from FOLDER --to FOLDER       which maps it would sign, and why not the others
@@ -13,7 +13,7 @@ files. It expects that whoever made them may be an attacker who took the job ove
 only when
 - it is a plain file of at most 256 KB, with exactly the parts a map has and nothing else (read_map, check);
 - Discord's feed says right now that this build is the newest of its channel, system and arch;
-- the job's static check passed (`verified-static`; a `verified` map is Inimi's, by hand);
+- the job's static check passed (`verified-static`; a `verified` map is signed by hand only);
 - it brings no code of its own: a Linux or Mac map changes no file at all, and a Windows map changes
   exactly what Cinder's patcher does, as often as it does, with only the addresses free (mapshape.py,
   the same check as for signing by hand).
@@ -81,7 +81,7 @@ def read_map(path):
 def check(name, m):
     """Raise No unless m, from the file `name`, is a map the signer may sign."""
     d = m.get("discord")
-    need(not isinstance(d, dict) or [d.get("platform"), d.get("arch")] in SYSTEMS, "not a system it signs for: Inimi does that by hand")
+    need(not isinstance(d, dict) or [d.get("platform"), d.get("arch")] in SYSTEMS, "not a system it signs for: the maintainer does that by hand")
     why = mapshape.why_not(name, m)                    # everything else: also when d is something odd
     need(why is None, why)
 
@@ -112,11 +112,11 @@ def look(source, own, poll=dm.poll):
             check(name, m)
             before = read_json(os.path.join(own, name))
             if before:
-                need({**before, "signature": None} == m, "another map of this build is signed already: Inimi signs a new one by hand")
+                need({**before, "signature": None} == m, "another map of this build is signed already: the maintainer signs a new one by hand")
                 continue
             d = m["discord"]
             now = newest(d["channel"], d["platform"], d["arch"], poll)
-            need(now == d["build"], f"Discord offers {now} now, not this build: Inimi signs it by hand")
+            need(now == d["build"], f"Discord offers {now} now, not this build: the maintainer signs it by hand")
             out.append((shown, m, None))
         except No as e:
             out.append((shown, None, str(e)))
@@ -162,7 +162,7 @@ def switch(own, on, ask=input, terminal=None):
               "refuses maps with foreign code, but it can't see a wrong address. That can crash Discord for\n"
               "everybody who uses Cinder, and somebody who chooses the addresses on purpose may do worse.\n"
               "Signing by hand is safer.")
-        if ask(f'This is Inimi\'s decision. To switch it on, type "{PHRASE}": ').strip() != PHRASE:
+        if ask(f'This is the maintainer\'s decision. To switch it on, type "{PHRASE}": ').strip() != PHRASE:
             print("It stays off.")
             return 1
         os.makedirs(own, mode=0o700, exist_ok=True)
@@ -191,9 +191,9 @@ def run(source, own, sign, key_store=None, poll=dm.poll, load_key=mapkey.load, l
     if not found:
         log("Nothing to sign.")
     if not is_on(own):
-        log(f"Signing is switched off, so nothing is signed here. That is how it should be, until Inimi decides otherwise.\n"
+        log(f"Signing is switched off, so nothing is signed here. That is how it should be, until the maintainer decides otherwise.\n"
             f"  By hand:       python tools/mappipeline.py sign --all \"{source}\"\n"
-            f"  Switch it on:  python tools/mapsign.py on --to \"{own}\"   (Inimi only)")
+            f"  Switch it on:  python tools/mapsign.py on --to \"{own}\"   (maintainer only)")
         return 5 if sign else code
     if not sign or not good:
         return code
@@ -212,10 +212,10 @@ def run(source, own, sign, key_store=None, poll=dm.poll, load_key=mapkey.load, l
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog="It is switched off until Inimi switches it on.")
+    ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0], epilog="It is switched off until the maintainer switches it on.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     for cmd, what in (("check", "which maps it would sign, and why not the others"), ("sign", "sign them, when it is on"),
-                      ("on", "switch it on (Inimi, at a terminal)"), ("off", "switch it off")):
+                      ("on", "switch it on (the maintainer, at a terminal)"), ("off", "switch it off")):
         p = sub.add_parser(cmd, help=what)
         p.add_argument("--to", required=True, metavar="FOLDER", help="the signer's own folder")
         if cmd in ("check", "sign"):
