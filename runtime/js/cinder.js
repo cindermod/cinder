@@ -373,7 +373,7 @@
                 if (got.done || left <= 0) break;
                 N.waitIO(Math.max(1, Math.min(slice, left, next >= 0 ? Math.ceil(next) || 1 : slice)));
             }
-        } finally { waitDepth--; }
+        } finally { if (waitDepth > 0) waitDepth--; }
         return got;
     }
     const clearTimer = id => { timers.delete(id); };
@@ -2103,7 +2103,7 @@
             const p = byName.get(name);
             if (!p) return;
             if (p.cinderStarting) return;
-            if (!isEnabled(p)) { p.cinderFailed = false; return stopPlugin(p); }
+            if (!isEnabled(p)) { p.cinderFailed = p.cinderCut = false; return stopPlugin(p); }
             if (p.started || p.cinderFailed) return;
             p.cinderStarting = true;
             startPlugin(p);
@@ -2457,11 +2457,37 @@
         // core/js.cpp calls this first thing in its next call into JS after one was cut off by its
         // time budget. QuickJS's interrupt can't be caught, so no finally of the call ran: the owner
         // it set, the plugins it had marked busy (in start() or stop()) and currentPlugin are stale.
-        // At an entry from native code nothing runs yet, so none of them applies.
+        // At an entry from native code nothing runs yet, so none of them applies. A wait inside a
+        // request (waitHere) that was cut off never got to its finally either: without this every
+        // later wait would return at once, as if nested.
+        // Nothing here switches a plugin off. One that protects something (definePlugin({ protects }))
+        // whose start was cut off is started again, once, from the JS thread's next turn (its stop()
+        // first undoes what the cut start did): left half started, its checks would be missing while
+        // it shows as on. Cut off again, it is stopped the same way and counts as failed to start (as
+        // one whose start() threw): off until it is switched off and on, and the log and a note say so.
         afterInterrupt() {
             owner = null;
+            waitDepth = 0;
+            const cut = [...busy];
             busy.clear();
             globalThis.__cinder.currentPlugin = undefined;
+            for (const name of cut) {
+                const p = byName.get(name);
+                if (!p?.cinderStarting || !protects(name)) continue;
+                const again = !!p.cinderCut;
+                p.cinderCut = true;
+                if (again) {
+                    console.warn(`plugin ${name}: its start was cut off by the time budget again; it doesn't protect ${protects(name)} until it is switched off and on`);
+                    try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
+                } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
+                addTimer(() => {
+                    p.cinderStarting = false;
+                    if (p.started) stopPlugin(p);
+                    else try { runAs(p.name, p.stop ?? noop, p); } catch (e) { report(`${p.name} stop`, e); }
+                    if (again) p.cinderFailed = true;
+                    else globalThis.__cinder.syncOne(name);
+                }, 0, false, [], null);
+            }
         },
 
         // Runs due timers; returns ms until the next one (-1: none).

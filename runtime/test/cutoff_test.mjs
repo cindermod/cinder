@@ -8,7 +8,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 const SEND = "req:POST /channels/:id/messages", SLOT = "req:POST /channels/:id/attachments";
 const logs = [], toasts = [];
 let now = 1000, fallback = null, fallbacks = 0;
-const off = new Set();
+const off = new Set(["Starter"]);
 const sleeper = new Int32Array(new SharedArrayBuffer(4));
 const waitIO = ms => { const t = Date.now(); Atomics.wait(sleeper, 0, 0, ms); now += Date.now() - t; return false; };
 const stored = new Map();
@@ -21,8 +21,8 @@ const C = bootCinder({
 }, { allowErrors: /Listener encountered|listener failed|boom/ });
 
 // (what the core would send were the call cut off right where a plugin runs: P.at)
-globalThis.co = { at: [] };
-const [, { default: Anon }] = await bundle([{ ts: `
+globalThis.co = { at: [], starts: 0, cutStart: 0 };
+const [T, { default: Anon }] = await bundle([{ ts: `
     import definePlugin from "@utils/types";
     const P = globalThis.co;
     const mark = (who, m) => { if (m.includes("cut")) P.at.push([who, P.read()]); };
@@ -47,6 +47,10 @@ const [, { default: Anon }] = await bundle([{ ts: `
             if (m.content.includes("oslow")) return new Promise(() => { });
             m.content += " [o]";
         } });
+    // (a protecting plugin whose start is cut off: the core calls afterInterrupt before the next call;
+    // here it is called from inside start(), where the cut would have been)
+    export const Starter = definePlugin({ name: "Starter", description: "d", authors: [], protects: "starts",
+        start() { P.starts++; if (P.cutStart > 0) { P.cutStart--; globalThis.__cinder.afterInterrupt(); } } });
     export const Last = definePlugin({ name: "Last", description: "d", authors: [],
         httpRequest: {
             "POST /channels/:id/messages"(body) { mark("Last", body.content); },
@@ -113,6 +117,23 @@ reset();
 check("the core refused a call cut off while a protecting plugin was due: the note says why",
     [C.httpCutOff(SEND), C.httpCutOff("req:PATCH /channels/:id/messages/:id"), C.httpCutOff(SLOT), toasts],
     ["", "", "", ["Not sent: the plugins took too long to check it. Try again.", "Edit not saved: the plugins took too long to check it. Try again."]]);
+
+// ---- 4. a protecting plugin's start cut off: started again, once; never left half started -------
+reset();
+co.cutStart = 1; co.starts = 0;
+off.delete("Starter"); C.syncOne("Starter");
+now += 10; C.tick();
+check("a protecting plugin's start cut off: started again from the next turn, and on",
+    [co.starts, logs.some(([l, t]) => l === "warn" && /Starter: its start was cut off by the time budget; started again/.test(t)), !!T.Starter.started], [2, true, true]);
+reset();
+off.add("Starter"); C.syncOne("Starter"); off.delete("Starter");
+co.cutStart = 2; co.starts = 0;
+C.syncOne("Starter"); now += 10; C.tick(); now += 10; C.tick();
+check("... cut off again: stopped, off as one that failed to start, and a note says it doesn't protect yet",
+    [co.starts, !!T.Starter.started, toasts], [2, false, ["Starter couldn't start in time, so it doesn't protect starts yet. Switch it off and on."]]);
+off.add("Starter"); C.syncOne("Starter"); off.delete("Starter"); C.syncOne("Starter");
+check("... switched off and on: it starts again", [co.starts, !!T.Starter.started], [3, true]);
+off.add("Starter"); C.syncOne("Starter");
 
 // ---- 3. tried again ----------------------------------------------------------------------------------
 reset();
