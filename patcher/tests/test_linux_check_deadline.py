@@ -31,6 +31,7 @@ TRICKLE = "while :; do printf x; sleep 0.2; done"
 FAIL = "exit 6"
 # curl and wget: the answers per host in $T/cinder and $T/discord; -o or -O names the file.
 NET = """#!/bin/sh
+case " $* " in *" --version "*) exit 0 ;; esac   # (install.sh asks whether wget knows its options)
 echo "net $(basename "$0") $*" >>"$T/net"
 for x; do case $x in https://cinder*) a=cinder ;; https://discord*) a=discord ;; esac; done
 while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; esac; shift; done

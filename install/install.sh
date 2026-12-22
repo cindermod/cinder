@@ -742,7 +742,12 @@ detect_system() {
    # The installers' os-arch names: Linux uses aarch64, macOS arm64.
    [ "$os" = linux ] && [ "$arch" = arm64 ] && arch=aarch64
    osarch=$os-$arch
-   need curl || need wget || die "needs curl or wget"
+   if ! need curl; then
+      need wget || die "needs curl or wget"
+      # (an uninstall downloads nothing)
+      [ "$action" = uninstall ] || wget_fits ||
+         die "this wget can't be limited to https with TLS 1.2 or newer. Install curl or GNU Wget 1.16.1 or newer, then run this again"
+   fi
    if command -v sha256sum >/dev/null 2>&1; then sha_cmd=sha256sum
    elif command -v shasum >/dev/null 2>&1; then sha_cmd="shasum -a 256"
    else die "needs sha256sum or shasum"; fi
@@ -902,7 +907,8 @@ fetch() {
 }
 
 # wget_https URL DEST: only follows https redirects, as curl does with --proto-redir. wget takes one step
-# at a time (--max-redirect=0) and says with -S where the next one is.
+# at a time (--max-redirect=0) and says with -S where the next one is. TLSv1_2 means 1.2 or newer, in wget and in
+# wget2 (a wget built with OpenSSL before 1.1.0 uses exactly 1.2).
 wget_https() {
    wh_url=$1 wh_n=0
    while [ "$wh_n" -lt 10 ]; do
@@ -910,8 +916,8 @@ wget_https() {
       if [ -n "${net_by:-}" ]; then
          wh_left=$((net_by - $(date +%s)))
          [ "$wh_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
-         by_deadline wget -q -S --https-only --max-redirect=0 --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
-      else wget -q -S --https-only --max-redirect=0 -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
+         by_deadline wget -q -S --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --timeout="$wh_left" --tries=1 -O "$2" "$wh_url" 2>"$work/wget.txt"
+      else wget -q -S --https-only --secure-protocol=TLSv1_2 --max-redirect=0 -O "$2" "$wh_url" 2>"$work/wget.txt"; fi
       wh_rc=$?
       [ "$wh_rc" = 0 ] && return 0
       cat "$work/wget.txt" >>"$log"
@@ -928,6 +934,9 @@ wget_https() {
    vlog "too many redirects"
    return 1
 }
+
+# wget_fits: does this wget know the options of wget_https? An old or small one doesn't, and says so before --version.
+wget_fits() { wget --https-only --secure-protocol=TLSv1_2 --max-redirect=0 --version >/dev/null 2>&1; }
 
 # by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
 # counts silence. (Not timeout(1): macOS and small systems have none.)
@@ -1700,7 +1709,7 @@ choose_phoenix() {
 head_size() {
    [ -n "$dry_run" ] && [ -n "${CINDER_FIXTURES:-}" ] && { wc -c <"$(fixture_path "$1")" | tr -d ' '; return; }
    need curl || return 0
-   curl -fsSIL --proto '=https' --proto-redir '=https' "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
+   curl -fsSIL --proto '=https' --proto-redir '=https' --tlsv1.2 "$1" 2>/dev/null | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n + 0 }'
 }
 
 # Discord's access gate, said before anything is downloaded: Discord opens its new desktop app

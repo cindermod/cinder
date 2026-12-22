@@ -6,6 +6,7 @@ import http.server
 import os
 import re
 import shutil
+import socket
 import ssl
 import subprocess
 import threading
@@ -83,6 +84,61 @@ def servers(cert):
         s.server_close()
 
 
+def tls_server(cert, lowest, highest):
+    """An https server that only speaks these versions. (Level 0: OpenSSL 3 has no 1.0 and 1.1 otherwise.)"""
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Content-Length", "5")
+            self.end_headers()
+            self.wfile.write(b"text\n")
+
+        def log_message(self, *args):
+            pass
+
+    class Server(http.server.ThreadingHTTPServer):
+        daemon_threads, block_on_close = True, False
+
+        def handle_error(self, *args):
+            pass
+    c = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    c.load_cert_chain(cert / "cert.pem", cert / "key.pem")
+    c.set_ciphers("DEFAULT@SECLEVEL=0")
+    c.minimum_version, c.maximum_version = lowest, highest
+    s = Server(("127.0.0.1", 0), Handler)
+    s.socket = c.wrap_socket(s.socket, server_side=True, do_handshake_on_connect=False)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+
+def offered(program, *options):
+    """The TLS versions a wget offers, from its first message."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(20)
+        p = subprocess.Popen([program, "-q", "-O", os.devnull, "--tries=1", *options, f"https://localhost:{listener.getsockname()[1]}/"],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            c, _ = listener.accept()
+            with c, c.makefile("rb") as f:
+                c.settimeout(20)
+                head = f.read(5)
+                b = f.read(int.from_bytes(head[3:5], "big"))
+        finally:
+            p.kill()
+            p.wait(20)
+    at = 38
+    at += 1 + b[at]
+    at += 2 + int.from_bytes(b[at:at + 2], "big")
+    at += 1 + b[at] + 2
+    while at + 4 <= len(b):
+        kind, size = int.from_bytes(b[at:at + 2], "big"), int.from_bytes(b[at + 2:at + 4], "big")
+        at += 4
+        if kind == 43:
+            return {b[i:i + 2].hex() for i in range(at + 1, at + size, 2)} & {"0300", "0301", "0302", "0303", "0304"}
+        at += size
+    return {b[4:6].hex()}
+
+
 def run(tmp_path, program, trust, body):
     found = shutil.which(program)
     if not found:
@@ -134,3 +190,39 @@ def test_the_deadline_ends_a_server_that_never_answers(servers, cert, tmp_path, 
     start = time.monotonic()
     out, all_ = run(tmp_path, program, cert / "cert.pem", f'net_by=$(($(date +%s) + 3))\nget "{servers[0]}/stall" stall\n')
     assert out[0] == "stall failed" and time.monotonic() - start < 9, all_
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_only_tls_1_2_and_newer(cert, tmp_path, program):
+    v = ssl.TLSVersion
+    made = [tls_server(cert, a, b) for a, b in ((v.TLSv1, v.TLSv1_1), (v.TLSv1_2, v.TLSv1_2), (v.TLSv1_3, v.TLSv1_3))]
+    try:
+        out, all_ = run(tmp_path, program, cert / "cert.pem", "".join(
+            f'get "https://localhost:{s.server_port}/text" {n}\n' for s, n in zip(made, ("old", "1.2", "1.3"))))
+    finally:
+        for s in made:
+            s.shutdown()
+            s.server_close()
+    assert out[:3] == ["old failed", "1.2 0 text", "1.3 0 text"], all_
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_the_option_leaves_exactly_1_2_and_1_3(program):
+    if not shutil.which(program):
+        pytest.skip(f"no {program}")
+    # (without this the test would also pass where an older version can never be offered)
+    print(program, "without the option:", sorted(offered(program)))
+    assert offered(program, "--secure-protocol=TLSv1_2") == {"0303", "0304"}
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_the_real_programs_pass_the_check_for_old_ones(tmp_path, program):
+    with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
+        fits = re.search(r"^wget_fits\(\) .*$", f.read(), re.M).group(0)
+    out, all_ = run(tmp_path, program, None, fits + """
+wget_fits && echo fits
+wget --https-only --secure-protocol=TLSv9 --max-redirect=0 --version >/dev/null 2>&1; echo "unknown value $?"
+""")
+    assert out[0] == "fits", all_
+    if program == "wget":       # (wget2 only looks at the value when it connects; it always had TLSv1_2)
+        assert out[1] != "unknown value 0", all_

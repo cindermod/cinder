@@ -815,6 +815,20 @@ function Url-Ok([Uri]$Url) {
         @('127.0.0.1', 'localhost') -contains $Url.Host)
 }
 
+# Only TLS 1.2 and 1.3 for the downloads. The setting belongs to the whole process: Main puts it back.
+function Limit-Tls {
+    $want = [Net.SecurityProtocolType]::Tls12
+    # .NET before 4.8 has no Tls13, and Windows before build 20348 can't do it: asking for it there can break 1.2 too.
+    if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13' -and [Environment]::OSVersion.Version.Build -ge 20348) {
+        $want = $want -bor [Net.SecurityProtocolType]::Tls13
+    }
+    $why = ''
+    try { [Net.ServicePointManager]::SecurityProtocol = $want } catch { $why = ": $($_.Exception.Message)" }
+    if ([Net.ServicePointManager]::SecurityProtocol -ne $want) {
+        throw "Could not limit downloads to TLS 1.2 or newer$why. Nothing was downloaded. Try again in a new PowerShell window."
+    }
+}
+
 # The response for an address of Resolve-Source. Only follows https redirects, one at a time, the same
 # in Windows PowerShell 5.1 and PowerShell 7.
 function Open-Url([string]$Url, [string]$Method = 'GET') {
@@ -824,6 +838,7 @@ function Open-Url([string]$Url, [string]$Method = 'GET') {
         if (-not (Url-Ok $u)) { throw "redirected to $u (not https)" }
         $r = [Net.WebRequest]::Create($u)
         $r.Method = $Method; $r.UserAgent = 'cinder-install'; $r.AllowAutoRedirect = $false
+        $r.ConnectionGroupName = 'cinder-install'   # never a connection this session opened before Limit-Tls
         $resp = $r.GetResponse()
         if (@(301, 302, 303, 307, 308) -notcontains [int]$resp.StatusCode) { return $resp }
         $to = $resp.Headers['Location']
@@ -1896,7 +1911,6 @@ function Save-Screen([string]$Path) {
 
 function Main {
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'Cinder needs 64-bit Windows' }
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
     Init-Paths
     $script:Work = Join-Path ([IO.Path]::GetTempPath()) ('cinder-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
@@ -1906,12 +1920,15 @@ function Main {
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'
+    $tlsBefore = [Net.ServicePointManager]::SecurityProtocol
     try {
+        if (-not $Uninstall) { Limit-Tls }   # (an uninstall downloads nothing)
         if ($Uninstall) { Do-Uninstall }
         elseif ($CheckUpdate) { Do-CheckUpdate }
         else { Do-Install }
         $result = 'ok'
     } finally {
+        try { [Net.ServicePointManager]::SecurityProtocol = $tlsBefore } catch { }   # (with irm | iex it is the user's own session)
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
         Keep-Log $result

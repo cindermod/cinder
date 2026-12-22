@@ -69,7 +69,7 @@ def test_install_ps1(servers, shell):
                             "-Base", base, "-Other", other], capture_output=True, text=True, timeout=120)
     except OSError as e:        # the Store's alias for PowerShell 7 doesn't start everywhere
         pytest.skip(f"{shell} doesn't start here: {e}")
-    assert r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 12, r.stdout + r.stderr
+    assert r.returncode == 0 and "FAIL" not in r.stdout and r.stdout.count("PASS") == 21, r.stdout + r.stderr
     assert asked == []      # refused before anything was asked there
 
 
@@ -131,6 +131,35 @@ def test_curl_only_follows_https_too():
         with open(name, encoding="utf-8") as f:
             for i, line in enumerate(f, 1):
                 if re.search(r"^[^#]*\bcurl -", line):
-                    assert "--proto '=https' --proto-redir '=https'" in line, f"{name}:{i}"
+                    assert "--proto '=https' --proto-redir '=https' --tlsv1.2" in line, f"{name}:{i}"
                 if re.search(r"^[^#]*\bwget -", line):
-                    assert "--max-redirect=0" in line, f"{name}:{i}"
+                    assert "--https-only --secure-protocol=TLSv1_2 --max-redirect=0" in line, f"{name}:{i}"
+
+
+OLD_WGET = r'''#!/bin/sh
+for x; do case $x in $REFUSES) echo "wget: unrecognized option: $x" >&2; exit 2 ;; --version) echo "GNU Wget"; exit 0 ;; esac; done
+echo "a download: $*"; exit 0
+'''
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="no sh")
+@pytest.mark.parametrize("action,refuses,want", [
+    ("install", "none", "goes on"), ("install", "--secure-protocol=*", "TLS 1.2 or newer"),
+    ("check", "--https-only", "TLS 1.2 or newer"), ("uninstall", "--secure-protocol=*", "goes on")])
+def test_a_wget_without_the_options_stops_with_a_message(tmp_path, action, refuses, want):
+    with open(os.path.join(HERE, "..", "install.sh"), encoding="utf-8") as f:
+        text = f.read()
+    check = re.search(r"^   if ! need curl; then\n.*?^   fi\n", text, re.M | re.S).group(0)
+    fits = re.search(r"^wget_fits\(\) .*$", text, re.M).group(0)
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin" / "wget").write_text(OLD_WGET.replace("$REFUSES", refuses), newline="\n")
+    os.chmod(tmp_path / "bin" / "wget", 0o755)
+    (tmp_path / "run.sh").write_text(f'''{fits}
+PATH=$(pwd)/bin:$PATH action={action}
+need() {{ [ "$1" = wget ]; }}
+die() {{ echo "stopped: $*"; exit 1; }}
+{check}echo "goes on"
+''', newline="\n")
+    r = subprocess.run(["sh", "run.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
+    assert want in r.stdout and "a download" not in r.stdout, r.stdout + r.stderr
+    assert (r.returncode == 0) == (want == "goes on")
