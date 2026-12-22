@@ -430,7 +430,7 @@ const timeout = () => { now += 4500; C.tick(); };
     const slots = (ch, files) => { const r = parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))); return (r === "(original)" ? files : r.files).map(f => f.filename); };
     const answer = (ch, list) => C.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
     const send = (ch, atts, nonce = String(nonces++)) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { nonce, attachments: atts })))?.attachments ?? []).map(a => a.filename);
-    // file endings: 1 to 5 letters or digits or a known longer one, ".tar.*" whole; the rest is name
+    // file endings: only known ones (fileTypes_test.mjs); the rest is name
     {
         const names = ["Contract v1.2 Anna Svensson", "backup.tar.gz", ".anna", "photo.JPEG", "db.sqlite3", "notes.longending", "plain"];
         const got = slots(90, names.map((filename, i) => ({ id: String(i), filename })));
