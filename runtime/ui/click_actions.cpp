@@ -140,17 +140,23 @@ void note_pane(const uint8_t h[0x20], const char* from) {
 }
 
 // ---- running a command (Phoenix's own Edit / Reply), inside the listener
-uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64_t* id, void* window, uint8_t* shift, int shift_val) {
+uintptr_t run_cmd_guarded(cmd_t f, const uint8_t* pane, void** app, const uint64_t* id, void* window) {
     SEH_TRY {
-        uint8_t saved = 0;
-        if (shift && shift_val >= 0) { saved = *shift; *shift = (uint8_t)shift_val; }
-        uintptr_t r = f(pane, app, id, window);
-        if (shift && shift_val >= 0) *shift = saved;
-        return r;
+        return f(pane, app, id, window);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         g_failed = true;
         return (uintptr_t)-2;
     }
+}
+// Sets the window's Shift byte and returns what it was; -1, with nothing written, when it can't be
+// read or isn't a yes/no byte (then it is something else on this build).
+int swap_shift(uint8_t* shift, uint8_t to) {
+    SEH_TRY {
+        uint8_t was = *shift;
+        if (was > 1) return -1;
+        *shift = to;
+        return was;
+    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
 }
 
 // `any_row`: the commands came from a plugin keybind (click_actions_run_later), not a click on row
@@ -170,12 +176,16 @@ void run_commands(const std::string& res, uint64_t id, void* window, void* app, 
         if (!have || !valid_handle(pane)) { vp_log("clicks: %s skipped, no chat pane handle yet (right-click a message once)", cmd.c_str()); continue; }
         uintptr_t rc;
         if (cmd == "edit") {
-            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window, nullptr, -1);
+            rc = run_cmd_guarded((cmd_t)g_fn[S_EDIT], pane, &app, &mid, window);
         } else if (cmd == "reply") {
             // Phoenix reads Shift to decide the mention: Shift held = no mention.
             bool mention = c.value("mention", true);
-            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window,
-                                 g_shift_off ? (uint8_t*)window + g_shift_off : nullptr, mention ? 0 : 1);
+            uint8_t* shift = g_shift_off ? (uint8_t*)window + g_shift_off : nullptr;
+            int was = shift ? swap_shift(shift, mention ? 0 : 1) : -1;
+            if (shift && was < 0) vp_log("clicks: the window's Shift byte is not where it is expected, the reply uses your own Shift key");
+            rc = run_cmd_guarded((cmd_t)g_fn[S_REPLY], pane, &app, &mid, window);
+            // Also after a fault, or Phoenix goes on thinking that Shift is held (or isn't).
+            if (was >= 0) swap_shift(shift, (uint8_t)was);
         } else {
             continue;
         }
