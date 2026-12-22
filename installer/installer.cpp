@@ -109,6 +109,13 @@ std::wstring env(const wchar_t* name) {
     return n && n < MAX_PATH * 2 ? std::wstring(b, n) : std::wstring();
 }
 std::wstring local_app() { return env(L"LOCALAPPDATA"); }
+// A full path (C:\... or \\server\...) to a folder. Without it every path below would start at the drive.
+bool home_known() {
+    std::wstring p = local_app();
+    if (p.size() < 4 || !((p[1] == L':' && p[2] == L'\\') || (p[0] == L'\\' && p[1] == L'\\'))) return false;
+    DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY);
+}
 std::wstring cinder_root() { return local_app() + L"\\Cinder"; }
 // The chosen channel's Cinder: stable's is Cinder itself, PTB's Cinder\ptb, canary's Cinder\canary.
 std::wstring cinder_home(int ch) { return ch == 0 ? cinder_root() : cinder_root() + L"\\" + kChannelId[ch]; }
@@ -390,6 +397,8 @@ std::string read_text(const std::wstring& path) {
     return s;
 }
 
+std::wstring json_unescape(const std::string& text);
+
 // A strict JSON reader: s is one whole object, as Python's json reads it. member (optional) gets the
 // text of the value of a member of that object; the last one counts when a name is there twice.
 struct JsonReader {
@@ -452,7 +461,7 @@ struct JsonReader {
             space();
             size_t v = i;
             if (!value(depth + 1)) return false;
-            if (depth == 0 && key == name) { from = v; to = i; found = true; }
+            if (depth == 0 && (key == name || (key.find('\\') != std::string::npos && json_unescape(key) == widen(name)))) { from = v; to = i; found = true; }
         } while (eat(','));
         return eat('}');
     }
@@ -475,10 +484,13 @@ bool json_member(const std::string& s, const std::string& name, size_t* from, si
     return true;
 }
 
-std::wstring json_string(const std::string& s, const std::string& name) {
+std::wstring json_string(const std::string& s, const std::string& name) {   // "" when it is not there or no string
     size_t a, b;
     if (!json_member(s, name, &a, &b) || b - a < 2 || s[a] != '"') return {};
-    std::wstring raw = widen(s.substr(a + 1, b - a - 2)), out;
+    return json_unescape(s.substr(a + 1, b - a - 2));
+}
+std::wstring json_unescape(const std::string& text) {   // what is between the quotes
+    std::wstring raw = widen(text), out;
     for (size_t i = 0; i < raw.size(); i++) {
         if (raw[i] != L'\\' || i + 1 >= raw.size()) { out += raw[i]; continue; }
         wchar_t c = raw[++i];
@@ -548,7 +560,14 @@ bool save_settings(int ch, const std::string& s) {
     make_dirs(cinder_home(ch));
     bool as_is;
     settings(ch, &as_is);
-    if (!as_is && exists(path) && !CopyFileW(path.c_str(), (path + L".broken").c_str(), FALSE)) return false;
+    if (!as_is && exists(path)) {   // never over an earlier copy: that one may be the good one
+        bool kept = false;
+        for (int n = 0; !kept && n < 100; n++) {
+            kept = CopyFileW(path.c_str(), (path + L".broken" + (n ? L"-" + std::to_wstring(n) : L"")).c_str(), TRUE) != 0;
+            if (!kept && GetLastError() != ERROR_FILE_EXISTS) break;
+        }
+        if (!kept) return false;
+    }
     if (!write_file(tmp, (const uint8_t*)s.data(), s.size(), true) || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(tmp.c_str());
         return false;
@@ -565,7 +584,8 @@ bool is_file(const std::wstring& p) {
 // Phoenix in a folder, as "a.b.c": the build Discord's updater finished last (install-state\phoenix.toml
 // "next"), else the newest, as the launcher picks it (patcher/buildinfo.py pick_version). Only finished
 // builds count: exactly phoenix-<a.b.c> (not .partial or .old) with Discord.exe, DiscordPTB.exe, ... in it.
-std::wstring newest_phoenix(std::wstring dir, int ch) {
+// pin: launcher.json's, the build to keep while it is there (launcher/cinder.py pick_build).
+std::wstring newest_phoenix(std::wstring dir, int ch, const std::wstring& pin) {
     if (dir.empty()) return {};
     dir += L"\\";
     std::string toml = "\n" + read_text(dir + L"install-state\\phoenix.toml");
@@ -591,9 +611,10 @@ std::wstring newest_phoenix(std::wstring dir, int ch) {
         if (swscanf_s(name.c_str(), L"phoenix-%u.%u.%u", &a, &b, &c) != 3 ||
             name != L"phoenix-" + std::to_wstring(a) + L"." + std::to_wstring(b) + L"." + std::to_wstring(c)) continue;
         if (!is_file(dir + name + L"\\" + kDiscordExe[ch])) continue;
-        if (name.substr(8) == next) { best = next; break; }
+        if (name == pin) { best = name.substr(8); break; }
+        if (name.substr(8) == next) { best = next; best_v = ~0ull; continue; }
         unsigned long long v = ((unsigned long long)a << 40) | ((unsigned long long)b << 32) | c;
-        if (v >= best_v) { best_v = v; best = name.substr(8); }
+        if (best.empty() || v > best_v) { best_v = v; best = name.substr(8); }
     } while (FindNextFileW(h, &fd));
     FindClose(h);
     return best;
@@ -604,10 +625,11 @@ std::wstring newest_phoenix(std::wstring dir, int ch) {
 // so). Never a folder that only happens to be called phoenix.
 struct Phoenix { std::wstring version, dir, whose; };
 Phoenix find_phoenix(int ch) {
-    std::wstring named = json_string(settings(ch), "source"), own = cinder_home(ch) + L"\\phoenix";
+    std::string cfg = settings(ch);
+    std::wstring named = json_string(cfg, "source"), pin = json_string(cfg, "pin"), own = cinder_home(ch) + L"\\phoenix";
     auto marked = [](const std::wstring& dir) { return exists(dir + L"\\.cinder-phoenix"); };
     for (const std::wstring& dir : {named, discord_dir(ch), own}) {
-        std::wstring v = newest_phoenix(dir, ch);
+        std::wstring v = newest_phoenix(dir, ch, pin);
         if (v.empty()) continue;
         if (same_folder(dir, discord_dir(ch))) return {v, dir, L"installed by Discord"};
         if (marked(dir)) return {v, dir, L"Cinder's own copy"};
@@ -712,6 +734,8 @@ std::wstring scan_result() {
 
 // Result text: prefix "!" marks an error, "+" a success.
 std::wstring do_install(bool desktop) {
+    if (!remember_phoenix())   // before anything is replaced: without it Cinder may not find Discord
+        return L"!Nothing was changed: Cinder's settings could not be saved. Close programs that use " + launcher_json(S.channel) + L", then try again.";
     std::wstring app = app_dir(), fresh = app + L".new", old = app + L".old";
     post_status(L"Unpacking Cinder...");
     remove_tree(fresh);
@@ -742,8 +766,6 @@ std::wstring do_install(bool desktop) {
     // applier stopped above) belong to the old one; the next watcher must not roll this one back.
     for (const wchar_t* d : {L"app.prev", L"app.new", L"app.failed"}) remove_tree(cinder_home() + L"\\" + d);
     DeleteFileW((cinder_home() + L"\\update.json").c_str());
-    std::wstring trouble = remember_phoenix() ? L"" : L"!Cinder is installed, but its settings could not be saved, so it may not find "
-        L"Discord. Close programs that use " + launcher_json(S.channel) + L" and click Repair / Update.";
     restore_url_handler();
 
     post_status(L"Adding Cinder to the Start Menu...");
@@ -785,7 +807,6 @@ std::wstring do_install(bool desktop) {
     CloseHandle(pi.hProcess);
     set_watcher_autostart(exe);
     start_watcher(exe, app);
-    if (!trouble.empty()) return trouble;
     if (code != 0)
         return L"!Cinder is installed, but it could not get ready for this version of Discord. Details: " + cinder_home() + L"\\launcher.log";
     std::wstring scan = scan_result();
@@ -860,7 +881,8 @@ struct Job { bool install; bool flag; };
 DWORD WINAPI worker(LPVOID p) {
     Job j = *(Job*)p;
     delete (Job*)p;
-    std::wstring r = j.install ? do_install(j.flag) : do_uninstall(j.flag);
+    std::wstring r = !home_known() ? L"!Windows does not say where your app data is (LOCALAPPDATA). Nothing was changed."
+                                   : j.install ? do_install(j.flag) : do_uninstall(j.flag);
     PostMessageW(S.wnd, kMsgDone, 0, (LPARAM) new std::wstring(r));
     return 0;
 }

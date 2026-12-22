@@ -320,9 +320,10 @@ exe in it, the one `install-state\phoenix.toml` names first. When the launcher w
 folder `launcher.json` names is gone), the installer changes that one value.
 
 A broken `launcher.json` (cut off, or anything the launcher cannot read) is never edited. It is kept as
-`launcher.json.broken`, and a complete new one takes its place in one step. For an install.ps1 install,
+`launcher.json.broken` (`.broken-1` and so on, never over an earlier copy), and a complete new one takes its
+place in one step, before anything else is changed. For an install.ps1 install,
 also when the file is missing, that has everything `Register-Cinder` wrote, by `install.json`; the update
-mode is the default again (ask first). The window says so when it cannot be saved.
+mode is the default again (ask first). When it cannot be saved, nothing is installed and the window says so.
 
 ## Discord's access gate
 

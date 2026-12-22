@@ -820,6 +820,15 @@ def test_config_app_access_change_rebuilds(tmp_path):
     assert e.patcher_calls == [("phoenix-2.0.7", "auto")]
 
 
+def test_a_config_with_a_byte_order_mark_is_read(tmp_path):
+    source = str(tmp_path / "Cinder" / "phoenix")
+    make_install(source, "2.0.8")
+    cfg = {"source": source, "updates": "auto"}
+    path = write(str(tmp_path / "launcher.json"), json.dumps(cfg).encode("utf-8-sig"))
+    with mock.patch.object(cinder, "CONFIG_PATH", path):
+        assert cinder.load_config() == cfg and cinder.parse_args([]).source == source
+
+
 def test_pin_keeps_the_older_build(tmp_path):
     e = Env(tmp_path)
     make_install(e.source, "2.0.8", state="2.0.8")

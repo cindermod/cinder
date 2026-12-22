@@ -14,7 +14,8 @@ void check(const char* name, const std::wstring& got, const std::wstring& want) 
     if (!ok) { fails++; printf("   got  %ls\n   want %ls\n", got.c_str(), want.c_str()); }
 }
 
-std::wstring g_top;
+std::wstring g_base, g_top;   // g_base: made by this run alone, and all of it that is ever deleted
+int g_used = 0;
 void put(const std::wstring& path, const std::string& text = "x") {
     std::wstring p = g_top + L"\\" + path;
     make_dirs(p.substr(0, p.find_last_of(L'\\')));
@@ -30,8 +31,8 @@ std::wstring source() { return json_string(read_text(launcher_json(S.channel)), 
 
 // a fresh PC: Discord's own Phoenix, Cinder's copy, launcher.json
 void pc(const char* discords, const char* cinders, const std::string* config, int ch = 0) {
-    remove_tree(g_top);
-    make_dirs(g_top);
+    MoveFileW(g_top.c_str(), (g_base + L"\\used-" + std::to_wstring(++g_used)).c_str());
+    if (!CreateDirectoryW(g_top.c_str(), nullptr)) { printf("FAIL: the last PC is still there\n"); ExitProcess(2); }
     S.channel = ch;
     const std::wstring exe = kDiscordExe[ch], home = ch ? std::wstring(L"Cinder\\") + kChannelId[ch] : L"Cinder";
     if (discords) put(std::wstring(kDiscordDir[ch]) + L"\\phoenix-" + widen(discords) + L"\\" + exe);
@@ -50,15 +51,19 @@ void url(const wchar_t* sub, const std::wstring* set, std::wstring* get) {
 
 int wmain() {
     wchar_t tmp[MAX_PATH];
-    GetTempPathW(MAX_PATH, tmp);
-    std::wstring id = L"cinder-installer-test-" + std::to_wstring(GetCurrentProcessId()), key = L"Software\\" + id;
-    wchar_t full[MAX_PATH];   // %TEMP% can be a short name (INIMI~1)
-    GetLongPathNameW(tmp, full, MAX_PATH);
-    g_top = full + id;
-    SetEnvironmentVariableW(L"LOCALAPPDATA", g_top.c_str());
-    HKEY real, k;
-    RegOpenCurrentUser(KEY_ALL_ACCESS, &real);
-    if (RegCreateKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, nullptr) || RegOverridePredefKey(HKEY_CURRENT_USER, k)) return 2;
+    wchar_t full[MAX_PATH], guid[40];   // %TEMP% can be a short name (INIMI~1)
+    GUID g;
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (!n || n >= MAX_PATH || !(n = GetLongPathNameW(tmp, full, MAX_PATH)) || n >= MAX_PATH || FAILED(CoCreateGuid(&g)) || !StringFromGUID2(g, guid, 40)) return 2;
+    std::wstring id = std::wstring(L"cinder-installer-test-") + guid, key = L"Software\\" + id;
+    g_base = std::wstring(full) + id;
+    if (!CreateDirectoryW(g_base.c_str(), nullptr)) return 2;
+    g_top = g_base + L"\\pc";
+    HKEY real, k = nullptr;
+    DWORD made = 0;
+    if (!SetEnvironmentVariableW(L"LOCALAPPDATA", g_top.c_str()) || local_app() != g_top || RegOpenCurrentUser(KEY_ALL_ACCESS, &real) ||
+        RegCreateKeyExW(HKEY_CURRENT_USER, key.c_str(), 0, nullptr, 0, KEY_ALL_ACCESS, nullptr, &k, &made) || made != REG_CREATED_NEW_KEY ||
+        RegOverridePredefKey(HKEY_CURRENT_USER, k)) return 2;
 
     const std::wstring own = g_top + L"\\Cinder\\phoenix", other = g_top + L"\\Elsewhere";
     std::string named = "{\r\n    \"app_access\":  true,\r\n    \"nested\": {\"source\": \"no\", \"a\": [1, \"}\"]},\r\n    \"source\":  " + quoted(own) + ",\r\n    \"updates\":  \"auto\"\r\n}", empty = "{}", more = "{\"updates\": \"auto\"}";
@@ -144,6 +149,30 @@ int wmain() {
     check("cut off anywhere: a whole file every time", std::to_wstring(bad) + L" bad", L"0 bad");
     check("and the broken one kept every time", std::to_wstring(kept), std::to_wstring(wrong.size()));
 
+    // two recoveries before anybody looked: both originals are still there
+    pc("2.0.9", nullptr, nullptr);
+    put(L"Cinder\\launcher.json", "{\"first");
+    refresh();
+    bool first = remember_phoenix();
+    put(L"Cinder\\launcher.json", "\xEF\xBB\xBF{\"updates\": \"auto\"}");
+    bool second = remember_phoenix();
+    check("two recoveries: both originals", widen(read_text(launcher_json(0) + L".broken") + "|") + (first && second ? L"saved|" : L"not saved|") +
+          std::to_wstring(read_text(launcher_json(0) + L".broken-1").size()), L"{\"first|saved|23");
+    check("and the settings of the second", config(), L"{\"updates\": \"auto\"}");
+
+    // an escaped name is the same name
+    std::string escaped = "{\"sour\\u0063e\": \"C:\\\\missing\"}";
+    pc(nullptr, "2.0.8", &escaped);
+    remember_phoenix();
+    check("an escaped source is changed, not added again", config(), L"{\"sour\\u0063e\": " + widen(quoted(own)) + L"}");
+
+    SetEnvironmentVariableW(L"LOCALAPPDATA", nullptr);
+    bool none = home_known();
+    SetEnvironmentVariableW(L"LOCALAPPDATA", L"Users\\x");
+    bool relative = home_known();
+    SetEnvironmentVariableW(L"LOCALAPPDATA", g_top.c_str());
+    check("without a full LOCALAPPDATA nothing is done", std::to_wstring(none) + std::to_wstring(relative) + std::to_wstring(home_known()), L"001");
+
     // an install.ps1 install: its own record says what launcher.json held
     std::string rec = "{\"mode\": \"Replace\", \"gate\": \"Open\", \"phoenix\": " + quoted(own) + ", \"takeover\": [{\"mode\": \"x\"}]}";
     std::wstring full_cfg = L"{\"source\": " + widen(quoted(own)) + L", \"app_access\": true, \"check_update\": " + widen(quoted(g_top + L"\\Cinder\\install.ps1")) +
@@ -186,6 +215,10 @@ int wmain() {
     put(L"Discord\\install-state\\phoenix.toml", "next = \"2.0.99\"");
     refresh();
     check("the recorded one is gone: the newest", S.phoenix, L"2.0.8 (installed by Discord)");
+    put(L"Discord\\install-state\\phoenix.toml", "next = \"2.0.8\"");
+    put(L"Cinder\\launcher.json", "{\"pin\": \"phoenix-2.0.7\"}");
+    refresh();
+    check("the launcher's pin first", S.phoenix, L"2.0.7 (installed by Discord)");
     check("json: \\u and \\\\", json_string("{\"source\":\"C:\\\\J\\u00f6ran\\u0027s\"}", "source"), L"C:\\J\u00f6ran's");
 
     // discord://
@@ -209,7 +242,7 @@ int wmain() {
     url(L"shell\\open\\command", nullptr, &got);
     check("Cinder does not handle the links: left alone", got, build);
 
-    remove_tree(g_top);
+    remove_tree(g_base);
     RegCloseKey(k);
     RegOverridePredefKey(HKEY_CURRENT_USER, nullptr);
     RegDeleteTreeW(real, key.c_str());

@@ -133,7 +133,7 @@ def app_exe_path(folder):
 def load_config(path=None):
     """launcher.json as a dict ({} when missing or unreadable: the launcher then works as before)."""
     try:
-        with open(path or CONFIG_PATH, encoding="utf-8") as f:
+        with open(path or CONFIG_PATH, encoding="utf-8-sig") as f:
             cfg = json.load(f)
     except (OSError, ValueError):
         return {}
