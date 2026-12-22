@@ -123,6 +123,8 @@ ui_setup() {
    # Recording the screen in tests (install/tests/record.py): draw as on a terminal.
    [ -n "${CINDER_TEST_TTY:-}" ] && [ -n "$dry_run" ] && tty_out=1 unicode=1
    if [ -z "$yes" ] && (exec 3<>/dev/tty) 2>/dev/null; then tty_in=1; fi
+   # Tests (install/tests/run_sh.sh): take the defaults, also when a developer runs them in a terminal.
+   [ -n "${CINDER_TEST_NO_TTY:-}" ] && [ -n "$dry_run" ] && tty_in=
    [ -n "$tty_out" ] && [ -z "${NO_COLOR:-}" ] && color=1
    case "${LC_ALL:-${LC_CTYPE:-${LANG:-}}}" in *UTF-8* | *utf8* | *UTF8* | *utf-8*) unicode=1 ;; esac
    [ "$(uname -s 2>/dev/null)" = Darwin ] && unicode=1

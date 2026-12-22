@@ -10,6 +10,8 @@ command -v unzip >/dev/null 2>&1 || need="${need:+$need, and }unzip"
 out=${1:?usage: run_sh.sh FIXTURES_OUT}
 here=$(cd "$(dirname "$0")" && pwd)
 script=$here/../install.sh
+# No questions: a dry run started from a terminal would wait for an answer on /dev/tty.
+export CINDER_TEST_NO_TTY=1
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
