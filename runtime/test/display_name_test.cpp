@@ -21,7 +21,21 @@ static uint8_t g_code[4][16];
 
 void vp_log(const char*, ...) {}
 void* modal_app() { return nullptr; }
-std::wstring native_page_cinder_dir() { return L""; }
+// Cinder's folder: one the test makes itself, never an empty path (that would be the root of the drive).
+// display_name.cpp only looks for probes.txt in it; the folder is removed again, and only while empty.
+static std::wstring g_dir;
+std::wstring native_page_cinder_dir() { return g_dir; }
+static bool make_own_dir() {
+    wchar_t tmp[MAX_PATH];
+    DWORD n = GetTempPathW(MAX_PATH, tmp);
+    if (n == 0 || n >= MAX_PATH) return false;
+    for (int k = 0; k < 20; k++) {
+        std::wstring d = std::wstring(tmp) + L"cinder-display-name-test." + std::to_wstring(GetCurrentProcessId()) + L"." +
+                         std::to_wstring(GetTickCount64()) + L"." + std::to_wstring(k);
+        if (CreateDirectoryW(d.c_str(), nullptr)) { g_dir = d; return true; }   // (fails when it is already there)
+    }
+    return false;
+}
 uint8_t* cinder_exe_base() { return g_code[0]; }
 uint8_t* cinder_symbol_opt(const char* n) { auto f = g_syms.find(n); return f == g_syms.end() ? nullptr : f->second; }
 int64_t cinder_field_opt(const char* n, int64_t absent) { auto f = g_fields.find(n); return f == g_fields.end() ? absent : f->second; }
@@ -103,6 +117,7 @@ static void layout(size_t size, size_t mask) {
 }
 
 int main() {
+    if (!make_own_dir()) { fprintf(stderr, "no folder of its own for Cinder's folder: nothing was run\n"); return 2; }
     CHECK(!display_name_install());   // nothing in the map
     g_syms["display_name_glyphs"] = g_code[1];
     g_syms["display_name_paint_40"] = g_code[2];
@@ -122,5 +137,6 @@ int main() {
     layout(0x38, 0x2cd0);
     CHECK(g_orig_calls == 16);   // Discord's loop runs every time
     printf("%d checks, %d failed\n", g_checks, g_fail);
+    if (!RemoveDirectoryW(g_dir.c_str())) { fprintf(stderr, "its own folder is not empty or is gone: left as it is\n"); return 1; }
     return g_fail != 0;
 }
