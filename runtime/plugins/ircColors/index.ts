@@ -61,7 +61,8 @@ const settings = definePluginSettings({
         onChange: redraw
     },
     memberListColors: {
-        description: "Replace role colors in the member list (not on Cinder yet)",
+        description: "Replace role colors in the member list",
+        unavailable: "Not on Cinder yet: names in the member list keep Discord's color.",
         restartNeeded: true,
         type: OptionType.BOOLEAN,
         default: true

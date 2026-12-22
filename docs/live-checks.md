@@ -44,6 +44,9 @@ Phoenix's command picker does not list these: type them in full and send.
 3. Your own profile, if you have a theme: unchanged.
 
 ## IrcColors
+**Not fully tested.** In the Windows Sandbox test builds it colours the names above messages. Its settings
+(steps 2 to 5) and steps 6 to 8 have no recorded result.
+
 Windows, 2.0.101989. In the test server, with messages from both test accounts, one with a role colour.
 1. Plugin on: every name above a message has its own colour, the same in every channel and after a
    restart. A user's colour is the same as with Vencord (same seed).
