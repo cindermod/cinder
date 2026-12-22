@@ -980,6 +980,88 @@ def test_the_folder_is_the_one_the_record_names():
         assert _updates(h) == ["0.15.0"] and staged_build(h) == REPLACEMENT, how
 
 
+def power_cuts(home, action, after):
+    """Runs action, and copies home before and after every step of it that changes a file, also with a deletion
+    half done: what is there when the computer goes off at that moment. (An exception would not do: new_stage
+    cleans up after one.) Then after(copy, step) for each copy. Returns the steps."""
+    copies, base, depth = [], tempfile.mkdtemp(), []
+
+    def copy(step):
+        to = os.path.join(base, str(len(copies)))
+        copytree(home, to, ignore=shutil.ignore_patterns("*.lock"))     # (Windows doesn't let anybody read those)
+        copies.append((to, step))
+        return to
+
+    def watched(name, f):
+        def call(*a, **k):
+            if depth or not str(a[0]).startswith(home):
+                return f(*a, **k)
+            depth.append(name)
+            try:
+                step = f"{name} {' '.join(os.path.basename(str(x)) for x in a[:2] if isinstance(x, str))}"
+                copy("before " + step)
+                if name == "rmtree" and os.path.isdir(a[0]):
+                    for half in ("staged.json", "app", "bundle"):       # (in whatever order the names come)
+                        part = os.path.join(copy(f"in {step}, without {half}"), os.path.relpath(a[0], home), half)
+                        if os.path.isdir(part):
+                            rmtree(part)
+                        elif os.path.exists(part):
+                            os.remove(part)
+                try:
+                    return f(*a, **k)
+                finally:
+                    copy("after " + step)
+            finally:
+                depth.pop()
+        return call
+    copytree, rmtree = shutil.copytree, shutil.rmtree
+    spots = [(shutil, "rmtree"), (os, "makedirs"), (os, "replace"), (U, "write_json")]
+    saved = [getattr(o, n) for o, n in spots]
+    for (o, n), f in zip(spots, saved):
+        setattr(o, n, watched(n, f))
+    try:
+        with contextlib.suppress(OSError):
+            action()
+    finally:
+        for (o, n), f in zip(spots, saved):
+            setattr(o, n, f)
+    for to, step in copies:
+        after(to, step)
+    rmtree(base)
+    return [step for _, step in copies]
+
+
+def test_a_power_cut_at_any_step_of_the_swap_loses_no_download():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    U.save_state(h.paths, dict(h.state(), latest_build=REPLACEMENT))      # (what the check before it leaves)
+    w, ends = Web(build=REPLACEMENT), []
+
+    def one(root, step):
+        paths = U.Paths(root)
+        U.clean_stages(paths, validate=LU.staged_latest)
+        assert os.listdir(paths.updates) == ["0.15.0"], (step, os.listdir(paths.updates))
+        s = LU.staged(paths, "0.15.0")      # (checks the receipt and every file)
+        assert s, step
+        return s["build"]
+
+    def again(root, step):
+        made = tempfile.mkdtemp()
+        copy = os.path.join(made, "data")
+        shutil.copytree(root, copy)
+        build = one(copy, step)
+        ends.append(build)
+        power_cuts(root, lambda: U.clean_stages(U.Paths(root), validate=LU.staged_latest),
+                   lambda inner, at: check(one(inner, (step, at)) == build, (step, at)))
+        shutil.rmtree(made)
+
+    def check(ok, what):
+        assert ok, what
+    steps = power_cuts(h.root, lambda: LU.stage(h.paths, w.manifest, BASE, w.open), again)
+    assert "after replace 0.15.0 .old-0.15.0" in steps and "after replace .new-0.15.0 0.15.0" in steps, steps
+    assert ends == sorted(ends, key=[NEW, REPLACEMENT].index) and set(ends) == {NEW, REPLACEMENT}
+
+
 def test_the_next_start_cleans_a_download_cut_short():
     h = Home("auto")
     h.tick(Web(), now=1000)
