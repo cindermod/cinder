@@ -3,40 +3,40 @@
 // That is all a plugin can do here. It never gets the list that is sent and never gives one back, so it can't add an
 // activity, change one or put one in the place of another. Discord's side keeps the list (react-native/activity.hide.js).
 //
-// To the client:   wanted(on)     whether any plugin hides something. While none does, nobody is asked. Always said
-//                                 once: until then the client goes by the saved settings
-//                  again()        an option changed: ask again about everything
-// From the client: hides([{ type, application_id, name }, ...])   one yes or no for each, in the same order
-//                  late()         Cinder took too long at the start, so Discord's own list went out
-const REMEMBERED = 50;
-
+// To the client:   wanted(on, number)   whether any plugin hides something, and the number of the settings this is about.
+//                                       Always said once, and again whenever a setting changes while one does
+// From the client: hides([{ type, application_id, name }, ...])   -> { number, hides: [true, false, ...] or null } in the same order
+//                  late()               no good answer came for 5 seconds, so Discord's own list went out
+//
+// Each change of the settings, and each plugin that starts or stops, makes the number one higher. It begins with the
+// time, so that it is also higher after the runtime was started again.
 export default host => {
     const C = () => globalThis.__cinder;
     const plugins = () => (C()?.plugins ?? []).filter(p => p.started && typeof p.hidesActivity === "function");
-    const last = new Map();   // what was asked, as text -> the answer
-    let sent;
-    // An error isn't a yes, and its text could name what the user is doing.
-    const hides = a => plugins().some(p => {
-        try { return C().runAs(p.name, p.hidesActivity, p, { ...a }) === true; } catch (e) { host.log("error", `${p.name}: ${e?.name ?? "failed"}`); return false; }
+    let number = Date.now(), about, sent;
+    function now() {
+        const on = plugins(), text = JSON.stringify([globalThis.__native.settingsGen(), on.map(p => p.name)]);
+        if (text !== about) { about = text; number++; }
+        return on;
+    }
+    // An error is no answer, so nothing more is shown. Its text could name what the user is doing.
+    const hides = (on, a) => on.some(p => {
+        try { return C().runAs(p.name, p.hidesActivity, p, { ...a }) === true; } catch (e) { host.log("error", `${p.name}: ${e?.name ?? "failed"}, so an activity isn't shown`); return true; }
     });
     function tell() {
-        const on = plugins().length > 0;
-        if (on !== sent) { if (host.send("wanted", on)) sent = on; if (!on) last.clear(); return; }
-        if (on && [...last].some(([text, was]) => hides(JSON.parse(text)) !== was)) { last.clear(); host.send("again"); }
+        const on = now().length > 0, text = on ? `on ${number}` : "off";
+        if (text !== sent && host.send("wanted", on, number)) sent = text;
     }
     return {
         connected: tell,
         again: tell,
-        disconnected() { sent = undefined; last.clear(); },
+        disconnected() { sent = undefined; },
         from: {
-            late() { host.log("warn", "Cinder wasn't ready 5 seconds after Discord started, so your activities were shown as Discord has them"); },
+            late() { host.log("warn", "Cinder didn't answer for 5 seconds, so your activities were shown as Discord has them"); },
             hides(list) {
-                return list.map(({ type, application_id, name }) => {
-                    const a = { type, application_id, name }, out = hides(a);
-                    if (last.size >= REMEMBERED) last.clear();
-                    last.set(JSON.stringify(a), out);
-                    return out;
-                });
+                const on = now();
+                // Nobody to ask: they are starting or stopping. wanted() follows.
+                return { number, hides: on.length ? list.map(({ type, application_id, name }) => hides(on, { type, application_id, name })) : null };
             },
         },
     };
