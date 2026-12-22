@@ -252,6 +252,14 @@ int open_threads() {
 // as the architecture allows, something else for that one instruction, which could crash Discord.
 // Taking a second list while the threads are stopped would make the gap smaller still, but needs a
 // big buffer for NtQuerySystemInformation; not done.
+//
+// The page being writable and executable for a moment: the other code in it keeps running, as
+// execute is never taken away. An image page is shared copy-on-write, so the first write gives
+// this process its own copy (phase A does that write); other processes keep the file's page.
+// Control Flow Guard checks indirect call targets against its bitmap, not page protection, and
+// VirtualProtect on image code doesn't change the bitmap, so the functions in the page stay valid
+// targets. Where the process forbids writable code (Arbitrary Code Guard), VirtualProtect fails
+// and the hook fails with MH_ERROR_MEMORY_PROTECT, with nothing changed.
 MH_STATUS patch(uint8_t* target, const uint8_t* bytes) {
     constexpr int kRounds = 3;
     const ULONGLONG start = GetTickCount64();
