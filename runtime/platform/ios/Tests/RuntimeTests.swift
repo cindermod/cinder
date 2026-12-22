@@ -47,10 +47,14 @@ final class RuntimeTests: XCTestCase {
         let client = Client(store)
         XCTAssertEqual(client.send("/hi jjj"), "$& $' $1 hello jjj", "a replacement is plain text, as before")
         XCTAssertNil(client.send("`18:00`"), "timestamps were off")
-        XCTAssertNotNil(store.data(forKey: "Cinder.iOS.plugins.v1"), "an older version still finds its own")
+        XCTAssertNil(store.data(forKey: "Cinder.iOS.plugins.v1"), "gone, so they can't be moved again")
         // Only once: what the user changes afterwards stays.
         client.host.store.set("TextReplace", "enabled", false)
         XCTAssertFalse(SettingsStore(defaults: store).isOn("TextReplace", byDefault: false))
+        // The version before this one left them there.
+        old(store, #"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"old"}"#)
+        XCTAssertFalse(SettingsStore(defaults: store).isOn("TextReplace", byDefault: false))
+        XCTAssertNil(store.data(forKey: "Cinder.iOS.plugins.v1"))
     }
 
     func testOldSettingsThatDontExistOrAreBroken() throws {

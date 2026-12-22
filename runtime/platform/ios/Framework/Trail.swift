@@ -80,6 +80,8 @@ final class Trail: @unchecked Sendable {
         words[2] = phase.rawValue
     }
     func memoryIsShort() { words[5] = now }
+    /// Which plugin did something last. What runs now stays: the next start needs that.
+    func forget() { (words[Self.recent], words[Self.recent + 1], words[Self.recent + 2]) = (0, 0, 0) }
 
     /// The plugin whose code runs now, on the runtime's thread.
     var plugin: UInt32 { words[Self.lanes] }

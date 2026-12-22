@@ -55,6 +55,8 @@ static CinderLoader *loader;
     BOOL on = CinderHost.shared.changesMessages && ![without containsObject:@"message.send"];
     if (!on) [without addObject:@"message.send"];
     [loader followApp];
+    [NSNotificationCenter.defaultCenter addObserverForName:CinderHost.forgot object:nil queue:NSOperationQueue.mainQueue
+                                                usingBlock:^(NSNotification *note) { loader.counts = nil; }];
     loader.messages = on ? CinderMessagesStateLooking : CinderMessagesStateLeftOut;
     CinderHost.shared.onReport = ^(NSString *word) { [loader count:word]; };
     CinderHost.shared.openLink = ^(NSURL *url) { [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil]; };

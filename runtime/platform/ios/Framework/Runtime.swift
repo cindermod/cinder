@@ -46,6 +46,21 @@ import Combine
         set { objectWillChange.send(); store.changesMessages = newValue }
     }
 
+    /// Deletes everything Cinder has stored. nil: not asked yet or still at it. False: something is still there.
+    @Published var forgot: Bool?
+    func forget() {
+        forgot = nil
+        host.forget { gone in
+            Task { @MainActor [weak self] in
+                Pictures.forget()
+                self?.trees = [:]
+                self?.welcomeSeen = false
+                self?.forgot = gone
+                self?.refresh()
+            }
+        }
+    }
+
     // MARK: plugins
 
     /// Everything but what is only there for desktop to update itself.
@@ -78,6 +93,8 @@ import Combine
     func title(ofFeature id: String) -> String { (Bundled.info.names[id] ?? "A change inside Discord").capitalizedFirst }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
+    func isSecret(_ plugin: String, _ key: String) -> Bool { store.isSecret(plugin, key) }
+    var keepsSecrets: Bool { store.keepsSecrets }
     func set(_ plugin: String, _ key: String, _ value: Any) {
         objectWillChange.send()
         store.set(plugin, key, value)

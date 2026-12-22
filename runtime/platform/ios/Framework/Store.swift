@@ -2,22 +2,36 @@ import Foundation
 
 /// The saved settings, in the layout of desktop's settings.json:
 /// `{"plugins": {"TextReplace": {"enabled": true, "stringRules": [...]}}}`.
-/// Everything reads through to UserDefaults, so two of these with the same defaults always agree.
-/// Any thread.
+/// Everything reads through to UserDefaults, so two of these with the same defaults always agree. Settings
+/// with `secret: true` are in the keychain instead, never here. Any thread.
 public final class SettingsStore: @unchecked Sendable {
     public static let key = "Cinder.settings"
     /// Cinder's own settings, not a plugin's.
     private static let changeMessages = "Cinder.iOS.changeMessages"
+    /// Before this one.
+    private static let old = "Cinder.iOS.plugins.v1"
+    /// Set with the first secret of this installation. The keychain can still have those of one that was deleted.
+    private static let hasSecrets = "Cinder.iOS.secrets"
 
     let defaults: UserDefaults
     private let lock = NSLock()
     private var data: Data?
     private var root: [String: Any] = [:]
     private var changes = 1
+    private let secrets: SecretStore, secretKeys: [String: Set<String>]
+    private var unsaved: [String: String] = [:]   // secrets that the keychain didn't take: until the app closes
+    /// Gets every secret that is read or written, for the log to leave out.
+    var onSecret: ((String) -> Void)?
 
-    public init(defaults: UserDefaults) {
+    public convenience init(defaults: UserDefaults) { self.init(defaults: defaults, secrets: Keychain()) }
+
+    init(defaults: UserDefaults, secrets: SecretStore, secretKeys: [String: Set<String>] = Bundled.secrets) {
         self.defaults = defaults
+        self.secrets = secrets
+        self.secretKeys = secretKeys
         if defaults.data(forKey: Self.key) == nil { moveOldSettings() }
+        // Moved, now or earlier: then they must not be moved again.
+        if lock.withLock({ read(); return !root.isEmpty }) { defaults.removeObject(forKey: Self.old) }
     }
 
     /// Whether Cinder may change messages at all. On until the user switches it off.
@@ -29,17 +43,83 @@ public final class SettingsStore: @unchecked Sendable {
     /// Grows with every change, also one that somebody else saved.
     var generation: Int { lock.withLock { read(); return changes } }
 
+    /// Without its secrets, so nothing that saves or shows all of a plugin's settings has them.
     func plugin(_ name: String) -> [String: Any]? {
-        lock.withLock { read(); return (root["plugins"] as? [String: Any])?[name] as? [String: Any] }
+        lock.withLock { read(); return ((root["plugins"] as? [String: Any])?[name] as? [String: Any])?.filter { !isSecret(name, $0.key) } }
     }
-    func value(_ plugin: String, _ key: String) -> Any? { self.plugin(plugin)?[key] }
+    func value(_ plugin: String, _ key: String) -> Any? {
+        guard isSecret(plugin, key) else { return self.plugin(plugin)?[key] }
+        let text = lock.withLock { () -> String? in
+            read()
+            let account = Self.account(plugin, key)
+            if let text = unsaved[account] { return text }
+            return defaults.bool(forKey: Self.hasSecrets) ? secrets.value(account) : nil
+        }
+        if let text { onSecret?(text) }
+        return text
+    }
+
+    func isSecret(_ plugin: String, _ key: String) -> Bool { secretKeys[plugin]?.contains(key) == true }
+    private static func account(_ plugin: String, _ key: String) -> String { plugin + "." + key }
+    /// Whether the keychain has everything it was given.
+    var keepsSecrets: Bool { lock.withLock { unsaved.isEmpty } }
+
+    /// Inside the lock. Only a text can be one; anything else deletes it.
+    private func keep(_ plugin: String, _ key: String, _ value: Any) -> Bool {
+        let account = Self.account(plugin, key), text = (value as? String).flatMap { $0.isEmpty ? nil : $0 }
+        if !defaults.bool(forKey: Self.hasSecrets) {
+            if text == nil { unsaved[account] = nil; return true }
+            guard secrets.removeAll() else { return false }
+            defaults.set(true, forKey: Self.hasSecrets)
+        }
+        guard secrets.set(account, text), secrets.value(account) == text else { return false }
+        unsaved[account] = nil
+        return true
+    }
+
+    /// Secrets that are in the plain settings, from before they were secret. Each one is deleted there once
+    /// the keychain has it.
+    private func moveSecrets() {
+        guard var plugins = root["plugins"] as? [String: Any] else { return }
+        var moved = false
+        for (plugin, keys) in secretKeys {
+            guard var settings = plugins[plugin] as? [String: Any] else { continue }
+            for key in keys {
+                guard let value = settings[key] else { continue }
+                if let text = value as? String { onSecret?(text) }
+                guard keep(plugin, key, value) else { unsaved[Self.account(plugin, key)] = value as? String; continue }
+                settings[key] = nil
+                moved = true
+            }
+            plugins[plugin] = settings
+        }
+        if moved { root["plugins"] = plugins; save() }
+    }
+
+    /// Everything Cinder has in the defaults and in the keychain. False when the keychain kept something.
+    func forget() -> Bool {
+        lock.withLock {
+            for key in defaults.dictionaryRepresentation().keys where key.hasPrefix("Cinder.") { defaults.removeObject(forKey: key) }
+            root = [:]
+            data = nil
+            unsaved = [:]
+            changes += 1
+            return secrets.removeAll()
+        }
+    }
 
     func set(_ plugin: String, _ key: String, _ value: Any) {
+        if isSecret(plugin, key), let text = value as? String { onSecret?(text) }
         lock.withLock {
             read()
+            if isSecret(plugin, key) {
+                if !keep(plugin, key, value) { unsaved[Self.account(plugin, key)] = value as? String ?? "" }
+                changes += 1
+                guard ((root["plugins"] as? [String: Any])?[plugin] as? [String: Any])?[key] != nil else { return }
+            }
             var plugins = root["plugins"] as? [String: Any] ?? [:]
             var settings = plugins[plugin] as? [String: Any] ?? [:]
-            settings[key] = value
+            settings[key] = isSecret(plugin, key) ? nil : value
             plugins[plugin] = settings
             root["plugins"] = plugins
             save()
@@ -54,6 +134,7 @@ public final class SettingsStore: @unchecked Sendable {
         data = now
         root = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
         changes += 1
+        moveSecrets()
     }
 
     private func save() {
@@ -63,11 +144,10 @@ public final class SettingsStore: @unchecked Sendable {
         defaults.set(new, forKey: Self.key)
     }
 
-    /// Before Cinder ran the normal plugin files, iOS had two plugins with settings of their own. They
-    /// stay where they were, so an older version still finds them.
+    /// Before Cinder ran the normal plugin files, iOS had two plugins with settings of their own.
     private struct Old: Codable { var textReplace = false, timestamps = false, find = "", replace = "" }
     private func moveOldSettings() {
-        guard let saved = defaults.data(forKey: "Cinder.iOS.plugins.v1"),
+        guard let saved = defaults.data(forKey: Self.old),
               let old = try? JSONDecoder().decode(Old.self, from: saved) else { return }
         set("TextReplace", "enabled", old.textReplace)
         set("SendTimestamps", "enabled", old.timestamps)
