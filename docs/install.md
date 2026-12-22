@@ -315,8 +315,14 @@ it cannot be undone. `--keep-phoenix` always keeps it.
 **CinderInstaller.exe** downloads nothing and uses the Phoenix the installed launcher uses: the folder
 `launcher.json` names (`source`) while a Phoenix is in it, else Discord's own, else the copy
 install.ps1 downloaded into Cinder's folder (it has the marker). Its window says which: "installed by
-Discord", "Cinder's own copy" or "in <folder>". When the launcher would look elsewhere (`launcher.json`
-is gone, or the folder it names is), the installer writes that one value.
+Discord", "Cinder's own copy" or "in <folder>". Only finished builds count: exactly `phoenix-<a.b.c>` with Discord's
+exe in it, the one `install-state\phoenix.toml` names first. When the launcher would look elsewhere (the
+folder `launcher.json` names is gone), the installer changes that one value.
+
+A broken `launcher.json` (cut off, or anything the launcher cannot read) is never edited. It is kept as
+`launcher.json.broken`, and a complete new one takes its place in one step. For an install.ps1 install,
+also when the file is missing, that has everything `Register-Cinder` wrote, by `install.json`; the update
+mode is the default again (ask first). The window says so when it cannot be saved.
 
 ## Discord's access gate
 

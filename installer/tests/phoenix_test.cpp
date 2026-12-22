@@ -122,6 +122,70 @@ int wmain() {
     pc(nullptr, "2.0.8", &broken);
     remember_phoenix();
     check("a damaged launcher.json is no crash", S.phoenix, L"2.0.8 (Cinder's own copy)");
+    check("it is replaced by a whole one", source() + (json_whole(read_text(launcher_json(0))) ? L" whole" : L" broken"), own + L" whole");
+    check("and kept beside it", widen(read_text(launcher_json(0) + L".broken")), widen(broken));
+
+    // cut off after any byte, or with something else wrong in it
+    size_t bad = 0, kept = 0;
+    std::vector<std::string> wrong = {"", "[]", "null", "{\"a\": 1,}", "{\"a\" 1}", "{\"a\": 01}", "{'a': 1}", "{\"a\": \"\\x\"}", "{\"a\": \"\n\"}",
+                                      "{\"a\": 1} x", "{\"a\": \"\xff\"}", "\xEF\xBB\xBF" + named};
+    for (size_t n = 1; n < named.size(); n++) wrong.push_back(named.substr(0, n));
+    pc("2.0.9", "2.0.8", nullptr);
+    for (const std::string& w : wrong) {
+        put(L"Cinder\\launcher.json", w);
+        DeleteFileW((launcher_json(0) + L".broken").c_str());
+        refresh();
+        bool ok = remember_phoenix(), bom = w[0] == '\xEF';
+        std::string now = read_text(launcher_json(0));
+        if (!ok || !json_whole(now) || json_whole(w) || source() != (bom ? own : L"")) bad++;
+        if (read_text(launcher_json(0) + L".broken") == w) kept++;
+        if (bom && now != named) bad++;   // only the mark goes, which the launcher cannot read past
+    }
+    check("cut off anywhere: a whole file every time", std::to_wstring(bad) + L" bad", L"0 bad");
+    check("and the broken one kept every time", std::to_wstring(kept), std::to_wstring(wrong.size()));
+
+    // an install.ps1 install: its own record says what launcher.json held
+    std::string rec = "{\"mode\": \"Replace\", \"gate\": \"Open\", \"phoenix\": " + quoted(own) + ", \"takeover\": [{\"mode\": \"x\"}]}";
+    std::wstring full_cfg = L"{\"source\": " + widen(quoted(own)) + L", \"app_access\": true, \"check_update\": " + widen(quoted(g_top + L"\\Cinder\\install.ps1")) +
+                            L", \"url_handler\": \"\\\"" + widen(quoted(g_top + L"\\Cinder\\app\\Cinder.exe")).substr(1);
+    full_cfg.pop_back();
+    std::wstring exe_q = full_cfg.substr(full_cfg.rfind(L"\"\\\"") + 1);
+    full_cfg += L"\\\" -- --url -- \\\"%1\\\"\", \"url_icon\": \"" + exe_q + L"\\\",0\"}";
+    for (const std::string* before_cfg : {(const std::string*)nullptr, (const std::string*)&broken}) {
+        pc("2.0.9", "2.0.8", before_cfg);
+        put(L"Cinder\\install.json", rec);
+        put(L"Cinder\\install.ps1");
+        refresh();
+        check(before_cfg ? "broken, with install.json: Cinder's copy again" : "missing, with install.json: Cinder's copy again", S.phoenix, L"2.0.8 (Cinder's own copy)");
+        remember_phoenix();
+        check("and everything install.ps1 had set", config(), full_cfg);
+    }
+    pc("2.0.9", nullptr, &broken);
+    put(L"Cinder\\install.json", rec.substr(0, 30));
+    refresh();
+    remember_phoenix();
+    check("both records broken: the defaults, whole", config(), L"{}");
+
+    pc(nullptr, "2.0.8", &broken);
+    HANDLE held = CreateFileW(launcher_json(0).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr);
+    bool saved = remember_phoenix();
+    CloseHandle(held);
+    check("in use: said, not ignored", (saved ? L"saved " : L"not saved ") + config(), L"not saved " + widen(broken));
+    check("nothing left behind", exists(launcher_json(0) + L".new") ? L"launcher.json.new" : L"", L"");
+
+    // only finished builds
+    pc("2.0.7", nullptr, nullptr);
+    for (const wchar_t* n : {L"phoenix-2.0.9.partial", L"phoenix-2.0.9.old-1", L"phoenix-2.0.9x", L"phoenix-2.0.9 copy", L"phoenix-02.0.9"}) put(std::wstring(L"Discord\\") + n + L"\\Discord.exe");
+    make_dirs(g_top + L"\\Discord\\phoenix-2.0.10\\Discord.exe");
+    refresh();
+    check("an unfinished build is not used", S.phoenix, L"2.0.7 (installed by Discord)");
+    put(L"Discord\\phoenix-2.0.8\\Discord.exe");
+    put(L"Discord\\install-state\\phoenix.toml", "# x\r\nnextish = \"2.0.8\"\r\n  next = \"2.0.7\"\r\n");
+    refresh();
+    check("nor one Discord has not finished installing", S.phoenix, L"2.0.7 (installed by Discord)");
+    put(L"Discord\\install-state\\phoenix.toml", "next = \"2.0.99\"");
+    refresh();
+    check("the recorded one is gone: the newest", S.phoenix, L"2.0.8 (installed by Discord)");
     check("json: \\u and \\\\", json_string("{\"source\":\"C:\\\\J\\u00f6ran\\u0027s\"}", "source"), L"C:\\J\u00f6ran's");
 
     // discord://
