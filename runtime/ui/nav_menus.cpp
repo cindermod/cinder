@@ -894,7 +894,8 @@ bool nav_menus_install() {
         if (g_fn[f]) found++;
         else if (f < KIND_BUILD || !kinds_optional)
 #if defined(__linux__)
-            vp_log("menus: %s not found on this build", f == RC_ALLOC ? "menu_chain_alloc" : kDef[f]);
+            if (f == RC_ALLOC) vp_log("menus: menu_chain_alloc not found on this build");
+            else vp_log("menus: %s not found on this build", kDef[f]);
 #else
             vp_log("menus: %s not found on this build", kDef[f]);
 #endif
