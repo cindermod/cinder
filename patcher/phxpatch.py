@@ -2892,6 +2892,9 @@ def _message_text(img):
         if len(ids) == 1:
             hits.add((b, ids.pop()))
     fn, at = _one(hits, "msg_text_build")
+    # message_top.cpp passes on the four in registers. A fifth would be read from Cinder's stack.
+    if _stack_args(img, fn) != 4:
+        raise PatchError(f"msg_text_build: {fn:#x} reads more than the registers' arguments ({_stack_args(img, fn)})")
     cache.update(fn=fn, id=at)
     return cache
 

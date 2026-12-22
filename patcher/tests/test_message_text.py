@@ -94,6 +94,13 @@ def test_the_shape_message_top_cpp_relies_on():
     refused(swapped("call 0x30000", "jmp 0x10200"))
 
 
+def test_a_fifth_argument():
+    """START's frame has its return address at rbp + 0xf0, so the fifth argument is at rbp + 0x118."""
+    at = "mov rax, qword ptr [rbp + {:#x}]"
+    P._message_text(Image({TEXT: code(rest=REST[:-1] + [at.format(0x110), "ret"])}))
+    refused({TEXT: code(rest=REST[:-1] + [at.format(0x118), "ret"])}, "reads more than the registers' arguments (5)")
+
+
 def test_two_ids_or_two_functions():
     refused({TEXT: code(rest=REST[:-1] + ["mov rdx, qword ptr [r15 + 0x200]", "call 0x30000", "ret"])})
     refused({TEXT: code(), OTHER: code(MOVSQ)}, "msg_text_build: expected 1, found 2")
