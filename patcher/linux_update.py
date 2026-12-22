@@ -284,9 +284,6 @@ def stage(paths, m, fbase, opener=U.open_url):
     download leaves nothing (updater.new_stage)."""
     version = m["version"]
     files = assets(m)
-    st = U.load_state(paths)
-    st["state"] = "downloading"
-    U.save_state(paths, st)
     with U.new_stage(paths, version) as dest:
         dl = os.path.join(dest, "files")
         for role in ("bundle", "script"):
@@ -306,9 +303,6 @@ def stage(paths, m, fbase, opener=U.open_url):
         U.write_json(os.path.join(dest, "staged.json"), {"version": version, "build": m.get("build") or version,
                                                           "staged": U.now_iso(), "discord_builds": sorted(d.get("builds") or {}),
                                                           "unlisted": d.get("unlisted")})
-    st = U.load_state(paths)
-    st.update(state="staged", error=None)
-    U.save_state(paths, st)
     _log(f"Cinder {version} is downloaded and checked; it goes in at the next start of Discord")
     return version
 

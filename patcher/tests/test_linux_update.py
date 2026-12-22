@@ -798,6 +798,21 @@ def test_the_next_start_cleans_a_download_cut_short():
     assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
+def test_another_check_leaves_an_active_download_alone():
+    h = Home("auto")
+
+    class Delayed(Web):
+        def open(self, url, timeout=60):
+            if url.endswith("/install.sh"):
+                assert h.state()["state"] == "downloading"
+                h.tick(Web(), now=1001)
+            return super().open(url, timeout)
+
+    h.tick(Delayed(), now=1000)
+    assert h.state()["state"] == "staged", h.state()
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
     for name, fn in list(globals().items()):

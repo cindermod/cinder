@@ -88,7 +88,7 @@ EXIT_RELAUNCH = 6    # --apply-staged: a new Cinder release is in (linux_update.
 CHECK_EVERY = 6 * 3600   # the launcher's background release check (linux_update.CHECK_EVERY)
 # What a self-update keeps besides app/ (linux_update.py): a fresh install or an uninstall removes it.
 SELF_UPDATE_FILES = ("update.json", "update.json.lock", "update-request.json", "update.lock", "update-check.lock",
-                     "linux.json.prev")
+                     "update-stage.lock", "linux.json.prev")
 SELF_UPDATE_DIRS = ("updates", "app.prev", "app.failed")
 
 
