@@ -55,6 +55,7 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   (`vcvarsamd64_arm64.bat`), an ARM64 one builds natively (`vcvarsarm64.bat`). Without the
   component the build stops and names it. To add it (an admin terminal):
   `"C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "C:\Program Files\Microsoft Visual Studio\18\Community" --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --quiet --norestart`
+- **Without changing Visual Studio.** Set `CINDER_MSVC_ARM64` to an ARM64 MSVC folder of the same version as the installed x64 tools (it needs `bin\Hostx64\arm64` and `lib\arm64`, e.g. copied from a machine that has the component). On an x64 machine, `build.cmd arm64` then takes the compiler and libraries from there, and the headers and the SDK from `vcvars64.bat`.
 - **Hooks.** MinHook is x86/x64 only. The ARM64 build links Microsoft Detours
   (`runtime/third_party/detours`, a submodule: `git submodule update --init`) behind MinHook's
   API: `runtime/platform/win_arm64/include/MinHook.h` and `minhook_detours.cpp`, so the rest of
