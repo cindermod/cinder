@@ -164,7 +164,7 @@ const state = async promise => Promise.race([promise.then(() => "done"), new Pro
     globalThis.__native.toast("x");
     await p.settle();
     check("one toast", p.sent, [["toast", "show", "x", 0]]);
-    check("a plugin stops while the client lacks what it needs", p.status("TextReplace"), { state: "no", missing: ["message.send"], without: [], started: false, overruled: [] });
+    check("a plugin stops while the client lacks what it needs", p.status("TextReplace"), { state: "no", missing: ["message.send"], without: [], started: false, notes: [] });
     p.host.disconnect(next.session);
     check("gone", p.state("toast"), "starting");
     check("the saved settings are untouched", JSON.stringify([...p.saved]), before);

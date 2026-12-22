@@ -44,7 +44,8 @@
    "does": "Answers yes to “is this domain trusted” and skips the download warning.",
    "shared": "Yes, as a value: it can read the choice `links.trusted`. The file warning stays its own option."
   },
-  "phone": "Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing on phones."
+  "phone": "Only the “leaving Discord” question. Discord’s warning about dangerous files stays, so the second option does nothing on phones.",
+  "note": "On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous."
  },
  "anonymiseFileNames": {
   "verdict": "as-is",
