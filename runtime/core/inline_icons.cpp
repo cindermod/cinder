@@ -855,10 +855,29 @@ std::string fetchable(std::string url) {
 
 }  // namespace
 
+// Whether there can be such an image, before its numbers become ints: NaN and 1e30 don't fit in one. A radius that is
+// too large only means round (border-radius: 9999px).
+static bool image_ok(const std::string& url, float w, float h, float& radius) {
+    if (url.empty() || url.size() > 4096 || radius != radius) return false;
+    radius = radius < 0 ? 0 : radius > 4096 ? 4096 : radius;
+    return w >= 1 && h >= 1 && w <= 4096 && h <= 4096;   // false for NaN
+}
+
+static std::string image_key(const std::string& url, float w, float h, float radius) {
+    return url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+}
+
+bool inline_image_ready(const std::string& url, float w, float h, float radius) {
+    if (!image_ok(url, w, h, radius)) return false;
+    const std::string key = image_key(url, w, h, radius);
+    std::lock_guard<std::mutex> lk(g_mu);
+    for (const auto& m : g_imgs) if (m.key == key) return m.arc != nullptr;
+    return false;
+}
+
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text) {
-    if (!g_paint_image || url.empty() || url.size() > 4096 || !(w >= 1 && h >= 1 && w <= 4096 && h <= 4096)) return "";
-    if (!image_policy::allowed(url) || !(radius >= 0 && radius <= 4096)) return "";
-    std::string key = url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+    if (!g_paint_image || !image_ok(url, w, h, radius) || !image_policy::allowed(url)) return "";
+    std::string key = image_key(url, w, h, radius);
     int slot = -1;
     uint32_t generation;
     bool should_fetch;
