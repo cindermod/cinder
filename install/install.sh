@@ -14,8 +14,10 @@
 #                       install moves to another Phoenix)
 #   --check-update      is the Discord build installed (or about to be) supported by a Cinder release?
 #                       If not, ask: pause Cinder, skip the Discord update, or uninstall
-#   --mode replace|alongside   opening "Discord" opens Cinder (replace, default), or Cinder is a
-#                       separate app next to stock Discord (alongside)
+#   --mode replace|alongside   opening "Discord" opens Cinder (replace), or Cinder is a separate app
+#                       next to stock Discord (alongside). Without it Linux keeps the last install's
+#                       mode, else takes alongside when a regular Discord app is installed and replace
+#                       when not. macOS asks (replace is the default)
 #   --phoenix PATH      use this Phoenix install
 #   --channel stable|ptb|canary   offer Discord's latest Phoenix build of this channel
 #   --dir DIR           where a downloaded Phoenix goes (Linux; default ~/.local/opt/cinder-phoenix;
