@@ -6,7 +6,9 @@ import { bootCinder, bundle, check, done } from "./harness.mjs";
 const enabled = { IrcColors: false };
 const stored = new Map();
 let changed = 0;
+const states = new Map();
 const C = bootCinder({
+    optionState: (name, state) => states.set(name, JSON.parse(state)),
     decorationsChanged: () => { changed++; },
     pluginEnabled: n => enabled[n] ?? false, dataLoad: () => "{}", dataSave: () => {},
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
@@ -26,6 +28,10 @@ const rgb = s => [16, 8, 0].map(n => Number(s) >> n & 255);
 
 check("named as Vencord's", Plugin.name, "IrcColors");
 check("needs a host that colours author names", Plugin.requires, ["message.authorColor"]);
+const memberList = JSON.parse(C.describe()).find(p => p.name === "IrcColors").options.find(o => o.key === "memberListColors");
+check("the member list's colours: shown as off, and as not there yet", [memberList.unavailable, memberList.default], [true, false]);
+check("and only that option can't be used", states.get("IrcColors").disabled, ["memberListColors"]);
+check("it says what stays as it is", memberList.description.includes("names in the member list keep Discord's color"), true);
 check("off: Phoenix's colour", ask(), "");
 enabled.IrcColors = true;
 C.sync();
