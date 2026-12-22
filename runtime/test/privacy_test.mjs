@@ -27,7 +27,7 @@ const C = bootCinder({
     toast: (m) => { toasts.push(String(m)); return true; },
     pluginEnabled: name => enabled.get(name) ?? false,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { without: ["runJobs", "waitIO"], allowErrors: /listener failed|http req:|boom/ });
+}, { without: ["runJobs", "waitIO"], allowErrors: /listener failed|Listener encountered|http (req|block):|boom/ });
 check("a host that answers later", [C.host.has("wait"), C.host.full()], [false, true]);
 
 const gates = {};
@@ -430,7 +430,7 @@ const timeout = () => { now += 4500; C.tick(); };
     const slots = (ch, files) => { const r = parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))); return (r === "(original)" ? files : r.files).map(f => f.filename); };
     const answer = (ch, list) => C.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
     const send = (ch, atts, nonce = String(nonces++)) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { nonce, attachments: atts })))?.attachments ?? []).map(a => a.filename);
-    // file endings: 1 to 5 letters or digits or a known longer one, ".tar.*" whole; the rest is name
+    // file endings: only known ones (fileTypes_test.mjs); the rest is name
     {
         const names = ["Contract v1.2 Anna Svensson", "backup.tar.gz", ".anna", "photo.JPEG", "db.sqlite3", "notes.longending", "plain"];
         const got = slots(90, names.map((filename, i) => ({ id: String(i), filename })));
@@ -567,8 +567,8 @@ const timeout = () => { now += 4500; C.tick(); };
     const content = t => t === "" ? "(original)" : JSON.parse(t).content;
     check("desktop: a failing listener loses only its own changes", content(D.http(SEND, "/channels/1/messages", 0, msg("break x"))), "break x [pre] [after]");
     logs.length = 0;
-    check("desktop: a protecting plugin that fails: sent as today (no cancel here)", content(D.http(SEND, "/channels/1/messages", 0, msg("guard x"))), "guard x [pre] [after]");
-    check("desktop: ... and logged", logs.some(([l, t]) => l === "warn" && /Guard2.*can't stop a request yet.*protects secrets/.test(t)), true);
+    check("desktop: a protecting plugin that fails: refused (body {}: Discord turns it down, nothing of it leaves)", D.http(SEND, "/channels/1/messages", 0, msg("guard x")), "{}");
+    check("desktop: ... and logged", logs.some(([l, t]) => l === "warn" && /Guard2.*refused.*protects secrets/.test(t)), true);
     check("desktop: ... once, for what happened", logs.filter(([l, t]) => l === "warn" && /Guard2/.test(t)).map(([, t]) => /failed/.test(t)), [true]);
 }
 

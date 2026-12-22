@@ -4,8 +4,8 @@
  * SPDX-License-Identifier: GPL-3.0-or-later
  *
  * Cinder port of Vencord's ReviewDB (Devs.mantikafasi, Devs.Ven). "View Reviews" in the user and
- * server menus opens the reviews modal: ReviewDB's reviews of that user or server, 50 a page,
- * system messages first, reviews by users you blocked left out (setting), with the author's avatar,
+ * server menus and in a profile's "..." menu opens the reviews modal: ReviewDB's reviews of that
+ * user or server, 50 a page, system messages first, reviews by users you blocked left out (setting), with the author's avatar,
  * name, ReviewDB badges, date and text ("Read more" past 200 characters).
  * Logged in, the modal also writes a review, votes, deletes and reports, as Vencord's.
  * The login is Vencord's: an OAuth grant of the identify scope to ReviewDB's Discord app, its code
@@ -30,17 +30,20 @@
  * asks if it isn't yet), and an answer for an account you've since switched away from is dropped.
  * "New reviews" is tracked per account. Vencord's website and ban-appeal links carry the token in the
  * URL; here the website opens as is and Appeal opens the appeal page, which has its own Discord login.
- * Not ported: the "User Reviews" card in profile popouts (Phoenix's profile is native). Review and
- * notification text is shown as written, without Discord's markdown.
+ * Review and notification text has Discord's markdown, as in Vencord, as far as Cinder's Parser draws
+ * it. Parser hides a spoiler for good, so a review with one gets "Show spoilers": the text as written.
+ * Not ported: the "User Reviews" card in profile popouts (Phoenix's profile is native).
  */
 
+import { NavContextMenuPatchCallback } from "@api/ContextMenu";
 import * as DataStore from "@api/DataStore";
 import { showNotice } from "@api/Notices";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { hasModalOpen } from "@utils/modal";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, Menu, Modal, openModal, RelationshipStore, RestAPI, showToast, TextArea, Toasts, UserStore, useEffect, useRef, useState } from "@webpack/common";
+import { cutText } from "cinder/markdown";
+import { Button, Menu, Modal, openModal, Parser, RelationshipStore, RestAPI, showToast, TextArea, Toasts, Tooltip, UserStore, useEffect, useRef, useState } from "@webpack/common";
 
 const API_URL = "https://manti.vendicated.dev/api/reviewdb";
 // Vencord's authorize modal's values: ReviewDB's Discord app, the identify scope, ReviewDB's redirect.
@@ -417,7 +420,7 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
     const ban = n.type === NotificationBan;
     const key = openModal(props => (
         <Modal {...props} size="sm" title={n.title}>
-            <span style={{ fontSize: 14 }}>{n.content}</span>
+            <div style={{ fontSize: 14 }}>{Parser.parse(n.content, false)}</div>
             <div style={{ display: "flex", gap: 8, paddingTop: 12 }}>
                 <Button size="small" onClick={props.onClose}>OK</Button>
                 {ban && <Button size="small" variant="secondary" onClick={() => { open(APPEAL_URL); props.onClose(); }}>Appeal</Button>}
@@ -426,7 +429,7 @@ function showNotification(n: NonNullable<ReviewDBCurrentUser["notification"]>) {
     ));
     if (hasModalOpen(key)) return true;
     // No modals on this build: Cinder's notice bar. Its button closes it, as the modal's buttons do.
-    showNotice(`ReviewDB: ${n.title}: ${n.content}`, ban ? "Appeal" : "OK", ({ dismiss }: { dismiss: () => void; }) => {
+    showNotice(`ReviewDB: ${n.title}: ${Parser.inlineText(n.content)}`, ban ? "Appeal" : "OK", ({ dismiss }: { dismiss: () => void; }) => {
         if (ban) open(APPEAL_URL);
         dismiss();
     });
@@ -556,12 +559,20 @@ function AccountSettings() {
 }
 
 
+// useState for one review. Cinder keeps a component's state by its place in the list, not by `key`: after
+// "Next" the review in that place is another one, and must not find a spoiler opened or a question asked.
+function useStateOf<T>(id: number | string, init: T): [T, (v: T | ((old: T) => T)) => void] {
+    const [kept, keep] = useState<{ id: number | string; value: T; }>({ id, value: init });
+    const of = (k: { id: number | string; value: T; }) => k.id === id ? k.value : init;
+    return [of(kept), v => keep(k => ({ id, value: typeof v === "function" ? (v as (old: T) => T)(of(k)) : v }))];
+}
+
 // An action that asks first, inline: "Delete" becomes "Delete this review? Yes / No".
 // One run at a time: a second click on Yes before the first answer is ignored (state changes only
 // show on the next render, so the ref guards it).
-function ConfirmAction({ label, question, run }: { label: string; question: string; run: () => Promise<unknown>; }) {
-    const [asking, setAsking] = useState(false);
-    const [busy, setBusy] = useState(false);
+function ConfirmAction({ id, label, question, run }: { id: number; label: string; question: string; run: () => Promise<unknown>; }) {
+    const [asking, setAsking] = useStateOf(id + label, false);
+    const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
     const yes = async () => {
         if (running.current) return;
@@ -584,8 +595,8 @@ function ConfirmAction({ label, question, run }: { label: string; question: stri
 // As Vencord's: one vote request at a time (a fast double click counts once), and the shown vote and
 // score follow the review again when it is fetched anew.
 // An action without a confirm (Unblock), also once per click burst.
-function OnceAction({ label, run }: { label: string; run: () => Promise<unknown>; }) {
-    const [busy, setBusy] = useState(false);
+function OnceAction({ id, label, run }: { id: number; label: string; run: () => Promise<unknown>; }) {
+    const [busy, setBusy] = useStateOf(id + label, false);
     const running = useRef(false);
     const go = async () => {
         if (running.current) return;
@@ -597,13 +608,13 @@ function OnceAction({ label, run }: { label: string; run: () => Promise<unknown>
 }
 
 function Votes({ review }: { review: Review; }) {
-    const [vote, setVote] = useState<boolean | null>(review.userVote ?? null);
-    const [score, setScore] = useState(review.score ?? 0);
+    const [vote, setVote] = useStateOf<boolean | null>(review.id, review.userVote ?? null);
+    const [score, setScore] = useStateOf(review.id, review.score ?? 0);
     const voting = useRef(false);
     useEffect(() => {
         setVote(review.userVote ?? null);
         setScore(review.score ?? 0);
-    }, [review.score, review.userVote]);
+    }, [review.id, review.score, review.userVote]);
     async function submit(isUpvote: boolean) {
         if (voting.current) return;
         if (review.sender.discordID === myId()) return showToast("You cannot vote on your own review.", Toasts.Type.FAILURE);
@@ -630,9 +641,25 @@ function Votes({ review }: { review: Review; }) {
     );
 }
 
+const SPOILER = /\|\|[\s\S]+?\|\|/;
+
+// A review's text, cut at 200 characters until "Read more". The dots go in before parsing: after it
+// they would be a line of their own. "Show spoilers" shows all of it.
+function ReviewText({ id, comment }: { id: number; comment: string; }) {
+    const [showAll, setShowAll] = useStateOf(id, false);
+    const [showSpoilers, setShowSpoilers] = useStateOf(id, false);
+    const long = comment.length > 200 && !showAll && !showSpoilers;
+    const text = long ? cutText(comment, 200) + "..." : comment;
+    return (
+        <div style={{ display: "flex", flexDirection: "column", gap: 2, fontSize: 14 }}>
+            {showSpoilers ? <span>{text}</span> : Parser.parseGuildEventDescription(text)}
+            {long && <span style={{ color: "var(--text-link)" }} onClick={() => setShowAll(true)}>Read more</span>}
+            {!showSpoilers && SPOILER.test(text) && <span style={{ color: "var(--text-link)" }} onClick={() => setShowSpoilers(true)}>Show spoilers</span>}
+        </div>
+    );
+}
+
 function ReviewComponent({ review, profileId, refetch }: { review: Review; profileId: string; refetch: () => void; }) {
-    const [showAll, setShowAll] = useState(false);
-    const long = review.comment.length > 200 && !showAll;
     const signedIn = loggedIn() && review.type !== ReviewType.System;
     const [, setTick] = useState(0);   // block / unblock change rdbUser's list: draw again
     const blocked = isBlocked(review.sender.discordID);
@@ -646,7 +673,11 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                     {review.type === ReviewType.System && (
                         <span style={{ background: "var(--brand-500, #5865f2)", color: "#ffffff", fontSize: 10, fontWeight: 600, borderRadius: 3, paddingLeft: 4, paddingRight: 4 }}>SYSTEM</span>
                     )}
-                    {(review.sender.badges ?? []).map((badge, i) => <img key={i} src={badge.icon} width={18} height={18} />)}
+                    {(review.sender.badges ?? []).map((badge, i) => (
+                        <Tooltip key={i} text={badge.name}>
+                            {tooltipProps => <img {...tooltipProps} src={badge.icon} width={18} height={18} />}
+                        </Tooltip>
+                    ))}
                     {signedIn && blocked && (
                         <span style={{ background: "#da373c", color: "#ffffff", fontSize: 10, fontWeight: 600, borderRadius: 3, paddingLeft: 4, paddingRight: 4 }}>BLOCKED</span>
                     )}
@@ -654,17 +685,16 @@ function ReviewComponent({ review, profileId, refetch }: { review: Review; profi
                         <span style={{ color: "var(--text-muted)", fontSize: 12 }}>{new Date(review.timestamp * 1000).toLocaleDateString()}</span>
                     )}
                 </div>
-                <span style={{ fontSize: 14 }}>{long ? review.comment.substring(0, 200) + "..." : review.comment}</span>
-                {long && <span style={{ color: "var(--text-link)", fontSize: 14 }} onClick={() => setShowAll(true)}>Read more</span>}
+                <ReviewText id={review.id} comment={review.comment} />
                 {signedIn && (
                     <div style={{ display: "flex", gap: 12 }}>
                         {canDeleteReview(profileId, review) && (
-                            <ConfirmAction label="Delete" question="Delete this review?" run={async () => { if (await deleteReview(review.id)) refetch(); }} />
+                            <ConfirmAction id={review.id} label="Delete" question="Delete this review?" run={async () => { if (await deleteReview(review.id)) refetch(); }} />
                         )}
-                        {canReportReview(review) && <ConfirmAction label="Report" question="Report this review?" run={() => reportReview(review.id)} />}
+                        {canReportReview(review) && <ConfirmAction id={review.id} label="Report" question="Report this review?" run={() => reportReview(review.id)} />}
                         {canBlockReviewAuthor(profileId, review) && (blocked
-                            ? <OnceAction label="Unblock" run={async () => { if (await unblockUser(review.sender.discordID)) setTick(t => t + 1); }} />
-                            : <ConfirmAction label="Block" question="Block this user? They won't be able to review you again."
+                            ? <OnceAction id={review.id} label="Unblock" run={async () => { if (await unblockUser(review.sender.discordID)) setTick(t => t + 1); }} />
+                            : <ConfirmAction id={review.id} label="Block" question="Block this user? They won't be able to review you again."
                                 run={async () => { if (await blockUser(review.sender.discordID)) setTick(t => t + 1); }} />)}
                     </div>
                 )}
@@ -770,11 +800,24 @@ export function openReviewsModal(discordId: string, name: string, type: ReviewTy
     openModal(props => <ReviewsModal modalProps={props} discordId={discordId} name={name} type={type} />);
 }
 
+const UserContext: NavContextMenuPatchCallback = (children, { user }) => {
+    if (!user?.id) return;
+    children.push(
+        <Menu.MenuItem
+            id="vc-rdb-user-reviews"
+            label="View Reviews"
+            icon="Quote"
+            action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
+        />
+    );
+};
+
 export default definePlugin({
     name: "ReviewDB",
     description: "Review other users (Adds a new settings to profiles)",
     tags: ["Friends", "Servers"],
     authors: [Devs.mantikafasi, Devs.Ven],
+    requires: ["signin"],
     settings,
 
     // Vencord waits 4 s after start; here the account is checked once the login is known: at start
@@ -783,17 +826,8 @@ export default definePlugin({
     flux: { CONNECTION_OPEN() { accountReady(); } },
 
     contextMenus: {
-        "user-context"(children, { user }) {
-            if (!user?.id) return;
-            children.push(
-                <Menu.MenuItem
-                    id="vc-rdb-user-reviews"
-                    label="View Reviews"
-                    icon="Quote"
-                    action={() => openReviewsModal(user.id, user.username ?? user.id, ReviewType.User)}
-                />
-            );
-        },
+        "user-context": UserContext,
+        "user-profile-actions": UserContext,
         "guild-context"(children, { guild }) {
             if (!guild?.id) return;
             children.push(

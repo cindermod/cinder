@@ -35,7 +35,7 @@ const C = bootCinder({
     now: () => now, pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     uiSet: (slot, json) => uiSlots.set(slot, json),
-}, { allowErrors: /Invalid regex: (\[|\/a\(\/)$/ });   // the bad patterns the test enters
+}, { allowErrors: /Invalid regex in a rule$/ });   // the bad patterns the test enters
 const [{ default: Plugin, applyRules, migrateRules }, { renderAll }] = await bundle(["plugins/textReplace/index.tsx", "cinder/ui"],
     { imports: ["cinder/url", "cinder/stores", "cinder/ui", "@api/MessageEvents", "@api/MessageAccessories", "@api/ChatButtons"] });
 const get = k => { const v = stored.get(`TextReplace.${k}`); return v === undefined ? undefined : JSON.parse(v); };
