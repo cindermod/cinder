@@ -8,8 +8,7 @@ import { openUrl } from "@utils/misc";
 const { h } = globalThis.__cinder;
 const N = globalThis.__native;
 const title = "Welcome to Cinder";
-const phone = ["ios", "android"].includes(globalThis.__cinder.host?.platform?.());
-const path = phone ? "User Settings → Cinder" : "User Settings → Cinder Settings → Plugins";
+const path = "User Settings → Cinder Settings → Plugins";
 const guide = () => openUrl("https://cinder.inimi.dev/guide");
 
 function remember() {

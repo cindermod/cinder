@@ -567,13 +567,6 @@ const handlers = {
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
     GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
-    // Not Discord's: a phone host completes a server that came without its channels and roles
-    // (host/features/gateway.events.js). No plugin handler takes it for a server just joined.
-    *CINDER_SERVER(g) {
-        const there = new Set(g.channels.map(c => c.id));
-        for (const [id, c] of channels) if (c.guild_id === g.id && !c.isThread() && !there.has(id)) { channels.delete(id); namesVersion++; }
-        yield* putGuildSteps(g);
-    },
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
     GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
