@@ -13,8 +13,9 @@
  * then "+N", as Vencord shows at most 5 avatars). Super reactions get their own line, as they get
  * their own reaction button. Who reacted is loaded the way Vencord does it (GET
  * /channels/:id/messages/:id/reactions/:emoji, 100 users, one request at a time, newest first),
- * but only when the message's menu is opened instead of for every message on screen, so the names
- * show from the second time the menu is opened. Clicking a line (while "clickableAvatars" is on)
+ * but only when the message's menu is opened instead of for every message on screen. Where an open
+ * menu can change (phones), the names appear in it as soon as they are there; in Phoenix on a computer
+ * they show from the second time the menu is opened. Clicking a line (while "clickableAvatars" is on)
  * shows every loaded user in a notification; Vencord opens the clicked user's profile, which Cinder
  * cannot do. The lists are kept current from reaction events, as Discord's reaction store does.
  * The limits, read-only channel and NoBlockedMessages rules are Vencord's.
@@ -25,7 +26,7 @@ import { isPluginEnabled, plugins } from "@api/PluginManager";
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import { Logger } from "@utils/Logger";
-import { sleep } from "@utils/misc";
+import { requestRedraw, sleep } from "@utils/misc";
 import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, Menu, MessageStore, PermissionsBits, PermissionStore, RestAPI, UserStore } from "@webpack/common";
 
@@ -34,6 +35,7 @@ interface ReactionEmoji { id?: string | null; name?: string | null; animated?: b
 interface ReactionCacheEntry {
     fetched: boolean;
     loaded?: boolean;
+    failed?: number;   // when; the menu that is open then says so instead of trying over and over
     done?: Promise<unknown>;
     users: Map<string, any>;
 }
@@ -77,17 +79,20 @@ function fetchReactions(msg: any, emoji: ReactionEmoji, type: number, entry: Rea
             for (const user of Array.isArray(res.body) ? res.body : [])
                 if (user?.id) entry.users.set(user.id, user);
             entry.loaded = true;
+            entry.failed = undefined;
         })
         .catch(e => {
             entry.fetched = false;   // try again the next time the menu is opened
+            entry.failed = Date.now();
             logger.error("Failed to load reactions:", e?.message ?? e);
         })
-        .finally(() => sleep(250));
+        .then(requestRedraw)
+        .then(() => sleep(250));
 }
 
 function getReactionsWithQueue(msg: any, e: ReactionEmoji, type: number) {
     const cache = reactions[reactionKey(msg.id, e, type)] ??= { fetched: false, users: new Map() };
-    if (!cache.fetched) {
+    if (!cache.fetched && !(cache.failed && Date.now() - cache.failed < 5000)) {
         cache.fetched = true;
         cache.done = new Promise(resolve => queue.unshift(() => fetchReactions(msg, e, type, cache).then(resolve, resolve)));
     }
@@ -198,7 +203,7 @@ export default definePlugin({
                     const total = Math.max(count, users.length);
                     const names = users.slice(0, 5).map(u => displayName(u, guildId));
                     const more = total - names.length;
-                    const who = entry.loaded ? `${names.join(", ")}${more > 0 ? ` +${more}` : ""}` : "loading";
+                    const who = entry.loaded ? `${names.join(", ")}${more > 0 ? ` +${more}` : ""}` : entry.fetched ? "loading" : "couldn't load";
                     items.push(
                         <Menu.MenuItem
                             id={`vc-wr-${i}-${type}`}
