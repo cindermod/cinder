@@ -1,6 +1,9 @@
 """Fake release, fake Discord packages and a fake Discord API for the installers' --dry-run tests.
 
-  python install/tests/make_fixtures.py OUT
+  python install/tests/make_fixtures.py [OUT]
+
+OUT must be new or empty: nothing is ever deleted here, so a folder with anything in it is refused.
+Without OUT a new temporary folder is made; the last line says where.
 
 OUT/release        a release made by make_manifest.py from fake assets (CINDER_BASE_URL for the test)
 OUT/fixtures       stand-ins for Discord's servers (CINDER_FIXTURES): <host>/<path> per URL, and
@@ -19,7 +22,7 @@ On Windows the release's Cinder.exe is a small GUI-subsystem stub (compiled with
 csc.exe) that runs `python launcher/cinder.py --expand-brotli IN OUT` (needs the pip brotli
 module): install.ps1's last-resort unpacker, tested with CINDER_TEST_NO_DECODER=1.
 """
-import io, json, os, shutil, subprocess, sys, tarfile, zipfile
+import io, json, os, shutil, subprocess, sys, tarfile, tempfile, zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 INSTALL = os.path.dirname(HERE)
@@ -95,9 +98,22 @@ def write(path, data, mode=None):
     return path
 
 
-def main(out):
+def new_folder(out=None):
+    """The folder to fill: OUT, made here or empty, or a new temporary one."""
+    if out is None:
+        return tempfile.mkdtemp(prefix="cinder-fixtures-")
     out = os.path.abspath(out)
-    shutil.rmtree(out, ignore_errors=True)
+    if os.path.lexists(out):
+        if not os.path.isdir(out):
+            sys.exit(f"{out} is not a folder. Name a new or an empty one.")
+        if os.listdir(out):
+            sys.exit(f"{out} is not empty, and this script deletes nothing. Name a new or an empty folder.")
+    os.makedirs(out, exist_ok=True)
+    return out
+
+
+def main(out=None):
+    out = new_folder(out)
     fix, dist = os.path.join(out, "fixtures"), os.path.join(out, "dist")
     compat = {"_doc": ["fake compat for the dry-run tests"]}
     for osarch, (plat, cdn) in PLATFORMS.items():
@@ -371,7 +387,10 @@ def installed_homes(out):
                      {"kind": "protocol", "key": "HKCU:\\Software\\Classes\\discord\\shell\\open\\command",
                       "old": '"C:\\stock\\Discord.exe" --url -- "%1"', "created": False,
                       "value": f'"{home}\\app\\Cinder.exe" -- "%1"'}]}, indent=2))
-    write(os.path.join(home, "takeover", "shortcut-1.lnk"), b"backup")
+    # Use a real Windows shortcut. A text placeholder is a damaged backup.
+    if os.path.isfile(lnks[0]):
+        os.makedirs(os.path.join(home, "takeover"), exist_ok=True)
+        shutil.copyfile(lnks[0], os.path.join(home, "takeover", "shortcut-1.lnk"))
     os.makedirs(os.path.join(h, "AppData", "Roaming"), exist_ok=True)
     # Cinder's build started since: Discord registered discord:// (command and icon) to that exe
     build_exe = os.path.join(home, "builds", f"phoenix-{PINNED}", "Discord.exe")
@@ -382,4 +401,4 @@ def installed_homes(out):
 
 
 if __name__ == "__main__":
-    main(sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.environ.get("TMPDIR", "/tmp"), "cinder-fixtures"))
+    main(sys.argv[1] if len(sys.argv) > 1 else None)

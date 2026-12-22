@@ -79,7 +79,7 @@ Rename-Item -LiteralPath (Join-Path $op 'phoenix-2.0.101652') 'phoenix-2.0.10132
 # (the fixtures' path as given and as Windows spells it: make_fixtures.py wrote one of them)
 $froms = @((Join-Path $Fixtures 'home-windows-installed'), (Resolve-Path -LiteralPath (Join-Path $Fixtures 'home-windows-installed')).Path) |
     ForEach-Object { $_.Replace('/', '\').Replace('\', '\\') } | Select-Object -Unique
-$to = $oldHome.Replace('\', '\\')
+$to = (Resolve-Path -LiteralPath $oldHome).Path.Replace('\', '\\')
 foreach ($j in 'install.json', 'launcher.json') {
     $f = Join-Path $oldHome "AppData\Local\Cinder\$j"
     if (-not (Test-Path -LiteralPath $f)) { continue }
@@ -91,6 +91,12 @@ foreach ($j in 'install.json', 'launcher.json') {
 $cutHome = Join-Path $Out 'home-windows-swapcut'
 Remove-Item -LiteralPath $cutHome -Recurse -Force -ErrorAction SilentlyContinue
 Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $cutHome -Recurse
+# The backup in this copy must belong to this copy's install.json too.
+$cutRecord = Join-Path $cutHome 'AppData\Local\Cinder\install.json'
+$t = [IO.File]::ReadAllText($cutRecord)
+$to = (Resolve-Path -LiteralPath $cutHome).Path.Replace('\', '\\')
+foreach ($from in $froms) { $t = $t.Replace($from, $to) }
+[IO.File]::WriteAllText($cutRecord, $t)
 Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
 foreach ($name in $runs.Keys) {
@@ -161,6 +167,7 @@ Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app"
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {
