@@ -62,6 +62,7 @@ import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
 from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
+from ownfolder import Made, fingerprint, made_in, write_text  # noqa: E402
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
@@ -179,27 +180,34 @@ def write_map(m, out, info=None, folder=None):
     return path
 
 
-def write_index(out):
-    """out/index.json: one entry per map in out (mappublish.index_entry: name, discord, status,
-    checks, signed, sha256, files). Live launch attestations (<name>.live.json) and other JSON
-    files in out are not maps and are left out."""
-    maps = []
-    for fn in sorted(os.listdir(out)):
+def index_of(out, new=None):
+    """(entries, the text of index.json) for the maps in out: mappublish.index_entry of each (name,
+    discord, status, checks, signed, sha256, files). Live launch attestations (<name>.live.json) and
+    other JSON files in out are not maps and are left out. new: {name: text} of maps that are about
+    to be written there."""
+    maps, new = [], new or {}
+    for fn in sorted({*os.listdir(out), *new}):
         if not fn.endswith(".json") or fn == INDEX or fn.endswith(mappublish.ATTESTATION):
             continue
         path = os.path.join(out, fn)
         try:
-            with open(path, encoding="utf-8") as f:
-                m = json.load(f)
+            if fn in new:
+                m = json.loads(new[fn])
+            else:
+                with open(path, encoding="utf-8") as f:
+                    m = json.load(f)
         except (OSError, ValueError):
             continue
         if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
-        maps.append(mappublish.index_entry(fn, m, path))
-    path = os.path.join(out, INDEX)
-    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
-    os.replace(path + ".part", path)
+        maps.append(mappublish.index_entry(fn, m, path, hashlib.sha256(new[fn].encode()).hexdigest() if fn in new else None))
+    return maps, json.dumps({"format": 1, "maps": maps}, indent=1) + "\n"
+
+
+def write_index(out):
+    """Write out/index.json (index_of), whole or not at all. Returns its entries."""
+    maps, text = index_of(out)
+    write_text(os.path.join(out, INDEX), text)
     return maps
 
 
@@ -245,6 +253,31 @@ def make_map(stock, channel, cinder_min, out, platform="win", arch="x64", work=N
 
 
 # --- fetch
+
+def package(work, b, download=dm.download):
+    """(the Made folder in work, the path) of build b's package, whole and with the feed's sha256: one
+    that an earlier run kept, else downloaded. A download that was cut off goes on where it stopped."""
+    name = f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro"
+    part, mine = name + ".part", made_in(work, **{"for": "package", "package": name})
+    for made in mine:
+        path = os.path.join(made.path, name)
+        if made.unchanged(name) and pm.sha256_file(path) == str(b.get("package_sha256", "")).lower():
+            return made, path
+    made, cut = next((m for m in mine if m.unchanged(part)), None), None
+    if made is None:
+        made = Made.new(work, name, **{"for": "package", "package": name})
+        # The machine went off during a download: nothing says that what is there now is what we wrote.
+        # A copy of it is still a start, because the whole file's sha256 is checked.
+        cut = next((m for m in mine if part in m.files and fingerprint(os.path.join(m.path, part))), None)
+    with made.recording():
+        if cut:
+            shutil.copyfile(os.path.join(cut.path, part), os.path.join(made.path, part))
+        path = download(b, made.path)
+    if cut:
+        cut.prove(part, path)
+        cut.drop()
+    return made, path
+
 
 def _cached_distro(b, folder):
     """The .distro dm.download would have written for b, if it is there with the feed's sha256."""

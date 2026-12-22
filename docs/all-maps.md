@@ -53,13 +53,15 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 | `replaced/` | a copy of every map that a newer one took the place of |
 | `report.md`, `report.json` | the last run |
 | `logs/` | the last scan of each build |
-| `work/` | downloads and scans; emptied as it goes |
+| `work/` | downloads and scans; each goes when it is done |
 | `state.json` | which finders each build was scanned with, and what it cost |
 
 **It never touches other files.** The folder must be new or empty. The tool puts a marker (`.cinder-maps.json`) in it, and stops with a sentence when a folder has something in it and no marker. Your home folder, a drive's root, the repository, system folders, and Discord's and Cinder's folders are always refused.
-- It deletes only downloads and scan files that it wrote down when it made them (`work/made.json`), and only while they are unchanged. Anything else stays, also in `work/`, and also after a crash.
+- Each download and each scan gets a new folder of its own in `work/`, with a journal (`made.jsonl`) of the files the tool writes there. Only those are deleted, and only while they are unchanged. Anything else stays.
+- After a crash or a power cut, a file that was just being written can't be told from somebody else's, so it stays too. The next run names its folder. Delete it by hand if you don't need it.
 - It doesn't follow links or junctions.
-- A new map is written completely before it replaces one.
+- A map, its readable copy and the index are replaced together, or not at all.
+- Two runs can't use the folder at the same time. The system holds the lock (`job.lock`), so a crash doesn't leave it behind; the empty file stays.
 
 **The maps are unsigned.** Inimi signs all of them at once, with one password:
 

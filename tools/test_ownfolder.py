@@ -2,14 +2,16 @@
 python -m pytest tools/test_ownfolder.py"""
 import json
 import os
+import shutil
 import subprocess
 import sys
+import time
 
 import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import ownfolder as of  # noqa: E402
-from ownfolder import NotOurs, OwnFolder, note_files  # noqa: E402
+from ownfolder import Made, NotOurs, OwnFolder  # noqa: E402
 
 PARTS = ("maps", "replaced", "work")
 
@@ -21,7 +23,7 @@ def put(path, text="somebody's"):
 
 
 def snapshot(folder):
-    return {str(p.relative_to(folder)): p.read_bytes() if p.is_file() else None for p in sorted(folder.rglob("*"))}
+    return {str(p.relative_to(folder)): p.read_bytes() if p.is_file() else None for p in folder.rglob("*")}
 
 
 def link(target, path):
@@ -29,7 +31,7 @@ def link(target, path):
     if os.name == "nt":
         subprocess.run(["cmd", "/c", "mklink", "/J", str(path), str(target)], check=True, capture_output=True)
     else:
-        path.symlink_to(target, target_is_directory=True)
+        os.symlink(target, path, target_is_directory=True)
 
 
 def own(path):
@@ -38,25 +40,22 @@ def own(path):
     return o
 
 
-def a_job(o, extra=()):
-    """A finished job's folder: its files written down, then the foreign ones added."""
-    job = o.new_job("stable-win-x64-2.0.9")
-    for rel in ("stock/Discord/phoenix-2.0.9/Discord.exe", "scan/build.json", "spec.json"):
-        path = os.path.join(job, *rel.split("/"))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write("ours")
-    note_files(job, ("stock/", "scan/", "spec.json"))
-    for rel in extra:
-        path = os.path.join(job, *rel.split("/"))
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write("somebody's")
-    return job
+def step(parent, rels=("a.txt", "sub/deep/b.txt"), **about):
+    """A finished step: a new folder with these files written by us."""
+    made = Made.new(os.path.realpath(parent), "step", **about)
+    with made.recording():
+        for rel in rels:
+            path = os.path.join(made.path, *rel.split("/"))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write("ours")
+    return made
 
 
-def test_the_case_from_the_review(tmp_path):
-    """An existing folder with work/unrelated/notes.txt and work/downloads/readme.txt."""
+# --- the reviews' cases
+
+def test_an_existing_folder_with_somebodys_files(tmp_path):
+    """work/unrelated/notes.txt and work/downloads/readme.txt were there first."""
     put(tmp_path / "work" / "unrelated" / "notes.txt")
     put(tmp_path / "work" / "downloads" / "readme.txt")
     before = snapshot(tmp_path)
@@ -64,6 +63,113 @@ def test_the_case_from_the_review(tmp_path):
         OwnFolder(str(tmp_path), PARTS)
     assert snapshot(tmp_path) == before
 
+
+def test_an_edited_file_and_a_new_one_beside_it(tmp_path):
+    """Record fixture.txt, edit it, add my-note.txt, clean: both stay."""
+    made = step(tmp_path, ["out/fixture.txt", "out/other.txt"])
+    out = tmp_path / os.path.basename(made.path) / "out"
+    (out / "fixture.txt").write_text("edited")
+    put(out / "my-note.txt")
+    for folder in (made, Made.load(made.path)):                 # now, and in a later run
+        assert folder.drop() == ["out"]
+        assert sorted(os.listdir(out)) == ["fixture.txt", "my-note.txt"] and (out / "fixture.txt").read_text() == "edited"
+
+
+def test_a_file_that_was_only_begun(tmp_path):
+    """The name was written down, then the run died, and somebody put a file there."""
+    made = step(tmp_path, [])
+    with open(os.path.join(made.path, of.JOURNAL), "a") as f:
+        f.write('{"did": "file", "path": "sample.txt", "is": null}\n')
+    put(tmp_path / os.path.basename(made.path) / "sample.txt")
+    assert Made.load(made.path).drop() == ["sample.txt"]
+
+
+@pytest.mark.parametrize("text", [
+    "somebody's own notes, called made.jsonl\n", '{"begun": ["notes"]}\n', '"a string"\n', "[]\n", "", "{", '{"kind": "cinder-made"}\n'])
+def test_a_journal_that_isnt_ours_makes_nothing_ours(tmp_path, text):
+    folder = tmp_path / "notes"
+    put(folder / "sample.txt")
+    put(folder / of.JOURNAL, text)
+    before = snapshot(tmp_path)
+    assert Made.load(str(folder)) is None and of.made_in(str(tmp_path)) == [] and Made(str(folder), {}).drop() == ["."]
+    assert snapshot(tmp_path) == before
+
+
+def test_a_journal_with_lines_that_lie(tmp_path):
+    outside = put(tmp_path / "outside" / "x.txt")
+    st = of.fingerprint(str(outside))
+    for line in ({"did": "file", "path": "../outside/x.txt", "is": st}, {"did": "file", "path": str(outside), "is": st},
+                 {"did": "moved", "path": "a.txt", "to": "../outside/x.txt"}, {"did": "dir", "path": ".."}, {"did": "file", "path": "a.txt", "is": "x"},
+                 {"did": "burn", "path": "a.txt"}, 5):
+        made = step(tmp_path)
+        with open(os.path.join(made.path, of.JOURNAL), "a") as f:
+            f.write(json.dumps(line) + "\n")
+        assert Made.load(made.path) is None and made.drop() == ["."]        # one bad line, and nothing is touched
+        assert os.path.exists(os.path.join(made.path, "a.txt"))
+    assert outside.exists()
+    made = step(tmp_path)                                                    # a line cut off by a crash is no lie
+    with open(os.path.join(made.path, of.JOURNAL), "a") as f:
+        f.write('{"did": "file", "pa')
+    assert Made.load(made.path).drop() == [] and not os.path.exists(made.path)
+
+
+def test_a_copied_or_renamed_folder_is_somebodys(tmp_path):
+    made = step(tmp_path)
+    shutil.copytree(made.path, tmp_path / "backup" / os.path.basename(made.path))
+    shutil.copytree(made.path, tmp_path / "copy")
+    os.makedirs(tmp_path / "moved")
+    assert Made.load(str(tmp_path / "copy")) is None and Made.load(str(tmp_path / "backup" / os.path.basename(made.path))) is None
+    os.rename(made.path, tmp_path / "renamed")
+    assert Made.load(str(tmp_path / "renamed")) is None
+    # and a file that was swapped for a copy with the same bytes and time
+    made = step(tmp_path)
+    path = os.path.join(made.path, "a.txt")
+    shutil.copy2(path, tmp_path / "a.txt")
+    os.remove(path)
+    os.rename(tmp_path / "a.txt", path)
+    assert made.drop() == ["a.txt"]
+
+
+def test_a_work_folder_that_becomes_a_link(tmp_path):
+    o = own(tmp_path / "r")
+    other = tmp_path / "other"
+    put(other / "made.json", "theirs")
+    made = step(o.work)
+    os.rename(o.work, tmp_path / "work-before")
+    link(other, o.work)
+    for touch in (o.check, o.make, lambda: Made.new(o.work, "x"), lambda: OwnFolder(str(tmp_path / "r"), PARTS)):
+        with pytest.raises(NotOurs):
+            touch()
+    assert of.made_in(o.work) == [] and made.drop() == ["."]
+    assert os.listdir(other) == ["made.json"] and (tmp_path / "work-before" / os.path.basename(made.path) / "a.txt").exists()
+
+
+def test_the_lock_is_the_processes_not_the_files(tmp_path):
+    path = str(tmp_path / "job.lock")
+    hold = "import sys, time; sys.path.insert(0, sys.argv[1]); import ownfolder; l = ownfolder.Lock(sys.argv[2]); print('held', flush=True); time.sleep(60)"
+    p = subprocess.Popen([sys.executable, "-c", hold, os.path.dirname(of.__file__), path], stdout=subprocess.PIPE, text=True)
+    try:
+        assert p.stdout.readline().strip() == "held"
+        os.utime(path, (time.time() - 21601,) * 2)               # more than six hours old, and in use
+        with pytest.raises(of.Locked):
+            of.Lock(path)
+    finally:
+        p.kill()                                                 # a run that dies lets go at once
+        p.wait()
+        p.stdout.close()
+    with of.Lock(path):
+        with pytest.raises(of.Locked):
+            of.Lock(path)
+    of.Lock(path).release()
+    theirs = put(tmp_path / "their.lock", "theirs")
+    of.Lock(str(theirs)).release()
+    assert theirs.read_text() == "theirs"
+    link(tmp_path, tmp_path / "link.lock")
+    with pytest.raises(NotOurs):
+        of.Lock(str(tmp_path / "link.lock"))
+
+
+# --- the folder
 
 def test_what_counts_as_its_own(tmp_path):
     o = OwnFolder(str(tmp_path / "new"), PARTS)
@@ -109,127 +215,139 @@ def test_refused_places(tmp_path, monkeypatch):
     assert of.refused(str(tmp_path / "looks-fine"))
 
 
-def test_a_job_goes_and_foreign_files_in_it_stay(tmp_path):
-    o = own(tmp_path / "r")
-    job = a_job(o)
-    assert o.drop_job(job) == [] and os.listdir(o.work) == ["downloads", "made.json"] and o._list()["jobs"] == []
-    extra = ["notes.txt", "stock/readme.txt", "stock/Discord/phoenix-2.0.9/deep/x.txt", "mine/y.txt"]
-    job = a_job(o, extra)
-    with open(os.path.join(job, "scan", "build.json"), "w") as f:         # ours once, changed since
-        f.write("somebody edited this")
-    assert o.drop_job(job) == sorted(extra + ["scan/build.json"])
-    assert not os.path.exists(os.path.join(job, "stock", "Discord", "phoenix-2.0.9", "Discord.exe"))
-    assert not os.path.exists(os.path.join(job, "spec.json"))
-    # a second time, and by the next run's clean(), nothing more goes
-    assert len(o.clean()) == 5 and sorted(r for r in of.files_in(job) if r != of.LIST) == sorted(extra + ["scan/build.json"])
-
-
-def test_clean_after_a_crash(tmp_path):
-    """A run that died: one job with a list, one it had no time to write a list for."""
-    o = own(tmp_path / "r")
-    a_job(o)
-    second = o.new_job("canary-win-x64-2.0.10")
-    put(tmp_path / "r" / "work" / os.path.basename(second) / "scan" / "half.bin")
-    o.may_download("a.distro")
-    o.may_download("b.distro")
-    for name in ("a.distro", "b.distro.part"):
-        put(tmp_path / "r" / "work" / "downloads" / name, "ours")
-    put(tmp_path / "r" / "work" / "downloads" / "readme.txt")
-    put(tmp_path / "r" / "work" / "unrelated" / "notes.txt")
-    put(tmp_path / "r" / "work" / "loose.txt")
-    left = OwnFolder(str(tmp_path / "r"), PARTS).clean({"b.distro"})
-    assert left == [os.path.join(second, "scan/half.bin")]
-    assert sorted(os.listdir(o.downloads)) == ["b.distro.part", "readme.txt"]
-    assert sorted(os.listdir(o.work)) == sorted(["downloads", "loose.txt", "made.json", "unrelated", os.path.basename(second)])
-    o.clean()
-    assert os.listdir(o.downloads) == ["readme.txt"]
-
-
-def test_a_list_can_only_name_things_in_the_work_folder(tmp_path):
-    o = own(tmp_path / "r")
-    outside = put(tmp_path / "outside" / "x.txt")
-    here = put(tmp_path / "r" / "maps" / "x.json")
-    (tmp_path / "r" / "work" / of.LIST).write_text(json.dumps(
-        {"jobs": ["../maps", "..", str(outside.parent), "../../outside", 5], "downloads": ["../../maps/x.json", str(outside), ""]}))
-    o.clean()
-    assert o.drop_job(str(outside.parent)) and o.drop_job(o.maps if hasattr(o, "maps") else str(here.parent))
-    assert outside.exists() and here.exists()
-    job = a_job(o)
-    stat = os.stat(outside)
-    with open(os.path.join(job, of.LIST), "w") as f:                      # nor can a job's own list
-        json.dump({"files": {"../../../outside/x.txt": [stat.st_size, stat.st_mtime_ns]}}, f)
-    o.drop_job(job)
-    assert outside.exists()
-
-
-def test_links_are_never_followed(tmp_path):
-    outside = put(tmp_path / "outside" / "x.txt").parent
-    o = own(tmp_path / "r")
-    job = a_job(o)
-    link(outside, tmp_path / "r" / "work" / os.path.basename(job) / "stock" / "away")
-    left = o.drop_job(job)
-    assert left == ["stock/away"] and (outside / "x.txt").exists() and os.path.lexists(os.path.join(job, "stock", "away"))
-    # a job folder that was swapped for a link
-    job = a_job(o)
-    inner = tmp_path / "moved"
-    os.rename(job, inner)
-    link(inner, tmp_path / "r" / "work" / os.path.basename(job))
-    assert o.drop_job(job) == [os.path.basename(job)] and (inner / "spec.json").exists()
-    # a downloads folder that is a link: refused at the start, and in the middle of a run
-    o.may_download("a.distro")
-    os.rename(o.downloads, tmp_path / "downloads-moved")
-    put(tmp_path / "downloads-moved" / "a.distro", "ours")
-    link(tmp_path / "downloads-moved", tmp_path / "r" / "work" / "downloads")
-    o.drop_download("a.distro")
-    assert (tmp_path / "downloads-moved" / "a.distro").exists()
-    with pytest.raises(NotOurs):
-        o.may_download("b.distro")
-    with pytest.raises(NotOurs, match="is a link"):
-        OwnFolder(str(tmp_path / "r"), PARTS)
-
-
 def test_the_folder_itself_may_be_reached_through_a_link(tmp_path):
     (tmp_path / "real").mkdir()
     link(tmp_path / "real", tmp_path / "short")
     o = own(tmp_path / "short")
-    assert o.path == os.path.realpath(tmp_path / "real") and o.drop_job(a_job(o)) == []
+    assert o.path == os.path.realpath(tmp_path / "real") and step(o.work).drop() == [] and os.listdir(o.work) == []
 
 
-def test_downloads_of_somebody_else(tmp_path):
-    o = own(tmp_path / "r")
-    for name in ("a.distro", "b.distro.part"):
-        put(tmp_path / "r" / "work" / "downloads" / name)
-        with pytest.raises(NotOurs, match="didn't make it"):
-            o.may_download(name.replace(".part", ""))
-        o.drop_download(name.replace(".part", ""))
-    assert sorted(os.listdir(o.downloads)) == ["a.distro", "b.distro.part"]
+# --- steps
+
+def test_everything_a_step_writes_goes(tmp_path):
+    """Every way the scans write: open, copies of files and trees, moves, folders that change names."""
+    source = put(tmp_path / "source" / "sub" / "x.bin", "x").parent.parent
+    made = Made.new(str(tmp_path), "job", **{"for": "job"})
+    p = made.path
+    with made.recording():
+        shutil.copytree(source, os.path.join(p, "tree.tmp"))
+        os.replace(os.path.join(p, "tree.tmp"), os.path.join(p, "tree"))
+        shutil.copy2(source / "sub" / "x.bin", os.path.join(p, "copy2"))
+        shutil.copyfile(source / "sub" / "x.bin", os.path.join(p, "copyfile"))
+        with open(os.path.join(p, "tree", "sub", "x.bin"), "ab") as f:    # ours, written again
+            f.write(b"more")
+        with open(os.path.join(p, "gone"), "w"):
+            pass
+        os.remove(os.path.join(p, "gone"))
+        os.makedirs(os.path.join(p, "a", "b"))
+        of.write_text(os.path.join(p, "a", "b", "c.json"), "{}")
+        subprocess.run([sys.executable, "-c", "import sys; open(sys.argv[1], 'w').write('child')", os.path.join(p, "child")], check=True)
+        made.wrote("child", "never-written")
+    assert sorted(made.files) == ["a/b/c.json", "child", "copy2", "copyfile", "tree/sub/x.bin"]
+    assert all(made.unchanged(rel) for rel in made.files)
+    assert Made.load(p).files == made.files and Made.load(p).about == {"for": "job", "done": False}
+    made.done()
+    assert Made.load(p).about["done"] is True and len(of.made_in(str(tmp_path), **{"for": "job", "done": True})) == 1
+    assert made.drop() == [] and os.listdir(tmp_path) == ["source"] and (source / "sub" / "x.bin").exists()
 
 
-def test_put_replaces_only_with_a_finished_file(tmp_path, monkeypatch):
-    o = own(tmp_path / "r")
-    path, old = tmp_path / "r" / "maps" / "a.json", str(tmp_path / "r" / "replaced")
-    o.put(str(path), "one\n", old)
-    o.put(str(path), "one\n", old)
+def test_foreign_files_at_every_level_of_a_step(tmp_path):
+    made = step(tmp_path)
+    here = tmp_path / os.path.basename(made.path)
+    foreign = [here / "x", here / "sub" / "x", here / "sub" / "deep" / "x", here / "mine" / "y" / "x"]
+    for p in foreign:
+        put(p)
+    (here / "sub" / "empty").mkdir()                                     # an empty folder is somebody's too
+    assert made.drop() == ["mine", "sub", "x"]
+    assert all(p.exists() for p in foreign) and (here / "sub" / "empty").exists()
+    assert not (here / "a.txt").exists() and not (here / "sub" / "deep" / "b.txt").exists()
+    with made.recording():                                               # a file that was there isn't ours for being opened
+        with open(here / "x", "a") as f:
+            f.write("!")
+    assert made.drop() == ["mine", "sub", "x"] and (here / "x").exists()
+
+
+def test_a_file_that_somebody_changes_while_the_step_goes_on(tmp_path):
+    made = Made.new(str(tmp_path), "job")
+    path = os.path.join(made.path, "a.txt")
+    with made.recording():
+        with open(path, "w") as f:
+            f.write("ours")
+        made.finished()
+        subprocess.run([sys.executable, "-c", "import sys; open(sys.argv[1], 'a').write('theirs')", path], check=True)
+    assert made.drop() == ["a.txt"]
+    made = Made.new(str(tmp_path), "job")
+    path = os.path.join(made.path, "a.txt")
+    with made.recording():
+        with open(path, "w") as f:
+            f.write("ours")
+        os.utime(path, (time.time() - 60,) * 2)                          # written a while ago; the step goes on
+        for _ in range(2):
+            open(of.__file__).close()
+        subprocess.run([sys.executable, "-c", "import sys; open(sys.argv[1], 'a').write('theirs')", path], check=True)
+        open(of.__file__).close()
+    assert made.drop() == ["a.txt"]
+
+
+def test_links_in_a_step_are_never_followed(tmp_path):
+    outside = put(tmp_path / "outside" / "x.txt").parent
+    made = step(tmp_path, ["sub/a.txt"])
+    here = tmp_path / os.path.basename(made.path)
+    link(outside, here / "sub" / "away")
+    assert made.drop() == ["sub"] and (outside / "x.txt").exists() and os.path.lexists(here / "sub" / "away")
+    # a folder of the step that was swapped for a link to a place with the same file
+    made = step(tmp_path, ["sub/a.txt"])
+    here = tmp_path / os.path.basename(made.path)
+    os.rename(here / "sub", tmp_path / "elsewhere")
+    link(tmp_path / "elsewhere", here / "sub")
+    assert made.drop() == ["sub"] and (tmp_path / "elsewhere" / "a.txt").exists()
+    # the step's folder itself
+    made = step(tmp_path)
+    os.rename(made.path, tmp_path / "moved")
+    link(tmp_path / "moved", made.path)
+    assert made.drop() == ["."] and Made.load(made.path) is None and (tmp_path / "moved" / "a.txt").exists()
+    # writing through a link isn't writing here
+    made = step(tmp_path, [])
+    link(outside, os.path.join(made.path, "out"))
+    with made.recording():
+        with open(os.path.join(made.path, "out", "new.txt"), "w") as f:
+            f.write("x")
+    assert made.files == {} and made.drop() == ["out"] and (outside / "new.txt").exists()
+
+
+# --- replacing
+
+def test_replace_all_or_nothing(tmp_path, monkeypatch):
+    a, b, c, old = (tmp_path / n for n in ("a.json", "b.debug.jsonc", "c.json", "replaced"))
+    old.mkdir()
+    of.replace_all({str(a): "a1", str(b): "b1"}, str(old))
+    of.replace_all({str(a): "a1", str(b): "b1"}, str(old))
     assert os.listdir(old) == []
-    o.put(str(path), "two\n", old)
-    o.put(str(path), "three\n", old)
-    assert path.read_text() == "three\n" and sorted((tmp_path / "r" / "replaced" / n).read_text() for n in os.listdir(old)) == ["one\n", "two\n"]
+    want, real = {str(a): "a2", str(b): "b2", str(c): "c2"}, {n: getattr(os, n) for n in ("replace", "rename", "fsync")}
+    files = lambda: sorted(p.name for p in tmp_path.iterdir() if p.is_file())                      # noqa: E731
+    for name, calls in (("fsync", 7), ("rename", 2), ("replace", 3)):        # each write and each move, one after the other
+        for n in range(calls):
+            left = [n]
 
-    def broken(*a, **kw):
-        raise OSError("disk full")
-    for part in ("fsync", "replace"):                 # writing the new file fails, or moving it does
-        with monkeypatch.context() as m:
-            m.setattr(of.os, part, broken)
-            with pytest.raises(OSError, match="disk full"):
-                o.put(str(path), "four\n", old)
-        assert path.read_text() == "three\n" and os.listdir(tmp_path / "r" / "maps") == ["a.json"]
-    with monkeypatch.context() as m:                  # so does keeping a copy: then nothing is replaced
-        m.setattr(of.shutil, "copyfileobj", lambda a, b: None)
-        with pytest.raises(OSError, match="isn't the same"):
-            o.put(str(path), "four\n", old)
-    assert path.read_text() == "three\n"
-    (tmp_path / "away").mkdir()
-    link(tmp_path / "away", tmp_path / "r" / "maps" / "b.json")
+            def broken(*args):
+                left[0] -= 1
+                if left[0] == -1:
+                    raise OSError("disk full")
+                return real[name](*args)
+            with monkeypatch.context() as m:
+                m.setattr(of.os, name, broken)
+                with pytest.raises(OSError, match="disk full"):
+                    of.replace_all(want, str(old))
+            assert left[0] <= -1 and (a.read_text(), b.read_text()) == ("a1", "b1"), (name, n)
+            assert files() == ["a.json", "b.debug.jsonc"] and os.listdir(old) == [], (name, n)
+    of.replace_all(want, str(old), keep=lambda path: path != str(b))
+    assert (a.read_text(), b.read_text(), c.read_text()) == ("a2", "b2", "c2")
+    assert [p.read_text() for p in old.iterdir()] == ["a1"]
+    of.replace_all({str(a): "a3", str(b): "b3"}, str(old))
+    of.replace_all({str(a): "a4"}, str(old))
+    assert sorted(p.read_text() for p in old.iterdir()) == ["a1", "a2", "a3", "b2"]
+    assert files() == ["a.json", "b.debug.jsonc", "c.json"]
+    (tmp_path / "folder").mkdir()
     with pytest.raises(NotOurs):
-        o.put(str(tmp_path / "r" / "maps" / "b.json"), "x", old)
-    assert os.listdir(tmp_path / "away") == []
+        of.replace_all({str(a): "a5", str(tmp_path / "folder"): "x"})
+    assert a.read_text() == "a4"

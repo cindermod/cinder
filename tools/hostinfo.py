@@ -39,9 +39,6 @@ if WINDOWS:
                                                ctypes.c_void_p]
     _k32.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
     _k32.CloseHandle.argtypes = [wintypes.HANDLE]
-    _k32.OpenProcess.restype = wintypes.HANDLE
-    _k32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    _k32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
     _resume = ctypes.WinDLL("ntdll").NtResumeProcess
     _resume.argtypes = [wintypes.HANDLE]
     _EXTENDED_LIMITS, _KILL_ON_CLOSE, _CREATE_SUSPENDED = 9, 0x2000, 0x4
@@ -83,25 +80,6 @@ def disk_free(path):
         return shutil.disk_usage(path).free // MB
     except OSError:
         return None
-
-
-def pid_alive(pid):
-    """Whether a process with this id runs (True when that can't be told)."""
-    if WINDOWS:
-        h = _k32.OpenProcess(0x100000, False, pid)                  # SYNCHRONIZE
-        if not h:
-            return ctypes.get_last_error() != 87                    # 87: no such process
-        try:
-            return _k32.WaitForSingleObject(h, 0) != 0              # 0: it has ended
-        finally:
-            _k32.CloseHandle(h)
-    try:
-        os.kill(pid, 0)
-        return True
-    except ProcessLookupError:
-        return False
-    except OSError:
-        return True
 
 
 def run(cmd, log, timeout, env=None):

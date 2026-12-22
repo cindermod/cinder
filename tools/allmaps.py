@@ -13,8 +13,8 @@ says why. It is mappipeline.py's fetch and make_map with a plan and a report aro
 A map is made again when the build changed or the finders did (mapplatforms: Platform.finders). If
 the new map says the same, the one that is there stays, with its signature.
 
-ROOT is a folder of the tool's own, with a marker in it (tools/ownfolder.py). It deletes only what it
-has written down there, and doesn't start in a folder with anything else in it.
+ROOT is a folder of the tool's own, with a marker in it. It doesn't start in a folder with anything
+else in it, and deletes only files it wrote itself and wrote down (tools/ownfolder.py).
 
 Maps are left UNSIGNED in ROOT/maps: Inimi signs them (`mappipeline.py sign --all ROOT/maps`).
 Nothing here signs, publishes, or touches the Discord or Cinder installed on this machine.
@@ -35,13 +35,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import hostinfo  # noqa: E402
 import mapimpact  # noqa: E402
-import mapjob  # noqa: E402
 import mappipeline as mp  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import discord_manifests as dm  # noqa: E402
 import mapapply  # noqa: E402
-from ownfolder import NotOurs, OwnFolder, note_files, read_json as _read_json, write_text  # noqa: E402
+from ownfolder import Lock, Locked, Made, NotOurs, OwnFolder, made_in, replace_all, write_text  # noqa: E402
+from ownfolder import read_json as _read_json  # noqa: E402
 
 CINDER_MIN = "0.39.0"            # the oldest Cinder these maps work with; raise it when one needs a newer
 SCAN_TIMEOUT = 2 * 3600          # a scan that hangs is stopped (the slowest one takes about 20 minutes)
@@ -111,7 +111,7 @@ class Root(OwnFolder):
         maps/          the maps, unsigned until Inimi signs them there
         experimental/  maps that failed the static check
         replaced/      a copy of every map that a newer one took the place of
-        work/          downloads and scans, emptied as each target ends
+        work/          downloads and scans, each in a folder of its own that goes when it is done
         logs/          each target's last scan output
         state.json     what each build was scanned with, and what it cost
         report.json, report.md, job.lock"""
@@ -130,6 +130,21 @@ class Root(OwnFolder):
 
     def save_state(self, state):
         write_text(self.state_path, json.dumps(state, indent=1, sort_keys=True) + "\n")
+
+    def clean(self, wanted, all_downloads=False):
+        """Delete what earlier runs left in work/: their scans, and the packages of builds that aren't
+        wanted (by name) any more. Returns the folders that stay, because something in them isn't
+        ours or can't be proven to be."""
+        return [made.path for made in made_in(self.work)
+                if not (made.about.get("for") == "package" and (all_downloads or made.about.get("package") in wanted))
+                and made.drop()]
+
+    def write_indexes(self):
+        """index.json of maps/ and experimental/ as the files there are, also when a run died halfway."""
+        for folder in (self.maps, self.experimental):
+            _, text = mp.index_of(folder)
+            if _read_text(os.path.join(folder, mp.INDEX)) != text:
+                write_text(os.path.join(folder, mp.INDEX), text)
 
 
 # --- what Discord offers
@@ -266,21 +281,28 @@ def _errors_in(scratch):
     return list(dict.fromkeys(out))
 
 
-JOB_FILES = ("stock/", "scan/", "out/", "spec.json", "answer.json", "log.txt")    # what a job folder is made of
-
-
 def worker(spec_path):
     """The part of a target that needs the memory, in a process of its own: unpack, scan, map,
     static check. Reads the spec make() wrote and writes answer.json next to it."""
-    spec = _read_json(spec_path)
+    job = Made.load(os.path.dirname(spec_path))
+    with job.recording():
+        spec = _read_json(spec_path)
+        write_text(os.path.join(job.path, "answer.json"), json.dumps(_work(spec, job)))
+    return 0
+
+
+def _work(spec, job):
     timer, answer = mp.Timer(), {}
     try:
         plat = mapplatforms.adapter(spec["platform"], spec["arch"])
         with timer.phase(spec["name"], "unpack"):
             plat.unpack(spec["distro"], spec["stock"])
-        note_files(spec["job"], ["stock/"])
-        path, _ = mp.make_map(spec["stock"], spec["channel"], spec["cinder_min"], spec["out"], spec["platform"],
-                              spec["arch"], spec["scratch"], timer=timer)
+        job.finished()
+        try:
+            path, _ = mp.make_map(spec["stock"], spec["channel"], spec["cinder_min"], spec["out"], spec["platform"],
+                                  spec["arch"], spec["scratch"], timer=timer)
+        finally:
+            job.wrote(*(f"scan/{fn}" for fn in plat.CHILD_FILES))
         answer = {"map": path}
     except MemoryError:
         answer = {"error": "not enough memory", "again": True}
@@ -290,9 +312,7 @@ def worker(spec_path):
         answer = {"error": f"{type(e).__name__}: {e}", "reasons": reasons,
                   "again": not reasons and isinstance(e, OSError)}      # a full disk isn't the build's fault
     answer["phases"] = {phase: round(s, 1) for _, phase, s, _ in timer.rows}
-    write_text(os.path.join(spec["job"], "answer.json"), json.dumps(answer))
-    note_files(spec["job"], JOB_FILES)
-    return 0
+    return answer
 
 
 def make(t, root, args, download=dm.download, run_worker=hostinfo.run):
@@ -300,25 +320,24 @@ def make(t, root, args, download=dm.download, run_worker=hostinfo.run):
     away yet) and "debug" (its commented copy), or "error", "reasons" and "again" (whether trying
     again without a change can help); with "phases", "seconds" and "peak_mb"."""
     t0, name = time.monotonic(), t["name"][:-len(".json")]
-    job, peak, package = None, None, name + ".distro"
+    job, peak, package = None, None, None
     try:
-        distro = mp._cached_distro(t["feed"], root.downloads)
-        if not distro:
-            root.may_download(package)
-            distro = download(t["feed"], root.downloads)
+        root.check()
+        package, distro = mp.package(root.work, t["feed"], download)
         seconds = round(time.monotonic() - t0, 1)
-        job = root.new_job(name)
+        job = Made.new(root.work, name, **{"for": "job"})
         spec = {k: t[k] for k in ("channel", "platform", "arch", "name")} | {
-            "job": job, "distro": distro, "cinder_min": args.cinder_min,
-            "stock": os.path.join(job, "stock", mp.CHANNEL_DIRS[t["channel"]], f"phoenix-{t['build']}"),
-            "scratch": os.path.join(job, "scan"), "out": os.path.join(job, "out")}
-        spec_path, log_path = os.path.join(job, "spec.json"), os.path.join(job, "log.txt")
-        write_text(spec_path, json.dumps(spec))
-        with open(log_path, "xb") as log:
-            code, peak = run_worker([sys.executable, os.path.abspath(__file__), "_worker", spec_path], log, args.timeout)
+            "distro": distro, "cinder_min": args.cinder_min,
+            "stock": os.path.join(job.path, "stock", mp.CHANNEL_DIRS[t["channel"]], f"phoenix-{t['build']}"),
+            "scratch": os.path.join(job.path, "scan"), "out": os.path.join(job.path, "out")}
+        spec_path, log_path = os.path.join(job.path, "spec.json"), os.path.join(job.path, "log.txt")
+        with job.recording():
+            write_text(spec_path, json.dumps(spec))
+            with open(log_path, "xb") as log:
+                code, peak = run_worker([sys.executable, os.path.abspath(__file__), "_worker", spec_path], log, args.timeout)
         with open(log_path, encoding="utf-8", errors="replace") as log:
             write_text(os.path.join(root.logs, name + ".log"), log.read())
-        answer = _read_json(os.path.join(job, "answer.json")) or {"again": True, "error":
+        answer = _read_json(os.path.join(job.path, "answer.json")) or {"again": True, "error":
                                                 f"stopped: it took longer than {args.timeout // 60} minutes" if code is None else
                                                 f"the scan ended with exit code {code} and no answer (often: too little memory)"}
         if answer.get("map"):
@@ -327,13 +346,11 @@ def make(t, root, args, download=dm.download, run_worker=hostinfo.run):
         answer["phases"] = {"download": seconds} | (answer.get("phases") or {})
     except Exception as e:                            # noqa: BLE001  (one target never stops the run)
         answer = {"error": f"{type(e).__name__}: {e}", "again": True}
-    finally:
-        if job:
-            note_files(job, JOB_FILES)
-            root.drop_job(job)
-    if not args.keep_downloads and not answer.get("again"):
-        root.drop_download(package)
-    return answer | {"seconds": round(time.monotonic() - t0, 1), "peak_mb": peak}
+    done = [job] if job else []
+    if package and not args.keep_downloads and not answer.get("again"):
+        done.append(package)
+    left = [made.path for made in done if made.drop()]
+    return answer | {"left": left, "seconds": round(time.monotonic() - t0, 1), "peak_mb": peak}
 
 
 def previous(t, root, served=None, get=mapapply._get):
@@ -369,6 +386,7 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
     map "symbols", "fields", "missing" and "change" (against the old map, with the plugins it
     touches). This is the one result that whoever looks at a target gets."""
     t.update({k: answer.get(k) for k in ("seconds", "peak_mb", "phases")}, notes=[], again=bool(answer.get("again")))
+    t["notes"] += [f"This stays, because not everything in it is known to be this tool's: {path}" for path in answer.get("left") or ()]
     m = answer.get("found")
     if not m:
         t.update(result="failed", why=answer.get("error") or "no map")
@@ -390,7 +408,8 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
 def put_away(t, answer, root):
     """The target's map into its place: a good one into maps/ (of what it replaces, a copy stays in
     replaced/; one that says the same leaves the old one as it is, signature included), one that
-    failed the static check into experimental/. The new file is complete before it replaces one."""
+    failed the static check into experimental/. The map, its readable copy and the index are replaced
+    together or not at all."""
     m, name = answer.get("found"), t["name"]
     if not m:
         return
@@ -402,10 +421,11 @@ def put_away(t, answer, root):
             return
         if old and old.get("signature"):
             t["notes"].append("The map it replaces was signed (a copy is in replaced/). The new one needs a signature.")
-    if answer.get("debug"):
-        root.put(os.path.join(folder, name[:-len(".json")] + ".debug.jsonc"), answer["debug"], root.replaced)
-    root.put(os.path.join(folder, name), json.dumps(m, indent=1) + "\n", root.replaced)
-    mp.write_index(folder)
+    root.check()
+    text, index = json.dumps(m, indent=1) + "\n", os.path.join(folder, mp.INDEX)
+    files = {os.path.join(folder, name[:-len(".json")] + ".debug.jsonc"): answer["debug"]} if answer.get("debug") else {}
+    replace_all(files | {os.path.join(folder, name): text, index: mp.index_of(folder, {name: text})[1]},
+                copies=root.replaced, keep=lambda path: path != index)
 
 
 # --- the report
@@ -490,7 +510,8 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
         todo = sorted((t for t in targets if t["result"] == "todo"),
                       key=lambda t: (not t["new"], _rank(t), list(args.channels).index(t["channel"])))
         for path in root.clean({t["name"][:-len(".json")] + ".distro" for t in todo}, args.keep_downloads):
-            log(f"Not made by this tool, so it stays: {path}")
+            log(f"This stays, because not everything in it is known to be this tool's: {path}")
+        root.write_indexes()
         plugin_index = mapimpact.index() if todo else None
         for i, t in enumerate(todo, 1):
             log(f"[{i}/{len(todo)}] {label(t)}, {t['channel']} {t['build']}: {t['why']}")
@@ -521,17 +542,6 @@ def run(args, log=print, poll=dm.poll, download=dm.download, run_worker=hostinfo
         write_text(os.path.join(root.path, "report.md"), report_md(report))
         log(f"\nReport: {os.path.join(root.path, 'report.md')}")
     return report["exit"], report
-
-
-def take_lock(path):
-    """mapjob.take_lock, but the lock of a process that is gone is taken over at once."""
-    try:
-        pid = int((_read_text(path) or "").split()[0])
-        if not hostinfo.pid_alive(pid):
-            os.remove(path)
-    except (OSError, ValueError, IndexError):
-        pass
-    mapjob.take_lock(path)
 
 
 def _list(allowed):
@@ -576,8 +586,8 @@ def main(argv=None):
             return run(args)[0]
         root = Root(args.root)
         root.make()
-        take_lock(root.lock)
-    except mapjob.Locked as e:
+        lock = Lock(root.lock)
+    except Locked as e:
         print(e, file=sys.stderr)
         return 3
     except (OSError, NotOurs) as e:
@@ -589,7 +599,7 @@ def main(argv=None):
         traceback.print_exc()
         return 4
     finally:
-        os.remove(root.lock)
+        lock.release()
 
 
 if __name__ == "__main__":

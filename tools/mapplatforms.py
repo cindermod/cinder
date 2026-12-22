@@ -116,6 +116,7 @@ class Platform:
         helper). The pipeline skips the platform with the reason when it hasn't."""
         return True, ""
 
+    CHILD_FILES = ()                  # what a program that scan() runs writes into work/, by name
     FINDERS = None                    # the patcher/ files a scan depends on (None: all of them)
 
     def finders(self):
@@ -226,6 +227,7 @@ class Linux(Platform):
     not_scannable = {"arm64": "linux arm64: no arm64 finders or runtime (and Discord ships no linux arm64 build)"}
     EXE = "bin/discord-phoenix"
     PY_MODULES = ("numpy", "capstone", "pefile")          # what phxpatch imports
+    CHILD_FILES = ("cinder-scan-map.json", "cinder-scan-errors.json")
     SCAN_TIMEOUT = 3600
 
     def exe(self, stock):
@@ -288,7 +290,7 @@ class Linux(Platform):
     def scan_native(self, helper, binary, sha, work):
         """cinder-scan scan: (names, symbols, fields, errors)."""
         import subprocess
-        out, errs = os.path.join(work, "cinder-scan-map.json"), os.path.join(work, "cinder-scan-errors.json")
+        out, errs = (os.path.join(work, fn) for fn in self.CHILD_FILES)
         r = subprocess.run(self.scan_cmd(helper) + ["scan", binary, "--out", out, "--errors", errs,
                                                     "--sha256", sha, "--progress"],
                            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=self.SCAN_TIMEOUT)
