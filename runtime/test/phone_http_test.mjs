@@ -3,6 +3,7 @@ import { startPhone } from "./phone.mjs";
 import { api, http, isOpen, PATH, SECRET, watch } from "./phone_http.mjs";
 import { check, done, ok } from "./harness.mjs";
 import * as routes from "../host/routes.mjs";
+import { makeDiscord } from "./phone_discord.mjs";
 
 // A part of the phone that others build, and that does nothing here.
 const ANY = new Proxy({}, { get: () => () => { } });
@@ -115,6 +116,28 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
         await round(r); r.discord.fire(1000); await round(r);
         check("until the plugin is off", [await two, server3.sent.length], [200, 1]);
     }
+}
+{   // ---- protecting plugins that are off after a crash: what they protect stays here ----
+    const server = api(), d = makeDiscord();
+    const names = ["SilentTyping", "NoTrack", "AnonymiseFileNames"];
+    const p = await start(server, { plugins: ["silentTyping", "noTrack", "anonymiseFileNames"], crashed: names, discord: d.files });
+    await round(p);
+    check("none runs, also not the one that is always on", names.map(n => p.status(n).started), [false, false, false]);
+    const ends = ["/channels/1/typing", "/science", "/metrics/v2"].map(url => http(p).post({ url, body: {} }).then(r => r.status));
+    check("typing and tracking are stopped at once, and nobody is told", [await Promise.all(ends), server.sent.length, d.alerts.length], [[204, 204, 204], 0, 0]);
+    const upload = () => http(p).post({ url: "/channels/1/attachments", body: { files: [{ filename: "my name.png", id: "0" }] } });
+    check("a file isn't, and the user is asked", [await upload().catch(e => e.status), server.sent.length, d.alerts.length], [403, 0, 1]);
+    check("other requests go out", [(await http(p).post({ url: "/channels/1/pins" })).status, server.sent.length], [200, 1]);
+    d.alerts[0].buttons[0].onPress();
+    await round(p);
+    await upload();
+    const name = server.sent.at(-1).body.files[0].filename;
+    ok("tried again: with another name", name !== "my name.png" && /\.png$/.test(name), name);
+    // Switched off by the user, by hand: that is their word.
+    const q = await start(api(), { plugins: ["silentTyping"], crashed: ["SilentTyping"], discord: d.files });
+    q.setPlugin("SilentTyping", false);
+    await round(q);
+    check("switched off by the user: typing is shown", (await http(q).post({ url: "/channels/1/typing" })).status, 200);
 }
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
