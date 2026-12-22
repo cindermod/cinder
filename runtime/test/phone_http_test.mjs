@@ -139,6 +139,31 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
     await round(q);
     check("switched off by the user: typing is shown", (await http(q).post({ url: "/channels/1/typing" })).status, 200);
 }
+{   // ---- Discord uploads when the message is sent, and names the file anew after converting it (359.0) ----
+    const server = api(({ url }) => ({ status: 200, body: /attachments/.test(url) ? { attachments: [{ id: 0, upload_filename: "slot/x" }] } : {} }));
+    const actions = { "actions/MessageActionCreators.tsx": r => ({ default: {
+        async sendMessage(channel, message, wait, options) {
+            const files = options.attachmentsToUpload;
+            for (const f of files) {
+                f.filename = f.converted ?? f.device;
+                await r(PATH).HTTP.post({ url: `/channels/${channel}/attachments`, body: { files: [{ filename: f.filename, id: "0" }] } });
+            }
+            await r(PATH).HTTP.post({ url: `/channels/${channel}/messages`, body: { content: message.content, attachments: files.map((f, i) => ({ id: String(i), filename: f.filename })) } });
+        }, _sendMessage() { }, editMessage() { }, getSendMessageOptions() { },
+    } }) };
+    const p = await start(server, { plugins: ["anonymiseFileNames"], discord: actions });
+    const send = async f => {
+        const sending = p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "look" }, undefined, { attachmentsToUpload: [f] });
+        for (let i = 0; i < 20; i++) await p.settle();
+        await sending;
+        const [slot, message] = server.sent.splice(0);
+        return [slot.body.files[0].filename, message.body.attachments[0].filename];
+    };
+    for (const [what, file, ending] of [["the same picture", { filename: "my name.png", device: "my name.png" }, "png"], ["a converted one", { filename: "my name.HEIC", device: "my name.HEIC", converted: "my name.jpg" }, "jpg"]]) {
+        const [slot, message] = await send(file);
+        ok(`${what}: neither the upload nor the message has its name`, slot === message && !/my name/.test(message) && message.endsWith(`.${ending}`), `${slot} ${message}`);
+    }
+}
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
     const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
