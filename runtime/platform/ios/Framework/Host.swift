@@ -282,7 +282,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     // MARK: the settings
 
-    struct Status: Decodable { let state: String, missing: [String], without: [String], started: Bool }
+    struct Status: Decodable { let state: String, missing: [String], without: [String], started: Bool, notes: [String]? }
     private var options: [String: [String: [String]]] = [:]
     /// The options of a plugin that its own code hides or disables now.
     func optionState(_ plugin: String) -> (hidden: [String], disabled: [String]) {
