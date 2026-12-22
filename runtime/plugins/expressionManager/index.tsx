@@ -389,6 +389,7 @@ migratePluginSettings("ExpressionManager", "ExpressionCloner", "EmoteCloner");
 export default definePlugin({
     name: "ExpressionManager",
     description: "Allows you to clone and delete emojis",
+    requires: ["gateway.servers"],
     tags: ["Emotes", "Utility"],
     authors: [Devs.Ven, Devs.Nuckyz, Devs.Kyuuhachi],
     settings,

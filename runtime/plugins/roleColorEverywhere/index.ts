@@ -96,6 +96,7 @@ export default definePlugin({
     name: "RoleColorEverywhere",
     authors: [Devs.KingFish, Devs.lewisakura, Devs.AutumnVN, Devs.Kyuuhachi, Devs.jamesbt365],
     description: "Adds the top role color anywhere possible",
+    requires: ["gateway.servers"],
     settings,
 
     getMember(userId: string, channelOrGuildId: string) {

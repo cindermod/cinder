@@ -168,6 +168,9 @@ const start = async (plugins, options = {}) => {
 }
 {   // ---- MessageLogger hides rows of a deleted message ----
     const { d, p, show } = await start(["messageLogger", "quickMention"]);
+    // As if the phone had what MessageLogger does in C++: here only its menu counts.
+    p.info.plugins.find(x => x.name === "MessageLogger").needs = [];
+    p.setPlugin("MessageLogger", true);
     d.full = true;
     const before = await show(record("1", "a"));
     check("a message that is there: every row of Discord's", d.labels(before).filter((_, i) => i !== 2).map(g => g.length), [4, 8, 2]);
@@ -298,7 +301,10 @@ const hider = p => (name, says, ids) => {
     intl.string = string;
 }
 {   // ---- every plugin with entries for messages, all on at once ----
-    const all = Object.entries((await import("../host/build.mjs")).plugins).filter(([, v]) => v.verdict !== "no" && v.verdict !== "ask" && [...v.needs ?? []].includes("menu.message")).map(([f]) => f);
+    const { folders, runtime } = await import("../host/build.mjs"), { readFileSync, readdirSync } = await import("node:fs");
+    const source = f => readdirSync(new URL(`../plugins/${f}/`, import.meta.url)).filter(n => n.startsWith("index.")).map(n => readFileSync(new URL(`../plugins/${f}/${n}`, import.meta.url), "utf8")).join("");
+    const { info } = await runtime(folders.filter(f => source(f).includes("contextMenus")));
+    const all = info.plugins.filter(p => !p.leftOut && p.menus.some(m => m.startsWith("message"))).map(p => p.folder);
     const { d, p, show } = await start(all);
     const files = [{ id: "1", filename: "a.txt", size: 3, url: "https://cdn.discordapp.com/a.txt", content_type: "text/plain" }, { id: "2", filename: "b.png", size: 3, url: "https://cdn.discordapp.com/b.png", content_type: "image/png", width: 5, height: 5 }];
     p.C.storeFeed("READY", { user: { id: "7", username: "me" }, guilds: [], private_channels: [], session_id: "this-device" });

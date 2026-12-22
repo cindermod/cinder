@@ -201,5 +201,7 @@ export function createHost(link, features, contract) {
         },
         from,
         info,
+        // The features that do here what this plugin's C++ does on desktop. For the build (needs.mjs).
+        insteadOfCpp: plugin => [...modules].filter(([, m]) => m.helpers?.[plugin]).map(([id]) => id),
     };
 }

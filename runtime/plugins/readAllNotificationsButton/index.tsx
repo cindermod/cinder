@@ -93,6 +93,7 @@ async function onClick() {
 export default definePlugin({
     name: "ReadAllNotificationsButton",
     description: "Read all server notifications with a single button click!",
+    requires: ["gateway.servers"],
     tags: ["Notifications", "Shortcuts"],
     authors: [Devs.kemo],
 

@@ -66,6 +66,7 @@ export default definePlugin({
     name: "PauseInvitesForever",
     searchTerms: ["DisableInvitesForever"],
     description: "Brings back the option to pause invites indefinitely that stupit Discord removed.",
+    requires: ["gateway.servers"],
     tags: ["Servers"],
     authors: [Devs.Dolfies, Devs.amia],
 

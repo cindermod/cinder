@@ -250,12 +250,12 @@ final class RuntimeTests: XCTestCase {
         let host = CinderHost(defaults: try defaults()), start = Date()
         XCTAssertEqual(host.evaluate("typeof __phone"), "object")
         print("MEASURE start of the runtime: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-        let shipped = Bundled.info.plugins.filter { ["as-is", "hook"].contains($0.verdict) }
+        let shipped = Bundled.info.plugins.filter { $0.leftOut == nil }
         XCTAssertGreaterThan(shipped.count, 90)
         for plugin in shipped {
             XCTAssertEqual(host.evaluate("__phone.load('plugin:\(plugin.folder)'); String(__cinder.plugins.some(p => p.name === '\(plugin.name)'))"), "true", plugin.name)
         }
-        XCTAssertTrue(Bundled.info.plugins.allSatisfy { ["as-is", "hook"].contains($0.verdict) || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
+        XCTAssertTrue(Bundled.info.plugins.allSatisfy { $0.leftOut == nil || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
     }
 
     /// What the runtime sends reaches the client, and one that is over gets nothing more.

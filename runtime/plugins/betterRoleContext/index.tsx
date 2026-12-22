@@ -67,6 +67,7 @@ export function buildExtraRoleContextMenuItems(role: any) {
 export default definePlugin({
     name: "BetterRoleContext",
     description: "Adds options to copy role color / edit role / view role icon when right clicking roles in the user profile",
+    requires: ["gateway.servers"],
     tags: ["Roles", "Utility"],
     authors: [Devs.Ven, Devs.goodbee, Devs.Nuckyz],
     settings,

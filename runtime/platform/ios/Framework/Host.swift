@@ -8,13 +8,26 @@ import os
 enum Bundled {
     struct Plugin: Decodable {
         struct Option: Decodable {
-            struct Choice: Decodable { let label: String; let value: JSON }
+            struct Value: Decodable { let label: String; let value: JSON }
             let key: String, type: Int, description: String
-            let `default`: JSON?, choices: [Choice]?, multiline: Bool?, markers: [Double]?
+            let `default`: JSON?, options: [Value]?, multiline: Bool?, markers: [Double]?
+        }
+        /// A feature it needs, or several, where one of them is enough.
+        struct Need: Decodable, Equatable {
+            let oneOf: [String]
+            init(from decoder: Decoder) throws {
+                let c = try decoder.singleValueContainer()
+                if let id = try? c.decode(String.self) { oneOf = [id] } else { oneOf = try c.decode([String].self) }
+            }
         }
         let folder: String, name: String, description: String, authors: [String]
-        let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
-        let needs: [String], also: [String]
+        let enabledByDefault: Bool, required: Bool, hidden: Bool
+        let needs: [Need], also: [String]
+        func works(_ exists: (String) -> Bool) -> Bool { needs.allSatisfy { $0.oneOf.contains(where: exists) } }
+        func needs(_ feature: String) -> Bool { needs.contains { $0.oneOf.contains(feature) } }
+        var uses: [String] { needs.flatMap(\.oneOf) + also }
+        /// Why it isn't on phones. Not there for one that is.
+        let leftOut: String?
         let options: [Option]
         let hides: [String]?
         /// Words of contract.json. "file names" is about a message with files, "message text" about any.
@@ -150,7 +163,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     /// The plugins that are on in the saved settings and find everything they need. Doesn't start the runtime.
     func on(_ exists: (String) -> Bool = CinderHost.existsInPhoenix) -> [Bundled.Plugin] {
-        Bundled.info.plugins.filter { isOn($0) && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists) }
+        Bundled.info.plugins.filter { isOn($0) && $0.leftOut == nil && $0.works(exists) }
     }
     static func existsInPhoenix(_ id: String) -> Bool {
         let name = id.replacingOccurrences(of: ".", with: "_")
@@ -158,7 +171,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     }
 
     /// Whether a plugin that is on needs this feature in Discord's Phoenix client.
-    @objc public func needs(_ feature: String) -> Bool { on().contains { $0.needs.contains(feature) } }
+    @objc public func needs(_ feature: String) -> Bool { on().contains { $0.needs(feature) } }
 
     /// Whether a plugin that is on protects something in messages there (plugins.json). From the saved
     /// settings, so it is right before the runtime has started, when it fails, and as soon as the user
@@ -190,9 +203,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     func notRunning(_ exists: (String) -> Bool) -> [Lost] {
         guard store.changesMessages else { return [] }
         return Bundled.info.plugins.compactMap { plugin -> Lost? in
-            guard let protects = plugin.protects, plugin.protectsMessages, isOn(plugin),
-                  plugin.verdict != "no", plugin.verdict != "ask" else { return nil }
-            if !messagesLeftOut, plugin.needs.allSatisfy(exists), !isOff(plugin.name) { return nil }
+            guard let protects = plugin.protects, plugin.protectsMessages, isOn(plugin), plugin.leftOut == nil else { return nil }
+            if !messagesLeftOut, plugin.works(exists), !isOff(plugin.name) { return nil }
             let crashed = isOff(plugin.name)
             return Lost(why: "\(plugin.name) is on and protects \(protects.joined(separator: ", ")), but \(crashed ? "it is off since Discord closed unexpectedly" : "it isn’t running"), so this message would go out without it.",
                         onlyFiles: !plugin.protectsText, crashed: crashed ? plugin.name : nil)
@@ -212,7 +224,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// so yes. Before that only if a plugin that is on would do something with it.
     @objc public var asksAboutMessages: Bool { isLive || asksAboutMessages(CinderHost.existsInPhoenix) }
     func asksAboutMessages(_ exists: (String) -> Bool) -> Bool {
-        store.changesMessages && on(exists).contains { ($0.needs + $0.also).contains("message.send") || $0.protectsMessages }
+        store.changesMessages && on(exists).contains { $0.uses.contains("message.send") || $0.protectsMessages }
     }
 
     /// Whether the user has this plugin on, in the saved settings; "Cinder": whether plugins may change messages.
