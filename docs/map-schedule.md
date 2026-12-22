@@ -7,7 +7,8 @@ Part of [#173](https://github.com/cindermod/cinder/issues/173); the map format a
 3. runs `mappipeline.py fetch` into `<root>/maps` (work files in `<root>/work`): every new Discord build an adapter can scan is downloaded, scanned and put through the static gate. A build that already has a map in `maps/` is skipped;
 4. signs every unsigned `verified-static` (or better) map in `maps/` with the stored key (`sign --all --key-store`). An `experimental` map is never signed: it goes back to `experimental/` for a finder fix. A `verified` or `supported` map is signed only with a passing live launch in `checks.live` (`mappipeline.py promote`); one without is left unsigned and reported as a problem;
 5. publishes `maps/` into `<root>/tree` (`mappipeline.py publish`: `index.json` and maps signed with `patcher/map_pubkey.py`'s key only) and, with `--to`, uploads the tree to the map server (maps first, `index.json` last);
-6. deletes all but the newest stock folder of each target from `work/stock`, and writes `<root>/last-run.json` (what each target did, what was signed and published, any problems).
+6. lists the maps in the tree that are stale for its checkout's finders, in its output and under `stale` in `last-run.json` (below). This doesn't change the exit code;
+7. deletes all but the newest stock folder of each target from `work/stock`, and writes `<root>/last-run.json` (what each target did, what was signed and published, any problems).
 
 ```
 python tools/mapjob.py --root <root> --cinder-min 0.39.0 [--channels stable,ptb,canary] [--platforms win,linux] \
@@ -57,6 +58,14 @@ Nothing installs a schedule by itself; these are for Inimi to set up on the buil
   ```
 
 The `--cinder-min` in the schedule has to be raised by hand when a Cinder release needs it (maps record it, they don't check it yet).
+
+## Rebuilding stale maps
+
+A map is stale when it was made by finders that didn't know a symbol yet ([patch-maps.md](patch-maps.md#stale-maps)). After a Cinder release with new symbols, update the job's checkout. The next run lists the stale maps; `python tools/mappipeline.py stale <root>/tree` does so at once. The job doesn't rebuild them, because a build that has a map is skipped.
+
+To rebuild the latest build of a target, move its `<name>.json` out of `<root>/maps` and run the job: it scans that build again, signs the map and publishes it over the old one. For an older build, run `mappipeline.py build` on its stock folder into a new folder, then `sign --all` and `publish` that folder into `<root>/tree`. The tree keeps the newer map (`made`), also when `maps/` still has the old one: `last-run.json` then lists that one under `not_published`, which is not a problem.
+
+`made` is the build machine's clock, so keep that right: a map dated in the future would block later rebuilds until then.
 
 ## Rotating the key
 

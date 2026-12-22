@@ -2,7 +2,7 @@
 import { createContext, useContext, useEffect, useState } from 'react';
 import { usePathname } from 'next/navigation';
 import Announcement from './Announcement';
-import { defaults } from '../admin/settings.mjs';
+import { defaults, publishedSettings } from '../admin/settings.mjs';
 
 const SiteContext = createContext(defaults);
 export function useSite() {
@@ -29,7 +29,7 @@ export function Site({ children }) {
         const r = await fetch('/api/site', { cache: 'no-store', signal: AbortSignal.timeout(10000) });
         if (!r.ok) return;
         const result = await r.json();
-        if (active && result.settings) set({ ...defaults, ...result.settings });
+        if (active && result.settings) set(publishedSettings(result.settings));
       } catch {
         /* Keep the last published settings if the service is unreachable. */
       }

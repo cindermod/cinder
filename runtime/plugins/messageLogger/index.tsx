@@ -94,8 +94,8 @@ const settings = definePluginSettings({
     },
     logToFile: {
         type: OptionType.BOOLEAN,
-        description: "Whether to save deleted and edited messages to msglog.jsonl",
-        default: true,
+        description: "Save deleted and edited messages, including DMs, to msglog.jsonl on this device",
+        default: false,
     },
     editsInContent: {
         type: OptionType.BOOLEAN,

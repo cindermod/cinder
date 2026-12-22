@@ -61,7 +61,7 @@ export default function Builds() {
             Mac launcher scans locally even when a map is being prepared.
           </p>
           <p>
-            Discord versions are defaultChecked every 15 minutes. This page refreshes automatically every
+            Cinder checks Discord versions every 15 minutes. This page refreshes automatically every
             five minutes while open.
           </p>
           <a className="textlink" href="/security#maps">
