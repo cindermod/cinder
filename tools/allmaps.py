@@ -533,6 +533,11 @@ class AiLook:
             self.edits, self.fix = [e for p in used for e in p["edits"]], ", ".join(f"finder patch {p['id']} for {', '.join(p['fixes'])}" for p in used)
             if self.edits and not self._allowed(self.edits):
                 self.edits, self.fix = [], ""
+            if waits and waits["edits"]:              # from a file: only what would be taken from an AI, too
+                try:
+                    mapfix.check_edits(waits["edits"])
+                except mapfix.Refused:
+                    waits = None
             if waits:                                 # scanned before, and no AI answered
                 self.reviewer.working(f"unpacking {label(t)}, {t['channel']} {t['build']}")
                 self.answer = waits["answer"] | {"found": _read_map(self.root.waiting, t["name"]), "peak_mb": waits["answer"].get("peak_mb")}
@@ -575,11 +580,12 @@ class AiLook:
     def _talk(self, t, old, old_name):
         self._show(t, old_name)
         while True:
-            try:
-                want = self.reviewer.answer()
-            except mapai.Gone:
-                raise
+            want = self.reviewer.answer()
             do = want["do"]
+            if do == "approve" and not self._may_approve(t, want):
+                self.reviewer.working("")
+                self.reviewer.tell("refused", why="that approval isn't for the map that is open now, or this one can't be approved: look at it again")
+                continue
             if do in ("approve", "reject"):
                 word = "approved" if do == "approve" else "rejected"
                 if self.answer.get("found"):
@@ -603,6 +609,12 @@ class AiLook:
                 self.reviewer.working("")
                 self.reviewer.tell("refused", why=str(e)[:4000], the_map="is as it was: go on with it")
 
+    def _may_approve(self, t, want):
+        """The script's own look at an approval, whatever the server let through: only for exactly the map
+        that is open, and only when the static check passed."""
+        m = self.answer.get("found")
+        return bool(m) and t["result"] == "made" and m.get("status") == "verified-static" and want.get("checksum") == mapverify.content_sha256(m)
+
     def _allowed(self, edits):
         """Whether these edits may run here: a person's yes for each patch, unless --ai-patches says otherwise."""
         number = mapfix.patch_id(edits)
@@ -624,14 +636,14 @@ class AiLook:
         return got
 
     def _scan(self, t, stock, **fix):
+        if fix.get("edits") and not self._allowed(fix["edits"]):      # also those from an earlier run
+            raise mapfix.Refused("the person at this machine didn't let this patch run")
         got = scan(t, self.root, self.run, self.args, stock, self.run_worker, **fix)
         if got.get("refused") or got.get("again"):
             raise mapfix.Refused(got["error"])
         return got
 
     def _try(self, t, want, old, old_name):
-        if want["edits"] and not self._allowed(self.edits + want["edits"]):
-            raise mapfix.Refused("the person at this machine didn't let this patch run")
         got = self._scan(t, self.answer["stock"], edits=self.edits + want["edits"], **{"try": want["names"]})
         if "tried" not in got:
             raise mapfix.Refused(got.get("error") or "no answer")
@@ -640,8 +652,6 @@ class AiLook:
 
     def _patch(self, t, want, old, old_name):
         edits = self.edits + want["edits"]
-        if not self._allowed(edits):
-            raise mapfix.Refused("the person at this machine didn't let this patch run")
         got = self._scan(t, self.answer["stock"], edits=edits)
         self._check(t, got, want["names"], old, want["wrong"])
         tested, moved = self._earlier(t, edits, want["wrong"])
@@ -710,7 +720,7 @@ class AiLook:
         for n in names:
             self.log(f"  {n}: {(was['symbols'].get(n) or {}).get('rva', 'not there')} before, {now['symbols'][n]['rva']} with its patch. {wrong[n]}")
         self.reviewer.working("waiting for a person to agree that an earlier map was wrong")
-        if self.args.ai_patches == "ask" and not self._person("Do you agree?"):
+        if not self._person("Do you agree?"):          # also with --ai-patches run: that is about running code
             raise mapfix.Refused(f"the person at this machine didn't agree that {', '.join(names)} was wrong on {self._title(other)}")
 
     def _take(self, t, got, edits, fix, old, old_name):
@@ -914,7 +924,7 @@ def _ask(text, stop=None):
     says that nobody needs the answer any more."""
     text = mapshape.shown(text, keep="\n\t")
     if not a_person_is_here():
-        print(f"{text} Nobody is here to answer: add --yes.")
+        print(f"{text} Nobody is here to answer" + ("." if stop else ": add --yes."))
         return False
     if stop:
         if not any(t.name == "terminal" for t in threading.enumerate()):
@@ -968,7 +978,7 @@ def parser():
                            help="how long to wait for the AI to connect or to answer (default: %(default)s)")
             p.add_argument("--ai-patches", choices=("ask", "run", "never"),
                            help="finder patches from the AI are code that runs here: ask a person first (default when one is "
-                                "at the terminal), run them (default when nobody is), or never run any")
+                                "at the terminal), run them without asking, or never run any (default when nobody is there)")
     p = sub.add_parser("clean", help="list the folders of earlier runs and the packages, and delete them after a yes")
     p.add_argument("--root", default=os.path.join(os.path.expanduser("~"), "cinder-maps"),
                    help="the folder given to run (default: cinder-maps in your home folder)")
@@ -979,7 +989,7 @@ def parser():
 
 def _with_ai(root, args, log=_say, **kw):
     """run() with an AI: the server is up, the AI is told how to connect, and it has said it is ready."""
-    args.ai_patches = args.ai_patches or ("ask" if a_person_is_here() else "run")
+    args.ai_patches = args.ai_patches or ("ask" if a_person_is_here() else "never")
     reviewer = mapai.Reviewer(args.ai_wait * 60, log)
     server, connect = mapai.Server(reviewer), Unpacked()
     try:
@@ -993,7 +1003,7 @@ def _with_ai(root, args, log=_say, **kw):
             log("There is no Rust on this machine, so the AI can't try a change to the Linux finders here. For Linux it can only "
                 "hand in an address for one map. https://rustup.rs has Rust.")
         log({"ask": "Before a finder patch of the AI runs, you are shown it and asked.", "never": "Finder patches of the AI are never run.",
-             "run": "Finder patches of the AI run without asking (--ai-patches ask changes that)."}[args.ai_patches])
+             "run": "Finder patches of the AI run here WITHOUT ANYBODY READING THEM (--ai-patches ask changes that)."}[args.ai_patches])
         try:
             reviewer.wait_for_ai()
         except mapai.Gone as e:

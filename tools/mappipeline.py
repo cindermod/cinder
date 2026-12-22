@@ -341,13 +341,15 @@ def sign_file(path, password, pubkey=None, unchecked=False):
         del seed
 
 
-def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
+def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="any"):
     """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
     key and the new signature verifies. statuses: only maps with one of these statuses are signed
     (PermissionError otherwise). Any map must look like one Cinder's tools make (mapshape.why_not),
     unless unchecked is set: that is for one map a person has looked at (`sign MAP --unchecked`), and
     signs any status when statuses is None. Either way a verified or supported map is signed only with
-    a passing live launch in checks.live (mapverify.live_ok), else PermissionError."""
+    a passing live launch in checks.live (mapverify.live_ok), else PermissionError.
+    ai: which maps that went through allmaps.py --ai are signed, if approved: "any" (a person signs this
+    one map), "unfixed" (only where the AI added nothing itself) or "none" (nobody is there)."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
@@ -365,6 +367,10 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
     ok, why = mapverify.ai_ok(m)
+    said = (m.get("checks") or {}).get("ai")
+    if ok and said is not None and (ai == "none" or ai == "unfixed" and "fix" in said):
+        ok, why = False, (f"an AI's own work is in it ({str(said['fix'])[:300]}). Look at that" if "fix" in said else
+                          "an AI approved it, not a person. Look at it") + ", then sign it by itself with the password: sign MAP"
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written")
     m = {**m, "signature": None}
@@ -459,9 +465,10 @@ def skipped(what):
     return what.startswith(SKIPPED)
 
 
-def sign_all(folder, seed, pubkey=None):
+def sign_all(folder, seed, pubkey=None, ai="unfixed"):
     """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one) and that
-    looks like a map Cinder's tools make (mapshape).
+    looks like a map Cinder's tools make (mapshape). ai: as for sign_with_seed; one with an AI's own work
+    in it is never signed among others, so that a person sees it.
     Returns [(path, "signed" or why not)]."""
     done = []
     for path, status in unsigned_maps(folder):
@@ -469,7 +476,7 @@ def sign_all(folder, seed, pubkey=None):
             done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
             continue
         try:
-            sign_with_seed(path, seed, pubkey, SIGNABLE)
+            sign_with_seed(path, seed, pubkey, SIGNABLE, ai=ai)
             done.append((path, "signed"))
         except (PermissionError, RuntimeError, OSError, ValueError, TypeError, AttributeError) as e:
             done.append((path, f"not signed: {e}"))      # only this one: the others still get signed
@@ -637,12 +644,12 @@ def main(argv=None):
             del password
         try:
             if a.all:
-                results = sign_all(a.all, seed)
+                results = sign_all(a.all, seed, ai="unfixed" if a.key_store is None else "none")
                 for path, what in results:
                     print(mapshape.shown(f"{path}: {what}"))
                 return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None,
-                           unchecked=a.unchecked)
+                           unchecked=a.unchecked, ai="any" if a.key_store is None else "none")
         except PermissionError as e:
             print(mapshape.shown(e), file=sys.stderr)
             return 1
