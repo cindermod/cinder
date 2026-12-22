@@ -54,6 +54,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | Plugin | Note |
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
+| `customRPC` | Everyone who can see your profile sees this. It shows what you type here and nothing else from your phone. Each account on this phone has its own. Discord’s “Share your activity” has to be on. There are no pictures on phones. |
 | `gameActivityToggle` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
 | `ignoreActivities` | Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own. |
 | `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
@@ -166,6 +167,7 @@ Size is a guess: S small, M medium, L large. "Android" says whether the same con
 | `gateway.events` | M | modules/gateway: where the socket hands over a decoded dispatch. | same |
 | `gateway.rewrite` | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. | same |
 | `activity.hide` | S | stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows. | same |
+| `activity.own` | S | The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps. | same |
 | `gateway.inject` | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. | same |
 | `rest` | S | Discord’s HTTP module. | same |
 | `http.request` | M | Discord’s HTTP module. | same |

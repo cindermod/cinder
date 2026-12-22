@@ -130,7 +130,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("only features there are", info.plugins.flatMap(p => [...p.needs.flat(), ...p.also].filter(f => !ids.has(f))), []);
     const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
     check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste", "vcNarrator"].map(f => need[f]),
-        [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.block", "http.request"], ["cpp"], ["speech"]]);
+        [["menu.message"], ["hook.gifPicker"], ["signin"], ["activity.own"], ["http.block"], ["http.block", "http.request"], ["cpp"], ["speech"]]);
     const phone = await startPhone({ plugins: ["fakeNitro", "alwaysTrust"], client: [] });
     check("one that is left out can't be on, whatever is saved", [phone.status("FakeNitro").state, phone.status("FakeNitro").started], ["never", false]);
     // Paid features, Discord's rollout and other people's DRM.
