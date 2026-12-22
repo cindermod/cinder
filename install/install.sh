@@ -1533,10 +1533,11 @@ do_install() {
    fi
 
    # (an install made some other way is taken over: no install.conf or saved install.sh yet)
-   # (with --channel the user asks for a Discord build too)
-   if [ "$action" = update ] && [ -z "$channel" ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
-      [ "$installed_version" = "$release_build" ] &&
-      { [ -z "$phx_owned" ] || ! pinned_newer; }; then
+   same_cinder=
+   [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
+      [ "$installed_version" = "$release_build" ] && same_cinder=1
+   # (with --channel the user asks for a Discord build too: looked for first)
+   if [ -n "$same_cinder" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! pinned_newer; }; then
       section "Up to date"
       say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
       return 0
@@ -1546,6 +1547,11 @@ do_install() {
    want_phoenix=
    if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && pinned_newer; }; then
       choose_phoenix
+   fi
+   if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
+      section "Up to date"
+      say "  Cinder $release_build is installed, and there is no newer Discord build for it."
+      return 0
    fi
    if [ -z "$mode" ]; then
       if [ -n "$prev_mode" ] && { [ "$action" != install ] || [ -n "$yes" ] || [ "$os" = linux ]; }; then mode=$prev_mode

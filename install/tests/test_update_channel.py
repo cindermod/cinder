@@ -96,6 +96,8 @@ def test_a_channel_asked_for_by_name(tmp_path, had, asked_for, want):
 def test_nothing_older_and_nothing_when_all_is_new(tmp_path):
     assert build(tmp_path, latest=NEWER, phx_version="2.0.200", installed_version="0.9.0+new") == ("Up to date", [])
     assert build(tmp_path, latest=NEWER, phx_version="2.0.500", channel="canary") == ("", ["canary"])
+    (tmp_path / "asked").unlink()
+    assert build(tmp_path, latest=NEWER, phx_version="2.0.500", channel="canary", installed_version="0.9.0+new") == ("Up to date", ["canary"])
 
 
 @pytest.mark.parametrize("had,want", [("pinned", "2.0.250 stable"), ("canary", "2.0.400 canary")])
