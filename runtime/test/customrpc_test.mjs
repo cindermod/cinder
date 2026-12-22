@@ -6,12 +6,13 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map();
-const gets = [];
+const gets = [], slots = new Map();
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
 let held = null;        // when set, the GET's answer waits until release()
 const C = bootCinder({
     now: () => Date.now(), pluginEnabled: () => true, 
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
+    uiSet: (slot, tree) => slots.set(slot, tree),
     rest: (id, method, url) => {
         const answer = () => globalThis.__cinderRestDone(id, "200", JSON.stringify(remote === null ? {} : { settings: remote }), "");
         if (method === "GET" && url === "/users/@me/settings-proto/1") {
@@ -86,5 +87,13 @@ check("a partial update with it: on", activitySharingEnabled(), true);
 update(b64([0x12, 0]), true);
 check("a partial update without it: unchanged", activitySharingEnabled(), true);
 check("kept in the plugin's settings for the next launch", settings.store.activitySharing, true);
+
+// ---- the form: the preview stands below the fields, so typing never moves them
+settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
+C.settingsExpanded("CustomRPC", true);
+await new Promise(r => setTimeout(r, 600));
+const form = [...slots].filter(([k]) => k.startsWith("setting:CustomRPC")).map(([, tree]) => tree).join();
+const lastField = form.indexOf("End Timestamp"), preview = form.indexOf('"s":"My game"');
+check("the preview is drawn, and below the last field", [lastField > 0, preview > lastField], [true, true]);
 
 done();

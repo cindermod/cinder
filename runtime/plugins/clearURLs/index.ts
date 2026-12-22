@@ -148,6 +148,7 @@ export default definePlugin({
         if (rules) {
             this.rules = rules;
             loaded = true;
+            logger.info(`rules loaded, ${rules.length} providers`);
         } else {
             timer = setTimeout(() => this.load(), pause);
             pause = Math.min(pause * 2, LONGEST);
