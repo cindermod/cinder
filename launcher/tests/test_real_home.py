@@ -1,6 +1,8 @@
 """The guard itself: a launcher test can't reach the real Cinder and Discord folders."""
 import os
 import sqlite3
+import subprocess
+import sys
 
 import pytest
 
@@ -23,6 +25,15 @@ def test_the_real_folders_are_refused(name):
                 lambda: os.mkdir(real), lambda: sqlite3.connect(real)):
         with pytest.raises(real_home.RealHome):
             use()
+
+
+def test_the_real_folder_is_guarded_although_the_variable_points_elsewhere():
+    """Somebody redirected LOCALAPPDATA for the tests: that must not open the way to the real one."""
+    code = "import os, real_home; print(real_home.guarded(os.path.join(os.path.expanduser('~'), 'AppData', 'Local', 'Cinder', 'x')), real_home.guarded(os.path.join(os.environ['WAS'], 'Discord', 'x')))"
+    other = os.path.join(real_home.HOME, "elsewhere")
+    env = {**os.environ, "LOCALAPPDATA": other, "WAS": other}
+    r = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=env, cwd=os.path.dirname(os.path.abspath(__file__)))
+    assert r.stdout.split() == ["True", "True"], r.stderr
 
 
 def test_other_folders_are_not(tmp_path):

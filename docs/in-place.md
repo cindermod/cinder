@@ -87,7 +87,7 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 |---|---|---|
 | ready | Patched with a signed map and this Cinder's runtime | Discord starts with Cinder, from its own folder |
 | no map | No signed map for this build | The build is stock. The watcher looks again every hour |
-| held | Cinder's patch was undone twice for this build | The build stays stock and the user is told. "Cinder (try again)" starts over |
+| held | Cinder's patch was undone twice for this build, Windows refuses to start the patched `Discord.exe` (an antivirus, Smart App Control), or something removed it | The build stays stock and the user is told. "Cinder (try again)" starts over |
 | busy | Discord is running, or a file is in use | Nothing is changed. The watcher or the next start does it |
 | blocked | Another program's `vpcore.dll` or `vp-symbols.json` is in the way | Cinder asks whether to rename it. Without a yes, Discord starts without Cinder and the file stays |
 | broken | A file is neither stock nor Cinder's, or can't be undone | Everything else goes back to stock. Cinder asks before it downloads Discord's files again. Also when `Discord.exe` is gone, for example after an antivirus |
@@ -98,6 +98,8 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 - **One start at a time works on Discord.** In place there is only one Discord folder, so only the start that holds `launcher.lock` changes it or opens Discord from it, also after the crash question and when the launcher itself failed. A start that comes while Cinder's own update is patching Discord leaves a wish in `launcher-state.json` (`open_after`), and the update opens Discord when it is done. A wish is good for 15 minutes; if the update was killed, the watcher's next build carries it out.
 - **Discord may update itself in the middle of a start.** Before Cinder starts a build or calls it broken, it looks again which build is the current one, and begins again with the new one.
 - **After two crashes at start** Cinder asks before it patches anything. "Without Cinder" holds until Discord or Cinder changes: neither a start nor the watcher patches that build again.
+- **After patching, Cinder checks that Windows lets the new `Discord.exe` start,** by making a process that never runs. If not, the stock files go back at once, before anybody clicks Discord's own shortcut.
+- **Only x64.** The signed maps are for Discord's x64 build. Its ARM64 build is left alone.
 - **Unchanged builds aren't hashed again.** `launcher-state.json` keeps the size, time and file ID of each file.
 - **Undone twice:** the launcher remembers that a build was fully patched. If it no longer is, something else changed it. A run of Cinder's own that was cut short doesn't count.
 - **A second copy of the unpatch record** is in `%LOCALAPPDATA%\Cinder\unpatch`. It goes back into the build folder when the one there is lost, so undoing works offline.
@@ -109,6 +111,30 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 
 The access-gate patch is not in the signed maps, so an in-place install never has it. Today's uninstallers don't call `--unpatch` yet; that comes with the installer part, before any installer can turn in-place on.
 
+### Discord's updates
+
+`launcher/discord_updates.py` has the rules, and the sign-in watcher follows them. Discord's updater runs inside the open client and takes a lock on its database (`installer.db`) before it does anything, because two updaters must never work at once. In place, the watcher holds that same lock:
+
+- **Nothing in the file changes,** others can still read it, and the lock is gone as soon as the watcher ends, however it ends.
+- **By default the updater waits.** The watcher asks Discord's public feed every 15 minutes and, for a new build, looks for a signed map every hour.
+- **There is a map:** the updater may go on. The watcher notices the new build within seconds and patches it as soon as Discord is closed.
+- **There is none:** a window asks once: update now, skip this update, or update and uninstall Cinder. `Cinder.exe --discord-update now|skip|uninstall` gives the same answer later.
+
+Nobody is held on an old Discord for long:
+
+| When | Then |
+|---|---|
+| The update is skipped | Asked again after 14 days, or when an even newer build is out. It ends when Cinder supports the build |
+| The window is closed without an answer | It comes back a day later. After 3 days without an answer Discord updates |
+| The feed doesn't answer for 3 days | Discord updates by itself |
+| Cinder is gone, or in-place is off | Discord updates by itself |
+
+`--doctor` names an update that is held back. The installer's own question about new builds (`-CheckUpdate`) isn't asked in place.
+
+If Discord updates itself and is opened before Cinder could get the new build ready, it runs without Cinder that once. The watcher says so, and says when the build is ready.
+
+**Not seen with a real Discord yet:** how Phoenix and the classic app behave when they start while the lock is held.
+
 ### Shortcuts, sign-in, links and login
 
 In place, these belong to Discord. Cinder doesn't take them over, so there is less to put back later.
@@ -118,7 +144,7 @@ In place, these belong to Discord. Cinder doesn't take them over, so there is le
 - **`discord://` links** go to Discord's own exe, which registers itself for them at every start.
 - **Shortcuts that an older Replace install took over** go back to Discord when somebody switches to in place (part of the installer step).
 
-**Still to do before any installer may turn in-place on:** the crash question above only works for a Discord that `Cinder.exe` started. The watcher must also notice when a Discord started any other way keeps crashing with Cinder, put the stock files back and say so. It should also say when Discord runs without Cinder after an update.
+**Still to do before any installer may turn in-place on:** the crash question above only works for a Discord that `Cinder.exe` started. The watcher must also notice when a Discord started any other way keeps crashing with Cinder, put the stock files back and say so.
 
 ## Testing with real files
 

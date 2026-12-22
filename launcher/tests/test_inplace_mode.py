@@ -75,6 +75,9 @@ class World:
                         "message_box": lambda text, flags, timeout=None: self.boxes.append(text) or self.answer}.items():
             mp.setattr(cinder, name, v)
         mp.setattr(updater, "process_paths", lambda: self.procs)
+        mp.setattr(cinder.discord_updates, "newest", lambda channel, *a: (_ for _ in ()).throw(OSError("no network")))
+        mp.setattr(cinder, "start_refused", lambda exe: self.refused)
+        self.refused = None
         mp.setattr(mapapply, "default_pubkey", lambda: T.PUB)
         mp.setattr(inplace.os, "fsync", lambda fd: None)
         mp.setattr(mapapply, "find_map", self.find_map)
@@ -960,6 +963,69 @@ def test_the_last_resort_start_is_without_cinder(w, monkeypatch):
     assert "Some of its files are still changed" in w.boxes[-1] and not w.with_cinder[-1]
 
 
+# --- this PC doesn't take the patched Discord.exe
+
+def test_a_patched_exe_that_windows_refuses_is_put_back_at_once(w):
+    """Found out by the watcher right after patching, not when the user clicks Discord's own shortcut."""
+    w.refused = "Windows doesn't let the changed Discord.exe start (blocked)"
+    assert w.run("--build-only") == 0 and w.kind() == "stock"
+    w.refused = None
+    w.run("--build-only")
+    assert w.kind() == "stock", "patched again although it can't start"
+    w.run()
+    assert w.started[-1] == (exe_of(w), "stock") and "doesn't let the changed Discord.exe start" in w.boxes[-1] and w.retry[-1]
+    w.run("--retry")
+    assert w.started[-1] == (exe_of(w), "patched")
+
+
+@pytest.mark.parametrize("code", [225, 4551, 5])
+def test_an_antivirus_that_changes_its_mind_later(w, monkeypatch, code):
+    """225: a virus, it says. 4551: Smart App Control. The start itself is refused."""
+    real = w.start
+
+    def start(exe, args=()):
+        if T.read(exe) != T.STOCK["Discord.exe"]:
+            raise OSError(22, "blocked", exe, code)
+        real(exe, args)
+    monkeypatch.setattr(cinder, "start_detached", start)
+    w.run()
+    assert w.started == [(exe_of(w), "stock")] and len(w.boxes) == 1 and "launcher error" not in w.boxes[0]
+    w.run("--build-only")
+    assert w.kind() == "stock"
+    w.run()
+    assert len(w.started) == 2 and w.kind() == "stock"
+
+
+def test_an_exe_that_was_taken_away_is_not_patched_again(w):
+    w.serve(T.STOCK)
+    w.run()
+    w.damage("exe gone")
+    w.run()                     # Yes: download it again
+    assert w.started[-1] == (exe_of(w), "stock") and "removed the changed Discord.exe" in w.boxes[-1]
+    assert w.run("--build-only") == 0 and w.kind() == "stock"
+
+
+def test_a_discord_for_arm64_is_left_alone(w):
+    pe = b"MZ" + bytes(58) + (64).to_bytes(4, "little") + b"PE\0\0"
+    for machine, yes in ((b"\x64\x86", True), (b"\x64\xaa", False)):
+        T.write(os.path.join(w.home, "x.exe"), pe + machine + bytes(100))
+        assert im._is_x64(os.path.join(w.home, "x.exe")) == yes
+    w.mp.setattr(im, "_is_x64", lambda exe: False)
+    w.run()
+    assert w.started[-1] == (exe_of(w), "stock") and "not x64" in w.boxes[-1]
+
+
+def test_what_is_written_is_on_the_disk_before_it_gets_its_name(w, monkeypatch):
+    """A power cut between the two would leave zeros under the name."""
+    order = []
+    monkeypatch.setattr(os, "fsync", lambda fd: order.append("disk"))
+    real = os.replace
+    monkeypatch.setattr(os, "replace", lambda a, b: (order.append(os.path.basename(b)), real(a, b)))
+    updater.write_json(w.path("x.json"), {"a": 1})
+    cinder.save_state(cinder.load_state(), w.path("y.json"))
+    assert order == ["disk", "x.json", "disk", "y.json"]
+
+
 # --- found in the review of 601c81c9
 
 @pytest.mark.parametrize("lost", ["the record", "all but the second copy of it"])
@@ -1188,7 +1254,7 @@ def test_the_watcher_waits_for_discord_to_close(w, monkeypatch):
     class Stop(Exception):
         pass
 
-    def idle(_):
+    def idle(*_):
         rounds.append(1)
         if len(rounds) == 2:
             w.procs = {}
@@ -1214,7 +1280,7 @@ def test_the_watcher_does_not_retry_a_missing_map_every_round(w, monkeypatch):
     class Stop(Exception):
         pass
 
-    def idle(_):
+    def idle(*_):
         rounds.append(1)
         if len(rounds) == 3:
             now[0] += 3600

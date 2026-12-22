@@ -101,6 +101,8 @@ def write_json(path, obj):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())       # else a power cut can leave zeros under the name
         for i in range(20):
             try:
                 os.replace(tmp, path)
