@@ -7,10 +7,20 @@ rem                       component "MSVC Build Tools for ARM64/ARM64EC (Latest)
 rem                       (Microsoft.VisualStudio.Component.VC.Tools.ARM64); see docs\building.md.
 rem   build.cmd x64-detours   x64 with the ARM64 build's hook layer: out\x64-detours\vpcore.dll, to
 rem                       check that layer builds and links on an x64 machine (not shipped).
+rem   ... dev             (after the target, or alone for x64) keeps the objects and compiles only
+rem                       files whose source or headers changed; without it every file is compiled
+rem                       (releases), in parallel (tools\cl_build.py)
+rem   CINDER_JOBS=N       number of parallel cl processes (default: cores, capped by free memory)
 setlocal
 set VC=C:\Program Files\Microsoft Visual Studio\18\Community\VC
-set TARGET=%~1
-if "%TARGET%"=="" set TARGET=x64
+set TARGET=x64
+set DEVARG=
+:args
+if "%~1"=="" goto args_done
+if /i "%~1"=="dev" (set DEVARG=1) else (set TARGET=%~1)
+shift
+goto args
+:args_done
 set O=out& set HOOKS=minhook& set VCV=vcvars64.bat& set MACHINE=x64
 if /i "%TARGET%"=="x64" goto target_ok
 set O=out\x64-detours& set HOOKS=detours
@@ -20,7 +30,7 @@ rem an ARM64 machine builds natively, an x64 one cross-compiles
 set VCV=vcvarsamd64_arm64.bat
 if /i "%PROCESSOR_ARCHITECTURE%"=="ARM64" set VCV=vcvarsarm64.bat
 if /i "%TARGET%"=="arm64" goto target_ok
-echo usage: build.cmd [x64^|arm64^|x64-detours]
+echo usage: build.cmd [x64^|arm64^|x64-detours] [dev]
 exit /b 2
 :target_ok
 rem CINDER_MSVC_ARM64: an ARM64 MSVC folder outside Visual Studio (bin\Hostx64\arm64, lib\arm64, of
@@ -62,29 +72,34 @@ set QJ=third_party\quickjs
 if %HOOKS%==minhook (set HI=/I%MH%\include) else (set HI=/Iplatform\win_arm64\include /I%DT%)
 if %HOOKS%==detours if not exist %DT%\detours.cpp (echo third_party\detours is missing: git submodule update --init & exit /b 1)
 set CF=/nologo /O2 /MT /EHsc /std:c++20 /c /I. %HI% /Ithird_party\json /I%QJ%
-if exist %O%\obj rmdir /s /q %O%\obj
-rem QuickJS (C) is compiled once into %O%\qjs; delete that folder after updating the submodule.
-if not exist %O%\qjs\quickjs.obj (
+set DEV=
+if defined DEVARG (set DEV=--dev) else if exist %O%\obj rmdir /s /q %O%\obj
+rem QuickJS (C) is compiled into %O%\qjs and reused while its stamp (tools\qjs_stamp.py: the
+rem submodule commit, its sources, the compiler, the flags) still matches; else built again.
+set QF=/nologo /O2 /MT /c /std:c11 /experimental:c11atomics /W0 /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0601
+python tools\qjs_stamp.py check %O%\qjs --ext .obj --compiler cl --flags "%QF%"
+if errorlevel 2 exit /b 1
+if errorlevel 1 (
   mkdir %O%\qjs 2>nul
-  cl /nologo /O2 /MT /c /std:c11 /experimental:c11atomics /W0 /DWIN32_LEAN_AND_MEAN /D_WIN32_WINNT=0x0601 %QJ%\quickjs.c %QJ%\libregexp.c %QJ%\libunicode.c %QJ%\dtoa.c /Fo:%O%\qjs\ >%O%\qjs.log 2>&1 || (type %O%\qjs.log & exit /b 1)
+  cl %QF% %QJ%\quickjs.c %QJ%\libregexp.c %QJ%\libunicode.c %QJ%\dtoa.c /Fo:%O%\qjs\ >%O%\qjs.log 2>&1 || (type %O%\qjs.log & exit /b 1)
+  python tools\qjs_stamp.py write %O%\qjs --ext .obj --compiler cl --flags "%QF%" || exit /b 1
 )
+rem The QuickJS commit, for core\js.cpp's log line and tools\release.py's check.
+python tools\qjs_stamp.py header out\gen\qjs_commit.h --objects %O%\qjs --ext .obj || exit /b 1
 if not exist tools\node_modules\esbuild (pushd tools & call npm install --silent & popd)
 node tools\build_plugins.mjs || exit /b 1
 python tools\embed_js.py || exit /b 1
-for %%d in (core ui) do call :compile %%d || exit /b 1
-for /d %%p in (plugins\*) do call :compile %%p || exit /b 1
-mkdir %O%\obj\gen
-cl %CF% out\gen\js_bundle.cpp /Fo:%O%\obj\gen\ >%O%\obj\cl.log 2>&1 || (type %O%\obj\cl.log & exit /b 1)
-mkdir %O%\obj\hooks
 if %HOOKS%==minhook (
-  cl %CF% %MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde64.c /Fo:%O%\obj\hooks\ >%O%\obj\hooks.log 2>&1 || (type %O%\obj\hooks.log & exit /b 1)
+  set HS=%MH%\src\buffer.c %MH%\src\hook.c %MH%\src\trampoline.c %MH%\src\hde\hde64.c
 ) else (
-  cl %CF% platform\win_arm64\minhook_detours.cpp %DT%\detours.cpp %DT%\modules.cpp %DT%\disasm.cpp %DT%\image.cpp %DT%\creatwth.cpp %DT%\disolx86.cpp %DT%\disolx64.cpp %DT%\disolia64.cpp %DT%\disolarm.cpp %DT%\disolarm64.cpp /Fo:%O%\obj\hooks\ >%O%\obj\hooks.log 2>&1 || (type %O%\obj\hooks.log & exit /b 1)
+  set HS=platform\win_arm64\minhook_detours.cpp %DT%\detours.cpp %DT%\modules.cpp %DT%\disasm.cpp %DT%\image.cpp %DT%\creatwth.cpp %DT%\disolx86.cpp %DT%\disolx64.cpp %DT%\disolia64.cpp %DT%\disolarm.cpp %DT%\disolarm64.cpp
 )
-set OBJS=
-for /r %O%\obj %%f in (*.obj) do call set OBJS=%%OBJS%% "%%f"
-for %%f in (%O%\qjs\*.obj) do call set OBJS=%%OBJS%% "%%f"
-link /nologo /DLL /MACHINE:%MACHINE% /MAP:%O%\vpcore.map /OUT:%O%\vpcore.dll %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >%O%\link.log 2>&1 || (type %O%\link.log & exit /b 1)
+python tools\cl_build.py %DEV% --obj %O%\obj --rsp %O%\obj\objs.rsp --flags "%CF%" core\*.cpp ui\*.cpp plugins\*\*.cpp out\gen\js_bundle.cpp %HS% || exit /b 1
+set OBJS=%O%\qjs\quickjs.obj %O%\qjs\libregexp.obj %O%\qjs\libunicode.obj %O%\qjs\dtoa.obj
+rem x64 links as before (no /MACHINE); ARM64 says so, to fail early on a stray x64 object
+set LM=
+if not %MACHINE%==x64 set LM= /MACHINE:%MACHINE%
+link /nologo /DLL%LM% /MAP:%O%\vpcore.map /OUT:%O%\vpcore.dll @%O%\obj\objs.rsp %OBJS% shell32.lib ole32.lib user32.lib winhttp.lib windowscodecs.lib >%O%\link.log 2>&1 || (type %O%\link.log & exit /b 1)
 echo built %O%\vpcore.dll
 exit /b 0
 
@@ -105,10 +120,3 @@ exit /b 1
 echo The MSVC %MACHINE% build tools were not found (%VCV%).
 if /i "%MACHINE%"=="ARM64" echo Install the Visual Studio component "MSVC Build Tools for ARM64/ARM64EC (Latest)" (Microsoft.VisualStudio.Component.VC.Tools.ARM64), e.g. in an admin terminal: "C:\Program Files (x86)\Microsoft Visual Studio\Installer\setup.exe" modify --installPath "C:\Program Files\Microsoft Visual Studio\18\Community" --add Microsoft.VisualStudio.Component.VC.Tools.ARM64 --quiet --norestart
 exit /b 1
-
-:compile
-if not exist %1\*.cpp exit /b 0
-mkdir %O%\obj\%1
-cl %CF% %1\*.cpp /Fo:%O%\obj\%1\ > %O%\obj\cl.log 2>&1 || (type %O%\obj\cl.log & exit /b 1)
-findstr /c:"warning" %O%\obj\cl.log
-exit /b 0

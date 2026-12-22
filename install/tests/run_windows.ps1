@@ -39,12 +39,16 @@ $runs = [ordered]@{
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     # a patch map named in CINDER_MAP_URL: the log says it is used if it verifies, else the scan
     'win-map'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
+    # killed between Put-App's two renames: app\ is missing, the old Cinder is app.old; it goes back
+    # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
+    'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
     'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
+    'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
@@ -83,6 +87,11 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
+# win-swap-cut's home: home-windows-installed with its app\ moved aside as app.old
+$cutHome = Join-Path $Out 'home-windows-swapcut'
+Remove-Item -LiteralPath $cutHome -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $cutHome -Recurse
+Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
 foreach ($name in $runs.Keys) {
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
@@ -196,6 +205,7 @@ $logWant = [ordered]@{
     'win-update-old'  = @('Phoenix build: Phoenix 2.0.101652 ')
     'win-channel'     = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-no-phoenix'  = @('Phoenix build: Phoenix 2.0.101652 ')
+    'win-swap-cut'    = @('a swap was cut short', '+ move ', 'Cinder           0.8.1+old')
 }
 foreach ($name in 'win-update-old', 'win-no-phoenix') {
     $log = Join-Path $Out "$name.$shellName.log"
