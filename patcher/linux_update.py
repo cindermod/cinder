@@ -351,9 +351,8 @@ def _tick(root, lx, paths, opener, now, tell, request):
     st = U.load_state(paths)
     if st.get("state") in U.UNFINISHED:
         return 0
-    # At the start of Discord: what a download cut short or an old release left goes (never the
-    # stage update.json says is staged).
-    U.clean_stages(paths)
+    # A check interrupted after staging can still have a complete Linux bundle.
+    U.clean_stages(paths, validate=staged_latest)
     # The release manifest is not signed yet, so in mode "notify" a yes counts only for the release
     # it was given for, exactly its build (wanted_for): the one the request names (the Updater page
     # and install.sh send the version and build they showed), or for `cinder --update-now` the one

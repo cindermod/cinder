@@ -798,6 +798,34 @@ def test_the_next_start_cleans_a_download_cut_short():
     assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
+def test_interrupted_check_keeps_only_the_complete_current_build():
+    for damage in (None, "different build", "incomplete"):
+        h = staged_home()
+
+        def stop(url, timeout=60):
+            assert h.state()["state"] == "checking"
+            raise SystemExit("check interrupted")
+
+        try:
+            LU.check(h.paths, h.root, h.lx(), LU.config(h.paths), DISCORD, opener=stop, now=2000)
+        except SystemExit as exc:
+            assert str(exc) == "check interrupted"
+        assert h.state()["state"] == "checking"
+        if damage == "different build":
+            U.save_state(h.paths, dict(h.state(), latest_build="0.15.0+replacement"))
+        elif damage == "incomplete":
+            os.remove(os.path.join(h.paths.stage("0.15.0"), "bundle", "cinder-scan"))
+        os.makedirs(os.path.join(h.paths.updates, ".new-0.16.0"))
+        w = Web()
+        h.tick(w, now=2001)
+        assert not w.asked and not h.runs and h.state()["state"] == "checking"
+        assert _updates(h) == ([] if damage else ["0.15.0"]), damage
+        if not damage:
+            assert LU.staged_latest(h.paths, h.state())
+            h.tick(w, now=2001 + LU.CHECK_EVERY)
+            assert h.state()["state"] == "staged" and w.asked == [BASE + "/manifest.json"]
+
+
 def test_another_check_leaves_an_active_download_alone():
     h = Home("auto")
 
