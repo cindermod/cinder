@@ -1,5 +1,6 @@
 // The entries of plugins in Discord's own menus, drawn with Discord's own rows. The runtime's half is
 // features/lib/menu.js. Entries are asked for once, when the menu opens, and again after a switch in it.
+import { iconOf } from "./picture.js";
 import { ui } from "./ui.js";
 
 const ask = (cinder, target) => {
@@ -47,11 +48,11 @@ function useMenu(cinder, target, close, { path = [], first, once } = {}) {
 }
 
 function rows(cinder, { items, tap }, icons) {
-    const { h, part, icon, Boundary } = ui(cinder);
+    const { h, part, Boundary } = ui(cinder);
     const Row = part("Row"), SwitchRow = part("SwitchRow");
-    const picture = name => { const IconComponent = icon(name); return IconComponent && h(Row.Icon, { IconComponent }); };
+    const picture = (name, svg) => { const IconComponent = iconOf(cinder, { name, svg }); return IconComponent && h(Row.Icon, { IconComponent }); };
     return h(Row.Group, { hasIcons: icons }, items.map((e, i) => {
-        const props = { label: String(e.text || e.label), icon: icons ? picture(e.icon) : undefined, disabled: !!e.disabled, variant: e.danger ? "danger" : "default" };
+        const props = { label: String(e.text || e.label), icon: icons ? picture(e.icon, e.svg) : undefined, disabled: !!e.disabled, variant: e.danger ? "danger" : "default" };
         const row = e.type === "check" && SwitchRow ? h(SwitchRow, Object.assign(props, { value: !!e.checked, onValueChange: () => tap(e) }))
             : h(Row, Object.assign(props, {
                 arrow: e.items ? true : undefined,

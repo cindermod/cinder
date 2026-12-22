@@ -420,7 +420,7 @@
    "calls": [
     "menuAction"
    ],
-   "reactNative": "No hook. A sheet of our own, on long press.",
+   "reactNative": "No hook. A sheet of our own with Discord’s rows, on long press.",
    "size": "S",
    "android": "same"
   },
@@ -670,7 +670,7 @@
     "decodeImage"
    ],
    "calls": [],
-   "reactNative": "No hook. The system’s decoder.",
+   "reactNative": "Nothing. The system’s decoder, which answers at once; see features/image.decode.js.",
    "size": "S",
    "android": "same"
   },
@@ -684,7 +684,7 @@
    "calls": [
     "fileDone"
    ],
-   "reactNative": "No hook. The system’s file and photo picker.",
+   "reactNative": "Nothing. The system’s file and photo picker; the messages are in features/files.pick.js.",
    "size": "S",
    "android": "different",
    "note": "Android has its own picker."
