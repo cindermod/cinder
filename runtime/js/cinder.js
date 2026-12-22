@@ -11,13 +11,34 @@
     // ---- console / logging -------------------------------------------------------------------
     // People share the log when they ask for help. The text of an error can have anything in it: the address that was
     // asked, with what somebody typed, or a piece of the answer. So an error is logged as its kind, a status number and
-    // where in the code it was, never with its text. After the first text of a warning or an error comes what went
-    // wrong: a text or an object there may be a thrown text or an answer, so it is only named.
+    // where in the code it was, never with its text. What the JavaScript engine itself says is always the same few
+    // sentences, so those are logged, in the words of this list and without the name in them: the place in the code
+    // leads to that. After the first text of a warning or an error comes what went wrong: a text or an object there may
+    // be a thrown text or an answer, so it is only named.
+    const REASONS = [
+        [/^cannot read propert.* of (undefined|null)$|^cannot read properties of (undefined|null)/i, m => `cannot read property of ${m[1] ?? m[2]}`],
+        [/^cannot set propert.* of (undefined|null)$|^cannot set properties of (undefined|null)/i, m => `cannot set property of ${m[1] ?? m[2]}`],
+        ...Object.entries({
+            "not a function": /\bnot a function$/, "is not defined": /\bis not defined$/, "is not iterable": /\bnot iterable\b/, "not an object": /\bnot an object$/,
+            "not a constructor": /\bnot a constructor$/, "is read-only": /\bread[- ]only\b|^assignment to constant/i, "used before it was made": /\bnot initialized$|before initialization$/,
+            "too much recursion": /^stack overflow$|^maximum call stack/i, "out of memory": /^out of memory$/, "interrupted": /^interrupted$/, "invalid array length": /^invalid array (length|index)/i,
+            "refers to itself": /^circular reference$|^converting circular/i, "invalid date": /^invalid time value$|^date value is nan$/i, "invalid regular expression": /^invalid regular expression|\bregexp?\b/i,
+        }).map(([words, how]) => [how, () => words]),
+    ];
+    const reasonOf = (name, text) => {
+        for (const [how, words] of REASONS) { const m = how.exec(text); if (m) return words(m); }
+        // What can't be parsed is data: the code itself was compiled long before.
+        return name === "SyntaxError" ? "invalid JSON" : undefined;
+    };
+    // Cinder's own words to the author of a plugin, with nothing in them but what that plugin's code says.
+    const ours = new WeakSet();
+    const mistake = text => { const e = new Error(text); ours.add(e); return e; };
     const errorWords = e => {
-        let name, status, code, stack;
-        try { name = e.name; status = e.status; code = e.code ?? e.body?.code; stack = e.stack; } catch { }
+        let name, status, code, stack, text;
+        try { name = e.name; status = e.status; code = e.code ?? e.body?.code; stack = e.stack; text = e.message; } catch { }
+        const reason = ours.has(e) ? text : typeof text === "string" && /^(Type|Reference|Range|Syntax|Internal)Error$/.test(name) ? reasonOf(name, text) : undefined;
         const where = String(stack ?? "").split("\n").filter(l => /^\s*at /.test(l) && !/https?:/.test(l));
-        return [typeof name === "string" && /^[A-Z]\w{0,40}$/.test(name) ? name : "Error", ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
+        return [typeof name === "string" && /^[A-Z]\w{0,40}$/.test(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
             + (where.length ? `\n${where.join("\n")}` : "");
     };
     const fmt = (a, named) => a instanceof Error ? errorWords(a)
@@ -488,9 +509,9 @@
     // already taken replaces that plugin, stopped first, in its place in the load order.
     let reloading = null;
     function definePlugin(p) {
-        if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
+        if (!p || typeof p.name !== "string") throw mistake("definePlugin: name required");
         const old = byName.get(p.name);
-        if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
@@ -559,7 +580,7 @@
             try { r = runAs(o, fn, self, url, info); } catch (e) { report(`${who} http ${key}`, e); continue; }
             if (r === undefined || r === null) continue;
             if (urlOk(r)) url = r;
-            else report(`${who} http ${key}`, new Error(`not an API path with URL characters only, ignored: ${typeof r === "string" ? JSON.stringify(r.slice(0, 80)) : typeof r}`));
+            else report(`${who} http ${key}`, mistake(`not an API path with URL characters only, ignored (${typeof r})`));
         }
         return url === path ? "" : url;
     }
@@ -667,7 +688,7 @@
         const out = [];
         for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
             const vk = keyVk(b?.key);
-            if (vk < 0) { report(`${p.name} keybinds`, new Error(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
+            if (vk < 0) { report(`${p.name} keybinds`, mistake(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
             out.push([vk, (b.ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0)]);
         }
         return out;
