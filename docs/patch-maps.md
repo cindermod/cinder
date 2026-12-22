@@ -1,8 +1,19 @@
 # Prebuilt patch maps
 
-Part of [#173](https://github.com/cindermod/cinder/issues/173). Today every install runs the patcher's symbol finders locally, which takes minutes. A patch map says exactly what Cinder needs for one Discord build on one platform and arch, so a client can check and apply it in seconds. CI will produce the maps and sign them; a client applies a map only when its signature verifies and the installed build's hashes match.
+A patch map saves setup time by recording what Cinder needs for a particular Discord build.
+Windows and Linux can use a signed map after checking that it matches your installed files.
+If the map is missing, unavailable or fails those checks, Cinder can scan the build locally.
+Some Windows installations always scan locally. The macOS launcher currently does this for
+every new build. You can let setup finish without choosing or downloading a map.
 
-So far this adds the map format, the tools, the entry loader's edits in `build.json`, Ed25519 signing, the client side (local folders and the hosted map tree), the publish step and the live launch gate (`verified`).
+On the [Builds page](https://cinder.inimi.dev/builds), check your operating system, processor
+and Discord channel. **Signed map** means a map is listed for that build. Check the separate
+compatibility rating to see whether features may be missing. On Linux, `cinder --status`
+shows which source the launcher used.
+
+See [After a Discord update](install.md#after-a-discord-update) for the choices you may see
+during setup. The format and verification details below track
+[#173](https://github.com/cindermod/cinder/issues/173).
 
 ## Format 1
 
