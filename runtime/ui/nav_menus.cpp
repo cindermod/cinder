@@ -123,6 +123,8 @@ std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins'
 struct Cache { std::string key; ULONGLONG at = 0; std::vector<Item> items; };
 thread_local Cache t_cache;
 
+bool phoenix_action_ready(const nlohmann::json& j);   // below
+
 const std::vector<Item>& items_for(const Ctx& c) {
     std::string key = std::string(c.nav) + ":" + std::to_string(c.a) + ":" + std::to_string(c.b);
     ULONGLONG now = GetTickCount64();
@@ -140,7 +142,10 @@ const std::vector<Item>& items_for(const Ctx& c) {
         item.icon = it.value("icon", "");
         item.danger = it.value("danger", false);
         item.disabled = it.value("disabled", false);
-        if (it.contains("phoenixAction") && it["phoenixAction"].is_object()) item.phoenix = it["phoenixAction"].dump();
+        if (it.contains("phoenixAction") && it["phoenixAction"].is_object()) {
+            item.phoenix = it["phoenixAction"].dump();
+            if (!phoenix_action_ready(it["phoenixAction"])) item.disabled = true;
+        }
         if (!item.plugin.empty() && !item.id.empty()) t_cache.items.push_back(std::move(item));
     }
     std::vector<std::pair<std::string, NavMenuPatch>> native;
@@ -187,42 +192,51 @@ u64 id_of(const nlohmann::json& j, const char* key) {
 // The request the "Profile" item hands over (seen live on 2.0.101321): kind 2 (a user's profile),
 // Option<GuildId>, Option<ChannelId>, the analytics location as a &'static [&str] (the member
 // list's is ["member list", "guild channel user menu", "context menu"]), the user, a flag.
+// Phoenix's request is an enum of 0x68 bytes, `rest` being what only its larger kinds use. Kind 2 is the same on
+// 2.0.101321, 101652, 101989, 102086 and 102113; the patcher checks it (_check_profile_request).
 struct RustStr { const char* ptr; size_t len; };
-struct ProfileRequest { u64 kind, has_guild, guild, has_channel, channel; const RustStr* from; size_t from_len; u64 user; uint8_t flag; uint8_t pad[7]; };
-static_assert(sizeof(ProfileRequest) == 0x48);
+struct ProfileRequest { u64 kind, has_guild, guild, has_channel, channel; const RustStr* from; size_t from_len; u64 user; uint8_t flag; uint8_t pad[7]; u64 rest[4]; };
+static_assert(offsetof(ProfileRequest, user) == 0x38 && offsetof(ProfileRequest, rest) == 0x48 && sizeof(ProfileRequest) == 0x68);
 const char kFromText[] = "user profile overflow menu";   // Phoenix's own name for that menu
 const RustStr kProfileFrom[] = {{kFromText, sizeof kFromText - 1}};
 
-// The request size user_profile_open expects, in qwords: it copies the request with
-// `mov ecx, N` + `rep movsq` near its start. 9 (0x48) is the layout above; 2.0.101652 and 989 copy
-// 13 (0x68) and renumbered the kinds, so the old request is not handed to those (it would read
-// past it). -1: the copy wasn't found.
-int profile_request_words() {
-    static int words = -2;
-    if (words != -2) return words;
-    words = -1;
-    uint8_t code[0x80];
-    SEH_TRY { memcpy(code, g_fn[PROFILE_OPEN], sizeof code); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return words; }
-    for (size_t i = 0; i + 5 <= sizeof code; i++) {
-        if (code[i] != 0xB9) continue;
+// How many bytes of the request user_profile_open copies: `mov ecx, N` + `rep movsq` (N qwords), or
+// `push N; pop rcx` + `rep movsb` (2.0.101321). -1: not found.
+int profile_request_bytes(const uint8_t* code, size_t size) {
+    for (size_t i = 0; i + 5 <= size; i++) {
         uint32_t n;
-        memcpy(&n, code + i + 1, 4);
-        for (size_t j = i + 5; j + 3 <= sizeof code && j < i + 17; j++)
-            if (code[j] == 0xF3 && code[j + 1] == 0x48 && code[j + 2] == 0xA5) { words = (int)n; return words; }
+        size_t after;
+        uint8_t op;
+        if (code[i] == 0xB9) { memcpy(&n, code + i + 1, 4); after = i + 5; op = 0xA5; }
+        else if (code[i] == 0x6A && code[i + 2] == 0x59) { n = code[i + 1]; after = i + 3; op = 0xA4; }
+        else continue;
+        for (size_t j = after; j + 3 <= size && j < after + 12; j++) {
+            if (op == 0xA5 && code[j] == 0xF3 && code[j + 1] == 0x48 && code[j + 2] == op) return n < 0x1000 ? (int)n * 8 : -1;
+            if (op == 0xA4 && code[j] == 0xF3 && code[j + 1] == op) return (int)n;
+        }
     }
-    return words;
+    return -1;
 }
-// Whether Cinder's 0x48-byte request fits this build's opener (logged once when it doesn't).
+// Whether this build's opener is there and takes Cinder's request (logged once when it doesn't).
 bool profile_request_fits() {
-    int w = profile_request_words();
-    if (w == (int)(sizeof(ProfileRequest) / 8)) return true;
-    static bool told = false;
-    if (!told) {
-        told = true;
-        vp_log("menus: Phoenix's profile request is %d qwords on this build, not Cinder's %d: opening profiles is off",
-               w, (int)(sizeof(ProfileRequest) / 8));
-    }
-    return false;
+    static int fits = -1;
+    if (fits >= 0) return fits == 1;
+    if (!g_fn[PROFILE_OPEN]) return false;
+    uint8_t code[0x80];
+    int n = -1;
+    SEH_TRY { memcpy(code, g_fn[PROFILE_OPEN], sizeof code); n = 0; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { n = -1; }
+    if (n == 0) n = profile_request_bytes(code, sizeof code);
+    fits = n == (int)sizeof(ProfileRequest);
+    if (!fits)
+        vp_log("menus: Phoenix's profile request is %d bytes on this build, not Cinder's %d: opening profiles is off",
+               n, (int)sizeof(ProfileRequest));
+    return fits == 1;
+}
+// Whether a phoenixAction can do something here; its item is greyed out otherwise. A profile needs a server and
+// a channel in it: what Phoenix wants to have in a request without them isn't known for certain.
+bool phoenix_action_ready(const nlohmann::json& j) {
+    if (!j.is_object() || j.value("type", "") != "openUserProfile") return false;
+    return id_of(j, "userId") && id_of(j, "guildId") && id_of(j, "channelId") && profile_request_fits();
 }
 
 void run_phoenix_action(const std::string& plugin, const std::string& json) {
@@ -230,11 +244,10 @@ void run_phoenix_action(const std::string& plugin, const std::string& json) {
     std::string type = j.is_object() ? j.value("type", "") : "";
     void* args[3] = {};
     if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
-    if (type == "openUserProfile" && g_fn[PROFILE_OPEN]) {
-        if (!profile_request_fits()) return;
+    if (type == "openUserProfile") {
+        if (!phoenix_action_ready(j)) return;
         u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
-        if (!user) return;
-        ProfileRequest req{2, guild ? 1u : 0u, guild, channel ? 1u : 0u, channel, kProfileFrom, 1, user, 0, {}};
+        ProfileRequest req{2, 1, guild, 1, channel, kProfileFrom, 1, user, 0, {}, {}};
         vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
         ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
         return;
@@ -889,22 +902,8 @@ bool nav_menus_install() {
     return menus > 0;
 }
 
-// Phoenix's full profile of a user, as the user menu's "Profile" item opens it, from a click
-// handler of Cinder's own (a settings page button: its event, window and app, the same three
-// arguments a menu item's click gets). ui/native_page.cpp's credits use it.
-bool nav_user_profile_ready() { return g_fn[PROFILE_OPEN] != nullptr && profile_request_fits(); }
-bool nav_open_user_profile(uint64_t user, void* event, void* window, void* app) {
-    if (!g_fn[PROFILE_OPEN] || !user || !event || !window || !app || !profile_request_fits()) return false;
-    ProfileRequest req{2, 0, 0, 0, 0, kProfileFrom, 1, user, 0, {}};
-    // A menu item's closure gets a Context (its first field the App*), not the App itself:
-    // user_profile_open starts with `mov r14, [r9]` (2.0.101652). A Button's click gets App*, so
-    // hand it a stand-in whose first field is the App.
-    void* cx[4] = {app, nullptr, nullptr, nullptr};
-    SEH_TRY {
-        ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(event, &req, window, cx);
-    } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
-        vp_log("menus: opening the profile of %llu faulted", (unsigned long long)user);
-        return false;
-    }
-    return true;
-}
+// Phoenix's full profile of a user from a click handler of Cinder's own (a settings page button). Not possible
+// yet: such a click gets the App, not the Context a menu item's click gets, and a stand-in for it faulted on
+// 2.0.101652; and there is no server or channel to open it in (phoenix_action_ready).
+bool nav_user_profile_ready() { return false; }
+bool nav_open_user_profile(uint64_t, void*, void*, void*) { return false; }

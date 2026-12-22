@@ -2909,17 +2909,21 @@ def _check_glyphs(img, canvas, painter, size):
                             stores.setdefault(m[2], set()).add((m[1], int(m[3], 16)))
                     if any(set(_GLYPH_FIELDS[size]) <= s for s in stores.values()):
                         makers.add(t)
-                # lea R, [glyphs + size + x]; then for each: movss V, [R]; movss [R - d], V; add R, size
+                # The next glyph's x, copied: lea R, [glyphs + L]; for each: movss V, [R + a]; movss [R + b], V;
+                # add R, size, where L + a is the next one's x (L + b: this one's room's end).
                 for k, y in enumerate(ins):
-                    m = re.fullmatch(rf"(\w+), \[\w+ \+ {size + x_at:#x}\]", y.op_str) if y.mnemonic == "lea" else None
+                    m = re.fullmatch(r"(\w+), \[\w+ \+ (0x[0-9a-f]+)\]", y.op_str) if y.mnemonic == "lea" else None
                     if not m:
                         continue
                     near = [f"{z.mnemonic} {z.op_str}" for z in ins[k + 1:k + 16]]
+                    if f"add {m[1]}, {size:#x}" not in near:
+                        continue
+                    at = rf"\[{m[1]}(?: ([+-]) (\w+))?\]"
                     for load, store in zip(near, near[1:]):
-                        v = re.fullmatch(rf"movss (xmm\d+), dword ptr \[{m[1]}\]", load)
-                        d = re.fullmatch(rf"movss dword ptr \[{m[1]} - (0x[0-9a-f]+)\], {v[1]}", store) if v else None
-                        if d and f"add {m[1]}, {size:#x}" in near:
-                            rooms.add(size + x_at - int(d[1], 16))
+                        a = re.fullmatch(rf"movss (xmm\d+), dword ptr {at}", load)
+                        s = re.fullmatch(rf"movss dword ptr {at}, {a[1]}", store) if a else None
+                        if s and int(m[2], 16) + int((a[2] or "") + (a[3] or "0"), 0) == size + x_at:
+                            rooms.add(int(m[2], 16) + int((s[1] or "") + (s[2] or "0"), 0))
         level = below
     _one(makers, "display name glyph maker")
     if rooms != {_GLYPH_ROOM[size]}:
@@ -7669,13 +7673,128 @@ NATIVE_FALLBACKS = {
 }
 
 
+# A user's profile as Phoenix's request (its kind 2), what ui/nav_menus.cpp's ProfileRequest is: {field: offset}.
+# The request is an enum of 0x68 bytes; the kinds with more in them use the rest.
+_PROFILE_FIELDS = {"server?": 8, "server": 0x10, "channel?": 0x18, "channel": 0x20, "from": 0x28, "from len": 0x30,
+                   "user": 0x38, "flag": 0x40}
+
+
+def _switch_of_kinds(img, ins):
+    """(index of `sub R, 2`, the address its jump table has for kind 2) of a function that switches on a
+    request's kind (kinds from 2; anything below is number 10), or None."""
+    import re
+    import struct
+    for i, y in enumerate(ins):
+        r = re.fullmatch(r"(\w+), 2", y.op_str) if y.mnemonic == "sub" else None
+        near = ins[i + 1:i + 12] if r else []
+        if not any(z.mnemonic == "cmovae" for z in near[:4]) or not any(z.op_str.endswith((", 0xa", "0xa")) for z in near[:2]):
+            continue
+        for k, z in enumerate(near):
+            m = re.fullmatch(r"\w+, dword ptr \[(\w+) \+ \w+\*4\]", z.op_str) if z.mnemonic == "movsxd" else None
+            lea = [x for x in near[:k] if m and x.mnemonic == "lea" and x.op_str.startswith(m[1] + ", [rip ")]
+            if lea:
+                at = re.search(r"rip ([+-]) (\w+)", lea[-1].op_str)
+                table = lea[-1].address + lea[-1].size + int(at[1] + at[2], 0)
+                off = img.rva_to_off(table)
+                return i, table + struct.unpack("<i", bytes(img.data[off:off + 4]))[0]
+    return None
+
+
+def _check_profile_request(img, f):
+    """Refuses user_profile_open unless Phoenix's own code shows the request Cinder makes: f copies 0x68 bytes;
+    the one caller that copies any kind copies kind 2 as _PROFILE_FIELDS; and the one function that reads the
+    kinds hands on (app, user, server?, server, channel?, channel, from, from len) from those fields, after a
+    look at the flag."""
+    import re
+    F, at = _PROFILE_FIELDS, {v: k for k, v in _PROFILE_FIELDS.items()}
+
+    def code(a):
+        return list(img.disasm(*img.func_of(a)))
+
+    own = [f"{y.mnemonic} {y.op_str}" for y in code(f)]
+    words = any(a == "mov ecx, 0xd" for a in own) and any(a.startswith("rep movsq ") for a in own)
+    octets = any(a in ("push 0x68", "mov ecx, 0x68") for a in own) and any(a.startswith("rep movsb ") for a in own)
+    if words == octets:
+        raise Refused("user_profile_open: its request isn't 0x68 bytes")
+
+    def kind_2(ins, start):
+        k = next((k for k, y in enumerate(ins) if y.address == start), None)
+        return ins[k:k + 40] if k is not None else []
+
+    copies = set()
+    for c in {img.func_of(s)[0] for s in _call_sites(img, f)}:
+        ins = code(c)
+        sw = _switch_of_kinds(img, ins)
+        if not sw:
+            continue
+        tag = [m[1] for y in ins[:sw[0]] if (m := re.fullmatch(r"\w+, qword ptr \[(\w+)\]", y.op_str)) and y.mnemonic == "mov"]
+        read, two = set(), False
+        for y in kind_2(ins, sw[1]):
+            if y.mnemonic == "jmp":
+                break
+            m = re.fullmatch(r"\w+, (\w+) ptr \[(\w+) \+ (\w+)\]", y.op_str)
+            # the one the kind was read from, or a copy of its address
+            if m and y.mnemonic in ("mov", "movups") and m[2] not in ("rbp", "rsp"):
+                read.add((m[1], int(m[3], 0)))
+            two = two or (y.mnemonic == "mov" and re.fullmatch(r"qword ptr \[.*\], 2", y.op_str) is not None)
+        want = {("qword", F[n]) for n in F if n not in ("from", "from len", "flag")} | {("xmmword", F["from"]), ("byte", F["flag"])}
+        if not tag or not two or read != want:
+            raise Refused(f"user_profile_open: a user's profile request is copied as {sorted(read)}")
+        copies.add(c)
+    if len(copies) != 1:
+        raise Refused(f"user_profile_open: {len(copies)} callers copy any kind of request, not 1")
+
+    readers = 0
+    ten = rb"(?:[\xb8-\xbf]\x0a\x00\x00\x00|\x6a\x0a[\x58-\x5f])"
+    for m in re.finditer(rb"\x48\x83[\xe8-\xef]\x02" + ten + rb"[\x48-\x4d]\x0f\x43", _text_bytes(img)):
+        try:
+            c = img.func_of(img.text_rva + m.start())[0]
+        except PatchError:
+            continue
+        ins = code(c)
+        sw = _switch_of_kinds(img, ins)
+        base = [int(x[1], 0) for y in ins[:sw[0]] if (x := re.fullmatch(r"\w+, qword ptr \[rbp \+ (\w+)\]", y.op_str))] if sw else []
+        if c in copies or not base:
+            continue                                 # drops and copies take the kind from the request's address
+        reg, stack, flag = {}, {}, False
+        for y in kind_2(ins, sw[1]):
+            if y.mnemonic == "call":
+                break
+            load = re.fullmatch(r"(\w+), qword ptr \[rbp \+ (\w+)\]", y.op_str)
+            store = re.fullmatch(r"qword ptr \[rsp \+ (\w+)\], (\w+)", y.op_str)
+            move = re.fullmatch(r"(\w+), (\w+)", y.op_str)
+            if y.mnemonic == "cmp":
+                flag = y.op_str == f"byte ptr [rbp + {base[-1] + F['flag']:#x}], 0"
+            elif y.mnemonic == "mov" and load:
+                reg[load[1]] = at.get(int(load[2], 0) - base[-1])
+            elif y.mnemonic == "mov" and store:
+                stack[int(store[1], 0)] = reg.get(store[2])
+            elif y.mnemonic == "mov" and move:
+                reg[move[1]] = reg.get(move[2])
+        said = [reg.get(r) for r in ("rdx", "r8", "r9")] + [stack.get(o) for o in (0x20, 0x28, 0x30, 0x38)]
+        if not flag or said != ["user", "server?", "server", "channel?", "channel", "from", "from len"]:
+            raise Refused(f"user_profile_open: a user's profile request is read as {said}")
+        readers += 1
+    if readers != 1:
+        raise Refused(f"user_profile_open: {readers} functions read the request, not 1")
+
+
+# {symbol found by pattern: a check of its code that refuses it}
+NATIVE_CHECKS = {"user_profile_open": _check_profile_request}
+
+
 def _native_symbols():
     """Phoenix functions used by the native settings pages and themes, found by pattern, else by
     their scan in NATIVE_FALLBACKS."""
     def locate(name):
         def find(img):
             try:
-                return pattern_copies(img, name)[0]
+                at = pattern_copies(img, name)[0]
+                if name in NATIVE_CHECKS:
+                    NATIVE_CHECKS[name](img, at)
+                return at
+            except Refused:
+                raise
             except PatchError as e:
                 if name not in NATIVE_FALLBACKS:
                     raise

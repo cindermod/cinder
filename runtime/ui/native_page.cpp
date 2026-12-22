@@ -2203,9 +2203,8 @@ void logs_modal(DivBuf& root) {
 void credit_modal(DivBuf& root, size_t i) {
     const Credit& c = kCredits[i];
     std::vector<FooterButton> buttons;
-    // No "View Profile": Phoenix's profile request grew on 2.0.101652 (user_profile_open copies
-    // 0x68 bytes, kinds renumbered; Cinder's 0x48-byte kind 2 faults there) and Cinder has no way
-    // to open a DM. nav_open_user_profile stays for when the new request layout is known.
+    // No "View Profile": Cinder can open a profile only from a menu item's click
+    // (nav_open_user_profile), and it has no way to open a DM.
     if (c.github) buttons.push_back({pooled(std::string("cinder-credit-gh-") + c.name), "GitHub", BV_PRIMARY, "LinkExternalSmall", action(K_LINK, i, 0)});
     if (c.website) buttons.push_back({pooled(std::string("cinder-credit-web-") + c.name), "Website", BV_SECONDARY, "GlobeEarth", action(K_LINK, i, 1)});
     cinder_modal(root, credit_key(i), c.name, action(K_MODAL_CLOSE, i, M_CREDIT), 440, false, [&](DivBuf& b) {

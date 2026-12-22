@@ -533,8 +533,9 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   (Phoenix keeps them inline); longer ids are cut.
   In these menus an item may carry `phoenixAction` (Cinder only) instead of doing the work in
   `action`: Cinder runs it inside the click, where Phoenix's own functions can be called. So far:
-  `{ type: "openUserProfile", userId, guildId?, channelId? }` opens Phoenix's full profile of that
-  user, in that server when `guildId` is given (as the user menu's "Profile" item does).
+  `{ type: "openUserProfile", userId, guildId, channelId }` opens Phoenix's full profile of that
+  user in that server (as the user menu's "Profile" item does). An item whose `phoenixAction` can't
+  do anything (an id is missing, or this Discord build isn't supported) is greyed out.
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
