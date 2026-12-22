@@ -153,7 +153,7 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
     check(`phone: ${RUNS} random orders of events (seed ${SEED}): the rule holds (${sent} sent, ${cancels} cancelled)`, failures, 0);
 }
 
-// ---- the desktop core: it waits inside the request, can't cancel ----------------------------------
+// ---- the desktop core: it waits inside the request, can't cancel, refuses a message ("{}") --------
 {
     failures = 0;
     const warns = [];
@@ -183,7 +183,7 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
     };
     await bundle([{ ts: PLUGINS }], { imports: BOOT_IMPORTS });
 
-    let sent = 0;
+    let sent = 0, refused = 0;
     for (let run = 0; run < RUNS; run++) {
         log = [];
         const atStart = begin(D, log);
@@ -192,18 +192,25 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
         log.push(key === EDIT ? "edit" : "send");
         const out = D.http(key, path, 0, body);
         if (out === "CANCEL") { fail("cancelled on a host that can't cancel", log); continue; }
+        // refused: "{}", which Discord turns down; only for a cancel or a protecting plugin that failed,
+        // took too long or is owed, and said so
+        if (out === "{}") {
+            refused++;
+            if (!warns.some(w => /refused/.test(w))) fail(`refused without saying why\n    log: ${warns.join(" | ")}`, log);
+            continue;
+        }
+        if (G.cancelledBy.size) fail(`${[...G.cancelledBy].join("+")} cancelled it, and it went out`, log);
+        if (warns.some(w => /can't stop a request yet/.test(w))) fail(`a message went out on a cancel or a failed protection\n    log: ${warns.join(" | ")}`, log);
         sent++;
         if (offNamed) fail(offNamed, log);
         const content = out === "" ? "m" : JSON.parse(out).content;
         for (const n of ALL) for (const st of marks(content, n))
             if (!G.legit[n]?.has(st)) fail(`${n}'s change from start ${st} went out, which wasn't current when it finished (${content})`, log);
         for (const n of atStart.filter(n => GUARDS.has(n) && G.on(n)))
-            // (a cancel the host can't carry out still sends what the protecting plugins did: only
-            // one of them cancelling excuses the ones after it, which were never asked)
-            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)) && ![...G.cancelledBy].some(c => GUARDS.has(c)))
+            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)))
                 fail(`sent without ${n}, which is on, and nothing logged (${content})\n    log: ${warns.join(" | ")}`, log);
     }
-    check(`desktop: ${RUNS} random orders of events (seed ${SEED}): the rule holds (${sent} sent)`, failures, 0);
+    check(`desktop: ${RUNS} random orders of events (seed ${SEED}): the rule holds (${sent} sent, ${refused} refused)`, failures, 0);
 }
 
 // ---- AnonymiseFileNames: uploads asked for, answered or not, abandoned, retried; messages sent and

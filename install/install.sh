@@ -22,7 +22,8 @@
 #                       macOS always uses ~/Applications, where Cinder.app looks)
 #   --yes               no questions, take the defaults
 #   --verbose           show every command
-#   --dry-run           show what would happen, change nothing (downloads go to a temp folder)
+#   --dry-run           show what would happen, change nothing (it still downloads Cinder and, if needed,
+#                       Discord's app, to check them: into a temp folder, and says so first)
 #   --window            Linux: the install in windows (zenity) instead of a terminal: the question,
 #                       a progress window and the result. The cinder-setup package's menu entry runs it
 #
@@ -40,6 +41,7 @@ CINDER_BASE_URL=${CINDER_BASE_URL:-$CINDER_DEFAULT_BASE}
 # 1: offer to download Phoenix from Discord's servers when none is installed (or with --channel).
 DOWNLOAD_PHOENIX_ALLOWED=1
 DISCORD_API=https://discord.com/api/updates/distributions/phoenix/manifests/latest
+CHECK_NET_SECS=10   # what a launcher's --check-update may spend on the network before Discord starts
 
 main() {
    set -u
@@ -149,6 +151,7 @@ cleanup() {
    # --window: a window still up (an error or a signal ended the run)
    [ -n "${win_pid:-}" ] && kill "$win_pid" 2>/dev/null
    [ -n "${win_wait_pid:-}" ] && kill "$win_wait_pid" 2>/dev/null
+   [ -n "${cu_say:-}" ] && kill "$cu_say" 2>/dev/null
    # A step still running (Ctrl-C, or a kill): it runs in the background, where a script's jobs
    # ignore SIGINT, so it would go on installing (and its download, unpack or linux.py with it).
    if [ -n "${step_pid:-}" ]; then
@@ -886,8 +889,34 @@ fetch() {
       return
    fi
    vlog "GET $f_url"
+   if [ -n "${net_by:-}" ]; then   # a launcher waits (do_check_update): retries and all, done by then
+      f_left=$((net_by - $(date +%s)))
+      [ "$f_left" -gt 0 ] || { vlog "no time left for it"; return 1; }
+      if need curl; then
+         by_deadline curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time "$f_left" --retry 2 --retry-max-time "$f_left" -o "$f_dest" "$f_url"
+      else by_deadline wget -q --https-only --timeout="$f_left" --tries=1 -O "$f_dest" "$f_url"; fi
+      return
+   fi
    if need curl; then curl -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --retry 2 -o "$f_dest" "$f_url"
    else wget -q --https-only -O "$f_dest" "$f_url"; fi
+}
+
+# by_deadline COMMAND...: ended at $net_by whatever it does. curl's own limit is per try, and wget's only
+# counts silence. (Not timeout(1): macOS and small systems have none.)
+by_deadline() {
+   "$@" &
+   step_pid=$!   # cleanup ends it too
+   while kill -0 "$step_pid" 2>/dev/null; do
+      if [ "$(date +%s)" -ge "$net_by" ]; then
+         vlog "no answer in time"
+         kill -9 "$step_pid" 2>/dev/null
+         break
+      fi
+      sleep 0.1 2>/dev/null || sleep 1
+   done
+   wait "$step_pid" 2>/dev/null
+   bd_rc=$? step_pid=
+   return "$bd_rc"
 }
 
 # A URL's stand-in under CINDER_FIXTURES (dry run): the URL minus https://; Discord's API by its query.
@@ -969,7 +998,7 @@ load_manifest() {
    check_base
    man=$work/manifest.txt
    fetch "${CINDER_BASE_URL%/}/manifest.txt" "$man" 2>>"$log" ||
-      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt"
+      die "could not download the Cinder manifest from ${CINDER_BASE_URL%/}/manifest.txt${net_by:+ (within $CHECK_NET_SECS s; Discord starts without this check)}"
    grep -q "^cinder	1$" "$man" || die "${CINDER_BASE_URL%/}/manifest.txt is not a Cinder manifest (schema 1)"
    release=$(awk -F'\t' '$1 == "version" { print $2 }' "$man")
    release_build=$(awk -F'\t' '$1 == "build" { print $2 }' "$man")
@@ -1263,15 +1292,15 @@ needs_brotli_venv() {
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
 # brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
-brotli_venv() {
-   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
-}
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
+brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
 brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
+   # (whatever an earlier look at python3 said: a dry run neither makes, uses nor deletes a venv)
+   [ -z "$dry_run" ] || { echo "a dry run sets up no Python venv for brotli" >&2; return 1; }
    bp_venv=$(brotli_venv)
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
@@ -1343,9 +1372,13 @@ install_phoenix() {
          un=$(phoenix_stage "$target")
          mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
       fi
-      unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
-      linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
-      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      if [ -n "$dry_run" ] && needs_brotli_venv; then
+         echo "Discord's package stays packed: a dry run fetches no brotli module"
+      else
+         unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
+         linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
+         printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      fi
       if [ -n "$dry_run" ]; then
          act mkdir -p "$(dirname "$target")"
          act rm -rf "$target.old"
@@ -1527,6 +1560,11 @@ do_install() {
       say "  $g_dot Mode: $mode"
    fi
    [ "$action" = install ] && plain_plan
+   if [ -n "$dry_run" ]; then
+      dl_n=${a_size:-0}
+      script_asset && dl_n=$((dl_n + ${a_size:-0}))
+      dry_downloads "$dl_n"
+   fi
    if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
    if [ -n "$win" ] && [ "$action" = install ]; then
       win_dialog --question "Install Cinder $release?
@@ -1620,9 +1658,9 @@ choose_phoenix() {
    case $line in Latest\ *) pick_channel=$(printf '%s' "$line" | sed 's/^Latest \([a-z]*\):.*/\1/') ;; esac
    discord_url_ok "$pick_url" || die "refusing $pick_url (not Discord's package host)"
    [ -n "$pick_size" ] || pick_size=$(head_size "$pick_url")
-   if ! unbrotli_cmd >/dev/null; then
-      if [ "$os" = macos ]; then cp_h="brew install brotli"; else cp_h=$(pkg_hint brotli); fi
-      die "unpacking Discord's package needs brotli (or node, or on Linux python3): $cp_h"
+   # Linux: python3 can do it, and linux_preflight names that with everything else that is missing.
+   if [ "$os" = macos ] && ! unbrotli_cmd >/dev/null; then
+      die "unpacking Discord's package needs brotli (or node): brew install brotli"
    fi
    if [ "$os" = macos ] && [ -e "$owned_default/Discord.app" ] && [ -z "$phx_owned" ]; then
       die "$owned_default/Discord.app is there and Cinder did not put it there; it stays. Use it with --phoenix, or move it."
@@ -1691,6 +1729,20 @@ plain_plan() {
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
 }
+# dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
+# this run needs it), said before it starts.
+dry_downloads() {
+   [ -n "$dry_run" ] || return 0
+   dd_what=${1:+"Cinder ($(human "$1"))"}
+   if [ -n "$want_phoenix" ]; then
+      dd_size="size unknown"
+      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) dd_size=$(human "$pick_size") ;; esac
+      dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"
+   fi
+   say ""
+   say "  Dry run: this downloads $dd_what into a temporary folder,"
+   say "  checks it and deletes it again. Nothing else on this system changes."
+}
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
 
@@ -1747,6 +1799,9 @@ pkg_hint() {
 # offers to install what is missing through the distribution's package manager (sudo asks for the
 # password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
+   if [ -n "$dry_run" ] && needs_brotli_venv; then
+      say "  would fetch the brotli module from PyPI into a temporary folder, to unpack Discord's package"
+   fi
    pf_missing
    [ -z "$miss" ] && return 0
    preflight_cmds
@@ -2143,7 +2198,19 @@ do_check_update() {
    [ -f "$conf" ] || { say "Cinder is not installed by this script (no $conf); nothing to check."; return 0; }
    [ -z "$other_install" ] || { say "Cinder $installed_version is not installed by this script; nothing to check."; return 0; }
    [ -n "$gui" ] || banner "update check · $os"
+   # A launcher waits for this check before it starts Discord, so the network gets a deadline (the
+   # questions don't). Without an answer the launcher goes on; `cinder --status` shows the note.
+   cu_note=$state_dir/runtime/check-failed
+   if [ -n "${CINDERLAUNCH_CHECKED:-}" ]; then
+      net_by=$(($(date +%s) + CHECK_NET_SECS))
+      [ -d "$state_dir/runtime" ] && [ -z "$dry_run" ] &&
+         printf '%s: could not ask whether a Cinder release supports this Discord (no connection, or no answer within %s s)\n' "$(date '+%Y-%m-%d %H:%M')" "$CHECK_NET_SECS" >"$cu_note"
+      # An answer usually takes no second. When it does, say that something is going on.
+      (sleep 2; gui_note "Getting Discord ready. It opens in a moment.") &
+      cu_say=$!
+   fi
    load_manifest
+   [ -n "$dry_run" ] || rm -f "$cu_note"
    phoenix_leftovers
    find_phoenix
    arch_from_phoenix
@@ -2157,6 +2224,8 @@ do_check_update() {
       phoenix_offers
       offered=$(grep '^Latest' "$offers" | head -n 1 | cut -d'|' -f2)
    fi
+   net_by=
+   [ -z "${cu_say:-}" ] || { kill "$cu_say" 2>/dev/null; cu_say=; }
    target=${offered:-$current}
    [ -n "$target" ] || { say "Could not tell which Discord build is installed."; return 1; }
    if [ "$target" = "$skipped_build" ]; then say "Discord $target: skipped earlier; nothing to do."; return 0; fi
@@ -2233,8 +2302,10 @@ install_offered() {
    step "Unpack and install Phoenix"
    # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
    # can decode the package), so it stops before downloading, not while unpacking.
-   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
+   want_phoenix=1
+   if [ "$os" = linux ]; then linux_preflight; fi
    phoenix_room
+   dry_downloads
    draw_plan "Updating Phoenix"
    get_phoenix 1 2
    end_plan

@@ -37,7 +37,9 @@ The build is incremental, and a rebuild gives the same `libcinder.so` as a clean
 On a 4-core machine a clean build takes about a minute, a rebuild with nothing changed a quarter of a
 second, and touching a header recompiles only the files that include it.
 
-Windows (`runtime\build.cmd`) still rebuilds every object.
+On Windows, `runtime\build.cmd` compiles every file again, several at a time (`CINDER_JOBS=n`, by default
+as many as the cores and free memory allow). `runtime\build.cmd dev` keeps the objects and compiles only
+what changed. Both reuse QuickJS while its sources, the compiler and the flags are the same.
 
 ## Sanitizers: `CINDER_SANITIZE`
 
@@ -96,11 +98,11 @@ for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
 
-`.github/workflows/ci.yml` runs them in three jobs, kept small to save Actions minutes:
-- **tests**, on every PR and push to main: the JS, Python and installer tests (about a minute);
-- **linux-runtime**, on pushes to main and by hand: the Linux build and the C++ tests;
-- **linux-runtime-sanitize**, by hand only (Actions → ci → Run workflow): the same under
-  `CINDER_SANITIZE=address,undefined`.
+`.github/workflows/ci.yml` runs them in three jobs. Until 2027-01-01 it only runs when started by hand
+(Actions → ci → Run workflow), to save Actions minutes, so run the tests yourself before a PR:
+- **tests**: the JS, Python and installer tests (about a minute);
+- **linux-runtime**: the Linux build and the C++ tests;
+- **linux-runtime-sanitize**: the same under `CINDER_SANITIZE=address,undefined`.
 
 Commit titles aren't checked in CI; run `node tools/commit-title.mjs --range origin/main..HEAD`
 before pushing.

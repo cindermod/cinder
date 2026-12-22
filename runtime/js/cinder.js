@@ -41,6 +41,7 @@
         ["http.block", "", "Don’t send an API request"],
         ["http.url", "", "Change the address and query of an API GET request"],
         ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["message.cancel", "composerAtEnter", "Stop a message the user sent before it goes out, the message box kept as it was"],
         ["clipboard", "copy", "Copy text"],
         ["links", "openUrl", "Open a web link"],
         ["navigate", "navigate", "Go to a channel, a message or a profile"],
@@ -51,7 +52,7 @@
         ["menu.message", "", "Entries in the menu of a message"],
         ["menu.user", "", "Entries in the menu of a user"],
         ["menu.channel", "", "Entries in the menu of a channel, thread or group"],
-        ["menu.guild", "", "Entries in the menu of a server"],
+        ["menu.guild", "serverMenus", "Entries in the menu of a server"],
         ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
         ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
         ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
@@ -128,6 +129,12 @@
         listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
+        // The desktop core stops a message at Enter (ui/composer.cpp) only where its hook is in.
+        if (featureState["message.cancel"] === "yes") {
+            let on = false;
+            try { on = N.composerAtEnter() === true; } catch (e) { report("composerAtEnter", e); }
+            featureState["message.cancel"] = on ? "yes" : "no";
+        }
     }
     readHost();
     const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
@@ -135,7 +142,8 @@
     const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
     // A host that lists its features has all of docs/host-contract.md, the answers to __cinder.http
     // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
-    // answers inside a request instead (runJobs, waitIO) and can't stop a request (core/http.cpp).
+    // answers inside a request instead (runJobs, waitIO: waitHere) and can't stop a request
+    // (core/http.cpp); a message that must not go it refuses by its body (refusable).
     const hostFull = () => !!listedStates;
     // windows, macos, linux, ios or android. A host without hostInfo is a desktop core from before
     // it, which ran on Windows only.
@@ -226,6 +234,9 @@
         for (const state of ["no", "missing"]) {
             for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
         }
+        // (what a message check doesn't reach, anywhere: #408)
+        if (p.protects && (p.onBeforeMessageSend || p.onBeforeMessageEdit))
+            lines.push("Not checked: forum posts, threads started with a message, and the text of slash commands");
         return lines;
     }
     const host = {
@@ -300,7 +311,7 @@
 
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
-    const timers = new Map();   // id -> { at, fn, args, every, owner }
+    const timers = new Map();   // id -> { at, fn, args, every, owner, by }
     // Plugins in their start() or stop() call (start hooks and stop hooks included).
     const busy = new Set();
     // A plugin that is off sets no timers: code of it that still runs after its stop() (an async
@@ -311,9 +322,59 @@
         const id = ++timerSeq;
         if (isOff(o)) { console.debug(`[Cinder] plugin ${o} is off: a timer it set after its stop() was not set`); return id; }
         const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
-        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null });
+        // by: the plugin whose code set it (an unowned timer of a shared module it called included)
+        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner });
         N.wake();
         return id;
+    }
+    // Runs the due timers that `keep` accepts, each under its owner, as tick() does; returns ms
+    // until the next of them (-1: none).
+    function runTimers(keep) {
+        const prev = owner;
+        owner = null;
+        let next = -1;
+        try {
+            const now = N.now();
+            for (const [id, t] of [...timers]) {
+                if (!timers.has(id) || !keep(t) || t.at > now) continue;
+                if (t.every) t.at = now + t.every; else timers.delete(id);
+                const where = t.owner ? `${t.owner} timer` : "timer";
+                try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
+            }
+            for (const t of timers.values()) if (keep(t)) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
+        } finally { owner = prev; }
+        return next;
+    }
+    // Waits for v, at most ms, where the host waits inside a request (or at Enter): on Phoenix's
+    // HTTP or UI thread, holding the JS lock, so the JS thread's loop (timers) can't run meanwhile.
+    // Here run its promise jobs, the network answers (waitIO), and the due timers of the plugins in
+    // `of` (and those that code of theirs set through a shared module): a check that waits for a
+    // timer can finish. No other plugin's timer runs here. A wait opened inside one (a timer of
+    // theirs that sends a request) doesn't wait: it gets what is there at once.
+    // { done, ok, value, error }.
+    let waitDepth = 0;
+    function waitHere(v, ms, of = [], slice = 50) {
+        const got = { done: false, ok: false, value: undefined, error: undefined };
+        // (a thenable's then() is its plugin's code: under its owner, so the timers it sets are its)
+        const ask = () => v.then(r => { if (!got.done) Object.assign(got, { done: true, ok: true, value: r }); },
+            e => { if (!got.done) Object.assign(got, { done: true, error: e }); });
+        if (of.length === 1 && of[0]) runAs(of[0], ask); else ask();
+        N.runJobs();
+        if (got.done || waitDepth > 0) return got;
+        const mine = new Set(of.filter(Boolean));
+        const keep = t => t.owner !== null ? mine.has(t.owner) : mine.has(t.by);
+        waitDepth++;
+        try {
+            const until = Date.now() + ms;
+            while (!got.done) {
+                const next = mine.size ? runTimers(keep) : -1;
+                N.runJobs();
+                const left = until - Date.now();
+                if (got.done || left <= 0) break;
+                N.waitIO(Math.max(1, Math.min(slice, left, next >= 0 ? Math.ceil(next) || 1 : slice)));
+            }
+        } finally { waitDepth--; }
+        return got;
     }
     const clearTimer = id => { timers.delete(id); };
     // The ids of the timers `name` owns now.
@@ -1633,8 +1694,11 @@
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
     const guards = f => !!(protects(f[3]) || (typeof f[1]?.cinderProtects === "function" && f[1].cinderProtects()));
-    // Every protecting handler before every ordinary one, of both kinds (stable).
-    const protectFirst = fns => [...fns.filter(guards), ...fns.filter(f => !guards(f))];
+    // Every protecting handler before every ordinary one, of both kinds (stable). Before all of them
+    // a shared module's handler that must come first (MessageEvents' enterSend: what the listeners
+    // at Enter changed, the body as if Phoenix had sent it so).
+    const first = f => f[1]?.cinderFirst === true;
+    const protectFirst = fns => [...fns.filter(first), ...fns.filter(f => !first(f) && guards(f)), ...fns.filter(f => !first(f) && !guards(f))];
     // At the time limit: the protecting plugin, still on, that hasn't finished on this request (at
     // work, or not even started), or null. It counts as failed. One switched off meanwhile doesn't
     // count, neither to hold the request nor to be named. For the handler at work: MessageEvents'
@@ -1670,11 +1734,32 @@
             console.warn(`[${o}] http ${key}: ${why}; not sent, as ${o} protects ${what}`);
             // A toast for a message only (it stays in the box, to send again); a typing or tracking
             // request that is dropped says nothing on screen.
-            if (MESSAGE_KEYS.has(key)) try { if (realFn("toast")) N.toast(`Not sent: ${o} (protects ${what}) ${why}. Try again.`, "failure"); } catch { }
+            if (MESSAGE_KEYS.has(key)) stopToast(key, `${o} (protects ${what}) ${why}`);
+            return true;
+        }
+        if (refusable(key)) {
+            console.warn(`[${o}] http ${key}: ${why}; refused (an empty body, which Discord turns down), as ${o} protects ${what}`);
+            stopToast(key, `${o} (protects ${what}) ${why}`);
             return true;
         }
         console.warn(`[${o}] http ${key}: ${why}; this host can't stop a request yet, so it goes out without ${o}, which protects ${what}`);
         return false;
+    }
+    // A host that can't stop a request (the desktop core) still replaces its body: a message that
+    // must not go is sent as "{}" instead, which Discord answers with an error (400, "Cannot send an
+    // empty message"), so Phoenix shows it as failed, and nothing of it leaves: no text, no reply,
+    // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
+    // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
+    // it wasn't saved. Only these two routes: "{}" means something else everywhere else.
+    const refusable = key => !hostFull() && MESSAGE_KEYS.has(key);
+    const REFUSED = "{}";
+    // What the host gets for a request that must not go: "CANCEL" where it can stop it, else REFUSED.
+    const stopped = () => hostFull() ? "CANCEL" : REFUSED;
+    function stopToast(key, text) {
+        const edit = key === "req:PATCH /channels/:id/messages/:id";
+        try {
+            if (realFn("toast")) N.toast(edit ? `Edit not saved: ${text}. Try again.` : `Not sent: ${text}. Try again.`, "failure");
+        } catch { }
     }
 
     function httpBody(key, path, status, text, asked) {
@@ -1716,6 +1801,8 @@
         info.guardsLeft = fn => { if (!job.over) job.guardsLeft = typeof fn === "function" ? fn : null; };
         // ... and each of its listeners that finished (its plugin's start: owed()).
         info.finished = o => { if (!job.over && o) job.doneBy.set(o, startOf(o)); };
+        // ... and the plugin of a listener that cancelled it (named in the note: httpStep).
+        info.cancelledBy = o => { if (!job.over && o) job.cancelledBy = o; };
         // Every handler gets this one info: what it says can't be changed by one for the next (a path
         // MessageEvents and AnonymiseFileNames read the channel from, the callbacks above).
         for (const k of Object.keys(info)) Object.defineProperty(info, k, { value: info[k], writable: false, enumerable: true, configurable: false });
@@ -1788,18 +1875,18 @@
             let r;
             try { r = runAs(o, fn, self, work, job.info); } catch (e) {
                 report(`${who} http ${job.key}`, e);
-                if (protects(o) && protectFailed(o, job.key, "failed")) return "CANCEL";
+                if (protects(o) && protectFailed(o, job.key, "failed")) return stopped();
                 settled(job, o);
                 continue;
             }
             if (isThenable(r)) {
                 if (hostHas("wait")) {
-                    const got = settleHere(r, `${who} http ${job.key}`);
+                    const got = settleHere(r, `${who} http ${job.key}`, o);
                     // switched off while it worked: left out however it ended; on again: once more
                     if (switchedOff(f)) { idle(job); if (again(job)) job.i--; continue; }
                     if (!got.done || got.failed) {
                         const by = job.running && !gone(job.running) ? job.running[0] : o;
-                        if (protects(by) && protectFailed(by, job.key, got.failed ? "failed" : "took too long")) return "CANCEL";
+                        if (protects(by) && protectFailed(by, job.key, got.failed ? "failed" : "took too long")) return stopped();
                         settled(job, by);
                         keepFinished(job);   // MessageEvents: its listeners that finished still count (info.progress)
                         continue;
@@ -1823,7 +1910,7 @@
         if (job.over) return sofar(job);
         // each one owed: stops it (a host that can stop it), else logged, once
         for (let o; (o = owed(job));) {
-            if (protectFailed(o, job.key, "was switched off and on while it was sent")) return "CANCEL";
+            if (protectFailed(o, job.key, "was switched off and on while it was sent")) return stopped();
             settled(job, o);
         }
         return sofar(job);
@@ -1837,6 +1924,16 @@
         }
         if (r === CANCEL) {
             if (hostFull()) return "CANCEL";
+            // A message (or an edit) that a plugin cancelled: refused, as in Vencord it isn't sent.
+            // The plugin that cancelled is named (MessageEvents: its listener's, info.cancelledBy); a
+            // protecting one that failed has said so already (protectFailed).
+            if (refusable(job.key)) {
+                const by = job.cancelledBy ?? job.fns[job.i]?.[3] ?? null;
+                console.warn(`[${by ?? who}] http ${job.key}: cancelled; refused (an empty body, which Discord turns down)`);
+                if (by) stopToast(job.key, `${by} cancelled it`);
+                idle(job);
+                return REFUSED;
+            }
             // What the handlers before it did stays: the protecting ones ran first, and a cancel the
             // host can't carry out must not send what they kept out (only the canceller's own
             // unfinished changes are dropped).
@@ -1850,16 +1947,13 @@
         return undefined;
     }
 
-    // A promise waited for inside the request (the desktop core): its jobs and network callbacks run
-    // here (runJobs, waitIO). { done, value }; not done after 5 s.
-    function settleHere(v, where) {
-        let value, done = false, failed = false;
-        v.then(r => { value = r; done = true; }, e => { done = failed = true; report(where, e); });
-        N.runJobs();
-        const until = Date.now() + 5000;
-        while (!done && Date.now() < until) N.waitIO(50);
-        if (!done) console.warn(`${where}: no answer within 5 s; left out`);
-        return { done, value, failed };
+    // A promise waited for inside the request (the desktop core): its jobs, network callbacks and
+    // the timers of o, the handler's plugin, run here (waitHere). { done, value }; not done after 5 s.
+    function settleHere(v, where, o) {
+        const got = waitHere(v, 5000, [o]);
+        if (got.done && !got.ok) report(where, got.error);
+        if (!got.done) console.warn(`${where}: no answer within 5 s; left out`);
+        return { done: got.done, value: got.value, failed: got.done && !got.ok };
     }
 
     // {"pending": n} for the host; httpDone(n, ...) follows once, in the order of its queue.
@@ -1947,6 +2041,8 @@
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
         // protects, and what to do when it failed or ran out of time (true: don't send).
         protects, protectFailed, startOf,
+        // A wait inside a request or at Enter that lets the timers of the plugins waited for run.
+        waitHere,
         // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
         // it again, give functions that are gone a stand-in, and start or stop the plugins whose
         // switch that changed.
@@ -2141,13 +2237,52 @@
         hasCommand() { return false; },
 
         // Any text sent from the message box (ui/composer.cpp), before commands: a plugin's
-        // refuseSend(channelId, text) returning true keeps it from being sent (Phoenix clears the box).
+        // refuseSend(channelId, text) returning true keeps it from being sent (the box is kept as it was).
+        // Enter in the message box (ui/composer.cpp, the desktop core): the pre-send listeners that
+        // can run on what was typed (@api/MessageEvents preSend). "CANCEL" keeps it from being sent,
+        // the box as it was, as does "HOLD" (a protecting listener is still checking); "" sends it.
+        preSend(text, channelId) {
+            try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId) : ""; }
+            catch (e) { report("preSend", e); return ""; }
+        },
+        // preSend was cut off (over its time): "true" keeps the message in the box, when a plugin
+        // that protects something has a pre-send listener (with a note to the user).
+        preSendStuck() {
+            try { return typeof this.preSendAtEnterStuck === "function" && this.preSendAtEnterStuck() ? "true" : "false"; }
+            catch (e) { report("preSendStuck", e); return "false"; }
+        },
         refuseSend(text, channelId) {
             for (const p of plugins) {
                 if (!p.started || typeof p.refuseSend !== "function") continue;
                 try {
                     if (runAs(p.name, p.refuseSend, p, channelId, text) === true) return true;
                 } catch (e) { report(`${p.name} refuseSend`, e); }
+            }
+            return false;
+        },
+
+        // A click on a channel in a server's channel list (ui/channel_click.cpp): plugins'
+        // onChannelClick(channel, event). True when one called event.preventDefault().
+        channelClick(channelId, clicks) {
+            if (!plugins.some(p => p.started && typeof p.onChannelClick === "function")) return false;
+            const channel = globalThis.__cinder.channelById?.(channelId) ?? { id: channelId };   // not known yet: no type
+            let prevented = false;
+            const event = { detail: Number(clicks), button: 0, preventDefault() { prevented = true; }, stopPropagation() { } };
+            for (const p of plugins) {
+                if (!p.started || typeof p.onChannelClick !== "function") continue;
+                try { runAs(p.name, p.onChannelClick, p, channel, event); } catch (e) { report(`${p.name} onChannelClick`, e); }
+            }
+            return prevented;
+        },
+
+        // A sticker picked in the sticker picker that Phoenix would send at once (ui/composer_sticker.cpp):
+        // a plugin's stickerToDraft(channelId) returning true puts it in the message box instead.
+        stickerToDraft(channelId) {
+            for (const p of plugins) {
+                if (!p.started || typeof p.stickerToDraft !== "function") continue;
+                try {
+                    if (runAs(p.name, p.stickerToDraft, p, channelId) === true) return true;
+                } catch (e) { report(`${p.name} stickerToDraft`, e); }
             }
             return false;
         },
@@ -2336,17 +2471,8 @@
             // Each call into plugin code sets its owner and puts the previous one back; a call cut
             // off by the time budget (uncatchable) may not have. Nothing runs under an owner here.
             owner = null;
-            const now = N.now();
-            let next = -1;
-            for (const [id, t] of [...timers]) {
-                if (!timers.has(id)) continue;
-                if (t.at <= now) {
-                    if (t.every) t.at = now + t.every; else timers.delete(id);
-                    const where = t.owner ? `${t.owner} timer` : "timer";
-                    try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
-                }
-            }
-            for (const t of timers.values()) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
+            const next = runTimers(() => true);
+            owner = null;
             return next;
         },
     };
