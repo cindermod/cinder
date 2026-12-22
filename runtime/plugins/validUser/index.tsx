@@ -65,7 +65,7 @@ async function fetchUsers(channelId: string, messageId: string, ids: string[]) {
                         await sleep((error.body?.retry_after ?? 1) * 1000);
                         continue;
                     }
-                    logger.warn(`Could not load user ${id}:`, error?.message ?? error);
+                    logger.warn("Could not load a user:", error);
                     (error?.status === 404 ? missing : failed).push(id);
                 }
                 break;
@@ -103,6 +103,7 @@ export default definePlugin({
     description: "Fix mentions for unknown users showing up as '@unknown-user' (hover over a mention to fix it)",
     tags: ["Chat", "Utility"],
     authors: [Devs.Ven, Devs.Dolfies],
+    requires: ["gateway.inject"],
     searchTerms: ["MentionCacheFix"],
 
     contextMenus: {

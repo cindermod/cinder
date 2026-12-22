@@ -1,19 +1,18 @@
-"""The patch map signing key on the map build machine (docs/map-schedule.md).
+"""The stored patch map signing key, for a signer that is not the job that makes maps (docs/map-schedule.md).
 
-    python tools/mappipeline.py key-setup [--key-store PATH]       Inimi, once, on that machine
-    python tools/mappipeline.py sign --all DIR --key-store [PATH]  the scheduled job, unattended
+    python tools/mappipeline.py key-setup [--key-store PATH]       once, by hand, on that machine
+    python tools/mappipeline.py sign --all DIR --key-store [PATH]  without asking for the password
 
-key-setup asks for the map signing
-password without echo, derives the seed exactly as `sign` does (the key of the password),
+key-setup asks for the map signing password without echo, derives the key exactly as `sign` does,
 checks that it gives PUBLIC_KEY in patcher/map_pubkey.py, and stores the seed protected for the
-user running the job; the password is not kept. Nothing prints the seed or the password.
+user who signs; the password is not kept. Nothing prints the seed or the password.
 
 - Windows: a DPAPI blob (CryptProtectData, CurrentUser scope) in
   %LOCALAPPDATA%\\Cinder\\map-signing\\key.dpapi: only that Windows user, on that machine, can open it.
 - Linux and macOS: the seed in base64 in a 0600 file in a 0700 folder,
-  ~/.config/cinder/map-signing/key, owned by the job's own user. load() refuses a file anyone else
+  ~/.config/cinder/map-signing/key, owned by the signer's own user. load() refuses a file anyone else
   can read or that another user owns. Under systemd, LoadCredential=cinder-map-key:<that file>
-  hands it to the job as $CREDENTIALS_DIRECTORY/cinder-map-key, which load() reads first.
+  hands it to the signer as $CREDENTIALS_DIRECTORY/cinder-map-key, which load() reads first.
 """
 import base64
 import ctypes
@@ -40,8 +39,13 @@ def default_path():
     return os.path.join(os.path.expanduser("~"), ".config", "cinder", "map-signing", "key")
 
 
+def note_path():
+    """A key stored elsewhere (--key-store) leaves a note here that this user has one: mapjob.py looks for it."""
+    return default_path() + ".elsewhere"
+
+
 def seed_from_password(password):
-    """The signing seed: the key of the password, as mappipeline.sign_file derives it."""
+    """The signing seed, as mappipeline.sign_file derives it."""
     return hashlib.sha256(password.encode("utf-8")).digest()
 
 
@@ -91,7 +95,7 @@ def dpapi_unprotect(data):
     if not ctypes.windll.crypt32.CryptUnprotectData(ctypes.byref(src), None, None, None, None,
                                                     UI_FORBIDDEN, ctypes.byref(out)):
         raise KeyStoreError("the stored key can't be opened by this Windows user on this machine "
-                            f"(CryptUnprotectData error {ctypes.GetLastError()}): run key-setup as the job's user")
+                            f"(CryptUnprotectData error {ctypes.GetLastError()}): run key-setup as the user who signs")
     return _take(out)
 
 
@@ -115,7 +119,7 @@ def _check_folder(folder):
                             "choose a private folder (nothing was stored)")
 
 
-def _write_private(path, data):
+def write_private(path, data):
     """Write data to path as a 0600 file. A missing folder is made as a new dedicated one (0700, the
     folders above it as usual); an existing one, including the current folder for a bare file name,
     is only checked (_check_folder)."""
@@ -140,18 +144,21 @@ def _write_private(path, data):
 
 def store(seed, path=None, pubkey=None, dpapi=None):
     """Store the seed protected at path (default_path()) after checking it gives the expected key.
-    dpapi: None (on Windows), True or False. Returns the path."""
+    dpapi: None (on Windows), True or False. Returns the path. At another place than default_path() it
+    leaves a note (note_path) that says where, never the key."""
     if public_key(seed) != _expected(pubkey):
         raise KeyStoreError("that password doesn't give the key in patcher/map_pubkey.py: nothing was stored")
     path = path or default_path()
     use_dpapi = (os.name == "nt") if dpapi is None else dpapi
     data = dpapi_protect(seed) if use_dpapi else base64.b64encode(seed) + b"\n"
-    _write_private(path, data)
+    if os.path.realpath(path) != os.path.realpath(default_path()):
+        write_private(note_path(), f"This user has Cinder's map signing key, at {os.path.abspath(path)}\n".encode())
+    write_private(path, data)
     return path
 
 
-def _check_private(path):
-    """Refuse a key file other users could read or replace (POSIX only)."""
+def check_private(path):
+    """Refuse a key file, or another one only this user may write, that other users could read or replace (POSIX only)."""
     if os.name == "nt":
         return
     st = os.stat(path)
@@ -176,8 +183,8 @@ def load(path=None, pubkey=None, dpapi=None, env=None):
         path = path or default_path()
         use_dpapi = (os.name == "nt") if dpapi is None else dpapi
         if not os.path.isfile(path):
-            raise KeyStoreError(f"no stored signing key at {path}: Inimi runs `mappipeline.py key-setup` once")
-        _check_private(path)
+            raise KeyStoreError(f"no stored signing key at {path}: run `mappipeline.py key-setup` once")
+        check_private(path)
     with open(path, "rb") as f:
         data = f.read()
     if use_dpapi:

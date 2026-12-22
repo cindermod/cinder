@@ -7,6 +7,7 @@
 // A second fixture checks the std types Cinder's code uses.
 // Skipped when clang++ is missing, except in CI (CI set), where that fails: CI's tests job installs it.
 // Run: node runtime/test/sehlint_test.mjs
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

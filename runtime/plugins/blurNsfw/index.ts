@@ -165,6 +165,7 @@ export default definePlugin({
     description: "Blur attachments in NSFW channels until hovered",
     tags: ["Privacy", "Appearance"],
     authors: [Devs.Ven],
+    requires: ["gateway.rewrite", "http.response"],
     settings,
 
     shouldBlur(channel?: { id: string; }) {

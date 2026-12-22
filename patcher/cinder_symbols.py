@@ -259,9 +259,10 @@ GROUPS = [
         ("menu_search_result_build", "wm", ""),
         ("context_menu_open", "w", ""),
     ]),
-    ("Channel list: channel names and rows (ui/channel_list.cpp)", [
+    ("Channel list: channel names, rows and clicks (ui/channel_list.cpp, ui/channel_click.cpp)", [
         ("channel_list_label", "w", ""),
         ("channel_list_item", "wm", ""),
+        ("channel_list_click", "w", ""),               # ui/channel_click.cpp
     ]),
     ("Native plugins: each turns off alone (plugins/<name>/native.cpp)", [
         ("slider_new", "w", ""),                       # volumeBooster
@@ -317,6 +318,7 @@ GROUPS = [
         ("tray_icon_load", "w", ""),                   # noSystemBadge
         ("jump_rejection_for_message", "w", ""),       # noUnblockToJump
         ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
+        ("idle_timer_poll", "w", ""),                  # customIdle (its field: idle_timer_ms)
     ]),
     ("Detections (patcher only): must stay a constant false", [
         ("client_mods_false", "w", ""),
@@ -357,3 +359,9 @@ def group_of(name):
         if any(d[0] == name for d in ds):
             return heading
     return None
+
+
+def group_title(heading):
+    """A group's short name, for reports (`cinder-scan check`, patcher/check.py): its heading up to
+    the first ":" or " (" ("Startup safety", "Plugin element clicks and message rows")."""
+    return heading.split(":")[0].split(" (")[0].strip()

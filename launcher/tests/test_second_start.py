@@ -1,6 +1,7 @@
 """Several starts at once, and the way out of the progress window (#336). Each start is a process of
 its own that runs main() with the real locks, real windows that are never shown and a made-up Discord
 that really runs: like the real one, only one of it stays, and a second one passes its arguments on."""
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import json
 import logging
 import os

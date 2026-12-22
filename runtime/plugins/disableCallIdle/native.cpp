@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // DisableCallIdle: an idle DM call is not left after a few minutes, as Vencord's no-op of web's
 // CallIdleManager idleTimeout.
 //
