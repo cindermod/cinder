@@ -5003,6 +5003,78 @@ def sym_volume_to_slider_position(img):
     return hits.pop()
 
 
+def _forum_getter_pair(calls, is_layout, is_sort):
+    """(layout, sort) from a forum view resolver's three calls: exactly one call of each shape,
+    two different functions, and neither of the shape of the other (one function matching both
+    shapes is no answer: it would be hooked twice). None otherwise."""
+    layout = {c for c in calls if is_layout(c)}
+    sort = {c for c in calls if is_sort(c)}
+    if len(layout) != 1 or len(sort) != 1 or layout & sort:
+        return None
+    return layout.pop(), sort.pop()
+
+
+def _forum_defaults(img):
+    """OverrideForumDefaults: Phoenix's forum default getters (web's channel record
+    getDefaultLayout / getDefaultSortOrder), both (store, channel_id):
+      layout -> u8: 2 (gallery) for a media channel (`cmp word ptr [c + T], 0x10`) or one with the
+                flag 0x400000 (`test dword ptr [c + F], 0x400000`), else default_forum_layout when
+                it is 1 or 2, else 1 (list);
+      sort   -> bool: 1 (date posted) when the same flag is set (`test byte ptr [c + F+2], 0x40`),
+                else default_sort_order (an Option<bool>: `cmp byte ptr [x + O+1], 1` then
+                `and al, byte ptr [x + O]`).
+    The forum view's state resolver calls both, and a third getter (tag "match all"), in a row; it
+    is found two calls down from the forum body (the function naming "forum-grid"). The admin
+    channel settings do not call them (they read the channel's own fields). 0xcd90610 (layout) and
+    0xcd919f0 (sort), resolver 0x113fcd41, on 2.0.101989."""
+    cache = img.__dict__.setdefault("_forum_defaults_cache", {})
+    if cache:
+        return cache
+
+    def small(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return list(img.disasm(b, e)) if b == f and e - b <= 0x100 else None
+
+    def is_layout(f):
+        ins = small(f)
+        return bool(ins) and any(x.mnemonic == "cmp" and x.op_str.startswith("word ptr [") and x.op_str.endswith(", 0x10") for x in ins) \
+            and any(x.mnemonic == "test" and x.op_str.startswith("dword ptr [") and x.op_str.endswith(", 0x400000") for x in ins) \
+            and any((x.mnemonic, x.op_str) == ("mov", "al, 2") for x in ins)
+
+    def is_sort(f):
+        ins = small(f)
+        return bool(ins) and any(x.mnemonic == "test" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 0x40") for x in ins) \
+            and any(x.mnemonic == "cmp" and x.op_str.startswith("byte ptr [") and x.op_str.endswith(", 1") for x in ins) \
+            and any(x.mnemonic == "and" and x.op_str.startswith("al, byte ptr [") for x in ins)
+
+    hits = set()
+    seen = set()
+    for body, _ in funcs_referencing(img, "forum-grid"):
+        for c1 in _callees(img, body):
+            for f in [c1, *_callees(img, c1)]:
+                if f in seen:
+                    continue
+                seen.add(f)
+                ins = small(f)
+                if not ins:
+                    continue
+                calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+                if len(calls) != 3:
+                    continue
+                pair = _forum_getter_pair(calls, is_layout, is_sort)
+                if pair:
+                    hits.add((f, *pair))
+    if len(hits) != 1:
+        raise PatchError(f"forum_default_layout: expected 1 forum view resolver calling both default getters, "
+                         f"found {[tuple(hex(v) for v in h) for h in sorted(hits)]}")
+    resolver, layout, sort = hits.pop()
+    cache.update(resolver=resolver, layout=layout, sort=sort)
+    return cache
+
+
 def _image_link_hide(img):
     """ImageLink: Phoenix's check for hiding a message's text when that text is only the link that
     made its image or gif embed (Discord web's `SimpleEmbedTypes.has(embed.type) &&
@@ -5482,6 +5554,241 @@ _MASKED_LINK_THUNK = [
     ("mov", "rax, rsi"), ("add", "rsp, 0x30"), ("pop", "rsi"), ("ret", "")]
 
 
+def _stack_arg_slots(ins):
+    """The stack argument slots (5 = the first after rcx, rdx, r8, r9) a function reads through
+    rbp, from its prologue: pushes, `sub rsp, N`, `lea rbp, [rsp + K]`; then `[rbp + X]` is
+    the caller's [rsp + X + K - N - 8*pushes - 8] at the call, and slots start at +0x20 there.
+    None when the prologue is not of that form."""
+    pushes, n, k = 0, None, None
+    for x in ins[:16]:
+        if x.mnemonic == "push":
+            pushes += 1
+        elif x.mnemonic == "sub" and x.op_str.startswith("rsp, 0x"):
+            n = int(x.op_str.split(", ")[1], 16)
+        elif x.mnemonic == "lea" and x.op_str.startswith("rbp, [rsp + 0x") and n is not None:
+            k = int(x.op_str.split("+ ")[1].rstrip("]"), 16)
+            break
+    if n is None or k is None:
+        return None
+    slots = set()
+    for x in ins:
+        for m in re.finditer(r"\[rbp \+ (0x[0-9a-f]+)\]", x.op_str):
+            at = int(m.group(1), 16) + k - n - 8 * pushes - 8   # offset from the caller's rsp
+            if at >= 0x20:
+                slots.add(5 + (at - 0x20) // 8)
+    return slots
+
+
+def _sound_play(img):
+    """NotificationVolume: Phoenix's play of a bundled in-app sound on its audio thread
+    (discord-desktop-platform/src/sounds.rs), play(rcx, rdx, r8, volume: f32 in xmm3, play: u8,
+    u64, u64, u8): with `play` set it posts a Play command carrying the volume (`movaps xmm6,
+    xmm3` ... `movss dword ptr [rcx + 0x48], xmm6`, tag 0x8000000000000001) to the audio
+    thread. It is what web's Sound.play is for Vencord's patch: the notification sound (the
+    function naming "notification sound: playing"), the voice sounds (mute, unmute, push to talk:
+    the one naming "voice sound: off"), the play-by-name helper and an async player all call it.
+    The sounds in a call (join, leave) and soundboard sounds go to the voice engine instead, and
+    the incoming call ring has its own command to the audio thread.
+    Its four stack arguments are slots 5 to 8 exactly, and every call site sets xmm3 and slots 5, 6
+    and 8, and slot 7 unless slot 6 is 0 (_sound_play_caller_ok), and none past them: a hook can
+    forward all eight as they are. 0x9b7c214 on 2.0.101989."""
+    cache = img.__dict__.setdefault("_sound_play_cache", {})
+    if "v" in cache:
+        return cache["v"]
+    notif = {b for b, _ in funcs_referencing(img, "notification sound: playing")}
+    voice = {b for b, _ in funcs_referencing(img, "voice sound: off")}
+    both = set()
+    for f in notif:
+        both |= _callees(img, f)
+    other = set()
+    for f in voice:
+        other |= _callees(img, f)
+
+    def plays(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        if b != f or e - b > 0x200:
+            return None
+        ins = list(img.disasm(b, e))
+        ops = [(x.mnemonic, x.op_str) for x in ins]
+        # the volume from xmm3, stored as a float, in a Play command
+        ok = ("movaps", "xmm6, xmm3") in ops \
+            and any(m == "movss" and o.startswith("dword ptr [") and o.endswith("], xmm6") for m, o in ops) \
+            and ("movabs", "rax, 0x8000000000000001") in ops
+        return ins if ok else None
+
+    hits = [f for f in sorted(both & other) if plays(f)]
+    fn = _one(hits, "sound_play: the function both the notification and the voice sounds call to play")
+    ins = plays(fn)
+    if _stack_arg_slots(ins) != {5, 6, 7, 8}:
+        raise PatchError(f"sound_play: {fn:#x} does not read exactly stack slots 5 to 8 ({_stack_arg_slots(ins)})")
+    for site in _call_sites(img, fn):
+        b, e = img.func_of(site)
+        ins = list(img.disasm(b, e))
+        targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+        if site in targets or not _sound_play_caller_ok([x for x in ins if x.address < site], targets):
+            raise PatchError(f"sound_play: the call at {site:#x} does not pass a volume in xmm3 and stack slots 5 to 8")
+    cache["v"] = fn
+    return fn
+
+
+_PTR_BYTES = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32, "zmmword": 64}
+
+
+def _sound_play_caller_ok(before, targets=()):
+    """What a call to sound_play (NotificationVolume) must set up: the volume in xmm3 and the four
+    stack arguments, [rsp + 0x20] to [rsp + 0x38] (slots 5 to 8: u8, u64, u64, u8), and nothing past
+    them. before: the caller's instructions up to the call; targets: the addresses its jumps go to.
+    Only the last straight run counts, after any other call (it may change xmm3 and the slots),
+    jump or jump target (what comes before may be only one of the ways to the call).
+    Slots 6 and 7 are a pair the player copies together (a tag and its value): on 2.0.101989 three
+    of the four callers store 0 in slot 6 and leave slot 7 unset, so slot 7 may be missing only when
+    slot 6 is the constant 0. A `setcc` writes a slot too (slot 5 is a sete)."""
+    xmm3, no_value, wrote = False, False, set()   # wrote: the bytes written, from rsp
+    for x in before:
+        if x.address in targets:
+            xmm3, no_value, wrote = False, False, set()
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            xmm3, no_value, wrote = False, False, set()
+            continue
+        if x.op_str.startswith("xmm3, ") and x.mnemonic in ("movaps", "movss"):
+            xmm3 = True
+        m = re.match(r"(\w+) ptr \[rsp \+ (0x[0-9a-f]+|\d+)\](?:, (.+))?$", x.op_str)
+        if not m or m.group(1) not in _PTR_BYTES or x.mnemonic in ("cmp", "test", "bt"):
+            continue
+        if m.group(3) is None and not x.mnemonic.startswith("set"):
+            continue
+        at, size = int(m.group(2), 0), _PTR_BYTES[m.group(1)]
+        wrote |= set(range(at, at + size))
+        if at < 0x30 and at + size > 0x28:
+            no_value = (x.mnemonic, at, size, m.group(3)) == ("mov", 0x28, 8, "0")
+    if not xmm3 or any(b >= 0x40 for b in wrote):
+        return False
+    if not {0x20, 0x38} | set(range(0x28, 0x30)) <= wrote:
+        return False
+    return no_value or set(range(0x30, 0x38)) <= wrote
+
+
+def _last_run(img, site):
+    """The caller's instructions that always run right before the call at site: after its last call,
+    jump or jump target."""
+    b, e = img.func_of(site)
+    ins = list(img.disasm(b, e))
+    targets = {int(x.op_str, 16) for x in ins if x.mnemonic.startswith("j") and x.op_str.startswith("0x")}
+    return _straight_run([x for x in ins if x.address < site], targets, site)
+
+
+def _straight_run(before, targets, site):
+    if site in targets:
+        return []
+    run = []
+    for x in before:
+        if x.address in targets:
+            run = []
+        if x.mnemonic == "call" or x.mnemonic.startswith("j"):
+            run = []
+        else:
+            run.append(x)
+    return run
+
+
+def _stack_float_ok(run, at, end):
+    """Whether run passes a float in the stack slot at [rsp + at] and nothing from [rsp + end] on.
+    The slot's last write must be a movss, or a dword 0 (0.0: a silent sound)."""
+    last = None
+    for x in run:
+        m = re.match(r"(\w+) ptr \[rsp \+ (0x[0-9a-f]+|\d+)\], (.+)$", x.op_str)
+        if not m or m.group(1) not in _PTR_BYTES or x.mnemonic in ("cmp", "test", "bt"):
+            continue
+        a, size = int(m.group(2), 0), _PTR_BYTES[m.group(1)]
+        if a + size > end:
+            return False
+        if a < at + 8 and a + size > at:
+            last = (x.mnemonic, a, size, m.group(3))
+    return last is not None and last[1:3] == (at, 4) and (
+        (last[0] == "movss" and last[3].startswith("xmm")) or last[0::3] == ("mov", "0"))
+
+
+def _ring_command(run):
+    """Whether run makes the ring's command in [rcx]: its tag, 0x8000000000000000, at +0 and its
+    volume, a float, at +0x18, with rcx left pointing at it for the call."""
+    tag, sets = None, {}
+    for x in run:
+        dst, _, src = x.op_str.partition(", ")
+        if dst in ("rcx", "ecx", "cx", "cl"):
+            sets = {}
+        elif dst in ("rax", "eax", "ax", "al"):
+            tag = src if x.mnemonic == "movabs" else None
+        m = re.match(r"\w+ ptr \[rcx(?: \+ (0x[0-9a-f]+|\d+))?\]$", dst)
+        if m and src:
+            sets[int(m.group(1) or "0", 0)] = (x.mnemonic, tag if src == "rax" else src)
+    vol = sets.get(0x18, ("", ""))
+    return sets.get(0) == ("mov", "0x8000000000000000") and vol[0] == "movss" and vol[1].startswith("xmm")
+
+
+def _sound_send(img):
+    """NotificationVolume: Phoenix's send of a command to its sound thread, send(cmd*) (0x9b7cc9d on
+    2.0.101989). sound_play posts its Play through it, and so does the incoming call ring (the
+    function naming "call_ringing_snow_halation"), which makes its own command: tag
+    0x8000000000000000, its volume a float at +0x18. The runtime scales that one volume, by its
+    tag, so the ring must be the only caller that sends it."""
+    ring = _one({b for b, _ in funcs_referencing(img, "call_ringing_snow_halation")}, "sound_send: the call ring")
+    fn = _one({f for f in _callees(img, _sound_play(img)) & _callees(img, ring)
+               if any(_ring_command(_last_run(img, s)) for s in _call_sites(img, f) if img.func_of(s)[0] == ring)},
+              "sound_send: the function the player and the call ring both send with")
+    others = [s for s in _call_sites(img, fn) if img.func_of(s)[0] != ring]
+    for s in others:
+        b, e = img.func_of(s)
+        if any(x.mnemonic == "movabs" and x.op_str.endswith(", 0x8000000000000000") for x in img.disasm(b, e)):
+            raise PatchError(f"sound_send: the caller at {s:#x} may send the ring's command too")
+    if any(not _ring_command(_last_run(img, s)) for s in _call_sites(img, fn) if img.func_of(s)[0] == ring):
+        raise PatchError("sound_send: the ring sends something else too")
+    head = list(img.disasm(*img.func_of(fn)))[:12]
+    if not any(x.mnemonic == "mov" and re.fullmatch(r"qword ptr \[rbp \+ 0x[0-9a-f]+\], rcx", x.op_str) for x in head):
+        raise PatchError(f"sound_send: {fn:#x} does not take the command in rcx")
+    return fn
+
+
+def _voice_sounds(img):
+    """NotificationVolume: the voice engine's bundled sounds, {"play": one-shot, "loop": looped}
+    (0x9b7d674 and 0x9b7bafc on 2.0.101989), both called only by the call sounds actor (the
+    function naming "call sounds: the engine ended the ring"): joining, leaving and the like in a call. The one-shot takes
+    twelve arguments, its volume a float in slot 9; the loop six, its volume a float in slot 5.
+    Every call site must pass that float and nothing past the last slot. The fetched sounds
+    (soundboard, entrance sounds) use another function, which is left alone."""
+    cache = img.__dict__.setdefault("_voice_sounds_cache", {})
+    if cache:
+        return cache
+    actor = _one({b for b, _ in funcs_referencing(img, "call sounds: the engine ended the ring")}, "voice_sounds: the call sounds actor")
+    out = {}
+    for kind, last, slot in (("play", 12, 9), ("loop", 6, 5)):
+        at, end = 0x20 + 8 * (slot - 5), 0x20 + 8 * (last - 4)
+        hits = []
+        for f in _callees(img, actor):
+            try:
+                b, e = img.func_of(f)
+            except PatchError:
+                continue
+            if b != f or e - b > 0x400 or _callers(img, f) != {actor}:
+                continue
+            ins = list(img.disasm(b, e))
+            if _stack_arg_slots(ins) == set(range(5, last + 1)) and _reads_float_slot(ins, slot) \
+                    and all(_stack_float_ok(_last_run(img, s), at, end) for s in _call_sites(img, f)):
+                hits.append(f)
+        out[kind] = _one(hits, f"voice_sounds: the call sounds actor's {kind}")
+    cache.update(out)
+    return cache
+
+
+def _reads_float_slot(ins, slot):
+    """Whether every read of the stack argument `slot` is a movss load."""
+    reads = [x for x in ins if re.search(r"\[rbp \+ 0x[0-9a-f]+\]", x.op_str) and slot in (_stack_arg_slots(ins[:16] + [x]) or ())
+             and slot not in (_stack_arg_slots(ins[:16]) or ())]
+    return bool(reads) and all(x.mnemonic == "movss" and x.op_str.startswith("xmm") for x in reads)
+
+
 def _masked_link_paste(img):
     """NoMaskedUrlPaste: the rich text editor's paste-a-link hook. The editors (the composer, edit
     and the other rich text fields) install it as a trait object; its method masked(out, selection,
@@ -5876,6 +6183,84 @@ def _rip_target(i):
         return None
     d = int(m.group(2), 0)
     return i.address + i.size + (d if m.group(1) == "+" else -d)
+
+
+def _pending_sum_parts(ins):
+    """The direct call targets of a small function, in order, when it adds two qwords off its
+    stack (`add r64, qword ptr [rsp + X]`) and saturates the sum to u32 (`mov reg, 0xffffffff`,
+    then `cmovae`); None when it does not."""
+    calls = [int(x.op_str, 16) for x in ins if x.mnemonic == "call" and x.op_str.startswith("0x")]
+    adds = any(x.mnemonic == "add" and x.op_str.startswith("r") and ", qword ptr [rsp + " in x.op_str for x in ins)
+    sat = any(x.mnemonic == "mov" and x.op_str.endswith(", 0xffffffff") for x in ins) \
+        and any(x.mnemonic == "cmovae" for x in ins)
+    return calls if adds and sat else None
+
+
+def _pending_counts(img):
+    """NoPendingCount: Phoenix's badge counts of incoming friend requests and of message requests
+    (web's RelationshipStore.getPendingCount / MessageRequestStore.getMessageRequestsCount).
+
+    The pending friend request count is two store counts added, A(out, store)[+8] +
+    B(out, store)[+8], saturated to u32, and Phoenix inlines that sum where it shows it:
+      friends_row(store) -> u32: the sum alone. The DM list's Friends row (the function naming
+          "dm-friends-link") calls it for its badge; it calls A and B and nothing else.
+      home_total(store) -> u32: the sum plus the low half of message_requests(store), saturated
+          (`add eax, ..` then a cmov to 0xffffffff); it calls A, B and message_requests and
+          nothing else.
+    message_requests(store) returns (requests, spam) in rax:rdx. The DM list's Message Requests
+    row (the function naming "dm-message-requests-link") calls it: the row shows when requests +
+    spam > 0 and its badge is requests. It is not hooked (a C++ hook cannot return rax:rdx, and
+    zeroing it would hide the row); the runtime only calls it, for home_total's own part.
+    0xcb8f8b0, 0xccecba0 and 0xcbc2280 on 2.0.101989 (A 0xcd867d0, B 0xcd8b0c0)."""
+    cache = img.__dict__.setdefault("_pending_counts_cache", {})
+    if cache:
+        return cache
+
+    def small(f):
+        try:
+            b, e = img.func_of(f)
+        except PatchError:
+            return None
+        return list(img.disasm(b, e)) if b == f and e - b <= 0x80 else None
+
+    rows = set()
+    for body, _ in funcs_referencing(img, "dm-friends-link"):
+        for f in _callees(img, body):
+            ins = small(f)
+            calls = _pending_sum_parts(ins) if ins else None
+            if calls and len(calls) == 2 and calls[0] != calls[1]:
+                rows.add((f, calls[0], calls[1]))
+    if len(rows) != 1:
+        raise PatchError(f"pending_friends_row: expected 1 two-count sum called by the Friends row, "
+                         f"found {[tuple(hex(v) for v in r) for r in sorted(rows)]}")
+    row, a, b = rows.pop()
+
+    mr_callees = set()
+    for body, _ in funcs_referencing(img, "dm-message-requests-link"):
+        mr_callees |= _callees(img, body)
+    homes = set()
+    for site in _call_sites(img, a):
+        try:
+            f = img.func_of(site)[0]
+        except PatchError:
+            continue
+        ins = small(f)
+        calls = _pending_sum_parts(ins) if ins else None
+        if not calls or len(calls) != 3 or calls[:2] != [a, b] or calls[2] in (a, b) or calls[2] not in mr_callees:
+            continue
+        after = [x for x in ins if x.address > next(x.address for x in ins if x.mnemonic == "call"
+                                                       and x.op_str == hex(calls[2]))]
+        if any(x.mnemonic == "add" and x.op_str.startswith("eax, e") for x in after) \
+                and any(x.mnemonic.startswith("cmov") for x in after):
+            homes.add((f, calls[2]))
+    if len(homes) != 1:
+        raise PatchError(f"pending_home_total: expected 1 sum of the two counts and the message request count, "
+                         f"found {[tuple(hex(v) for v in h) for h in sorted(homes)]}")
+    home, mr = homes.pop()
+    if row == home:
+        raise PatchError("pending_home_total: the same function as pending_friends_row")
+    cache.update(row=row, home=home, message_requests=mr, a=a, b=b)
+    return cache
 
 
 def _tray_icon_load(img):
@@ -6640,14 +7025,26 @@ SYMBOLS.append(("gif_picker_chat_pick", _gif_paste, "discord.exe"))
 SYMBOLS.append(("gif_tab_new", lambda img: _gif_tab(img)["new"], "discord.exe"))
 SYMBOLS.append(("gif_tab_view_store", lambda img: _gif_tab(img)["view_store"], "discord.exe"))
 SYMBOLS.append(("gif_tab_load_favorites", lambda img: _gif_tab(img)["load"], "discord.exe"))
+# DisableCallIdle: the call idle handler's `cmp rax, 1` on the camp-in-dm answer (an instruction)
+SYMBOLS.append(("voice_call_idle_check", lambda img: _call_idle_check(img), "discord.exe"))
 # styled display names: no patterns, the scan is quick (one source file's functions)
 SYMBOLS.append(("display_name_paint", lambda img: _display_name_paint(img)["painter"], "discord.exe"))
 SYMBOLS.append(("display_name_glyphs", lambda img: _display_name_paint(img)["glyphs"], "discord.exe"))
 SYMBOLS.append(("paint_glyph", lambda img: _display_name_paint(img)["paint_glyph"], "discord.exe"))
 SYMBOLS.append(("paint_glyph_plain", lambda img: _display_name_paint(img)["paint_glyph_plain"], "discord.exe"))
+# NoPendingCount: the friend request badge count, the friends + message requests total, and the
+# message request count (called, not hooked)
+SYMBOLS.append(("pending_friends_row", lambda img: _pending_counts(img)["row"], "discord.exe"))
+SYMBOLS.append(("pending_home_total", lambda img: _pending_counts(img)["home"], "discord.exe"))
+SYMBOLS.append(("message_requests_count", lambda img: _pending_counts(img)["message_requests"], "discord.exe"))
 # NoTypingAnimation: gpui's animation driver, and the return address of the typing dots' call to it
 SYMBOLS.append(("typing_dots_anim", lambda img: _typing_dots(img)["anim"], "discord.exe"))
 SYMBOLS.append(("typing_dots_anim_ret", lambda img: _typing_dots(img)["anim_ret"], "discord.exe"))
+# NotificationVolume: the play of a bundled in-app sound on the audio thread (its volume is scaled)
+SYMBOLS.append(("sound_play", _sound_play, "discord.exe"))
+SYMBOLS.append(("sound_send", _sound_send, "discord.exe"))
+SYMBOLS.append(("voice_sound_play", lambda img: _voice_sounds(img)["play"], "discord.exe"))
+SYMBOLS.append(("voice_sound_loop", lambda img: _voice_sounds(img)["loop"], "discord.exe"))
 # ImageLink: the check that hides a message's text when it is only a link to an image or gif
 SYMBOLS.append(("msg_image_link_hide", sym_msg_image_link_hide, "discord.exe"))
 SYMBOLS.append(("msg_image_link_reply", sym_msg_image_link_reply, "discord.exe"))
@@ -6664,6 +7061,123 @@ SYMBOLS.append(("masked_link_download_ret", _masked_link_download_ret, "discord.
 SYMBOLS.append(("masked_link_download_attachment_ret", _masked_link_download_attachment_ret, "discord.exe"))
 # NoSystemBadge: the tray icon loader (its state 1 is the unread icon)
 SYMBOLS.append(("tray_icon_load", _tray_icon_load, "discord.exe"))
+# OverrideForumDefaults: the forum default layout and sort order getters
+SYMBOLS.append(("forum_default_layout", lambda img: _forum_defaults(img)["layout"], "discord.exe"))
+SYMBOLS.append(("forum_default_sort", lambda img: _forum_defaults(img)["sort"], "discord.exe"))
+
+
+# Experiment overrides (core/experiments.cpp): Phoenix's bool experiment evaluator.
+# eval(ctx, def, key, track_exposure) -> bool: without exposure tracking it asks for the account's
+# bucket and answers def->values[bucket] (the values slice at +0/+8, bounds-checked), or the
+# definition's default (+0x38) when there is no bucket or the bucket is held out (a list at
+# +0x20/+0x28); with tracking it does the same through a closure that also logs the exposure.
+# A definition is a static: its name (&'static str) at +0x10/+0x18, a date-shaped experiment id.
+# 2.0.101989: 0xc2859f0, 241 calls, 126 distinct definitions passed as `lea rdx, [def]`.
+# The runtime overrides only the names in EXPERIMENT_OVERRIDES (core/experiment_override.h's
+# kOverrides, the same list: tests/test_experiment_overrides.py checks they agree).
+EXPERIMENT_OVERRIDES = ["2026-11-media-picture-in-picture"]
+_EXPERIMENT_NAME = re.compile(rb"20\d\d-\d\d-[a-z0-9][a-z0-9-]*\Z")
+
+
+def _experiment_defs(img):
+    """{definition rva: name} for every (name, len) slice in .rdata/.data that points at a date-shaped
+    experiment id in .rdata: the definition is the 0x10 bytes before the slice. Experiment name
+    tables (the same slices without a definition around them) come out too; nothing refers to
+    their "definitions", so the evaluator search below never counts them."""
+    if "_experiment_defs_cache" in img.__dict__:
+        return img._experiment_defs_cache
+    rd = img.secs.get(".rdata")
+    out = {}
+    if rd is not None:
+        lo, hi = img.base + rd.VirtualAddress, img.base + rd.VirtualAddress + rd.Misc_VirtualSize
+        d = np.frombuffer(img.data, dtype=np.uint8)
+        delta = rd.PointerToRawData - rd.VirtualAddress
+        for va, a in _qwords(img):
+            ptr, ln = a[:-1], a[1:]
+            idx = np.nonzero((ptr >= lo) & (ptr < hi - 128) & (ln >= 10) & (ln <= 100))[0]
+            if not len(idx):
+                continue
+            off = (ptr[idx] - img.base).astype(np.int64) + delta
+            ok = (d[off] == 0x32) & (d[off + 1] == 0x30) & (d[off + 4] == 0x2D) & (d[off + 7] == 0x2D)
+            for i, o in zip(idx[ok], off[ok]):
+                raw = bytes(img.data[int(o):int(o) + int(ln[i])])
+                if _EXPERIMENT_NAME.match(raw):
+                    out[va + int(i) * 8 - 0x10] = raw.decode()
+    img._experiment_defs_cache = out
+    return out
+
+
+def _call_after(img, site, reg="rdx", limit=10):
+    """The target of the first direct call within `limit` instructions after `site` (a `lea reg,
+    [def]`), if nothing in between writes `reg`; else None."""
+    sub = {"rdx": ("rdx", "edx", "dx", "dl")}[reg]
+    for n, i in enumerate(img.disasm(site, site + 0x60)):
+        if n == 0:
+            if i.mnemonic != "lea" or not i.op_str.startswith(reg + ","):
+                return None
+            continue
+        if n > limit:
+            return None
+        if i.mnemonic == "call":
+            try:
+                return int(i.op_str, 16)
+            except ValueError:
+                return None
+        if i.mnemonic in ("ret", "jmp") or any(i.op_str.startswith(r + ",") for r in sub) and i.mnemonic not in ("cmp", "test"):
+            return None
+    return None
+
+
+def _experiment_eval_shape(img, fn):
+    """Whether fn reads a definition as the evaluator does (see above): the definition (rdx) kept in
+    a register R early, `test r9b, r9b` (track the exposure?), the values slice [R]/[R+8], the
+    held-out list [R+0x20]/[R+0x28] and the default byte at R+0x38."""
+    b, e = img.func_of(fn)
+    if b != fn or e - b > 0x200:
+        return False
+    ins = list(img.disasm(b, e))
+    keep = [i.op_str.split(",")[0] for i in ins[:8] if i.mnemonic == "mov" and i.op_str.endswith(", rdx")
+            and i.op_str.split(",")[0] in ("rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15")]
+    if len(set(keep)) != 1:
+        return False
+    r = keep[0]
+    reads = {i.op_str.split(",", 1)[1].strip() for i in ins if i.mnemonic == "mov"}
+    slots = {f"qword ptr [{r}]", f"qword ptr [{r} + 8]", f"qword ptr [{r} + 0x20]", f"qword ptr [{r} + 0x28]"}
+    default = any(i.mnemonic == "movzx" and i.op_str.endswith(f"byte ptr [{r} + 0x38]") for i in ins) or any(
+        a.mnemonic == "add" and a.op_str == f"{r}, 0x38" and c.mnemonic == "movzx" and c.op_str.endswith(f"byte ptr [{r}]")
+        for a, c in zip(ins, ins[1:]))
+    track = any(i.mnemonic == "test" and i.op_str == "r9b, r9b" for i in ins)
+    return slots <= reads and default and track
+
+
+def sym_experiment_eval_bool(img):
+    """Phoenix's bool experiment evaluator: of the call targets given 20 or more distinct experiment
+    definitions (`lea rdx, [def]` then the call), the one in the evaluator's shape. Every
+    overridable experiment (EXPERIMENT_OVERRIDES) this build defines must be read through it,
+    else the build is refused (the override would not reach it)."""
+    defs = _experiment_defs(img)
+    per = {}
+    for d in defs:
+        for site in img.refs(d):
+            t = _call_after(img, site)
+            if t is not None:
+                per.setdefault(t, set()).add(d)
+    # The bucket lookup (0xc283bb0 on 2.0.101989) gets many definitions too (experiments whose
+    # values are not plain bools are read through it directly): only the evaluator has the shape.
+    many = [t for t, ds in per.items() if len(ds) >= 20]
+    if not many:
+        raise PatchError(f"experiment evaluator: no call target gets 20 or more experiment definitions "
+                         f"({max((len(v) for v in per.values()), default=0)} at most)")
+    fn = _one([t for t in many if _experiment_eval_shape(img, t)], "experiment evaluator (bool)")
+    got = per[fn]
+    for name in EXPERIMENT_OVERRIDES:
+        mine = [d for d, n in defs.items() if n == name and img.refs(d)]
+        if mine and not any(d in got for d in mine):
+            raise PatchError(f"experiment evaluator: {name} is not read through {fn:#x} on this build")
+    return fn
+
+
+SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
 
 
 def _workspace_hooks(img):
@@ -7047,6 +7561,47 @@ def _callees(img, func):
     except PatchError:
         return set()
     return {int(x.op_str, 16) for x in img.disasm(b, e) if x.mnemonic == "call" and x.op_str.startswith("0x")}
+
+
+def _call_idle_check(img):
+    """DisableCallIdle: the check in Phoenix's call idle handler that decides whether an idle DM
+    call is left (web's CallIdleManager idleTimeout, 3 minutes).
+
+    The handler (the function naming "call_idle_disconnect", a method of the call idle manager)
+    asks the experiment "2026-10-camp-in-dm" (location CallIdleManager; its accessor names
+    "CallIdleManager2026-10-camp-in-dm") and leaves the call only when the accessor answers 1:
+    `call accessor; [nop;] cmp rax, 1; jne skip`. The accessor answers 1 for the default and
+    bucket 0, 0 for bucket 1 ("camp in DM") or when there is no config, and the skip path is the
+    handler's normal end. Returns the RVA of that `cmp rax, 1` (48 83 f8 01): the runtime makes
+    its immediate 0x7f while the plugin is on (the accessor never answers that, so the jne is
+    always taken: bucket 1's outcome) and 01 again when it is off. 0xc4e2197 on 2.0.101989
+    (handler 0xc4e1f70, accessor 0xc796890)."""
+    cache = img.__dict__.setdefault("_call_idle_check_cache", {})
+    if "v" in cache:
+        return cache["v"]
+    accessor = _one(sorted({b for b, _ in funcs_referencing(img, "CallIdleManager2026-10-camp-in-dm")}),
+                    "voice_call_idle_check: the camp-in-dm experiment's accessor")
+    handlers = {b for b, _ in funcs_referencing(img, "call_idle_disconnect")}
+    checks = []
+    for h in sorted(handlers):
+        b, e = img.func_of(h)
+        ins = list(img.disasm(b, e))
+        for k, x in enumerate(ins):
+            if x.mnemonic != "call" or x.op_str != hex(accessor):
+                continue
+            nxt = [i for i in ins[k + 1:k + 4] if i.mnemonic != "nop"]
+            if len(nxt) < 2:
+                continue
+            cmp, jne = nxt[0], nxt[1]
+            if bytes(cmp.bytes) != b"\x48\x83\xf8\x01" or jne.mnemonic != "jne":
+                raise PatchError(f"voice_call_idle_check: {h:#x} does not test the accessor's answer with `cmp rax, 1; jne`")
+            target = int(jne.op_str, 16)
+            if not b <= target < e:
+                raise PatchError(f"voice_call_idle_check: {h:#x}'s jne leaves the function")
+            checks.append(cmp.address)
+    v = _one(checks, "voice_call_idle_check: the call idle handler's check of the camp-in-dm answer")
+    cache["v"] = v
+    return v
 
 
 def _lxs(name):
