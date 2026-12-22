@@ -15,7 +15,9 @@ node runtime/test/run_all.mjs portable_plugin
 
 Look for `PASS` and the test name. This runs the actual [example file](index.ts) in Cinder's JavaScript test harness. It never opens Discord. See [the test](example_test.mjs) to follow the inputs and expected results.
 
-To write your own version, create an empty `runtime/plugins/draftPrefix/index.ts`. Open [index.ts](index.ts) beside it and copy one section at a time. The folder uses camelCase. Keep the public name `DraftPrefix` stable because settings are stored under that name.
+Starting your own project? Run `node runtime/tools/new-plugin.mjs MyPlugin` to create a plugin and a matching test. Run `node runtime/test/myPlugin_test.mjs` to check the starter's message signature before changing both files.
+
+To follow along with DraftPrefix, create an empty `runtime/plugins/draftPrefix/index.ts`. Open [index.ts](index.ts) beside it and copy one section at a time. The folder uses camelCase. Keep the public name `DraftPrefix` stable because settings are stored under that name.
 
 1. Copy the imports. `definePlugin` registers the default export, and `definePluginSettings` binds your preferences to the settings page.
 2. Copy the setting definitions. Initially the prefix is off. The selector supplies a label for each choice and a value for your code. Read the value from `settings.store` when handling a send so changes work without restarting.
@@ -30,7 +32,9 @@ Run the same checks against your own copy from the repository root.
 node docs/portable-plugin/example_test.mjs runtime/plugins/draftPrefix/index.ts
 ```
 
-This checks the original name, labels and behavior. Adjust the expectations in a separate test as you change the design. Desktop builds can bundle a plugin in `runtime/plugins`. A phone build also needs a reviewed entry in `runtime/host/plugins.json` on branches that include the phone host. For other installation and reload options see [where plugins live](../writing-plugins.md#where-plugins-live).
+This checks the original name, labels and behavior. Adjust the expectations in a separate test as you change the design. Desktop builds can bundle a plugin in `runtime/plugins`. For installation and reload options see [where plugins live](../writing-plugins.md#where-plugins-live).
+
+**Trying it on a phone** requires a build that includes the phone host and your plugin. This checkout only simulates the phone. On branches that use `runtime/host/plugins.json`, ask the phone maintainers to review your plugin for that list before testing a build.
 
 ## 2. Bring a Vencord plugin over
 
@@ -48,16 +52,18 @@ Start with the behavior the user should see. For example, an outgoing message ch
 
 ## 3. Decide when the plugin can run
 
-Open the [generated feature reference](features.md) and search for `message.send` and `menu.message`. For the exact client in front of you, the host's runtime answer takes precedence over any reference table.
+Open the [generated feature reference](features.md) and search for `message.send` and `menu.message`. Check the spelling carefully. When a host supplies no feature list, the desktop fallback can report `yes` for an unknown ID or a feature it cannot check.
+
+For example, `hostState("menu.message")` returns `"yes"` on the [Linux desktop](../../README.md#linux-early) even though its UI lacks plugin menu items. The simulated Linux test calls the menu code directly. On Linux, use the switch in DraftPrefix settings.
 
 - **Required capabilities** go in `requires`. DraftPrefix needs `message.send` because changing outgoing text is its purpose. Requiring the optional menu as well would turn off a working plugin on clients that can send messages but lack that menu.
 - **Optional capabilities** can disappear. Cinder knows about standard hook and menu fields. For a manual feature check, import `hostHas` or `hostState` from `cinder/host`. A plugin with several entry points can keep working through the ones that remain. A `start()` function also counts as an entry point, so declare anything it depends on.
-- **Choices** for a select belong in the setting's `options` array. The host sees the resulting `choices` with their labels and values. Use `hostHas` for alternatives. A top-level `choices` field would have no effect.
+- **Select settings** use an `options` array. Give each option a display `label` and a `value` for your code. DraftPrefix marks Note as the default with `default: true`.
 - **Protection** is for a real privacy guarantee. A nonempty `protects` string describes what the plugin protects, such as file names. Protective request handlers run first. A cosmetic prefix needs no protection declaration. Leave `required: true` to Cinder's mandatory components. It bypasses the normal availability check.
 
 | Host answer | Behavior |
 |---|---|
-| `yes` | The feature is available. |
+| `yes` | The host reports the feature ready or the fallback assumes it is available. |
 | `starting` | The client is still loading that part. `hostHas` returns true. |
 | `no` | This host does not offer the feature. |
 | `missing` | The host expected it but could not find it on this build. |
@@ -68,7 +74,9 @@ For an ordinary plugin, when a requirement fails or all recognized entry points 
 
 Keep the common case synchronous. A host that answers later gives the request chain **4.5 seconds**. A host that waits inside a request can wait up to **5 seconds** per awaited handler. Hosts with neither facility skip asynchronous answers. A late reply cannot retroactively edit a sent message.
 
-At the deadline, completed changes survive. An unfinished ordinary handler loses its own changes. If a protective handler fails or times out, a host with cancellation support can stop the send. On a host without cancellation, Cinder can log the failure and the message can still go out. If a safety guarantee depends on cancellation, confirm host support before offering it. Do not rely on a remote service completing in time.
+At the deadline, completed changes survive. An unfinished ordinary handler loses its own changes. If a protective handler fails or times out, a host with cancellation support can stop the send. On a host without cancellation, Cinder can log the failure and the message can still go out.
+
+This runtime uses the presence of a feature list (`hostInfo()?.features` from `cinder/host`) to decide whether it can return a cancellation to the host. On the desktop fallback, returning `{ cancel: true }` from a send hook stops later listeners and sends the original text. Read the [cancellation tests](../../runtime/test/cancel_test.mjs) and verify that the target client actually stops delivery before promising that protection.
 
 ## 4. Check the behavior without a client
 
@@ -85,7 +93,8 @@ The feature table is generated from `runtime/host/contract.json`. On a checkout 
 | If you see this | Check first |
 |---|---|
 | The plugin appears disabled | Read the missing feature in settings and compare the exact ID with the reference. |
-| Settings work but the menu is absent | Check `menu.message`. Verify that the feature appears after client startup. |
+| Settings work but the menu is absent | Try the settings switch. Check whether the client displays plugin menu items, especially on Linux. |
+| A Node API is missing in Cinder | QuickJS lacks some Node APIs, including `Intl.DateTimeFormat`. Run the test through `run_all.mjs` to catch this early. |
 | Only the test copy changes | Confirm which file the test imports. A copied plugin is a separate file. |
 | The mock passes and a phone behaves differently | Record OS, architecture, client, build, hook and outcome. Leave account details and message content out of the report. |
 
