@@ -4,12 +4,53 @@
 
 **64 have no recorded live result, 39 have partial evidence and 16 have a live result for the main interaction.** Counts refer to evidence in this snapshot. An undocumented test may have happened. No new live sessions were run for this audit.
 
-## How to schedule the checks
+## Windows Sandbox build 2
 
-1. **Start in a private text channel.** Seed a short message, a link, an attachment, a reply and a reaction. Check settings, message actions and drafts before changing notification preferences.
-2. **Bring in one consenting tester.** Start with pending requests, then accept the DM and compare notification, typing and reply behavior. Finish with a muted voice call. Follow the [shared Windows plan](https://github.com/cindermod/cinder/blob/b4e77bef963f722a45077f2f9c6f47979f72e728/docs/live-session.md) for audio safeguards and reset steps.
-3. **Use a disposable server and accounts.** Test invitations, permissions and moderation features only on fixtures you control. Keep any external services, devices or profile changes for a separate session.
-4. **Record the build, OS, plugin revision, actual result and cleanup.** Recheck the highest-use gaps on both Windows and Linux. If a necessary control is missing, record “blocked” and the build. A pass on one system never certifies another. Older successful checks are labeled with their build where known.
+The tester reported these results on 22 December. The build contained changes outside main. A startup check cannot certify individual features. Count a result only for the revision and behavior observed.
+
+| Change | Observed | Remaining check |
+| --- | --- | --- |
+| [#234 QuickJS](https://github.com/cindermod/cinder/pull/234) · `71a05140` | 122 plugins loaded, zero startup failures or JavaScript errors, 64 hooks active. Sending and editing worked. | Runtime evidence only. Keep the individual checks below. |
+| [#269 Translate](https://github.com/cindermod/cinder/pull/269) · `91496017` | Automatic translation off preserved sends and edits. On translated Spanish into English. Dismiss and disabling both worked. | Repeat on Linux and verify provider outage handling. |
+| [#211 NoUnblockToJump](https://github.com/cindermod/cinder/pull/211) · `an earlier commit` | Sandbox smoke passed. Outside this main snapshot. | On the PR build, jump to an agreed test post from a blocked author and repeat with an ignored author. Confirm both relationships stay unchanged. |
+| [#252 SecretRingToneEnabler](https://github.com/cindermod/cinder/pull/252) · `an earlier commit` | Toggle, selection and restart behavior passed. Outside this main snapshot. | Hear a controlled incoming call with default, enabled and Snow-only settings. Restart after changing Snow-only. |
+| [#279 StickerPaste](https://github.com/cindermod/cinder/pull/279) · `an earlier commit` | Enabled picks became removable drafts without sending. Disabling worked. Outside this main snapshot. | Only in a private test channel approved for immediate sends, pick once while off. Verify normal sending and remove the test post. |
+
+**Call round tracking** · Awaiting the tester’s results for #250, #252 and #256. Keep #256 separate from main. Do not count a planned call as a pass.
+
+## Half-hour rounds
+
+Each row is a separate booking. Allow about five minutes for setup, twenty for the checks, and five for cleanup and recording. Split unfinished checks into a follow-up instead of rushing. Hardware rounds may end early. Use the plugin names to find the individual steps below. Each of the 103 missing or partial results appears in exactly one main round.
+
+Use a disposable server, synthetic posts and consenting test accounts. Start with each plugin off, compare with it on, restore settings and remove test data. Follow the [shared Windows plan](https://github.com/cindermod/cinder/blob/b4e77bef963f722a45077f2f9c6f47979f72e728/docs/live-session.md) for all audio safeguards. Mark missing prerequisites as blocked. Run #211, #252 and #279 separately on their own revisions with the history, call and picker setups respectively.
+
+| Round | Setup and order | Plugins |
+| --- | --- | --- |
+| 01 · First launch and keyboard | Fresh test profile, known build and an empty draft. Restart once to check the loading screen. Avoid installing updates during this round. | Updater, LoadingQuotes, NoF1, Experiments, CharacterCounter, NoMaskedUrlPaste, SendTimestamps |
+| 02 · Send and edit | Private text channel with a reply and one harmless test URL. Start with a baseline ping. Disable each text transform before the next. | ClearURLs, NoReplyMention, TextReplace, BetterFormatting, MessageClickActions, QuickReply, Unindent |
+| 03 · Link previews and images | Seed one public test URL, a suppressed embed, a reply to an image and a short video. Use the same posts for each view. | MessageLinkEmbeds, ImageLink, HideMedia, UnsuppressEmbeds, ReverseImageSearch, PictureInPicture |
+| 04 · Typing and presence | Two accounts in the same private server. Observe each other’s drafts, channel list and DM icons. Clear drafts after each check. | NoTypingAnimation, SilentTyping, TypingIndicator, TypingTweaks, PlatformIndicators, ShowMeYourName |
+| 05 · Requests before DMs | Start with two unrelated test accounts. Seed friend and message requests first, then accept the DM. Test sounds before clearing unread state. Use a disposable inbox. | NoPendingCount, NoSystemBadge, OnePingPerDM, SilentMessageToggle, ReadAllNotificationsButton |
+| 06 · History and replies | Seed old replies, a harmless edit, an ignored test post, delayed message and reactions. Keep the channel open across checks. | MessageLogger, NoBlockedMessages, ValidReply, ValidUser, WhoReacted, MessageLatency, ViewRaw |
+| 07 · Search and navigation | A short channel with a known first post, several replies, and an older timestamp. Use public sample text for search. | BetterSearch, ReplaceGoogleSearch, JumpToTop, DontRoundMyTimestamps, ServerListIndicators, MemberCount |
+| 08 · GIFs and emoji | Saved favorite GIFs, matching favorite and ordinary emoji and a harmless test sticker. Restore picker preferences afterward. | GifPaste, BetterGifPicker, NoServerEmojis, FavoriteEmojiFirst, GreetStickerPicker, FakeNitro |
+| 09 · Files and voice notes | A private channel and small synthetic text, image and audio samples. Inspect filenames from a second test account. Delete uploads afterward. | AddAttachments, AnonymiseFileNames, CopyFileContents, VoiceMessages, VoiceDownload, petpet |
+| 10 · Profiles | Use accounts with roles, a visible test connection, pronouns and a shared group. Check cached and newly opened profiles. | UserMessagesPronouns, AlwaysExpandRoles, CopyUserURLs, MutualGroupDMs, ShowConnections, ViewIcons, AccountPanelServerProfile |
+| 11 · Themes and code | One themed test member and a channel with a fenced code sample. Change one display setting at a time and restore it. | ClientTheme, NoProfileThemes, FakeProfileThemes, ShikiCodeblocks, RoleColorEverywhere |
+| 12 · Voice and call sounds | Two consenting test accounts with a quiet baseline and a controlled output. Check normal and reduced sounds before idle. Finish with the tester leaving the call. | NotificationVolume, CallTimer, UserVoiceShow, VcNarrator, DisableCallIdle |
+| 13 · Volume across restarts | Dedicated muted audio session and approved synced test account only. Follow all safeguards in the shared Windows plan. Skip if monitoring cannot be isolated. | VolumeBooster |
+| 14 · Server roles and permissions | Disposable server with test roles, a restricted empty fixture and a timed-out test account. Do not open restricted content. Check only visible indicators. | BetterRoleContext, PermissionsViewer, ShowHiddenChannels, ShowHiddenThings, ShowTimeoutDuration, ServerInfo |
+| 15 · Server defaults | Disposable server, forum with known sort order, test emoji, a sticker slot and a spare member. Check settings before and after the member joins. | NewGuildSettings, OverrideForumDefaults, ExpressionManager, PauseInvitesForever, CustomCommands |
+| 16 · Friends and devices | Two disposable users, one approved second device and an account with an existing affinity list. Restore the test friendship and sign out of the extra device. | FriendInvites, RelationshipNotifier, ImplicitRelationships, BetterSessions |
+| 17 · External services | Use non-sensitive samples and approved providers. Do not enter real profile details in reviews. Check translation with the test provider offline last. | Translate, ReviewDB, OpenInApp |
+| 18 · Game activity | Approved test game and an observing account. Compare the baseline status, hide or restore the activity, then quit the game. | GameActivityToggle, IgnoreActivities, AutoDNDWhilePlaying, CustomRPC |
+| 19 · Music and idle | Use an approved music session and visible test presence. Leave over ten minutes for an automatic idle transition. Keep custom timers off. | SpotifyControls, SpotifyCrack |
+| 20 · Isolated safety checks | Use a test profile with external navigation blocked, benign fixtures and no personal data. Restore all warnings before leaving. Mark unsupported controls as blocked. | NoTrack, AlwaysTrust, iLoveSpam, BlurNSFW |
+| 21 · VR overlay | Use a paired test headset and a test-only notification. Record blocked if the device or integration is unavailable. | XSOverlay |
+
+Log the OS, Discord and Cinder builds, plugin revision, actual result and cleanup. For each new report, date it and update the matching row, then remove completed checks from the rounds and recount. Keep platform gaps explicit.
+
+## Reading the inventory
 
 The four groups estimate likely reach from how often the underlying Discord action occurs. There is no usage telemetry behind this order. Within each group, missing evidence comes first, then partial results and confirmed interactions. Restore settings after every test. Use synthetic data, start with the plugin off for comparison and remove test posts afterward.
 
