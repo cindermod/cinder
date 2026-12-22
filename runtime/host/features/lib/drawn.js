@@ -9,22 +9,25 @@
 //                                                     place can't show pictures, so their labels come instead.
 //                    forget([key, ...])               it isn't drawn any more
 //   To the client:   answers([[key, answer], ...])    only what changed. null: nothing (any more).
-//                    wanted(yes)                      whether a plugin that is on adds anything here. At first a
-//                                                     client takes it that one does. After false it can forget
-//                                                     all keys and do nothing until it is true again.
+//                    wanted(what)                     whether a plugin that is on adds anything here: true, false,
+//                                                     or a list of the kinds of question (their first word) that
+//                                                     one would answer. At first a client takes it that everything
+//                                                     is wanted. After false it can forget all keys and do nothing
+//                                                     until something is wanted again.
 //
 // drawn(host, answer, wanted): answer(...question) gives the answer, null for nothing, or undefined when it
-// isn't known yet; that is asked again with the next change. wanted() says whether any plugin would answer.
+// isn't known yet; that is asked again with the next change. wanted(plugins) says what to tell the client; plugins:
+// the ones that run.
 import { inWords } from "./text.js";
 
 const LIMIT = 1000;   // keys; the oldest go first. A client that still draws one asks again.
 
 export function drawn(host, answer, wanted = () => true) {
     const asked = new Map();   // key -> { question, onlyWords, sent }
-    let told = true;
+    let told = "true";
     function tell() {
-        const now = !!wanted();
-        if (now !== told) host.send("wanted", told = now);
+        const now = wanted(globalThis.__cinder.plugins.filter(p => p.started)), text = JSON.stringify(now);
+        if (text !== told) { told = text; host.send("wanted", now); }
     }
     function look(keys) {
         const changed = [];
@@ -57,6 +60,6 @@ export function drawn(host, answer, wanted = () => true) {
         // Something plugins show may have changed (features/redraw.js).
         again() { look([...asked.keys()]); tell(); },
         connected: tell,
-        disconnected() { asked.clear(); told = true; },
+        disconnected() { asked.clear(); told = "true"; },
     };
 }

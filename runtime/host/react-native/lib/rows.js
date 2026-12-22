@@ -11,7 +11,8 @@
 //   list.look(exports, info)   for module(): true once both are hooked, false when they aren't as expected
 //   list.add({ wanted(), change(shown, { id, message, record, theme }) })
 //        wanted()   whether there is anything to add at all. While no part wants to, rows aren't touched.
-//        change()   shown: the fields in FIELDS, as Discord made them. Returns the ones that are to be different.
+//        change()   shown: the fields in FIELDS, as Discord made them and the parts before this one changed them.
+//                   Returns the ones that are to be different.
 //   list.again(ids)            draw the rows of these messages again
 //   list.ask()                 a part has begun to want something: change() runs for every row there is
 import { messageOf } from "./message.js";
@@ -59,7 +60,7 @@ function create(cinder) {
         const next = Object.assign({}, row.before);
         for (const part of parts) {
             if (!part.wanted()) continue;
-            try { Object.assign(next, part.change(row.before, row)); } catch (e) { cinder.report("row"); }
+            try { Object.assign(next, part.change(next, row)); } catch (e) { cinder.report("row"); }
         }
         Object.assign(data, next);
         return true;

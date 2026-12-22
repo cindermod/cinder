@@ -5,13 +5,17 @@
 //                                 called while drawing. A new key or question goes to the plugins together
 //                                 with the others of this moment; its answer comes with the callback.
 //                                 The same objects in the question cost nothing, so keep them.
+//   names.last(key)               the last answer, without asking.
 //   names.wanted                  false while no plugin that is on adds anything: then don't do anything at all.
-//   drawn(cinder, changed, { started, onlyWords })
+//   names.wants(kind)             the same for one kind of question, where a feature has several.
+//   drawn(cinder, changed, { started, onlyWords, inUse })
 //        started()   a plugin has begun to add something: ask for what is on screen already
 //        onlyWords   the place can't show pictures: a text has their labels instead
+//        inUse(key)  it is on screen, so it is never forgotten
+// lib/lists.js does all of this for what React draws, lib/rows.js for the messages in a chat.
 const LIMIT = 800;   // less than the runtime keeps, so it never forgets one we still have
 
-export function drawn(cinder, changed, { started, onlyWords } = {}) {
+export function drawn(cinder, changed, { started, onlyWords, inUse = () => false } = {}) {
     const known = new Map();   // key -> { parts, question, answer }: question is parts as text
     let asking = [], wanted = true;
     function send() {
@@ -19,13 +23,19 @@ export function drawn(cinder, changed, { started, onlyWords } = {}) {
         asking = [];
         if (!list.length) return;
         cinder.post("rows", list, onlyWords);
-        if (known.size <= LIMIT) return;
-        const old = [...known.keys()].slice(0, known.size - LIMIT);
+        const old = [];
+        for (const key of known.keys()) {
+            if (known.size - old.length <= LIMIT) break;
+            if (!inUse(key)) old.push(key);
+        }
+        if (!old.length) return;
         for (const key of old) known.delete(key);
         cinder.post("forget", old);
     }
     return {
-        get wanted() { return wanted; },
+        get wanted() { return !!wanted; },
+        wants: kind => wanted === true || !!wanted && wanted.includes(kind),
+        last(key) { const k = known.get(key); return k && k.answer; },
         get(key, ...question) {
             if (!wanted) return undefined;
             const k = known.get(key);
@@ -51,10 +61,14 @@ export function drawn(cinder, changed, { started, onlyWords } = {}) {
                 }
                 if (keys.length) changed(keys);
             },
-            wanted(yes) {
-                if (yes === wanted) return;
-                wanted = yes;
-                if (yes) { if (started) started(); return; }
+            wanted(now) {
+                const before = wanted;
+                wanted = now;
+                if (now) {
+                    const more = before !== true && (!before || now === true || now.some(kind => !before.includes(kind)));
+                    if (more && started) started();
+                    return;
+                }
                 const keys = [...known.keys()], shown = keys.filter(key => known.get(key).answer !== undefined);
                 known.clear();
                 asking = [];

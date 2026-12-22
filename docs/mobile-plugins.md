@@ -62,28 +62,28 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `http.block` | 2 | 1 | S | Discord’s HTTP module. |
 | `files.pick` | 2 | 0 | S | No hook. The system’s file and photo picker. |
 | `menu.expression` | 2 | 0 | S | MessageEmojiActionSheet. The runtime describes no stickers yet. |
-| `text.channelRow` | 2 | 0 | S | modules/guild_sidebar/native/ChannelItem.tsx |
-| `text.memberRow` | 2 | 0 | M | The member list’s row. Its file isn’t known yet. |
+| `text.channelRow` | 2 | 0 | S | modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads. |
+| `text.memberRow` | 2 | 0 | M | modules/main_tabs_v2/native/shared_components/user_list/UserRow.tsx: the row of UsersFastList, only where it has a server. |
 | `image.inline` | 1 | 4 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
 | `menu.element` | 1 | 2 | S | No hook. A sheet of our own, on long press. |
-| `color.user` | 1 | 1 | M | Each place on its own: voice users, mentions, typing. |
+| `color.user` | 1 | 1 | M | Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
 | `menu.role` | 1 | 1 | S | UserProfileRolesCard: the long press of a RoleItem, or one we add. |
 | `image.decode` | 1 | 0 | S | No hook. The system’s decoder. |
 | `links.hook` | 1 | 0 | S | lib/openURL.tsx. |
 | `message.click` | 1 | 0 | M | modules/messages/native/MessagesHandlers.tsx, handleDoubleTapMessage: a double tap. double_tap_to_react only adds the reaction, and is called from there. |
 | `native.lists` | 1 | 0 | S | Part of the hooks that need them. |
-| `slot.serverList` | 1 | 0 | M | The top of the server list. |
-| `slot.settingsFooter` | 1 | 0 | S | createList, already hooked: a section of ours. |
+| `slot.serverList` | 1 | 0 | M | modules/guilds_bar/native/hooks/useGuildsBarProps.tsx: the list’s header, and below the line in front of the servers. |
+| `slot.settingsFooter` | 1 | 0 | S | createList: the text below the section with Log Out. |
 | `speech` | 1 | 0 | S | No hook. The system’s speech. |
 | `text.authorName` | 1 | 0 | S | The same as text.messageHeader. |
-| `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx |
+| `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx, for the open chat. |
 | `voice.elapsed` | 1 | 0 | S | Part of the CallTimer hook. |
 | `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
 | `gateway.send` | 0 | 2 | S | Not on phones for now. |
 | `composer.refuse` | 0 | 1 | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. |
 | `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
-| `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/MessagesItemChannel.tsx |
+| `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/channel/MessagesItemChannelContent.tsx, and MessagesItemChannelBase.tsx for VoiceOver. |
 | `theme` | 0 | 1 | L | The theme context provider. |
 
 ## Plugins that work from their normal file
