@@ -1,23 +1,23 @@
 // Channels and messages through Discord's router, as its own links do; profiles as their sheet.
-import { go } from "./lib/go.js";
+import { can, go } from "./lib/go.js";
+import { openPage } from "./lib/page.js";
 
 const ROUTER = "modules/routing/router_utils.tsx";
 const SELECTED = "stores/SelectedChannelStore.tsx";
 
 export default cinder => {
-    let wanted = false, watching = false, last;
-    // Which channel is open, now and after each change.
+    let wanted = false, store, last;
+    let asked;   // the number of the last request
+    // Which channel is open, now and after each change. null: none, or Discord hasn't loaded that part yet.
+    function tell() {
+        const id = store && store.getChannelId(), now = typeof id === "string" ? id : null;
+        if (now === last) return;
+        last = now;
+        cinder.post("selected", now);
+    }
     function watch() {
-        const store = cinder.value(cinder.find(SELECTED), "default");
-        if (!wanted || watching || !store) return;
-        watching = true;
-        const tell = () => {
-            const id = store.getChannelId();
-            if (id === last) return;
-            last = id;
-            cinder.post("selected", typeof id === "string" ? id : null);
-        };
-        store.addChangeListener(tell);
+        if (!wanted) return;
+        if (!store && (store = cinder.value(cinder.find(SELECTED), "default"))) store.addChangeListener(tell);
         tell();
     }
     return {
@@ -27,8 +27,13 @@ export default cinder => {
             if (path === SELECTED) watch();
         },
         on: {
-            go(path) { go(cinder, path); },
-            watch() { wanted = true; watch(); },
+            go(path, n) {
+                asked = n;
+                if (!go(cinder, path)) cinder.post("failed", n, !can(cinder, path));
+            },
+            // Not when another request has come since: that one is on screen.
+            page(path, n) { if (n === asked) openPage(cinder, `https://discord.com${path}`); },
+            watch() { wanted = true; last = undefined; watch(); },
         },
     };
 };

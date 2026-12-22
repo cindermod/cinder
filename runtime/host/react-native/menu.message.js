@@ -3,6 +3,7 @@
 // Plugins can hide some of Discord's rows (MessageLogger, for a deleted message).
 // Discord loads the sheet when it is first opened.
 import { edit, hook, ui } from "./lib/ui.js";
+import { logged } from "./lib/logged.js";
 import { hiding } from "./lib/menu.js";
 import { messageOf } from "./lib/message.js";
 
@@ -26,7 +27,7 @@ export default cinder => ({
         const hooked = hook(cinder, exports, "default", (tree, { message, channel }) => {
             // A message that is still being sent, or wasn't, has no id of Discord's yet.
             if (!message || message.state === "SENDING" || message.state === "SEND_FAILED") return undefined;
-            return edit(cinder, tree, ui(cinder).part("ActionSheet"), sheet => hiding(cinder, messageOf(cinder, message, channel), sheet, ROWS));
+            return edit(cinder, tree, ui(cinder).part("ActionSheet"), sheet => hiding(cinder, Object.assign(messageOf(cinder, message, channel), logged.of(message.id)), sheet, ROWS));
         });
         if (hooked) cinder.ready(); else cinder.missing();
     },
