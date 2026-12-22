@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // BetterUploadButton: the composer's "+" uploads on a click and opens its menu on a right click,
 // as Vencord's (which swaps the button's onClick and onDoubleClick).
 //

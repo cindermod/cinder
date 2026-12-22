@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoMaskedUrlPaste: pasting a link over selected text pastes the link, not `[selection](link)`, as
 // Vencord's skips the masked-link branch of Discord's paste handler (`if(false)`).
 //

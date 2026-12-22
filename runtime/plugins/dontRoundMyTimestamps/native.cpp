@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // DontRoundMyTimestamps: relative timestamps round down, so 7.6 years shows "7 years", as Vencord's
 // moment.relativeTimeRounding(Math.floor).
 //

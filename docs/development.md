@@ -15,7 +15,7 @@ without a Discord installation.
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
 | [scanner](../scanner/) | The Rust scanner used on Linux. |
-| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. |
+| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. They map `C:\cinder`: change it to your checkout. |
 | [tools](../tools/) | Build inspection tools, version management and commit title checks. |
 | [docs](./) | Design notes, compatibility information, testing and development guides. |
 
@@ -86,8 +86,9 @@ Run `python launcher\cinder.py --help` for the full list.
 | `--doctor` | Show what is installed and exit. Add `--share` for a report without paths or plugin names. |
 | `-- <args>` | Pass the remaining arguments to Discord. |
 
-The temporary `--app-access` option is for test accounts only. It is off by default,
-the shortcut never sets it and a normal launch rebuilds without it.
+`--app-access` applies the patch for Discord's access gate and fails where it isn’t ported. A source
+build leaves the gate alone without it. `install.ps1` turns the patch on in `launcher.json`
+(`"app_access": true`) unless you pass `-Gate Leave`. See [Discord’s access gate](install.md#discords-access-gate).
 
 ### Development loop
 
@@ -150,6 +151,8 @@ if Phoenix changes it.
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
+| `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
+| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 
@@ -164,6 +167,9 @@ same build, or two crashes within 90 seconds of startup, can keep Cinder off unt
 an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
 update Phoenix first. The next launch checks the new build.
+
+A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
+before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
 
 Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in

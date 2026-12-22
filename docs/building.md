@@ -125,6 +125,33 @@ CINDER_SANITIZE=address,undefined sh runtime/build.sh
 for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo "FAILED: $t"; done
 ```
 
+## The log
+
+People share `vpcore.log` (`cinder.log` on a Mac), `launcher.log` and `install.log` when they ask for help. A line may have
+kinds, counts, lengths, times, versions, the names of Cinder's own plugins, status numbers and routes, and never a name, a
+link or anything somebody typed or received. `runtime/test/private_core_logs_test.mjs` and `private_logs_test.mjs` read every
+line in the sources; a new text in one has to go on the list there.
+
+Ids, what follows the site in an address, and the user's name in a path are taken out of each line as it is written, so a line
+can have an id. Four places do that the same way: `runtime/core/log_clean.h`, `patcher/buildinfo.py` (`clean_log`, for the
+launchers), `install/install.sh` and `install/install.ps1`. Their cases are in one list, `runtime/test/log_cases.json`. A change
+goes into all four, and the number in the first line of a log goes up with it (`Cinder's log (2).`).
+
+That first line says what isn't in the log. Whichever of Cinder's programs starts first empties every log that begins with
+another line, with the older half beside it (`.log.1`), so the line is true for all of it.
+
+Only a plain file with one name is a log. A link, a second name of another file (a hard link), a folder or something that can't
+be written stays exactly as it is, and that log isn't written: whatever went into it would change somebody's own file. There is
+no other file instead, because nobody would look for it, and it would need the same care everywhere. The other logs, the log
+viewer, `cinder --status` and the installers say so. Cinder's folder itself may be a link, for example to another disk, if it
+belongs to the user. A channel's folder in it (`ptb`, `canary`) may not: behind such a link can be any folder, and names like
+`install.log` exist in many. It is left alone and named once, like a linked log. So a log is opened with `cinder_log_open` (`runtime/core/log_file.h`) or `open_log` (`patcher/buildinfo.py`)
+and never in another way: they open it without following a link, look at the open file, and use that same handle for everything.
+The two installers can't do that in their languages. They write a new file and give it the log's name, which never follows a link.
+
+To see ids while debugging, make an empty file `log-ids.txt` in Cinder's folder, beside the log, and restart Discord. The first
+line then says not to share it.
+
 ## Tests
 
 | What | Command |

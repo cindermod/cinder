@@ -139,7 +139,7 @@ $works = "Cinder works with this version of Discord (found $($total - 2) of $tot
 # step titles, one line for the scan, a short end box. The rest is -Detailed (and in the log).
 $noAccess = 'If yours isn''t one of them yet, Discord shows "No Access" after you log in.'
 $cant = "On this version of Discord, Cinder can't change that."
-Has 'win-replace' @('Good to know', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
+Has 'win-replace' @('Good to know', 'can put your account at risk', $noAccess, $cant, 'Your regular Discord stays installed, and uninstalling Cinder gives it its shortcuts and links back.',
     'Cinder will', 'open whenever you open Discord or a Discord link',
     'Make Discord open with Cinder', 'Get Cinder ready for your Discord (about 2 minutes)', $works, 'verified)',
     'Open Discord from the Start Menu or the taskbar, as always.', '-Update', 'To remove: Settings > Apps > Installed apps > Cinder',

@@ -6,6 +6,8 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
+#include "core/log_file.h"
+#include "core/wpath.h"
 #include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #ifdef _WIN32
@@ -46,12 +48,32 @@
 static FILE* g_log = nullptr;
 static std::mutex g_log_mu;
 
+static bool g_log_ids = false;   // log-ids.txt is there: ids are shown
+
+// Something else is where vpcore.log should be (core/log_file.h): the log viewer says so.
+static bool g_log_refused = false;
+bool cinder_log_refused() { return g_log_refused; }
+
+// After the check that this is the only Cinder here: a second one would start the log again, and say what is in it for the
+// first one, which goes on writing.
+static void open_log(const std::wstring& dir, CinderLogUse use) {
+    if (FILE* f = _wfopen((dir + L"/log-ids.txt").c_str(), L"rb")) { g_log_ids = true; fclose(f); }
+    std::vector<std::string> refused;
+    g_log = cinder_log_open(wpath(dir), "vpcore.log", g_log_ids, use, &refused);
+    g_log_refused = !g_log;
+    for (const std::string& name : refused) vp_log("logs: %s isn't a plain file or folder of Cinder's: it is left as it is, and nothing is written to it", name.c_str());
+}
+
 void vp_log(const char* fmt, ...) {
     if (!g_log) return;
     std::lock_guard<std::mutex> lk(g_log_mu);
+    static char line[16384];   // not on the stack: a crash is logged with what is left of it
+    va_list ap; va_start(ap, fmt); int n = vsnprintf(line, sizeof line, fmt, ap); va_end(ap);
+    if (n < 0) n = snprintf(line, sizeof line, "(a line that could not be written: %s)", fmt);
+    size_t len = cinder_log_clean(line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1, g_log_ids);
     SYSTEMTIME t; GetLocalTime(&t);
     fprintf(g_log, "%02d:%02d:%02d.%03d ", t.wHour, t.wMinute, t.wSecond, t.wMilliseconds);
-    va_list ap; va_start(ap, fmt); vfprintf(g_log, fmt, ap); va_end(ap);
+    fwrite(line, 1, len, g_log);
     fputc('\n', g_log); fflush(g_log);
 }
 
@@ -402,45 +424,39 @@ static DWORD WINAPI vp_main(LPVOID self) {
         CoTaskMemFree(local);
         CreateDirectoryW(dir.c_str(), nullptr);
         g_dir = dir;
-        g_log = _wfsopen((dir + L"\\vpcore.log").c_str(), L"a", _SH_DENYNO);
     }
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
     // hands its arguments to the running client and exits. Only the first process gets Cinder.
     // Per app: PTB (DiscordPTB.exe) and canary run beside stable, each with its own Cinder.
-    std::wstring core_name = L"Local\\CinderCore";
+    const wchar_t* const kCores[] = {L"Local\\CinderCore", L"Local\\CinderCore-ptb", L"Local\\CinderCore-canary"};
+    int core = 0;
     {
         wchar_t path[MAX_PATH];
         DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
         std::wstring base = (n && n < MAX_PATH) ? std::wstring(path, n) : std::wstring();
         size_t slash = base.find_last_of(L"\\/");
         if (slash != std::wstring::npos) base = base.substr(slash + 1);
-        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core_name += L"-ptb";
-        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core_name += L"-canary";
+        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core = 1;
+        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core = 2;
     }
-    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
+    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, kCores[core]);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
         // Discord" ends it) must not make the next Discord.exe think Cinder already runs.
         if (core_mutex) CloseHandle(core_mutex);
         return 0;
     }
+    if (!g_dir.empty()) {
+        CinderLogUse use = core_mutex ? CinderLogUse::alone : CinderLogUse::unknown;   // the channels share one log
+        for (int i = 0; i < 3; i++)
+            if (i != core) use = cinder_log_look(use, kCores[i]);
+        open_log(g_dir, use);
+    }
 #else
     // $XDG_DATA_HOME/cinder (~/.local/share/cinder), CINDER_DATA_DIR overrides (plat::data_dir).
     g_dir = plat::data_dir().wstring();
-    if (!g_dir.empty() && !g_log) g_log = _wfsopen((g_dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
     uint8_t* exe = cinder_exe_lo();
-    // Single instance, as on Windows: a second Phoenix (a discord:// link opens one) hands its
-    // arguments to the running client and exits. The lock goes with the process.
-    {
-        int fd = g_dir.empty() ? -1 : open((plat::data_dir() / "core.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
-        if (fd >= 0 && flock(fd, LOCK_EX | LOCK_NB) != 0) {
-            vp_log("vpcore: second Phoenix process (pid=%u), staying inactive", GetCurrentProcessId());
-            close(fd);
-            return 0;
-        }
-    }
 #endif
     if (!g_dir.empty()) {
         const std::filesystem::path dir(g_dir);
@@ -460,7 +476,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
 
 #if !defined(_WIN32) && !defined(__APPLE__)
     // The constructor loaded the map and turned crash reports off before Phoenix's main() ran.
-    if (!g_map_early) { vp_log("no symbol map at %ls", (module_dir(nullptr) + L"/vp-symbols.json").c_str()); return 0; }
+    if (!g_map_early) { vp_log("no symbol map beside libcinder.so"); return 0; }
     vp_log("cinder: crash reports %s", g_crash_off ? "off (gate patched)" : "NOT turned off");
     // A fault in a hooked function would be reported with Cinder in it: no hooks unless the
     // reporter is off (as on Windows and macOS).
@@ -469,7 +485,7 @@ static DWORD WINAPI vp_main(LPVOID self) {
     if (!g_map_loaded) {
         std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
         std::string json;
-        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        if (!read_map(map, &json)) { vp_log("no symbol map beside vpcore.dll"); return 0; }
         cinder_symbols_load(std::move(json), exe);
     }
 #endif
@@ -705,10 +721,17 @@ __attribute__((constructor)) static void cinder_linux_init() {
     }
     unsetenv("CINDER_TARGET");
     if (!ours) return;
-    if (std::wstring dir = plat::data_dir().wstring(); !dir.empty())
-        g_log = _wfsopen((dir + L"/vpcore.log").c_str(), L"a", _SH_DENYNO);
-    load_map_early();
+    bool second = false;
+    if (std::filesystem::path dir = plat::data_dir(); !dir.empty()) {
+        // Single instance, as on Windows. Without the lock nobody knows whether this one is alone: Cinder runs, but the log
+        // is left as it is.
+        const CinderLock lock = cinder_take_lock(dir / "core.lock");
+        second = lock == CinderLock::others;
+        if (!second) open_log(dir.wstring(), lock == CinderLock::mine ? CinderLogUse::alone : CinderLogUse::unknown);
+    }
+    load_map_early();   // for the second one too: it turns Phoenix's crash reports off
     cinder_fault_handler_install();
+    if (second) return;
     HANDLE t = CreateThread(nullptr, 0, vp_main, nullptr, 0, nullptr);
     if (t) CloseHandle(t);
 }

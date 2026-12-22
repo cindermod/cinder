@@ -608,7 +608,8 @@ final class InstallerView: FlippedView {
         if st.isEmpty {
             st = CommandLine.arguments.contains("--uninstall-mode")
                 ? "Click Uninstall to remove Cinder. Discord opens by itself again."
-                : "Cinder installs for your Mac user only. Discord's own app files are never changed."
+                : "Cinder installs for your Mac user only. Discord's own app files are never changed. "
+                + "Client mods are against Discord's Terms of Service and can put your account at risk."
         }
         let sc = statusError ? kDangerHot : statusOK ? kOk : (status.isEmpty ? kMuted : kText)
         let font = NSFont.systemFont(ofSize: 13)

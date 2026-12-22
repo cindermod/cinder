@@ -52,7 +52,7 @@ export default definePlugin({
 
     settings,
 
-    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
     choices: {
         "forums.layout": () => settings.store.defaultLayout === 2 ? "gallery" : "list",
         "forums.order": () => settings.store.defaultSortOrder === 1 ? "created" : "activity",

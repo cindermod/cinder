@@ -39,10 +39,10 @@ const texts = () => { flushTimers(); const t = said.map(s => s.text); said = [];
 
 flux("READY", {
     session_id: "my-session",
-    user: { id: ME, username: "inimi", global_name: "Inimi" },
+    user: { id: ME, username: "alice", global_name: "Alice" },
     users: [{ id: BOB, username: "bob_the_builder", global_name: "Bob" }, { id: ANN, username: "ann", global_name: "Ann ✨" }],
     guilds: [{
-        id: G, name: "test server",
+        id: G, name: "cedar club",
         channels: [{ id: VC1, name: "General", type: 2 }, { id: VC2, name: "Gaming", type: 2 }, { id: STAGE, name: "Stage", type: 13 }],
     }],
 });
@@ -69,7 +69,7 @@ vs(ME, VC1); said = [];
 
 check("you move: said with the channel", (vs(ME, VC2), texts()), [" moved to Gaming"]);
 Plugin.settings.store.sayOwnName = true;
-check("sayOwnName: your name too", (vs(ME, VC1), texts()), ["inimi moved to General"]);
+check("sayOwnName: your name too", (vs(ME, VC1), texts()), ["alice moved to General"]);
 Plugin.settings.store.sayOwnName = false;
 
 check("templates with display name and nickname", (Plugin.settings.store.joinMessage = "{{DISPLAY_NAME}} aka {{NICKNAME}} hopped in", vs(BOB, VC1, { member: { user: { id: BOB, username: "bob_the_builder", global_name: "Bob" }, nick: "Bobby" } }), texts()), ["Bob aka Bobby hopped in"]);

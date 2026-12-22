@@ -81,13 +81,25 @@ export default function About() {
             <div>
               <dt>Equicord</dt>
               <dd>
-                Provided the versions of AlwaysExpandRoles, CharacterCounter and ReplyTimestamp used for
-                the ports.
+                Provided the versions of AlwaysExpandRoles, CharacterCounter, CopyUserMention and
+                ReplyTimestamp used for the ports.
               </dd>
             </div>
             <div>
               <dt>BetterFormattingRedux</dt>
               <dd>Zerebos’s work is the basis for BetterFormatting.</dd>
+            </div>
+            <div>
+              <dt>UpsideDownText</dt>
+              <dd>smokeygigabit’s Vencord plugin, adapted for Cinder.</dd>
+            </div>
+            <div>
+              <dt>DiscordPhoenixPatcher</dt>
+              <dd>Showed how to patch Phoenix. The app-access patch follows its approach.</dd>
+            </div>
+            <div>
+              <dt>Sunbird</dt>
+              <dd>Another mod for Phoenix that taught us a lot about how it works.</dd>
             </div>
             <div>
               <dt>@vencord/discord-types</dt>
@@ -112,6 +124,10 @@ export default function About() {
               <dd>Decodes images for the runtime.</dd>
             </div>
             <div>
+              <dt>libopus</dt>
+              <dd>VoiceMessages ports the part of its decoder that reads how loud a recording is.</dd>
+            </div>
+            <div>
               <dt>Capstone</dt>
               <dd>Helps the Linux scanner interpret machine instructions in each Discord build.</dd>
             </div>
@@ -129,7 +145,7 @@ export default function About() {
             dependencies retain their own licenses.
           </p>
           <p>
-            The repository is currently private. With access, you can{' '}
+            You can{' '}
             <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
             <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
             GitHub.

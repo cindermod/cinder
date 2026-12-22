@@ -17,7 +17,7 @@
         "status": "partial",
         "cinder": "0.18.0",
         "gate": false,
-        "note": "live-tested in the Windows sandbox (#95; 0.22 on 2026-12-19: plugins load, messages, profiles, KeepCurrentChannel, ShikiCodeblocks, PlatformIndicators); off on this build: Cinder's settings category and native pages, themes, plugin context menu items, message clicks, images and icons in text (docs/discord-updates.md)",
+        "note": "live-tested in the Windows sandbox (#95; 0.22 on 2026-12-19: plugins load, messages, profiles, KeepCurrentChannel, ShikiCodeblocks, PlatformIndicators); themes are off on this build, and so is what needs the account panel (docs/discord-updates.md)",
         "url": "https://stable.dl2.discordapp.net/distro/phoenix/stable/win/x64/2.0.101989/full.distro",
         "sha256": "4872f0c8317f39320c6374387dd04417b77ea5ba38b9755d575bc2268393d9cb",
         "size": 231400509

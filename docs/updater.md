@@ -108,7 +108,7 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Later, once Inimi has made a signing key: `manifest.json.sig`, an Ed25519 signature of the
+4. Later, once there is a signing key: `manifest.json.sig`, an Ed25519 signature of the
    manifest's bytes, checked against a public key compiled into the launcher. TLS to the release host plus
    SHA-256 protects against a broken download and a hostile network, not against someone who can
    publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a
@@ -366,11 +366,66 @@ as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start w
 (paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
 2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
 
-Still to follow this design on Linux: the same `update.json`, modes, channels and manifest fields;
-the check and stage in the launcher's slow path or a systemd user timer (`cinder --update --check`);
-apply by `install.sh --update` while Discord with Cinder is not running (the runtime is a file
-loaded at start, so the swap is a rename of `libcinder.so` and the patcher folder, with the old
-ones kept as `.prev`).
+Cinder's own updates (`patcher/linux_update.py`, for a release install only: the one-line
+installer's, `install.sh` saved in the data folder, no checkout in `linux.json`). The same
+`update.json`, `update-request.json`, `launcher.json` "updates"/"update_base", modes, manifest
+fields and give-up rules as Windows: the generic half is `launcher/updater.py`, which the bundle
+carries as `patcher/updater.py`. There is no watcher, so the launcher script does both halves:
+
+- Checks, downloads, installs and recovery share `update.lock`. A restart uses the selected
+  build even if the next check is overdue. A busy `cinder --update-now` reports a queued
+  request and exits with status 1. It can only report a current version after checking.
+- The bundle's `VERSION` must match the complete build ID. Before install, Cinder rechecks
+  every unpacked file and `install.sh` against the inventory in `staged.json`. Its digest
+  lives in `update.json`. Missing or changed files clear Ready and trigger a fresh check.
+  This detects local damage. Release authenticity still depends on the manifest.
+- If a crash left `app/` missing, the launcher uses the previous copy of the CLI to restore
+  the app under the same lock before running any checks.
+- check and stage: `linux.py --update-check` in the background (Discord is not held up) when
+  `update.json` is older than 6 hours or a request is waiting. Mode "auto" (or an "install"
+  request, or `cinder --update-now`) downloads `cinder-linux-x86_64.tar.gz` and `install.sh` into
+  `updates/<version>/`, checks size and SHA-256, unpacks the bundle there (refusing links and
+  paths outside), `staged.json` last. Mode "notify" (the default) says a new release once with
+  notify-send (once per build). `cinder --updates auto|notify|off` sets the mode.
+- exactly the build: a stage counts only for the release and build `update.json` names
+  (`latest`, `latest_build`; `staged.json` "build"), so a release published again under the same
+  version with another build is downloaded again, and nothing else is installed. Since the
+  manifest is not signed yet, in mode "notify" a yes (an "install" or "restart" request, `cinder
+  --update-now`) is for one release and build only (`update.json` "wanted_for"): the one the
+  request names (`version` and `build`: the Updater page and `install.sh --check-update` send the
+  ones they showed), or for `cinder --update-now` (no screen; its request says `"newest": true`)
+  the one that round's check finds, which it prints. An "install" or "restart" request that names
+  no release is a yes to nothing: a check may have changed `update.json` since the page showed it.
+  A newer release or another build drops the yes and is said again; nothing goes in until it is
+  asked for. The check, the stage and the install each test this.
+- apply: `linux.py --apply-staged` in the foreground, before the pause and the scan, while no
+  Discord runs (a start that only hands a link to a running Discord leaves it). Under
+  `update.lock`, `app` goes aside as `app.prev` and `linux.json` as `linux.json.prev`; the staged
+  bundle's own `linux.py --install` puts in its app, launcher and menu entries and scans Discord
+  with it. On success install.conf `version` and the saved `install.sh` are the new release's (so
+  `install.sh --check-update` does not install it again), a pause the new release lifts goes, and
+  the launcher starts again from its new script (exit 6). `app.prev` stays until the next update.
+- roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION)
+  puts `app.prev`, `linux.json` and the old launcher and menu entries back; the release is tried
+  again after 30 minutes, 3 times, then given up for this Discord build (`cinder --status` says
+  so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
+  that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
+  next start the same way.
+- the launcher's `install.sh --check-update --gui` (a new Discord build) no longer installs a
+  newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,
+  the release left to the updater's mode; a build that needs the newer release pauses Cinder and
+  writes an "install" request for that release and build (none with updates off), as
+  `install.ps1 -Gui` does. In mode "notify" it asks first (the manifest is not signed yet): only a
+  yes writes the request; no, or no window to ask with, leaves Cinder paused and says how to
+  update (`cinder --update-now`). By hand
+  (`install.sh --check-update`, `--update`) it installs as before.
+- a fresh install (`install.sh`, `install-linux.sh`) clears `update.json`, `updates/` and
+  `app.prev`; `--uninstall` removes them. A rollback removes `runtime/stamp`, so the next start
+  scans with the old release again.
+
+Not yet on Linux: the Updater page (the runtime's updater native is Windows only, item 7), and a
+rollback after a release that installs and scans fine but crashes at start (the crash fallback
+starts Discord without Cinder instead).
 
 ## macOS
 

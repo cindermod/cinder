@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // GifPaste: picking a GIF in the GIF picker puts its link in the message box instead of sending it.
 //
 // Phoenix (2.0.101989): the chat pane's handler for a picked GIF (0x615c592, the symbol

@@ -12,7 +12,7 @@
 // elsewhere (a phone) the answer comes later (js/cinder.js httpBody): the listeners after an async
 // one run when it is done, and one whose plugin was switched off meanwhile is left out, its changes
 // undone. A listener that returns { cancel: true } stops the message: the listeners after it aren't
-// asked (docs/host-contract.md "Cancelling"), and it isn't sent. Where the host can stop a request
+// asked, and it isn't sent. Where the host can stop a request
 // (__cinder.host.full()) it stops it; the desktop core can't, so there js/cinder.js refuses it: the
 // body becomes "{}", which Discord turns down, so Phoenix shows the message as failed and nothing of
 // it leaves (C.protectFailed, httpStep). At Enter the desktop core keeps it in the box (preSend).

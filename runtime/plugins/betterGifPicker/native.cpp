@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // BetterGifPicker: the GIF picker opens on Favorites, as if its Favorites tile had been clicked.
 //
 // Phoenix (2.0.101989): GifPicker::new (0x2f2e4f7)(out, _, init, window, cx) builds the picker

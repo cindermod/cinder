@@ -120,7 +120,7 @@ int main() {
         CHECK(logged("forum default getters not found"));
     }
 
-    // Any MinHook call failing: both or none (the reviewer's a failed second enable left the
+    // Any MinHook call failing: both or none (a failed second enable left the
     // layout hook on alone).
     for (int at = 1; at <= 4; at++) {
         reset("phoenix-2.0.101989", true, true, at);

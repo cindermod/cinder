@@ -74,7 +74,7 @@ def test_wrong_entry_leaves_store_untouched(tmp_path, monkeypatch, capsys):
     store = tmp_path / "fixture"
     store.write_bytes(b"untouched")
     assert mappipeline.main(["key-setup", "--key-store", str(store)]) == 1
-    assert prompts == [f"The map signing password: "]
+    assert prompts == ["The map signing password: "]
     out = capsys.readouterr()
     assert out.err.strip() == "that password doesn't give the key in patcher/map_pubkey.py: nothing was stored"
     assert not out.out
