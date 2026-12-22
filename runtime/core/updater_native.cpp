@@ -40,6 +40,15 @@ std::string str_arg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
     return out;
 }
 
+// The release a button showed: version characters only ("" for anything else), starting with a digit
+// so that a command line never takes it for an option.
+std::string release_arg(JSContext* ctx, int argc, JSValueConst* argv, int i) {
+    std::string v = i < argc && JS_IsString(argv[i]) ? str_arg(ctx, argc, argv, i) : std::string();
+    bool ok = !v.empty() && v.size() <= 64 && v[0] >= '0' && v[0] <= '9' && v.find_first_not_of(
+        "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+-") == std::string::npos;
+    return ok ? v : std::string();
+}
+
 // launcher.json and update.json can be edited by hand: read every field by its type, never throw.
 std::string str_of(const json& j, const char* key, const std::string& def = {}) {
     auto it = j.find(key);
@@ -230,13 +239,8 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
     // Install and Restart name the release the page or notice showed (version, build): the
     // launcher installs only that one (the manifest is not signed yet, and a check may have found
     // another meanwhile). Version characters only; anything else is left out.
-    auto str_or_none = [&](int i) { return i < argc && JS_IsString(argv[i]) ? str_arg(ctx, argc, argv, i) : std::string(); };
-    std::string version = str_or_none(1), build = str_or_none(2);
-    auto version_like = [](const std::string& v) {
-        return !v.empty() && v.size() <= 64 && v.find_first_not_of(
-            "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz.+-") == std::string::npos;
-    };
-    if (action != "check" && version_like(version) && version_like(build)) {
+    std::string version = release_arg(ctx, argc, argv, 1), build = release_arg(ctx, argc, argv, 2);
+    if (action != "check" && !version.empty() && !build.empty()) {
         req["version"] = version;
         req["build"] = build;
     }
@@ -279,7 +283,7 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     return JS_ThrowInternalError(ctx, "updateSetMode: %s", e.what());
 }
 
-JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
+JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, [[maybe_unused]] int argc, [[maybe_unused]] JSValueConst* argv) try {
 #ifdef _WIN32
     fs::path h = home();
     json st = read_json(h.empty() ? h : h / "update.json");
@@ -310,9 +314,14 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
     // release is in, so Discord comes back with Cinder.
     const char* launcher = getenv("CINDER_LAUNCHER");
     bool can_start = launcher && *launcher && access(launcher, X_OK) == 0;
-    if (!installed() || state != "staged" || off || !can_start) {
-        vp_log("updater ui: restart refused (state %s%s%s)", state.c_str(), off ? ", updates off" : "",
-               can_start ? "" : ", no launcher to start Discord again");
+    // Only for the release on the button. linux.py compares it again under update.lock: a check
+    // may still replace the staged one while Discord closes.
+    std::string version = release_arg(ctx, argc, argv, 0), build = release_arg(ctx, argc, argv, 1);
+    std::string latest = str_of(st, "latest");
+    bool shown = !version.empty() && !build.empty() && version == latest && build == str_of(st, "latest_build", latest);
+    if (!installed() || state != "staged" || off || !can_start || !shown) {
+        vp_log("updater ui: restart refused (state %s%s%s%s)", state.c_str(), off ? ", updates off" : "",
+               can_start ? "" : ", no launcher to start Discord again", shown ? "" : ", not the release that was shown");
         return JS_FALSE;
     }
     json c = linux_conf();
@@ -323,9 +332,10 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
     // runs the launcher: Discord starts again either way.
     const char* argv[] = {"/bin/sh", "-c",
                           "while kill -0 \"$3\" 2>/dev/null; do sleep 0.3; done; "
-                          "\"$0\" \"$1\" --apply-staged --after-pid \"$3\" </dev/null >>\"$4\" 2>&1; "
+                          "\"$0\" \"$1\" --apply-staged --after-pid \"$3\" --restart-for \"$5\" \"$6\" </dev/null >>\"$4\" 2>&1; "
                           "exec \"$2\" </dev/null >/dev/null 2>&1",
-                          py.c_str(), cli.c_str(), launcher, pid.c_str(), log.c_str(), nullptr};
+                          py.c_str(), cli.c_str(), launcher, pid.c_str(), log.c_str(),
+                          version.c_str(), build.c_str(), nullptr};
     if (!os_spawn(argv)) {
         vp_log("updater ui: restart refused (could not start the install helper)");
         return JS_FALSE;

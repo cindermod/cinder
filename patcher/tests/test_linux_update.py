@@ -5,7 +5,7 @@ release's `linux.py --install` is a stand-in that puts its app in place (or fail
 list is read. On Linux the launcher script's two calls are run too, with a stand-in linux.py.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_update.py`.
 """
-import contextlib, hashlib, io, json, os, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
+import contextlib, hashlib, io, json, os, re, shutil, subprocess, sys, tarfile, tempfile, time, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 REPO = os.path.dirname(PATCHER)
@@ -813,6 +813,27 @@ def test_a_restart_for_another_build_than_the_staged_one_installs_nothing():
     h.tick(Web(), now=1060)
     assert not h.state().get("wanted") and h.state()["state"] == "staged"
     assert h.apply(now=1070) == 0 and not h.runs
+
+
+def test_the_restart_helper_names_the_release_that_was_shown():
+    """The /bin/sh line updateQuit starts (updater_native.cpp), with a stand-in for linux.py."""
+    if not shutil.which("sh"):
+        raise unittest.SkipTest("no sh")
+    with open(os.path.join(REPO, "runtime", "core", "updater_native.cpp"), encoding="utf-8") as f:
+        native = f.read()
+    at = native.index('"while kill -0')
+    line = "".join(re.findall(r'"((?:[^"\\]|\\.)*)"', native[at:native.index("py.c_str()", at)])).replace('\\"', '"')
+    with tempfile.TemporaryDirectory() as t:
+        with subprocess.Popen([sys.executable, "-c", ""]) as p:   # (a process that is gone: Discord has closed)
+            p.wait()
+        cli = write(os.path.join(t, "a b", "linux.py"), "import json, sys\nprint(json.dumps(sys.argv[1:]))\n")
+        launcher = write(os.path.join(t, "a b", "cinder"), "#!/bin/sh\n: >\"$0.ran\"\n")
+        os.chmod(launcher, 0o755)
+        log = os.path.join(t, "launcher.log")
+        subprocess.run(["sh", "-c", line, sys.executable, cli, launcher, str(p.pid), log, "0.15.0", NEW], check=True, timeout=30)
+        with open(log) as f:
+            assert json.loads(f.read()) == ["--apply-staged", "--after-pid", str(p.pid), "--restart-for", "0.15.0", NEW]
+        assert os.path.exists(launcher + ".ran")
 
 
 def test_restart_waits_for_the_rest_of_discord():

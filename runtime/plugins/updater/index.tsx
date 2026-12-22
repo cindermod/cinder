@@ -177,16 +177,18 @@ export function request(action: Exclude<Action, null>, offer?: Offer): Sent {
     }
     const sent = action !== "check" && offer ? N.updateRequest?.(action, offer.version, offer.build) : N.updateRequest?.(action);
     if (!sent) return "failed";
-    if (action === "restart") quitSoon();
+    if (action === "restart") quitSoon(offer);
     if (action === "install") tellSoon();
     return "sent";
 }
 
 // updateQuit closes Discord only once a watcher holds watch.lock (core/updater_native.cpp); one the
 // request just started needs a moment, so Restart tries again for about 15 s, then says so.
-function quitSoon(tries = 8) {
-    N.updateQuit?.();   // returns only if Discord is not closed
-    if (tries > 1) setTimeout(() => quitSoon(tries - 1), 2000);
+// The release goes along: on Linux the install helper compares it, whether or not a check has
+// already taken the request.
+function quitSoon(offer?: Offer, tries = 8) {
+    N.updateQuit?.(...(offer ? [offer.version, offer.build] : []));   // returns only if Discord is not closed
+    if (tries > 1) setTimeout(() => quitSoon(offer, tries - 1), 2000);
     else showToast(isOff() ? OFF_REFUSED : `Cinder could not restart Discord now: ${readInfo()?.platform === "linux" ? "close Discord and start it again" : "close Discord"} to install the update.`, Toasts.Type.MESSAGE);
 }
 

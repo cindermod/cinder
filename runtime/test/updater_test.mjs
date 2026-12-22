@@ -37,7 +37,7 @@ globalThis.__native = new Proxy({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     updateInfo: () => info && JSON.stringify(info),
     updateRequest: (...a) => { calls.push(["request", ...a]); return true; },
-    updateQuit: () => { calls.push(["quit"]); return false; },
+    updateQuit: (...a) => { calls.push(["quit", ...a]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     noticeShow: (id, text) => { shown.push(text); noticeIds.push(id); return true; },
@@ -151,7 +151,7 @@ let all = text(page() ?? {});
 check("page: version, Discord build, status, changelog", ["Cinder 0.4.0 (abc1234)", "Discord 2.0.101321", "Cinder 0.5.0 is ready.", "What's new in Cinder 0.5.0", "Fixes", "- crash on start", "Full changelog", "Automatically update"].filter(x => !all.includes(x)), []);
 calls.length = 0;
 click("Restart");
-check("page: Restart asks the launcher for the release shown and closes Discord", calls, [["request", "restart", "0.5.0", "0.5.0"], ["quit"]]);
+check("page: Restart asks the launcher for the release shown and closes Discord", calls, [["request", "restart", "0.5.0", "0.5.0"], ["quit", "0.5.0", "0.5.0"]]);
 info = mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+def" }, { mode: "notify" });
 calls.length = 0;
 click("Update now");
@@ -166,6 +166,13 @@ check("page: Update now sends the build that was on screen", calls, [["request",
 calls.length = 0;
 click("Update now");
 check("page: drawn again, it sends the new build", calls, [["request", "install", "0.5.0", "0.5.0+replacement"]]);
+info = mk({ state: "staged", latest: "0.5.0", latest_build: "0.5.0+def" });
+const ready = nodes(page()).filter(x => x.click && text(x).trim() === "Restart")[0];
+info = mk({ state: "staged", latest: "0.5.0", latest_build: "0.5.0+replacement" });
+calls.length = 0;
+C.uiClick(ready.click, 0);
+check("page: Restart closes Discord for the build that was on screen", calls, [["request", "restart", "0.5.0", "0.5.0+def"], ["quit", "0.5.0", "0.5.0+def"]]);
+info = mk({ state: "available", latest: "0.5.0", latest_build: "0.5.0+replacement" }, { mode: "notify" });
 calls.length = 0;
 const sw = nodes(page()).filter(x => x.click && !text(x).trim()).pop();   // the switch has no text
 C.uiClick(sw.click, 0);
