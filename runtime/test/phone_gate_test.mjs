@@ -329,7 +329,7 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     }
     // What the user writes is no request, whatever it looks like, and nothing else that is ordinary waits.
     const text = JSON.stringify({ attachments: [file()] });
-    for (const [what, more] of Object.entries({ "a message about JSON": { body: { content: text } }, "a command's text": { body: { data: { options: [{ name: "x", value: text }] } } }, "no body": {}, "a plain text": { body: "attachments are nice" },
+    for (const [what, more] of Object.entries({ "a message about JSON": { body: { content: text } }, "a command's text": { body: { data: { options: [{ name: "x", value: text }] } } }, "no body": {}, "fields without a file": { fields: [{ name: "a", value: "1" }, { name: "payload_json", value: JSON.stringify({ content: "x" }) }] }, "a plain text": { body: "attachments are nice" },
         "a date, a number": { body: { at: new Date(0), n: new Number(5) } }, "Discord's other options": { body: { content: "x" }, headers: { a: "b" }, signal: new AbortController().signal, retries: 3, onRequestCreated() { } } })) {
         const b = await begin();
         check(`${what}: goes`, [await b.end(http(b.p).post({ url: "/channels/1/messages", ...more })), b.server.sent.length, b.d.alerts.length], [200, 1, 0]);
@@ -369,6 +369,16 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("it has failed: waits", await b.up(), "waits");
     b = await begun(never); b.f.status = "CANCELED";
     check("it was cancelled: waits", await b.up(), "waits");
+    // Two files, and the message goes with one of them: what was allowed for the other is over.
+    {
+        const x = await begin({ crashed: NAMES, files: { [ACTIONS]: () => ({ default: { sendMessage: never, editMessage() { }, _sendMessage() { }, getSendMessageOptions() { } } }) } }), two = [{ filename: MINE }, { filename: "Anna passport 2.png" }];
+        x.p.discord.r(ACTIONS).default.sendMessage("1", { content: "x" }, true, { attachmentsToUpload: two })?.catch?.(() => { }); await spin(x.p); await x.answer("Send anyway");
+        const ask = f => http(x.p).post({ url: "/channels/1/attachments", body: { files: [{ filename: f.filename, id: "0" }] } });
+        let place; await x.end(ask(two[0]).then(r => { place = r.body.attachments[0].upload_filename; }));
+        await x.end(http(x.p).post({ url: "/channels/1/messages", body: { content: "x", attachments: [{ id: "0", filename: MINE, uploaded_filename: place }] } }));
+        const late = ask(two[1]); late.catch(() => { });
+        check("it has gone with one of its two files: the other waits", [x.contents(), await x.end(late)], [["x"], "waits"]);
+    }
     b = await begun(async () => { });
     check("Discord calls it sent and still uploads: goes", await b.up(), 200);
     b = await begun(async () => { });
