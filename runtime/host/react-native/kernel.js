@@ -20,9 +20,12 @@
 //   from(session, feature, name, argsJSON) -> JSON text or undefined   (waits for the runtime)
 //   post(session, feature, name, argsJSON)                             (doesn't wait)
 //   receive(fn)                      fn(feature, name, argsJSON) is called on this thread
+//   note(feature)                    this feature changes Discord now; "" when it is done
 //   report(word), failed(text)       for diagnostics: fixed words, never anything from Discord
 //   isOn(name)                       whether the user has this plugin on, in the saved settings. "Cinder": whether
 //                                    plugins may change messages at all. Must not need the runtime
+//   isOff(name)                      whether it is off all the same, because of a crash (docs/crash-notes.md)
+//   decide(name, again)              what the user says to that: run it again, or switch it off
 // guards: what protecting plugins protect (build.mjs)
 export function start(bridge, features, guards = []) {
     const TIMEOUT = 5000;
@@ -36,7 +39,12 @@ export function start(bridge, features, guards = []) {
         const d = Object.getOwnPropertyDescriptor(o, k);
         return d && "value" in d ? d.value : undefined;
     };
+    // Which feature is changing Discord right now, for the crash notes (docs/crash-notes.md). Only written
+    // when one really touches something: most modules are only looked at.
+    let looking = null, noted = false;
+    const touch = () => { if (looking && !noted) { noted = true; tell("note", looking); } };
     const replace = (o, k, v) => {
+        touch();
         Object.defineProperty(o, k, { value: v, enumerable: true, configurable: true, writable: true });
     };
     // Telling the native side something must never stop anything of Discord's.
@@ -60,6 +68,7 @@ export function start(bridge, features, guards = []) {
     function load(path, like, few = 8) {
         const there = () => typeof path === "function" ? library(path) : find(path);
         if (there()) return there();
+        touch();
         const dependency = (p, i) => { const d = defined.find(([id]) => id === numbers.get(p)); return d && d[1] ? d[1][i] : undefined; };
         const number = p => typeof p === "function" ? (packageWith(p) || {}).id : p === null ? undefined : Array.isArray(p) ? dependency(...p) : numbers.get(p);
         const want = like.map(number);
@@ -72,6 +81,18 @@ export function start(bridge, features, guards = []) {
             if (there()) break;
         }
         return there();
+    }
+
+    // Loads what Discord hasn't used yet of the modules that depend on this one, the path of one with few users
+    // that are all of the same kind (icons), until the one with this path has come.
+    function loadUser(path, of, most) {
+        const number = numbers.get(of), known = new Set(numbers.values());
+        if (!metroRequire || number === undefined) return find(path);
+        for (const [id, deps] of defined) {
+            if (find(path)) break;
+            if (!known.has(id) && deps && deps.length <= most && deps.includes(number)) { touch(); try { metroRequire(id); } catch (e) { tell("report", "load"); } }
+        }
+        return find(path);
     }
 
     const session = bridge.connect(JSON.stringify(Object.keys(features)));
@@ -94,7 +115,7 @@ export function start(bridge, features, guards = []) {
 
     for (const id of Object.keys(features)) {
         const cinder = {
-            own, value, replace, find, library, load,
+            own, value, replace, find, library, load, loadUser,
             ready: () => setState(id, "yes"),
             missing: () => setState(id, "missing"),
             // Asks the runtime and waits. undefined when it fails.
@@ -133,6 +154,13 @@ export function start(bridge, features, guards = []) {
             // as soon as the user switches that plugin off.
             guarded: () => [].concat(...guards.filter(g => g[id] && g.needs.every(there) && tell("isOn", g.name) === true).map(g => g[id])),
             isOn: name => tell("isOn", name) === true,
+            // The plugin that protects something on this route of the feature, and that the user has on, but that
+            // is off after a crash: { name, what }. The user never switched it off, so nothing goes out without it.
+            crashed(route) {
+                const g = guards.find(g => g[id] && g[id].includes(route) && g.needs.every(there) && tell("isOn", g.name) === true && tell("isOff", g.name) === true);
+                return g && { name: g.name, what: g.what };
+            },
+            decide: (name, again) => { tell("decide", name, again); },
         };
         try {
             running.set(id, { feature: features[id](cinder), state: "starting", errors: 0 });
@@ -186,9 +214,13 @@ export function start(bridge, features, guards = []) {
             const f = running.get(id);
             if (!f.feature.module) { setState(id, "yes"); continue; }
             // One odd module of Discord's says nothing about the others, so the feature goes on looking.
+            looking = id;
             try { f.feature.module(exports, info); } catch (e) {
                 if (++f.errors > 10) { setState(id, "missing"); searching.delete(id); }
                 tell("failed", `${id}: ${e && e.message}`);
+            } finally {
+                looking = null;
+                if (noted) { noted = false; tell("note", ""); }
             }
         }
     }

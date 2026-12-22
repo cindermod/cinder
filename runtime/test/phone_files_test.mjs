@@ -44,4 +44,19 @@ const b64 = a => Buffer.from(a).toString("base64");
     const q = await startPhone({ plugins: ["petpet"], system: all });
     check("not where one is missing, and it says which", [q.status("petpet").state, q.status("petpet").missing], ["no", ["image.decode"]]);
 }
+{   // ---- VcNarrator, from its normal file, with the system's voices ----
+    const said = [], voices = [{ name: "Samantha", voiceURI: "a", lang: "en-US", default: true }];
+    const system = others({ speech: { voices: () => voices, speak(...a) { said.push(a); return true; }, stop() { said.push("stop"); return true; } } });
+    const p = await startPhone({ plugins: ["vcNarrator"], system });
+    check("it runs", [p.status("VcNarrator").state, p.status("VcNarrator").started], ["yes", true]);
+    const native = globalThis.VencordNative.pluginHelpers.VcNarrator;
+    check("the helpers of its native code", [Object.keys(native).sort(), native.voices(), native.speak("hello", null, 0.5, 2)], [["speak", "stop", "voices"], voices, true]);
+    check("said", said, [["hello", null, 0.5, 2]]);
+    p.setPlugin("VcNarrator", false);
+    check("switched off: silence", said.at(-1), "stop");
+    check("no other plugin has them", Object.keys(globalThis.VencordNative.pluginHelpers.TextReplace), []);
+    delete system.speech;
+    const q = await startPhone({ plugins: ["vcNarrator"], system });
+    check("without it", [q.status("VcNarrator").state, q.status("VcNarrator").missing], ["no", ["speech"]]);
+}
 done();

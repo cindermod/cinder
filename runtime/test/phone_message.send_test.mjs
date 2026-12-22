@@ -171,6 +171,16 @@ const plain = sent => () => ({ default: {
     for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
     check("each is held once", [sent.length, toasts.length], [0, 2]);
 }
+{   // ---- message.cancel is there whenever message.send is ----
+    const p = await startPhone({ client: ["message.send"] }), both = () => ["message.send", "message.cancel"].map(p.state);
+    const before = both();
+    p.client.state("message.send", "yes");
+    const there = both(), says = p.shim("cinder/host").hostHas("message.cancel");
+    p.client.state("message.send", "missing");
+    check("with it, and gone with it", [before, there, says, both()], [["starting", "starting"], ["yes", "yes"], true, ["missing", "missing"]]);
+    const none = await startPhone({ client: ["toast"] });
+    check("a client without either", none.state("message.cancel"), "no");
+}
 {   // ---- a client learns from the start whether a plugin protects something in messages ----
     const told = p => p.sent.filter(([f, name]) => f === "message.send" && name === "guarded").map(a => a[2]);
     const p = await startPhone({ plugins: ["textReplace"], client: ["message.send"] });

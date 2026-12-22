@@ -14,7 +14,7 @@ import Combine
     }
 
     let host: CinderHost
-    private static let welcome = "Cinder.iOS.welcomeSeen"
+    nonisolated static let welcome = "Cinder.iOS.welcomeSeen"
     @Published public private(set) var welcomeSeen: Bool
     @Published var status: [String: CinderHost.Status] = [:]
     @Published var trees: [String: TreeNode] = [:]
@@ -57,8 +57,23 @@ import Combine
         host.status { status in Task { @MainActor [weak self] in self?.status = status } }
     }
 
-    func isOn(_ plugin: Bundled.Plugin) -> Bool { host.isOn(plugin) }
-    func setOn(_ plugin: String, _ on: Bool) { set(plugin, "enabled", on) }
+    func isOn(_ plugin: Bundled.Plugin) -> Bool { !host.crashes.isOff(plugin: plugin.name) && host.isOn(plugin) }
+    func setOn(_ plugin: String, _ on: Bool) {
+        host.crashes.switched(plugin, on: on)
+        set(plugin, "enabled", on)
+    }
+
+    /// What is off because Discord closed, and why.
+    var crashLines: [Crashes.Line] { host.crashes.lines }
+    func crashLine(_ plugin: String) -> String? { crashLines.first { $0.isPlugin && $0.name == plugin }?.text }
+    /// Features come back with the next start of Discord, plugins at once.
+    func tryAgain() {
+        objectWillChange.send()
+        host.crashes.tryAgain()
+        host.changed("", "enabled")
+        refresh()
+    }
+    func title(ofFeature id: String) -> String { (Bundled.info.names[id] ?? "A change inside Discord").capitalizedFirst }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }
     func set(_ plugin: String, _ key: String, _ value: Any) {
@@ -71,9 +86,10 @@ import Combine
     func notes(_ plugin: Bundled.Plugin) -> [String] {
         guard let status = status[plugin.name] else { return [] }
         if status.state == "never" { return ["Not available on this platform"] }
-        let gone = status.missing + status.without
+        let crashed = Set(host.crashes.offFeatures), gone = status.missing + status.without
         return gone.map { id in
-            host.reason(id) ?? "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
+            if crashed.contains(id) { return "Off after a crash: " + (Bundled.info.names[id] ?? "a change inside Discord") }
+            return host.reason(id) ?? "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + (plugin.needs + plugin.also).filter { !gone.contains($0) }.compactMap(host.reason) + (status.notes ?? [])
     }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? ["as-is", "hook"].contains(plugin.verdict) }
@@ -123,6 +139,10 @@ import Combine
         }
         return host.message(drafts, text: draft, channel: "0")?.text ?? draft
     }
+}
+
+extension String {
+    var capitalizedFirst: String { prefix(1).uppercased() + dropFirst() }
 }
 
 extension CinderHost {

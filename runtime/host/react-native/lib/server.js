@@ -37,8 +37,7 @@ export function server(cinder, id) {
     if (!guild || !roles || !channels) return undefined;
     const roleList = listOf(roles).map(r => plain(r));
     if (!roleList.some(r => r.id === id && typeof r.permissions === "string")) return undefined;   // @everyone
-    const channelList = listOf(channels);
-    if (!channelList.length) return undefined;
+    const channelList = listOf(channels);   // empty: not loaded yet, or the server has none. The runtime waits a while.
     const me = store("members") && store("members")[FUNCTIONS.members](id);
     const count = store("counts") && store("counts").getMemberCount(id);
     const out = Object.assign(plain(guild), {

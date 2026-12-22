@@ -74,13 +74,17 @@ void install(jsi::Runtime &rt, id instance) {
     method(rt, bridge, "connect", 1, [weak, host](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         NSArray *features = [NSJSONSerialization JSONObjectWithData:[string(rt, args, n, 0) dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
         NSInteger session = [CinderHost.shared connect:@"react-native" features:features ?: @[] receive:^(NSString *feature, NSString *name, NSString *text) {
-            std::function<void(jsi::Runtime &)> work = [weak, feature, name, text](jsi::Runtime &rt) {
+            // This runs inside the plugin's call. What it asked for is done later, on Discord's thread.
+            uint32_t plugin = CinderHost.shared.pluginNow;
+            std::function<void(jsi::Runtime &)> work = [weak, plugin, feature, name, text](jsi::Runtime &rt) {
                 auto engine = weak.lock();
                 if (!engine || !engine->receive) return;
+                [CinderHost.shared note:plugin feature:feature phoenix:NO];
                 try {
                     engine->receive->call(rt, jsi::String::createFromUtf8(rt, feature.UTF8String), jsi::String::createFromUtf8(rt, name.UTF8String),
                                           jsi::String::createFromUtf8(rt, text.UTF8String));
                 } catch (const std::exception &) { g_count(@"receive-failed"); }
+                [CinderHost.shared note:0 feature:@"" phoenix:NO];
             };
             std::lock_guard<std::mutex> guard(g_lock);
             id instance = host;
@@ -113,9 +117,20 @@ void install(jsi::Runtime &rt, id instance) {
             engine->receive = new jsi::Function(args[0].getObject(rt).getFunction(rt));
         return jsi::Value::undefined();
     });
+    method(rt, bridge, "note", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        [CinderHost.shared note:0 feature:string(rt, args, n, 0) phoenix:NO];
+        return jsi::Value::undefined();
+    });
     // Read when a message or a request got no answer, so without the runtime.
     method(rt, bridge, "isOn", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         return jsi::Value((bool)[CinderHost.shared isOn:string(rt, args, n, 0)]);
+    });
+    method(rt, bridge, "isOff", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        return jsi::Value((bool)[CinderHost.shared isOff:string(rt, args, n, 0)]);
+    });
+    method(rt, bridge, "decide", 2, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
+        if (n > 1 && args[1].isBool()) [CinderHost.shared decide:string(rt, args, n, 0) again:args[1].getBool()];
+        return jsi::Value::undefined();
     });
     method(rt, bridge, "report", 1, [](jsi::Runtime &rt, const jsi::Value *args, size_t n) -> jsi::Value {
         NSString *word = string(rt, args, n, 0);

@@ -56,6 +56,7 @@
   "android": "same",
   "protects": {
    "name": "AnonymiseFileNames",
+   "what": "file names",
    "message.send": [
     "POST /channels/:id/messages"
    ],
@@ -700,6 +701,7 @@
   "android": "same",
   "protects": {
    "name": "NoTrack",
+   "what": "your activity from Discord's analytics",
    "http.block": [
     "POST /science"
    ],
@@ -1029,25 +1031,9 @@
   "android": "same"
  },
  "showHiddenChannels": {
-  "verdict": "as-is",
-  "needs": [
-   "gateway.rewrite",
-   "text.channelRow",
-   "gateway.events",
-   "gateway.servers"
-  ],
-  "also": [
-   "gateway.send",
-   "http.response",
-   "http.block",
-   "composer.refuse",
-   "modal",
-   "menu.channel",
-   "redraw",
-   "image.inline",
-   "gateway.inject"
-  ],
-  "android": "same"
+  "verdict": "no",
+  "why": "It changes the permissions that Discord gets from its servers. On phones nothing of Cinder's touches those.",
+  "android": "can't"
  },
  "showHiddenThings": {
   "verdict": "as-is",
@@ -1098,6 +1084,7 @@
   "android": "same",
   "protects": {
    "name": "SilentTyping",
+   "what": "that you are typing",
    "http.block": [
     "POST /channels/:id/typing"
    ]

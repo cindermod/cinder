@@ -22,6 +22,13 @@ enum Bundled {
         }
         let protects: Protects?
         let options: [Option]
+        let hides: [String]?
+
+        /// Which of Discord's own rows it can hide in a menu. The menu itself doesn't say so.
+        var hidesLine: String? {
+            guard let hides, !hides.isEmpty else { return nil }
+            return "This plugin hides: " + hides.map { $0.replacingOccurrences(of: "-", with: " ") }.joined(separator: ", ")
+        }
     }
     struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
     private struct File: Decodable { let info: Info; let index: [String: [Int]] }
@@ -73,8 +80,12 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Discord gets its original after this.
     static let patience: TimeInterval = 5
 
-    @objc public static let shared = CinderHost(defaults: .standard)
+    @objc public static let shared = CinderHost(defaults: .standard, trail: Trail(file: trailFile))
+    private static let trailFile = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0].appendingPathComponent("Cinder/running")
     public let store: SettingsStore
+    /// What is running now, and what the last start's end means.
+    let trail: Trail
+    public let crashes: Crashes
 
     /// Fixed words about what happened, never anything from Discord.
     @objc public var onReport: ((String) -> Void)?
@@ -82,6 +93,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc public var openLink: ((URL) -> Void)?
     /// Shows a web page in a browser view inside the app.
     @objc public var openPage: ((URL) -> Void)?
+    /// Shows a screen (a UIViewController) of a system feature above what is there. false when there is nothing to show it on.
+    @objc public var present: ((NSObject) -> Bool)?
     /// What the plugins can do here changed. Any thread.
     var onChange: (() -> Void)?
     /// An element tree for the settings, by its place. "" when it is gone. Any thread.
@@ -101,8 +114,12 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private var system: [String: CinderFeature] = [:]
     private static let log = Logger(subsystem: "dev.inimi.cinder", category: "runtime")
 
-    public init(defaults: UserDefaults) {
+    public convenience init(defaults: UserDefaults) { self.init(defaults: defaults, trail: Trail(file: nil)) }
+
+    init(defaults: UserDefaults, trail: Trail) {
         store = SettingsStore(defaults: defaults)
+        self.trail = trail
+        crashes = Crashes(defaults: defaults, last: trail.last, plugins: Bundled.info.plugins.map(\.name), features: Bundled.info.features, build: Self.build)
         super.init()
         thread.onTick { [weak self] in self?.tick() }
     }
@@ -157,6 +174,18 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     }
     func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
 
+    /// Whether a crash has switched this plugin off, although the user has it on (isOn). While that is so,
+    /// what it protects isn't sent (docs/host-contract.md).
+    @objc(isOff:) public func isOff(_ name: String) -> Bool { crashes.isOff(plugin: name) }
+
+    /// What the user says to that: run the plugin again, or switch it off.
+    @objc(decide:again:) public func decide(_ name: String, again: Bool) {
+        guard isOff(name), Bundled.info.plugins.contains(where: { $0.name == name }) else { return }
+        crashes.switched(name, on: again)
+        store.set(name, "enabled", again)
+        changed(name, "enabled")
+    }
+
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {
         thread.async { [weak self] in _ = self?.start() }
@@ -173,9 +202,10 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         }
         let link = JSValue(newObjectIn: context)!
         link.setValue(["platform": "ios", "arch": "arm64"], forProperty: "info")
-        for id in Bundled.info.features {
+        let off = Set(crashes.offFeatures)
+        for id in Bundled.info.features where !off.contains(id) {
             guard let type = NSClassFromString("CinderSystem_" + id.replacingOccurrences(of: ".", with: "_")) as? CinderFeature.Type else { continue }
-            system[id] = type.init(host: SystemLink(host: self, feature: id))
+            system[id] = trail.note(.system, plugin: 0, feature: Trail.id(id), step: .hook) { type.init(host: SystemLink(host: self, feature: id)) }
         }
         link.setValue(Array(system.keys).sorted(), forProperty: "system")
         link.setValue(native(context), forProperty: "native")
@@ -188,6 +218,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         let changed: @convention(block) () -> Void = { [weak self] in self?.onChange?() }
         for (name, block) in ["source": source, "send": send, "log": log, "report": report, "changed": changed] as [String: Any] {
             link.setObject(block, forKeyedSubscript: name as NSString)
+        }
+        // The runtime's own lane, as an array of numbers: writing to it is a write to memory.
+        var error: JSValueRef?
+        if let array = JSObjectMakeTypedArrayWithBytesNoCopy(context.jsGlobalContextRef, kJSTypedArrayTypeUint32Array, trail.words, Trail.count * 4, { _, _ in }, nil, &error), error == nil {
+            link.setValue(JSValue(jsValueRef: array, in: context), forProperty: "trail")
         }
         context.setObject(link, forKeyedSubscript: "__link" as NSString)
         context.evaluateScript(Bundled.source("start"))
@@ -211,7 +246,13 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         let log: @convention(block) (String, String) -> Void = { level, text in Self.write(level, text) }
         let wake: @convention(block) () -> Void = { [weak self] in self?.thread.tick(in: 0) }
         let get: @convention(block) (String, String) -> String? = {
-            if $0 == "Cinder" { return $1 == "changeMessages" ? String(store.changesMessages) : nil }
+            if $0 == "Cinder", $1 == "changeMessages" { return String(store.changesMessages) }
+            #if DEBUG || CINDER_TEST
+            // To look at the welcome again, for one start and without changing what is saved: launch with -Cinder.test.welcome YES
+            if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: "Cinder.test.welcome") { return nil }
+            #endif
+            // Whoever saw the welcome of an earlier version has seen it.
+            if $0 == "Cinder", $1 == "welcomeSeen", store.defaults.bool(forKey: CinderRuntime.welcome) { return "true" }
             return store.value($0, $1).flatMap(JSON.text)
         }
         let all: @convention(block) (String) -> String? = { store.plugin($0).flatMap(JSON.text) }
@@ -220,7 +261,8 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             store.set($0, $1, value)
             return true
         }
-        let enabled: @convention(block) (String, Bool) -> Bool = { store.isOn($0, byDefault: $1) }
+        let crashes = self.crashes
+        let enabled: @convention(block) (String, Bool) -> Bool = { store.isOn($0, byDefault: $1) && !crashes.isOff(plugin: $0) }
         let generation: @convention(block) () -> Int = { store.generation }
         let optionState: @convention(block) (String, String) -> Void = { [weak self] plugin, state in
             self?.lock.withLock { self?.options[plugin] = JSON.value(state) as? [String: [String]] }
@@ -251,9 +293,12 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     private func send(_ session: Int, _ feature: String, _ name: String, _ args: String) -> Any? {
         if session == 0 {
-            guard let list = JSON.value(args) as? [Any] else { return nil }
-            return system[feature]?.receive(name, args: list).flatMap(JSON.text)
+            guard let list = JSON.value(args) as? [Any], let target = system[feature] else { return nil }
+            let plugin = trail.plugin
+            trail.did(plugin: plugin, feature: Trail.id(feature))
+            return trail.note(.system, plugin: plugin, feature: Trail.id(feature), step: .effect) { target.receive(name, args: list) }.flatMap(JSON.text)
         }
+        trail.did(plugin: trail.plugin, feature: Trail.id(feature))
         lock.withLock { clients[session] }?.receive(feature, name, args)
         return nil
     }
@@ -268,7 +313,41 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             return context.exception.map { "threw " + ($0.toString() ?? "") } ?? out?.toString()
         }
     }
+    /// A function of the test's in the runtime's world.
+    func evaluateWith(_ name: String, _ function: @escaping () -> Void) {
+        let block: @convention(block) () -> Void = function
+        _ = thread.sync(timeout: 30) { [weak self] () -> Bool? in self?.context?.setObject(block, forKeyedSubscript: name as NSString); return true }
+    }
     #endif
+
+    // MARK: crash notes
+
+    private static let build: String = {
+        let app = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        let file = Bundle(for: CinderHost.self).executableURL
+        let date = (try? file?.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? nil
+        return "\(app) \(Int(date?.timeIntervalSince1970 ?? 0))"
+    }()
+
+    /// Whether something is named for the last crash. Then the older protection must not count it too. A
+    /// Discord that hung until the user closed it isn't a crash here, and stays that one's to notice.
+    @objc public var crashExplained: Bool { if case .suspect = crashes.verdict { return true } else { return false } }
+    /// Features that are off after a crash.
+    @objc public var featuresOff: [String] { crashes.offFeatures }
+
+    /// The app is in front of the user, or not any more.
+    @objc public func appIsOpen(_ open: Bool) { trail.phase(open ? .open : .away) }
+    @objc public func memoryIsShort() { trail.memoryIsShort() }
+
+    /// The number of the plugin whose code is running, for `note`. Only inside a `receive` of a client.
+    @objc public var pluginNow: UInt32 { trail.plugin }
+    /// What a client of Discord's is doing for Cinder, on its own thread: a feature that is hooked, or what
+    /// a plugin asked for. "" when it is done.
+    @objc(note:feature:phoenix:)
+    public func note(_ plugin: UInt32, _ feature: String, phoenix: Bool) {
+        trail.set(phoenix ? .phoenix : .reactNative, plugin: feature.isEmpty ? 0 : plugin, feature: Trail.id(feature),
+                  step: feature.isEmpty ? .none : plugin == 0 ? .hook : .effect)
+    }
 
     // MARK: clients of Discord's
 
@@ -374,6 +453,7 @@ final class SystemLink: NSObject, CinderFeatureHost {
     func tree(_ slot: String, _ tree: String) { host?.onTree?(slot, tree) }
     var openLink: ((URL) -> Void)? { host?.openLink }
     var openPage: ((URL) -> Void)? { host?.openPage }
+    var present: ((NSObject) -> Bool)? { host?.present }
 }
 
 /// The settings screen itself (Settings.swift).

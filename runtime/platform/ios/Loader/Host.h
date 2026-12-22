@@ -20,7 +20,7 @@ FOUNDATION_EXPORT CinderTransform CinderInTime(CinderTransform transform, NSTime
 
 /// Adds Cinder to Discord's React Native client: runtime/host/react-native runs in its engine and talks
 /// to CinderHost.
-/// - without: features to leave out, because the user has switched them off
+/// - without: features to leave out, because the user has switched them off or because they aren't ready
 /// - openSettings: the user tapped Cinder's row. Main thread
 /// - starts: asked before a new engine gets the hook; NO leaves that engine alone
 /// - status: "started", then "running" once Discord's code runs, and "<feature>=yes" or "<feature>=missing"

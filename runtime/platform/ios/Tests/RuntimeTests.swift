@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 import XCTest
 @testable import CinderRuntime
 
@@ -252,6 +253,47 @@ final class RuntimeTests: XCTestCase {
         XCTAssertTrue(condition(), what)
     }
 
+    func testSpeech() {
+        XCTAssertFalse(SpeechFeature.voices().isEmpty)
+        XCTAssertTrue(SpeechFeature.voices().allSatisfy { $0["name"] is String && $0["voiceURI"] is String && $0["lang"] is String && $0["default"] is Bool })
+        XCTAssertEqual(SpeechFeature.rate(1), AVSpeechUtteranceDefaultSpeechRate)
+        XCTAssertLessThan(SpeechFeature.rate(0.5), SpeechFeature.rate(1))
+        XCTAssertGreaterThan(SpeechFeature.rate(2), SpeechFeature.rate(1))
+        XCTAssertEqual(SpeechFeature.rate(10), AVSpeechUtteranceMaximumSpeechRate)
+    }
+
+    func testPictures() throws {
+        // Two pixels next to each other: red, and green at half strength.
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.preferredRange = .standard
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 2, height: 1), format: format).pngData {
+            UIColor(red: 1, green: 0, blue: 0, alpha: 1).setFill(); $0.fill(CGRect(x: 0, y: 0, width: 1, height: 1))
+            UIColor(red: 0, green: 1, blue: 0, alpha: 0.5).setFill(); $0.fill(CGRect(x: 1, y: 0, width: 1, height: 1), blendMode: .copy)
+        }
+        let image = try XCTUnwrap(ImageDecodeFeature.decode(picture)), pixels = [UInt8](image.pixels)
+        XCTAssertEqual([image.width, image.height, pixels.count], [2, 1, 8])
+        XCTAssertEqual(Array(pixels[0..<4]), [255, 0, 0, 255])
+        XCTAssertEqual([pixels[4], pixels[6]], [0, 0])
+        XCTAssertGreaterThan(pixels[5], 250)   // not multiplied with the alpha
+        XCTAssertEqual(Int(pixels[7]), 128, accuracy: 1)
+        XCTAssertNil(ImageDecodeFeature.decode(Data("no picture".utf8)))
+        XCTAssertNil(ImageDecodeFeature.decode(picture.prefix(20)))
+    }
+
+    func testChosenFiles() throws {
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("chosen.bin")
+        defer { try? FileManager.default.removeItem(at: file) }
+        try Data([1, 2, 3]).write(to: file)
+        XCTAssertEqual(try FilesPickFeature.read(file).get(), Data([1, 2, 3]))
+        XCTAssertTrue(FileManager.default.createFile(atPath: file.path, contents: nil))
+        let handle = try FileHandle(forWritingTo: file)
+        try handle.truncate(atOffset: UInt64(FilesPickFeature.largest) + 1)
+        try handle.close()
+        XCTAssertThrowsError(try FilesPickFeature.read(file).get()) { XCTAssertEqual($0 as? FilesPickFeature.Failure, .tooLarge) }
+        XCTAssertThrowsError(try FilesPickFeature.read(file.appendingPathExtension("gone")).get())
+    }
+
     @MainActor func testPluginList() async throws {
         let runtime = CinderRuntime(defaults: try defaults())
         XCTAssertGreaterThan(runtime.plugins.count, 100)
@@ -260,6 +302,8 @@ final class RuntimeTests: XCTestCase {
         runtime.refresh()
         try await until("status") { !runtime.status.isEmpty }
         XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
+        XCTAssertEqual(find("MessageLogger").hidesLine, "This plugin hides: edit, reply, forward, thread, pin, delete, mark unread, apps, bookmark, reminder")
+        XCTAssertNil(find("TextReplace").hidesLine)
         XCTAssertEqual(chosen(runtime.active), [], "nothing is on")
         XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
         XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
@@ -339,6 +383,81 @@ final class RuntimeTests: XCTestCase {
                 try image.jpegData(compressionQuality: 0.7)?.write(to: URL(fileURLWithPath: folder).appendingPathComponent(name + ".jpg"))
             }
         }
+    }
+
+    /// What the settings say after a crash. The rules themselves: CrashHost, which crashes for real.
+    @MainActor func testAfterACrash() async throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"hello"}"#)
+        func start(plugin: String = "", feature: String = "") -> CinderRuntime {
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+            if !plugin.isEmpty || !feature.isEmpty {
+                let before = Trail(file: file)
+                before.phase(.open)
+                before.set(.reactNative, plugin: Trail.id(plugin), feature: Trail.id(feature), step: .effect)
+            }
+            let runtime = CinderRuntime(host: CinderHost(defaults: store, trail: Trail(file: file)))
+            let session = runtime.host.connect("test", features: ["message.send"]) { _, _, _ in }
+            runtime.host.state(session, "message.send", "yes")
+            return runtime
+        }
+        var runtime = start(plugin: "TextReplace")
+        let plugin = { runtime.plugins.first { $0.name == "TextReplace" }! }
+        XCTAssertEqual(runtime.crashLines, [.init(name: "TextReplace", isPlugin: true, text: "Discord closed while this plugin was running. It is off until the next start.")])
+        XCTAssertFalse(runtime.isOn(plugin()))
+        XCTAssertTrue(runtime.host.store.isOn("TextReplace", byDefault: false), "the user's own choice stays")
+        XCTAssertNil(runtime.host.phoenixMessage(1, "/hi", "1"))
+        XCTAssertTrue(runtime.host.phoenixMessage(1, "`18:00`", "1")?.hasPrefix("<t:") == true, "the others go on")
+        runtime.tryAgain()
+        XCTAssertEqual(runtime.crashLines, [])
+        XCTAssertEqual(runtime.host.phoenixMessage(1, "/hi", "1"), "hello", "at once")
+
+        runtime = start(plugin: "TextReplace")
+        runtime = start()
+        XCTAssertTrue(runtime.isOn(plugin()), "tried again")
+        runtime = start(plugin: "TextReplace")
+        XCTAssertEqual(runtime.crashLine("TextReplace"), "Discord closed twice while this plugin was running. It stays off until you switch it on again.")
+        runtime.setOn("TextReplace", true)
+        XCTAssertNil(runtime.crashLine("TextReplace"))
+        XCTAssertEqual(runtime.host.phoenixMessage(1, "/hi", "1"), "hello")
+
+        runtime = start(feature: "clipboard")
+        XCTAssertEqual(runtime.host.featuresOff, ["clipboard"])
+        XCTAssertEqual(runtime.host.evaluate("JSON.parse(__native.hostInfo()).features.clipboard"), "no")
+        XCTAssertTrue(runtime.crashLines[0].text.hasPrefix("Discord closed while this part of Cinder was running."))
+        XCTAssertTrue(runtime.host.crashExplained)
+        XCTAssertFalse(start().host.crashExplained)
+    }
+
+    /// A protecting plugin that a crash switched off: on for the user, and theirs to decide.
+    func testProtectionAfterACrash() throws {
+        let store = try defaults()
+        SettingsStore(defaults: store).set("AnonymiseFileNames", "enabled", true)
+        func start(crashedIn plugin: String?) -> CinderHost {
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+            if let plugin {
+                let before = Trail(file: file)
+                before.phase(.open)
+                before.set(.reactNative, plugin: Trail.id(plugin), feature: 0, step: .effect)
+            }
+            return CinderHost(defaults: store, trail: Trail(file: file))
+        }
+        var host = start(crashedIn: "AnonymiseFileNames")
+        XCTAssertEqual([host.isOn("AnonymiseFileNames"), host.isOff("AnonymiseFileNames")], [true, true])
+        XCTAssertFalse(host.running.contains("AnonymiseFileNames"))
+        host.decide("AnonymiseFileNames", again: true)
+        XCTAssertEqual([host.isOn("AnonymiseFileNames"), host.isOff("AnonymiseFileNames")], [true, false])
+        host = start(crashedIn: "AnonymiseFileNames")
+        host.decide("AnonymiseFileNames", again: false)
+        XCTAssertEqual([host.isOn("AnonymiseFileNames"), host.isOff("AnonymiseFileNames")], [false, false])
+        // Only for a plugin that is off after a crash.
+        host.decide("TextReplace", again: true)
+        XCTAssertFalse(host.isOn("TextReplace"))
+        // One that is always on is left out too.
+        host = start(crashedIn: "NoTrack")
+        _ = host.evaluate("1")
+        XCTAssertEqual([host.isOn("NoTrack"), host.isOff("NoTrack")], [true, true])
+        XCTAssertFalse(host.running.contains("NoTrack"))
     }
 
     @MainActor func testDrafts() async throws {

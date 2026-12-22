@@ -33,7 +33,7 @@ async function bundleFolder(folder, first, last, options) {
 }
 
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
-// none can: { name, needs, "message.send": [routes], "http.request": [...], "http.block": [...] }. It is in
+// none can: { name, what, needs, "message.send": [routes], "http.request": [...], "http.block": [...] }. It is in
 // plugins.json, and runtime() compares it with the plugin.
 const guards = Object.values(plugins).filter(p => p.protects).map(p => ({ needs: p.needs ?? [], ...p.protects }));
 const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
@@ -43,7 +43,7 @@ function protects(p) {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
-    return { name: p.name, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
+    return { name: p.name, what: p.protects, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
 }
 
 export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,

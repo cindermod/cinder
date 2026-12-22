@@ -9,6 +9,7 @@
 //       discord: { "path/to/File.tsx": () => ({ ...exports }) }   Discord's modules, in load order.
 //   })                                          (path: its deps: [f, ["path", ...]], and a third entry "lazy" for one
 //                                               that loads when it is first required; "npm:react" has no path)
+//   phone.trail          the crash notes the runtime writes; phone.notes, the features that said they change Discord
 //   bridge: { from() { throw ... } } replaces parts of the native bridge, to break them.
 //
 //   phone.C              __cinder         phone.shim("@webpack/common")   a shim's exports
@@ -22,15 +23,19 @@
 // A client that isn't React Native (Phoenix), or none of Discord's code: client: ["toast"] gives a
 // client with these features. phone.sent has what it got, phone.client.from(feature, name, ...args) asks
 // the runtime, phone.client.state(feature, "yes").
+//
+// crashed: ["NoTrack"]   names of plugins that are on, but off after a crash
 import vm from "node:vm";
 import { start } from "../host/phone.mjs";
 import { reactNative, runtime } from "../host/build.mjs";
 
-export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge } = {}) {
+export async function startPhone({ plugins = [], settings = {}, system = {}, discord, client, without, bridge, crashed = [] } = {}) {
     const { modules, info } = await runtime(plugins);
     system = { "settings.pages": {}, "settings.component": { set() { } }, ...system };   // every phone has these
     const saved = new Map(Object.entries(settings).flatMap(([p, o]) => Object.entries(o).map(([k, v]) => [`${p}.${k}`, JSON.stringify(v)])));
     const on = new Set(plugins.map(f => info.plugins.find(p => p.folder === f).name));
+    const off = new Set(crashed);   // by name: on for the user, but off after a crash
+    const trail = new Uint32Array(1024), notes = [];   // docs/crash-notes.md
     const log = [], outcomes = [], reports = [], failed = [], sent = [];
     const receivers = new Map();   // session -> fn(feature, name, args)
     let queue = [], gen = 1, now = 1000, sessions = 0;
@@ -47,18 +52,19 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             },
             log: (level, text) => log.push(`${level} ${text}`),
             report: word => outcomes.push(word),
+            trail,
             native: {
                 now: () => now, log: (level, text) => log.push(`${level} ${text}`),
                 settingsGen: () => gen, settingGet: (p, k) => saved.get(`${p}.${k}`),
                 settingSet: (p, k, v) => { saved.set(`${p}.${k}`, v); gen++; return true; },
-                pluginEnabled: name => on.has(name), wake() { },
+                pluginEnabled: name => on.has(name) && !off.has(name), wake() { },
                 dataLoad: () => saved.get("data"), dataSave: text => { saved.set("data", text); return true; },
             },
     };
     const phone = start(info);
 
     const out = {
-        C: phone.C, host: phone.host, shim: phone.load, log, outcomes, reports, failed, sent, saved, info,
+        C: phone.C, host: phone.host, shim: phone.load, trail, notes, log, outcomes, reports, failed, sent, saved, info,
         state: id => JSON.parse(phone.host.info()).features[id],
         setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
         status: name => JSON.parse(phone.status())[name],
@@ -94,7 +100,9 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
     function startDiscord(files) {
         const timers = [];
         const clear = n => { if (timers[n - 1]) timers[n - 1].f = () => { }; };
-        const ctx = vm.createContext({ setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: clear, setInterval: (f, ms) => timers.push({ f, ms, again: true }), clearInterval: clear });
+        // The global object itself. Around an ordinary one, Node 26 writes what was assigned over what the setter of
+        // __d has put there.
+        const ctx = Object.assign(vm.createContext(vm.constants.DONT_CONTEXTIFY), { setTimeout: (f, ms) => timers.push({ f, ms }), clearTimeout: clear, setInterval: (f, ms) => timers.push({ f, ms, again: true }), clearInterval: clear });
         let session;
         ctx.__cinderHost = {
             without,
@@ -105,7 +113,10 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             post: (...a) => { queue.push(() => { try { phone.host.from(...a); } catch (e) { log.push(`error ${a[1]} ${a[2]}: ${e.message}`); } }); },
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
+            note: id => notes.push(id),
             isOn: name => name === "Cinder" ? saved.get("Cinder.changeMessages") !== "false" : on.has(name),
+            isOff: name => off.has(name),
+            decide(name, again) { off.delete(name); out.setPlugin(name, again); },
             failed: text => failed.push(text),
             ...bridge,
         };

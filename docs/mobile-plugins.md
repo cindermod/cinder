@@ -6,12 +6,51 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 
 | | Plugins |
 | --- | --- |
-| Work from their normal file once the host functions exist | 74 |
+| Work from their normal file once the host functions exist | 73 |
 | Also need a hook of their own in the phone client | 19 |
 | Need something phones don’t have for now | 7 |
 | Left out of the port | 5 |
-| Make no sense on a phone | 14 |
+| Make no sense on a phone | 15 |
 | **All** | **119** |
+
+## Today
+
+What Discord’s React Native client on iOS has now, counted from the files in this repository. "Works" means that every part a plugin needs is there. It doesn’t mean that somebody has tried it on a phone.
+
+| | Plugins |
+| --- | --- |
+| Works from the same file as on desktop | 58 |
+| Works, with a part of its own for phones | 17 |
+| Waits for something | 24 |
+| Left out on purpose | 5 |
+| Makes no sense on a phone, or can’t be there | 15 |
+
+| Waits | For |
+| --- | --- |
+| BetterSessions | `signin` |
+| BlurNSFW | `gateway.rewrite` `gateway.inject` |
+| CustomCommands | `gateway.inject` |
+| CustomRPC | `gateway.send` |
+| Dearrow | `gateway.rewrite` `gateway.inject` |
+| FriendInvites | `gateway.inject` |
+| GameActivityToggle | `gateway.send` |
+| GifProviderSwitcher | `gateway.rewrite` |
+| HideMedia | `gateway.rewrite` `gateway.inject` |
+| IgnoreActivities | `gateway.send` |
+| iLoveSpam | `gateway.rewrite` |
+| MessageClickActions | `gateway.inject` |
+| MessageLogger | `gateway.rewrite` `hook.deletedLook` its own C++ (entries, guardOutgoing, toggleHighlight, clearHistory, historyIds, remember, ownDelete) |
+| NoBlockedMessages | `gateway.rewrite` |
+| NoMaskedUrlPaste | `hook.pasteLink` |
+| OnePingPerDM | `gateway.rewrite` |
+| OpenInApp | `links.hook` |
+| petpet | `gateway.inject` |
+| PreviewMessage | `gateway.inject` |
+| ReviewDB | `signin` |
+| SpotifyControls | `signin` |
+| SpotifyShareCommands | `signin` `gateway.inject` |
+| ValidReply | `gateway.inject` |
+| ValidUser | `gateway.inject` |
 
 ## Order of the work
 
@@ -26,8 +65,8 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | 4. Message rows | `text.messageHeader` `text.authorName` `text.replyName` `slot.message` `image.inline` `redraw` `message.click` | 6 | 45 | MessageLatency, MessageLinkEmbeds, ReplyTimestamp, ShowHiddenThings, ShowMeYourName, Translate |
 | 5. Lists and other places | `text.memberRow` `text.dmRow` `text.channelRow` `text.typing` `color.user` `slot.serverList` `slot.account` `slot.settingsFooter` | 6 | 51 | ForceOwnerCrown, RoleColorEverywhere, ServerListIndicators, Settings, TypingIndicator, TypingTweaks |
 | 6. System | `files.pick` `image.decode` `speech` `links.hook` | 3 | 54 | AddAttachments, OpenInApp, VcNarrator |
-| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 20 | 74 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, HideMedia, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, ShowHiddenChannels, UserMessagesPronouns, ValidReply, ValidUser |
-| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 93 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
+| 7. Changing what Discord receives | `gateway.rewrite` `gateway.inject` `http.response` | 19 | 73 | BlurNSFW, CustomCommands, Dearrow, FriendInvites, GifProviderSwitcher, HideMedia, iLoveSpam, MessageClickActions, NewGuildSettings, NoBlockedMessages, NoProfileThemes, OnePingPerDM, petpet, PlatformIndicators, PreviewMessage, ShowConnections, UserMessagesPronouns, ValidReply, ValidUser |
+| 8. One hook per plugin | `choices` `voice.elapsed` `native.lists` `theme` | 19 | 92 | AlwaysTrust, BetterGifPicker, CallTimer, CharacterCounter, DisableCallIdle, DontRoundMyTimestamps, FavoriteEmojiFirst, GifPaste, ImageLink, MessageLogger, NoMaskedUrlPaste, NoPendingCount, NoServerEmojis, NoSystemBadge, NotificationVolume, NoTypingAnimation, OverrideForumDefaults, PinDMs, VolumeBooster |
 
 ## Host functions by number of plugins
 
@@ -35,38 +74,37 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 
 | Host function | Needed by | Better with | Size | Where in the React Native client |
 | --- | --- | --- | --- | --- |
-| `gateway.events` | 57 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
+| `gateway.events` | 56 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
 | `menu.message` | 24 | 0 | M | LongPressMessageActionSheet: long press on a message. |
 | `rest` | 22 | 0 | S | Discord’s HTTP module. |
 | `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
 | `choices` | 16 | 0 | S | No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them. |
-| `http.response` | 12 | 1 | M | Discord’s HTTP module. |
-| `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
-| `gateway.inject` | 10 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
-| `gateway.servers` | 9 | 11 | S | Discord’s stores, read by gateway.events. |
+| `http.response` | 12 | 0 | M | Discord’s HTTP module. |
+| `modal` | 10 | 2 | M | No hook. A sheet of our own, drawn as settings.component is. |
+| `gateway.inject` | 10 | 1 | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
 | `fetch` | 9 | 0 | S | No hook. The system’s HTTP client. |
-| `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. |
+| `gateway.servers` | 8 | 11 | S | Discord’s stores, read by gateway.events. |
+| `gateway.rewrite` | 8 | 0 | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. |
 | `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
 | `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |
 | `settings.component` | 5 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
 | `http.request` | 5 | 0 | M | Discord’s HTTP module. |
 | `slot.chatbar` | 4 | 3 | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. |
-| `menu.channel` | 4 | 2 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `commands` | 4 | 1 | M | ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils. |
+| `menu.channel` | 4 | 1 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
 | `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does. |
 | `composer.text` | 3 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
-| `redraw` | 3 | 1 | S | Nothing. The runtime’s half does it alone. |
+| `redraw` | 3 | 0 | S | Nothing. The runtime’s half does it alone. |
 | `slot.message` | 2 | 2 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
-| `http.block` | 2 | 1 | S | Discord’s HTTP module. |
 | `files.pick` | 2 | 0 | S | Nothing. The system’s file and photo picker; the messages are in features/files.pick.js. |
+| `http.block` | 2 | 0 | S | Discord’s HTTP module. |
 | `menu.expression` | 2 | 0 | S | MessageEmojiActionSheet. The runtime describes no stickers yet. |
-| `text.channelRow` | 2 | 0 | S | modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads. |
 | `text.memberRow` | 2 | 0 | M | modules/main_tabs_v2/native/shared_components/user_list/UserRow.tsx: the row of UsersFastList, only where it has a server. |
-| `image.inline` | 1 | 4 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
+| `image.inline` | 1 | 3 | M | Rows take icons as data. Says ready when it can draw them; it gets them inside texts. |
 | `menu.element` | 1 | 2 | S | No hook. A sheet of our own with Discord’s rows, on long press. |
 | `color.user` | 1 | 1 | M | Each place on its own: VoiceUserNameItem, useTypingText, the titles in GuildChannelUserList, and mentions in the rows of messages. |
 | `http.url` | 1 | 1 | S | Discord’s HTTP module. |
@@ -78,11 +116,10 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `slot.settingsFooter` | 1 | 0 | S | createList: the text below the section with Log Out. |
 | `speech` | 1 | 0 | S | No hook. The system’s speech. |
 | `text.authorName` | 1 | 0 | S | The same as text.messageHeader. |
+| `text.channelRow` | 1 | 0 | S | modules/channel_list_v2/native/items/TextChannel.tsx, and modules/guild_sidebar/native/ChannelItem.tsx for voice channels, stages and threads. |
 | `text.replyName` | 1 | 0 | S | The same as text.messageHeader. |
 | `text.typing` | 1 | 0 | S | modules/chat/useTypingText.tsx, for the open chat. |
 | `notify` | 0 | 10 | S | No hook. The system’s local notifications; asks the user for permission. Without them, our own bar at the top while the app is open. |
-| `composer.refuse` | 0 | 1 | S | ChatInputSendUtils.chatInputHandleSendText, before the box is emptied. |
-| `gateway.send` | 0 | 1 | S | Not on phones for now. |
 | `notice` | 0 | 1 | M | Phones have no such bar. Our own, next to modules/toast/AppToastContainer. |
 | `text.dmRow` | 0 | 1 | S | modules/main_tabs_v2/native/tabs/messages/items/channel/MessagesItemChannelContent.tsx, and MessagesItemChannelBase.tsx for VoiceOver. |
 
@@ -145,7 +182,6 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | ServerListIndicators | `slot.serverList` `gateway.events` | - | Same as on desktop. | same |
 | Settings | `slot.settingsFooter` | - | Same as on desktop. | same |
 | ShowConnections | `menu.message` `http.response` `rest` `clipboard` `links` `toast` | `notify` | Same as on desktop. | same |
-| ShowHiddenChannels | `gateway.rewrite` `text.channelRow` `gateway.events` `gateway.servers` | `gateway.send` `http.response` `http.block` `composer.refuse` `modal` `menu.channel` `redraw` `image.inline` `gateway.inject` | Same as on desktop. | same |
 | ShowHiddenThings | `text.messageHeader` `gateway.events` | `gateway.servers` | Same as on desktop. | same |
 | ShowMeYourName | `text.authorName` `gateway.events` | - | Same as on desktop. | same |
 | ShowTimeoutDuration | `menu.message` `gateway.events` | - | Same as on desktop. | same |
@@ -234,6 +270,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | QuickReply | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
 | ShikiCodeblocks | On phones the native side picks the colours, and only for accounts in Discord’s experiment for coloured code. Experiments are off limits. |
 | ShowAllMessageButtons | Phones have no hover bar. The message sheet always shows everything. |
+| ShowHiddenChannels | It changes the permissions that Discord gets from its servers. On phones nothing of Cinder's touches those. |
 | Updater | An app on a phone can’t replace itself. Cinder’s screen shows the version. |
 | VoiceMessages | Phones record voice messages themselves. |
 | XSOverlay | Sends notifications to a VR overlay on the same PC. |
