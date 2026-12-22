@@ -548,6 +548,31 @@ def test_only_what_cinder_makes_is_deleted():
         assert os.path.isfile(outside) and os.path.isfile(os.path.join(h.root, "backup", "unknown", "x"))
 
 
+def test_only_cinders_own_unfinished_backups_are_deleted():
+    """A copy that was cut short (keep.PART) goes, under the names Cinder uses. Any other file that ends like that
+    is somebody's, in a folder of theirs, in Cinder's, and behind a link."""
+    for purge in (False, True):
+        for linked in (False, True) if os.name != "nt" else (False,):
+            with temp_home() as h:
+                write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": "my.id"}))
+                write(os.path.join(h.root, "settings.json"), "{}")
+                backup = os.path.join(h.root, "backup")
+                cinders = [os.path.join(backup, *n.split("/")) for n in
+                           ("bin/cinder.part", "bin/discord.part", "applications/my.id.desktop.part", "applications/my.id.url-handler.desktop.part")]
+                theirs = [os.path.join(backup, *n.split("/")) for n in
+                          ("films/holiday.part", "films/holiday.txt", "films/cinder.part", "bin/tool.part", "applications/notes.part",
+                           "applications/other.id.desktop.part", "cinder.part")]
+                if linked:   # Cinder's names, but the folder is elsewhere
+                    away = [write(os.path.join(h.home, "elsewhere", n), "mine") for n in ("cinder.part", "discord.part")]
+                    os.makedirs(backup)
+                    os.symlink(os.path.dirname(away[0]), os.path.join(backup, "bin"))
+                    cinders, theirs = cinders[2:], [p for p in theirs if os.sep + "bin" + os.sep not in p] + away
+                for p in cinders + theirs:
+                    write(p, "mine")
+                assert quiet_uninstall(h, purge)[0] is None
+                assert [p for p in cinders if os.path.lexists(p)] == [] and [p for p in theirs if not os.path.isfile(p)] == [], (purge, linked)
+
+
 def test_a_data_folder_that_cannot_be_cinders_is_refused():
     with temp_home() as h:
         mine = write(os.path.join(h.home, "app", "patcher", "linux.py"), "mine")

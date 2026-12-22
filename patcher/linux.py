@@ -1703,6 +1703,18 @@ def remove_empty(root, name=""):
                 os.rmdir(path)
 
 
+def remove_parts(root, entries):
+    """Copies that keep.py or install.sh's keep_once began and never finished: only under the names those two
+    use, for these menu entries and the two commands. Never through a link."""
+    for folder, names in ("applications", [n for n in entries if n.endswith(".desktop")]), ("bin", ["cinder", "discord"]):
+        path = os.path.join(root, "backup", folder)
+        if os.path.islink(path) or os.path.islink(os.path.dirname(path)):
+            continue
+        for n in names:
+            with contextlib.suppress(OSError):
+                os.remove(os.path.join(path, n + PART))
+
+
 def uninstall(root, purge, force):
     why = shared_folder(root)
     if why:
@@ -1759,9 +1771,7 @@ def uninstall(root, purge, force):
         log(f"could not remove {launcher} or put your own back there: {e}")
         left.append(launcher)
     remove_ours(root, (SECOND_TRY & here) - keep - ({"install.sh", "install.conf"} if by_installer else set()), left)
-    for part in glob.glob(os.path.join(glob.escape(root), "backup", "*", "*" + PART)):   # keep.py, cut short: never a backup
-        with contextlib.suppress(OSError):
-            os.remove(part)
+    remove_parts(root, names)
     remove_empty(root)   # what is still in them is the user's
     # (also a folder with the name of one of Cinder's files: it isn't one)
     theirs = not_ours(root) + sorted(n for n in here if os.path.isdir(os.path.join(root, n)) and
