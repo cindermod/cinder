@@ -16,10 +16,16 @@ SCAN = """#!/bin/sh
 case "$*" in *--scan-only*) ;; *) exit 0 ;; esac
 echo scan >>"$T/log"
 [ -e "$T/slow" ] && while [ ! -e "$T/go" ]; do sleep 0.05; done
-[ "$(cat "$T/result")" = ok ] || exit 1
-rt="$CINDER_DATA_DIR/runtime"
+result="$(cat "$T/result")"
+if [ "$result" = moved ]; then   # as linux.py: the launcher is written for the new place, then the scan fails
+   [ ! -f "$T/new-launcher" ] || mv "$T/new-launcher" "$CINDER_DATA_DIR/cinder"
+   exit 1
+fi
+case $result in ok | retry) ;; *) exit 1 ;; esac
+rt="$CINDER_DATA_DIR/runtime" to=stamp
 mkdir -p "$rt"; : >"$rt/libcinder.so"
-printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$rt/stamp"
+[ "$result" = ok ] || to=stamp.retry   # a part of the scan failed in itself: the next start tries it again
+printf '%s|%s' "$(stat -Lc '%s %Y %i' "$T/discord")" "$(stat -Lc '%s %Y %i' "$T/libcinder.so")" >"$rt/$to"
 """
 DISCORD = """#!/bin/sh
 how=stock; case "${LD_PRELOAD:-}" in *libcinder.so*) how=cinder ;; esac
@@ -53,9 +59,9 @@ class World:
         os.chmod(self.path(name), 0o755)
         return self.path(name)
 
-    def write_launcher(self, data):
-        return linux.write_launcher({"python": self.path("python"), "cli": "linux.py", "phoenix": self.path("discord"),
-                                     "runtime": self.path("libcinder.so"), "launcher": self.path(data, "cinder")}, self.path(data))
+    def write_launcher(self, data, phoenix="discord", launcher=None):
+        return linux.write_launcher({"python": self.path("python"), "cli": "linux.py", "phoenix": self.path(phoenix),
+                                     "runtime": self.path("libcinder.so"), "launcher": launcher or self.path(data, "cinder")}, self.path(data))
 
     def start(self, *args, launcher=None, **env):
         env = {**os.environ, "T": self.tmp, "PATH": self.path("bin") + ":" + os.environ["PATH"], **env}
@@ -144,6 +150,48 @@ def test_a_failure_is_not_repeated_by_the_starts_that_waited():
         w.write("go")
         w.done(a, b)
         assert f"discord cinder {LINKS[1]}" in w.log("discord")
+
+
+def test_a_scan_that_is_tried_again_is_not_tried_again_by_those_that_waited():
+    with world() as w:
+        w.write("result", "retry")
+        a, b = two(w, LINKS[1])
+        c = w.start()
+        time.sleep(0.5)
+        w.write("go")
+        w.done(a, b, c)
+        assert w.log("scan") == ["scan"]
+        assert sorted(w.log("discord")) == sorted(["discord cinder", *(f"discord cinder {x}" for x in LINKS)])
+        w.write("result", "ok")
+        w.done(w.start())       # the next start does
+        assert w.log("scan") == ["scan"] * 2
+        w.done(w.start())
+        assert w.log("scan") == ["scan"] * 2
+
+
+def test_discord_was_moved_and_getting_ready_fails():
+    """The old script's Discord is gone. The new one's opens, for both, and nobody ends without having opened it."""
+    for second in ([LINKS[1]], []):
+        with world() as w:
+            os.makedirs(w.path("moved"))
+            w.write_launcher("data", "moved/discord", w.path("new-launcher"))
+            w.write("result", "moved")
+            a, b = two(w, *second)
+            os.replace(w.path("discord"), w.path("moved", "discord"))
+            w.write("go")
+            w.done(a, b)
+            assert sorted(w.log("discord")) == sorted(f"discord stock {x}" for x in [LINKS[0], *second]), w.log()
+            assert len(w.log("scan")) == 2      # the old script's, and one for the new place
+
+
+def test_a_discord_that_is_gone_for_good_ends_both_without_a_loop():
+    with world() as w:
+        w.write("result", "no")
+        a, b = two(w, LINKS[1])
+        os.remove(w.path("discord"))
+        w.write("go")
+        a.communicate(timeout=15), b.communicate(timeout=15)
+        assert a.returncode == b.returncode == 1 and not w.log("discord") and len(w.log("scan")) <= 2
 
 
 def test_a_start_that_never_gets_done_holds_nobody_up_for_long():

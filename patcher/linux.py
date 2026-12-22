@@ -969,11 +969,17 @@ esac
 # points discord:// at itself; `linux.py --relink` points it back at this script while it starts,
 # so links keep coming here (and get Cinder again once Cinder can run).
 stock() {{
+   if [ ! -x "$bin" ]; then   # moved: linux.py may have written this script anew, for where Discord is now
+      [ -z "${{CINDERLAUNCH_MOVED:-}}" ] && [ -f "$0" ] && [ "$self" != "$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)" ] &&
+         CINDERLAUNCH_MOVED=1 exec "$0" "$@"
+      unlock
+      exit 1
+   fi
    unlock without-cinder
-   [ -x "$bin" ] || exit 1
    [ -n {desktop_id} ] && (CINDER_DATA_DIR="$data" "$py" "$cli" --relink </dev/null >>"$data/launcher.log" 2>&1 &)
    exec "$bin" "$@"
 }}
+self="$(stat -Lc '%s %Y %i' "$0" 2>/dev/null)"
 # Fast path: Phoenix and the runtime are unchanged since the last scan, so start straight away.
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
 # One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
@@ -981,8 +987,10 @@ want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/d
 unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
-   unset CINDERLAUNCH_LOCK
+   unset CINDERLAUNCH_LOCK CINDERLAUNCH_MOVED
 }}
+waited="${{CINDERLAUNCH_WAITED:-}}" ready=
+unset CINDERLAUNCH_WAITED
 if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }} && [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] &&
    command -v flock >/dev/null 2>&1 && mkdir -p "$rt" 2>/dev/null && (: >>"$rt/start.lock") 2>/dev/null; then
    exec 9>>"$rt/start.lock"
@@ -995,21 +1003,26 @@ if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.s
       stock "$@"
    fi
    export CINDERLAUNCH_LOCK=$$
-   if [ $n != 0 ]; then   # the other start is done: look again at what it left
-      if [ "$(cat "$rt/start.stock" 2>/dev/null)" = "$want" ]; then
-         unlock
-         [ $# = 0 ] && exit 0   # it opened Discord without Cinder; only a link still has to go there
-         stock "$@"
-      fi
-      [ -f "$0" ] && exec "$0" "$@"
+   if [ $n != 0 ]; then   # the other start is done, and may have written this script anew
+      [ -f "$0" ] && CINDERLAUNCH_WAITED=1 exec "$0" "$@"
       unlock
       exec "$bin" "$@"
    fi
+   rm -f "$rt/start.stock" "$rt/start.ready"
+fi
+if [ -n "$waited" ]; then   # what the other start left
+   if [ "$(cat "$rt/start.stock" 2>/dev/null)" = "$want" ]; then
+      unlock
+      [ $# = 0 ] && exit 0   # it opened Discord without Cinder; only a link still has to go there
+      stock "$@"
+   fi
+   # It went on with Cinder, but a part of its scan is tried again: by the next start, not by those that waited.
+   [ "$(cat "$rt/start.ready" 2>/dev/null)" = "$want" ] && [ -f "$rt/libcinder.so" ] && ready=1
    rm -f "$rt/start.stock"
 fi
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
-if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
+if [ -z "$ready" ] && [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
    CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1 9>&-
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
    unlock
@@ -1029,10 +1042,11 @@ if [ -f "$rt/stock" ] && [ "$(sed -n 1p "$rt/stock")" = "$want" ]; then
    fi
    stock "$@"
 fi
-if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
+if [ -z "$ready" ] && {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; }}; then
    CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >>"$data/launcher.log" 2>&1
    case $? in
-      0) ;;
+      0) [ "${{CINDERLAUNCH_LOCK:-}}" != $$ ] || [ "$want" = "$(cat "$rt/stamp" 2>/dev/null)" ] ||
+            {{ printf '%s' "$want" >"$rt/start.ready"; }} 2>/dev/null ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
       *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
          stock "$@" ;;
