@@ -8,6 +8,7 @@
 #include "core/updater_native.h"
 #include "core/platform.h"
 #include "core/settings.h"
+#include "core/starts_win.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
 #include "json.hpp"
@@ -260,6 +261,7 @@ JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) t
     vp_log("updater ui: closing Discord so the launcher installs Cinder %s and starts it again",
            str_of(st, "latest", "?").c_str());
     cinder_settings_flush();
+    starts_ended();
     TerminateProcess(GetCurrentProcess(), 0);
 #endif
     return JS_FALSE;
