@@ -1,0 +1,49 @@
+// Node test: InRole, from the role menu, from a message and as a command.
+// Run: node runtime/test/inrole_test.mjs (needs tools/npm install).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs";
+
+const slots = new Map(), opened = [], links = [];
+const C = bootCinder({
+    now: () => 1000, pluginEnabled: () => true, settingGet: (p, k) => p === "Cinder" && k === "welcomeSeen" ? "true" : undefined,
+    uiSet: (slot, json) => slots.set(slot, json), modalOpen: key => { opened.push(key); return true; }, modalClose: key => C.modalClosed(key),
+    openUrl: url => { links.push(url); return true; }, inject: () => true,
+});
+await bundle("plugins/inRole", { imports: BOOT_IMPORTS });
+C.sync();
+
+const R1 = "100000000000000001", R2 = "100000000000000002", R3 = "100000000000000003", G = "200000000000000000", CH = "300000000000000000";
+const many = Array.from({ length: 230 }, (_, i) => ({ user_id: `5${i}`, roles: [R3] }));
+C.flux("READY", JSON.stringify({ d: {
+    user: { id: "1", username: "me" }, users: [{ id: "2", username: "zoe", global_name: "Zoë" }, { id: "3", username: "adam" }, ...many.map(m => ({ id: m.user_id, username: "u" + m.user_id }))],
+    guilds: [{ id: G, roles: [{ id: R1, name: "Mods" }, { id: R2, name: "Empty" }, { id: R3, name: "Many" }], channels: [{ id: CH, type: 0 }] }],
+    merged_members: [[{ user_id: "1", roles: [] }, { user_id: "2", roles: [R1] }, { user_id: "3", roles: [R1], nick: "Boss" }, ...many]],
+} }));
+C.paneChannel(CH);
+
+const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
+const tree = () => JSON.parse(slots.get("modal:" + opened.at(-1)) || "null");
+const lines = () => nodes(tree()).filter(x => x.t === "text").map(x => x.s);
+const names = () => lines().filter(s => s.startsWith("@"));
+
+const role = JSON.parse(C.navMenu("dev-context", R1, G)).filter(x => x.plugin === "InRole");
+check("the role menu has the entry", role.map(x => x.label), ["View Members in Role"]);
+C.menuAction("InRole", "dev-context|" + role[0].id);
+check("the role's members, by the name people see", names(), ["@Boss", "@Zoë"]);
+ok("the title says how many", lines().includes("Members of role Mods (2)"), JSON.stringify(lines()));
+C.uiClick(nodes(tree()).find(x => x.click && nodes(x).some(y => y.s === "@Zoë")).click, 0);
+ok("a click opens the profile", links.some(l => l.includes("/users/2")), JSON.stringify(links));
+
+const menu = JSON.parse(C.messageMenu("InRole", JSON.stringify({ id: "42", channel_id: CH, content: `<@&${R2}> and <@&${R1}> <@&${R2}> <@&999>` }))).add;
+check("a message: an entry for each role in it that exists", menu.map(x => x.label), ["View Members in Empty", "View Members in Mods"]);
+C.menuAction("InRole", menu[0].id);
+ok("nobody: says why", lines().some(s => s.startsWith("Looks like no online cached members")), JSON.stringify(lines()));
+check("a message without roles: nothing", JSON.parse(C.messageMenu("InRole", JSON.stringify({ id: "42", channel_id: CH, content: "hi" })) || "{}").add ?? [], []);
+
+const before = opened.length;
+check("/inrole", C.runCommand(`/inrole role:<@&${R3}>`, CH), true);
+await new Promise(r => setImmediate(r));
+check("a big role: 200 names and how many are left", [opened.length - before, names().length, lines().includes("and 30 more")], [1, 200, true]);
+C.runCommand("/inrole role:100000000000000009", CH);
+await new Promise(r => setImmediate(r));
+check("an unknown role opens nothing", opened.length - before, 1);
+done();
