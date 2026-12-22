@@ -1608,7 +1608,7 @@ do_install() {
       [ "$installed_version" = "$release_build" ] && same_cinder=1
    # (with --channel the user asks for a Discord build too: looked for first)
    # (with no Discord app there, there is something to do: choose_phoenix)
-   if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! pinned_newer; }; then
+   if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! maybe_newer; }; then
       section "Up to date"
       say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
       return 0
@@ -1616,12 +1616,12 @@ do_install() {
 
    # ---- questions first, then the work runs without stopping
    want_phoenix=
-   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && pinned_newer; }; then
+   if [ -z "$phx" ] || [ -n "$channel" ] || { [ -n "$phx_owned" ] && maybe_newer; }; then
       choose_phoenix
    fi
    if [ -n "$same_cinder" ] && [ -z "$want_phoenix" ]; then
       section "Up to date"
-      say "  Cinder $release_build is installed, and there is no newer Discord build for it."
+      say "  Cinder $release_build is installed, and no newer Discord build for it was found."
       return 0
    fi
    if [ -z "$mode" ]; then
@@ -1737,6 +1737,13 @@ pinned_newer() {
    [ -n "$p" ] && [ -n "$phx_version" ] && [ "$p" != "$phx_version" ] && version_ge "$p" "$phx_version"
 }
 
+# maybe_newer: is a look for another Discord build worth it? The release names tested builds of stable only, so
+# --update asks Discord about a PTB or Canary app's own channel (choose_phoenix takes one this release supports).
+maybe_newer() {
+   pinned_newer && return 0
+   [ "$action" = update ] && [ "$(own_channel)" != stable ]
+}
+
 choose_phoenix() {
    dsection "Discord Phoenix"
    if [ "$DOWNLOAD_PHOENIX_ALLOWED" != 1 ]; then
@@ -1744,7 +1751,7 @@ choose_phoenix() {
       die "no Phoenix install found. Install Discord's new desktop app first (or pass --phoenix PATH)."
    fi
    [ -z "$phx" ] && vlog "No Phoenix install found. Cinder can download it from Discord's own servers."
-   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; a newer tested build is available."
+   [ -n "$phx_owned" ] && vlog "Phoenix $phx_version was installed by Cinder; looking for a newer build."
    phoenix_offers
    # cp_switch: another channel than the app's was asked for (or there is no app of Cinder's yet)
    cp_own=$(own_channel) cp_gone='' cp_switch=''

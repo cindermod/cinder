@@ -76,10 +76,28 @@ def test_but_not_where_untested_builds_wait(tmp_path):
     assert build(tmp_path, latest=NEWER | {"stable": "2.0.250"}, unlisted="pause")[0] == "2.0.200 pinned"
 
 
-@pytest.mark.parametrize("action", ["update", "repair", "install"])
+@pytest.mark.parametrize("action", ["repair", "install"])
 @pytest.mark.parametrize("had", ["ptb", "canary"])
 def test_a_ptb_or_canary_user_is_not_moved_to_the_tested_stable_build(tmp_path, had, action):
     assert build(tmp_path, action=action, latest=NEWER, phx_channel=had) == ("", [])
+
+
+@pytest.mark.parametrize("os_", ["linux", "macos"])
+@pytest.mark.parametrize("cinder", ["0.8.0+old", "0.9.0+new"])
+@pytest.mark.parametrize("had", ["ptb", "canary"])
+def test_an_update_looks_at_the_channel_that_is_installed(tmp_path, os_, cinder, had):
+    new = {"os_": os_, "phx_channel": had, "installed_version": cinder}
+    nothing = "Up to date" if cinder == "0.9.0+new" else ""     # (an older Cinder is still updated)
+    assert build(tmp_path, latest=NEWER, **new) == (f"{NEWER[had]} {had}", [had])
+    # the newest is there already, this release doesn't support it, or Discord doesn't answer: the app stays
+    assert build(tmp_path, latest=NEWER, phx_version=NEWER[had], **new)[0] == nothing
+    assert build(tmp_path, latest=NEWER, unlisted="pause", **new)[0] == nothing
+    (tmp_path / f"latest-of-{had}").unlink()
+    assert build(tmp_path, **new)[0] == nothing
+
+
+def test_an_app_the_user_installed_is_left_alone(tmp_path):
+    assert build(tmp_path, latest=NEWER, phx_owned="", phx_channel="", prev_channel="canary", installed_version="0.9.0+new") == ("Up to date", [])
 
 
 def test_the_channel_of_the_last_install_counts_when_the_app_is_gone(tmp_path):
