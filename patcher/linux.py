@@ -1550,18 +1550,23 @@ def undo_lines(root, path):
 
 # What Cinder itself makes in its data folder. Nothing else is ever deleted there, also not with --purge:
 # the folder can be shared (CINDER_DATA_DIR), and what Cinder does not know is somebody's.
+# The parts of a name that change, exactly as Cinder writes them, so that no name somebody gave a file matches:
+SIX = "[0-9A-Za-z]" * 6      # mktemp, in install.sh
+EIGHT = "[0-9a-z_]" * 8      # tempfile.mkstemp, in updater.py write_json
+SECONDS = "[0-9]" * 10       # a unix time
 OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", "launcher.log", "install.sh", "install.conf",
               "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
-              "install.sh.new", "install.conf.new", "launcher.json.*.tmp", "update.json.*.tmp", "update-request.json.*.tmp",
-              "update-request.json.*.taking",
-              # install.sh's, from mktemp: a log, and the request for the updater
-              ".log." + "[0-9A-Za-z]" * 6, ".update-request.json." + "[0-9A-Za-z]" * 6}
+              "install.sh.new", "install.sh.tmp", "install.conf.new", "install.conf.tmp", "symbols-cache.json.new", HASH_CACHE + ".new",
+              STATE + ".new", "launcher.json.tmp", "update-request.json.tmp", f"launcher.json.{EIGHT}.tmp", f"update.json.{EIGHT}.tmp",
+              f"update-request.json.{EIGHT}.tmp", f"update-request.json.{SECONDS}." + "[0-9a-f]" * 32 + ".taking",
+              f".log.{SIX}", f".update-request.json.{SIX}"}
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
-DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
-              "notification-log.json", "notification-log.json.*", "health.json", "errors.json", "import-vencord.json",
-              "import-vencord.imported.json", "vpcore.log", "vpcore.log.*", "launcher.log.*", "install.log", "install.log.*",
+DATA_NAMES = ("settings.json", "settings.json.tmp", "datastore.json", "datastore.json.tmp", f"datastore.json.bad-{SECONDS}",
+              "msglog.jsonl", "notification-log.json", "notification-log.json.tmp", "health.json", "health.json.tmp",
+              "errors.json", "import-vencord.json", "import-vencord.imported.json", "vpcore.log", "vpcore.log.1", "launcher.log.1",
+              "install.log", "install.log.1",
               "core.lock", "cinder.lock", "vp-symbols.json", "dev-page", "progress-detail.txt")
 DATA_FOLDERS = ("userplugins", "themes")
 

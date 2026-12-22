@@ -192,6 +192,33 @@ def test_a_name_from_mktemp_is_known_too():
         assert there == theirs, there
 
 
+def test_only_names_that_are_exactly_cinders_are_deleted():
+    """Each name that Cinder puts something changing into, and the closest ones somebody could give a file."""
+    hexes = "0123456789abcdef" * 2
+    ours = ("launcher.json.tmp", "launcher.json.ab_d3fgh.tmp", "update.json.ab_d3fgh.tmp", "update-request.json.tmp",
+            "update-request.json.ab_d3fgh.tmp", f"update-request.json.1700000000.{hexes}.taking", "symbols-cache.json.new",
+            "phoenix-hash.json.new", "launcher-state.json.new", "install.conf.tmp", "install.sh.tmp", ".log.aB3xY9", ".update-request.json.aB3xY9")
+    data = ("settings.json", "settings.json.tmp", "datastore.json.tmp", "datastore.json.bad-1700000000", "notification-log.json.tmp",
+            "health.json.tmp", "vpcore.log.1", "launcher.log.1", "install.log.1")
+    theirs = ("launcher.json.mine.tmp", "launcher.json.my-notes.tmp", "launcher.json.bak", "update.json.old copy.tmp",
+              "update-request.json.mine.taking", f"update-request.json.170000000.{hexes}.taking", "symbols-cache.json.old",
+              ".log.my-log", ".log.a.b.cd", ".log.123456.txt", ".log.aB3xY", ".log.\u00e5\u00e4\u00f6\u00e5\u00e4\u00f6",
+              ".update-request.json.my-own", "settings.json.bak", "settings.json.mine", "datastore.json.bak", "datastore.json.bad-mine",
+              "datastore.json.bad-17000000001", "msglog.jsonl.mine", "notification-log.json.mine", "vpcore.log.mine", "vpcore.log.10",
+              "launcher.log.mine", "install.log.mine")
+    for purge in (False, True):
+        with t.temp_home() as h:
+            setup(h)
+            with contextlib.redirect_stderr(io.StringIO()):
+                install(h)
+            for name in ours + data + theirs:
+                t.write(os.path.join(h.root, name), "x")
+            rc, said = uninstall(h, purge=purge)
+            assert rc == 0, said
+            there = {n for n in ours + data + theirs if os.path.exists(os.path.join(h.root, n))}
+            assert there == set(theirs if purge else data + theirs), there ^ set(theirs if purge else data + theirs)
+
+
 def test_a_file_beside_the_users_own_is_never_written_over():
     """The names the temporary files had: somebody can have them."""
     with t.temp_home() as h:
