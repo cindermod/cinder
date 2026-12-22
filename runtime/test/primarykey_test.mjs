@@ -64,7 +64,7 @@ const click = (C, keys) => C.messageClick(JSON.stringify({ id: "5", channel_id: 
     check("Linux: primary is Ctrl", [live(), m.name], [["38:1", "75:10"], "Ctrl"]);
 }
 
-// ---- what the plugins' settings say is the key that works (Astra on #307) ------------------------
+// ---- what the plugins' settings say is the key that works --------------------------------------
 // QuickReply's description and MessageClickActions' requireModifier name the key from the same
 // place its keybinds and primaryKey(e) ask (js/cinder.js primaryIsCmd).
 for (const [platform, name, mods] of [["macos", "Cmd", 8], ["windows", "Ctrl", 1], ["linux", "Ctrl", 1]]) {
