@@ -60,6 +60,7 @@ const CHANGES = [
     ["four people type", p => { for (const id of [A, B, C, D]) p.C.storeFeed("TYPING_START", { channel_id: "25", guild_id: S, user_id: id, timestamp: 1 }); }],
     ["a nickname", feed("GUILD_MEMBER_UPDATE", member(A, { roles: ["20"], nick: "Ann" }))],
     ["another name", feed("USER_UPDATE", user(B, { global_name: "Bea" }))],
+    ["they stop typing", () => { }, 12000],
     ["a role is taken away", feed("GUILD_MEMBER_UPDATE", member(A, { nick: "Ann" }))],
     ["a role is given", feed("GUILD_MEMBER_UPDATE", member(A, { nick: "Ann", roles: ["20"] }))],
     ["the colour of a role", feed("GUILD_ROLE_UPDATE", { guild_id: S, role: role("20", { name: "mods", color: 0x00ff00, position: 5 }) })],
@@ -143,10 +144,11 @@ async function run(info, settings, how) {
     const shown = async () => { draw(p); await wait(200); return draw(p); };
     const words = answers => Object.fromEntries(Object.entries(answers).map(([key, a]) => [key, JSON.stringify(a) ?? "as Discord has it"]));
     async function compare(what) {
-        const now = words(await shown());
-        globalThis.__native.requestRedraw();
-        await wait(200);
-        const right = words(await shown());
+        // No time passes between the two, so nothing can end in between (somebody's typing, a timeout).
+        const look = async () => { draw(p); await p.draw(); return words(draw(p)); }, now = await look(), { timers } = p.C;
+        p.C.timers = { ...timers, setTimeout: f => { f(); return 0; } };
+        try { globalThis.__native.requestRedraw(); } finally { p.C.timers = timers; }
+        const right = await look();
         for (const key of Object.keys(right)) {
             if (now[key] !== right[key]) old.push(`${info.name}${how}, ${what}: ${key} shows ${now[key].slice(0, 60)}, right is ${right[key].slice(0, 60)}`);
             if (right[key] !== "as Discord has it") drew.add(info.name);
