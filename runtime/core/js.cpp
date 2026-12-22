@@ -1159,8 +1159,8 @@ void register_plugins() {
                 default: continue;   // BIGINT / CUSTOM: no native editor
             }
             PluginOption opt{keep(o.value("key", "")), ot, keep(o.value("description", "")), o.contains("default") ? o["default"] : json()};
-            if (o.contains("choices") && o["choices"].is_array())
-                for (const json& c : o["choices"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
+            if (o.contains("options") && o["options"].is_array())
+                for (const json& c : o["options"]) opt.choices.push_back({keep(c.value("label", "")), c.contains("value") ? c["value"] : json()});
             if (ot == OptionType::String && o.contains("multiline") && o["multiline"].is_boolean()) opt.multiline = o["multiline"].get<bool>();
             if (o.contains("markers") && o["markers"].is_array())
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
