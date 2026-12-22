@@ -267,6 +267,18 @@ The runtime sees the same event. The host decides what the user does for it.
 - **`openUserProfile`** with a server opens that server's profile. In a menu entry, plugins give it as `phoenixAction`. On phones the host does it through `navigate`.
 - **Timers** stop while the phone keeps Discord in the background, and go on when it is open again.
 
+## Hiding Discord's own rows
+
+A plugin hides one of Discord's rows in the menu of a message by taking it out of its group, as in Vencord. The runtime passes on the ids as `hide`.
+
+- The ids are the same on every host: `STOCK_MESSAGE_GROUPS` in `cinder.js`, listed in [writing-plugins.md](writing-plugins.md). A host leaves out an id it doesn't know, and only hides what it recognises for sure.
+- `report`, `copy-id`, and everything about blocking, ignoring or safety can't be hidden, on any platform (`mayHideRow`).
+- Rows are only hidden, never replaced or disabled. What any plugin hides is gone.
+- If nothing would be left, Discord's menu stays as it was.
+- The menu doesn't say that a row is hidden. The plugin's settings do: `hidesMenuItems` in `definePlugin` names the ids, and on a phone a plugin can hide no others.
+- `hidesMenuItems` is an array of ids. It counts as it is when the plugin is defined, and anything else in it is ignored (`hidesRows`): the settings and the menu use the same list.
+- When it isn't certain which row is meant, nothing is hidden. In React Native a row is recognised by its label in Discord's own translation, which is also how Discord knows which one was tapped. A label that two rows have in this language hides neither.
+
 ## Still to do in the shared runtime
 
 1. `speech` as a host function, taken out of VcNarrator's C++.
