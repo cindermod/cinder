@@ -69,24 +69,28 @@ const settings = definePluginSettings({
     reactorsList: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show role colors in the reactors list (not on Cinder yet)",
+        description: "Show role colors in the reactors list",
+        unavailable: "Not on Cinder yet: names in that window keep Discord's color.",
         restartNeeded: true
     },
     pollResults: {
         type: OptionType.BOOLEAN,
         default: true,
-        description: "Show role colors in the poll results (not on Cinder yet)",
+        description: "Show role colors in the poll results",
+        unavailable: "Not on Cinder yet: names in that window keep Discord's color.",
         restartNeeded: true
     },
     colorChatMessages: {
         type: OptionType.BOOLEAN,
         default: false,
-        description: "Color chat messages based on the author's role color (not on Cinder yet)",
+        description: "Color chat messages based on the author's role color",
+        unavailable: "Not on Cinder yet: messages keep their color.",
         restartNeeded: true
     },
     messageSaturation: {
         type: OptionType.SLIDER,
-        description: "Intensity of message coloring. (not on Cinder yet)",
+        description: "Intensity of message coloring.",
+        unavailable: "Not on Cinder yet: messages keep their color.",
         markers: makeRange(0, 100, 10),
         default: 30
     },
@@ -113,6 +117,8 @@ export default definePlugin({
     // Cinder: names Phoenix draws in its theme colour.
     userColor(kind: string, { guildId, userId, name }: { guildId: string, userId: string, name?: string; }) {
         if (kind === "voice" && settings.store.voiceUsers) return this.getColorInt(userId, guildId) || undefined;
+        // A phone says who is meant. Phoenix only knows the name, which several members can have.
+        if (kind === "mention" && settings.store.chatMentions && userId) return this.getColorInt(userId, guildId) || undefined;
         if (kind === "mention" && settings.store.chatMentions && name) return mentionColor(name);
         if (kind === "roleHeader" && settings.store.memberList && name) return roleHeaderColor(name);
     },
