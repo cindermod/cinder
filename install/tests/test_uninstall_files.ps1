@@ -105,6 +105,14 @@ try {
     Remove-OwnedPhoenix "$top\own"
     Check 'and that is said' $script:StayedInPhoenix "$top\own: my films"
     Check 'a downloaded Phoenix goes, what else is in its folder stays' ((Get-ChildItem -LiteralPath "$top\own" -Force | ForEach-Object { $_.Name }) -join ' ') 'my films'
+    # names of files that are folders, and the other way round: somebody else's, also with purge
+    foreach ($f in 'settings.json\child.txt', 'launcher.log\child.txt', 'launcher.json\child.txt') {
+        $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'mine')
+    }
+    [IO.File]::WriteAllText((Join-Path $script:CinderHome 'themes'), 'mine'); [IO.File]::WriteAllText((Join-Path $script:CinderHome 'updates'), 'mine')
+    foreach ($try in 1, 2) { $null = Remove-Cinder }
+    Check 'a folder with the name of a file stays, twice' ((('settings.json\child.txt', 'launcher.log\child.txt', 'launcher.json\child.txt', 'themes', 'updates') | ForEach-Object { [IO.File]::ReadAllText((Join-Path $script:CinderHome $_)) }) -join ' ') 'mine mine mine mine mine'
+    Check 'and is named' $script:StayedBehind 'launcher.json, launcher.log, map-signing, notes.txt, settings.json, takeover, themes, updates'
     Run 'ptb' $true
     Check 'purge of PTB' (Left) ''
     Check 'PTB''s entries only' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder, Other | CinderUpdate, Other'

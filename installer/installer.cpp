@@ -731,7 +731,9 @@ std::wstring do_uninstall(bool purge) {
     gone(desktop_lnk(), false);
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
         gone(known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk", false);
-    for (const wchar_t* d : kOurDirs) gone(home + L"\\" + d, true);
+    auto is_folder = [](const std::wstring& p) { DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY); };
+    for (const wchar_t* d : kOurDirs)
+        if (is_folder(home + L"\\" + d)) gone(home + L"\\" + d, true);   // (a file of that name is not Cinder's)
     RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
     for (const wchar_t* f : kOurFiles) stuck += delete_files(home, f);
     if (!in_app || last != app) gone(app, true);
@@ -741,7 +743,8 @@ std::wstring do_uninstall(bool purge) {
         for (const auto& [name, folder] : entries(home)) {
             std::wstring path = home + L"\\" + name;
             if (std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, name.c_str()); })) {
-                gone(path, folder);
+                // (a folder called settings.json, or a file called themes, is somebody else's)
+                if (folder == (name == L"userplugins" || name == L"themes")) gone(path, folder);
             } else if (folder && name == L"phoenix" && exists(path + L"\\.cinder-phoenix")) {
                 // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there
                 size_t before = stuck.size();

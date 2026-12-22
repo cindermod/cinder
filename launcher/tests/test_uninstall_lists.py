@@ -34,7 +34,14 @@ def test_both_uninstallers_remove_the_same():
     assert len(DATA) > 15 and sorted(DATA) == sorted(cpp_list("kOurData"))
     linux = re.search(r"^DATA_NAMES = \((.+?)\)\n", (ROOT / "patcher/linux.py").read_text(encoding="utf-8"), re.S | re.M)
     if linux:   # the runtime's own files have the same names everywhere
-        assert set(DATA) <= set(re.findall(r'"([^"]+)"', linux[1]))
+        assert set(DATA) <= set(re.findall(r'"([^"]+)"', linux[1])) | {"userplugins", "themes"}
+
+
+def test_the_name_of_a_file_never_deletes_a_folder():
+    folders = {n for n in DATA if n in ("userplugins", "themes")}
+    assert len(folders) == 2
+    assert "$e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')" in PS
+    assert 'if (folder == (name == L"userplugins" || name == L"themes")) gone(path, folder);' in CPP
 
 
 def test_nothing_is_deleted_without_a_name():
