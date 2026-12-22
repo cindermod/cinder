@@ -270,6 +270,9 @@
     // code whose owner is not known runs as null, and shared modules (cinder/*, @api/*) never use
     // the global timers: their timers are unowned (__cinder.timers, cinder/timers).
     let owner = null;
+    // A host may set __cinder.noteOwner: told whose code runs, around every call, for its crash notes
+    // (docs/crash-notes.md). Desktop doesn't.
+    let noteOwner = null;
     const fnOwners = new WeakMap();   // a callback kept by a registry -> the owner it was added under
     // Runs fn(...args) with `this` = self under owner o (null: none), then restores the previous one.
     // Settings code (onChange, hidden(), disabled()) also runs while its plugin is off; it is the
@@ -278,7 +281,8 @@
     function runAs(o, fn, self, ...args) {
         const prev = owner;
         owner = o ?? null;
-        try { return fn.apply(self, args); } finally { owner = prev; }
+        noteOwner?.(owner);
+        try { return fn.apply(self, args); } finally { owner = prev; noteOwner?.(prev); }
     }
     // A registry keeps fn: it belongs to the owner running now (or the one given). The first claim
     // stands, so a shared module's own function marked unowned() stays unowned whoever adds it.
@@ -1882,6 +1886,7 @@
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
+        set noteOwner(fn) { noteOwner = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,

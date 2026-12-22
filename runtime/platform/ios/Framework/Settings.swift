@@ -5,7 +5,10 @@ public struct CinderSettings: View {
     @State private var search = ""
     public init(runtime: CinderRuntime) { self.runtime = runtime }
 
-    private var notice: (title: String, detail: String)? { runtime.messages.notice(on: runtime.changesMessages, skipsLeft: runtime.skipsLeft) }
+    private var notice: (title: String, detail: String)? {
+        if runtime.changesMessages, let line = runtime.crashLines.first(where: { $0.name == "message.send" }) { return ("Your messages stay as you write them", line.text) }
+        return runtime.messages.notice(on: runtime.changesMessages, skipsLeft: runtime.skipsLeft)
+    }
     private var inDiscord: Bool { runtime.messages != .drafts }
     private var found: [Bundled.Plugin] {
         search.isEmpty ? runtime.plugins : runtime.plugins.filter {
@@ -27,6 +30,19 @@ public struct CinderSettings: View {
                     }
                 } footer: {
                     Text(notice?.detail ?? "Plugins change new messages before they are sent. Text Replace and Send Timestamps don’t change a message you edit later. All of it happens on this phone.")
+                }
+            }
+            if search.isEmpty, !runtime.crashLines.isEmpty {
+                Section {
+                    ForEach(runtime.crashLines, id: \.name) { line in
+                        VStack(alignment: .leading, spacing: 3) {
+                            Text(line.isPlugin ? line.name : runtime.title(ofFeature: line.name))
+                            Text(line.text).font(.footnote).foregroundStyle(.secondary)
+                        }.accessibilityElement(children: .combine)
+                    }
+                    Button("Try again") { runtime.tryAgain() }.accessibilityIdentifier("tryAgain")
+                } header: { Text("Off after a crash") } footer: {
+                    if runtime.crashLines.contains(where: { !$0.isPlugin }) { Text("Parts of Cinder come back when you close and reopen Discord.") }
                 }
             }
             if search.isEmpty {
@@ -77,10 +93,11 @@ struct PluginPage: View {
         Form {
             Section {
                 Toggle("Use this plugin", isOn: Binding(get: { available && runtime.isOn(plugin) }, set: { runtime.setOn(plugin.name, $0) }))
-                    .disabled(!available || plugin.required)
+                    .disabled(!available || plugin.required && runtime.crashLine(plugin.name) == nil)
                     .accessibilityIdentifier("enabled")
             } header: { Text(plugin.description).textCase(nil).font(.subheadline) } footer: {
                 VStack(alignment: .leading, spacing: 4) {
+                    if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
                     if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
                     if !plugin.authors.isEmpty { Text("By " + plugin.authors.joined(separator: ", ")) }

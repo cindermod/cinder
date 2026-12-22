@@ -263,7 +263,7 @@ const reply = more => message({ type: 19, message_reference: { type: 0, channel_
 {   // ---- as it ships for now: off, and the plugins that need it say so ----
     const loader = readFileSync(new URL("../platform/ios/Loader/Loader.m", import.meta.url), "utf8");
     const off = ["gateway.inject", "gateway.rewrite"];
-    check("the app leaves both out", [off.every(id => /NSArray \*off = .*;/.exec(loader)[0].includes(`@"${id}"`)), /CinderHookReactNative\(on \? off : \[off arrayByAddingObject/.test(loader)], [true, true]);
+    check("the app leaves both out", [off.every(id => /\[without addObjectsFromArray:.*;/.exec(loader)[0].includes(`@"${id}"`)), /CinderHookReactNative\(without,/.test(loader)], [true, true]);
     const chat = makeChat(), p = await start(chat, { plugins: ["previewMessage", "iLoveSpam", "silentTyping"], without: off, system: others("gateway") });
     check("not there", off.map(p.state), ["no", "no"]);
     check("off, with the reason; one that only loses something is on", ["PreviewMessage", "iLoveSpam", "SilentTyping"].map(n => { const s = p.status(n); return [s.started, ...s.missing, ...s.without]; }),

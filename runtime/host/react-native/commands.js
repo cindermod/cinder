@@ -55,6 +55,8 @@ export default cinder => {
         say("That command didn't run. Your text is still there.");
         return true;
     });
+    // Discord loads its list with the first "/", and shows what is there at that moment.
+    Promise.resolve().then(() => cinder.post("refresh"));
     return {
         late: true,   // with the first chat that opens
         module(exports, { path }) {

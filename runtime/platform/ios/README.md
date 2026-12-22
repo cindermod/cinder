@@ -137,6 +137,8 @@ Two things are tied to the Discord version:
 
 `Loader/HookWatch.m` keeps a bad hook from locking you out. A note is on disk before a new engine is touched, and it goes away once Discord's code runs in it. If the app crashes in between, or hangs and you close it after eight seconds or more, the next start leaves React Native alone. Each further failure in a row doubles the starts without the hook, up to eight. Closing the app in the first seconds doesn't count.
 
+Before that, [crash notes](../../../docs/crash-notes.md) say what was running when Discord closed. If they name a plugin or a feature, only that is off in the next start, the settings say why, and the whole hook stays in. `CrashHost/run.sh` checks this with real crashes, as a plain program on a Mac.
+
 The app's `Cinder.iOS.host` preference says what is running: `started`, `running` once Discord's code runs, then each feature with its state, for example `settings.open=yes`. `message.send=yes` means that the message box turned out to use what was hooked. `skipped` means this start goes without the hook.
 
 `Cinder.iOS.messages` counts what happened to messages, for finding out why one wasn't changed. It holds only counts and fixed words, never text or ids:

@@ -315,6 +315,50 @@ final class RuntimeTests: XCTestCase {
         }
     }
 
+    /// What the settings say after a crash. The rules themselves: CrashHost, which crashes for real.
+    @MainActor func testAfterACrash() async throws {
+        let store = try defaults()
+        old(store, #"{"textReplace":true,"timestamps":true,"find":"/hi","replace":"hello"}"#)
+        func start(plugin: String = "", feature: String = "") -> CinderRuntime {
+            let file = URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString)
+            if !plugin.isEmpty || !feature.isEmpty {
+                let before = Trail(file: file)
+                before.phase(.open)
+                before.set(.reactNative, plugin: Trail.id(plugin), feature: Trail.id(feature), step: .effect)
+            }
+            let runtime = CinderRuntime(host: CinderHost(defaults: store, trail: Trail(file: file)))
+            let session = runtime.host.connect("test", features: ["message.send"]) { _, _, _ in }
+            runtime.host.state(session, "message.send", "yes")
+            return runtime
+        }
+        var runtime = start(plugin: "TextReplace")
+        let plugin = { runtime.plugins.first { $0.name == "TextReplace" }! }
+        XCTAssertEqual(runtime.crashLines, [.init(name: "TextReplace", isPlugin: true, text: "Discord closed while this plugin was running. It is off until the next start.")])
+        XCTAssertFalse(runtime.isOn(plugin()))
+        XCTAssertTrue(runtime.host.store.isOn("TextReplace", byDefault: false), "the user's own choice stays")
+        XCTAssertNil(runtime.host.phoenixMessage(1, "/hi", "1"))
+        XCTAssertTrue(runtime.host.phoenixMessage(1, "`18:00`", "1")?.hasPrefix("<t:") == true, "the others go on")
+        runtime.tryAgain()
+        XCTAssertEqual(runtime.crashLines, [])
+        XCTAssertEqual(runtime.host.phoenixMessage(1, "/hi", "1"), "hello", "at once")
+
+        runtime = start(plugin: "TextReplace")
+        runtime = start()
+        XCTAssertTrue(runtime.isOn(plugin()), "tried again")
+        runtime = start(plugin: "TextReplace")
+        XCTAssertEqual(runtime.crashLine("TextReplace"), "Discord closed twice while this plugin was running. It stays off until you switch it on again.")
+        runtime.setOn("TextReplace", true)
+        XCTAssertNil(runtime.crashLine("TextReplace"))
+        XCTAssertEqual(runtime.host.phoenixMessage(1, "/hi", "1"), "hello")
+
+        runtime = start(feature: "clipboard")
+        XCTAssertEqual(runtime.host.featuresOff, ["clipboard"])
+        XCTAssertEqual(runtime.host.evaluate("JSON.parse(__native.hostInfo()).features.clipboard"), "no")
+        XCTAssertTrue(runtime.crashLines[0].text.hasPrefix("Discord closed while this part of Cinder was running."))
+        XCTAssertTrue(runtime.host.crashExplained)
+        XCTAssertFalse(start().host.crashExplained)
+    }
+
     @MainActor func testDrafts() async throws {
         let store = try defaults(), runtime = CinderRuntime(defaults: store)
         XCTAssertFalse(runtime.welcomeSeen)
