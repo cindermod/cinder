@@ -286,6 +286,45 @@ def test_a_map_build_that_cannot_swap_in_stops_without_a_scan(tmp_path, monkeypa
     assert sorted(p.name for p in out.iterdir()) == ["maps", f"phoenix-{BUILD}"]   # no .partial left
 
 
+def test_a_swap_whose_second_rename_fails_puts_the_old_build_back(tmp_path, monkeypatch, capsys):
+    """The old build moved aside, then the new one can't take its place (a scanner holds it): the old
+    build goes back, nothing is scanned, and it says so."""
+    pytest.importorskip("pefile")
+    import update
+    source = tmp_path / "Discord"
+    src = source / f"phoenix-{BUILD}"
+    install(str(src))
+    out = tmp_path / "builds"
+    (out / "maps").mkdir(parents=True)
+    m, _ = make_map()
+    (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
+    runtime = tmp_path / "vpcore.dll"
+    runtime.write_bytes(b"runtime")
+    dst = out / f"phoenix-{BUILD}"
+    dst.mkdir()
+    (dst / "Discord.exe").write_bytes(b"the previous build")
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    monkeypatch.delenv("CINDER_MAP_URL", raising=False)
+    monkeypatch.setattr(update, "map_dirs", lambda o: [os.path.join(o, "maps")])
+    real = os.replace
+
+    def held(a, b):
+        if os.path.normpath(str(a)) == os.path.normpath(str(dst) + ".partial"):
+            raise PermissionError(32, "being used by another process")
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", held)
+
+    def no_scan(*a, **k):
+        raise AssertionError("scanned after a failed swap")
+    monkeypatch.setattr(update.phxpatch, "Image", no_scan)
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == 1, said
+    assert "the previous build is back" in said and "scanning" not in said
+    assert read(dst / "Discord.exe") == b"the previous build"
+    assert sorted(p.name for p in out.iterdir()) == ["maps", f"phoenix-{BUILD}"]   # no .partial, no .old-*
+
+
 def test_installer_build_step_refuses_a_bad_map(tmp_path, monkeypatch):
     """A map that doesn't verify is never applied: try_map finds nothing and says why, so the build
     goes on to the local scan."""
