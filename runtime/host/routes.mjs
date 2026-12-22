@@ -103,7 +103,7 @@ export const stopped = route => ARRIVED.has(route) ? { status: 204, body: {} } :
 
 // The kind of a request, for diagnostics: never its address.
 const KINDS = { "POST /science": "tracking", "POST /metrics/v2": "metrics", "POST /channels/:id/typing": "typing", "POST /channels/:id/messages/:id/ack": "read",
-    "POST /channels/:id/attachments": "upload", "POST /channels/:id/messages": "message", "POST /channels/:id/threads": "message" };
+    "POST /channels/:id/attachments": "upload", "POST /channels/:id/messages": "message", "POST /channels/:id/threads": "message", "POST /interactions": "command" };
 export const kindOf = route => has(KINDS, route) ? KINDS[route] : "other";
 // Whether Discord only reports something with it, and nobody waits for what comes of it.
 export const arrives = route => ARRIVED.has(route);

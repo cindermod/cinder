@@ -6,11 +6,10 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeSent } from "./lib/composer.js";
-import { named, proven, rename, sendsFiles } from "./lib/filenames.js";
-import { checkLast } from "./lib/http.js";
+import { rename } from "./lib/filenames.js";
 import { note, offer } from "./lib/note.js";
 
-const SEND = "POST /channels/:id/messages";
+const SEND = "POST /channels/:id/messages", EDIT = "PATCH /channels/:id/messages/:id";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
 export default cinder => {
@@ -18,9 +17,10 @@ export default cinder => {
     // sendMessage again with the same message. Each message object goes through the plugins once.
     const handled = new WeakSet();
     // Without an answer a message goes out as Discord wrote it: a broken Cinder must not keep anyone from using
-    // Discord. Only when a plugin that is on protects something in messages it is held. The runtime says that too
-    // (guarded), but when it is what fails, only the saved settings are right.
-    const isGuarded = () => cinder.isOn("Cinder") && cinder.guarded().length > 0;
+    // Discord. Only when a plugin that is on protects something in it, it is held: for a plugin that protects files, only
+    // a message with files. The runtime says that too (guarded), but when it is what fails, only the saved settings are
+    // right. An edit has no new files, so it isn't held for those. The names that go out are checked in lib/http.js.
+    const guardOf = (kind, options) => cinder.protectors(kind === "edit" ? EDIT : SEND).find(g => !g.files || kind === "send" && filesOf(options).length > 0);
 
     // The files of a message. Discord takes their names from here when it makes the request.
     const filesOf = o => o && Array.isArray(o.attachmentsToUpload) ? o.attachmentsToUpload.filter(f => f && typeof f.filename === "string") : [];
@@ -57,11 +57,11 @@ export default cinder => {
             const from = fromBox || namesOnly && { text: message.content, params: { channel: { id: channelId } } };
             if (from) putBack(cinder, from, options && options.attachmentsToUpload || []);
         };
-        const off = filesOf(options).length && cinder.isOn("Cinder") && cinder.crashed(SEND);
-        if (off) {
-            cinder.report("held");
+        const guard = guardOf(kind, options), why = guard && cinder.whyNot(guard);
+        if (why) {
+            cinder.report("held-message");
             back();
-            offer(cinder, off);
+            offer(cinder, guard, why);
             return new Promise(() => { });
         }
         const before = bodyOf(message, options);
@@ -70,8 +70,8 @@ export default cinder => {
             const after = answer && answer.body;
             // An answer that makes no sense is none: nobody knows what a plugin protected in it.
             const out = answer && typeof answer === "object" && (after === undefined || after && typeof after.content === "string") ? answer : undefined;
-            const held = !out && isGuarded();
-            if (!out) cinder.report(held ? "held" : "unanswered");
+            const held = !out && !!guardOf(kind, options);
+            if (!out) cinder.report(held ? "held-message" : "unanswered");
             if (held) note(cinder);
             if (out ? out.cancel : held) {
                 if (out) cinder.report("cancelled");
@@ -80,10 +80,8 @@ export default cinder => {
             }
             const names = after && Array.isArray(after.attachments) ? after.attachments : [];
             filesOf(options).forEach((f, i) => {
-                const was = f.filename, name = names[i] && names[i].filename, now = typeof name === "string" && name ? name : was;
-                // A file that can't be named goes no further than the last look at it (below).
-                if (now !== was) try { rename(f, now); } catch (e) { cinder.report("name"); }
-                named(channelId, f, was, now);
+                const name = names[i] && names[i].filename;
+                if (typeof name === "string" && name && name !== f.filename) try { rename(f, name); } catch (e) { cinder.report("name"); }
             });
             if (!out || !after) { handled.add(message); return go(message, options); }
             if (namesOnly) { handled.add(message); return go(message, options); }
@@ -97,16 +95,6 @@ export default cinder => {
         const out = cinder.call("message", { kind, channelId, messageId, body: before });
         return out && out.pending !== undefined ? cinder.later(out.pending).then(use) : use(out);
     }
-
-    // The last look, in the request that sends the message: a plugin that hides the names of files must have done it.
-    checkLast((route, channel, body) => {
-        if (!sendsFiles(route)) return true;
-        const guard = cinder.isOn("Cinder") && cinder.guard(SEND);
-        if (!guard || proven(route, channel, body)) return true;
-        cinder.report("names-differ");
-        note(cinder, `Not sent: ${guard.name} protects ${guard.what}, but a file would have gone out without that. Try again, or switch that plugin off.`);
-        return false;
-    });
 
     // The counts tell a send that never came here from one the plugins left alone.
     function hook(actions) {
@@ -143,6 +131,8 @@ export default cinder => {
             if (cinder.own(exports, "chatInputHandleSendText")) {
                 composerDeps = deps;
                 check();
+                // The message box is there, and what it sends with isn't what we know: then it won't come any more.
+                setTimeout(() => cinder.overdue("message.send"), 10000);
             }
         },
     };

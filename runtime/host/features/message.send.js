@@ -76,12 +76,16 @@ export default host => {
                 // Only the names stay those of the uploads.
                 if (globalThis.__native.settingGet("Cinder", "changeMessages") === "false") { host.report("off"); return check(m, {}, session); }
                 const by = made.get(print(m.channelId, m.body.content));
-                if (by !== undefined && by !== session) return {};
-                const kind = ROUTES[m.kind];
+                // Only the text was made for the other client. Its files are asked about: they may be new, and when
+                // Discord has restarted its engine, the same text can be typed again.
+                const again = by !== undefined && by !== session;
+                if (again && !m.body.attachments) return {};
+                const kind = ROUTES[m.kind], asked = again ? { ...m.body, content: "" } : m.body;
+                const own = out => !again || out.cancel ? out : { body: { ...m.body, attachments: out.body?.attachments ?? m.body.attachments } };
                 guardBodies(host);
-                const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(m.body)));
-                if (out.pending === undefined) return check(m, out, session);
-                host.later(out.pending, text => check(m, read(text), session));
+                const out = read(host.cinder("http", `req:${kind.route}`, kind.path(m), 0, JSON.stringify(asked)));
+                if (out.pending === undefined) return check(m, own(out), session);
+                host.later(out.pending, text => check(m, own(read(text)), session));
                 return out;
             },
         },

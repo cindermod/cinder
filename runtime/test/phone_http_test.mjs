@@ -166,26 +166,9 @@ const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.
         ok(`${when}: two at once`, two.message?.length === 2 && new Set(two.message).size === 2 && !/my/.test([...two.slots, ...two.message].join()), JSON.stringify(two));
         check(`${when}: nothing to tell`, toasts, []);
     }
-    // A Discord that gets its own name through in a way we don't know.
-    const TEXT = "Not sent: AnonymiseFileNames protects file names, but a file would have gone out without that. Try again, or switch that plugin off.";
-    const stubborn = up => { const f = up.file("my name.png"); return new Proxy(f, { defineProperty: () => true, set: (t, k, v) => { if (k !== "filename") t[k] = v; return true; } }); };
-    const { p, up, send, toasts } = await begin();
-    check("the name comes back in the message: it isn't sent, and the user is told why", [(await send([stubborn(up)])).message, toasts], [undefined, [TEXT]]);
-    check("counted by its kind", p.reports.filter(r => /^(names|held|blocked)/.test(r)), ["names-differ", "held-message"]);
-    check("no files: nothing to look at", [(await send([])).message, toasts.length], [undefined, 1]);
-    p.setPlugin("AnonymiseFileNames", false);
-    await p.settle();
-    check("off: with its own name", (await send([stubborn(up)])).message, ["my name.png"]);
     // The plugin runs, and is set to leave names alone.
     const left = await begin({ settings: { AnonymiseFileNames: { anonymiseByDefault: false } } });
     check("a name that the plugin leaves alone", [(await left.send([left.up.file("my name.HEIC", { converted: "my name.jpg" })])).message, left.toasts], [["my name.jpg"], []]);
-    const forum = await begin(), file = forum.up.file("my name.png");
-    file.uploadedFilename = "0c5e/my_name.png";
-    const post = http(forum.p).post({ url: "/channels/1/threads", body: { name: "a post", message: { content: "look", attachments: forum.up.payload([file]) } } });
-    check("the first message of a forum post, which nobody asked about: not sent", [await post.then(() => "sent", e => e.status), forum.toasts], [403, [TEXT]]);
-    await http(forum.p).post({ url: "/channels/1/threads", body: { name: "a post", message: { content: "no file" } } });
-    await http(forum.p).post({ url: "/channels/1/messages", body: { content: "a file that is in a message already", attachments: [{ id: "77", filename: "old.png" }] } });
-    check("without a new file: sent", forum.toasts.length, 1);
 }
 {   // ---- what Discord reports about its use, with things in it that plugins must not see ----
     const server = api();

@@ -21,7 +21,9 @@ const enum Methods {
     Timestamp,
 }
 
-const tarExtMatcher = /\.tar\.\w+$/;
+// What stays of a name is its ending, and only what looks like one: "Contract v1.2 Anna Svensson" has none, and
+// what comes after its last dot says who it is about.
+const extMatcher = /(\.tar)?\.[a-z0-9]{1,5}$/i;
 
 const settings = definePluginSettings({
     anonymiseByDefault: {
@@ -64,7 +66,7 @@ const renamed = new Map<string, string>();
 // The names made here. A phone changes the message first and uploads afterwards, with the new name: that one stays.
 // Without the ending, which can be another one after a conversion.
 const made = new Set<string>();
-const plain = (name: string) => name.replace(/\.[^.]*$/, "");
+const plain = (name: string) => name.replace(extMatcher, "");
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 
 function anonymise(channelId: string, originalFileName: string) {
@@ -75,9 +77,8 @@ function anonymise(channelId: string, originalFileName: string) {
     if (renamed.has(key)) return renamed.get(key)!;
     if (!settings.store.anonymiseByDefault) return originalFileName;
 
-    const tarMatch = tarExtMatcher.exec(originalFileName);
-    const extIdx = tarMatch?.index ?? originalFileName.lastIndexOf(".");
-    const ext = extIdx !== -1 ? originalFileName.slice(extIdx) : "";
+    const found = extMatcher.exec(originalFileName);
+    const ext = found?.index ? found[0] : "";   // ".name" is all name
 
     const newFilename = (() => {
         switch (settings.store.method) {

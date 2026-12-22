@@ -35,7 +35,12 @@ async function bundleFolder(folder, first, last, options) {
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
 // none can: { name, what, needs, "message.send": [routes], "http.request": [...], "http.block": [...] }. It is in
 // plugins.json, and runtime() compares it with the plugin.
-const guards = Object.values(plugins).filter(p => p.protects).map(p => ({ needs: p.needs ?? [], ...p.protects }));
+// files: what it protects is only in files, because it changes uploads. Then a message without one never waits for it.
+const guards = Object.values(plugins).filter(p => p.protects).map(({ needs = [], protects: { name, what, ...on } }) =>
+    ({ name, what, needs, on, files: !!on["http.request"]?.includes("POST /channels/:id/attachments") }));
+// The runtime says of a route that what protects there runs, not which plugin does.
+for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
+    if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/wanted.js)`);
 const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
 function protects(p) {
     if (typeof p.protects !== "string" || !p.protects) return undefined;
@@ -46,9 +51,9 @@ function protects(p) {
     return { name: p.name, what: p.protects, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
 }
 
-export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,
+export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards)});`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards)}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
 
 const wrap = code => `(function (require, exports, module) {${code}\n})`;
@@ -103,6 +108,9 @@ export async function runtime(only) {
         const { verdict, needs = [], also = [], hook, note } = plugins[folder];
         const guarded = JSON.stringify(protects(phone.C.plugins.find(p => p.name === names[i])));
         if (guarded !== JSON.stringify(plugins[folder].protects)) throw new Error(`plugins.json: ${folder} needs "protects": ${guarded}`);
+        // One that changes uploads counts as protecting files only, so a text never waits for it (guards, files).
+        const { onBeforeMessageSend, onBeforeMessageEdit } = phone.C.plugins.find(p => p.name === names[i]);
+        if (guards.some(g => g.files && g.name === names[i]) && (onBeforeMessageSend || onBeforeMessageEdit)) throw new Error(`${folder} protects files and changes texts: say in guards (build.mjs) that it protects both`);
         // What can never run here isn't shipped.
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
         return { folder, ...described.get(names[i]), verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also, note };
