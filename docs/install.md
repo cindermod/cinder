@@ -461,7 +461,8 @@ the draft and the `/dl` upload are published by hand.
    or `--apply-update`): they only say a release is out and the user runs the installer
    (docs/updater.md).
 3. **Dry run** (the default, no network). Capture the UTC timestamp once for a new candidate.
-   Keep the same `--released` value for retries and the draft so the manifest and checksums match.
+   Keep the same `--released` value for retries and the draft so the manifest and checksums match, and the same
+   `--min-updater` if step 2 asks for one (the [release checklist](release-rehearsal.md) says which).
 
    ```
    RELEASED=$(date -u '+%Y-%m-%dT%H:%M:%SZ')
@@ -489,13 +490,16 @@ the draft and the `/dl` upload are published by hand.
 
    ```
    git worktree add ../cinder-release origin/main && cd ../cinder-release
-   RELEASED=$(python -c 'import json, sys; sys.stdout.write(json.load(open("../rel/dl/manifest.json"))["released"])')
-   GITHUB_TOKEN=... python tools/release.py --released "${RELEASED:?}" --dist ../rel/dist --out ../rel/draft --draft
+   set -- $(python -c 'import json, sys
+   m = json.load(open("../rel/dl/manifest.json"))
+   sys.stdout.write("--released " + m["released"] + (" --min-updater " + m["min_updater"] if m.get("min_updater") else ""))')
+   [ $# -ge 2 ] && echo "$@" && GITHUB_TOKEN=... python tools/release.py "$@" --dist ../rel/dist --out ../rel/draft --draft
    cmp ../rel/dl/manifest.json ../rel/draft/dl/manifest.json && cmp ../rel/dl/manifest.txt ../rel/draft/dl/manifest.txt
    ```
 
-   The two `cmp` say nothing when the draft is what was tested. If they differ, delete the draft and find out why:
-   another commit, a missing `--min-updater`, or other files.
+   The options come from the manifest that was tested, so the time and `--min-updater` can't be forgotten. The two `cmp`
+   say nothing when the draft is what was tested. If they differ, delete the draft and find out why: another commit or
+   other files.
 
    The token needs Contents read and write on cindermod/cinder; it is read from the environment,
    never printed and only sent to api.github.com and uploads.github.com. First it runs

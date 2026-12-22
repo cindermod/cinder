@@ -458,7 +458,7 @@ def test_the_same_released_time_gives_the_same_files(tmp_path):
     """The draft has to match the tree that was tested and signed."""
     root = str(tmp_path)
     dist, compat = fake_dist(root)
-    same = ("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD)
+    same = ("--dist", dist, "--compat", compat, "--version", VERSION, "--build", BUILD, "--min-updater", "0.15.0")
     got = []
     for n, when in enumerate((RELEASED, RELEASED, "2026-12-19T00:00:00Z")):
         dl = os.path.join(root, f"dl{n}")
