@@ -1599,10 +1599,11 @@ def clean_stages(paths, *, validate=staged_latest):
             if st.get("state") == "checking" and validate(paths, st):
                 keep = st.get("latest")
             a = st.get("applying") if isinstance(st.get("applying"), dict) else {}
-            # Nothing is settled after a download that failed: complete ones stay until a new one is recorded.
+            # Nothing is settled while a newer one is only found, or its download failed: complete ones stay until
+            # it is recorded.
             whole = [n for n in (os.listdir(paths.updates) if os.path.isdir(paths.updates) else [])
                      if VERSION_RE.fullmatch(n) and os.path.isfile(os.path.join(paths.updates, n, "staged.json"))] \
-                if st.get("state") in ("downloading", "failed") else []
+                if st.get("state") in ("available", "checking", "downloading", "failed") else []
             _prune_stages(paths, (keep, a.get("version"), *whole))
     except TimeoutError:
         return
