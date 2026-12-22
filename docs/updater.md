@@ -106,7 +106,7 @@ updater does not use GitHub's `releases/latest/download` layout (flat assets) or
 3. Every file: size and SHA-256 from the manifest, checked after the download and before
    anything is unpacked. A mismatch deletes the file, and the check runs again at the next
    interval.
-4. Later, once Inimi has made a signing key: `manifest.json.sig`, an Ed25519 signature of the
+4. Later, once there is a signing key: `manifest.json.sig`, an Ed25519 signature of the
    manifest's bytes, checked against a public key compiled into the launcher. TLS to the release host plus
    SHA-256 protects against a broken download and a hostile network, not against someone who can
    publish releases; a signature closes that. It is optional in schema 1 (a launcher that knows a

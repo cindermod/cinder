@@ -42,6 +42,6 @@ export default definePlugin({
     authors: [Devs.zt, Devs.Trwy],
     settings,
 
-    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
     choices: { "links.trusted": () => settings.store.domain },
 });
