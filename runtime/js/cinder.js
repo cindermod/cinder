@@ -33,21 +33,51 @@
     // Cinder's own words to the author of a plugin, with nothing in them but what that plugin's code says.
     const ours = new WeakSet();
     const mistake = text => { const e = new Error(text); ours.add(e); return e; };
+    // What anybody hands over can fail when it is read. Writing a line into the log must never break anything.
+    const read = (o, k) => { try { return o[k]; } catch { return undefined; } };
+    const isError = v => { try { return v instanceof Error; } catch { return false; } };
+    // The files of ours that a place in the code can be in. An error's text can have a line that looks like a place, so
+    // only these count: Cinder's modules (test/private_logs_test.mjs compares them with js/), and the files that plugins
+    // are defined in, added when they are.
+    const FILES = new Map(Object.entries({
+        "": "@webpack cinder",
+        "@api": "Assets Badges ChatButtons Commands ContextMenu DataStore Gateway Http LoadingQuotes MemberListDecorators MessageAccessories MessageDecorations MessageEvents MessageUpdater Notices Notifications PluginManager ServerList Settings Upload",
+        "@components": "Button Card CodeBlock ConfirmModal Divider ErrorBoundary ErrorCard Flex FormSwitch Grid Heading Link Paragraph PhoenixIcon Span Switch Text TooltipContainer margins",
+        "@utils": "Logger clipboard constants discord misc modal react types",
+        "@vencord/discord-types": "enums",
+        "@webpack": "common",
+        "cinder": "canvas collate host keys markdown rest stores timers ui url welcome",
+    }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
+    const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
+    // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
+    const MODULES = new Set(FILES.keys());
+    function learnFile() {
+        const file = placesOf(read(new Error(), "stack")).map(m => m[1]).find(f => !MODULES.has(f) && f !== "<anonymous>");
+        if (file && !FILES.has(file) && FILES.size < 2000) FILES.set(file, file.startsWith("plugins/") || file.startsWith("plugin:") ? file : file.split(/[\\/]/).pop());
+    }
+    const KINDS = new Set(["TypeError", "ReferenceError", "RangeError", "SyntaxError", "InternalError", "EvalError", "URIError", "AggregateError", "AbortError"]);
     const errorWords = e => {
-        let name, status, code, stack, text;
-        try { name = e.name; status = e.status; code = e.code ?? e.body?.code; stack = e.stack; text = e.message; } catch { }
-        const reason = ours.has(e) ? text : typeof text === "string" && /^(Type|Reference|Range|Syntax|Internal)Error$/.test(name) ? reasonOf(name, text) : undefined;
-        const where = String(stack ?? "").split("\n").filter(l => /^\s*at /.test(l) && !/https?:/.test(l));
-        return [typeof name === "string" && /^[A-Z]\w{0,40}$/.test(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
+        const name = read(e, "name"), text = read(e, "message"), status = read(e, "status"), code = read(e, "code") ?? read(read(e, "body") ?? {}, "code");
+        const reason = ours.has(e) ? text : typeof text === "string" && KINDS.has(name) ? reasonOf(name, text) : undefined;
+        const where = placesOf(read(e, "stack")).filter(m => FILES.has(m[1])).map(m => `    at ${FILES.get(m[1])}:${m[2]}`);
+        return [KINDS.has(name) ? name : "Error", ...reason ? [reason] : [], ...Number.isInteger(status) ? [`status ${status}`] : [], ...Number.isInteger(code) ? [`code ${code}`] : []].join(", ")
             + (where.length ? `\n${where.join("\n")}` : "");
     };
-    const fmt = (a, named) => a instanceof Error ? errorWords(a)
+    const json = a => { try { return JSON.stringify(a) ?? String(a); } catch { return "(can't be read)"; } };
+    const answerWords = status => Number.isInteger(status) ? `(an answer, status ${status})` : "(an object)";
+    const fmt = (a, named) => isError(a) ? errorWords(a)
         : typeof a === "string" ? (named && a ? "(a text)" : a)
-        : named && a && typeof a === "object" ? (Number.isInteger(a.status) ? `(an answer, status ${a.status})` : "(an object)")
-        : (() => { try { return JSON.stringify(a); } catch { return String(a); } })();
-    // The last look, also for a plugin of the user's own: no ids, and of an address only the site (core/log_clean.h).
-    const clean = s => s.replace(/\d{15,}/g, ":id").replace(/\b(https?:\/\/|discord:\/\/)(?:[^\s/?#@"'<>]*@)?([^\s/?#"'<>]*)[^\s"'<>)]*/gi, "$1$2");
-    const log = level => (...args) => N.log(level, clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")));
+        : named && typeof a === "symbol" ? "(a text)"
+        : named && a && (typeof a === "object" || typeof a === "function") ? answerWords(read(a, "status"))
+        : json(a);
+    // The last look, also for a plugin of the user's own: no ids, and of an address only the site. After that everything
+    // goes until white space, or a character that no address has. A bracket and an apostrophe can be in one.
+    const clean = s => s.replace(/(?<!\d)(?<!\d\.)\d{16,}/g, ":id").replace(/\b([a-z][a-z0-9+.-]*:\/\/)(?:[^\s\/?#"<>`]*@)?([\w.-]*(?::\d+)?)[^\s"<>`]*/gi, "$1$2");
+    const log = level => (...args) => {
+        let line;
+        try { line = clean(args.map((a, i) => fmt(a, i > 0 && (level === "warn" || level === "error"))).join(" ")); } catch { line = "(a line that can't be read)"; }
+        N.log(level, line);
+    };
     globalThis.console = { log: log("log"), info: log("info"), warn: log("warn"), error: log("error"), debug: log("debug") };
 
     function report(where, e) {
@@ -792,6 +822,7 @@
     }
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw mistake("definePlugin: name required");
+        learnFile();
         const old = byName.get(p.name);
         if (old && !reloading) throw mistake(`definePlugin: duplicate plugin ${p.name}`);
         const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
