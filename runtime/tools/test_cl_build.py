@@ -21,10 +21,14 @@ inc = [a[2:] for a in args if a.startswith("/I")]
 with open(os.environ["FAKE_CL_LOG"], "a") as f:
     f.write(src + "\n")
 oom = os.environ.get("FAKE_CL_OOM", "")   # a file that marks "the next cl runs out of memory"
-if oom and os.path.exists(oom):
-    os.remove(oom)
-    print(f"{src}: fatal error C1060: compiler is out of heap space")
-    sys.exit(2)
+if oom:
+    try:
+        os.remove(oom)                        # atomic: of jobs running at once, one wins
+    except FileNotFoundError:
+        pass
+    else:
+        print(f"{src}: fatal error C1060: compiler is out of heap space")
+        sys.exit(2)
 seen, h = [], hashlib.sha256()
 def visit(path):
     with open(path) as f:
@@ -351,3 +355,11 @@ def test_out_of_memory_twice_fails(tree, monkeypatch):
     monkeypatch.setattr(cl_build.subprocess, "run", always_oom)
     code, _ = tree(dev=False, jobs=1)
     assert code == 1
+
+
+def test_remove_if_there(tmp_path):
+    p = tmp_path / "x.obj"
+    p.write_text("")
+    cl_build.remove_if_there(str(p))
+    cl_build.remove_if_there(str(p))     # already gone: no error
+    assert not p.exists()
