@@ -150,7 +150,7 @@ const total = d => Object.entries(d).reduce((n, [, v]) => n + v, 0);
     here("3", { desktop: "dnd", web: "idle" });
     const root = lists.show(p, "members"), chats = lists.show(p, "dms");
     await p.change();
-    const icons = r => r.all("Pressable").map(x => { const n = []; const walk = c => { if (c.type === "Svg") n.push(c.props.color); (c.children ?? []).forEach(walk); }; walk(x); return n; });
+    const icons = r => r.all("Pressable").map(x => { const n = []; const walk = c => { if (c.type === "Svg") n.push(/fill="(#[^"]+)"/.exec(c.props.xml)[1]); (c.children ?? []).forEach(walk); }; walk(x); return n; });
     check("each user's own, in the colour of the status", icons(root).map(x => x.length), [1, 2, 0]);
     ok("a colour the plugin chose", /^#[0-9a-f]{8}$/.test(icons(root)[0][0]) && icons(root)[0][0] !== icons(root)[1][0], icons(root).join());
     check("in the private chat too, and not in the group", icons(chats).map(x => x.length), [1, 0]);
