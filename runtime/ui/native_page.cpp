@@ -164,7 +164,11 @@ struct alignas(16) SwitchBuf { uint8_t b[0x280]; };
 struct alignas(16) AnyBuf { uint8_t b[0x40]; };
 struct alignas(16) ButtonBuf { uint8_t b[0x360]; };
 struct alignas(16) SelectBuf { uint8_t b[0x4a0]; };
-struct alignas(16) InputBuf { uint8_t b[0x340]; };
+// Phoenix writes a whole TextInput into this buffer (0x310 bytes on every build compared so far). Only
+// Phoenix's own functions touch what is in it, so a larger one is fine as long as it fits: the room is
+// for a build whose map doesn't say the size (field ui_text_input_size), where nothing else would
+// stop a grown TextInput from being written past the end.
+struct alignas(16) InputBuf { uint8_t b[0x800]; };
 constexpr size_t kInput = 0x310;
 
 // SharedString with tag 0x18: a &'static str, never freed by Phoenix.
@@ -2845,6 +2849,12 @@ bool native_page_init(uint8_t* exe) {
 #ifndef _WIN32
     if (g_text_fields && cinder_field("ui_text_input_size", -1) != (int64_t)kInput) {
         vp_log("native page: TextInput is not %#zx bytes on this build, no text fields", kInput);
+        g_text_fields = false;
+    }
+#else
+    const int64_t input = cinder_field_opt("ui_text_input_size", (int64_t)kInput);
+    if (g_text_fields && (input <= 0 || input > (int64_t)sizeof(InputBuf))) {
+        vp_log("native page: a TextInput of %#llx bytes does not fit, no text fields", (long long)input);
         g_text_fields = false;
     }
 #endif

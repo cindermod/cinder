@@ -2470,6 +2470,8 @@ def _win_widget_fields():
         "ui_select_size": lambda img: _win_select(img)["size"],
         "ui_select_slot": lambda img: _win_select(img)["slot"],
         "ui_select_option_size": lambda img: _win_select(img)["option_size"],
+        "ui_text_input_size": lambda img: _win_type_into_any(
+            img, "leyline::hosted::text_input::TextInput", "ui_text_input")[1],
     }.items()}
 
 

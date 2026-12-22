@@ -70,6 +70,7 @@ FIELDS = {
     "ui_select_size": "leyline Select: size of a Select",
     "ui_select_slot": "leyline Select: offset of the on_change Rc slot",
     "ui_select_option_size": "leyline Select: size of one SelectOption",
+    "ui_text_input_size": "leyline TextInput: size of a text field",
     "ui_style_box": "gpui Interactivity: offset of its boxed style (Div's style())",
     "ui_element_id": "gpui Interactivity: offset of its element id (Option<ElementId>, 0xff: None; for scrolling)",
     "theme_def_id": "mana ThemeDef: offset of the built-in theme's id, right behind its colour table",
