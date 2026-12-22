@@ -63,6 +63,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include <vector>
 
 #include "core/log.h"
+#include "core/log_clean.h"
 
 using json = nlohmann::json;
 
@@ -155,10 +156,12 @@ void post(std::function<void()> fn) { js_post(jsq(), std::move(fn)); }
 // runs: the next plugin in sync_plugins' loop, the closing scope's pending jobs. Under g_mu.
 bool g_interrupted = false;
 
-ErrorLog g_error_log;   // what may be in the log of an error, under g_mu
+bool is_our_file(const std::string& path) { return embedded(path) != nullptr; }
+ErrorLog g_error_log{is_our_file};   // what may be in the log of an error, under g_mu
 
 void log_exception(const char* where, bool loading = false) {
     JSValue e = JS_GetException(g_ctx);
+    // Never what the error says: it can be a message or a name that a plugin put in it.
     // The call that failed may have used up its time, and reading an error can run a plugin's code.
     const uint64_t deadline = g_deadline;
     const bool interrupted = g_interrupted;
@@ -846,7 +849,7 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
-// __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
+// __native.hostInfo(): what this host is, as JSON. The desktop core gives no
 // "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
 // before hostInfo. Nothing about the account or the user is in it.
 // __native.composerAtEnter(): whether this core stops a message at Enter (ui/composer.cpp's hook is
@@ -907,7 +910,7 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string path = arg_str(ctx, argv[0]);
     if (!navigate_path_ok(path)) {
-        vp_log("navigate: refused %.80s (only /channels/... with numeric ids)", path.c_str());
+        vp_log("navigate: refused a path of %zu bytes (only /channels/... with numeric ids)", path.size());
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;
@@ -1238,7 +1241,7 @@ void dev_reload() {
         while (!folder.empty() && (folder.back() == '\r' || folder.back() == ' ')) folder.pop_back();
         if (folder.empty() || folder.find_first_of("/\\") != std::string::npos || folder == "..") continue;
         std::string path = "plugins/" + folder + "/index.js", src;
-        if (!source_of(path, src)) { vp_log("js: reload %s: %s not found", folder.c_str(), path.c_str()); continue; }
+        if (!source_of(path, src)) { vp_log("js: reload %s: its index.js was not found", folder.c_str()); continue; }
         call_cinder("beginReload", {});
         bool ok;
         {

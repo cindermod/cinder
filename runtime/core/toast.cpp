@@ -59,8 +59,8 @@ void drain(void* app) {
         g_pending = false;
     }
     for (Item& it : items) {
-        if (!show_one(app, it)) vp_log("toast: could not show \"%.40s\"", it.text.c_str());
-        else vp_log("toast: shown (kind %d) \"%.40s\"", it.kind, it.text.c_str());
+        if (!show_one(app, it)) vp_log("toast: could not show one (kind %d, %zu bytes)", it.kind, it.text.size());
+        else vp_log("toast: shown (kind %d, %zu bytes)", it.kind, it.text.size());
     }
     g_draining = false;
 }
@@ -93,6 +93,6 @@ void toast_show(const std::string& text, int kind) {
         g_queue.push_back({text.substr(0, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
         g_pending = true;
     }
-    vp_log("toast: queued \"%.40s\"", text.c_str());
+    vp_log("toast: queued (kind %d, %zu bytes)", kind, text.size());
     native_page_request_redraw();   // the UI thread renders (and so drains) on the next frame
 }
