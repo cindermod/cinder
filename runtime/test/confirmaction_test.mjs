@@ -68,6 +68,29 @@ check("failed: the window stays and says so", [tries, text(tree()).includes("Som
 await press("Go");
 check("... and it can be tried again", [tries, tree()], [2, null]);
 
+// A caller that can stop leaves Cancel working while onConfirm runs (PauseInvitesForever).
+let log = [], end;
+const stoppable = async () => {
+    log = [];
+    openModal(props => globalThis.__cinder.h(ConfirmModal, { ...props, title: "t", confirmText: "Go", cancelWhileConfirming: true,
+        onCancel: () => { log.push("cancel"); }, onConfirm: () => { log.push("go"); return new Promise((ok, no) => { end = { ok, no }; }); } }));
+    await settle();
+};
+await stoppable(); await press("Go");
+check("cancelWhileConfirming: only Cancel is left while it runs", [!!at("Go"), !!at("Cancel")], [false, true]);
+await twice("Cancel", "Cancel");
+check("... it cancels, once, and closes", [log, tree()], [["go", "cancel"], null]);
+end.ok(); await settle();
+check("... and what ends later changes nothing", [log, tree()], [["go", "cancel"], null]);
+await stoppable(); await twice("Go", "Cancel");
+check("... also right after the yes", [log, tree()], [["go", "cancel"], null]);
+await stoppable(); await twice("Cancel", "Go");
+check("... but a yes after Cancel doesn't count", [log, tree()], [["cancel"], null]);
+await stoppable(); await twice("Go", "Go");
+check("... and two yes are one", log, ["go"]);
+end.ok(); await settle();
+check("... done: closed", tree(), null);
+
 windows = false;
 await ask();
 check("without windows nothing runs, and it says so", [ran, answer, toasts.length], [[], false, 1]);
