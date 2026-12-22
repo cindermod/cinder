@@ -62,6 +62,7 @@ APP=$OUT/Cinder.app
 ditto "$PYI/dist/Cinder.app" "$APP"
 cp "$DYLIB" "$APP/Contents/Resources/libcinder.dylib"
 cp "$OUT/CinderUI" "$APP/Contents/MacOS/CinderUI"
+"$PY" "$REPO/installer/licenses.py" "$APP/Contents/Resources"    # before signing
 P=$APP/Contents/Info.plist
 plutil -replace CFBundleName -string Cinder "$P"
 plutil -replace CFBundleDisplayName -string Cinder "$P"
