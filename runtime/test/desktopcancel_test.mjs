@@ -34,6 +34,12 @@ await bundle({ ts: `
         onBeforeMessageSend(_, m) { D.calls.push("Later"); if (m.content.includes("async")) return Promise.resolve(); } });
     export const Guard = definePlugin({ name: "Guard", description: "d", authors: [], protects: "secrets",
         onBeforeMessageSend(_, m) { D.calls.push("Guard"); if (m.content.includes("break")) throw new Error("boom"); m.content = m.content.replace("secret", "*****"); } });
+    export const GuardB = definePlugin({ name: "GuardB", description: "d", authors: [], protects: "more",
+        onBeforeMessageSend(_, m, o) {
+            if (!m.content.includes("waitb")) return;
+            m.content += " [b-half]"; o.flags |= 4;   // on its copies: count only once it finished
+            return D.gate("b").then(() => { m.content += " [b]"; });
+        } });
     export const GuardLate = definePlugin({ name: "GuardLate", description: "d", authors: [], protects: "keys",
         onBeforeMessageSend(_, m) {
             if (!m.content.includes("key")) return;
@@ -47,7 +53,7 @@ await bundle({ ts: `
 ` }, { imports: BOOT_IMPORTS });
 C.sync();
 const body = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1", ...extra });
-const rest = (content, extra) => { const a = C.http(SEND, "/channels/1/messages", 0, body(content, extra)); return a === "" ? { content } : JSON.parse(a); };
+const rest = (content, extra, ch = "1") => { const a = C.http(SEND, `/channels/${ch}/messages`, 0, body(content, extra)); return a === "" ? { content } : JSON.parse(a); };
 const reset = () => { calls.length = 0; logs.length = 0; toasts.length = 0; };
 
 // ---- cancelled at Enter: kept in the box, nothing sent ------------------------------------------
@@ -150,8 +156,52 @@ for (const [how, end] of [["fails", g => g.no(new Error("boom"))], ["finishes", 
     end(gates.late); await settled();
     check(`... then ${how}: no not-sent toast, the others ran, Enter asked for`,
         [toasts.some(t => /not sent|GuardLate/.test(t)), toasts.length === 1 && /press Enter/.test(toasts[0])], [false, true]);
-    check(`... Enter again: sent, without its change`, [C.preSend(text, "3"), rest(text).content], ["", text]);
+    check(`... Enter again: sent, without its change`, [C.preSend(text, "3"), rest(text, undefined, "3").content], ["", text]);
     off.delete("GuardLate"); C.syncOne("GuardLate");
+}
+
+// ---- switched off and on while it works in the background: it runs once more, counted once -------
+{
+    const flip = n => { off.add(n); C.syncOne(n); off.delete(n); C.syncOne(n); };
+    for (const [how, end] of [["finishes", g => g.ok()], ["fails", g => g.no(new Error("boom"))]]) {
+        reset();
+        const text = `keylate again ${how}`;
+        check(`off and on while it works, the old run ${how}: kept in the box for now`, C.preSend(text, "3"), "CANCEL");
+        const old = gates.late;
+        flip("GuardLate");
+        end(old); await settled();
+        check(`... it runs once more (no toast yet)`, [gates.late !== old, toasts], [true, []]);
+        gates.late.ok(); await settled();
+        check(`... then through: Enter asked for, nothing about a failure`, toasts.length === 1 && /press Enter/.test(toasts[0]), true);
+        check(`... Enter again: sent, its change once`, [C.preSend(text, "3"), rest(text, undefined, "3").content], ["", text.replace("key", "***")]);
+    }
+    // through, then a listener that ran is switched off and on before Enter: a fresh run, never twice
+    reset();
+    C.preSend("keylate stale", "3");
+    gates.late.ok(); await settled();
+    flip("GuardLate");
+    check("through, then off and on before Enter: a fresh run (kept in the box)", C.preSend("keylate stale", "3"), "CANCEL");
+    gates.late.ok(); await settled();
+    check("... Enter again: sent, its change once", [C.preSend("keylate stale", "3"), rest("keylate stale", undefined, "3").content], ["", "***late stale"]);
+}
+
+// ---- guard A done, guard B waits and is switched off: never held or named for B ------------------
+{
+    reset();
+    check("A done, B answers later: kept in the box for now", C.preSend("secret waitb", "4"), "CANCEL");
+    off.add("GuardB"); C.syncOne("GuardB");
+    now += 5000; C.tick(); await settled();
+    check("... B switched off, the time runs out: no not-sent toast, Enter asked for", [toasts.some(t => /GuardB|Not sent/.test(t)), toasts.some(t => /press Enter/.test(t))], [false, true]);
+    check("... Enter again: sent with A's change, nothing of B's", [C.preSend("secret waitb", "4"), rest("secret waitb", undefined, "4").content], ["", "***** waitb"]);
+    off.delete("GuardB"); C.syncOne("GuardB");
+    reset();
+    C.preSend("secret waitb more", "4");
+    const old = gates.b;
+    off.add("GuardB"); C.syncOne("GuardB");
+    old.ok(); await settled();
+    check("B switched off, then finishes: its copies count for nothing, flags included", [C.preSend("secret waitb more", "4"), (() => { const r = rest("secret waitb more", undefined, "4"); return [r.content, r.flags ?? 0]; })()],
+        ["", ["***** waitb more", 0]]);
+    off.delete("GuardB"); C.syncOne("GuardB");
 }
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --

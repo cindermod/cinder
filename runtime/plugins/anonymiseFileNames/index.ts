@@ -58,18 +58,21 @@ const settings = definePluginSettings({
     }
 });
 
-// Each file of an upload slot request, by the name it was asked for, until Discord answers with the
-// name to send it by (upload_filename, unique per upload): from then on that is what ties a message's
-// attachment (uploaded_filename) to its own upload, so both name the file the same way, also when
-// two waiting uploads are both called image.png, and also when the setting was switched off in
-// between (the uploaded file already went out under that name).
-type Slot = { channel: string; id: string; original: string; name: string; };
-const asked: Slot[] = [];                       // Discord's answer not seen yet
-const byUpload = new Map<string, string>();     // upload_filename -> the name its slot asked for
+// Each file of an upload slot request: its channel, its id in the request, its original name and the
+// name it was asked for; upload: the name Discord answered to send it by (upload_filename, one per
+// upload), once seen. A message's attachment takes the name of its own upload slot, so both name the
+// file the same way, also when two uploads are both called image.png, and also when the setting was
+// switched off in between (the file already went out under that name):
+// - by upload_filename (desktop: the message's uploaded_filename), Discord's answer seen or not
+//   (it ends with the name the slot asked for);
+// - else (a phone host sends no uploaded_filename) by channel, id and original name: the newest
+//   such slot, since a retried upload asks again and the older one was abandoned.
+// A slot stays after its message (marked sent): a message sent again finds the same name; one not
+// sent yet is chosen first.
+type Slot = { channel: string; id: string; original: string; name: string; upload?: string; sent?: boolean; };
+const slots: Slot[] = [];
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 const lastPart = (u: unknown) => typeof u === "string" ? u.slice(u.lastIndexOf("/") + 1) : "";
-const keep = <T,>(list: T[], max: number) => { if (list.length > max) list.splice(0, list.length - max); };
-const take = (i: number) => asked.splice(i, 1)[0];
 
 // The name this slot asks for: a new anonymised one, or the original with the setting off.
 function nameFor(originalFileName: string) {
@@ -77,20 +80,29 @@ function nameFor(originalFileName: string) {
     return anonymise(originalFileName);
 }
 
+// The newest slot that fits, one not sent yet first.
+function newest(fits: (s: Slot) => boolean) {
+    let pick: Slot | undefined;
+    for (let i = slots.length - 1; i >= 0; i--) {
+        const s = slots[i];
+        if (!fits(s)) continue;
+        if (!s.sent) return s;
+        pick ??= s;
+    }
+    return pick;
+}
+
 // The name a message's attachment goes by: its own upload slot's.
 function sentName(channel: string, a: any) {
     const up = a.uploaded_filename;
-    if (typeof up === "string" && byUpload.has(up)) {
-        const name = byUpload.get(up)!;
-        byUpload.delete(up);
-        return name;
-    }
-    // Discord's answer to the slot wasn't seen (a host without response hooks): its upload_filename
-    // ends with the name the slot asked for; else the oldest slot of that file in this channel.
-    let i = typeof up === "string" ? asked.findIndex(s => s.channel === channel && s.name === lastPart(up)) : -1;
-    if (i === -1) i = asked.findIndex(s => s.channel === channel && s.original === a.filename);
-    if (i !== -1) return take(i).name;
-    return nameFor(a.filename);   // no upload slot of ours
+    const here = (s: Slot) => s.channel === channel;
+    let slot = typeof up === "string" && up
+        ? newest(s => here(s) && s.upload === up) ?? newest(s => here(s) && !s.upload && s.name === lastPart(up))
+        : undefined;
+    if (!slot && a.id !== undefined) slot = newest(s => here(s) && s.id === String(a.id) && s.original === a.filename);
+    if (!slot) return nameFor(a.filename);   // no upload slot of ours
+    slot.sent = true;
+    return slot.name;
 }
 
 function anonymise(originalFileName: string) {
@@ -133,10 +145,10 @@ export default definePlugin({
             const files = body.files.map((f, i) => {
                 if (typeof f?.filename !== "string") return f;
                 const name = nameFor(f.filename);
-                asked.push({ channel, id: String(f.id ?? i), original: f.filename, name });
+                slots.push({ channel, id: String(f.id ?? i), original: f.filename, name });
                 return { ...f, filename: name };
             });
-            keep(asked, 200);
+            if (slots.length > 200) slots.splice(0, slots.length - 200);
             return { ...body, files };
         },
         "POST /channels/:id/messages"(body, { path }) {
@@ -147,20 +159,18 @@ export default definePlugin({
         },
     },
     httpResponse: {
-        // Discord's answer to a slot request: each file's upload_filename, by the id it was asked with.
+        // Discord's answer to a slot request: each file's upload_filename, by the id it was asked
+        // with (for the newest slot of that id still without one, the one whose name it carries first).
         "POST /channels/:id/attachments"(body, { path }) {
             if (!Array.isArray(body?.attachments)) return;
             const channel = channelOf(path);
             body.attachments.forEach((a, i) => {
                 const up = a?.upload_filename;
-                if (typeof up !== "string") return;
+                if (typeof up !== "string" || !up) return;
                 const id = String(a.id ?? i);
-                // (two requests waiting with the same id: the one whose name the answer carries)
-                let j = asked.findIndex(s => s.channel === channel && s.id === id && s.name === lastPart(up));
-                if (j === -1) j = asked.findIndex(s => s.channel === channel && s.id === id);
-                if (j === -1) return;
-                byUpload.set(up, take(j).name);
-                if (byUpload.size > 200) byUpload.delete(byUpload.keys().next().value!);
+                const open = (s: Slot) => s.channel === channel && s.id === id && !s.upload;
+                const slot = newest(s => open(s) && s.name === lastPart(up)) ?? newest(open);
+                if (slot) slot.upload = up;
             });
         },
     },
