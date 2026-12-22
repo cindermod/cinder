@@ -1,0 +1,125 @@
+// Discord's message box, for composer.text, composer.refuse, commands and message.send.
+//
+// useChatInputRefs makes the object with which Discord's own code reads and changes a box: getText(),
+// setText(text), insertText(text), clearText(). chatInputHandleSendText({ text, params }) is the one way a
+// typed message takes; it first empties the box, its files and its reply, and then sends. So what must not be
+// sent has to be known before it runs, or be put back (putBack).
+import { ui } from "./ui.js";
+
+const REFS = "modules/chat_input/native/useChatInputRefs.tsx", SEND = "modules/chat_input/native/accessories/ChatInputSendUtils.tsx";
+const boxes = [];             // those on screen, the newest last: { channelId, ref }
+const listeners = new Set();
+const asks = {};              // see beforeSend
+let boxPlaced = false, sendPlaced = false, sent;
+
+const tell = () => { for (const f of listeners) f(); };
+export const box = () => boxes[boxes.length - 1];
+// A box that has gone away has no methods any more.
+const read = ref => { const o = ref && ref.current, text = o && o.getText(); return typeof text === "string" ? text : ""; };
+export const textIn = b => b ? read(b.ref) : "";
+// f runs when another box is on screen, and when Discord has noted a new text of one.
+export const onBox = f => { listeners.add(f); };
+
+const isBox = r => !!r && !!r.current && ["getText", "setText", "insertText", "clearText"].every(k => typeof r.current[k] === "function");
+const drafts = cinder => {
+    const exports = cinder.find("stores/DraftStore.tsx"), type = cinder.value(exports, "DraftType");
+    return { store: cinder.value(exports, "default"), type: type ? type.ChannelMessage : 0 };
+};
+const saveDraft = (cinder, channelId, text) => cinder.value(cinder.find("actions/DraftActionCreators.tsx"), "default").saveDraft(channelId, text, drafts(cinder).type);
+
+// For a feature's module(): hooks the box when it comes along. True once it is there.
+export function placeBox(cinder, exports, path) {
+    if (path !== REFS || boxPlaced) return boxPlaced;
+    const original = cinder.value(exports, "default");
+    if (typeof original !== "function") return false;
+    let listening = false;
+    cinder.replace(exports, "default", function (options) {
+        const refs = original.apply(this, arguments);
+        const { React } = ui(cinder);
+        if (!React) return refs;
+        const channel = options && options.chatInputProps && options.chatInputProps.channel, channelId = channel && channel.id;
+        React.useEffect(() => {
+            const name = Object.keys(refs || {}).find(k => isBox(refs[k]));
+            if (!name || !channelId) { cinder.report("box"); return undefined; }
+            const { store } = drafts(cinder);
+            if (!listening && store && typeof store.addChangeListener === "function") { listening = true; store.addChangeListener(tell); }
+            const one = { channelId, ref: refs[name] };
+            boxes.push(one);
+            tell();
+            return () => { boxes.splice(boxes.indexOf(one), 1); tell(); };
+        }, [channelId]);
+        return refs;
+    });
+    return boxPlaced = true;
+}
+
+// A step before a typed message is sent, "commands" or "refuse":
+//   wants({ text, params })   must it be asked about this one? At once, true or false.
+//   ask({ text, params })     a promise for true: it isn't sent, and the box stays as it is
+export const beforeSend = (name, wants, ask) => { asks[name] = { wants, ask }; };
+
+// For a feature's module(), as placeBox: hooks the sending.
+export function placeSend(cinder, exports, path) {
+    if (path !== SEND || sendPlaced) return sendPlaced;
+    const original = cinder.value(exports, "chatInputHandleSendText");
+    if (typeof original !== "function") return false;
+    let busy = false;
+    cinder.replace(exports, "chatInputHandleSendText", function (message) {
+        const go = () => { sent = message; return original.call(this, message); };
+        let steps = [];
+        try { steps = ["commands", "refuse"].filter(n => asks[n] && asks[n].wants(message)); } catch (e) { cinder.report("send-box"); }
+        if (!steps.length) return go();
+        if (busy) return undefined;   // a second tap on send while the plugins decide
+        busy = true;
+        const { chatInputRef, channel } = message.params, before = read(chatInputRef);
+        (async () => {
+            try {
+                for (const n of steps) if (await asks[n].ask(message) === true) return;
+            } catch (e) { cinder.report("send-box"); } finally { busy = false; }
+            // Sending empties the box. What was typed since, or the box of another channel, is put back.
+            const now = read(chatInputRef), here = box(), moved = !!here && here.ref === chatInputRef && here.channelId !== channel.id;
+            go();
+            const rest = moved ? now : now === before ? "" : now.startsWith(before) ? now.slice(before.length) : now;
+            if (rest && chatInputRef.current) chatInputRef.current.setText(rest);
+        })().catch(() => cinder.report("send-box"));
+        return undefined;
+    });
+    return sendPlaced = true;
+}
+
+// The message that the box is sending to this channel now. Whoever takes it can put it back.
+export function takeSent(channelId) {
+    const message = sent;
+    sent = undefined;
+    return message && message.params.channel.id === channelId ? message : undefined;
+}
+
+// Puts a message that a plugin cancelled back into the box, with its files and its reply, as Discord does
+// itself when it can't send one. Nothing the user has started since is lost.
+export function putBack(cinder, message, files) {
+    const { params, text } = message, { channel } = params, channelId = channel.id, { store, type } = drafts(cinder);
+    const attempt = f => { try { f(); } catch (e) { cinder.report("put-back"); } };
+    attempt(() => {
+        const uploads = cinder.value(cinder.find("stores/UploadAttachmentStore.tsx"), "default");
+        if (files.length && uploads.getUploadCount(channelId, type) === 0)
+            cinder.value(cinder.find("actions/UploadAttachmentActionCreators.tsx"), "default").setUploads({ channelId, uploads: files, draftType: type, resetState: true });
+    });
+    attempt(() => {
+        const { pendingReply } = params;
+        if (!pendingReply || cinder.value(cinder.find("modules/replies/PendingReplyStore.tsx"), "default").getPendingReply(channelId)) return;
+        cinder.value(cinder.find("modules/replies/PendingReplyActionCreators.tsx"), "createPendingReply")(Object.assign({}, pendingReply));
+    });
+    attempt(() => {
+        if (!text) return;
+        const open = boxes.find(b => b.channelId === channelId), now = open ? textIn(open) : store.getDraft(channelId, type);
+        const all = now && now !== text ? `${text}\n${now}` : text;
+        saveDraft(cinder, channelId, all);
+        if (open) open.ref.current.setText(all);
+    });
+}
+
+// Empties the box as Discord does when it sends.
+export function clear(cinder, { params }) {
+    saveDraft(cinder, params.channel.id, "");
+    if (params.chatInputRef.current) params.chatInputRef.current.clearText();
+}

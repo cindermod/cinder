@@ -1,0 +1,183 @@
+// composer.text, composer.refuse and putting back a cancelled message, with the plugins' normal files.
+import { startPhone } from "./phone.mjs";
+import { makeBox, PATHS } from "./phone_composer.mjs";
+import { makeDiscord, others } from "./phone_discord.mjs";
+import { check, done, ok } from "./harness.mjs";
+
+const round = async p => { for (let i = 0; i < 4; i++) await p.settle(); };
+const start = async (options = {}) => {
+    const box = makeBox(), d = makeDiscord(), system = others(options.system);
+    for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait"]) delete system[id];
+    const p = await startPhone({ ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
+    p.C.setSelected("1");
+    p.crossed = [];
+    p.host.from = (from => (s, id, name, args) => { p.crossed.push(`${id} ${name} ${args}`); return from(s, id, name, args); })(p.host.from);
+    return { box, d, p };
+};
+const N = () => globalThis.__native;
+
+{   // ---- the text in the box ----
+    const { box, p } = await start();
+    check("ready", [p.state("composer.text"), p.state("composer.refuse"), p.failed], ["yes", "yes", []]);
+    check("no box on screen", [N().draftText(), N().appendDraftText("x"), N().replaceDraftText("", "x")], ["", false, false]);
+    const other = await start();
+    const chat = other.box.open(other.p, "1");
+    chat.type("a private text");
+    await other.p.settle();
+    ok("nobody asked for the text: it isn't told", !other.p.crossed.join().includes("private"));
+
+    const { DraftStore, DraftType } = other.p.shim("@webpack/common"), { insertTextIntoChatInputBox } = other.p.shim("@utils/discord");
+    let changes = 0;
+    DraftStore.addChangeListener(() => changes++);
+    DraftStore.getDraft("1", DraftType.ChannelMessage);
+    await other.p.settle();
+    check("then the plugin has it", [DraftStore.getDraft("1", DraftType.ChannelMessage), changes > 0, DraftStore.getDraft("2", DraftType.ChannelMessage)], ["a private text", true, ""]);
+    insertTextIntoChatInputBox(" and more");
+    await other.p.settle();
+    check("text is added", chat.text(), "a private text and more");
+    chat.type("hello");
+    await other.p.settle();
+    check("replaced when it is what the plugin saw", [N().replaceDraftText("something else", "x"), N().replaceDraftText("hello", "HELLO")], [false, true]);
+    chat.type("hello you");   // typed before the client came to it
+    await other.p.settle();
+    check("not over what was typed meanwhile", chat.text(), "hello you");
+    N().replaceDraftText("hello you", "HELLO");
+    await other.p.settle();
+    check("else it is", chat.text(), "HELLO");
+    other.box.drafts.set("2", "another text");
+    chat.go("2");
+    await other.p.settle();
+    ok("the box of the other channel is known", other.p.crossed.at(-1).includes("another text"));
+    check("another channel's box isn't this one's", N().draftText(), "");
+    other.p.C.setSelected("2");
+    check("unless it is open", N().draftText(), "another text");
+    const again = other.p.startDiscord({ ...other.d.files, ...makeBox().files });
+    check("Discord starts again: no box", [N().draftText(), N().appendDraftText("x")], ["", false]);
+    other.p.host.disconnect(again.session);
+    chat.root.unmount();
+    await other.p.settle();
+    check("the chat is closed", [N().draftText(), N().appendDraftText("x")], ["", false]);
+    ok("nothing of it in the log", !other.p.log.join().includes("private") && !other.p.log.join().includes("HELLO"));
+    void box;
+}
+{   // ---- refused: ShowHiddenChannels' own field, on a small plugin ----
+    const { box, p } = await start();
+    const chat = box.open(p, "1");
+    chat.type("one"); chat.send();
+    check("nobody refuses anything: sent at once", box.sent.map(s => s[1].content), ["one"]);
+    ok("and nobody is asked", !p.crossed.some(c => c.startsWith("composer.refuse")));
+
+    const asked = [];
+    let answer = true;
+    p.C.definePlugin({ name: "Refuser", refuseSend(channelId, text) { asked.push([channelId, text]); return answer; }, required: true });
+    p.C.syncOne("Refuser");
+    await p.settle();
+    box.uploads.set("1", [{ filename: "a.png" }]);
+    box.replies.set("1", { channel: { id: "1" }, message: { id: "9" }, shouldMention: true });
+    chat.type("no"); chat.send();
+    chat.send();   // a second tap while it is decided
+    await round(p);
+    check("refused, asked once", [asked, box.sent.length], [[["1", "no"]], 1]);
+    check("text, files and reply are still there", [chat.text(), box.drafts.get("1"), box.uploads.get("1"), box.replies.get("1").message.id], ["no", "no", [{ filename: "a.png" }], "9"]);
+    p.discord.fire(60000);
+    await round(p);
+    check("also later", box.sent.length, 1);
+
+    answer = false;
+    chat.send();
+    await round(p);
+    check("allowed: sent once, and the box is empty", [box.sent.length, box.sent[1][1].content, box.sent[1][2].attachmentsToUpload.length, chat.text(), box.uploads.has("1")], [2, "no", 1, "", false]);
+
+    // The user goes on typing while a plugin decides.
+    chat.type("first"); chat.send();
+    chat.type("first and more");
+    await round(p);
+    check("what was typed meanwhile stays", [box.sent[2][1].content, chat.text()], ["first", " and more"]);
+    chat.type("here"); chat.send();
+    box.drafts.set("2", "here too");
+    chat.go("2");
+    await round(p);
+    check("and so does the box of another channel", [box.sent[3].slice(0, 2).map(x => x.content ?? x), chat.text()], [["1", "here"], "here too"]);
+
+    // The runtime is busy, or fails: that is no refusal.
+    const from = p.host.from;
+    p.host.from = () => { };
+    chat.type("slow"); chat.send();
+    await round(p);
+    check("held", box.sent.length, 4);
+    p.discord.fire(1000);
+    await round(p);
+    check("not longer than a second", [box.sent.length, p.reports.filter(r => r === "refuse-late").length], [5, 1]);
+    p.host.from = from;
+    p.C.refuseSend = () => { throw Error("broken"); };
+    chat.type("broken"); chat.send();
+    await round(p);
+    check("an error in Cinder", box.sent.length, 6);
+}
+{   // ---- a plugin cancels the message ----
+    const { box, p } = await start();
+    const chat = box.open(p, "1");
+    let cancel = true, wait;
+    p.C.definePlugin({ name: "Canceller", required: true, onBeforeMessageSend: () => wait ? wait.then(() => ({ cancel })) : { cancel } });
+    p.C.syncOne("Canceller");
+    await p.settle();
+    const file = { filename: "a.png" }, reply = { channel: { id: "1" }, message: { id: "9" }, shouldMention: false };
+    const fill = text => { box.uploads.set("1", [file]); box.replies.set("1", reply); chat.type(text); };
+    const whole = () => [chat.text(), box.drafts.get("1"), box.uploads.get("1")?.length, box.replies.get("1")?.message.id];
+    fill("text"); chat.send();
+    check("cancelled: not sent, and everything is back in the box", [box.sent.length, whole()], [0, ["text", "text", 1, "9"]]);
+    check("the reply as it was", box.replies.get("1").shouldMention, false);
+    let decide;
+    wait = new Promise(r => { decide = r; });
+    fill("later"); chat.send();
+    check("the box is empty while the plugin thinks, as always", whole(), ["", undefined, undefined, undefined]);
+    chat.type("new text");
+    decide();
+    await round(p);
+    check("cancelled later: in front of what was typed since", [box.sent.length, whole()], [0, ["later\nnew text", "later\nnew text", 1, "9"]]);
+    wait = new Promise(r => { decide = r; });
+    fill("with files"); chat.send();
+    box.uploads.set("1", [{ filename: "new.png" }]); box.replies.set("1", { ...reply, message: { id: "10" } });
+    decide();
+    await round(p);
+    check("files and a reply chosen since stay", [box.uploads.get("1")[0].filename, box.replies.get("1").message.id], ["new.png", "10"]);
+
+    wait = new Promise(r => { decide = r; });
+    box.uploads.clear(); box.replies.clear();
+    chat.type("in channel 1"); chat.send();
+    chat.go("2"); chat.type("in channel 2");
+    decide();
+    await round(p);
+    check("from another channel: into that channel's draft", [chat.text(), box.drafts.get("1"), box.drafts.get("2")], ["in channel 2", "in channel 1", "in channel 2"]);
+    chat.go("1");
+    check("and there when you go back", chat.text(), "in channel 1");
+
+    // A message that isn't from the box doesn't come back into it.
+    wait = undefined;
+    chat.type("mine");
+    p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "forwarded" }, true, {});
+    check("only what was in the box goes back there", [box.sent.length, chat.text()], [0, "mine"]);
+    cancel = false;
+    chat.send();
+    p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "x" }, true, {});
+    check("sent again when nobody minds", [box.sent.map(s => s[1].content), chat.text(), p.failed], [["mine", "x"], "", []]);
+    cancel = true;
+    p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("1", { content: "x" }, true, {});
+    check("an old one doesn't come back either", chat.text(), "");
+    box.upsell = true;
+    chat.type("stopped by Discord"); chat.send();
+    p.discord.r("actions/MessageActionCreators.tsx").default.sendMessage("2", { content: "x" }, true, {});
+    check("nor one of another channel", [chat.text(), box.drafts.get("1")], ["", undefined]);
+}
+{   // ---- a Discord without it ----
+    for (const [path, id] of [[PATHS.refs, "composer.text"], [PATHS.send, "composer.refuse"]]) {
+        const { p } = await start({ files: { [path]: () => ({ default: undefined, chatInputHandleSendText: 5 }) } });
+        check(`${id}: not there`, [p.state(id), p.failed], ["starting", []]);
+    }
+    // A box whose methods have other names: Discord's own works on.
+    const { box, p } = await start({ files: { [PATHS.refs]: () => ({ default: ({ ref }) => { ref.current = {}; return { chatInputRef: { current: { getText: () => "" } } }; } }) } });
+    box.open(p, "1");
+    await p.settle();
+    check("a box Cinder doesn't know", [N().draftText(), p.reports.filter(r => r === "box").length], ["", 1]);
+}
+done();
