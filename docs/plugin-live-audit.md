@@ -20,13 +20,16 @@ The tester reported these results on 22 December. The build contained changes ou
 
 ## Start here for Windows Sandbox build 3
 
-Use the [six solo cases and guest helper](https://github.com/cindermod/cinder/blob/17f9894c631a1cbb669b8d857fbd5f8e4e3af1ee/docs/solo-checks.md) first. They preview parts of rounds 01, 02 and 08. Carry the results into those rows. Repeat only the missing checks.
+Start with cases 1–6 in the [solo guide and guest helper](https://github.com/cindermod/cinder/blob/7435268caf5a4ad24f3a6fc3e7aa0ccb90dd298e/docs/solo-checks.md). The three follow-up sessions require no sends. These 23 cases cover parts of the inventory below. Carry their results into the matching rounds and repeat only the missing checks.
 
 | Setup | Cases |
 | --- | --- |
 | Solo with a disposable test channel | 1 ClearURLs, 3 MessageClickActions on your own post, 4 TextReplace |
 | Settings only, then two accounts | 2 NoReplyMention. Only the recipient can confirm suppression. |
 | Windows editor and picker | 5 NoMaskedUrlPaste, 6 GifPaste. Skip the GIF click without clearance for an accidental post. |
+| Drafts and autocomplete | 7–11 Character count, timestamp insertion, formatting and two emoji checks |
+| Navigation and counts | 12–16 First message, relative time, search, member count and server rail |
+| Media and menus | 17–23 Images, floating video, raw view, search menus and linked previews |
 
 No build 3 results reported yet. Keep start and stop evidence separate from screen behavior. For a confirmed failure, link the reproduction issue here and list the limitation in the [draft notes](release-notes-draft.md).
 
