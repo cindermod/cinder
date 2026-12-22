@@ -58,6 +58,7 @@ REPO = os.path.dirname(HERE)
 if not getattr(sys, "frozen", False):
     sys.path.insert(0, os.path.join(REPO, "patcher"))
 import buildinfo  # noqa: E402  (light: no numpy/pefile)
+import keep  # noqa: E402  (backups: written once, never over another)
 import updater  # noqa: E402  (Cinder's own updates, docs/updater.md)
 
 LOCAL = os.environ.get("LOCALAPPDATA") or os.path.expanduser(r"~\AppData\Local")
@@ -1120,8 +1121,8 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
     """Replace mode: Discord's updater writes its Discord.lnk files again (Start Menu, desktop,
     taskbar), back to stock Discord, so opening Discord quietly stops opening Cinder. Each one the
     install took over is looked at when its file changed since Cinder last saw it; one that starts
-    stock Discord again (a target in stock_dirs) is taken over again, keeping its icon, and Discord's
-    new file becomes the backup the uninstall puts back. One pointing anywhere else (the user's) is
+    stock Discord again (a target in stock_dirs) is taken over again, keeping its icon. Discord's new file
+    is saved first, beside the original the uninstall puts back; without that nothing is changed. One pointing anywhere else (the user's) is
     left alone. Returns the paths taken back. A .lnk's target and the stock folders are Windows
     paths, compared as such (ntpath) whatever runs this."""
     entries = takeover_shortcuts(record)
@@ -1148,8 +1149,7 @@ def retake_shortcuts(record, exe, stock_dirs, read=_read_lnk, write=_write_lnk, 
         target = ntpath.normcase(ntpath.abspath(info["target"]))
         if target and any(target.startswith(d) for d in dirs):
             try:
-                os.makedirs(os.path.dirname(backup), exist_ok=True)
-                shutil.copyfile(path, backup)
+                keep.keep(path, os.path.dirname(backup), os.path.basename(backup))
                 icon = info.get("icon") or ""
                 if not icon or icon.startswith(","):
                     icon = f"{info['target']},0"

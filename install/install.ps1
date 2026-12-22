@@ -659,6 +659,23 @@ function Prop($Obj, [string]$Name) {
     return $null
 }
 
+# Saves a file before something takes its place, as patcher/keep.py: a backup is written once, read back, and
+# never written over. Names gives the name to try for 0, 1, 2, ...; returns the copy's path. When it cannot be
+# written it throws, and the caller changes nothing.
+function Keep-Once([string]$Src, [string]$Folder, [scriptblock]$Names) {
+    [void][IO.Directory]::CreateDirectory($Folder)
+    $want = [Convert]::ToBase64String([IO.File]::ReadAllBytes($Src))
+    for ($n = 0; $n -lt 1000; $n++) {
+        $to = Join-Path $Folder (& $Names $n)
+        if (Test-Path -LiteralPath $to) { continue }
+        try { $f = New-Object IO.FileStream $to, ([IO.FileMode]::CreateNew) } catch { if (Test-Path -LiteralPath $to) { continue }; throw }
+        try { $b = [Convert]::FromBase64String($want); $f.Write($b, 0, $b.Length); $f.Flush($true) } finally { $f.Dispose() }
+        if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($to)) -cne $want) { throw "the backup $to does not read back as it was written" }
+        return $to
+    }
+    throw "too many backups in $Folder"
+}
+
 # install.json / launcher.json are written whole; a dry run only logs what they would hold.
 function Save-Json([string]$Path, $Obj) {
     $text = $Obj | ConvertTo-Json -Depth 6
@@ -689,9 +706,8 @@ function Detect-System {
     # by looking at the shortcuts and discord:// themselves (Restore-EntryPoints).
     foreach ($f in @(@($script:RecordPath, $script:Record), @($script:LauncherCfg, $script:LCfg))) {
         if ($f[1].Count -or -not (Test-Path -LiteralPath $f[0]) -or (Read-Json $f[0])) { continue }
-        $to = $f[0] + '.broken'; $n = 0   # never over an earlier copy
-        while (Test-Path -LiteralPath $to) { $n++; $to = "$($f[0]).broken-$n" }
-        Act "keep the unreadable $($f[0]) as $to" { [IO.File]::Copy($f[0], $to, $false) }
+        $leaf = Split-Path -Leaf $f[0]
+        Act "keep the unreadable $($f[0]) as $leaf.broken" { [void](Keep-Once $f[0] $script:CinderHome { param($n) "$leaf.broken" + $(if ($n) { "-$n" }) }) }
     }
     $script:InstalledVersion = $null
     $vt = Join-Path $script:AppDir 'version.txt'
@@ -1416,10 +1432,11 @@ function Set-EntryPoints([string]$Mode, [bool]$Desk) {
     $n = 0; $i = 0
     foreach ($s in @(Discord-Shortcuts)) {
         $n++
-        # (never over a backup that is still there, also one no record names)
-        do { $i++; $backup = Join-Path $bk "shortcut-$i.lnk" } while ((-not $DryRun -and (Test-Path -LiteralPath $backup)) -or
-            ($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $_.backup -ieq $backup }))
-        Act "back up $($s.path) to $backup" { New-Item -ItemType Directory -Force -Path $bk | Out-Null; Copy-Item -LiteralPath $s.path $backup -Force }
+        # (never the name of a backup the record has, also when its file is gone)
+        do { $i++; $backup = Join-Path $bk "shortcut-$i.lnk" } while ($script:Takeover | Where-Object { $_.kind -eq 'shortcut' -and $_.backup -ieq $backup })
+        $from = $i
+        Act "back up $($s.path) to $backup" { $script:Kept = Keep-Once $s.path $bk { param($n) "shortcut-$($from + $n).lnk" } }
+        if (-not $DryRun) { $backup = $script:Kept; $i = [int]([IO.Path]::GetFileNameWithoutExtension($backup) -replace '^shortcut-') }
         $icon = if ($s.info.icon -and $s.info.icon -notmatch '^,') { $s.info.icon } else { "$($s.info.target),0" }
         $script:Takeover += @{ kind = 'shortcut'; path = $s.path; backup = $backup }
         Save-Takeover
@@ -1455,6 +1472,8 @@ function Save-Takeover {
     if ($script:GateNow) { $script:Record['gate'] = $script:GateNow }
     if ($script:PhxOwned) { $script:Record['phoenix_owned'] = $script:PhxOwned }
     Save-Json $script:RecordPath $script:Record
+    # (nothing is taken over that the record does not name)
+    if (-not $DryRun -and @((To-Hash (Read-Json $script:RecordPath))['takeover']).Count -ne @($script:Takeover).Count) { throw "$($script:RecordPath) could not be saved" }
 }
 
 
@@ -1480,6 +1499,7 @@ function Discord-Own {
 # A backup is used only when it is a shortcut that can be read, and deleted only when it is in Cinder's own
 # takeover folder.
 $script:NotBack = @()
+$script:Kept = $null
 function Check-ShortcutBackup([string]$Path) {
     $f = Get-Item -LiteralPath $Path -Force
     if (-not $f.PSIsContainer -and $f.Length -gt 0 -and -not ($f.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
@@ -1517,8 +1537,7 @@ function Restore-EntryPoints {
                 }
                 $saved = $t.backup -and (Test-Path -LiteralPath $t.backup)
                 if ($now -and $now.target -ine $exe -and -not $DryRun) {
-                    "left $($t.path): it no longer points at Cinder"
-                    if ($saved) { try { Check-ShortcutBackup $t.backup; Remove-Backup $t.backup } catch { "$($_.Exception.Message) (left there)" } }
+                    "left $($t.path): it no longer points at Cinder$(if ($saved) { "; the original stays in $($t.backup)" })"
                     continue
                 }
                 if ($saved) { Check-ShortcutBackup $t.backup; Act "restore $($t.path) from $($t.backup)" { Copy-Item -LiteralPath $t.backup $t.path -Force; Remove-Backup $t.backup }; continue }
@@ -1723,6 +1742,7 @@ function Do-Uninstall {
     $sEntry = Step "Give Discord back its shortcuts and links"
     $sRm = Step "Remove Cinder$(if ($Purge) { ' and its settings' })"
     if ($removeOwned) { $sPx = Step "Remove the copy of Discord's app Cinder downloaded" }
+    $sLast = Step 'Remove the uninstall entry'
     Draw-Plan 'Uninstalling'
     Run-Step $sClose { Close-Cinder }
     Run-Step $sEntry {
@@ -1737,6 +1757,7 @@ function Do-Uninstall {
             Remove-OwnedPhoenix $owned
         }
     }
+    Run-Step $sLast { Remove-UninstallEntry }   # last: with anything still in the way, this is where a second try starts
     End-Plan
     Section 'Done'
     $dr = if ($DryRun) { ' (dry run: nothing changed)' } else { '' }
@@ -1790,27 +1811,36 @@ function Remove-Cinder {
     foreach ($l in @((Join-Path $script:ProgramsDir "$n.lnk"), (Join-Path $script:DesktopDir "$n.lnk"), (Join-Path $script:ProgramsDir "$n (access gate only).lnk"), (Join-Path $script:ProgramsDir "$n (try again).lnk"))) {
         if (Test-Path -LiteralPath $l) { Act "remove $l" { Remove-Item -LiteralPath $l -Force } }
     }
-    Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
     foreach ($d in @('app') + $CinderDirs) {
         $p = Join-Path $script:CinderHome $d
         if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
     }
     foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
-        if (-not (@($CinderFiles + 'install.json') | Where-Object { $e.Name -like $_ })) { continue }
+        if (-not ($CinderFiles | Where-Object { $e.Name -like $_ })) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force }
     }
-    Remove-EmptyFolder (Join-Path $script:CinderHome 'takeover')
+    $bk = Join-Path $script:CinderHome 'takeover'
+    Remove-EmptyFolder $bk
+    if (-not $DryRun -and (Test-Path -LiteralPath $bk)) { $script:StayedBehind = 'takeover' }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
         foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
             if (-not ($CinderData | Where-Object { $e.Name -like $_ })) { continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
         }
         $script:StayedBehind = (@(Get-ChildItem -LiteralPath $script:CinderHome -Force | ForEach-Object { $_.Name } |
-            Where-Object { $_ -notin 'install.ps1', 'ptb', 'canary', 'phoenix' -and -not $DryRun }) -join ', ')
+            Where-Object { $_ -notin 'install.ps1', 'install.json', 'ptb', 'canary', 'phoenix' -and -not $DryRun }) -join ', ')
     }
-    # this script's own copy goes last (it may be what is running)
-    $self = Join-Path $script:CinderHome 'install.ps1'
-    if (Test-Path -LiteralPath $self) { Act "remove $self" { Remove-Item -LiteralPath $self -Force -ErrorAction SilentlyContinue } }
+}
+
+# What a second try needs, once nothing is left to do: the record, this script's own copy (it may be what is
+# running) and, last of all, the entry in Windows' settings that starts it.
+function Remove-UninstallEntry {
+    foreach ($f in 'install.json', 'install.ps1') {
+        $p = Join-Path $script:CinderHome $f
+        if (Test-Path -LiteralPath $p) { Act "remove $p" { Remove-Item -LiteralPath $p -Force } }
+    }
+    Act "remove $($script:UninstallKey)" { Remove-Item -LiteralPath $script:UninstallKey -Recurse -Force -ErrorAction SilentlyContinue }
+    if ($Purge) { Remove-EmptyFolder $script:CinderHome }
 }
 
 # ===================================================================== Discord update check

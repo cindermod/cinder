@@ -44,12 +44,27 @@ def test_nothing_is_deleted_without_a_name():
     ps = PS[PS.index("function Remove-Cinder {"):]
     ps = ps[:ps.index("\n}\n")]
     for block in ps.split("foreach ($e in ")[1:]:
-        assert re.search(r"if \(-not \((@\(\$CinderFiles|\$CinderData)", block.split("Remove-Item")[0]), block
+        assert re.search(r"if \(-not \(\$Cinder(Files|Data)", block.split("Remove-Item")[0]), block
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("remove_tree(")
+    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("gone(home")
     assert 'L"\\\\takeover").c_str())' in cpp and 'remove_tree(home + L"\\\\takeover")' not in cpp
     # the script's exit code, whatever it is, comes before anything that deletes
     assert "script ? L" in cpp[:cpp.index("RegDelete")]
+
+
+def test_the_uninstall_entry_goes_last():
+    """A file in use can stop an uninstall halfway: Windows' settings must still offer it then, with the
+    record and the program it starts."""
+    ps = PS[PS.index("function Remove-UninstallEntry {"):]
+    ps = ps[:ps.index("\n}\n")]
+    assert ps.index("'install.json'") < ps.index("'install.ps1'") < ps.index("$script:UninstallKey")
+    assert "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "")
+    steps = PS[PS.index("function Do-Uninstall {"):]
+    assert steps.index("Run-Step $sRm") < steps.index("Run-Step $sPx") < steps.index("Run-Step $sLast { Remove-UninstallEntry }") < steps.index("End-Plan")
+    cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
+    entry = cpp.index("RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key()")
+    assert cpp.count("uninstall_key()") == 1 and cpp.rindex("gone(") < cpp.index("if (!stuck.empty())") < cpp.index('L"install.ps1"}) delete_files') < entry
+    assert "remove_tree(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
 
 
 def gone(name, purge=False):

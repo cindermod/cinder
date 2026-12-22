@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-foreach ($name in 'Remove-Cinder', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix') {
+foreach ($name in 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix') {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
@@ -50,12 +50,24 @@ function Run([string]$Side, [bool]$All) {
     foreach ($v in 'Cinder', 'Cinder PTB', 'Other') { Set-ItemProperty -LiteralPath "$reg\Run" -Name $v -Value x }
     foreach ($v in 'CinderUpdate', 'CinderUpdate-ptb', 'Other') { Set-ItemProperty -LiteralPath "$reg\RunOnce" -Name $v -Value x }
     Remove-Cinder
+    $script:before = "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json')) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.ps1'))"
+    Remove-UninstallEntry
 }
 function Values([string]$Key) { return (((Get-Item -LiteralPath "$reg\$Key").Property | Sort-Object) -join ', ') }
 try {
     Run 'stable' $false
     Check 'the settings, the log and what is not this Cinder stay' (Left) 'canary datastore.json launcher.log map-signing notes.txt ptb settings.json takeover themes userplugins'
     Check 'its own sign-in entries go, others stay' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder PTB, Other | CinderUpdate-ptb, Other'
+    Check 'the entry, the record and the script were there until the end' $script:before 'True True True'
+    Check 'and then its own entry goes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath "$reg\Uninstall\Cinder-ptb")" 'False True'
+    # a file something still uses: the uninstall stops, and the entry is still there
+    $held = Join-Path $script:CinderHome 'builds\phoenix-2.0.9\held.dll'; New-Item -ItemType Directory -Force -Path (Split-Path $held) | Out-Null
+    foreach ($k in 'Uninstall\Cinder') { New-Item -Path "$reg\$k" -Force | Out-Null }
+    $h = [IO.File]::Open($held, 'Create', 'ReadWrite', 'None'); $said = 'went on'
+    try { Remove-Cinder; Remove-UninstallEntry } catch { $said = 'stopped' } finally { $h.Dispose() }
+    Check 'a file in use: stopped, the entry stays' "$said $(Test-Path -LiteralPath $script:UninstallKey)" 'stopped True'
+    Remove-Cinder; Remove-UninstallEntry
+    Check 'the second try finishes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'builds'))" 'False False'
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
     Check 'purge: only what Cinder makes' (Left) 'canary map-signing notes.txt ptb takeover'
