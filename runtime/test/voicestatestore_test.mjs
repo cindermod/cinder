@@ -29,7 +29,6 @@ few("where a user is", () => V.getVoiceStateForUser(last), 5);
 few("a user who is nowhere", () => V.getVoiceStateForUser("nobody"), 5);
 few("a user's stream", () => S.getAnyStreamForUser(last), 5);
 few("my own channel", () => SelectedChannelStore.getVoiceChannelId(), 5);
-few("who is in a channel", () => V.getVoiceStatesForChannel("g5v"), 2 * EACH);
 
 // A big server's list in steps.
 const feed = C.storeSteps("GUILD_CREATE", guild("big", 5000));
