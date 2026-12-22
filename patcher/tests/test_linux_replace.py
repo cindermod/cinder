@@ -115,6 +115,24 @@ def test_a_folder_that_never_was_cinders_stops_the_install():
             assert tree(root) == before
 
 
+def test_the_message_names_the_folder_and_the_command_that_helps():
+    """After an uninstall only a file of the user's is left in app, and app.kept is taken already."""
+    with made_up_home() as home:
+        root = os.path.join(home, "my data")
+        install(home, root)
+        write(os.path.join(root, "app", "notes.txt"))
+        write(os.path.join(root, "app.kept", "older.txt"))
+        assert not uninstall(root, purge=False)[0] and os.listdir(os.path.join(root, "app")) == ["notes.txt"]
+        try:
+            install(home, root)
+            raise AssertionError("went on")
+        except SystemExit as e:
+            command = str(e.code).split("\n")[-1]
+        assert command == f"mv -- '{root}/app' '{root}/app.kept-2'", command
+        subprocess.run(["sh", "-c", command], check=True, timeout=60)
+        assert install(home, root) == "" and tree(os.path.join(root, "app.kept-2")) == {"notes.txt": "mine"}
+
+
 def test_what_cannot_be_deleted_is_not_called_the_users():
     with made_up_home() as home:
         root = os.path.join(home, "data")

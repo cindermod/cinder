@@ -1282,13 +1282,12 @@ def copy_app(root, runtime, scanner):
     try:
         for name in ("app.new", "app.old", "app"):   # before anything changes
             remove_empty(root, name)
-            if not is_ours(root, name):
+            if not app_is_ours(root, name):
                 raise not_cinders(root, name)
         take_apart(root, "app.new")   # (left by an install that was cut short)
         take_apart(root, "app.old")
     except OSError as e:
-        sys.exit(f"cinder: {e.filename}: {e.strerror}. Cinder was not installed. Move it away, or choose another folder "
-                 "for CINDER_DATA_DIR.")
+        sys.exit(f"cinder: Cinder was not installed. {e.filename}: {e.strerror}")
     os.makedirs(os.path.join(new, "patcher"))
     modules = sorted(glob.glob(os.path.join(HERE, "*.py")))
     # linux_update.py's shared half: next to it in a bundle, in launcher/ of a checkout (where
@@ -1909,13 +1908,24 @@ def remove_folder(root, name, left):
 KEPT = "app.kept"   # take_apart: a user's files from a replaced app. Nothing of Cinder's ever deletes it.
 
 
-def is_ours(root, name):
+def app_is_ours(root, name):
     """Is this copy of app (one of APP_FOLDERS) Cinder's, by what is in it, or not there at all?"""
     return name in our_folders(root) or not os.path.lexists(os.path.join(root, name))
 
 
 def not_cinders(root, name):
-    return FileExistsError(errno.EEXIST, "it is there already and isn't Cinder's, so it was left alone", os.path.join(root, name))
+    path = os.path.join(root, name)
+    return FileExistsError(errno.EEXIST, "Cinder needs this name, but what is in there isn't Cinder's, so it was left alone. "
+                           f"To keep it and go on, move it with this command, then try again:\n"
+                           f"mv -- {shlex.quote(path)} {shlex.quote(free_kept(root))}", path)
+
+
+def free_kept(root):
+    n, kept = 1, os.path.join(root, KEPT)
+    while os.path.lexists(kept):
+        n += 1
+        kept = os.path.join(root, f"{KEPT}-{n}")
+    return kept
 
 
 def take_apart(root, name):
@@ -1924,18 +1934,15 @@ def take_apart(root, name):
     neither changed nor moved. Raises OSError when the name is not free afterwards."""
     path, left = os.path.join(root, name), []
     remove_empty(root, name)
-    if not is_ours(root, name):
+    if not app_is_ours(root, name):
         raise not_cinders(root, name)
     if os.path.isdir(path) and not os.path.islink(path):   # (a link is set aside as it is, never followed)
         remove_folder(root, name, left)
     if left:   # (what a folder is known by goes last, so the next try still knows it)
-        raise OSError(errno.EBUSY, f"could not delete {', '.join(left)}", path)
+        raise OSError(errno.EBUSY, f"could not delete {', '.join(left)} (see why above, then try again)", path)
     if not os.path.lexists(path):
         return
-    n, kept = 1, os.path.join(root, KEPT)
-    while os.path.lexists(kept):
-        n += 1
-        kept = os.path.join(root, f"{KEPT}-{n}")
+    kept = free_kept(root)
     os.rename(path, kept)
     log(f"kept what was in {os.path.join(root, 'app')} and isn't Cinder's: it is in {kept} now")
 

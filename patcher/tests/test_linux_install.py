@@ -570,6 +570,19 @@ def test_the_backup_of_an_older_desktop_id_survives():
             assert open(personal).read() == "[Desktop Entry]\nName=Mine\n"
 
 
+def test_a_record_cut_short_is_known_as_cinders():
+    from unittest.mock import patch
+    with temp_home() as h:
+        with patch.object(linux.os, "replace", side_effect=KeyboardInterrupt), patch.object(linux.os, "unlink"):
+            try:
+                linux.save_conf(h.root, {})
+            except KeyboardInterrupt:
+                pass
+        assert len(os.listdir(h.root)) == 1, os.listdir(h.root)
+        code, _ = quiet_uninstall(h, purge=True)
+        assert code is None and not os.path.exists(h.root)
+
+
 def test_only_what_cinder_makes_is_deleted():
     """In a folder shared with other things, also with --purge; links go themselves, not what they point at."""
     with temp_home() as h:
