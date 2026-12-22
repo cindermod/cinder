@@ -340,7 +340,6 @@ export default definePlugin({
     authors: [Devs.Cinder],
     // On a phone Discord's side keeps the messages, and only their ids come here.
     readsMessages: !(globalThis as any).__cinder.host.full(),
-    requires: ["gateway.rewrite"],
     enabledByDefault: true,
     settings,
     hidesMenuItems: buttonsToRemove,

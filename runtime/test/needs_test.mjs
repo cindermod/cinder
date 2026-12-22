@@ -77,6 +77,7 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const own = call => plugin(`contextMenus: { message() { ${call} } }`, `const Native = VencordNative.pluginHelpers.X as any;`);
     check("it calls its C++", (await needs(own("Native.go();"), cpp))[0], ["cpp", "menu.message"]);
     check("it asks first whether that is there", [(await needs(own("Native?.go();"), cpp))[0], (await needs(own("Native.go?.();"), cpp))[0]], [["menu.message"], ["menu.message"]]);
+    check("a feature does here what its C++ does (helpers in features/speech.js)", (await needs(plugin(`flux: { MESSAGE_CREATE() { Native.speak("x"); } }`, `const Native = VencordNative.pluginHelpers.VcNarrator as any;`, "VcNarrator"), cpp))[0], ["speech"]);
     const p = await startPhone({ plugins: [write(plugin("", "", "OnlyCpp"), cpp)], client: [] });
     check("its page says so", [p.status("OnlyCpp").state, p.info.names[p.status("OnlyCpp").missing[0]]], ["no", "the part of it that is written in C++"]);
 }
@@ -100,8 +101,8 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     const ids = new Set([...info.features, ...contract.closed.map(f => f.id)]);
     check("only features there are", info.plugins.flatMap(p => [...p.needs.flat(), ...p.also].filter(f => !ids.has(f))), []);
     const need = Object.fromEntries(info.plugins.map(p => [p.folder, p.needs]));
-    check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste"].map(f => need[f]),
-        [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.request", "http.block"], ["cpp"]]);
+    check("some of them", ["quickMention", "gifPaste", "betterSessions", "customRPC", "silentTyping", "noTrack", "noMaskedUrlPaste", "vcNarrator"].map(f => need[f]),
+        [["menu.message"], ["hook.gifPicker"], ["signin"], ["gateway.send"], ["http.block"], ["http.request", "http.block"], ["cpp"], ["speech"]]);
     const phone = await startPhone({ plugins: ["fakeNitro", "alwaysTrust"], client: [] });
     check("one that is left out can't be on, whatever is saved", [phone.status("FakeNitro").state, phone.status("FakeNitro").started], ["never", false]);
     // Paid features, Discord's rollout and other people's DRM.
