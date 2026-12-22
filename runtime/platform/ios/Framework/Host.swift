@@ -137,13 +137,28 @@ public final class CinderHost: NSObject, @unchecked Sendable {
 
     init(defaults: UserDefaults, trail: Trail, secrets: SecretStore = Keychain(), folder: URL = CinderHost.folder,
          log: CinderLog = CinderLog(names: Set(Bundled.info.plugins.map(\.name) + Bundled.info.features))) {
-        let store = SettingsStore(defaults: defaults, secrets: secrets)
+        // The trail's file is there from the first start on, and like the settings it can be read after the first unlock.
+        let running = folder.appendingPathComponent("running").path
+        let isLocked = { () -> Bool in
+            let file = open(running, O_RDONLY)
+            if file >= 0 { close(file); return false }
+            return errno == EPERM   // what a file that is still encrypted says
+        }
+        // A reset that was cut off. What is left of it must not come back.
+        let resets = !isLocked() && defaults.bool(forKey: SettingsStore.forgetting)
+        if resets {
+            SettingsStore.wipe(defaults, secrets)
+            Self.empty(folder)
+            defaults.removeObject(forKey: SettingsStore.forgetting)
+        }
+        let store = SettingsStore(defaults: defaults, secrets: secrets, isLocked: isLocked)
         store.onSecret = { log.hide($0) }
         self.store = store
+        startedLocked = store.stillLocked
         self.log = log
         self.folder = folder
         self.trail = trail
-        crashes = Crashes(defaults: defaults, last: trail.last, plugins: Bundled.info.plugins.map(\.name), features: Bundled.info.features, build: Self.build)
+        crashes = Crashes(defaults: defaults, last: resets ? nil : trail.last, plugins: Bundled.info.plugins.map(\.name), features: Bundled.info.features, build: Self.build, locked: startedLocked)
         super.init()
         thread.onTick { [weak self] in self?.tick() }
     }
@@ -282,13 +297,16 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     // MARK: reset
 
     /// What is in Cinder's folder, but for "running". None when there is no folder; an error when it can't be read.
-    private func files() throws -> [String] {
+    private static func files(_ folder: URL) throws -> [String] {
         do { return try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0 != "running" } }
         catch let error as CocoaError where [.fileReadNoSuchFile, .fileNoSuchFile].contains(error.code) { return [] }
     }
+    private static func empty(_ folder: URL) {
+        for file in (try? files(folder)) ?? [] { try? FileManager.default.removeItem(at: folder.appendingPathComponent(file)) }
+    }
     /// The names of everything Cinder has stored on this device. What can't be looked at counts as there.
     var stored: [String] {
-        store.stored + ((try? files().sorted().map { "file: " + $0 }) ?? ["files"]) + (trail.remembers ? ["running"] : [])
+        store.stored + ((try? Self.files(folder).sorted().map { "file: " + $0 }) ?? ["files"]) + (trail.remembers ? ["running"] : [])
     }
 
     /// Deletes everything Cinder has stored: the settings of this and of earlier versions, the secrets, the plugins'
@@ -297,6 +315,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     func forget(_ done: @escaping (Bool) -> Void = { _ in }) {
         thread.async { [weak self] in
             guard let self else { return }
+            self.store.defaults.set(true, forKey: SettingsStore.forgetting)
             // The plugins undo what they did in Discord. What they still have in memory goes with their engine, so
             // nobody can save it again.
             let ran = self.context != nil
@@ -310,9 +329,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
             self.crashes.forget()
             self.trail.forget()
             // "running" is what Cinder is doing now. It holds nothing of an earlier start.
-            for file in (try? self.files()) ?? [] { try? FileManager.default.removeItem(at: self.folder.appendingPathComponent(file)) }
+            Self.empty(self.folder)
             self.log.clear()
             let gone = self.stored.isEmpty   // looked up, not taken from what the calls above said
+            // Also when something is left: another try must not delete what is new by then.
+            self.store.defaults.removeObject(forKey: SettingsStore.forgetting)
             NotificationCenter.default.post(name: Self.forgot, object: self)
             if ran { self.start() }
             self.onChange?()
@@ -375,7 +396,15 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     @objc public var featuresOff: [String] { crashes.offFeatures }
 
     /// The app is in front of the user, or not any more.
-    @objc public func appIsOpen(_ open: Bool) { trail.phase(open ? .open : .away) }
+    @objc public func appIsOpen(_ open: Bool) {
+        trail.phase(open ? .open : .away)
+        // Unlocked for the first time since the phone started: now the settings are there.
+        if open, startedLocked, !store.stillLocked {
+            startedLocked = false
+            changed("", "enabled")
+        }
+    }
+    private var startedLocked: Bool
     @objc public func memoryIsShort() { trail.memoryIsShort() }
 
     /// The number of the plugin whose code is running, for `note`. Only inside a `receive` of a client.

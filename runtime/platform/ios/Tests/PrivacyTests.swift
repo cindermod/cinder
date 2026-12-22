@@ -295,6 +295,52 @@ final class PrivacyTests: XCTestCase {
         XCTAssertEqual(reset(host), true)
     }
 
+    /// The app is ended in the middle of a reset: the next start finishes it, before anything reads what is left.
+    func testAResetThatIsCutOff() throws {
+        let defaults = try newDefaults(), secrets = Secrets(), folder = newFolder()
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let data = folder.appendingPathComponent("datastore.json")
+        try Data(message.utf8).write(to: data)
+        var host = newHost(defaults, secrets, Lines(), folder: folder)
+        host.store.set("Translate", "deeplApiKey", key)
+        host.store.set("Translate", "enabled", true)
+        defaults.set(true, forKey: SettingsStore.forgetting)
+        host = newHost(defaults, secrets, Lines(), folder: folder)
+        XCTAssertEqual(host.stored, [])
+        XCTAssertEqual(secrets.all, [:])
+        XCTAssertFalse(host.isOn("Translate"))
+        XCTAssertFalse(defaults.bool(forKey: SettingsStore.forgetting))
+        // And only once: what is new stays.
+        host.store.set("Translate", "enabled", true)
+        host = newHost(defaults, secrets, Lines(), folder: folder)
+        XCTAssertTrue(host.isOn("Translate"))
+    }
+
+    /// Started by the system after a reboot, before the phone was unlocked: the settings look empty then.
+    func testAStartBeforeTheFirstUnlock() throws {
+        let defaults = try newDefaults(), secrets = Secrets()
+        SettingsStore(defaults: defaults, secrets: secrets).set("Translate", "enabled", true)
+        SettingsStore(defaults: defaults, secrets: secrets).set("Translate", "deeplApiKey", key)
+        let before = try XCTUnwrap(defaults.data(forKey: SettingsStore.key))
+        defaults.removeObject(forKey: SettingsStore.key)   // as it looks then
+        var locked = true
+        let store = SettingsStore(defaults: defaults, secrets: secrets, isLocked: { locked })
+        XCTAssertFalse(store.isOn("Translate", byDefault: false))
+        XCTAssertNil(store.value("Translate", "deeplApiKey"))
+        store.set("TextReplace", "enabled", true)
+        store.set("Translate", "deeplApiKey", "another")
+        XCTAssertNil(defaults.data(forKey: SettingsStore.key), "nothing is written over what can't be seen")
+        XCTAssertEqual(secrets.all, ["Translate.deeplApiKey": key])
+        let generation = store.generation
+        defaults.set(before, forKey: SettingsStore.key)
+        locked = false
+        XCTAssertGreaterThan(store.generation, generation, "the runtime reads them again")
+        XCTAssertTrue(store.isOn("Translate", byDefault: false))
+        XCTAssertEqual(store.value("Translate", "deeplApiKey") as? String, key)
+        store.set("TextReplace", "enabled", true)
+        XCTAssertTrue(store.isOn("Translate", byDefault: false) && store.isOn("TextReplace", byDefault: false))
+    }
+
     // MARK: the web
 
     /// Answers as a server would, without a network.
