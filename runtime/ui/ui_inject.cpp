@@ -809,8 +809,8 @@ float fixed_height(const nlohmann::json& n, int depth) {
         if (h < 0) return -1;
         sum += h;
     }
-    float gap = st.value("gap", 0.0f);
-    if (c->size() > 1) sum += gap * (float)(c->size() - 1);
+    auto gap = st.find("gap");   // null for a gap that was no number in JavaScript
+    if (c->size() > 1 && gap != st.end() && gap->is_number()) sum += gap->get<float>() * (float)(c->size() - 1);
     return sum + edge_sum(st, "p") + margins;
 }
 }  // namespace

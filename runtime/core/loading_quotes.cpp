@@ -14,6 +14,7 @@
 #include <string>
 #include <vector>
 #include "MinHook.h"
+#include "core/json_get.h"
 #include "core/loading_quotes.h"
 #include "core/log.h"
 #include "core/settings.h"
@@ -127,7 +128,7 @@ const Pool* make_pool(const nlohmann::json& all, bool enabled_only) {
     if (!all.is_object()) return p;
     for (auto& [name, src] : all.items()) {
         if (!src.is_object() || (enabled_only && !cinder_plugin_enabled(name.c_str(), false))) continue;
-        if (src.value("discord", false)) p->discord = true;
+        if (json_bool(src, "discord")) p->discord = true;
         auto q = src.find("quotes");
         if (q == src.end() || !q->is_array()) continue;
         for (auto& s : *q) {

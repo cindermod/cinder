@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/json_get.h"
 #include "core/settings.h"
 #include "core/symbols.h"
 #include "ui/native_page.h"
@@ -305,7 +306,7 @@ void load_json(const std::string& text, ThemeInfo& info, Compiled& c) {
     for (auto& t : entries) {
         if (!t.is_object() || !t.contains("colors") || !t["colors"].is_object()) continue;
         std::vector<int> bases;
-        std::string b = t.value("base", t.value("id", std::string()));
+        std::string b = json_str(t, "base", json_str(t, "id"));   // a number there is no name of a base
         int id = base_id(b);
         if (id == 1) bases = {1};
         else if (id >= 0) bases = {id};

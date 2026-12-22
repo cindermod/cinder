@@ -34,6 +34,7 @@ bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
+#include "core/json_get.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
 // The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
@@ -1132,7 +1133,9 @@ void register_plugins() {
     });
     json list = json::parse(call_cinder("describe", {}), nullptr, false);
     if (!list.is_array()) return;
-    for (const json& p : list) {
+    // One plugin whose description has a type not expected here is left out, the others go on: this
+    // runs on Cinder's start thread, where an exception nobody catches ends Discord at every start.
+    for (const json& p : list) try {
         PluginDef d{};
         d.name = keep(p.value("name", "?"));
         d.description = keep(p.value("description", ""));
@@ -1157,12 +1160,14 @@ void register_plugins() {
                 for (const json& m : o["markers"]) if (m.is_number()) opt.markers.push_back(m.get<double>());
             d.options.push_back(std::move(opt));
         }
-        if (!p.value("hidden", false)) cinder_register_plugin(d);
         JsPlugin jp{p.value("name", "?"), d.enabledByDefault, p.value("required", false)};
         for (const json& m : p["menus"]) jp.menus.push_back(m.get<std::string>());
         for (const json& f : p["flux"]) jp.flux.push_back(f.get<std::string>());
         for (const json& f : p["gateway"]) jp.gateway.push_back(f.get<std::string>());
+        if (!p.value("hidden", false)) cinder_register_plugin(d);
         g_js_plugins.push_back(std::move(jp));
+    } catch (const json::exception& e) {
+        vp_log("js: plugin %s left out, its description is not as expected: %s", json_str(p, "name", "?").c_str(), e.what());
     }
 }
 
@@ -1372,15 +1377,20 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
         (eval_entry(p, src) ? loaded : failed)++;
     }
     // user plugins: userplugins\<name>.js or userplugins\<name>\index.js
-    std::error_code ec;
-    for (const auto& e : std::filesystem::directory_iterator(user_dir, ec)) {
-        std::filesystem::path path = e.path();
-        if (e.is_directory(ec)) path /= "index.js";
+    // A file that throws here (a name that is not valid Unicode) is one plugin less, not the end of Discord.
+    std::error_code ec, step;
+    for (auto it = std::filesystem::directory_iterator(user_dir, ec); !ec && !step && it != std::filesystem::directory_iterator(); it.increment(step)) try {
+        std::filesystem::path path = it->path();
+        std::error_code kind;
+        if (it->is_directory(kind)) path /= "index.js";
         else if (path.extension() != ".js") continue;
         std::string src;
         if (!read_file(path, src)) continue;
         JsScope one(3000);
         (eval_entry("user:" + ustr(path), src) ? loaded : failed)++;
+    } catch (const std::exception& e) {
+        failed++;
+        vp_log("js: a user plugin was left out: %s", e.what());
     }
     register_plugins();
     {

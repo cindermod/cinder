@@ -1578,16 +1578,17 @@
         // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
         // run here at all, unusable: true (its switch is off and can't be used). Neither is there
         // when nothing is missing.
+        // The types are the ones core/js.cpp reads, whatever the plugin has there; a plugin that can't
+        // be described is left out (and not started), the others are not.
         describe() {
-            for (const p of plugins) refreshHidden(p.settings);
-            return JSON.stringify(plugins.map(p => ({
+            const describeOne = p => ({
                 ...(() => {
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
                 name: p.name,
-                description: p.description ?? "",
-                authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
+                description: String(p.description ?? ""),
+                authors: (p.authors ?? []).map(a => String(typeof a === "string" ? a : a?.name ?? "?")),
                 enabledByDefault: !!(p.enabledByDefault || p.required),
                 required: !!p.required,
                 hidden: !!p.hidden,
@@ -1600,14 +1601,20 @@
                 options: Object.entries(p.settings?.def ?? {})
                     .filter(([, d]) => !d.hidden || typeof d.hidden === "function")
                     .map(([key, d]) => ({
-                        key, type: d.type, description: d.description ?? "", default: defaultOf(d) ?? null,
+                        key, type: Number.isInteger(d.type) ? d.type : -1, description: String(d.description ?? ""), default: defaultOf(d) ?? null,
                         choices: d.type === OptionType.SELECT ? (d.options ?? []).map(o => ({ label: String(o.label), value: o.value })) : undefined,
                         multiline: d.type === OptionType.STRING ? !!d.multiline : undefined,
                         // SLIDER: the -/+ buttons step between these points (Vencord's markers).
                         markers: d.type === OptionType.SLIDER && Array.isArray(d.markers)
                             ? d.markers.filter(m => typeof m === "number" && isFinite(m)).sort((a, b) => a - b) : undefined,
                     })),
-            })));
+            });
+            return JSON.stringify(plugins.flatMap(p => {
+                try {
+                    refreshHidden(p.settings);
+                    return [describeOne(p)];
+                } catch (e) { report(`${p.name}: can't be described, left out`, e); return []; }
+            }));
         },
 
         // A plugin module evaluated again (core/js.cpp, CINDER_JS_DIR): between these two calls a
