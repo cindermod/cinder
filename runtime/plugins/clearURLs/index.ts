@@ -19,8 +19,11 @@
 import {
     MessageObject
 } from "@api/MessageEvents";
+import { definePluginSettings } from "@api/Settings";
+import { Paragraph } from "@components/Paragraph";
 import { Devs } from "@utils/constants";
-import definePlugin from "@utils/types";
+import { Logger } from "@utils/Logger";
+import definePlugin, { OptionType } from "@utils/types";
 
 const CLEAR_URLS_JSON_URL = "https://raw.githubusercontent.com/ClearURLs/Rules/master/data.min.json";
 
@@ -47,20 +50,66 @@ interface RuleSet {
     exceptions?: RegExp[];
 }
 
+const logger = new Logger("ClearURLs");
+
+// Cinder: Vencord loads the rules once, at the start. Without internet at that moment links would keep their
+// tracking until the next start, so Cinder goes on trying: with growing pauses, and at once when Discord is
+// connected again or a link is sent. Until they are there, the settings say so.
+const FIRST = 5000, LONGEST = 5 * 60_000;   // ms, between two tries
+const SOON = 5000;                          // not sooner after a try than this, whatever happens
+let running = false, loaded = false, loading = false;
+let timer: any, pause = FIRST, last = 0;
+const now = (): number => (globalThis as any).__native.now();
+
+function rulesFrom(data: ClearUrlsData) {
+    const made: RuleSet[] = [];
+    for (const [name, provider] of Object.entries(data.providers)) {
+        const all = (list?: string[]) => list?.map(rule => new RegExp(rule, "i"));
+        // One that this engine can't read says nothing about the others.
+        try {
+            made.push({ name, urlPattern: new RegExp(provider.urlPattern, "i"), rules: all(provider.rules), rawRules: all(provider.rawRules), exceptions: all(provider.exceptions) });
+        } catch (e) { logger.warn(`left out the rules for ${name}:`, e); }
+    }
+    if (!made.length) throw new Error("no rules in the answer");
+    return made;
+}
+
+const settings = definePluginSettings({
+    status: {
+        type: OptionType.COMPONENT,
+        description: "",
+        component: () => running && !loaded
+            ? Paragraph({ children: "The rules aren't loaded yet, so links are sent unchanged. Cinder keeps trying." })
+            : null,
+    },
+});
+
 export default definePlugin({
     name: "ClearURLs",
     description: "Automatically removes tracking elements from URLs you send",
     tags: ["Privacy", "Utility"],
     authors: [Devs.adryd, Devs.thororen],
 
+    settings,
+
     rules: [] as RuleSet[],
 
-    async start() {
-        await this.createRules();
+    start() {
+        running = true;
+        pause = FIRST;
+        this.load();
     },
 
     stop() {
+        running = loaded = false;
+        clearTimeout(timer);
+        timer = undefined;
         this.rules = [];
+    },
+
+    flux: {
+        CONNECTION_OPEN() { this.loadSoon(); },
+        RESUMED() { this.loadSoon(); },
     },
 
     onBeforeMessageSend(_, msg) {
@@ -71,27 +120,33 @@ export default definePlugin({
         return this.cleanMessage(msg);
     },
 
-    async createRules() {
-        const res = await fetch(CLEAR_URLS_JSON_URL)
-            .then(res => res.json()) as ClearUrlsData;
-
-        this.rules = [];
-
-        for (const [name, provider] of Object.entries(res.providers)) {
-            const urlPattern = new RegExp(provider.urlPattern, "i");
-
-            const rules = provider.rules?.map(rule => new RegExp(rule, "i"));
-            const rawRules = provider.rawRules?.map(rule => new RegExp(rule, "i"));
-            const exceptions = provider.exceptions?.map(ex => new RegExp(ex, "i"));
-
-            this.rules.push({
-                name,
-                urlPattern,
-                rules,
-                rawRules,
-                exceptions,
-            });
+    async load() {
+        if (loading) return;   // one that is under way counts, also after off and on
+        clearTimeout(timer);
+        timer = undefined;
+        loading = true;
+        last = now();
+        let rules: RuleSet[] | undefined;
+        try {
+            const res = await fetch(CLEAR_URLS_JSON_URL);
+            if (!res.ok) throw new Error(`HTTP ${res.status}`);
+            rules = rulesFrom(await res.json());
+        } catch (e) { logger.warn("could not load the rules:", e); }
+        loading = false;
+        if (!running) return;   // switched off meanwhile
+        if (rules) {
+            this.rules = rules;
+            loaded = true;
+        } else {
+            timer = setTimeout(() => this.load(), pause);
+            pause = Math.min(pause * 2, LONGEST);
         }
+        (globalThis as any).__cinder.uiSchedule?.();   // the line in the settings
+    },
+
+    // The internet seems to be there again.
+    loadSoon() {
+        if (running && !loaded && now() - last >= SOON) this.load();
     },
 
     replacer(match: string) {
@@ -138,6 +193,7 @@ export default definePlugin({
     cleanMessage(msg: MessageObject) {
         // Only run on messages that contain URLs
         if (/http(s)?:\/\//.test(msg.content)) {
+            this.loadSoon();
             msg.content = msg.content.replace(
                 /(https?:\/\/[^\s<]+[^<.,:;"'>)|\]\s])/g,
                 match => this.replacer(match)
