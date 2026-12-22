@@ -60,6 +60,7 @@ std::vector<std::string> cinder_native_helper_names(const std::string& plugin) {
     return names;
 }
 
+#if defined(_M_ARM64)   // only the ARM64 build uses these: the x64 objects stay as they were
 void cinder_log_native_patches_skipped(const char* why) {
     std::string names;
     for (const NativePatch* n : native_patches())
@@ -77,6 +78,7 @@ bool cinder_plugin_has_native(const std::string& plugin) {
         if (plugin == h->plugin) return true;
     return false;
 }
+#endif
 void cinder_register_plugin(const PluginDef& def) { registry().push_back(def); }
 
 json cinder_default_settings() {

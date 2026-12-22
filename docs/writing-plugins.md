@@ -1,49 +1,24 @@
 # Writing Cinder plugins
 
-Cinder plugins look like Vencord plugins. A plugin is a folder with an `index.tsx` (or `.ts`,
-`.jsx`, `.js`) whose default export is `definePlugin({...})`:
-
-```tsx
-import definePlugin, { OptionType } from "@utils/types";
-import { definePluginSettings } from "@api/Settings";
-import { Devs } from "@utils/constants";
-import { Menu } from "@webpack/common";
-import { findGroupChildrenByChildId } from "@api/ContextMenu";
-import { copyWithToast } from "@utils/clipboard";
-
-const settings = definePluginSettings({
-    withLink: { type: OptionType.BOOLEAN, description: "Copy a link instead of the id", default: false },
-});
-
-export default definePlugin({
-    name: "CopyMessageThing",
-    description: "Adds a message menu item that copies something",
-    authors: [Devs.Inimi],
-    settings,
-
-    contextMenus: {
-        message(children, { message }) {
-            findGroupChildrenByChildId("copy-id", children)?.push(
-                <Menu.MenuItem id="cmt-copy" label="Copy Thing" icon="Copy"
-                    action={() => copyWithToast(settings.store.withLink ? `https://discord.com/channels/@me/${message.channel_id}/${message.id}` : message.id)} />
-            );
-        },
-    },
-
-    flux: {
-        MESSAGE_CREATE({ message, channelId }) {
-            console.log("new message in", channelId, message.content);
-        },
-    },
-
-    start() { },
-    stop() { },
-});
-```
+Start with [the two-minute test](#your-first-plugin), [add a menu action](#add-a-message-menu-action)
+or [port a Vencord plugin](#port-a-vencord-plugin). You can do all three without opening Discord.
 
 ## Your first plugin
 
-From nothing to a plugin running in Discord, with a test:
+Run commands from the repository root with Node.js and npm installed. The first three steps use a
+fake desktop host. No Discord account, messages or clipboard access are needed.
+
+```sh
+npm ci --prefix runtime/tools
+node runtime/tools/new-plugin.mjs ShowMeTheTime --author Example
+node runtime/test/showMeTheTime_test.mjs
+```
+
+Look for **2/2 passed**. The starter appends a signature to outgoing text. Change the separator
+in both the plugin and its test, then run only the last command again. The generator refuses to
+overwrite either file. Use a fresh name for each new plugin.
+
+These are the steps behind those commands and how to try the result in Discord.
 
 1. **Make it.** `node runtime/tools/new-plugin.mjs ShowMeTheTime` (the name as users see it, in
    PascalCase like Vencord's; `--author <Name>` for `Devs.<Name>`, else your git user name). It
@@ -52,9 +27,8 @@ From nothing to a plugin running in Discord, with a test:
    Both work as made: the example adds the setting's text to messages you send.
 2. **Write it.** Change `description`, the settings and the hooks in `index.ts`: see "definePlugin
    fields" and "API" below for what Cinder offers, and "Not available" for what it can't.
-   Porting a Vencord plugin: copy its folder in and change what needs changing; the Vencord
-   imports work as they are (`docs/vencord-triage.md` says which plugins port).
-3. **Test it.** `npm install` in `runtime/tools` once (esbuild; the build scripts do it too), then
+   Porting a Vencord plugin: copy its folder in and change what needs changing; see [Port a Vencord plugin](#port-a-vencord-plugin).
+3. **Test it.** `npm ci --prefix runtime/tools` once (esbuild; the build scripts do it too), then
    `node runtime/test/showMeTheTime_test.mjs`, or every test with `node runtime/test/run_all.mjs`.
    Change the generated test to check what your plugin does (see "Testing" below).
 4. **Build it.** `node runtime/tools/build_plugins.mjs` only bundles the plugins (quick, shows
@@ -73,6 +47,160 @@ From nothing to a plugin running in Discord, with a test:
 A plugin only for yourself, without building Cinder: a plain JS file in the user plugins folder
 (see the table below).
 
+## Add a message menu action
+
+Save this as `runtime/plugins/copyMessageThing/index.tsx`. Create the folder first. Use the
+`.tsx` extension for JSX. The switch chooses between a message ID and a link.
+
+```tsx
+import { findGroupChildrenByChildId } from "@api/ContextMenu";
+import { definePluginSettings } from "@api/Settings";
+import { copyWithToast } from "@utils/clipboard";
+import { Devs } from "@utils/constants";
+import definePlugin, { OptionType } from "@utils/types";
+import { Menu } from "@webpack/common";
+
+const settings = definePluginSettings({
+    withLink: { type: OptionType.BOOLEAN, description: "Copy a link instead of the ID", default: false }
+});
+
+export default definePlugin({
+    name: "CopyMessageThing",
+    description: "Copy a message ID or link from its menu.",
+    authors: [Devs.Example],
+    settings,
+    contextMenus: {
+        message(children, { message, channel }) {
+            const guild = message.guild_id ?? channel?.guild_id ?? "@me";
+            const url = `https://discord.com/channels/${guild}/${message.channel_id}/${message.id}`;
+            const item = <Menu.MenuItem id="cmt-copy" icon="Copy"
+                label={settings.store.withLink ? "Copy message link" : "Copy message ID"}
+                action={() => copyWithToast(settings.store.withLink ? url : message.id)} />;
+            (findGroupChildrenByChildId("copy-id", children) ?? children).push(item);
+        }
+    }
+});
+```
+
+Save the following as `runtime/test/copyMessageThing_test.mjs`. Run
+`node runtime/test/copyMessageThing_test.mjs` and expect **6/6 passed**. The test records copies
+in an array. Give the fake host both setting callbacks so that changing the switch persists.
+Open the menu before invoking each action so its handler gets the current message.
+
+```js
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const copies = [], stored = new Map();
+const C = bootCinder({
+    settingGet: (plugin, key) => stored.get(plugin + "." + key),
+    settingSet: (plugin, key, value) => stored.set(plugin + "." + key, value),
+    pluginEnabled: () => true, now: () => 1000,
+    copy: text => copies.push(text), toast: () => true
+});
+const { default: P } = await bundle("plugins/copyMessageThing", { imports: BOOT_IMPORTS });
+C.sync();
+
+function click(guild_id) {
+    const message = { id: "42", channel_id: "7", guild_id, content: "sample" };
+    const menu = JSON.parse(C.messageMenu(P.name, JSON.stringify(message)));
+    check("action is present", menu.add.some(item => item.id === "cmt-copy"), true);
+    C.menuAction(P.name, "cmt-copy");
+    return copies.pop();
+}
+check("ID by default", click("3"), "42");
+P.settings.store.withLink = true;
+check("server", click("3"), "https://discord.com/channels/3/7/42");
+check("direct message", click(undefined), "https://discord.com/channels/@me/7/42");
+done();
+```
+
+For a **user menu**, call `JSON.parse(C.navMenu("user-context", userId, guildId))`.
+This returns an array. Find the item by ID and invoke
+`C.menuAction(item.plugin, "user-context|" + item.id)`. The prefix distinguishes a user's action
+from another menu with the same ID. Message menu actions above use the ID on its own.
+Use a supported icon name such as `"Copy"` for a native menu. A custom SVG can leave the icon
+blank. If `Devs.SomeName` does not carry the original author's ID, keep the author's literal
+`{ name, id }` from upstream instead.
+
+## Port a Vencord plugin
+
+1. Check the [migration inventory](vencord-triage.md) and search `runtime/plugins` for the
+   plugin name. The inventory describes one upstream snapshot. Check for an existing port first.
+2. Keep the upstream authors, copyright and license. Record the original commit, the date and
+   the behavior you change. Review dependencies and external calls before running any code.
+3. Start with the same imports. The [API table](#api) lists supported exports. A module with
+   the same name can expose fewer functions. Run the smallest test first, then the bundle build.
+4. Choose one visible effect. Test it with the plugin on, off and missing a capability. A menu
+   callback needs a menu fixture, a send callback needs a request, and a command needs an invocation.
+   A successful import alone exercises none of those paths.
+5. Check the engine. A top-level `new Intl.Segmenter()` can stop the whole plugin loading.
+   Run `node runtime/test/run_all.mjs showMeTheTime` with your own test name. This loads
+   `runtime/test/quickjs_env.mjs` first and keeps only `Intl.Collator` available. A direct Node
+   invocation has more APIs. Compare the two runs. Include accents and joined emoji in text tests. Run the QuickJS
+   smoke test below when a runtime build is available.
+
+### Settings and commands
+
+A select setting uses `options` with `label` and `value`. Put `default: true` on one option.
+A command argument uses `choices` with `name` and `value`. For example, inside
+`definePluginSettings` you can use this field.
+
+```ts
+format: {
+    type: OptionType.SELECT, description: "Default timestamp format",
+    options: [
+        { label: "Full date and time", value: "F", default: true },
+        { label: "Relative time", value: "R" }
+    ]
+}
+```
+
+Read the saved default with `settings.store.format`. In a command's `execute(args)`, use
+`findOption(args, "format", settings.store.format)` from `@api/Commands`. Validate typed values
+as well as picker selections. Test a valid override, the default, an invalid value and quoted
+text with spaces. In a desktop test, call `C.runCommand('/mytime format:R', "123")` **after**
+bundling a plugin that defines that command and calling `C.sync()`. The returned boolean tells
+you whether a command matched. Wait a turn with `await new Promise(setImmediate)` and assert
+what happened using a fake `copy`, `toast` or `rest`. For local feedback use a toast. Returning
+a message with `flags: 64` from a `BUILT_IN` command does not create an ephemeral reply here.
+
+### Try the same file on a fake phone
+
+Check whether your checkout includes `runtime/test/phone.mjs`. If it does not, use a separate
+checkout of `runtime/ios-plugins` with its own tools dependencies. Copy just the plugin folder
+and test into that checkout. Keep the same plugin source on both hosts. Read the phone checkout's
+`docs/host-contract.md` for the features it provides. Run `node runtime/host/table.mjs --check`
+before adding a plugin to distinguish existing host problems from your changes.
+
+For the generated ShowMeTheTime example, save this as `runtime/test/phone_signature_test.mjs`
+in that checkout and run `node runtime/test/phone_signature_test.mjs`.
+
+```js
+import { startPhone } from "./phone.mjs";
+import { check, done } from "./harness.mjs";
+
+const p = await startPhone({
+    plugins: ["showMeTheTime"], client: ["message.send"],
+    settings: { ShowMeTheTime: { signature: "OK" } }
+});
+const send = () => p.client.from("message.send", "message", {
+    kind: "send", channelId: "7", body: { content: "hello" }
+})?.body?.content ?? "hello";
+p.client.state("message.send", "yes");
+check("available", send(), "hello OK");
+p.client.state("message.send", "missing");
+check("missing feature", p.status("ShowMeTheTime").missing, ["message.send"]);
+check("unchanged", send(), "hello");
+p.client.state("message.send", "yes");
+check("available again", send(), "hello OK");
+done();
+```
+
+Expect **4/4 passed**. For additional features the host cannot infer, declare the dependency
+on the plugin, for example `requires: ["clipboard", "toast"]` for a command that needs both.
+Check `p.status(name).missing` with one capability removed at a time. These tests exercise
+the JavaScript and host contract. Native UI, permissions and device behavior need a separate run.
+
 ## Where plugins live
 
 | | Vencord | Cinder |
@@ -88,6 +216,9 @@ folder, Cinder's counterpart of a Vencord plugin's `native.ts`. `native.cpp` reg
 function with `static NativePatch reg{"PluginName", install};` (`core/plugins.h`); it runs once at
 load, and the hooks check the plugin's enabled flag and settings themselves (see
 `plugins/dontRoundMyTimestamps` for a small one, `plugins/messageLogger` for a large one).
+A hook declares the original's real argument count, no more: MSVC writes loaded stack arguments
+back before a tail call, so a hook that declares arguments the original doesn't have writes into its
+caller's locals (the stack slots past the real arguments belong to the caller).
 `native.cpp` can also offer functions to the plugin's TSX, as a Vencord `native.ts` does:
 `static NativeHelper h{"MessageLogger", "clearHistory", clear_history};` (a function taking the
 arguments as a JSON array and returning JSON), called from `index.tsx` as
@@ -97,6 +228,11 @@ Native helpers for those: `cinder_symbol_opt(name)` (a function from the patcher
 `native_alloc` (Phoenix's allocator, for strings Phoenix will free), `cinder_plugin_enabled`,
 `cinder_setting*` (`core/settings.h`), and `cinder_smolstr_filter` (`core/smolstr.h`): change a
 text Phoenix makes with `SmolStr::new` while your hook is on the stack (see `plugins/characterCounter`).
+Phoenix's feature experiments (Windows): a plugin can't force one itself. Core keeps a fixed list
+(`core/experiment_override.h`: experiment, plugin, value), answered while that plugin is on once its
+`native.cpp` calls `experiment_overrides_install()` (`core/experiments.h`; see
+`plugins/pictureInPicture`). Adding to the list is a change to SECURITY.md's experiment overrides:
+ask first; ids about access, rollouts or eligibility are refused.
 
 ## Testing
 
@@ -104,7 +240,8 @@ Plugin logic is tested in node, without Discord: a test in `runtime/test/<name>_
 the plugin with Cinder's own `js/` modules, runs the real `js/cinder.js` with the native side
 faked (`globalThis.__native`: settings, toasts, REST, storage, clock), and drives the plugin through
 the hooks Phoenix calls: gateway events with `__cinder.intercept` (plugins) and `__cinder.flux`
-(stores), REST bodies with `__cinder.http`, menus with `__cinder.navMenu` / `__cinder.menuAction`.
+(stores), REST bodies with `__cinder.http`, message menus with `__cinder.messageMenu`, other menus with
+`__cinder.navMenu` and clicks with `__cinder.menuAction`.
 `runtime/test/fakenitro_test.mjs` is a full example. Where a plugin is a port, the expected results
 are what Vencord's plugin gives for the same input.
 
@@ -118,7 +255,7 @@ handler threw) fails the test unless the test expects it (`allowErrors`).
 `runtime/test/startstop_test.mjs` starts and stops every plugin and fails when one leaves Flux
 listeners, interceptors, intervals or keybinds behind, or logs an error.
 
-Run them all with `node runtime/test/run_all.mjs` (after `npm install` in `runtime/tools` once).
+Run them all with `node runtime/test/run_all.mjs` (after `npm ci --prefix runtime/tools` once).
 Names filter (`node runtime/test/run_all.mjs url menus`), `-v` prints every test's output, and the
 exit code is 1 if any test fails.
 
@@ -164,7 +301,7 @@ Imports use Vencord's paths. What exists:
 | `@utils/types` | `definePlugin` (default), `OptionType`, `StartAt`, `defineDefault`, `makeRange` |
 | `@api/Settings` | `definePluginSettings`, `Settings` (`Settings.plugins.<Name>.<key>`), `migratePluginSettings(name, ...oldNames)` (for a renamed plugin: copies the first old name's settings when the new name has none), `migratePluginSetting(name, oldKey, newKey)` (for a renamed setting) |
 | `@api/ContextMenu` | `addContextMenuPatch` (in `start()`: a patch belongs to the plugin starting; one added elsewhere is not used, and logged), `removeContextMenuPatch`, `findGroupChildrenByChildId` |
-| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits` |
+| `@webpack/common` | `Menu`, `FluxDispatcher`, `Tooltip` (Discord's: `text`, `position` top or bottom, `shouldShow`, `forceOpen`, `spacing`; `children` gets `onMouseEnter`/`onMouseLeave`/... to put on the hovered element; the bubble floats above it, over what is around), `useStateFromStores` (calls the getter), `useStatusFillColor`, `Toasts`, `showToast` (Phoenix's own toast: both `showToast(text, Toasts.Type.SUCCESS)` and `showToast({ text, variant })`; success and failure/critical get Phoenix's check and error icons, other types show plain), `Clipboard`, `RestAPI`, `UserUtils`, `MessageActions` (`startEditMessage`, `deleteMessage`, `jumpToMessage`, `sendGreetMessage`, `getSendMessageOptionsForReply`, and `_sendMessage` for messages without files: content, tts, stickers, reply, allowed mentions, flags and polls), `PendingReplyStore` (always empty), `MessageTypeSets`, `React` (`createElement` and the hooks), `useState`/`useEffect`/`useRef`/`useMemo`/`useCallback`/`useReducer` (see "Hooks"), `TextInput`, `TextArea`, Discord's `Modal` (`title`, `subtitle`, `actions`, `actionBarInput`, `notice`, `input` under the header; `size` sm/md/lg/xl), `TabBar` (`TabBar.Item` children, `selectedItem`, `onItemSelect`), `Timestamp`, `Select` (`options`, `isSelected`, `select`), `SearchableSelect` (`options`, `value`, `onChange`, `multi`; the list opens under the box with a search field), `Button`, `Switch`, `FormSwitch`, `Checkbox`, `Text` (`variant` like `"text-md/normal"`), `Forms` (`FormTitle`, `FormText`, `FormSection`, `FormDivider`, `FormSwitch`), `UsernameUtils` (`getName`), stores: `AuthenticationStore` (`getId`, `getSessionId`), `EditMessageStore`, `WindowStore`, `UserStore`, `ChannelStore`, `GuildStore`, `GuildMemberStore`, `RelationshipStore`, `PresenceStore`, `SessionsStore`, `SpotifyStore`, `MessageStore`, `ReadStateStore`, `SelectedChannelStore`, `SelectedGuildStore`, `VoiceStateStore`, `ApplicationStreamingStore` (Go Live streams from voice states), `ApplicationStreamPreviewStore` (`getPreviewURL` returns a promise), `DraftStore` (`getDraft(channelId, DraftType.ChannelMessage)`: the open message box's text; other channels give ""), `UploadAttachmentStore` (`getUpload`, `getUploads`) and `UploadManager` (`clearAll`, `remove`): the files of commands' `ATTACHMENT` options (see `commands` below), `GuildRoleStore`, `GuildMemberCountStore`, `TypingStore` (`getTypingUsers`, `isTyping`), `UserGuildSettingsStore` (`isMuted`, `isChannelMuted`, `getMessageNotifications`, `getChannelMessageNotifications`, `isSuppressEveryoneEnabled`, `isSuppressRolesEnabled`), `EmojiStore` (`getDisambiguatedEmojiContext()` with the favourites: `favoriteEmojisWithoutFetchingLatest`, `isFavoriteEmojiWithoutFetchingLatest`; change listener), `PermissionStore` (`can`, `computePermissions`), `PermissionsBits`, `UserAffinitiesStore` (Vencord's getters, from `GET /users/@me/affinities/v2/users`; empty until a plugin calls Cinder's `fetch(force)`, which asks once through Phoenix's client when the last answer is over an hour old and resolves to whether it holds this account's answer). On an account switch (a READY for another user) the stores drop what they knew through the old account (users stay), and `accountGeneration()` from `cinder/stores` goes up: work started for one account (a request, a lookup) can compare it when it completes and drop what isn't for the account in. A reconnect of the same account changes nothing. Answers to Phoenix's own requests made before a switch can still arrive after it (the HTTP hook can't tell which request an answer is for), so data that must not mix accounts is better asked for and checked by the plugin, `Parser` (Vencord's whole surface: `parse(content, inline?, state?)` and the other `parse*` give an array of nodes (a new array each call): code blocks (mid-line too), quotes (not nested, as Discord's), headings, `-#` subtext and lists are drawn; a line is bold only when all of it is, other markers are dropped and the words kept; spoilers show as `[spoiler]` (over several lines, or around a code block, too); an unclosed ``` is typed text; mentions, channels, roles (`state.guildId` or `state.channelId`), emoji, timestamps and masked links read as Discord shows them, and `<https://...>` as typed. Parse time is linear in the text, and parses are cached until a known user, role or channel name changes. `*ToAST` give one text node; `defaultRules`, `createReactRules()`, `combineAndInjectMentionRule` and the other rule tables never match, and can be changed) |
 | `@api/PluginManager` | `isPluginEnabled(name)`, `plugins.<Name>` (another plugin's definePlugin object) |
 | `@api/DataStore` | `get`, `set`, `update`, `del`, `keys`, `values`, `entries`, `clear`, `createStore`, ... (stored in `%LOCALAPPDATA%\Cinder\datastore.json`; a file that cannot be read is renamed to `datastore.json.bad-<time>` and logged before anything is saved) |
 | `@api/Notifications` | `showNotification({ title, body, onClick, onClose })`, `getNotificationLog()`: as Vencord, the "Notification Style" setting (Cinder settings page, `Settings.notifications.useNative`) picks a Windows notification or an in-app one; in-app is Phoenix's toast ("title: body"), which can't be clicked, so `onClick` only runs for Windows notifications |
@@ -208,7 +345,10 @@ Globals: `console`, `setTimeout`/`setInterval`, `queueMicrotask`, `Promise`, `Bl
 `FormData` (in memory, no streams), `fetch` (with `Headers`/`Response`; bodies may be strings,
 `ArrayBuffer`s, typed arrays, `Blob`s or `FormData`, and responses have `text()`, `json()`,
 `arrayBuffer()`, `bytes()`, `blob()`; `redirect: "manual"` gives a 3xx with its
-`Location` header instead of following it, on Windows and Linux; on macOS it rejects),
+`Location` header instead of following it, on Windows and Linux; on macOS it rejects. A followed
+redirect on Windows keeps the headers you set, `Authorization` included, even to another host
+(curl on Linux drops it there), so send a credential with `redirect: "manual"` and fall back to a
+plain request only when that rejects, as ReviewDB's `rdbFetch` does),
 `TextEncoder`/`TextDecoder` (UTF-8), `URL`, `URLSearchParams`, `open(url)` (http(s) links in the
 browser, and the app links OpenInApp uses: `spotify:`, `steam://`, `com.epicgames.launcher://`,
 `tidal://`, `itunes://`), all of ES2023.
@@ -392,7 +532,7 @@ its `component` is drawn there (after the other settings) with Vencord's props (
 - `httpRequest` / `httpResponse: { "POST /channels/:id/messages"(body, req) {...} }` (Cinder
   only): REST bodies on their way to Discord, or back before Phoenix parses them. Routes are
   `METHOD /path` with every id written as `:id` (invite codes as `:code`). `body` is parsed JSON (or the raw string),
-  `req` is `{ method, path, route, status }`; for a GET, `path` ends with its query
+  `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
@@ -410,7 +550,15 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   may not have it send a query at all), and where Phoenix's query could not be read (the URL
   shown has none) a result with a query is not sent.
   `httpRequest` / `httpResponse` handlers are still matched by the original route and get the new
-  URL as `path`. Phoenix waits for the handler, so no I/O in it.
+  URL as `path` and Phoenix's own as `askedPath` (the same as `path` when no handler changed it).
+  Phoenix waits for the handler, so no I/O in it.
+  A raised `limit` (NoBlockedMessages asks for older messages at twice the size) is undone on the
+  way back: after your `httpResponse` handler (or without it, when it times out or its plugin
+  stopped mid-request), Cinder cuts a JSON array response to the limit Phoenix asked for (its first
+  items, or its last when the request had `after`: Discord's message pages are newest first, so
+  those are the ones next to the message), so Phoenix never gets more than it asked for (logged as `http: <route> page cut back to
+  limit=N`). So a handler only filters; it doesn't cut. A body that isn't one whole JSON array (cut
+  short, or something after it) is left as it is.
 - `onOpenLink(url)` (Cinder only): a link Phoenix is about to open. Return another URL to open
   instead, `false` to not open it, or nothing. Replacements must use `https:`, `http:`,
   `spotify:`, `steam:`, `com.epicgames.launcher:`, `tidal:` or `itunes:`; anything else (local
@@ -434,6 +582,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `F1`-`F24`, or one of `ArrowUp` `ArrowDown` `ArrowLeft` `ArrowRight` `Enter` `Escape` `Tab`
   `Backspace` `Delete` `Insert` `Home` `End` `PageUp` `PageDown` `Space`; an unknown key is
   reported when the plugin starts. Windows only for now.
+  `keybindsNeedMessageClicks: true`: the keys only start replies or edits, so on builds where
+  those can't run (message clicks off) Cinder leaves them to Phoenix and
+  logs it once; if they turn off later (after a fault), the next keypress gives the keys back. A
+  keypress that also calls `MessageActions.jumpToMessage` starts its reply or edit about 400 ms
+  later, once the jump has moved the view, and so do the presses that come before then (a held
+  key). A reply or edit still waiting is dropped if another channel is opened or the plugin stops.
   Messages Cinder has not seen (author unknown) are not reported.
 - `renderMessageDecoration({ message, channel, author })` or `addMessageDecoration(id, fn)`:
   as Vencord's message decorations: return a string or an element and it is shown after the time
@@ -466,6 +620,12 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   for a quarter second); call `requestRedraw()` from `@utils/misc` when your answer changes so the
   list is drawn again. TypingIndicator uses it with `TypingStore.addChangeListener`. Text and voice
   channel rows ask it; a long name is cut with "..." at the row's width.
+- `onChannelClick(channel, event)` (Cinder only): a click on a channel in a server's channel list,
+  before Discord opens or joins it. `channel` is Cinder's channel object. `event.detail` is the
+  click count, 0 for Enter, Space or a screen reader (let those through: they can't double-click).
+  `event.preventDefault()` makes the click do nothing. The row's own buttons, links and
+  notifications don't come here. Windows only for now (2.0.101989). JS has a 100 ms budget for the
+  answer; without one the click goes ahead.
 - `commands: [{ name, description, options, execute(args, ctx) }]`: as in Vencord. Phoenix's command
   picker cannot list them, so they run when you send a message typed as `/name ...`: a command
   whose only option is a string takes the rest of the line (`/track check this out`), others take
@@ -496,6 +656,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   open channel's server. Asked while Phoenix draws, so keep it fast; answers are kept 3 seconds.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
+- `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
+  Discord would send it at once. Return `true` to put it in the message box instead, or nothing to
+  keep Discord's choice. Windows only for now (2.0.101989). JS has a 100 ms budget for the answer;
+  without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.
