@@ -165,6 +165,15 @@ Menus read the keyboard from `/dev/tty` (sh) or `[Console]::ReadKey` (ps1), so t
 line with the time, the flags and how it ended (`install.log.1` holds older runs once it passes
 1 MB); a failed step also prints where it is. A finished uninstall removes it with the rest. A dry
 run keeps only its own log, in the temp folder (`cinder-install-dry-run.log`, or `CINDER_TEST_LOG`).
+On Linux only the user can read `install.log` (mode 600), and it isn't written into a data folder that
+others can open.
+
+On Linux the data folder is private to the user (mode 700); an install makes an older default folder
+private too, also when it is a link to a folder that holds only Cinder's files. The mode of a folder
+chosen with `CINDER_DATA_DIR` stays as it is. That folder is refused, with nothing changed, when it is a
+relative path, `/`, the home folder or a folder above it, when others can open it, or when it belongs to
+someone else. `--purge` doesn't delete through a link: uninstall without `--purge`, then look into the
+folder the link leads to, since it can hold other files.
 
 The step that scans Discord shows which of Discord's functions Cinder looks for and finds. A
 headline names how many and in which parts of Discord ("Looking for 205 Discord functions:
@@ -269,9 +278,9 @@ whose app is under `files/`, unpacked with `tar --strip-components=1 files` (`ta
 after a brotli decoder:
 - Linux/macOS: `brotli`, else node's zlib; on Linux (python3 is required there anyway) else Python's
   `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
-  venv is `<data>/.brotli-venv`, not in the temp folder: on a `/tmp` mounted `noexec` its C extension
-  would not load. Only that case needs `python3-venv`, and the Linux preflight asks for it only then,
-  also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
+  venv is a new `.cinder-brotli.XXXXXX` folder beside the folder Discord's app goes into, not in the
+  temp folder: on a `/tmp` mounted `noexec` its C extension would not load. Only that case needs
+  `python3-venv`, and the Linux preflight asks for it only then, also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
   a real run would, and leaves Discord's package packed.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
