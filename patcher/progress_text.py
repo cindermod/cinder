@@ -201,10 +201,12 @@ DESCRIPTIONS = {
     # Composer
     "submit_classify": "the code that sends your message",
     "autocomplete_enter": "Enter in the autocomplete list",
+    "composer_sticker_draft": "the picked sticker's check",
     "typing_dots_anim": "the typing dots",
     "typing_dots_anim_ret": "the typing dots' animation check",
     "msg_image_link_hide": "the hiding of lone image links",
     "msg_image_link_reply": "the reply quote's image link check",
+    "ringtone_secret_roll": "the pick of the call ringtone",
     "sound_play": "the app sounds player",
     "sound_send": "the incoming call ring",
     "voice_sound_play": "the join and leave sounds",
@@ -258,6 +260,7 @@ DESCRIPTIONS = {
     # Channel list
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
+    "channel_list_click": "clicks on channels",
     # Native plugins
     "slider_new": "the slider widget",
     "volume_to_slider_position": "the volume slider scale",
@@ -342,7 +345,7 @@ GROUPS = [
     ("settings", ("settings_", "ui_site_settings_footer", "footer_")),
     ("menus", ("menu_", "message_menu_", "context_menu_", "rc_alloc")),
     ("chat", ("ui_site_chatbar_", "composer_", "submit_", "autocomplete_", "entity_", "rich_text_set",
-              "reset_composer", "click_", "msg_", "header_", "reply_", "char_counter_", "hover_bar_",
+              "reset_composer", "jump_rejection_", "click_", "msg_", "header_", "reply_", "char_counter_", "hover_bar_",
               "chat_pane_", "emoji_", "relative_time_", "typing_dots_",
               "masked_link_", "gif_picker_", "gif_tab_")),
     ("text drawing", ("text_", "wrapped_line_", "shaped_line_", "rich_text_glyph", "paint_", "icon_names",
@@ -357,7 +360,7 @@ GROUPS = [
     ("taskbar", ("tray_",)),
     ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
-    ("voice", ("voice_", "rtc_", "volume_", "spotify_", "sound_")),
+    ("voice", ("ringtone_", "voice_", "rtc_", "volume_", "spotify_", "sound_")),
 ]
 OTHER = "helpers"
 
