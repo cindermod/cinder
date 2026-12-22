@@ -385,6 +385,8 @@ assets from the same files.
 
 ## Releasing
 
+Use the [release checklist](release-rehearsal.md) to record test results, signing and publication approval.
+
 `tools/release.py` turns the builds into the GitHub release assets and the `/dl` tree that
 https://cinder.inimi.dev/dl serves. It publishes nothing: a run makes a DRAFT release at most, and
 the draft and the `/dl` upload are published by hand.
