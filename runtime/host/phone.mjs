@@ -28,11 +28,10 @@ export function start({ boot, plugins, choices = {} }) {
     // In a test build, a feature that is only tried is there for the plugins it is tried with.
     const untried = (p, id) => !!link.trial?.[id] && !link.trial[id].includes(p.name);
     function status(p, states) {
-        const lacks = ids => ids.filter(id => states[id] !== "yes" && states[id] !== "starting" || untried(p, id));
-        // oneOf: a plugin that opens from several places needs at least one of them.
-        const some = p.oneOf ?? [], none = some.length > 0 && lacks(some).length === some.length;
-        const missing = [...lacks(p.needs), ...none ? some : []];
-        return { state: p.verdict === "no" || p.verdict === "ask" ? "never" : missing.length ? "no" : "yes", missing, without: lacks([...p.also, ...none ? [] : some]) };
+        const lacks = id => states[id] !== "yes" && states[id] !== "starting" || untried(p, id);
+        // A list in needs: one of those is enough (needs.mjs).
+        const missing = p.needs.filter(n => [n].flat().every(lacks)).flat(), without = [...p.needs.flat(), ...p.also].filter(id => lacks(id) && !missing.includes(id));
+        return { state: p.leftOut ? "never" : missing.length ? "no" : "yes", missing, without };
     }
     const states = () => JSON.parse(host.info()).features;
     const saved = N.pluginEnabled;
@@ -51,6 +50,8 @@ export function start({ boot, plugins, choices = {} }) {
     };
     const note = name => { trail[LANE] = name ? numberOf(name) : 0; trail[LANE + 2] = name ? STEP : 0; };
     if (trail) C.noteOwner = note;
+    // What the settings say and what runs come from the same answer, for every plugin in the list.
+    C.host.decidedBy(name => byName.has(name) ? allowed.has(name) : undefined);
     for (const name of boot) load(name);
 
     let syncing = false;
@@ -82,7 +83,7 @@ export function start({ boot, plugins, choices = {} }) {
             const now = states();
             // A plugin that wanted Discord to decide something, while one before it in the list wants it otherwise.
             const { overruled } = choose(C.plugins, choices, (p, f) => C.runAs(p.name, f, p));
-            // note: what is different here, from plugins.json.
+            // note: what is different here (plugins.json).
             const notes = ({ name, note }) => [...(note ? [note] : []), ...overruled.filter(o => o.plugin === name).map(o => `${o.by} decides here: ${choices[o.choice].name}`)];
             return JSON.stringify(Object.fromEntries([...byName].map(([name, p]) => [name, { ...status(p, now), started: !!C.plugins.find(x => x.name === name)?.started, notes: notes(p) }])));
         },
