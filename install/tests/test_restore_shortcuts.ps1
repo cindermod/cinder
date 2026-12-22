@@ -9,7 +9,7 @@ Set-StrictMode -Version 2
 $ErrorActionPreference = 'Stop'
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path (Join-Path $PSScriptRoot '..\install.ps1')), [ref]$null, [ref]$null)
 foreach ($name in 'Restore-EntryPoints', 'Discord-Own', 'Read-Shortcut', 'New-Shortcut', 'Current-Build', 'Phoenix-Builds', 'App-Exe',
-        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop') {
+        'Taken-Shortcuts', 'Check-ShortcutBackup', 'Remove-Backup', 'Keep-Once', 'Discord-Shortcuts', 'Set-EntryPoints', 'Save-Takeover', 'Save-Json', 'Read-Json', 'To-Hash', 'Restore-Protocol', 'Proto-Now', 'Proto-Before', 'Into-Cinder', 'Prop') {
     $f = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($f.Extent.Text))
 }
@@ -99,9 +99,40 @@ try {
     Taken @('Discord.exe') $false; New-Shortcut "$top\mine.lnk" 'C:\Windows\notepad.exe' 'mine' $top 'x' $null
     $script:Record = @{ takeover = @(@{ kind = 'shortcut'; path = $lnk; backup = "$top\mine.lnk" }) }; $null = Restore-EntryPoints
     Check 'a backup outside takeover is not deleted' "$(State) | $(Test-Path -LiteralPath "$top\mine.lnk")" 'C:\Windows\notepad.exe mine | kept 0 | 0 not back | True'
-    # Discord rewrote its shortcut: that stays, and Cinder's old copy goes
+    # somebody changed the shortcut since: that stays, and the original too
     Taken @('Discord.exe') $true; New-Shortcut $lnk 'C:\Windows\notepad.exe' 'newer' $top 'x' $null; $null = Restore-EntryPoints
-    Check 'changed since: the copy goes' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | False'
+    Check 'changed since: both stay' "$(State) | $(Test-Path -LiteralPath $backup)" 'C:\Windows\notepad.exe newer | kept 0 | 0 not back | True'
+
+    # a backup is written once, read back, and never written over
+    New-Item -ItemType Directory -Force -Path "$top\keep" | Out-Null; $names = { param($n) "a-$($n + 1).lnk" }
+    foreach ($t in 'first', 'second', 'third') { [IO.File]::WriteAllText("$top\src", $t); $null = Keep-Once "$top\src" "$top\keep" $names }
+    Check 'three backups beside each other' ((Get-ChildItem -LiteralPath "$top\keep" | Sort-Object Name | ForEach-Object { "$($_.Name)=$([IO.File]::ReadAllText($_.FullName))" }) -join ' ') 'a-1.lnk=first a-2.lnk=second a-3.lnk=third'
+    New-Item -ItemType Directory -Force -Path "$top\keep\a-4.lnk" | Out-Null
+    Check 'a folder with the name stays' (Split-Path -Leaf (Keep-Once "$top\src" "$top\keep" $names)) 'a-5.lnk'
+    $said = ''; try { $null = Keep-Once "$top\gone" "$top\keep" $names } catch { $said = 'refused' }
+    Check 'a file that cannot be read is not saved' "$said $(@(Get-ChildItem -LiteralPath "$top\keep").Count)" 'refused 5'
+
+    # install, then a second repair: with the record, without it, and with a backup nobody names
+    function Save-ProtoBefore { }
+    $script:PhxOwned = $null; $script:GateNow = 'Keep'; $script:ModeNow = 'Replace'; $script:LnkName = 'Cinder'; $script:SideName = ''
+    $script:RecordPath = "$script:CinderHome\install.json"
+    foreach ($how in 'whole record', 'record gone', 'record cut off', 'a second one by the user') {
+        Taken @('Discord.exe') $false
+        foreach ($d in 'programs', 'desktop', 'taskbar') { New-Item -ItemType Directory -Force -Path "$top\$d" | Out-Null }
+        $own = "$top\desktop\Discord.lnk"; New-Shortcut $own "$script:DiscordDir\Discord.exe" 'original' $top 'mine' $null
+        $orphan = "$script:CinderHome\takeover\shortcut-1.lnk"; New-Shortcut $orphan 'C:\Windows\notepad.exe' 'orphan' $top 'x' $null
+        $was = [Convert]::ToBase64String([IO.File]::ReadAllBytes($orphan)); $first = [Convert]::ToBase64String([IO.File]::ReadAllBytes($own))
+        $script:Record = @{ }; $null = Set-EntryPoints 'Replace' $false
+        $kept = "$script:CinderHome\takeover\shortcut-2.lnk"
+        $ok = [Convert]::ToBase64String([IO.File]::ReadAllBytes($kept)) -ceq $first
+        if ($how -eq 'record gone') { Remove-Item -LiteralPath $script:RecordPath }
+        if ($how -eq 'record cut off') { [IO.File]::WriteAllText($script:RecordPath, '{"takeover": [') }
+        if ($how -eq 'a second one by the user') { New-Shortcut $own "$script:DiscordDir\Discord.exe" 'newer' $top 'mine' $null }
+        $script:Record = To-Hash (Read-Json $script:RecordPath); $null = Set-EntryPoints 'Replace' $false
+        $all = @(Get-ChildItem -LiteralPath "$script:CinderHome\takeover" | ForEach-Object { [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) })
+        $script:Record = To-Hash (Read-Json $script:RecordPath)
+        Check "repair twice, $how" "$ok $($all -ccontains $first) $([Convert]::ToBase64String([IO.File]::ReadAllBytes($orphan)) -ceq $was) $((Read-Shortcut $own).target -ieq "$script:AppDir\Cinder.exe")" 'True True True True'
+    }
 
     # the record is broken or missing (read as empty), or knows only some of them
     foreach ($record in @{}, @{ takeover = $null }, @{ takeover = @(@{ kind = 'protocol' }) }) {

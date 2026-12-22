@@ -93,6 +93,7 @@ struct State {
     int hot = -1, down = -1;
     bool busy = false, desktop = false, purge = false, uninstall_mode = false;
     std::wstring status, phoenix, installed, version;
+    bool registered = false;   // in Windows' settings: also after an uninstall that something stopped halfway
     bool status_error = false, status_ok = false;
     int tick = 0;   // progress animation frame while busy
     int pct = -1;   // known progress (0..100) while busy, -1: animated bar
@@ -702,9 +703,14 @@ std::wstring do_uninstall(bool purge) {
     if (exists(home + L"\\install.ps1") && (exists(home + L"\\install.json") || !taken_shortcuts().empty())) script = undo_script_install(purge);
     std::wstring left = script ? L"\nDetails: " + home + L"\\install.log" : give_back();
     if (SUCCEEDED(com)) CoUninitialize();
+    // Back where the uninstall entry in Windows' settings names it, so that it can start a second try.
+    auto back_in_app = [&] {
+        if (last == app) return;
+        make_dirs(app);
+        if (!MoveFileExW(last.c_str(), self.c_str(), 0)) CopyFileW(last.c_str(), self.c_str(), TRUE);
+    };
     if (!left.empty()) {
-        // (the uninstall entry in Windows' settings names it there)
-        if (last != app && exists(app) && !MoveFileExW(last.c_str(), self.c_str(), 0)) CopyFileW(last.c_str(), self.c_str(), TRUE);
+        back_in_app();
         return L"!" + lnk_name() + L" is not uninstalled yet: Discord's own shortcuts or links could not be given back." +
                (exists(app + L"\\Cinder.exe") ? L" Cinder is still installed." : L"") + left + L"\nThen uninstall again.";
     }
@@ -716,32 +722,41 @@ std::wstring do_uninstall(bool purge) {
     DeleteFileW(desktop_lnk().c_str());
     for (const wchar_t* n : {L" (try again)", L" (access gate only)"})
         DeleteFileW((known_folder(FOLDERID_Programs) + L"\\" + lnk_name() + n + L".lnk").c_str());
-    RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
-    for (const wchar_t* d : kOurDirs) remove_tree(home + L"\\" + d);
+    std::wstring stuck;   // what something still uses
+    auto gone = [&](const std::wstring& path, bool folder) {
+        if (folder ? !remove_tree(path) : (!DeleteFileW(path.c_str()) && exists(path))) stuck += L"\n" + path;
+    };
+    for (const wchar_t* d : kOurDirs) gone(home + L"\\" + d, true);
     RemoveDirectoryW((home + L"\\takeover").c_str());   // only when empty
     for (const wchar_t* f : kOurFiles) delete_files(home, f);
-    for (const wchar_t* f : {L"install.json", L"install.ps1"}) delete_files(home, f);
-    if (!in_app || last != app) remove_tree(app);
-    std::wstring stayed;
+    if (!in_app || last != app) gone(app, true);
+    std::wstring stayed = exists(home + L"\\takeover") ? L"takeover" : L"";
     if (purge) {
+        stayed.clear();
         for (const auto& [name, folder] : entries(home)) {
             std::wstring path = home + L"\\" + name;
             if (std::any_of(std::begin(kOurData), std::end(kOurData), [&](const wchar_t* p) { return matches(p, name.c_str()); })) {
-                if (folder) remove_tree(path);
-                else DeleteFileW(path.c_str());
+                gone(path, folder);
             } else if (folder && name == L"phoenix" && exists(path + L"\\.cinder-phoenix")) {
                 // the copy of Discord's app install.ps1 downloaded: what it and Discord's updater put there
                 for (const auto& [part, sub] : entries(path)) {
-                    if (sub && (matches(L"phoenix-*.*.*", part.c_str()) || part == L"install-state")) remove_tree(path + L"\\" + part);
+                    if (sub && (matches(L"phoenix-*.*.*", part.c_str()) || part == L"install-state")) gone(path + L"\\" + part, true);
                 }
                 DeleteFileW((path + L"\\.cinder-phoenix").c_str());
                 RemoveDirectoryW(path.c_str());   // only when empty
             }
         }
         for (const auto& [name, folder] : entries(home))
-            if (path_leaf(last) != name && name != L"app" && name != L"ptb" && name != L"canary") stayed += (stayed.empty() ? L"" : L", ") + name;
-        if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's: " + stayed;
+            if (path_leaf(last) != name && name != L"install.json" && name != L"install.ps1" && name != L"app" && name != L"ptb" && name != L"canary") stayed += (stayed.empty() ? L"" : L", ") + name;
     }
+    if (!stayed.empty()) stayed = L"\nLeft in " + home + L", as they are not Cinder's or were not given back: " + stayed;
+    // Last of all what a second try needs: the record, the script and the entry in Windows' settings.
+    if (!stuck.empty()) {
+        back_in_app();
+        return L"!" + lnk_name() + L" is not completely uninstalled: a program still uses these files. Close it, then uninstall again." + stuck;
+    }
+    for (const wchar_t* f : {L"install.json", L"install.ps1"}) delete_files(home, f);
+    RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key().c_str());
     if (in_app) {
         // This installer's own file goes once this process has exited (or all of app, when it could
         // not be moved out of it). The helper waits on its pid (a fixed delay lost the race whenever
@@ -795,6 +810,7 @@ void refresh() {
     }
     S.phoenix = find_phoenix(S.channel);
     S.installed = installed_version(S.channel);
+    S.registered = RegGetValueW(HKEY_CURRENT_USER, uninstall_key().c_str(), L"UninstallString", RRF_RT_REG_SZ, nullptr, nullptr, nullptr) == ERROR_SUCCESS;
     S.version = payload_version();
 }
 
@@ -882,7 +898,8 @@ void draw_mark(Gdiplus::Graphics& g, int cx, int cy, int s) {
 bool enabled(int b) {
     if (S.busy) return false;
     if (b >= kChStable && b <= kChCanary) return S.offered[b - kChStable];
-    if (b == kUninstall || b == kLaunch || b == kPurge) return !S.installed.empty();
+    if (b == kUninstall || b == kPurge) return !S.installed.empty() || S.registered;
+    if (b == kLaunch) return !S.installed.empty();
     return true;
 }
 
