@@ -471,6 +471,11 @@ JSValue n_native_call(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     if (argc < 3) return JS_UNDEFINED;
     std::string plugin = arg_str(ctx, argv[0]), name = arg_str(ctx, argv[1]);
     const NativeHelper* h = cinder_native_helper(plugin, name);
+#if defined(_M_ARM64)
+    // Windows ARM64: plugins' native.cpp is written for x64 and not checked on ARM64 yet, so none
+    // of it runs there, portable or not (vp_main lists them once).
+    if (h) return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on Windows ARM64 yet", plugin.c_str(), name.c_str());
+#endif
     if (h && !h->portable && !cinder_native_helpers_ready())
         return JS_ThrowInternalError(ctx, "%s.%s: native helpers are not available on this Phoenix build", plugin.c_str(), name.c_str());
     if (!h) return JS_ThrowReferenceError(ctx, "%s has no native helper %s", plugin.c_str(), name.c_str());
@@ -630,7 +635,7 @@ JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 // assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
 // only for now: the patcher finds asset_embedded_get only in the Windows build).
 JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
 #else
     return JS_FALSE;
@@ -646,7 +651,7 @@ JSValue n_loading_quotes(JSContext* ctx, JSValueConst, int argc, JSValueConst* a
 // loadingQuotesPlatform(): whether this platform's Cinder can show them at all (Windows only for
 // now: the patcher finds loading_tip_text only in the Windows build).
 JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) {
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(_M_ARM64)   // ARM64: its hook is not ported yet
     return JS_TRUE;
 #else
     return JS_FALSE;

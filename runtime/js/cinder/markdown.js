@@ -135,18 +135,32 @@ function skipAt(text, i) {
     return -1;
 }
 const CODE_AT = /`{1,2}[^`]+?`{1,2}/y;   // inlineText's inline code, anchored
+// Where the spoiler opened before `from` closes (the index of its ||), or -1.
+function spoilerEnd(text, from) {
+    for (let j = from; j < text.length;) {
+        const e = skipAt(text, j);
+        if (e >= 0) { j = e; continue; }
+        if (text.startsWith("||", j)) return j;
+        j++;
+    }
+    return -1;
+}
+// The first `max` characters. A spoiler that doesn't fit becomes ||spoiler||: cut in the middle it would
+// have no end any more, and its beginning would be shown.
+export function cutText(text, max) {
+    for (let i = 0; i < Math.min(max, text.length);) {
+        const skip = skipAt(text, i);
+        if (skip >= 0) { i = skip; continue; }
+        if (!text.startsWith("||", i)) { i++; continue; }
+        const e = spoilerEnd(text, i + 2);
+        if (e < 0) break;
+        if (e + 2 > max) return text.slice(0, i) + "||spoiler||";
+        i = e + 2;
+    }
+    return text.slice(0, max);
+}
 function hideSpoilers(text) {
     if (!text.includes("||")) return text;
-    // Where the spoiler opened at `from` closes (the index of its ||), or -1.
-    const closer = from => {
-        for (let j = from; j < text.length;) {
-            const e = skipAt(text, j);
-            if (e >= 0) { j = e; continue; }
-            if (text.startsWith("||", j)) return j;
-            j++;
-        }
-        return -1;
-    };
     let out = "";
     for (let i = 0; i < text.length;) {
         const skip = skipAt(text, i);
@@ -156,7 +170,7 @@ function hideSpoilers(text) {
             continue;
         }
         if (text.startsWith("||", i)) {
-            const e = closer(i + 2);
+            const e = spoilerEnd(text, i + 2);
             if (e < 0) { out += text.slice(i); break; }   // no closer outside code: nothing after opens one
             // Every spoiler, one-line ones too: its words are hidden anyway, and handed on as typed a
             // || in its code or escapes would end it early in inlineText.
