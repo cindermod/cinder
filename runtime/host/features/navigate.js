@@ -11,4 +11,6 @@ export default host => ({
         selected(channelId) { host.cinder("paneChannel", channelId); },
     },
     connected: () => host.send("watch"),
+    // The next client may show another channel, or none. It says so when it starts to watch, also "none".
+    disconnected() { host.cinder("paneChannel", null); },
 });
