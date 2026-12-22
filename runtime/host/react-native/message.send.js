@@ -6,11 +6,12 @@
 const NOT_TYPED = new Set(["explicit_retry", "gif_reply", "sticker_reply", "voice_message", "poll_creation",
     "app_command", "activity_share", "gifting", "greet", "send_wave"]);
 import { putBack, takeBack, takeSent, written } from "./lib/composer.js";
-import { almostOver, areUploaded, endPass, pass, rename, sendAnew } from "./lib/filenames.js";
+import { areUploaded, follow, pass, rename, sendAnew, together } from "./lib/filenames.js";
 import { filesRun } from "./lib/http.js";
 import { isAsked, question } from "./lib/note.js";
 
 const SEND = "POST /channels/:id/messages", EDIT = "PATCH /channels/:id/messages/:id";
+const ACTIONS = "actions/MessageActionCreators.tsx";
 const NAMES = ["sendMessage", "editMessage", "_sendMessage", "getSendMessageOptions"];
 
 export default cinder => {
@@ -75,7 +76,7 @@ export default cinder => {
                 const allowed = pass(filesOf(options), channelId);
                 handled.add(message);
                 const sent = go(message, options);
-                if (sent && typeof sent.then === "function") sent.then(() => almostOver(allowed), () => endPass(allowed));
+                follow(allowed, sent);
                 return sent;
             });
         };
@@ -147,6 +148,23 @@ export default cinder => {
         };
     }
 
+    // Discord has renamed something, so no message comes through here, and each upload would have a question of its own.
+    // This only notes which files Discord sends together: its function gets the very same objects. When this part is left
+    // out after a crash, that isn't there either: such a start stays as close to plain Discord as it can.
+    function note(actions) {
+        const { sendMessage } = actions;
+        actions.sendMessage = function (channelId, message, wait, options) {
+            let noted;
+            try {
+                const files = filesOf(options);
+                if (files.length > 1 && cinder.protectors().some(g => g.names)) noted = together(files, channelId);
+            } catch (e) { cinder.report("files"); }
+            const sent = sendMessage.apply(this, arguments);
+            if (noted) follow(noted, sent);
+            return sent;
+        };
+    }
+
     // The message box must depend on a module we hooked. Until it does, whatever looks like the
     // message module is hooked as well: an object that only resembles it may load first.
     const hooked = [];
@@ -154,14 +172,14 @@ export default cinder => {
     const check = () => { if (composerDeps && hooked.some(id => Array.prototype.includes.call(composerDeps, id))) cinder.ready(); };
     return {
         late: true,   // the message box's part loads with the first message
-        module(exports, { id, deps }) {
+        module(exports, { id, path, deps }) {
             const actions = cinder.value(exports, "default");
             if (actions && NAMES.every(k => typeof cinder.value(actions, k) === "function")) {
                 hook(actions);
                 hooked.push(id);
                 cinder.report("messages");
                 check();
-            }
+            } else if (path === ACTIONS && typeof cinder.value(actions, "sendMessage") === "function") note(actions);
             if (cinder.own(exports, "chatInputHandleSendText")) {
                 composerDeps = deps;
                 check();
