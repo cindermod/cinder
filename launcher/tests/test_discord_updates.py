@@ -241,6 +241,16 @@ def test_update_now(r):
     assert r.go(5) == "works"
 
 
+def test_a_new_watcher_holds_before_it_asks_the_network(r):
+    """At sign-in Discord looks for updates at once, and a slow feed must not give it the time."""
+    r.go()
+    r.u.end()                                   # signed out; the state stays
+    r.u, during, real = cinder.DiscordUpdates(), [], r.newest
+    r.w.mp.setattr(du, "newest", lambda *a: during.append(updater_says(r.w)) or real(*a))
+    r.go(DAY)
+    assert during == ["waits"]
+
+
 def test_the_map_server_is_asked_once_an_hour(r):
     r.feed = NEW
     for _ in range(8):

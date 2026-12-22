@@ -1767,6 +1767,7 @@ class DiscordUpdates:
         installed = name.removeprefix("phoenix-") if name else None
         if self.tried is None or not 0 <= now - self.tried < discord_updates.FEED_EVERY:
             self.tried = now
+            self.apply(a, installed, now)       # by what is known: Discord's own check doesn't wait for the network below
             try:
                 build = discord_updates.newest(CHANNEL, *([opener] if opener else []))
                 supported = None
@@ -1775,20 +1776,7 @@ class DiscordUpdates:
                 update_discord_state(lambda st: discord_updates.found(st, build, supported, now))
             except (OSError, ValueError) as e:
                 log.info("discord update: the feed doesn't answer: %s", e)
-        st = load_state()["discord_update"]
-        wait, ask, why = discord_updates.decide(st, installed, now)
-        if self.hold is None or self.hold.path != os.path.join(a.source, "installer.db"):
-            self.end()
-            self.hold = discord_updates.Hold(a.source)
-        had = self.hold.held
-        if name is None or discord_updates.setup_runs(a.source, updater.process_paths()):
-            wait, ask, why = False, None, "Discord is being installed or removed"
-        if wait:
-            self.hold.take()        # (False: Discord's updater is at work; the next round tries again)
-        else:
-            self.hold.release()
-        if had != self.hold.held:
-            log.info("discord update: Discord's updater %s: %s", "waits" if self.hold.held else "may go on", why)
+        st, ask, why = self.apply(a, installed, now)
         if ask == "say" and st.get("said") != st["build"]:
             update_discord_state(lambda s: {**s, "said": s["build"]})
             say(f"Discord updates to {st['build']} now, because the question about it was not answered for three days.\n\n"
@@ -1797,6 +1785,24 @@ class DiscordUpdates:
             update_discord_state(lambda st: discord_updates.asked(st, now))
             start_detached(*split_command(self_command("--ask-discord-update", st["build"])))
         return why
+
+    def apply(self, a, installed, now):
+        """Take the lock or let it go, by what is remembered. (the state, what to ask or say, why)"""
+        st = load_state()["discord_update"]
+        wait, ask, why = discord_updates.decide(st, installed, now)
+        if self.hold is None or self.hold.path != os.path.join(a.source, "installer.db"):
+            self.end()
+            self.hold = discord_updates.Hold(a.source)
+        had = self.hold.held
+        if installed is None or discord_updates.setup_runs(a.source, updater.process_paths()):
+            wait, ask, why = False, None, "Discord is being installed or removed"
+        if wait:
+            self.hold.take()        # (False: Discord's updater is at work; the next round tries again)
+        else:
+            self.hold.release()
+        if had != self.hold.held:
+            log.info("discord update: Discord's updater %s: %s", "waits" if self.hold.held else "may go on", why)
+        return st, ask, why
 
     def end(self):
         if self.hold is not None:
