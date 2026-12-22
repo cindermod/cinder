@@ -11,6 +11,7 @@ pub mod modal;
 pub mod native;
 pub mod navmenus;
 pub mod net;
+pub mod rest;
 pub mod settings;
 pub mod sites;
 pub mod text;
@@ -152,6 +153,7 @@ pub const SYMBOLS: &[(&str, &str, Finder)] = &[
     ("click_msg_edit_handler", "menus", clicks::symbol),
     ("click_msg_reply_handler", "menus", clicks::symbol),
     ("chat_pane_type_id", "menus", clicks::symbol),
+    ("tokio_enter", "net", rest::symbol),
 ];
 
 /// phxpatch's linux_fields, in order: each adds its fields to the map (later keys keep their first
@@ -174,6 +176,8 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (navmenus::fields, Some("navmenus")),     // menu_user_by_kind
     (clicks::row_fields, Some("menus")),      // row_message_id
     (clicks::window_fields, Some("menus")),   // window_modifiers
+    (rest::tokio_context, Some("net")),       // tokio_context
+    (rest::opts_size, Some("net")),           // rest_opts_size
 ];
 
 pub struct Found {
@@ -470,11 +474,11 @@ mod tests {
     }
 
     #[test]
-    fn symbols_are_unique_and_121() {
+    fn symbols_are_unique_and_122() {
         let mut n: Vec<_> = SYMBOLS.iter().map(|s| s.0).collect();
-        assert_eq!(n.len(), 121);
+        assert_eq!(n.len(), 122);
         n.sort();
         n.dedup();
-        assert_eq!(n.len(), 121);
+        assert_eq!(n.len(), 122);
     }
 }

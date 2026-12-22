@@ -7,7 +7,7 @@
 //   - encode_body (same thread, inside the poll): the request body, replaceable,
 //   - poll returns Ready(Ok): the complete response body, before Phoenix parses it, replaceable.
 // The URL can be replaced only on the first poll, before the request starts ("url:" handlers, see
-// rewrite_url; Windows only).
+// rewrite_url).
 // Routes are matched as "METHOD /path" with every all-digit segment written as ":id" (and an
 // invite code, the segment after /invites/, as ":code").
 #include <windows.h>
@@ -27,6 +27,9 @@
 #include "core/symbols.h"
 #include "plugins/messageLogger/logger.h"
 #include "core/log.h"
+#ifdef __linux__
+#include "platform/linux/rest_request.h"
+#endif
 
 void rest_capture(const uint8_t* future);   // core/rest.cpp
 
@@ -134,10 +137,9 @@ bool read_req(const uint8_t* self, Req* r) {
 // 2.0.101321, 2.0.101652 and 2.0.101989; RequestOpts is 0x2a0 bytes on the first two, 0x2b8 on
 // 101989, the query at +0xd0 on all three). The unstarted future holds only a pointer to the
 // RequestOpts (rest_request's 6th argument, at +0x30): everything past +0x40 in it is still
-// uninitialised before the first poll, so the query is read through that pointer (Windows; see
-// http_install, which checks the offsets per build and turns this off when they differ).
-// Linux inlines rest_request into every route, so there it is still looked for by its shape inside
-// the future (each route's own copy), and kept per route.
+// uninitialised before the first poll, so the query is read through that pointer. Where it is comes
+// from rest_request on Windows (http_install) and from cinder-scan on Linux, which inlines
+// rest_request into every route (it reads the poll instead); both leave this off when it differs.
 struct RawStr { const char* p; size_t n; };
 
 // One String {cap, ptr, len}: true when it reads and its bytes fit (keys: lowercase parameter names).
@@ -196,7 +198,6 @@ std::string query_text(const RawStr* keys, const RawStr* vals, size_t n) {
     return out;
 }
 
-#ifndef __linux__
 constexpr size_t kOptsQuery = 0xd0;   // RequestOpts' query Vec (see above)
 size_t g_opts_off = 0;                // &RequestOpts in the unstarted future; 0: not checked, no query
 
@@ -216,7 +217,7 @@ uint8_t* opts_of(const uint8_t* self) {
 
 // "?k=v&..." for the request at `self` ("" when it has none or it cannot be read). *opts gets its
 // RequestOpts when the query Vec there reads as one, empty or not.
-std::string read_query(const uint8_t* self, const std::string&, uint8_t** opts = nullptr) {
+std::string read_query(const uint8_t* self, uint8_t** opts = nullptr) {
     uint8_t* o = opts_of(self);
     if (opts) *opts = o;
     RawStr keys[32], vals[32];
@@ -224,40 +225,6 @@ std::string read_query(const uint8_t* self, const std::string&, uint8_t** opts =
     if (!o || read_u64(o + kOptsQuery + 16) == 0 || !query_raw(o, kOptsQuery, keys, vals, &n)) return std::string();
     return query_text(keys, vals, n);
 }
-#else
-std::mutex g_query_mu;
-std::unordered_map<std::string, size_t> g_query_off;   // route -> offset of its query Vec
-
-// "?k=v&..." for the request at `self` ("" when it has no query or it cannot be found).
-std::string read_query(const uint8_t* self, const std::string& route, uint8_t** = nullptr) {
-    RawStr keys[32], vals[32];
-    size_t n = 0, off = 0;
-    {
-        std::lock_guard<std::mutex> lk(g_query_mu);
-        auto it = g_query_off.find(route);
-        if (it != g_query_off.end()) off = it->second;
-    }
-    bool found = off && query_raw(self, off, keys, vals, &n);
-    if (!found) {
-        // Look for it: the first non-empty query Vec in the future (an empty one says nothing).
-        size_t size = g_state_off ? g_state_off : 0x400;
-        for (size_t o = 0x30; o + 24 <= size; o += 8) {
-            if (read_u64(self + o + 16) == 0) continue;
-            if (query_raw(self, o, keys, vals, &n) && n) {
-                {
-                    std::lock_guard<std::mutex> lk(g_query_mu);
-                    if (g_query_off.size() < 256) g_query_off[route] = o;
-                }
-                vp_log("http: %s query at future+%#zx", route.c_str(), o);
-                found = true;
-                break;
-            }
-        }
-    }
-    if (!found || !n) return std::string();
-    return query_text(keys, vals, n);
-}
-#endif
 
 bool copy_bytes(const uint64_t* b, std::string* s) {
     SEH_TRY {
@@ -266,7 +233,6 @@ bool copy_bytes(const uint64_t* b, std::string* s) {
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
 }
 
-#ifndef __linux__
 // ---- A new URL for a GET request ("url:GET /route" handlers), on its first poll: the request has
 // not started, and Phoenix builds its URL from the future's path and its RequestOpts' query then.
 //   - path: the future holds it as a borrowed &str (ptr at +0x20, len at +0x28, checked per build in
@@ -277,7 +243,6 @@ bool copy_bytes(const uint64_t* b, std::string* s) {
 //     own. The old Vec and its Strings are left alone, leaked: Phoenix memory is never freed here.
 // The same method and the account's API host: the path is appended to Phoenix's API base, and url_ok
 // allows only an API path. Anything doubtful leaves the request as it was.
-// Linux inlines rest_request into every route, so none of these offsets are checked there: no rewrites.
 using RustAlloc = void* (*)(size_t size, size_t align);
 RustAlloc g_rust_alloc = nullptr;
 bool g_url_rewrites = false;   // http_install: the offsets above checked, rust_alloc found
@@ -339,7 +304,7 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     if (new_query && !parse_query(query, &pairs)) return refuse("query not representable");
     // The request still holds what the handlers were shown.
     Req now;
-    if (!read_req(self, &now) || now.path != r->path || (opts && read_query(self, r->route) != old_query))
+    if (!read_req(self, &now) || now.path != r->path || (opts && read_query(self) != old_query))
         return refuse("the request changed");
     uint64_t vec[3] = {0, 8, 0};
     if (new_query && !rust_query(pairs, vec)) return refuse("out of memory");
@@ -365,7 +330,6 @@ void rewrite_url(uint8_t* self, Req* r, const std::string& key, uint8_t* opts) {
     r->url = url;
     r->path = path;
 }
-#endif
 
 void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
     const Req* req = nullptr;
@@ -380,17 +344,13 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
         if (read_req(self, &r)) {
             r.route = r.method + " " + route_of(r.path);
             std::string bkey = "block:" + r.route;
-#ifndef __linux__
             // URL rewrites: GET only (the only use; other methods carry Phoenix's body to the path).
             std::string ukey = "url:" + r.route;
             bool rewrite = g_url_rewrites && r.method == "GET" && cinder_js_wants(ukey);
-#else
-            bool rewrite = false;
-#endif
             bool hooked = rewrite || cinder_js_wants(bkey) || cinder_js_wants("req:" + r.route) || cinder_js_wants("res:" + r.route);
             // Only GETs carry a query here; other hooked requests (a message sent) skip it.
             uint8_t* opts = nullptr;
-            r.url = hooked && r.method == "GET" ? r.path + read_query(self, r.route, &opts) : r.path;
+            r.url = hooked && r.method == "GET" ? r.path + read_query(self, &opts) : r.path;
             r.blocked = cinder_js_wants(bkey) && cinder_js_http(bkey, r.url, 0, std::string()) == "BLOCK";
             static std::atomic<int> logged{0};
             if (r.blocked && logged++ < 3) vp_log("http: blocked %s", r.route.c_str());
@@ -401,12 +361,10 @@ void* __fastcall hook_poll(int64_t* out, uint8_t* self, void* cx) {
                     kept = &(g_reqs[self] = std::move(r));
             }
             req = kept;
-#ifndef __linux__
             // Only a request that is kept: its response is cut back here if the URL raised its
             // limit, so with the table full the URL stays as Phoenix built it. Only this poll uses
             // the entry until it ends, so it is changed outside the lock.
             if (rewrite && kept && !kept->blocked) rewrite_url(self, kept, ukey, opts);
-#endif
         }
     }
     // A blocked request is never started: it stays Pending with no waker registered, so it is not
@@ -529,6 +487,14 @@ void http_install() {
         };
         if (reads(drop, 0x87, 16) && reads(poll, 0x86, 0x40)) g_state_off = want;
     }
+    // cinder-scan gives rest_opts_size only when an unstarted future holds its path and &RequestOpts
+    // where read_req and linux_rest::new_request have them.
+    int64_t opts_size = cinder_field("rest_opts_size", 0);   // unsized: no query, no rewrites
+    if (g_state_off && (opts_size == 0x2a0 || opts_size == 0x2b8)) g_opts_off = linux_rest::kFutureOpts;
+    g_rust_alloc = (RustAlloc)cinder_symbol_opt("rust_alloc");
+    g_url_rewrites = g_opts_off && g_rust_alloc;
+    vp_log("http: request options at future+%#zx (%#llx bytes), URL rewrites %s", g_opts_off,
+           (long long)(opts_size > 0 ? opts_size : 0), g_url_rewrites ? "on" : "off");
 #else
     // The future's state offset: rest_request sets it to 0 with `mov byte [rax+off], 0` (C6 80 off32 00).
     // rest_request is a 0x5c-byte shim on 2.0.101321, 101652 and 101989, ending in `add rsp, imm32;

@@ -50,7 +50,7 @@ GROUPS = [
         ("rest_future_poll", "wlm", "w"),
         ("rest_future_drop", "wlm", "w"),
         ("tokio_try_current", "wm", ""),
-        ("tokio_enter", "wm", ""),
+        ("tokio_enter", "wlm", ""),                    # Linux: try_set_current, which gives -1 instead of panicking
         ("rust_dealloc", "wm", ""),                    # Linux: a runtime builtin (core/symbols.cpp)
         ("rust_alloc", "wm", ""),
     ]),
@@ -361,6 +361,7 @@ LINUX_RUST_ONLY = (
     "click_msg_edit_handler",
     "click_msg_reply_handler",
     "chat_pane_type_id",
+    "tokio_enter",
 )
 LINUX_RUST_ONLY_FIELDS = (
     "menu_ctx_message",
@@ -368,6 +369,8 @@ LINUX_RUST_ONLY_FIELDS = (
     "listeners_mouse_move",
     "row_message_id",
     "window_modifiers",
+    "tokio_context",
+    "rest_opts_size",
 )
 
 PLATFORMS = {"w": "windows", "l": "linux", "m": "mac"}

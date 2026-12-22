@@ -11,7 +11,7 @@
  * search request on its way to Discord: each one found in the `content` parameter is removed from
  * it and sent as its own parameter (`replied_to_user_id=...`), as Discord's own client sends it.
  * Filter names are Vencord's and, as there, match in any case. Not ported: the autocomplete entries.
- * Windows only (the request URL is rewritten through core/http.cpp's "url" handlers).
+ * Not on macOS (the request URL is rewritten through core/http.cpp's "url" handlers).
  */
 
 import { Devs } from "@utils/constants";

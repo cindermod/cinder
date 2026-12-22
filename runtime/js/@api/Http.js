@@ -5,7 +5,7 @@
 // kind "block": the handler gets only { method, path, route } and returns true to stop the
 // request before it is sent. A blocked request never completes (as if the network hung), so
 // block only requests nothing waits on: typing indicators, telemetry, read receipts.
-// kind "url" (Windows only, GET requests only): the handler gets the request's URL, "/path?k=v"
+// kind "url" (not on macOS, GET requests only): the handler gets the request's URL, "/path?k=v"
 // relative to the API root (the query as Phoenix built it), and { method, path, route }, before the
 // request is sent. It returns a new "/path?query" to send instead (same method, same host), or
 // nothing to leave it. Only an API path and URL characters are accepted (build the query with
