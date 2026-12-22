@@ -77,15 +77,16 @@ const onlyFiles = words => words.includes("file names") && !words.includes("mess
 // What Discord's side has to know of them. plugins: runtime()'s info.plugins.
 function guardsOf(plugins) {
     const guards = plugins.filter(p => p.protects && !p.leftOut).map(({ name, needs, protects: words, holds }) =>
-        ({ name, what: words.join(", "), needs: needs.filter(n => !Array.isArray(n)), on: holds, files: onlyFiles(words) }));
+        ({ name, what: words.join(", "), needs: needs.filter(n => !Array.isArray(n)), on: holds,
+            files: onlyFiles(words), names: words.includes("file names"), messages: words.some(w => w === "file names" || w === "message text") }));
     // The runtime says of a route that what protects there runs, not which plugin does.
     for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
         if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/http.js)`);
     return guards;
 }
-export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
+export const reactNative = plugins => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js"; import messages from "./react-native/always/messages.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate]);`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guardsOf(plugins))}, [gate, messages]);`,
     { target: "es2017", supported: { "async-await": false } });
 
 const SELECT = 4, CUSTOM = 7;   // OptionType in js/cinder.js
