@@ -424,6 +424,49 @@ fn select_ctors(s: &Scan) -> R<Vec<u64>> {
     Ok(out)
 }
 
+/// The 64-bit register `name` is part of; any other operand as it is.
+fn reg64(name: &str) -> &str {
+    const LOW: &[&str] = &["rax eax ax al ah", "rbx ebx bx bl bh", "rcx ecx cx cl ch", "rdx edx dx dl dh", "rsi esi si sil", "rdi edi di dil", "rbp ebp bp bpl", "rsp esp sp spl"];
+    if let Some(f) = LOW.iter().find(|f| f.split(' ').any(|n| n == name)) { return &f[..3]; }
+    let whole = name.trim_end_matches(['d', 'w', 'b']);
+    if whole.strip_prefix('r').is_some_and(|n| n.parse::<u8>().is_ok()) { whole } else { name }
+}
+
+/// `_select_option_takes_label`: whether a constructor of Select's options is the one Cinder calls,
+/// new(out, value: *const u8, len, label: &SharedString): its one call makes the value (rdx and r8 as
+/// they came in), and the label's 24 bytes go from [r9] to [out + 0x40] unchanged. Discord has several
+/// more that end the same way: with the label as (ptr, len), the most called of all, or as an owned
+/// String it converts. The label's pointer and out are followed through registers and stack slots.
+fn takes_label(ins: &[Ins]) -> bool {
+    const VOLATILE: &[&str] = &["rax", "rcx", "rdx", "r8", "r9", "r10", "r11"];
+    let operand = |o: &str| rmatch(r"(xmm|q)word ptr \[(\w+)(?: \+ (0x[0-9a-f]+))?\]$", o).map(|m| (m[1].to_string(), m[2].to_string(), m.get(3).map_or("", |x| x.as_str()).to_string()));
+    // where each is: the label's pointer, out, and the label's first 16 and last 8 bytes
+    let mut held = [BTreeSet::from(["r9"]), BTreeSet::from(["rcx"]), BTreeSet::new(), BTreeSet::new()];
+    const LABEL: usize = 0; const OUT: usize = 1; const LO: usize = 2; const HI: usize = 3;
+    let (mut calls, mut lo, mut hi) = (0, false, false);
+    for x in ins {
+        if x.mnemonic == "call" {
+            calls += 1;
+            held[LO].clear();
+            for h in &mut held { h.retain(|r| !VOLATILE.contains(r)); }
+            continue;
+        }
+        if matches!(x.mnemonic.as_str(), "cmp" | "test" | "push") { continue; }
+        let (dst, src) = x.op_str.split_once(", ").unwrap_or((&x.op_str, ""));
+        let reg = reg64(dst);
+        if calls == 0 && matches!(reg, "rdx" | "r8") { return false; }   // the value is not handed on as it came in
+        if let Some((size, _, off)) = operand(dst).filter(|o| held[OUT].contains(o.1.as_str())) {
+            lo |= (size.as_str(), off.as_str()) == ("xmm", "0x40") && held[LO].contains(src);
+            hi |= (size.as_str(), off.as_str()) == ("q", "0x50") && held[HI].contains(src);
+        }
+        let part = operand(src).filter(|o| held[LABEL].contains(o.1.as_str())).and_then(|(size, _, off)| match (size.as_str(), off.as_str()) { ("xmm", "") => Some(LO), ("q", "0x10") => Some(HI), _ => None });
+        let gets: Vec<usize> = [LABEL, OUT].into_iter().filter(|&h| x.mnemonic == "mov" && held[h].contains(src)).chain(part).collect();
+        for h in &mut held { h.remove(reg); }
+        for h in gets { held[h].insert(reg); }
+    }
+    calls == 1 && lo && hi
+}
+
 /// `_win_select`: Select::new by its file and callers, then the setters that follow it, each moving
 /// the whole Select, told apart by how they read their argument.
 pub fn select(s: &Scan) -> R<Arc<Select>> {
@@ -462,12 +505,13 @@ pub fn select(s: &Scan) -> R<Arc<Select>> {
         let mut ctors = BTreeSet::new();
         for (at, _) in s.match_code(&format!(r"\x66\xc7[\x80-\x87]{}\xff\xff", esc(&((option_size - 8) as u32).to_le_bytes()))) {
             let Some((f, e)) = s.lx_fn(at).filter(|r| r.1 - r.0 < 0x100) else { continue };
-            let ins = s.disasm(f, e)?;
-            let any = |ok: &dyn Fn(&str) -> bool| ins.iter().any(|x| ok(&x.op_str));
-            let stores = |off: &str| any(&|o| rmatch(&format!(r"xmmword ptr \[r\w+ \+ {off}\], xmm0$"), o).is_some());
-            if any(&|o| o == "qword ptr [rbp - 8], r9") && stores("0x28") && stores("0x40") { ctors.insert(f); }
+            if takes_label(&s.disasm(f, e)?) { ctors.insert(f); }
         }
-        let Some(option_new) = first_most_called(s, &ctors.into_iter().collect::<Vec<_>>()) else { miss!("ui_select_option_new: not found") };
+        // Copies of one function are fine; two that differ are not told apart by who is called more.
+        let ctors: Vec<u64> = ctors.into_iter().collect();
+        let Some(option_new) = first_most_called(s, &ctors).filter(|_| ctors.len() == 1 || same_code(s, &ctors).unwrap_or(false)) else {
+            miss!("ui_select_option_new: expected 1 constructor that takes the label as it is, found {}", ctors.len())
+        };
         Ok(Select { new, label, value, options, option_new, into_any, size, slot: rc_slot(s, size, "ui_select on_change")?, option_size })
     })
 }
@@ -578,4 +622,84 @@ pub fn site(s: &Scan, name: &str) -> R<u64> {
     }
     if hits.len() != 1 { miss!("{name}: {} functions with its locations and '{text}'", hits.len()); }
     Ok(hits.pop_first().unwrap())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // 2.0.101989's constructors, up to where they stop differing, as in patcher/tests/test_select_option.py
+    const RIGHT: &str = "
+        mov qword ptr [rbp - 8], r9
+        mov rsi, rcx
+        lea rcx, [rbp - 0x20]
+        call 0xdce5663
+        nop
+        mov rcx, qword ptr [rbp - 8]
+        mov rax, qword ptr [rcx + 0x10]
+        mov qword ptr [rsi + 0x50], rax
+        movups xmm0, xmmword ptr [rcx]
+        movups xmmword ptr [rsi + 0x40], xmm0
+        movups xmm0, xmmword ptr [rbp - 0x20]
+        movups xmmword ptr [rsi + 0x28], xmm0
+        mov word ptr [rsi + 0x130], 0xffff
+        ret";
+    const LABEL_AS_STR: &str = "
+        mov rdi, r9
+        mov rsi, rcx
+        mov rbx, qword ptr [rbp + 0x50]
+        lea rcx, [rbp - 0x18]
+        call 0xdce5663
+        lea rcx, [rbp - 0x30]
+        mov rdx, rdi
+        mov r8, rbx
+        call 0xdce5663
+        movups xmm0, xmmword ptr [rbp - 0x18]
+        movups xmmword ptr [rsi + 0x28], xmm0
+        movups xmm0, xmmword ptr [rbp - 0x30]
+        movups xmmword ptr [rsi + 0x40], xmm0
+        mov rax, qword ptr [rbp - 0x20]
+        mov qword ptr [rsi + 0x50], rax
+        ret";
+    const LABEL_AS_STRING: &str = "
+        mov qword ptr [rbp + 0x10], r9
+        mov rsi, rcx
+        lea rcx, [rbp - 8]
+        call 0xdce5663
+        mov rax, qword ptr [rbp + 0x10]
+        mov r8, qword ptr [rax + 0x10]
+        movups xmm0, xmmword ptr [rax]
+        movaps xmmword ptr [rbp - 0x20], xmm0
+        mov rdx, qword ptr [rbp - 0x18]
+        lea rcx, [rbp - 0x58]
+        call 0xdce5663
+        movaps xmm0, xmmword ptr [rbp - 0x40]
+        movups xmmword ptr [rsi + 0x40], xmm0
+        mov qword ptr [rsi + 0x50], rax
+        ret";
+
+    fn takes(code: &str) -> bool {
+        let ins: Vec<Ins> = code.lines().map(str::trim).filter(|l| !l.is_empty()).map(|l| {
+            let (m, o) = l.split_once(' ').unwrap_or((l, ""));
+            Ins { address: 0, size: 0, mnemonic: m.into(), op_str: o.into() }
+        }).collect();
+        takes_label(&ins)
+    }
+
+    #[test]
+    fn an_option_takes_its_label_as_it_is() {
+        assert!(takes(RIGHT));
+        assert!(!takes(LABEL_AS_STR) && !takes(LABEL_AS_STRING));
+        assert!(!takes(&LABEL_AS_STRING.replace("rbp + 0x10", "rbp - 8")), "r9's exact slot decides nothing");
+        for place in ["qword ptr [rbp + 0x48]", "qword ptr [rsp + 0x28]", "rdi", "r14"] { assert!(takes(&RIGHT.replace("qword ptr [rbp - 8]", place)), "{place}"); }
+        let kept = RIGHT.replace("mov qword ptr [rbp - 8], r9", "mov rdi, r9").replace("mov rcx, qword ptr [rbp - 8]", "nop").replace("[rcx", "[rdi");
+        assert!(takes(&kept) && !takes(&kept.replace("rdi", "r10")), "a register the call may change");
+        for line in ["mov qword ptr [rsi + 0x50], rax", "movups xmmword ptr [rsi + 0x40], xmm0", "mov rsi, rcx", "mov rcx, qword ptr [rbp - 8]", "call 0xdce5663"] {
+            assert!(RIGHT.contains(line) && !takes(&RIGHT.replace(line, "nop")), "{line}");
+        }
+        assert!(!takes(&RIGHT.replace("[rsi + 0x40]", "[rsi + 0x58]")), "the label somewhere else");
+        assert!(!takes(&RIGHT.replace("lea rcx, [rbp - 0x20]", "mov rdx, qword ptr [rdx + 8]")), "the value by pointer");
+        assert!(!takes(&RIGHT.replace("mov qword ptr [rsi + 0x50], rax", "xor eax, eax\nmov qword ptr [rsi + 0x50], rax")), "overwritten on the way");
+        assert!(!takes(&format!("{RIGHT}\ncall 0x1160")), "a second call: it converts or drops something");
+    }
 }
