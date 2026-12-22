@@ -43,6 +43,7 @@ export function createHost(link, features, contract) {
     function stateOf(id) {
         if (id === "core" || system.has(id) || modules.get(id)?.alone) return "yes";
         if (modules.get(id)?.onlySystem) return "no";   // no client will ever bring it
+        if (modules.get(id)?.as) return stateOf(modules.get(id).as);   // there whenever that one is
         const client = sessions.get(active);
         // Before a client has started, nobody knows. A client says what it has when it connects.
         return client ? client.states.get(id) ?? "no" : modules.has(id) ? "starting" : "no";
@@ -159,6 +160,14 @@ export function createHost(link, features, contract) {
         if (fn) native[name] = fn;
         else if (!ABSENT.has(name)) native[name] = nobody;
     }
+    // What a plugin's own native code offers it on desktop, for the ones that a feature does here: helpers in
+    // features/, by plugin (speech.js).
+    const helpersOf = plugin => Object.assign({}, ...[...modules].filter(([id, m]) => m.helpers?.[plugin] && stateOf(id) === "yes").map(([, m]) => m.helpers[plugin]));
+    native.nativeHelpers = plugin => JSON.stringify(Object.keys(helpersOf(plugin)));
+    native.nativeCall = (plugin, name, args) => {
+        const fns = helpersOf(plugin);
+        return Object.hasOwn(fns, name) ? JSON.stringify(fns[name](...JSON.parse(args))) : undefined;
+    };
     native.hostInfo = info;
     native.httpDone = answer;
     globalThis.__native = native;

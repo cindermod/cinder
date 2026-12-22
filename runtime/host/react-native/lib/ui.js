@@ -65,8 +65,10 @@ function create(cinder) {
             name = `${own(SAME_ICON, name) ? SAME_ICON[name] : name}Icon`;
             if (!icons.has(name)) {
                 // They are all alike: a picture and the component that shows it, so any number may be tried.
-                const like = [isReact, isJsx, TOKENS, "design/components/Icon/native/BaseIconImage.tsx", null, isTracker];
-                icons.set(name, cinder.value(cinder.load(`${ICONS}${name}.tsx`, like, Infinity), name));
+                const base = "design/components/Icon/native/BaseIconImage.tsx", path = `${ICONS}${name}.tsx`;
+                // A few have other dependencies than the rest (EmbedIcon in 359.0).
+                const found = cinder.load(path, [isReact, isJsx, TOKENS, base, null, isTracker], Infinity) || cinder.loadUser(path, base, 9);
+                icons.set(name, cinder.value(found, name));
             }
             return icons.get(name);
         },

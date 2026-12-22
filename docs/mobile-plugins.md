@@ -7,7 +7,7 @@
 - `requires: ["message.send"]` in the plugin names what it makes no sense without. The names are in [host-contract.md](host-contract.md#all-features).
 - C++ next to a plugin doesn’t run on phones. A plugin whose C++ only changes one decision of Discord’s can offer the same as a [choice](host-contract.md#choices).
 
-`node runtime/host/table.mjs --plugins` shows what the build found out about each plugin. `runtime/host/needs.mjs` is where it does that.
+`node runtime/host/table.mjs --plugins` shows what the build found out about each plugin, what it still waits for on iOS, and how many work. "Work" means that every part a plugin needs is there. It doesn’t mean that somebody has tried it on a phone. `runtime/host/needs.mjs` is where it does that.
 
 Most of this has only been tested with a copy of Discord’s modules in Node, not on a phone.
 
@@ -44,6 +44,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | `experiments` | Turns on features that Discord has not rolled out to the account. |
 | `fakeNitro` | Stands in for paid features. |
 | `fakeProfileThemes` | Imitates Nitro’s profile themes. |
+| `showHiddenChannels` | It changes the permissions that Discord gets from its servers. On phones nothing of Cinder’s touches those. |
 | `spotifyCrack` | Stops Discord from pausing your Spotify in calls. |
 
 **Said on the plugin’s page** (`notes`)
@@ -138,14 +139,15 @@ Size is a guess: S small, M medium, L large. "Android" says whether the same con
 | `settings.component` | M | No hook. The element tree drawn in Cinder’s own screen. | different. Android draws the same tree with its own views. |
 | `fetch` | S | No hook. The system’s HTTP client. | same |
 | `gateway.events` | M | modules/gateway: where the socket hands over a decoded dispatch. | same |
-| `gateway.rewrite` | S | The same place as gateway.events, before the hand-over. | same |
-| `gateway.inject` | M | The Flux dispatcher, with the action the event would have caused. | same |
+| `gateway.rewrite` | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. | same |
+| `gateway.inject` | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. | same |
 | `rest` | S | Discord’s HTTP module. | same |
 | `http.request` | M | Discord’s HTTP module. | same |
 | `http.response` | M | Discord’s HTTP module. | same |
 | `http.block` | S | Discord’s HTTP module. | same |
 | `http.url` | S | Discord’s HTTP module. | same |
 | `message.send` | S | In place: MessageActionCreators.sendMessage and editMessage. | same |
+| `message.cancel` | S | The same place as message.send. | same |
 | `clipboard` | S | No hook. The system clipboard, or utils/ClipboardUtils. | same |
 | `links` | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. | same |
 | `navigate` | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. | same |

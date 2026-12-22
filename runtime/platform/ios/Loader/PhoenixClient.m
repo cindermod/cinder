@@ -68,7 +68,9 @@ static id value(NSString *text) {
 - (void)startWithFeatures:(BOOL)wanted {
     if (self.session) return;
     NSMutableDictionary *features = [NSMutableDictionary new];
+    NSArray *off = CinderHost.shared.featuresOff;
     if (wanted) for (NSString *feature in CinderHost.featureIds) {
+        if ([off containsObject:feature]) continue;
         Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[feature stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
         if (![cls conformsToProtocol:@protocol(CinderFeature)]) continue;
         CinderPhoenixLink *link = [CinderPhoenixLink new];
@@ -85,9 +87,11 @@ static id value(NSString *text) {
     NSMutableDictionary *made = [NSMutableDictionary new];
     for (NSString *feature in features) {
         Class cls = NSClassFromString([@"CinderPhoenix_" stringByAppendingString:[feature stringByReplacingOccurrencesOfString:@"." withString:@"_"]]);
+        [CinderHost.shared note:0 feature:feature phoenix:YES];
         @try {
             made[feature] = [(id<CinderFeature>)[cls alloc] initWithHost:features[feature]];
         } @catch (NSException *) { [self state:feature is:@"missing"]; }
+        [CinderHost.shared note:0 feature:@"" phoenix:YES];
     }
     @synchronized (self) { self.features = made; }
     [CinderHost.shared prepare];
@@ -107,7 +111,9 @@ static id value(NSString *text) {
     }
     id<CinderFeature> target;
     @synchronized (self) { target = self.features[feature]; }
+    [CinderHost.shared note:CinderHost.shared.pluginNow feature:feature phoenix:YES];
     @try { [target receive:name args:args]; } @catch (NSException *) { if (CinderHost.shared.onReport) CinderHost.shared.onReport(@"receive-failed"); }
+    [CinderHost.shared note:0 feature:@"" phoenix:YES];
 }
 
 - (void)state:(NSString *)feature is:(NSString *)state {

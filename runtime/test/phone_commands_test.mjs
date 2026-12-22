@@ -156,7 +156,7 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     const next = async () => { for (let i = 0; i < 3; i++) { p.tick(500); await round(p); } };
     await next();
     const buttons = () => chat.root.all("Pressable").filter(b => b.children[0]?.type === "View");
-    ok("Discord's own is first, ours after it", chat.root.tree()[0].children[0].type === "Actions" && buttons().length === 1, JSON.stringify(chat.root.tree()));
+    ok("one row: Discord's own first, ours after it", chat.root.all("View")[0].props.style.flexDirection === "row" && chat.root.all("View")[0].children[0].type === "Actions" && buttons().length === 1, JSON.stringify(chat.root.tree()));
     check("they are Discord's buttons, with what they are for", [buttons()[0].all?.length, buttons()[0].props.accessibilityLabel, chat.root.all("ActionButton").length], [undefined, "Enable Silent Typing", 2]);
     buttons()[0].props.onPress();
     await next();

@@ -20,6 +20,7 @@
   "experiments": "Turns on features that Discord has not rolled out to the account.",
   "fakeNitro": "Stands in for paid features.",
   "fakeProfileThemes": "Imitates Nitro’s profile themes.",
+  "showHiddenChannels": "It changes the permissions that Discord gets from its servers. On phones nothing of Cinder’s touches those.",
   "spotifyCrack": "Stops Discord from pausing your Spotify in calls."
  },
  "notes": {
