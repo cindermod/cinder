@@ -169,7 +169,8 @@ quiet("ShowHiddenChannels: how many, not which", /by server \(text\/all\) 1\/1/)
 // A value with one of these names may be somebody's. If a new line needs one, log a number or a fixed word instead.
 // If it is harmless, like the name of a plugin, it goes on the list.
 const PRIVATE = /\b(message|reason|stack|statusText|error|err|e|\w*([uU]rl|[cC]ontent|[tT]ext|[nN]ame|[fF]ind|Id)|label|topic|query|path|id|key|title|body|details|tags?)\b(?!\s*\()/;
-const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)"];
+const HARMLESS = ["p.name", "e?.body?.code", "name", "pluginName", "JSON.stringify(navId)",
+    "protects(name)"];   // a plugin's own words for what it protects ("the names of your files")
 // The route a plugin asked for, with ":id" in the place of ids.
 const ROUTES = ["js/cinder.js key", "js/cinder.js job.key"];
 const values = call => {
