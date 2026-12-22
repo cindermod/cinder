@@ -7,7 +7,7 @@ static const int64_t kPatience = 5;
 
 @interface CinderPhoenixClient ()
 @property(atomic) NSInteger session;
-@property(atomic) BOOL guarded;  // see message.send.js
+@property(atomic) NSNumber *guarded;  // what the runtime said last, see message.send.js
 @property(nonatomic, strong) NSDictionary<NSString *, id<CinderFeature>> *features;  // set once, before it connects
 @property(nonatomic, strong) NSMutableDictionary<NSNumber *, void (^)(id)> *waiting;
 - (void)state:(NSString *)feature is:(NSString *)state;
@@ -80,6 +80,9 @@ static id value(NSString *text) {
         } @catch (NSException *) { [self state:feature is:@"missing"]; }
     }
     @synchronized (self) { self.features = made; }
+    // There is no class for this one: READY has no roles in Phoenix, and its cache can't be read. A plugin
+    // that needs them stays off, and the user's choice is kept for the other client.
+    [CinderHost.shared explain:@"gateway.servers" why:@"In servers this needs your roles and permissions, which Discord's new app (Phoenix) doesn't give Cinder yet."];
     [CinderHost.shared prepare];
 }
 
@@ -110,7 +113,7 @@ static id value(NSString *text) {
         if (done) done(args[1]);
         return;
     }
-    if ([feature isEqualToString:kMessages] && [name isEqualToString:@"guarded"]) self.guarded = [args.firstObject isEqual:@YES];
+    if ([feature isEqualToString:kMessages] && [name isEqualToString:@"guarded"]) self.guarded = @([args.firstObject isEqual:@YES]);
     id<CinderFeature> target;
     @synchronized (self) { target = self.features[feature]; }
     @try { [target receive:name args:args]; } @catch (NSException *) { if (CinderHost.shared.onReport) CinderHost.shared.onReport(@"receive-failed"); }
@@ -124,13 +127,20 @@ static id value(NSString *text) {
 
 - (void)messagesHooked:(BOOL)hooked { [self state:kMessages is:hooked ? @"yes" : @"missing"]; }
 
+- (BOOL)isGuarded { return self.guarded ? self.guarded.boolValue : CinderHost.shared.guardsMessages; }
+
 - (void)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited done:(void (^)(CinderOutcome, NSString *))done {
-    if (!self.session) return done(CinderOutcomeSame, nil);
     NSDictionary *body = @{@"content": message, @"tts": @NO};
     NSDictionary *what = edited ? @{@"kind": @"edit", @"channelId": channel, @"messageId": edited, @"body": body} : @{@"kind": @"send", @"channelId": channel, @"body": body};
+    NSObject *once = [NSObject new];
+    __block BOOL used = NO;
     void (^use)(id) = ^(id answer) {
+        @synchronized (once) {
+            if (used) return;
+            used = YES;
+        }
         NSDictionary *out = [answer isKindOfClass:NSDictionary.class] ? answer : nil;
-        if (!out && self.guarded) {
+        if (!out && self.isGuarded) {
             if (CinderHost.shared.onReport) CinderHost.shared.onReport(@"held");
             dispatch_async(dispatch_get_main_queue(), ^{ CinderShowToast(@"Not sent: Cinder didn't answer in time. Try again.", 2); });
             return done(CinderOutcomeStopped, nil);
@@ -140,10 +150,13 @@ static id value(NSString *text) {
         if ([text isKindOfClass:NSString.class]) done(CinderOutcomeChanged, text);
         else done(CinderOutcomeSame, nil);
     };
+    if (!self.session) return use(nil);
+    // Its own time, however many are in front of it.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ use(nil); });
     // One after the other, so messages keep their order. Cinder's own thread can be busy.
     static dispatch_queue_t queue;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ queue = dispatch_queue_create("dev.inimi.cinder.messages", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+    static dispatch_once_t made;
+    dispatch_once(&made, ^{ queue = dispatch_queue_create("dev.inimi.cinder.messages", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
     dispatch_async(queue, ^{
         id answer = value([CinderHost.shared ask:self.session feature:kMessages name:@"message" args:text(@[what])]);
         NSNumber *pending = [answer isKindOfClass:NSDictionary.class] ? answer[@"pending"] : nil;

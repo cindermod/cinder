@@ -173,4 +173,16 @@ const plain = sent => () => ({ default: {
     await p.settle();
     check("every message goes out, in order, without waiting for a timer", sent.map(x => x[2].content), ["omw home", "two", "three"]);
 }
+{   // ---- a client learns from the start whether a plugin protects something in messages ----
+    const told = p => p.sent.filter(([f, name]) => f === "message.send" && name === "guarded").map(a => a[2]);
+    const p = await startPhone({ plugins: ["textReplace"], client: ["message.send"] });
+    p.client.state("message.send", "yes");
+    await p.settle();
+    check("also when none does", told(p), [false]);
+    const q = await startPhone({ plugins: ["anonymiseFileNames", "silentTyping"], client: ["message.send", "http.request", "http.block"] });
+    for (const f of ["message.send", "http.request", "http.block"]) q.client.state(f, "yes");
+    await q.settle();
+    check("AnonymiseFileNames does", told(q).at(-1), true);
+    check("and a host knows before the plugin has started", q.info.plugins.map(x => [x.name, x.guards]), [["AnonymiseFileNames", true], ["SilentTyping", false]]);
+}
 done();

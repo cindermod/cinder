@@ -123,6 +123,18 @@
    "android": "same"
   },
   {
+   "id": "gateway.servers",
+   "name": "your roles and permissions in servers",
+   "what": "Whole servers in the stores: names, channels, roles and what the user may do. On phones the gateway sends only what has changed, and the client answers complete(id) with the rest from its own cache.",
+   "functions": [],
+   "calls": [
+    "flux"
+   ],
+   "reactNative": "Discord’s stores, read by gateway.events.",
+   "size": "S",
+   "android": "same"
+  },
+  {
    "id": "gateway.rewrite",
    "name": "changing what Discord receives",
    "what": "Change or drop a gateway event before Discord handles it.",

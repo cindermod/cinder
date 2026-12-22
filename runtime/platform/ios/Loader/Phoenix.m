@@ -24,7 +24,7 @@ static void hookMessages(CinderRecovery *notes, CinderTransform transform, Cinde
         __block BOOL isFirst = NO;
         dispatch_once(&first, ^{ isFirst = YES; });
         if (!isFirst) return transform(text, channel, edited, done);
-        if (![notes arm]) return done(CinderOutcomeSame, nil);
+        if (![notes arm]) return done(CinderPhoenixClient.shared.isGuarded ? CinderOutcomeStopped : CinderOutcomeSame, nil);
         transform(text, channel, edited, ^(CinderOutcome outcome, NSString *changed) {
             [notes worked];
             done(outcome, changed);

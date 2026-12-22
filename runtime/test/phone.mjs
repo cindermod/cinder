@@ -62,6 +62,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
         state: id => JSON.parse(phone.host.info()).features[id],
         setPlugin(name, wanted) { on[wanted ? "add" : "delete"](name); gen++; phone.sync(); },
         status: name => JSON.parse(phone.status())[name],
+        setting: name => on.has(name),   // whether the user has it on
         async settle() {
             for (let i = 0; i < 20; i++) {
                 const work = queue;

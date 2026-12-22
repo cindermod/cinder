@@ -52,7 +52,7 @@ const table = (head, rows) => [row(head), row(head.map(() => "---")), ...rows.ma
 // The parts of the work: each can be built on its own once the foundation is there.
 const PARTS = [
     ["Foundation (phase 2)", "core settings.open settings.pages settings.component message.send fetch clipboard links"],
-    ["1. Reading events, requests to Discord", "gateway.events rest http.request http.block http.url"],
+    ["1. Reading events, requests to Discord", "gateway.events gateway.servers rest http.request http.block http.url"],
     ["2. Menus, windows, messages to the user", "toast notice notify navigate modal menu.message menu.user menu.channel menu.guild menu.role menu.expression menu.element"],
     ["3. Message box and commands", "commands composer.text composer.refuse slot.chatbar"],
     ["4. Message rows", "text.messageHeader text.authorName slot.message image.inline redraw message.click"],

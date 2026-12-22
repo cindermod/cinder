@@ -20,7 +20,8 @@
    "gateway.events"
   ],
   "also": [
-   "notify"
+   "notify",
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -83,7 +84,8 @@
    "menu.role",
    "clipboard",
    "modal",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "phone": "Long press on a role in a profile.",
   "android": "same"
@@ -289,7 +291,8 @@
    "modal",
    "toast",
    "clipboard",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -392,6 +395,9 @@
    "toast",
    "gateway.events"
   ],
+  "also": [
+   "gateway.servers"
+  ],
   "android": "same"
  },
  "hideMedia": {
@@ -484,6 +490,9 @@
    "gateway.inject",
    "gateway.events"
   ],
+  "also": [
+   "gateway.servers"
+  ],
   "phone": "Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace.",
   "android": "same"
  },
@@ -508,7 +517,8 @@
    "gateway.events"
   ],
   "also": [
-   "settings.component"
+   "settings.component",
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -525,7 +535,8 @@
    "gateway.events"
   ],
   "also": [
-   "slot.message"
+   "slot.message",
+   "gateway.servers"
   ],
   "hook": "deletedLook",
   "android": "same",
@@ -601,6 +612,9 @@
   "needs": [
    "message.send",
    "gateway.events"
+  ],
+  "also": [
+   "gateway.servers"
   ],
   "android": "same",
   "phone": "Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar."
@@ -688,7 +702,8 @@
    "menu.message",
    "rest",
    "toast",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "also": [
    "notify"
@@ -705,7 +720,8 @@
    "rest",
    "toast",
    "clipboard",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "also": [
    "menu.element",
@@ -788,6 +804,9 @@
    "composer.text",
    "gateway.events"
   ],
+  "also": [
+   "gateway.servers"
+  ],
   "android": "same"
  },
  "quickReply": {
@@ -801,7 +820,8 @@
    "menu.message",
    "rest",
    "toast",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "also": [
    "notify"
@@ -872,7 +892,8 @@
   "verdict": "as-is",
   "needs": [
    "color.user",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "android": "same",
   "phone": "Needs the members in Cinder’s stores. Many come with the member list, and a phone may ask Discord for less of it. Check that early; names without a known member stay as they are."
@@ -897,7 +918,8 @@
    "modal",
    "rest",
    "navigate",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -960,7 +982,8 @@
   "needs": [
    "gateway.rewrite",
    "text.channelRow",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "also": [
    "gateway.send",
@@ -980,6 +1003,9 @@
   "needs": [
    "text.messageHeader",
    "gateway.events"
+  ],
+  "also": [
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -1124,6 +1150,9 @@
    "toast",
    "gateway.events"
   ],
+  "also": [
+   "gateway.servers"
+  ],
   "android": "same"
  },
  "updater": {
@@ -1145,7 +1174,8 @@
   "verdict": "as-is",
   "needs": [
    "menu.message",
-   "gateway.events"
+   "gateway.events",
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -1214,7 +1244,8 @@
    "menu.user",
    "menu.channel",
    "menu.guild",
-   "menu.role"
+   "menu.role",
+   "gateway.servers"
   ],
   "android": "same"
  },
@@ -1250,7 +1281,8 @@
    "gateway.events"
   ],
   "also": [
-   "notify"
+   "notify",
+   "gateway.servers"
   ],
   "android": "same"
  },

@@ -183,8 +183,8 @@ NSData *CinderRewriteMessage(NSURLRequest *request, NSData *body, CinderTransfor
         changed = with;
         dispatch_semaphore_signal(answered);
     });
-    // `done` always comes; the limit is for a fault of ours.
-    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC))) return nil;
+    // `done` always comes; the limit is for a fault of ours. Then nobody knows whether it may go out.
+    if (dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, kPatience * NSEC_PER_SEC))) outcome = CinderOutcomeStopped;
     if (outcome == CinderOutcomeStopped) {
         if (cancelled) *cancelled = YES;
         return nil;

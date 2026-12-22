@@ -1,6 +1,8 @@
 // All of a server from Discord's stores, in the form of a GUILD_CREATE. Reading them asks the network for
 // nothing: what isn't in memory comes from Discord's own cache on the device.
 const STORES = { guilds: "GuildStore", channels: "ChannelStore", roles: "GuildRoleStore", members: "GuildMemberStore", counts: "GuildMemberCountStore" };
+// Without these there are no whole servers.
+export const NEEDED = ["guilds", "channels", "roles", "members"].map(name => `stores/${STORES[name]}.tsx`);
 
 // Discord's records have the gateway's fields under names of their own: rateLimitPerUser_, vanityURLCode.
 const names = new Map();

@@ -20,7 +20,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Part | Host functions | New | Total | Plugins |
 | --- | --- | --- | --- | --- |
 | Foundation (phase 2) | `core` `settings.open` `settings.pages` `settings.component` `message.send` `fetch` `clipboard` `links` | 4 | 4 | ClearURLs, SendTimestamps, TextReplace, Unindent |
-| 1. Reading events, requests to Discord | `gateway.events` `rest` `http.request` `http.block` `http.url` | 5 | 9 | AnonymiseFileNames, BetterSearch, NoReplyMention, NoTrack, SilentTyping |
+| 1. Reading events, requests to Discord | `gateway.events` `gateway.servers` `rest` `http.request` `http.block` `http.url` | 5 | 9 | AnonymiseFileNames, BetterSearch, NoReplyMention, NoTrack, SilentTyping |
 | 2. Menus, windows, messages to the user | `toast` `notice` `notify` `navigate` `modal` `menu.message` `menu.user` `menu.channel` `menu.guild` `menu.role` `menu.expression` `menu.element` | 26 | 35 | AccountPanelServerProfile, BetterRoleContext, BiggerStreamPreview, CopyEmojiMarkdown, CopyFileContents, CopyUserURLs, ExpressionManager, GreetStickerPicker, ImplicitRelationships, KeepCurrentChannel, MemberCount, MutualGroupDMs, PauseInvitesForever, PermissionsViewer, ReadAllNotificationsButton, RelationshipNotifier, ReplaceGoogleSearch, ReverseImageSearch, ServerInfo, ShowTimeoutDuration, UnsuppressEmbeds, UserVoiceShow, ViewIcons, ViewRaw, VoiceDownload, WhoReacted |
 | 3. Message box and commands | `commands` `composer.text` `composer.refuse` `slot.chatbar` | 4 | 39 | BetterFormatting, JumpToTop, QuickMention, SilentMessageToggle |
 | 4. Message rows | `text.messageHeader` `text.authorName` `slot.message` `image.inline` `redraw` `message.click` | 5 | 44 | MessageLatency, MessageLinkEmbeds, ShowHiddenThings, ShowMeYourName, Translate |
@@ -43,6 +43,7 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | `gateway.inject` | 11 | 2 | M | The Flux dispatcher, with the action the event would have caused. |
 | `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
 | `fetch` | 10 | 0 | S | No hook. The system’s HTTP client. |
+| `gateway.servers` | 9 | 11 | S | Discord’s stores, read by gateway.events. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
 | `gateway.rewrite` | 9 | 0 | S | The same place as gateway.events, before the hand-over. |
 | `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
@@ -93,10 +94,10 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Plugin | Needs | Better with | On a phone | Android |
 | --- | --- | --- | --- | --- |
 | AccountPanelServerProfile | `menu.user` `navigate` `gateway.events` | - | No account panel. An entry in your own profile sheet, which needs navigate to open a profile in one server. | same |
-| AddAttachments | `menu.message` `files.pick` `rest` `fetch` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| AddAttachments | `menu.message` `files.pick` `rest` `fetch` `toast` `gateway.events` | `notify` `gateway.servers` | Same as on desktop. | same |
 | AnonymiseFileNames | `http.request` | - | Same as on desktop. | same |
 | BetterFormatting | `message.send` `slot.chatbar` `composer.text` `menu.element` `toast` `clipboard` `gateway.events` | - | The right click on its button becomes a long press. | same |
-| BetterRoleContext | `menu.role` `clipboard` `modal` `gateway.events` | - | Long press on a role in a profile. | same |
+| BetterRoleContext | `menu.role` `clipboard` `modal` `gateway.events` `gateway.servers` | - | Long press on a role in a profile. | same |
 | BetterSearch | `http.url` | - | Same as on desktop. | same |
 | BiggerStreamPreview | `menu.user` `modal` `rest` `gateway.events` | - | Same as on desktop. | same |
 | BlurNSFW | `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Shown on tap, like a spoiler, instead of on hover. | same |
@@ -106,46 +107,46 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | CopyUserURLs | `menu.user` `clipboard` | - | Same as on desktop. | same |
 | CustomCommands | `commands` `rest` `gateway.inject` `settings.component` `modal` `gateway.events` | - | Same as on desktop. | same |
 | Dearrow | `fetch` `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
-| ExpressionManager | `menu.message` `menu.expression` `rest` `fetch` `modal` `toast` `clipboard` `gateway.events` | - | Same as on desktop. | same |
+| ExpressionManager | `menu.message` `menu.expression` `rest` `fetch` `modal` `toast` `clipboard` `gateway.events` `gateway.servers` | - | Same as on desktop. | same |
 | ForceOwnerCrown | `text.memberRow` `gateway.events` | - | Same as on desktop. | same |
 | FriendInvites | `commands` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
 | GifProviderSwitcher | `http.request` `http.response` `fetch` `gateway.rewrite` `gateway.events` | - | Its answers come later (docs/host-contract.md). | same |
-| GreetStickerPicker | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
+| GreetStickerPicker | `menu.message` `rest` `toast` `gateway.events` | `gateway.servers` | Same as on desktop. | same |
 | HideMedia | `menu.message` `http.response` `gateway.rewrite` `gateway.inject` `gateway.events` | `slot.message` | The hover button becomes the menu entry it already has. | same |
 | iLoveSpam | `gateway.rewrite` `http.response` | - | Same as on desktop. | same |
 | ImplicitRelationships | `settings.component` `rest` `toast` `navigate` `gateway.events` | - | Same as on desktop. | same |
 | JumpToTop | `slot.chatbar` `rest` `navigate` `gateway.events` | - | Same as on desktop. | same |
 | KeepCurrentChannel | `navigate` `gateway.events` | - | Same as on desktop. | same |
 | MemberCount | `menu.message` `rest` `gateway.events` | - | Same as on desktop. | same |
-| MessageClickActions | `message.click` `rest` `gateway.inject` `gateway.events` | - | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. | same |
+| MessageClickActions | `message.click` `rest` `gateway.inject` `gateway.events` | `gateway.servers` | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. | same |
 | MessageLatency | `text.messageHeader` `gateway.events` | `image.inline` | Rows can't show icons: the delay is written after the time (“delay of 3 seconds”). | same |
-| MessageLinkEmbeds | `slot.message` `rest` `navigate` `gateway.events` | `settings.component` | Same as on desktop. | same |
+| MessageLinkEmbeds | `slot.message` `rest` `navigate` `gateway.events` | `settings.component` `gateway.servers` | Same as on desktop. | same |
 | MutualGroupDMs | `menu.message` `gateway.events` | - | Same as on desktop. | same |
 | NewGuildSettings | `http.response` `rest` `menu.guild` `gateway.events` | - | Same as on desktop. | same |
 | NoBlockedMessages | `gateway.rewrite` `http.response` `gateway.events` | `http.url` | Same as on desktop. | same |
 | NoProfileThemes | `http.response` `gateway.events` | - | Same as on desktop. | same |
-| NoReplyMention | `message.send` `gateway.events` | - | Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar. | same |
+| NoReplyMention | `message.send` `gateway.events` | `gateway.servers` | Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar. | same |
 | NoTrack | `http.block` `http.request` | - | Discord’s native crash reporter starts before Cinder and is not covered. | same |
 | OnePingPerDM | `gateway.rewrite` `gateway.events` | - | Only while the app is open. Pushes come from Discord’s servers. | same |
 | OpenInApp | `links.hook` `fetch` `toast` | - | Same as on desktop. | different |
-| PauseInvitesForever | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
-| PermissionsViewer | `menu.user` `menu.channel` `menu.guild` `modal` `rest` `toast` `clipboard` `gateway.events` | `menu.element` `notify` | Same as on desktop. | same |
+| PauseInvitesForever | `menu.message` `rest` `toast` `gateway.events` `gateway.servers` | `notify` | Same as on desktop. | same |
+| PermissionsViewer | `menu.user` `menu.channel` `menu.guild` `modal` `rest` `toast` `clipboard` `gateway.events` `gateway.servers` | `menu.element` `notify` | Same as on desktop. | same |
 | petpet | `commands` `files.pick` `image.decode` `fetch` `rest` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
 | PlatformIndicators | `text.memberRow` `text.messageHeader` `http.response` `redraw` `gateway.events` | `text.dmRow` `image.inline` | On messages the platform is written after the time (“Mobile”). | same |
 | PreviewMessage | `slot.chatbar` `composer.text` `commands` `gateway.inject` `gateway.events` | - | Same as on desktop. | same |
-| QuickMention | `menu.message` `composer.text` `gateway.events` | - | Same as on desktop. | same |
-| ReadAllNotificationsButton | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| QuickMention | `menu.message` `composer.text` `gateway.events` | `gateway.servers` | Same as on desktop. | same |
+| ReadAllNotificationsButton | `menu.message` `rest` `toast` `gateway.events` `gateway.servers` | `notify` | Same as on desktop. | same |
 | RelationshipNotifier | `http.request` `toast` `navigate` `gateway.events` | `notify` `notice` | Same as on desktop. | same |
 | ReplaceGoogleSearch | `menu.message` `links` | - | Same as on desktop. | same |
 | ReverseImageSearch | `menu.message` `links` | - | Same as on desktop. | same |
-| RoleColorEverywhere | `color.user` `gateway.events` | - | Needs the members in Cinder’s stores. Many come with the member list, and a phone may ask Discord for less of it. Check that early; names without a known member stay as they are. | same |
+| RoleColorEverywhere | `color.user` `gateway.events` `gateway.servers` | - | Needs the members in Cinder’s stores. Many come with the member list, and a phone may ask Discord for less of it. Check that early; names without a known member stay as they are. | same |
 | SendTimestamps | `message.send` | `slot.chatbar` `modal` `composer.text` `clipboard` | Same as on desktop. | same |
-| ServerInfo | `menu.guild` `modal` `rest` `navigate` `gateway.events` | - | Same as on desktop. | same |
+| ServerInfo | `menu.guild` `modal` `rest` `navigate` `gateway.events` `gateway.servers` | - | Same as on desktop. | same |
 | ServerListIndicators | `slot.serverList` `gateway.events` | - | Same as on desktop. | same |
 | Settings | `slot.settingsFooter` | - | Same as on desktop. | same |
 | ShowConnections | `menu.message` `http.response` `rest` `clipboard` `links` `toast` | `notify` | Same as on desktop. | same |
-| ShowHiddenChannels | `gateway.rewrite` `text.channelRow` `gateway.events` | `gateway.send` `http.response` `http.block` `composer.refuse` `modal` `menu.channel` `redraw` `image.inline` `gateway.inject` | Same as on desktop. | same |
-| ShowHiddenThings | `text.messageHeader` `gateway.events` | - | Same as on desktop. | same |
+| ShowHiddenChannels | `gateway.rewrite` `text.channelRow` `gateway.events` `gateway.servers` | `gateway.send` `http.response` `http.block` `composer.refuse` `modal` `menu.channel` `redraw` `image.inline` `gateway.inject` | Same as on desktop. | same |
+| ShowHiddenThings | `text.messageHeader` `gateway.events` | `gateway.servers` | Same as on desktop. | same |
 | ShowMeYourName | `text.authorName` `gateway.events` | - | Same as on desktop. | same |
 | ShowTimeoutDuration | `menu.message` `gateway.events` | - | Same as on desktop. | same |
 | SilentMessageToggle | `slot.chatbar` `message.send` `gateway.events` | - | Same as on desktop. | same |
@@ -155,16 +156,16 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | TypingIndicator | `text.channelRow` `redraw` `image.inline` `gateway.events` | - | Same as on desktop. | same |
 | TypingTweaks | `text.typing` `gateway.events` | `color.user` `image.inline` | Same as on desktop. | same |
 | Unindent | `message.send` | - | Same as on desktop. | same |
-| UnsuppressEmbeds | `menu.message` `rest` `toast` `gateway.events` | - | Same as on desktop. | same |
+| UnsuppressEmbeds | `menu.message` `rest` `toast` `gateway.events` | `gateway.servers` | Same as on desktop. | same |
 | UserMessagesPronouns | `text.messageHeader` `http.response` `redraw` `gateway.events` | - | Same as on desktop. | same |
-| UserVoiceShow | `menu.message` `gateway.events` | - | Same as on desktop. | same |
+| UserVoiceShow | `menu.message` `gateway.events` `gateway.servers` | - | Same as on desktop. | same |
 | ValidReply | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
 | ValidUser | `menu.message` `rest` `gateway.inject` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
 | VcNarrator | `speech` `settings.component` `gateway.events` | - | Same as on desktop. | different |
 | ViewIcons | `menu.user` `menu.guild` `menu.channel` `modal` `gateway.events` | - | Same as on desktop. | same |
-| ViewRaw | `menu.message` `modal` `clipboard` `toast` `gateway.events` | `menu.user` `menu.channel` `menu.guild` `menu.role` | Same as on desktop. | same |
+| ViewRaw | `menu.message` `modal` `clipboard` `toast` `gateway.events` | `menu.user` `menu.channel` `menu.guild` `menu.role` `gateway.servers` | Same as on desktop. | same |
 | VoiceDownload | `menu.message` `links` | - | Same as on desktop. | same |
-| WhoReacted | `menu.message` `rest` `toast` `gateway.events` | `notify` | Same as on desktop. | same |
+| WhoReacted | `menu.message` `rest` `toast` `gateway.events` | `notify` `gateway.servers` | Same as on desktop. | same |
 
 ## Plugins that need a hook of their own
 

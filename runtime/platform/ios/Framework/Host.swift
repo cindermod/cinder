@@ -14,7 +14,7 @@ enum Bundled {
         }
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
-        let needs: [String], also: [String]
+        let needs: [String], also: [String], guards: Bool
         let options: [Option]
     }
     struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
@@ -117,18 +117,23 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private var reasons: [String: String] = [:]
     func reason(_ feature: String) -> String? { lock.withLock { reasons[feature] } }
 
-    /// Whether a plugin that is on, and can run in Discord's Phoenix client, needs this feature there.
-    /// Doesn't start the runtime.
-    @objc public func needs(_ feature: String) -> Bool {
+    /// The plugins that are on and can run in Discord's Phoenix client. Doesn't start the runtime.
+    private var onInPhoenix: [Bundled.Plugin] {
         func exists(_ id: String) -> Bool {
             let name = id.replacingOccurrences(of: ".", with: "_")
             return ["core", "message.send"].contains(id) || NSClassFromString("CinderSystem_" + name) != nil || NSClassFromString("CinderPhoenix_" + name) != nil
         }
-        return Bundled.info.plugins.contains {
-            $0.needs.contains(feature) && ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault))
-                && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists)
+        return Bundled.info.plugins.filter {
+            ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault)) && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists)
         }
     }
+
+    /// Whether one of them needs this feature.
+    @objc public func needs(_ feature: String) -> Bool { onInPhoenix.contains { $0.needs.contains(feature) } }
+
+    /// Whether one of them protects something in messages. For the time before the runtime says so itself.
+    @objc public var guardsMessages: Bool { onInPhoenix.contains(where: \.guards) }
+
 
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {

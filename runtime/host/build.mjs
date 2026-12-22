@@ -84,12 +84,15 @@ export async function runtime(only) {
         if (phone.C.plugins.length !== before + 1) throw new Error(`${folder} doesn't define one plugin`);
         return phone.C.plugins.at(-1).name;
     });
+    // Whether it protects something in messages: a host reads this before the plugin runs (message.send.js).
+    const guards = p => typeof p.protects === "string" && !!(p.onBeforeMessageSend || p.onBeforeMessageEdit
+        || p.httpRequest?.["POST /channels/:id/messages"] || p.httpRequest?.["PATCH /channels/:id/messages/:id"]);
     const described = new Map(JSON.parse(phone.C.describe()).map(d => [d.name, d]));
     const list = folders.map((folder, i) => {
         const { verdict, needs = [], also = [], hook } = plugins[folder];
         // What can never run here isn't shipped.
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
-        return { folder, ...described.get(names[i]), verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also };
+        return { folder, ...described.get(names[i]), verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also, guards: guards(phone.C.plugins.find(p => p.name === names[i])) };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });

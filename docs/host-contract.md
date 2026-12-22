@@ -391,6 +391,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `settings.component` | A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>. | `uiSet` `pointerInside` | `uiSchedule` `uiClick` `uiInput` | @api/MessageAccessories, cinder/ui |
 | `fetch` | The plugin’s own web requests. Never with Discord’s session. | `fetch` | `fetchDone` | cinder |
 | `gateway.events` | Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores. | `fluxWant` `fluxUnwant` | `flux` `feedEarly` `fluxBegin` `fluxPiece` `fluxStep` `fluxAbort` `dispatchFlux` | @webpack/common, cinder/stores |
+| `gateway.servers` | Whole servers in the stores: names, channels, roles and what the user may do. On phones the gateway sends only what has changed, and the client answers complete(id) with the rest from its own cache. | - | `flux` | - |
 | `gateway.rewrite` | Change or drop a gateway event before Discord handles it. | `gatewayWant` `gatewayUnwant` | `intercept` | @api/Gateway, @api/Http |
 | `gateway.send` | Change what Discord sends to the gateway (presence, voice state). | - | `intercept` | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
