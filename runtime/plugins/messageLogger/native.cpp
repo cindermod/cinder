@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // MessageLogger: temporarily logs deleted and edited messages (Vencord's MessageLogger).
 //   logger.cpp  gateway side: caches messages and their edit history, keeps deleted messages in
 //               chat (MESSAGE_DELETE -> MESSAGE_UPDATE), logs to msglog.jsonl, guards outgoing

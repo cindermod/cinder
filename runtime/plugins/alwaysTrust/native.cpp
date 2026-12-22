@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // AlwaysTrust: links open without the "Leaving Discord" dialog, and links to a file type that can
 // run code open without the "Potential Dangerous Download" warning, as Vencord's makes
 // `isTrustedDomain` answer true and the suspicious download check answer null.

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // VcNarrator's narrator. Vencord speaks with the browser's speechSynthesis; Phoenix has no browser,
 // so this offers the same to index.tsx as native helpers:
 //   voices() -> [{ name, voiceURI, lang, default }]   (as speechSynthesis.getVoices())

@@ -1,4 +1,5 @@
-// By smokeygigabit, licensed under the GNU GPL version 3 (the same text as LICENSE in this repository).
+// By smokeygigabit.
+// SPDX-License-Identifier: GPL-3.0-or-later
 // Adapted for Cinder on 2026-12-22 to handle engines without Intl.Segmenter.
 // https://github.com/egreidanus/vencord-upsidedowntext/blob/6918a07b226806f0dee52a277bc54848c1d52cd2/index.ts
 import { definePluginSettings } from "@api/Settings";

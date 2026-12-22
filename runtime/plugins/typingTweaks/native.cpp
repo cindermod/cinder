@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // TypingTweaks, through a SmolStr filter (core/smolstr.h) on the strings Phoenix makes for its
 // typing bar:
 // - alternativeFormatting: with more than three people typing, Phoenix's bar says "**Several

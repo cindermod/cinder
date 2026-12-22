@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // OverrideForumDefaults: a forum's default layout and sort order are the plugin's settings, as
 // Vencord's patch of the channel record's getDefaultLayout() / getDefaultSortOrder().
 //

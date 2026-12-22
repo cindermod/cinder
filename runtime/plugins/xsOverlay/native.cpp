@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // XSOverlay's transport. Vencord sends notifications over XSOverlay's local WebSocket API (the
 // browser's WebSocket) or, for older XSOverlay builds, by UDP to 127.0.0.1:42069 (its native.ts);
 // Phoenix gives plugins neither, so this offers them to index.tsx:

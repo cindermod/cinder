@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NoTypingAnimation: the typing indicator's dots stay still, as Vencord's stops Discord's typing
 // dots animating (it forces their `focused` to false).
 //
