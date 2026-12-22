@@ -191,7 +191,7 @@ export function start(bridge, features) {
     function count() {
         if (ran >= RUNNING || ++ran < RUNNING) return;
         tell("report", "running");
-        setTimeout(() => { for (const id of searching) if (!running.get(id).feature.late) setState(id, "missing"); }, SETTLED);
+        setTimeout(() => { for (const id of searching) if (running.get(id).state === "starting" && !running.get(id).feature.late) setState(id, "missing"); }, SETTLED);
     }
 
     function wrap(define) {
