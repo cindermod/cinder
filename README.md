@@ -113,6 +113,20 @@ simulated desktop. Then it walks you through adding a message menu action.
 For work on Cinder itself, start with the [repository tour and launcher guide](docs/development.md),
 [build and test instructions](docs/building.md) and [contribution guide](CONTRIBUTING.md).
 
+## How it’s made
+
+Discord’s new client, Phoenix, is one huge native program with no public source code, and any update can move everything
+around. Keeping a mod working on it means digging through machine code again and again.
+
+That’s a lot for a small team, so we built Cinder around AI agents. They take apart new versions, track down what moved
+and write most of the code. The people steering them are experienced developers: we decide what gets built, how it should
+work and what ships.
+
+Changes are reviewed by a separate agent that didn’t write them, and changes to the core are tested in a real Discord
+environment before they go in. The code is all here, so you can check it yourself.
+
+Found something we missed? [Open an issue](https://github.com/cindermod/cinder/issues).
+
 ## Credits and license
 
 Cinder builds on **[Vencord](https://github.com/Vendicated/Vencord)**. Thank you to its
