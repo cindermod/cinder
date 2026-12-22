@@ -125,6 +125,7 @@ export function createHost(link, features, contract) {
         link.send(w.session, w.id, "answer", JSON.stringify([n, w.convert(text)]));
         return true;
     }
+    for (const [id, m] of modules) if (m.from?.gaveUp) throw new Error(`host: ${id} can't have from.gaveUp`);
     function from(session, id, name, args) {
         if (session !== 0 && !sessions.has(session)) return;   // a client that is over
         // The client's time ran out, and it has gone on without the answer.

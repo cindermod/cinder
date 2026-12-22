@@ -225,7 +225,7 @@ export default host => ({
 
 - `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
-- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime.
+- `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `gaveUp` is taken.
 - `connected()` and `disconnected()` are explained above.
 - `host.sendClient(...)` is `host.send` to the client even if the system side has the feature.
 - `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
@@ -334,6 +334,8 @@ export default cinder => {
 
 Made by `node runtime/host/table.mjs`. "Called from" are the files under `runtime/js`, and the plugins, that use the functions directly.
 
+Some things stay closed to plugins on phones and can never be `yes`. A plugin that needs one isn’t available there. So far that is `signin`: addresses of Discord’s API that sign in, list logins or give a token, also another service’s.
+
 Two functions belong to no feature: `hostInfo`, and `httpDone` for answers that come later.
 
 Some features share functions: `gateway.send` and all of `http.*` are switched on with `gatewayWant`, and every `slot.*` and `modal` is filled with `uiSet`.
@@ -353,7 +355,6 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `gateway.send` | Change what Discord sends to the gateway (presence, voice state). | - | `intercept` | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
 | `rest` | Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers. | `rest` | `restDone` | cinder/rest |
-| `signin` | Sign in, see the account’s logins, or get a token of another service. On phones these addresses of Discord’s API stay closed to plugins (runtime/host/routes.mjs). | - | - | - |
 | `http.request` | Change the body of an API request. | - | `http` | - |
 | `http.response` | Change the answer to an API request before Discord sees it. | - | `http` | - |
 | `http.block` | Don’t send an API request. | - | `http` | - |

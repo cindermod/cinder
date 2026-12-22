@@ -7,7 +7,7 @@ import { check, done, ok } from "./harness.mjs";
 const round = async p => { for (let i = 0; i < 5; i++) await p.settle(); };
 const start = async (plugins = [], options = {}) => {
     const box = makeBox(), d = makeDiscord(), system = others(options.system);
-    for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait", "image.inline", ...options.without ?? []]) delete system[id];
+    for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait", "image.inline"]) delete system[id];
     const p = await startPhone({ plugins, ...options, system, discord: { ...d.files, ...box.files, ...options.files } });
     p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, session_id: "x", private_channels: [{ id: "1", type: 1, recipient_ids: ["20"] }, { id: "2", type: 1, recipient_ids: ["21"] }] } }));
     p.C.setSelected("1");
@@ -22,7 +22,7 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     const { box, p, shown } = await start(["silentTyping", "previewMessage", "customCommands"], { settings: { SilentTyping: { isEnabled: true } } });
     check("ready", [p.state("commands"), p.state("slot.chatbar"), p.failed], ["yes", "yes", []]);
     const names = () => box.list(p).map(c => c.name);
-    ok("after Discord's own", names().slice(0, 2).join() === "shrug,nick" && ["silenttype", "preview"].every(n => names().includes(n)), names());
+    ok("after Discord's own", names().slice(0, 2).join() === "shrug,nick" && ["silenttype", "preview", "tags create", "tags list", "tags delete"].every(n => names().includes(n)), names());
     const mine = box.list(p).find(c => c.name === "silenttype");
     check("as Discord's own look", [mine.type, mine.inputType, mine.applicationId, typeof mine.description, mine.options.map(o => [o.name, o.type, o.required])], [1, 0, "-1", "string", [["value", 5, false]]]);
     ok("each has an id of its own, that stays", new Set(box.list(p).map(c => c.id)).size === names().length && box.list(p).every((c, i) => c.id === box.list(p)[i].id));
@@ -157,6 +157,18 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     const again = other.open(p, "1");
     await round(p);
     check("Discord starts again: there again", again.root.all("Pressable").length, 5);
+}
+{   // ---- SilentMessageToggle: its button, and the message that is sent ----
+    const { box, p } = await start(["silentMessageToggle"]);
+    const chat = box.open(p, "1"), next = async () => { for (let i = 0; i < 3; i++) { p.tick(500); await round(p); } };
+    await next();
+    chat.type("loud"); chat.send();
+    chat.root.all("Pressable")[0].props.onPress();
+    await next();
+    chat.type("quiet"); chat.send();
+    await next();
+    check("silent after a tap, not before", box.sent.map(([, m, o]) => [m.content, (o.flags ?? 0) & 4096]), [["loud", 0], ["quiet", 4096]]);
+    check("nothing went wrong", [p.failed, p.log.filter(l => l.startsWith("error"))], [[], []]);
 }
 {   // ---- a plugin's own icon, before Discord can draw it and after ----
     for (const [what, svg] of [["letters", undefined], ["its own icon", () => ({ Svg() { }, Path() { }, SvgXml: "SvgXml" })]]) {

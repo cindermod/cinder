@@ -23,7 +23,7 @@ async function client(options) {
     };
     p.draw = async () => {   // everything on its way arrives
         await p.settle();
-        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers") p.row(id).on.answers(...args); else if (name !== "wanted") p.sets.push([id, name, ...args]);
+        for (const [id, name, ...args] of p.sent.splice(0)) if (name === "answers") p.row(id).on.answers(...args); else if (name === "set") p.sets.push([id, name, ...args]);
     };
     p.sets = [];
     p.change = async () => { globalThis.__native.requestRedraw(); p.tick(60); await p.draw(); };
@@ -103,6 +103,11 @@ const MESSAGE = { id: "10", channel_id: "1", guild_id: "2", content: "hi", autho
     await p.draw();
     check("pictures are parts of the text", p.row("text.messageHeader").get("10", MESSAGE).parts,
         ["a", { icon: { path: "icons/X.svg", svg: "", color: 0xff0000ff, size: 12, tip: "tip" } }, "b", { image: { url: "https://x/y.png", width: 16, height: 16, radius: 8 } }]);
+    const { addSlotRenderer } = p.shim("cinder/ui"), h = p.C.h;
+    addSlotRenderer("message:10", () => h("div", {}, "x ", h("svg", { width: 12, children: [] }), h("b", {}, N.iconMarker("icons/X.svg", "", 0, 0, ""))));
+    p.tick(300); await p.draw();
+    const words = JSON.stringify(p.sets.filter(x => x[0] === "slot.message").at(-1));
+    ok("also in elements, and never as a mark", words.includes('"icon"') && !/[\uE0C1\uE0C2]/.test(words), words);
     check("only from the web", N.imageMarker("file:///x", 1, 1, 0), "");
     p.client.state("image.inline", "missing");
     check("a client that can't draw them gets none", [N.iconMarker("a", "", 0, 0, ""), N.imageMarker("https://x", 1, 1, 0)], ["", ""]);
