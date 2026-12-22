@@ -263,6 +263,20 @@ const names = l => l.map(a => a.name);
     await s.p.set("IgnoreActivities", "ignoredNames", "");
     check("and shown once it may be", s.x.wire.at(-1), ["Custom Status", "Chess"]);
 }
+{   // ---- a plugin that is switched on, or that is just starting ----
+    const { p, x } = await start(["gameActivityToggle"]);
+    p.setPlugin("GameActivityToggle", false);
+    await p.next();
+    const count = x.wire.length;
+    p.setPlugin("GameActivityToggle", true);
+    await p.next();
+    check("switched on: what is on show doesn't go away and come back", x.wire.length, count);
+    await p.set("GameActivityToggle", "showCurrentGame", false);
+    p.C.plugins.find(q => q.name === "GameActivityToggle").started = false;
+    x.set([STATUS, { ...GAME, name: "Go" }]);
+    await p.next();
+    check("nobody there to ask: that isn't a yes", x.wire.at(-1), ["Custom Status"]);
+}
 {   // ---- at random: settings, plugins and activities change while messages are on their way ----
     // What the runtime says arrives late and in any order, and an answer sometimes never. Every list that goes out is
     // checked: what is new in it must be allowed by settings that arrived and are no older than the newest ones announced.
