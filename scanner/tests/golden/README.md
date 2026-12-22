@@ -13,6 +13,11 @@ first 12 hex digits of the binary's sha256).
 | linux-3eca16cabb13.json | stable 2.0.101686 (DiscordPhoenixPatcher build) | 3eca16cabb136b755d6d1ccbb3e312e0aa5070b6d3418a464cc1ac312970fa6e | 0.16.0+8c0e837 |
 | linux-e2779f8468c8.json | stable 2.0.101989 (DiscordPhoenixPatcher build) | e2779f8468c803d68079e3d3eab37e5bf5f9c99a1d798cc6db587c1039d63a91 | 0.16.0+8c0e837 |
 
+One entry was corrected by hand: `ui_select_option_new_str` in linux-e2779f8468c8.json. Both scans had
+picked the constructor's twin that takes the label as a SharedString, because it is called most often
+on that build; the runtime calls the one that takes text (its head is the same as in
+linux-3eca16cabb13.json, where the right one was picked).
+
 Check a build with `sh scanner/tests/golden.sh <cinder-scan> <phoenix binary>...`. It scans each
 binary at 1 thread, at every CPU (`nproc`) and at 19 threads (`GOLDEN_THREADS="1 4 64"` picks other
 counts): the map has to equal the reference at each, and the errors (`--errors`) have to be the same

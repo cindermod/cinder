@@ -6,7 +6,6 @@
 
 // Vencord: src/components/Button.tsx. Discord's button colours; sizes as padding.
 const C = globalThis.__cinder;
-const N = globalThis.__native;
 
 const COLORS = {
     primary: ["#5865f2", "#ffffff"], secondary: ["#4e5058", "#ffffff"], dangerPrimary: ["#da373c", "#ffffff"],
@@ -46,7 +45,7 @@ Button.Looks = { FILLED: "filled", OUTLINED: "outlined", LINK: "link", BLANK: "b
 Button.Sizes = { NONE: "medium", TINY: "min", SMALL: "small", MEDIUM: "medium", LARGE: "large", MIN: "min", ICON: "iconOnly" };
 
 export function LinkButton({ href, children, ...rest }) {
-    return Button({ variant: "link", ...rest, onClick: () => href && N.openUrl?.(href), children });
+    return Button({ variant: "link", ...rest, onClick: () => href && globalThis.__cinder.openUrl(href), children });
 }
 export function TextButton({ variant = "primary", style, ...rest }) {
     return Button({ variant: variant === "primary" ? "link" : variant === "danger" ? "dangerSecondary" : "none", size: "min", style, ...rest });

@@ -77,14 +77,105 @@ def map_dirs(out):
             os.path.join(out, "maps")]
 
 
+SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one is in use (Discord is open)
+SWAP_FAILED = 3   # ... or the new one could not take its place (the old one is put back)
+
+
+def in_use(e):
+    """An OSError that may mean a file in the folder is open (Discord runs that build): a sharing
+    violation (32), access denied (5) or a lock (33) on Windows, busy elsewhere."""
+    return isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33) or getattr(e, "errno", None) in (16, 26)
+
+
+def why_held(e):
+    """What is known about an in_use error, for the log: a sharing violation or a lock says a
+    program has a file in it open; access denied may be that (a running exe) or a read-only file or
+    missing rights, and Windows doesn't say which."""
+    if getattr(e, "winerror", None) in (32, 33) or getattr(e, "errno", None) in (16, 26):
+        return "a program has a file in it open: close Discord first"
+    return "access denied: if Discord is open, close it first; otherwise check that nothing in it is read-only"
+
+
+RENAME_TRIES, RENAME_PAUSE = 20, 0.05
+
+
+def rename(src, dst):
+    """os.replace, retried for a moment while it is refused (a virus scanner or the indexer looking at
+    a new file), as the updater's write_json does. The last error is raised."""
+    for i in range(RENAME_TRIES):
+        try:
+            os.replace(src, dst)
+            return
+        except PermissionError:
+            if i == RENAME_TRIES - 1:
+                raise
+            time.sleep(RENAME_PAUSE)
+
+
+def clear_partial(tmp):
+    """Remove an unfinished earlier build at tmp. None when it is gone, else why it is still there
+    (a file in it held open): the build stops, as the copy into it would fail."""
+    if not os.path.exists(tmp):
+        return None
+    errors = []
+    shutil.rmtree(tmp, onerror=lambda f, p, ei: errors.append(f"{p}: {ei[1]}"))
+    if not os.path.exists(tmp):
+        return None
+    return errors[0] if errors else "it could not be removed"
+
+
+def swap_in(tmp, dst):
+    """Put the finished build tmp in dst's place, the old build moved aside first and deleted after.
+    0 when it is in; SWAP_IN_USE when the old build can't move (Discord runs it); SWAP_FAILED when
+    the new one can't take its place: then the old build is put back, so dst is not left missing.
+    tmp is gone either way."""
+    old = None
+    if os.path.exists(dst):
+        # a name of its own: a backup left from an earlier swap in the same second is not "in use"
+        stamp, n = int(time.time()), 0
+        old = f"{dst}.old-{stamp}"
+        while os.path.exists(old):
+            n += 1
+            old = f"{dst}.old-{stamp}-{n}"
+        try:
+            rename(dst, old)
+        except OSError as e:
+            shutil.rmtree(tmp, ignore_errors=True)
+            if in_use(e):
+                print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {why_held(e)} ({e})")
+                return SWAP_IN_USE
+            print(f"[swap] FAILED: the previous build {dst} could not be moved aside ({e})")
+            return SWAP_FAILED
+    try:
+        rename(tmp, dst)
+    except OSError as e:
+        shutil.rmtree(tmp, ignore_errors=True)
+        if old is None:
+            print(f"[swap] FAILED: the new build could not be put in {dst} ({e})")
+            return SWAP_FAILED
+        try:
+            rename(old, dst)
+            print(f"[swap] FAILED: the new build could not be put in {dst} ({e}); the previous build is back")
+        except OSError as e2:
+            print(f"[swap] FAILED: the new build could not be put in {dst} ({e}), and the previous build could "
+                  f"not be put back ({e2}): it is in {old}; close Discord and start Cinder again")
+        return SWAP_FAILED
+    if old:
+        shutil.rmtree(old, ignore_errors=True)
+    return 0
+
+
 def build_from_map(m, where, src, dst, name, runtime, step):
     """Build <dst> from a checked patch map instead of the scan: copy Discord, patch its files with
     the map (mapapply.apply_map checks every hash), add vpcore.dll, vp-symbols.json and build.json.
-    Returns 0, or 1 (nothing swapped in) when the map can't be applied here."""
+    Returns 0, 1 (nothing swapped in) when the map can't be applied here, or SWAP_IN_USE /
+    SWAP_FAILED when the map applied but the swap failed (swap_in): a scan would fail the same swap."""
     import mapapply
     tmp = dst + ".partial"
-    if os.path.exists(tmp):
-        shutil.rmtree(tmp, ignore_errors=True)
+    left = clear_partial(tmp)
+    if left:
+        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
+        return SWAP_FAILED
     step(20, "Copying Discord")
     shutil.copytree(src, tmp)
     try:
@@ -96,13 +187,13 @@ def build_from_map(m, where, src, dst, name, runtime, step):
         print(f"patch map {where} not applied: {e}")
         return 1
     shutil.copy2(runtime, os.path.join(tmp, "vpcore.dll"))
-    vp = mapapply.symbol_map(m, name)
+    record = mapapply.build_record(m, where)
+    record["patch_map"]["files"] = done
     info = {
         "version": name,
         "runtime": True,
         "app_access": False,
         "gate_open": False,
-        "symbols": {k: {"rva": hex(v["rva"]), "head": v["head"]} for k, v in vp["symbols"].items()},
         "scan": None,
         "built": time.strftime("%Y-%m-%dT%H:%M:%S"),
         "source_dir": src,
@@ -111,37 +202,41 @@ def build_from_map(m, where, src, dst, name, runtime, step):
         "patcher_sha256": buildinfo.patcher_hash(),
         "edits": m.get("edits", []),
         "errors": [],
-        "warnings": [{"patch": f"symbol:{n}", "error": "not in the patch map"} for n in m.get("missing", [])],
-        "patch_map": {"from": where, "status": m.get("status"), "discord": m["discord"],
-                      "signature": m.get("signature", "")[:24], "files": done},
+        **record,
         "status": "ok",
     }
     write_json_atomic(os.path.join(tmp, "build.json"), info, indent=2)
     step(98, "Switching to the new build")
-    old = None
-    if os.path.exists(dst):
-        old = f"{dst}.old-{int(time.time())}"
-        try:
-            os.replace(dst, old)
-        except OSError as e:
-            shutil.rmtree(tmp, ignore_errors=True)
-            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
-            return 1
-    os.replace(tmp, dst)
-    if old:
-        shutil.rmtree(old, ignore_errors=True)
+    rc = swap_in(tmp, dst)
+    if rc:
+        return rc
     print(f"built {dst} from the signed patch map {where} ({m.get('status')}): "
           + ", ".join(f"{k} {v}" for k, v in done.items()))
+    stale = record["patch_map"]["not_looked_for"]
+    if stale:
+        print(f"this patch map was made before Cinder looked for {len(stale)} Discord function(s), so what needs "
+              "them stays off, even when it is turned on in the settings. Cinder looks for a refreshed map by itself.")
+        for n in stale:
+            print(f"[{n}] feature off until then: {progress_text.describe(n)}")
     step(100, "Done")
     return 0
 
 
 def try_map(source, out, name, src):
-    """(map, where) for a signed patch map that fits this Discord, else (None, None); prints why."""
+    """(map, where) for a signed patch map that fits this Discord, else (None, None); prints why. A
+    stale map (mapapply.not_looked_for) fits too, unless its finders never looked for a symbol a
+    build can't do without: that is worth a scan, one optional feature isn't."""
+    import cinder_symbols
     import mapapply
+
+    def accept(m):
+        lacks = [n for n in mapapply.not_looked_for(m) if n in cinder_symbols.required("w")]
+        if lacks:
+            raise mapapply.MapError(f"made before Cinder needed {', '.join(lacks)}")
     expect = {"build": name.split("-", 1)[1], "platform": "win", "arch": "x64", "channel": channel_of(source)}
     # the hosted map tree last (a few seconds at most); a map from it is cached in <out>/maps
-    m, where, why = mapapply.find_map(expect, map_dirs(out), hosted=True, cache_dir=os.path.join(out, "maps"))
+    m, where, why = mapapply.find_map(expect, map_dirs(out), accept=accept, hosted=True,
+                                      cache_dir=os.path.join(out, "maps"))
     for w in why:
         print(f"patch map refused: {w}")
     return m, where
@@ -187,8 +282,16 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
         m, where = try_map(source, out, name, src)
         if m is not None:
             print(f"using the signed patch map {where} for {name} (no scan)")
-            if build_from_map(m, where, src, dst, name, runtime, step) == 0:
+            rc = build_from_map(m, where, src, dst, name, runtime, step)
+            if rc == 0:
                 return 0
+            if rc == SWAP_IN_USE:
+                # The map fits; only the swap failed. A local scan would end at the same swap.
+                print(f"{name} not built: the current build could not be moved aside (see [swap] above)")
+                return 1
+            if rc == SWAP_FAILED:
+                print(f"{name} not built: the new build could not be put in place (see [swap] above)")
+                return 1
         print(f"no signed patch map applies to {name}: scanning Discord locally (experimental)")
 
     # Binaries we patch: main exe (Discord.exe, DiscordPTB.exe or DiscordCanary.exe), media engine
@@ -291,7 +394,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     tmp = dst + ".partial"
     if os.path.exists(tmp):
         step(80, "Removing an unfinished earlier build")
-        shutil.rmtree(tmp, ignore_errors=True)
+        left = clear_partial(tmp)
+        if left:
+            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}): a program has a file in it open, or a file in it is read-only")
+            return 1
     # A few big files (Discord.exe alone is ~300 MB) are most of the copy: count bytes, not files.
     total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(src) for f in fs) or 1
     copied = [0]
@@ -329,18 +435,8 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     step(98, "Switching to the new build")
     # Swap in the new build. Move the old one aside first: if it is running
     # (files locked) the move fails and the old build stays intact.
-    old = None
-    if os.path.exists(dst):
-        old = f"{dst}.old-{int(time.time())}"
-        try:
-            os.replace(dst, old)
-        except OSError as e:
-            shutil.rmtree(tmp, ignore_errors=True)
-            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
-            return 1
-    os.replace(tmp, dst)
-    if old:
-        shutil.rmtree(old, ignore_errors=True)
+    if swap_in(tmp, dst):
+        return 1
     for e in info["edits"]:
         print(f"{e['file']} [{e['patch']}] {e.get('rva', e.get('offset'))}: {e['why']}")
     print(f"built {dst}")   # (a build.failed.json went with the old folder)

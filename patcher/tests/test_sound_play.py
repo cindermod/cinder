@@ -145,6 +145,73 @@ def test_slot_6_written_again_is_not_0_any_more():
     assert not phxpatch._sound_play_caller_ok(CALL_NONE + [I("mov", "qword ptr [rsp + 0x28], rsi")])
 
 
+# The ring's command on 2.0.101989 (0x9b7cfaa) and three voice engine calls (0x9a5a642's one-shot,
+# 0x9a5a502's and 0x9a5be56's loops), each from the last jump target or call before it.
+RING = [I("lea", "rcx, [rbp - 0x58]"), I("mov", "qword ptr [rcx + 8], rbx"), I("mov", "qword ptr [rcx + 0x10], r14"),
+        I("movss", "dword ptr [rcx + 0x18], xmm6"), I("movabs", "rax, 0x8000000000000000"), I("mov", "qword ptr [rcx], rax")]
+SHOT = [I("mov", "qword ptr [rsp + 0x48], rcx"), I("movss", "dword ptr [rsp + 0x40], xmm8"),
+        I("mov", "qword ptr [rsp + 0x38], rbx"), I("movups", "xmmword ptr [rsp + 0x28], xmm0"),
+        I("mov", "qword ptr [rsp + 0x20], rax"), I("mov", "dword ptr [rsp + 0x58], 0xffffffff")]
+LOOP = [I("mov", "qword ptr [rsp + 0x28], rax"), I("movss", "dword ptr [rsp + 0x20], xmm8")]
+SILENT = [I("mov", "qword ptr [rsp + 0x28], rax"), I("mov", "dword ptr [rsp + 0x20], 0")]
+
+
+def swap(run, k, x):
+    return run[:k] + [x] + run[k + 1:]
+
+
+def test_the_rings_command():
+    ok = phxpatch._ring_command
+    assert ok(RING)
+    for k in (0, 1, 2):   # its other fields are not what the hook needs
+        assert ok(RING[:k] + RING[k + 1:])
+    for k in (3, 4, 5):
+        assert not ok(RING[:k] + RING[k + 1:]), k
+    assert not ok(swap(RING, 4, I("movabs", "rax, 0x8000000000000001")))        # another command
+    assert not ok(swap(RING, 3, I("movss", "dword ptr [rcx + 0x1c], xmm6")))    # the volume moved
+    assert not ok(swap(RING, 3, I("mov", "dword ptr [rcx + 0x18], eax")))       # not a float
+    assert not ok(RING + [I("lea", "rcx, [rbp + 0x20]")])                       # rcx is something else by the call
+    assert not ok(swap(RING, 5, I("mov", "qword ptr [rcx + 8], rax")))          # the tag elsewhere
+    assert not ok(RING[:5] + [I("xor", "eax, eax")] + RING[5:])                 # rax is not the tag any more
+
+
+def test_a_voice_sounds_volume():
+    ok = phxpatch._stack_float_ok
+    assert ok(SHOT, 0x40, 0x60) and ok(LOOP, 0x20, 0x30) and ok(SILENT, 0x20, 0x30)
+    assert not ok(SHOT[:1] + SHOT[2:], 0x40, 0x60) and not ok(LOOP[:1], 0x20, 0x30)   # no volume
+    assert not ok(SHOT, 0x48, 0x60)                                                   # a pointer there
+    assert not ok(swap(LOOP, 1, I("mov", "dword ptr [rsp + 0x20], 1")), 0x20, 0x30)
+    assert not ok(swap(LOOP, 1, I("mov", "dword ptr [rsp + 0x20], eax")), 0x20, 0x30)
+    assert not ok(swap(LOOP, 1, I("movsd", "qword ptr [rsp + 0x20], xmm8")), 0x20, 0x30)
+    assert not ok(LOOP + [I("mov", "byte ptr [rsp + 0x21], 1")], 0x20, 0x30)          # changed after
+    assert not ok(swap(LOOP, 1, I("cmp", "dword ptr [rsp + 0x20], 0")), 0x20, 0x30)   # not a write
+
+
+def test_an_argument_past_the_last_is_refused():
+    ok = phxpatch._stack_float_ok
+    assert not ok(SHOT + [I("mov", "qword ptr [rsp + 0x60], rax")], 0x40, 0x60)
+    assert not ok(LOOP + [I("mov", "byte ptr [rsp + 0x30], 1")], 0x20, 0x30)
+    assert not ok(LOOP + [I("movups", "xmmword ptr [rsp + 0x28], xmm0")], 0x20, 0x30)
+
+
+def test_only_the_last_straight_run_is_read():
+    head = [x._replace(address=k) for k, x in enumerate(LOOP)]
+    run = lambda ins, targets=(): phxpatch._straight_run(ins, set(targets), 99)
+    assert run(head) == head and run(head, {0}) == head
+    assert run(head, {1}) == head[1:]
+    assert run(head, {99}) == []                                 # the call itself is jumped to
+    for m in ("call", "je", "jmp"):
+        assert run(head + [I(m, "0x10", 5)]) == [] and run([I(m, "0x10", 0)] + head) == head
+
+
+def test_the_volume_slot_is_read_as_a_float():
+    read = lambda *x: phxpatch._reads_float_slot(PROLOGUE + [I("nop", "")] * 9 + list(x), 5)
+    assert read(I("movss", "xmm0, dword ptr [rbp + 0xc0]"))
+    assert not read(I("mov", "eax, dword ptr [rbp + 0xc0]"))
+    assert not read(I("movss", "xmm0, dword ptr [rbp + 0xc8]"))  # another slot
+    assert not read(I("movss", "xmm0, dword ptr [rbp + 0xc0]"), I("mov", "rcx, qword ptr [rbp + 0xc0]"))
+
+
 if __name__ == "__main__":
     for k, v in list(globals().items()):
         if k.startswith("test_"):
