@@ -88,6 +88,9 @@ folder, Cinder's counterpart of a Vencord plugin's `native.ts`. `native.cpp` reg
 function with `static NativePatch reg{"PluginName", install};` (`core/plugins.h`); it runs once at
 load, and the hooks check the plugin's enabled flag and settings themselves (see
 `plugins/dontRoundMyTimestamps` for a small one, `plugins/messageLogger` for a large one).
+A hook declares the original's real argument count, no more: MSVC writes loaded stack arguments
+back before a tail call, so a hook that declares arguments the original doesn't have writes into its
+caller's locals (the stack slots past the real arguments belong to the caller).
 `native.cpp` can also offer functions to the plugin's TSX, as a Vencord `native.ts` does:
 `static NativeHelper h{"MessageLogger", "clearHistory", clear_history};` (a function taking the
 arguments as a JSON array and returning JSON), called from `index.tsx` as

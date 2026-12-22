@@ -36,6 +36,13 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/http_url.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
+// The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
+#if __has_include("out/gen/qjs_commit.h")
+#include "out/gen/qjs_commit.h"
+#endif
+#ifndef CINDER_QJS_COMMIT
+#define CINDER_QJS_COMMIT "unknown"
+#endif
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
@@ -70,7 +77,19 @@ void native_page_set_option_state(const std::string& plugin, const std::vector<s
 
 bool ui_open_deep_link(const std::string& url);   // ui/navigate.cpp; platform/mac/unported_mac.cpp (__native.navigate)
 
+// In the binary as text, "CINDER-QUICKJS-COMMIT:<40 hex>[-dirty]": tools/release.py refuses a build
+// whose QuickJS isn't the submodule's commit. External, so the whole string is kept.
+extern "C" const char cinder_qjs_commit_mark[] = "CINDER-QUICKJS-COMMIT:" CINDER_QJS_COMMIT;
+
 namespace {
+
+// For the log line: "97251ae", "97251ae-dirty" or "unknown".
+std::string qjs_commit_short() {
+    std::string c = cinder_qjs_commit_mark + (sizeof("CINDER-QUICKJS-COMMIT:") - 1);
+    if (c.size() < 40) return c;
+    bool dirty = c.size() > 40 && c.compare(40, std::string::npos, "-dirty") == 0;
+    return c.substr(0, 7) + (dirty ? "-dirty" : "");
+}
 
 JSRuntime* g_rt = nullptr;
 JSContext* g_ctx = nullptr;
@@ -803,10 +822,36 @@ JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
-// __native.navigate(path): opens a channel or message, as Vencord's NavigationRouter.transitionTo.
-// Only Discord's channel paths: /channels/@me, /channels/<guild or @me>/<channel>[/<message>], ids
-// digits only, so nothing free-form reaches Phoenix's link handler. The link discord://-<path> goes
-// to Phoenix's own handler (ui/navigate.cpp) or, without it, to the OS.
+// __native.hostInfo(): what this host is (docs/host-contract.md), as JSON. The desktop core gives no
+// "features": js/cinder.js then takes a feature as there when its functions are, as for a core from
+// before hostInfo. Nothing about the account or the user is in it.
+JSValue n_host_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
+#if defined(__linux__)
+    const char* platform = "linux";
+#elif defined(__APPLE__)
+    const char* platform = "macos";
+#elif defined(_WIN32)
+    const char* platform = "windows";
+#else
+    const char* platform = "unknown";
+#endif
+#if defined(_M_ARM64) || defined(__aarch64__)
+    const char* arch = "arm64";
+#elif defined(_M_X64) || defined(__x86_64__)
+    const char* arch = "x64";
+#else
+    const char* arch = "unknown";
+#endif
+    std::string s = std::string("{\"contract\": 1, \"platform\": \"") + platform + "\", \"client\": \"phoenix\", \"arch\": \"" + arch + "\"}";
+    return JS_NewStringLen(ctx, s.data(), s.size());
+}
+
+// __native.navigate(path, inClient): opens a channel or message, as Vencord's
+// NavigationRouter.transitionTo. Only Discord's channel paths: /channels/@me,
+// /channels/<guild or @me>/<channel>[/<message>], ids digits only, so nothing free-form reaches
+// Phoenix's link handler. The link discord://-<path> goes to Phoenix's own handler (ui/navigate.cpp)
+// or, without it, to the OS; with inClient true (a Discord web link the runtime keeps in the client,
+// js/cinder.js openUrl) not to the OS: false, and the runtime opens the web link instead.
 bool navigate_path_ok(const std::string& path) {
     static const std::string kPrefix = "/channels/";
     if (path.compare(0, kPrefix.size(), kPrefix) != 0) return false;
@@ -835,7 +880,9 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
         return JS_FALSE;
     }
     std::string url = "discord://-" + path;
-    if (!ui_open_deep_link(url)) cinder_open_url_direct(url);
+    if (ui_open_deep_link(url)) return JS_TRUE;
+    if (argc >= 2 && JS_ToBool(ctx, argv[1]) > 0) return JS_FALSE;
+    cinder_open_url_direct(url);
     return JS_TRUE;
 }
 
@@ -884,7 +931,7 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
@@ -895,6 +942,7 @@ void install_native() {
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
         {"settingsGen", n_settings_gen, 0},
+        {"hostInfo", n_host_info, 0},
         {"updateInfo", cinder_n_update_info, 0}, {"updateRequest", cinder_n_update_request, 1}, {"updateSetMode", cinder_n_update_set_mode, 1}, {"updateQuit", cinder_n_update_quit, 0},
     };
     for (auto& f : fns) JS_SetPropertyStr(g_ctx, n, f.name, JS_NewCFunction(g_ctx, f.fn, f.name, f.len));
@@ -1341,7 +1389,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
             if (!p.gateway.empty()) g_icpt_any = true;
         }
     }
-    vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s)", loaded, failed, JS_GetVersion());
+    vp_log("js: %d plugin(s) loaded, %d failed (QuickJS %s (%s))", loaded, failed, JS_GetVersion(), qjs_commit_short().c_str());
     return true;
 }
 
