@@ -1950,12 +1950,19 @@
     // empty message"), so Phoenix shows it as failed, and nothing of it leaves: no text, no reply,
     // no stickers, no files of it (they are uploaded before, but no message shows them). An edit
     // sent as "{}" changes nothing (Discord answers 200 with the message as it was): the toast says
-    // it wasn't saved. Only these two routes: "{}" means something else everywhere else.
-    const refusable = key => !hostFull() && MESSAGE_KEYS.has(key);
+    // it wasn't saved. Only these two routes, and those a protecting plugin names in its
+    // `httpRefusable` (NoTrack: /science, /metrics/v2, whose answer nobody waits for): "{}" means
+    // something else everywhere else.
+    const refusable = key => !hostFull() && (MESSAGE_KEYS.has(key) || refusedFor(key));
+    // A route a protecting plugin that is on (running or not) lets be sent as "{}" when it can't do
+    // its work on it: failing, cut off, or not running. Quietly: no note, nobody sent it by hand.
+    const refusedFor = key => key.startsWith("req:") && plugins.some(p => Array.isArray(p.httpRefusable)
+        && p.httpRefusable.includes(key.slice(4)) && protects(p.name) && (p.started || isEnabled(p)));
     const REFUSED = "{}";
     // What the host gets for a request that must not go: "CANCEL" where it can stop it, else REFUSED.
     const stopped = () => hostFull() ? "CANCEL" : REFUSED;
     function stopToast(key, text) {
+        if (!MESSAGE_KEYS.has(key) && refusedFor(key)) return;
         const edit = key === "req:PATCH /channels/:id/messages/:id";
         try {
             if (realFn("toast")) N.toast(edit ? `Edit not saved: ${text}. Try again.` : `Not sent: ${text}. Try again.`, "failure");

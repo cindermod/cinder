@@ -553,6 +553,11 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
   protect. Return `false` and the request isn't held back for it when its handler fails, runs out
   of time or the plugin isn't running; anything else (or no guard) counts as something to protect.
+- `httpRefusable: ["POST /science"]` (Cinder only, for a plugin with `protects`): routes whose
+  request may go as `{}` (which Discord turns down) when the plugin can't do its work on it: its
+  handler fails or runs out of time, the call is cut off while it is due, or it is on but not
+  running. Only for requests nobody waits for (NoTrack's analytics and metrics); no note is shown.
+  Without it, such a request goes as it came, without the plugin's changes.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.
