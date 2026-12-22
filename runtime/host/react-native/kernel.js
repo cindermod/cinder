@@ -57,7 +57,12 @@ export function start(bridge, features, guards = []) {
     const packages = [];         // the modules that have loaded and have no path: React and so on
     let metroRequire;
     const find = path => { const m = loaded.get(path); return m && m.exports; };
-    const packageWith = test => packages.find(p => { try { return p.module.exports && test(p.module.exports); } catch (e) { return false; } });
+    // React and others are two modules: the code, and one that everybody uses and that only hands it on. The
+    // second has the number that others depend on. It has loaded last.
+    const packageWith = test => {
+        const found = packages.find(p => { try { return p.module.exports && test(p.module.exports); } catch (e) { return false; } });
+        return found && packages.filter(p => p.module.exports === found.module.exports).pop();
+    };
     const library = test => { const p = packageWith(test); return p && p.module.exports; };
     // Loads a module Discord hasn't used yet, as Discord itself would. A module only says its path while it
     // loads, so it is found by what it depends on. like has one entry for each dependency: its path, a
