@@ -1321,9 +1321,6 @@
     }
     const iconName = icon => typeof icon === "string" ? icon : (icon?.cinderIcon ?? "");
     const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
-    // A phone's host lists its features (docs/host-contract.md). It draws menus and elements itself, so it
-    // is told more than Phoenix can show. What a desktop core gets stays exactly the same.
-    const hostDraws = hostFull;
     // An icon that a plugin draws itself, as SVG text: icon={<svg>...</svg>} or a component that returns one.
     function iconSvg(icon) {
         if (!icon || typeof icon === "string" || icon.cinderIcon) return undefined;
@@ -1336,9 +1333,10 @@
         try { const svg = find(typeof icon === "function" ? h(icon, { width: 24, height: 24 }) : icon); return svg && svgMarkup(svg, true); }
         catch (e) { report("menu icon", e); return undefined; }   // the item stays, without its icon
     }
-    // What only such a host gets of an item: its own label, its submenus, its tick, and whether a tap does
-    // anything. Phoenix's flat menus have the joined label.
-    const rowOf = it => !hostDraws() ? undefined : {
+    // What only a host that draws menus itself gets of an item (a phone: hostFull): its own label, its
+    // submenus, its tick, and whether a tap does anything. Phoenix's flat menus have the joined label, and
+    // the desktop core gets exactly what it always got.
+    const rowOf = it => !hostFull() ? undefined : {
         text: it.$label, path: it.$path, svg: iconSvg(it.icon),
         type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
         checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
@@ -2093,7 +2091,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, hostDraws, iconSvg,
+        messageMenu, menuAction, navMenu, openContextMenu, iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
