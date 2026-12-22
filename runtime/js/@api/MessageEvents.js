@@ -61,7 +61,10 @@ const clone = v => v === undefined ? undefined : JSON.parse(JSON.stringify(v));
 // guard's or the ordinary ones, below).
 // A listener counts only under the start of its plugin it was called in (C.startOf): switched off
 // while it worked, it is left out however it ends; switched on again meanwhile, it runs once more.
-function run(listeners, what, fresh, keep, over, done, running, key, pick, left, finished) {
+// reuse(l, st): the answer this listener gave at Enter for this message ({ r, c, fits }), used once
+// instead of calling it again; fits() false (it read what the message turned out to have) asks it
+// again.
+function run(listeners, what, fresh, keep, over, done, running, key, pick, left, finished, reuse) {
     const owner = l => C.ownerOf(l);
     const list = [...listeners].filter(pick);
     const waits = C.host.has("wait");
@@ -97,6 +100,8 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
         return false;
     };
     const rerun = new Set();   // indexes run once more already (once each)
+    let reused = false;
+    const fromEnter = (l, st) => { if (reused || !reuse) return null; const k = reuse(l, st); if (k) reused = true; return k; };
     const once = i => { if (rerun.has(i) || !current(i)) return false; rerun.add(i); return true; };
     const from = i => {
         for (; i < list.length; i++) {
@@ -105,19 +110,22 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
             const l = current(i);
             if (!l) continue;   // its plugin stopped meanwhile
             const st = C.startOf(owner(l));
-            const c = fresh();
+            const pre = fromEnter(l, st);   // asked at Enter already: that answer, not a second call
+            const c = pre ? pre.c : fresh();
             try {
                 running(owner(l));
-                let r = C.callOwned(l, undefined, ...c.args);   // under the owner that added it
+                let r = pre ? pre.r : C.callOwned(l, undefined, ...c.args);   // under the owner that added it
                 if (waits) {
                     const got = settle(r);
                     if (!live(l, st)) { if (once(i)) i--; continue; }   // switched off meanwhile (on again: once more)
+                    if (pre && !pre.fits()) { i--; continue; }   // it read a reply or files it couldn't see at Enter: asked again
                     if (!got.ok) { if (lost(l, st, "failed or took too long")) return true; continue; }
                     r = got.value;
                 } else if (r && typeof r.then === "function") {
                     const after = v => {
                         if (over()) return false;
                         if (!live(l, st)) return from(once(i) ? i : i + 1);   // switched off meanwhile: left out (on again: once more)
+                        if (pre && !pre.fits()) return from(i);
                         if (cancelled(v)) return true;
                         keep(c); finished?.(owner(l)); done();
                         return from(i + 1);
@@ -184,8 +192,19 @@ const onSend = base => (body, info) => {
     };
     const keep = c => { state.m = c.m; state.o = c.o; };
     const done = () => progress?.(sendBody(body, state.m, state.o));
+    // A listener's answer at Enter (asked before the request: a promise still to come, or one that read
+    // the reply or the files, which weren't known there yet): its copies, as this run's own.
+    const k = carriedAtEnter.get(info);
+    const reuse = k && ((l, st) => {
+        if (l !== k.l || st !== k.st || !pick(l) || !fits(k.c.rd, body)) return null;
+        const c = {
+            get m() { return clone(k.c.m); },
+            get o() { return { ...clone(state.o), allowedMentions: clone(k.c.o.allowedMentions), flags: k.c.o.flags }; },
+        };
+        return { r: k.r, c, fits: () => fits(k.c.rd, body) };
+    });
     return thenDo(run(sendListeners, "MessageSendHandler", fresh, keep, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:POST /channels/:id/messages", pick, guardsLeft, finished),
+        done, o => running?.(o), "req:POST /channels/:id/messages", pick, guardsLeft, finished, reuse),
     cancelled => cancelled ? C.CANCEL : sendBody(body, state.m, state.o));
 };
 
@@ -258,7 +277,7 @@ function settleFor(v, ms) {
 // its plugin it was called in: switched off while it works, it is left out however that ends;
 // switched on again meanwhile, it runs once more (once). run.ran: listener -> the start it ran in.
 function newRun(text, channelId) {
-    const run = { channelId, typed: text, ran: new Map(), rerun: new Set(), wanted: false, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
+    const run = { channelId, typed: text, ran: new Map(), rerun: new Set(), carry: null, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
     run.m = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     run.o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0 };
     run.channel = ChannelStore.getChannel(channelId);
@@ -267,21 +286,38 @@ function newRun(text, channelId) {
 }
 
 // Copies for one listener. What only the request knows (the reply target, stickers, attachments)
-// marks the run as wanted: that listener and the rest run on the request.
+// reads as none here, and rd notes that it was read: its answer then counts only for a message that
+// has none (fits), else it is asked again on the request. Setting the reply target or the stickers
+// (rd.set) can't be done here: it and the rest run on the request.
 function fresh(run) {
-    const want = v => { run.wanted = true; return v; };
+    const rd = { reply: false, stickers: false, files: false, set: false };
     const m = clone(run.m);
     const o = {
-        get messageReference() { return want(undefined); }, set messageReference(v) { want(); },
-        get stickerIds() { return want(undefined); }, set stickerIds(v) { want(); },
+        get messageReference() { rd.reply = true; return undefined; }, set messageReference(v) { rd.set = true; },
+        get stickerIds() { rd.stickers = true; return undefined; }, set stickerIds(v) { rd.set = true; },
         allowedMentions: clone(run.o.allowedMentions), location: "chat_input", flags: run.o.flags,
     };
     const props = {
         content: m.content, channel: run.channel,
-        get hasStickers() { return want(false); }, get hasAttachments() { return want(false); },
+        get hasStickers() { rd.stickers = true; return false; }, get hasAttachments() { rd.files = true; return false; },
         openWarningPopout() { },
     };
-    return { m, o, args: [run.channelId, m, o, props] };
+    return { m, o, rd, args: [run.channelId, m, o, props] };
+}
+const assumed = rd => rd.reply || rd.stickers || rd.files;
+// Whether an answer given at Enter holds for the request's body: nothing set that only the request
+// has, and none of what it read as "none" is there.
+const fits = (rd, body) => !rd.set && !(rd.reply && body.message_reference) &&
+    !(rd.stickers && body.sticker_ids?.length) && !(rd.files && body.attachments?.length);
+// A listener at Enter finished with v on copies c: true when the run goes on. False: the run ends
+// here and it and the rest run on the request; an answer that read the reply or the files goes
+// along (run.carry), so it isn't asked twice when the message has none.
+function ended(run, l, st, c, v) {
+    if (c.rd.set) return false;
+    if (assumed(c.rd)) { run.carry = { l, st, r: v, c }; return false; }
+    keepAt(run, c);
+    run.ran.set(l, st);
+    return true;
 }
 const keepAt = (run, c) => {
     run.m = { content: c.m.content, tts: !!c.m.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
@@ -310,20 +346,23 @@ function step(run, i, atEnter) {
         if (!l) continue;   // its plugin is off
         const o = C.ownerOf(l), guard = !!C.protects(o), st = startOf(l);
         const c = fresh(run);
-        run.wanted = false;
         let r;
         try {
             r = C.callOwned(l, undefined, ...c.args);
         } catch (e) {
-            if (run.wanted) break;   // (it failed on what it couldn't know yet): on the request
+            if (c.rd.set || assumed(c.rd)) break;   // (it failed on what it couldn't know yet): on the request
             console.error("[MessageEvents] MessageSendHandler: Listener encountered an unknown error\n", e);
             if (guard) return notSent(o, "failed");
             run.ran.set(l, st);   // its changes dropped, done with
             continue;
         }
-        if (run.wanted) break;   // on the request, with the reply and the attachments
+        if (c.rd.set) break;   // it changes the reply or the stickers: on the request
         if (r && typeof r.then === "function") {
-            if (!guard) { Promise.resolve(r).catch(() => { }); break; }   // ordinary, answers later: it and the rest on the request (this call's answer is dropped)
+            if (!guard) {   // ordinary, answers later (Translate): the request waits for this answer, it isn't asked again
+                Promise.resolve(r).catch(() => { });
+                run.carry = { l, st, r, c };
+                break;
+            }
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
             if (!got.done) { later(run, i, r, c, o, st); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
@@ -331,13 +370,12 @@ function step(run, i, atEnter) {
             r = got.value;
         }
         if (r?.cancel) return "CANCEL";
-        keepAt(run, c);
-        run.ran.set(l, st);
+        if (!ended(run, l, st, c, r)) break;
     }
-    run.entry = run.ran.size ? {
+    run.entry = run.ran.size || run.carry ? {
         channelId: run.channelId, typed: run.typed, content: run.m.content, tts: run.m.tts, flags: run.o.flags,
         mentions: sameMentions(run.o.allowedMentions, DEFAULT_MENTIONS()) ? null : run.o.allowedMentions,
-        ran: run.ran, at: nowMs(),
+        ran: run.ran, carry: run.carry, at: nowMs(),
     } : null;
     return "DONE";
 }
@@ -366,7 +404,7 @@ function later(run, i, r, c, o, st) {
         if (out === "CANCEL") { drop(run); return; }
         run.state = "ready";
         run.at = nowMs();
-        if (!quiet) toast("Checked: press Enter to send", "success");
+        if (!quiet) toast(run.again ? "Checked again: press Enter to send" : "Checked: press Enter to send", "success");
     };
     const left = quiet => goOn(onceAt(run, i) ? i : i + 1, quiet);
     // For an Enter meanwhile (preSend): switched off while it works, it no longer holds the message;
@@ -387,9 +425,7 @@ function later(run, i, r, c, o, st) {
         if (over || !end()) return;
         if (!liveAt(l, st)) return left();
         if (v?.cancel) { drop(run); return; }
-        keepAt(run, c);
-        run.ran.set(l, st);
-        goOn(i + 1);
+        goOn(ended(run, l, st, c, v) ? i + 1 : run.list.length);
     }, e => {
         if (over || !end()) return;
         console.error("[MessageEvents] MessageSendHandler: listener failed\n", e);
@@ -402,22 +438,26 @@ function preSend(text, channelId) {
     for (let i = prepared.length - 1; i >= 0; i--) if (nowMs() - prepared[i].at > PREPARED_MS) prepared.splice(i, 1);
     if (!sendListeners.size || typeof text !== "string") return "";
     const w = waiting.get(channelId);
+    let again = false;
     if (w) {
         if (w.typed.trim() === text.trim()) {
             if (w.state === "pending" && w.pending && !w.pending.live()) w.pending.skip();   // never held for one that is off
-            if (w.state === "pending") return "CANCEL";   // still at work: one waiting send per channel
+            if (w.state === "pending") return "HOLD";   // still at work: one waiting send per channel
             waiting.delete(channelId);
-            // through: this Enter sends it, unless a listener that ran was switched off (or off and
-            // on) since: then a fresh run below
-            if (nowMs() - w.at <= PREPARED_MS && stands(w.ran)) {
-                if (w.entry) prepared.push(w.entry);
+            // through: this Enter sends it (however long after), unless a listener that ran was
+            // switched off (or off and on) since: then a fresh run below, and its note says so
+            if (stands(w.ran)) {
+                if (w.entry) prepared.push({ ...w.entry, at: nowMs() });
                 return "";
             }
+            again = true;
         } else waiting.delete(channelId);   // other text: what was checked doesn't count (a late answer is dropped)
     }
     const run = newRun(text, channelId);
+    run.again = again;
     const out = step(run, 0, true);
-    if (out === "WAIT" || out === "CANCEL") return "CANCEL";
+    if (out === "WAIT") return "HOLD";   // a protecting listener is still at work: kept in the box meanwhile
+    if (out === "CANCEL") return "CANCEL";
     if (run.entry) prepared.push(run.entry);
     return "";
 }
@@ -435,6 +475,7 @@ C.preSendAtEnterStuck = () => {
 // The request of a message preSend began: what its listeners at Enter changed goes into the body
 // first (this handler runs before all others: cinderFirst), and they are not asked again.
 const ranAtEnter = new WeakMap();   // a request's info -> the listeners that ran at Enter
+const carriedAtEnter = new WeakMap();   // a request's info -> the answer of the one asked at Enter that runs on (fresh's rd)
 function enterSend(body, info) {
     if (!prepared.length || typeof body?.content !== "string") return;
     const channelId = info.path.split("/")[2], t = body.content.trim();
@@ -443,6 +484,7 @@ function enterSend(body, info) {
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed
     ranAtEnter.set(info, new Set(e.ran.keys()));
+    if (e.carry) carriedAtEnter.set(info, e.carry);
     for (const l of e.ran.keys()) info.finished?.(C.ownerOf(l));   // (js/cinder.js owed(): done at Enter)
     const out = { ...body, content: e.content, tts: e.tts };
     if (e.flags) out.flags = e.flags; else delete out.flags;

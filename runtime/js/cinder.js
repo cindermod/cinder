@@ -2095,7 +2095,7 @@
         // refuseSend(channelId, text) returning true keeps it from being sent (the box is kept as it was).
         // Enter in the message box (ui/composer.cpp, the desktop core): the pre-send listeners that
         // can run on what was typed (@api/MessageEvents preSend). "CANCEL" keeps it from being sent,
-        // the box as it was; "" sends it.
+        // the box as it was, as does "HOLD" (a protecting listener is still checking); "" sends it.
         preSend(text, channelId) {
             try { return typeof this.preSendAtEnter === "function" ? this.preSendAtEnter(text, channelId) : ""; }
             catch (e) { report("preSend", e); return ""; }

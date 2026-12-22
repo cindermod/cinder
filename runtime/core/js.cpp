@@ -1471,18 +1471,22 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // A run cut off (a listener over the time budget) leaves the box as it is when a plugin that
 // protects something has a pre-send listener (preSendStuck shows the note); else it is sent, and
 // the listeners run on the request as on a core without this hook.
-bool cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
-    if (!g_ctx) return false;
+// 0: send; 1: kept in the box (a listener cancelled, or a protecting one failed); 2: kept in the box
+// while a protecting listener is still checking (preSend's "HOLD").
+int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return 0;
     bool threw = false;
     {
         // Phoenix's UI thread: short. A protecting listener's promise gets 50 ms more (waitIO extends
         // the budget), then the run goes on in the background with the message kept in the box.
         JsScope js(100);
-        if (call_cinder("preSend", {text, std::to_string(channel_id)}, &threw) == "CANCEL") return true;
+        std::string r = call_cinder("preSend", {text, std::to_string(channel_id)}, &threw);
+        if (r == "CANCEL") return 1;
+        if (r == "HOLD") return 2;
     }
-    if (!threw) return false;
+    if (!threw) return 0;
     JsScope js(50);
-    return call_cinder("preSendStuck", {}) == "true";
+    return call_cinder("preSendStuck", {}) == "true" ? 1 : 0;
 }
 
 // ui/composer.cpp: its submit hook is in (feature "message.cancel").

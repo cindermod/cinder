@@ -515,7 +515,17 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `colorString` are there as in Vencord.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
-  `{ cancel: true }` is not supported yet.
+  `{ cancel: true }` keeps the message where the client can stop it: on Windows at Enter (the text,
+  files and reply stay in the box), elsewhere where the host can stop the request.
+  As in Vencord, a send listener is called once per message. On Windows it runs at Enter, on what
+  was typed, and its answer goes into the request. Enter can't see the reply target, stickers or
+  files yet, so there `options.messageReference` and `options.stickerIds` read as none and
+  `hasAttachments`/`hasStickers` as false. If the message turns out to have what a listener read
+  there, that listener is asked again on the request, which knows it. Setting the reply target or
+  the stickers can't be done at Enter either: such a listener is asked again on the request, and the
+  ones after it run only there. A listener is also asked again when its plugin was switched off and on, and all
+  of them when Discord's request carries other text than was typed. A listener with side effects (a
+  counter, a paid translation) should be written for these cases.
 - Stores are rebuilt from the gateway (Cinder asks Discord for a full READY, as a client
   without a cache would) and from the message history Phoenix loads over REST.
   Messages keep their `reactions` current from the reaction events; `ReadStateStore.hasUnread`
