@@ -13,6 +13,7 @@ import linux  # noqa: E402
 LINKS = ["discord://-/channels/1/2", "discord://-/channels/3/4"]
 # The scan: notes itself, waits for "go", then does what the file "result" says.
 SCAN = """#!/bin/sh
+case "$*" in *--scan-only*) ;; *) exit 0 ;; esac
 echo scan >>"$T/log"
 [ -e "$T/slow" ] && while [ ! -e "$T/go" ]; do sleep 0.05; done
 [ "$(cat "$T/result")" = ok ] || exit 1
@@ -131,6 +132,18 @@ def test_a_failure_is_not_repeated_by_the_starts_that_waited():
         assert sorted(w.log("discord")) == sorted(f"discord stock {x}" for x in LINKS)     # c had nothing to open
         w.done(w.start())       # a later start tries again, as before
         assert w.log("scan") == ["scan"] * 2 and w.log("discord")[-1] == "discord stock"
+        # and once that works, the old failure is forgotten: a start that waited gets Cinder
+        w.write("result", "ok")
+        for f in ("go", "log"):
+            os.remove(w.path(f))
+        w.write("slow")
+        a = w.start()
+        w.until(lambda: w.log("scan"))
+        b = w.start(LINKS[1])
+        time.sleep(0.5)
+        w.write("go")
+        w.done(a, b)
+        assert f"discord cinder {LINKS[1]}" in w.log("discord")
 
 
 def test_a_start_that_never_gets_done_holds_nobody_up_for_long():
@@ -199,10 +212,10 @@ def test_no_lock_is_no_reason_not_to_start():
                 os.makedirs(w.path("data", "runtime", "start.lock"))     # can't be opened for writing
             else:
                 for d in ("/usr/bin", "/bin"):
-                    for n in ("sh", "stat", "cat", "sed", "mkdir", "rm", "find", "sleep"):
+                    for n in ("sh", "stat", "cat", "sed", "mkdir", "rm", "find", "sleep", "date", "grep"):
                         if os.path.exists(f"{d}/{n}") and not os.path.lexists(w.path("bin", n)):
                             os.symlink(f"{d}/{n}", w.path("bin", n))
-            w.done(w.start(LINKS[0], **({"PATH": w.path("bin")} if why == "no flock" else {})))
+            w.done(w.start(LINKS[0], **({"PATH": w.path("bin")} if why == "no flock" else {})), secs=6)     # no waiting either
             assert w.log() == ["scan", f"discord cinder {LINKS[0]}"], why
 
 

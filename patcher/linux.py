@@ -53,12 +53,12 @@ SCANNER = "cinder-scan"   # the Rust scanner (../scanner), next to patcher/ in t
 # The scan runs before Discord starts and takes a few seconds: one that hangs is stopped after this
 # long and fails like any other scan (Discord starts without Cinder; the reason is in launcher.log).
 SCAN_TIMEOUT = 120
+START_WAIT = 30   # and how long a second start waits for the one that is getting Cinder ready
 # Phoenix's desktop id (Vendicated builds; --desktop-id for another, "none" to leave menu entries alone).
 DEFAULT_DESKTOP_ID = "com.discord.libdiscord"
 MARK = "X-Cinder=true"
 PHOENIX_LOG = os.path.expanduser("~/.local/state/discord-phoenix/logs/discord-desktop.log")
 EXIT_RELOCATED = 3   # --scan-only: the launcher was rewritten for a moved Phoenix; run it again
-START_WAIT = 30   # seconds a start waits for another one that is getting Cinder ready
 
 
 def data_dir():
@@ -784,7 +784,7 @@ esac
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
 # One start at a time gets Cinder ready (the check and the scan below). The lock is this script's fd 9;
 # it stays held over its own exec (CINDERLAUNCH_LOCK is then this process), until unlock or its end.
-unlock() {{   # unlock stock: this start goes on without Cinder; those that waited for it don't try again
+unlock() {{   # unlock without-cinder: this start goes on without Cinder; those that waited for it don't try again
    [ "${{CINDERLAUNCH_LOCK:-}}" = $$ ] && [ -n "${{1:-}}" ] && {{ printf '%s' "$want" >"$rt/start.stock"; }} 2>/dev/null
    exec 9>&-
    unset CINDERLAUNCH_LOCK
@@ -808,7 +808,7 @@ if {{ [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.s
          [ $# = 0 ] && exit 0   # it opened Discord without Cinder; only a link still has to go there
          exec "$bin" "$@"
       fi
-      [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
+      [ -f "$0" ] && exec "$0" "$@"
       unlock
       exec "$bin" "$@"
    fi
@@ -825,7 +825,7 @@ fi
 # Paused (install.sh --check-update): no Cinder release supports this Discord build yet, so it starts
 # without Cinder. The file names the build and the binary it was paused for.
 if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)" ]; then
-   unlock stock
+   unlock without-cinder
    exec "$bin" "$@"
 fi
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
@@ -833,7 +833,7 @@ if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" 
    case $? in
       0) ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
-      *) unlock stock
+      *) unlock without-cinder
          notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
          [ -x "$bin" ] && exec "$bin" "$@"
          exit 1 ;;
@@ -943,10 +943,9 @@ def write_launcher(conf, root):
     # shlex.quote, not repr: Python's quoting is not the shell's (a path with a quote or a `$` would
     # be cut or run).
     q = shlex.quote
-    body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
+    body = LAUNCHER.format(start_wait=START_WAIT, version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
                            data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
-                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, start_wait=START_WAIT,
-                           desktop_id=q(desktop_id(conf)))
+                           runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
     with open(launcher + ".new", "w") as f:
         f.write(body)
     os.chmod(launcher + ".new", 0o755)
