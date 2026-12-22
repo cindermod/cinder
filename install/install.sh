@@ -22,7 +22,8 @@
 #                       macOS always uses ~/Applications, where Cinder.app looks)
 #   --yes               no questions, take the defaults
 #   --verbose           show every command
-#   --dry-run           show what would happen, change nothing (downloads go to a temp folder)
+#   --dry-run           show what would happen, change nothing (it still downloads Cinder and, if needed,
+#                       Discord's app, to check them: into a temp folder, and says so first)
 #   --window            Linux: the install in windows (zenity) instead of a terminal: the question,
 #                       a progress window and the result. The cinder-setup package's menu entry runs it
 #
@@ -1291,15 +1292,15 @@ needs_brotli_venv() {
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
 # brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
-brotli_venv() {
-   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
-}
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
+brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
 brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
+   # (whatever an earlier look at python3 said: a dry run neither makes, uses nor deletes a venv)
+   [ -z "$dry_run" ] || { echo "a dry run sets up no Python venv for brotli" >&2; return 1; }
    bp_venv=$(brotli_venv)
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
@@ -1371,9 +1372,13 @@ install_phoenix() {
          un=$(phoenix_stage "$target")
          mkdir -p "$(dirname "$target")" && rm -rf "$un" || return 1   # (a stopped run's leftover)
       fi
-      unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
-      linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
-      printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      if [ -n "$dry_run" ] && needs_brotli_venv; then
+         echo "Discord's package stays packed: a dry run fetches no brotli module"
+      else
+         unpack_phoenix "$1" "$un" || { [ -n "$dry_run" ] || rm -rf "$un"; return 1; }
+         linux_phoenix_binary "$un" >/dev/null || { echo "no Phoenix binary in the package"; { [ -n "$dry_run" ] || rm -rf "$un"; }; fail_step; return 1; }
+         printf '%s\n%s\n' "$pick_version" "${pick_channel:-pinned}" >"$un/.cinder-phoenix"
+      fi
       if [ -n "$dry_run" ]; then
          act mkdir -p "$(dirname "$target")"
          act rm -rf "$target.old"
@@ -1555,6 +1560,11 @@ do_install() {
       say "  $g_dot Mode: $mode"
    fi
    [ "$action" = install ] && plain_plan
+   if [ -n "$dry_run" ]; then
+      dl_n=${a_size:-0}
+      script_asset && dl_n=$((dl_n + ${a_size:-0}))
+      dry_downloads "$dl_n"
+   fi
    if [ -z "$yes" ] && [ "$action" = install ]; then confirm "Install Cinder?" || die "cancelled"; fi
    if [ -n "$win" ] && [ "$action" = install ]; then
       win_dialog --question "Install Cinder $release?
@@ -1719,6 +1729,20 @@ plain_plan() {
    [ -n "$remove_owned" ] && plan_line "remove the copy of Discord's app it downloaded before ($(tilde "$remove_owned"))"
    return 0
 }
+# dry_downloads [BYTES]: what a dry run downloads (BYTES of Cinder's own files, and Discord's app when
+# this run needs it), said before it starts.
+dry_downloads() {
+   [ -n "$dry_run" ] || return 0
+   dd_what=${1:+"Cinder ($(human "$1"))"}
+   if [ -n "$want_phoenix" ]; then
+      dd_size="size unknown"
+      case ${pick_size:-} in '' | 0 | *[!0-9]*) ;; *) dd_size=$(human "$pick_size") ;; esac
+      dd_what="${dd_what:+$dd_what and }Discord's app ($dd_size)"
+   fi
+   say ""
+   say "  Dry run: this downloads $dd_what into a temporary folder,"
+   say "  checks it and deletes it again. Nothing else on this system changes."
+}
 plan_line() { say "  $g_dot $1"; win_plan="$win_plan
   $g_dot $1"; }
 
@@ -1775,6 +1799,9 @@ pkg_hint() {
 # offers to install what is missing through the distribution's package manager (sudo asks for the
 # password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
+   if [ -n "$dry_run" ] && needs_brotli_venv; then
+      say "  would fetch the brotli module from PyPI into a temporary folder, to unpack Discord's package"
+   fi
    pf_missing
    [ -z "$miss" ] && return 0
    preflight_cmds
@@ -2275,8 +2302,10 @@ install_offered() {
    step "Unpack and install Phoenix"
    # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
    # can decode the package), so it stops before downloading, not while unpacking.
-   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
+   want_phoenix=1
+   if [ "$os" = linux ]; then linux_preflight; fi
    phoenix_room
+   dry_downloads
    draw_plan "Updating Phoenix"
    get_phoenix 1 2
    end_plan

@@ -1208,6 +1208,7 @@ function Do-Install {
         Say ''; Say "  Cinder will download Discord's new desktop app from Discord$size first."
     }
 
+    Dry-Downloads @($app, $rt, $self)
     Draw-Plan 'Installing'
     $pkg = Join-Path $script:Work 'phoenix.distro'
     if ($script:WantPhoenix) { Download-Step $sPdl $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha }
@@ -1286,6 +1287,19 @@ function Say-Para([string]$Text) {
         elseif ($line) { $line += ' ' + $w } else { $line = $w }
     }
     if ($line) { Say "  $line" }
+}
+
+# What a dry run downloads (these files of Cinder's, and Discord's app when this run needs it), said
+# before it starts.
+function Dry-Downloads([object[]]$Files, [bool]$Phoenix = [bool]$script:WantPhoenix) {
+    if (-not $DryRun) { return }
+    $what = @()
+    $n = 0; foreach ($f in $Files) { if ($f) { $n += [long]$f.size } }
+    if ($n) { $what += "Cinder ($(Human $n))" }
+    if ($Phoenix) { $what += "Discord's app ($(if ($script:PickPhx.Size) { Human $script:PickPhx.Size } else { 'size unknown' }))" }
+    Say ''
+    Say "  Dry run: this downloads $($what -join ' and ') into a temporary folder,"
+    Say '  checks it and deletes it again. Nothing else on this system changes.'
 }
 
 # What will happen, in a few plain lines, before the one question.
@@ -1800,6 +1814,7 @@ function Update-OwnedPhoenix {
     }
     $b = Step "Set up Discord's new app"
     if (-not $script:PickPhx.Size) { $script:PickPhx.Size = Head-Size $script:PickPhx.Url }
+    Dry-Downloads @($app) $true
     Draw-Plan "Updating Discord's new app"
     $pkg = Join-Path $script:Work 'phoenix.distro'
     Download-Step $a $script:PickPhx.Url $pkg $script:PickPhx.Size $script:PickPhx.Sha
