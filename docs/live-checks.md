@@ -65,6 +65,8 @@ Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the
    alt joining and leaving the call are as loud as with the plugin off.
 2. At 50, each of them is clearly quieter. Write down each one: they go through four different hooks.
+   With a recording: the peak at 50 is half of the one at 100, at 25 a quarter. The ring's volume is
+   not measured yet; if its peak is a quarter at 50, change `for_ring` in its native.cpp.
 3. At 0, each of them is silent, and the ring still shows and can be answered.
 4. In the call at 0: the alt's voice, a soundboard sound and Go Live audio are as loud as before.
 5. Change the slider during a call: the next join or leave uses the new volume.
