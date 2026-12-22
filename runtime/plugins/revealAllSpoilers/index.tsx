@@ -51,7 +51,7 @@ const hasSpoiler = (m: any): boolean => SPOILER.test(m?.content ?? "")
 function reveal(messages: any[]) {
     const ids = messages.filter(m => m?.id && !revealed.has(m.id) && hasSpoiler(m)).map(m => m.id);
     if (!ids.length) return;
-    apply(new Set([...revealed, ...ids].slice(-LIMIT)));   // the oldest go first
+    apply(new Set([...new Set([...revealed, ...ids])].slice(-LIMIT)));   // the oldest go first
 }
 
 const forget = () => { if (revealed.size) apply(new Set()); };
@@ -65,7 +65,8 @@ export default definePlugin({
 
     onMessageClick(message: any, { id }: { id: string; }, event: any) {
         if (!event.ctrlKey || event.cinderKeys?.backspace) return;
-        reveal(event.shiftKey ? MessageStore.getMessages(id).toArray() : [message]);
+        // The store has a channel's last 100 messages: the clicked one can be older than that.
+        reveal(event.shiftKey ? [...MessageStore.getMessages(id).toArray(), message] : [message]);
     },
 
     contextMenus: {

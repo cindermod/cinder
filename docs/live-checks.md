@@ -50,7 +50,8 @@ the double click in 7. Not tried: 3, 6 and 8. Needs a patch map with `spoiler_is
 Windows, 2.0.101989. A test channel with messages with 0, 1 and 3 text spoilers, one with a spoiler over
 several lines, one with a spoiler in an embed, and an image marked as spoiler.
 1. Plugin on, Ctrl+click on the message with 3: all three open at once, no other message changes.
-2. Ctrl+Shift+click: the text spoilers of every loaded message open. The image stays hidden.
+2. Ctrl+Shift+click: the text spoilers of the channel's last 100 messages open (as many as Cinder keeps),
+   and those of the clicked message, also when it is older. The image stays hidden.
 3. Message menu on one that is still closed: "Reveal Spoilers" opens it. The item is missing on open
    ones and on messages without a spoiler.
 4. A plain click on a closed spoiler opens only that one, as before.

@@ -74,6 +74,20 @@ fresh();
 for (let i = 0; i < 1005; i++) { post(msg(String(5000 + i), "||s||")); click(String(5000 + i)); }
 check("at most 1000, the oldest go first", [given.length, given[0], given.at(-1)], [1000, "5005", "6004"]);
 
+fresh();
+const old = msg("300", "||old||"), clickFull = (m, keys) => C.messageClick(JSON.stringify(m), "1", JSON.stringify(keys));
+post(msg("7000", "||new||"));
+for (let i = 1; i < 101; i++) post(msg(String(7000 + i), "plain"));
+clickFull(old, { ctrl: true, shift: true });
+check("Ctrl+Shift+click: also when 101 newer messages came after it", given, ["300"]);
+fresh();
+post(msg("7200", "||newest||"));
+clickFull(old, { ctrl: true, shift: true });
+check("and the ones still in the store with it", given, ["7200", "300"]);
+fresh();
+clickFull(msg("7200", "||newest||"), { ctrl: true, shift: true });
+check("one that is in the store too: only once", given, ["7200"]);
+
 enabled.RevealAllSpoilers = false;
 C.sync();
 check("off: closed again", given, []);
