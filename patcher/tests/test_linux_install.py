@@ -138,6 +138,20 @@ def test_checkout_install_takes_over_from_the_one_line_installer():
         assert linux.load_conf(h.root)["source"] == linux.REPO
 
 
+def test_install_shows_the_full_command_outside_path():
+    messages, original = [], linux.log
+    with temp_home() as h:
+        os.environ["PATH"] = ""
+        try:
+            linux.log = messages.append
+            fake_install(h, checkout=False)
+        finally:
+            linux.log = original
+        command = linux.shlex.quote(linux.launcher_path(linux.load_conf(h.root)))
+        assert f"Run `{command}`" in messages[-1]
+        assert f"`{command} --doctor`" in messages[-1]
+
+
 def test_release_install_carries_the_scanner_and_no_venv():
     """The app folder has cinder-scan next to patcher/, the launcher runs linux.py with this Python,
     the old scanner's venv is gone, and the scan the install runs is linux.py --scan-only."""

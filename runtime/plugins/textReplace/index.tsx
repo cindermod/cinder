@@ -339,7 +339,7 @@ export function applyRules(content: string): string {
             const regex = stringToRegex(rule.find);
             content = content.replace(regex, rule.replace.replaceAll("\\n", "\n"));
         } catch (e) {
-            new Logger("TextReplace").error(`Invalid regex: ${rule.find}`);
+            new Logger("TextReplace").error("Invalid regex in a rule");
         }
     }
 
@@ -354,6 +354,7 @@ export default definePlugin({
     description: "Replace text in your messages. You can find pre-made rules in the #textreplace-rules channel in Vencord's Server",
     tags: ["Chat", "Customisation"],
     authors: [Devs.AutumnVN, Devs.TheKodeToad],
+    requires: ["message.send"],
     settings,
 
     start() {
