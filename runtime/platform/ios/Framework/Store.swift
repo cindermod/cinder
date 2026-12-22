@@ -34,6 +34,7 @@ public final class SettingsStore: @unchecked Sendable {
     var onSecret: ((String) -> Void)?
     private let isLocked: () -> Bool
     private var locked = false
+    private var broken = false
 
     public convenience init(defaults: UserDefaults) { self.init(defaults: defaults, secrets: Keychain()) }
 
@@ -167,6 +168,7 @@ public final class SettingsStore: @unchecked Sendable {
             root = [:]
             data = nil
             unsaved = [:]
+            broken = false
             changes += 1
         }
     }
@@ -192,11 +194,16 @@ public final class SettingsStore: @unchecked Sendable {
 
     func isOn(_ plugin: String, byDefault: Bool) -> Bool { value(plugin, "enabled") as? Bool ?? byDefault }
 
+    /// There are settings, but nobody can read them. Then a plugin that protects something counts as on.
+    var isBroken: Bool { stillLocked || lock.withLock { read(); return broken } }
+
     private func read() {
         let now = defaults.data(forKey: Self.key)
         guard now != data else { return }
         data = now
-        root = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let saved = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        broken = now != nil && saved == nil
+        root = saved ?? [:]
         changes += 1
         moveSecrets()
     }
@@ -204,6 +211,7 @@ public final class SettingsStore: @unchecked Sendable {
     private func save() {
         guard let new = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) else { return }
         data = new
+        broken = false
         changes += 1
         defaults.set(new, forKey: Self.key)
     }
