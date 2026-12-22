@@ -49,6 +49,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         hideAllActionSheets() { for (const s of sheets.splice(0)) s.root.unmount(); },
     };
     // Discord's TableRow draws what it is given; a Text needs a style it knows.
+    const ROW_ICON = { token: "TABLEROW_ICON" };   // the colour that a row gives its icon
     const VARIANT = /^(body|heading)-(xs|sm|md|lg|xl|xxl)\/(normal|medium|semibold)$/;
     const Text = ({ variant, children, ...rest }) => {
         if (!VARIANT.test(variant)) throw Error(`no text style ${variant}`);
@@ -74,9 +75,15 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         "Dispatcher.tsx": () => ({ default: { dispatch() { } } }),
         "utils/PlatformUtils.tsx": () => ({ isIOS: () => true }),
         [TOKENS]: () => ({ default: {
-            colors: Object.fromEntries(["BACKGROUND_SURFACE_HIGH", "BACKGROUND_SURFACE_HIGHEST"].map(c => [c, { token: c }])),
+            colors: Object.fromEntries(["BACKGROUND_SURFACE_HIGH", "BACKGROUND_SURFACE_HIGHEST", "INTERACTIVE_ICON_DEFAULT", "TEXT_FEEDBACK_CRITICAL", "TEXT_MUTED"].map(c => [c, { token: c }])),
             space: { PX_8: 8, PX_12: 12, PX_16: 16 }, radii: { md: 12 }, shadows: { SHADOW_HIGH: { shadowOpacity: 1 } } } }),
-        [STYLES]: () => ({ createStyles: styles => () => styles }),
+        [STYLES]: [() => ({ createStyles: styles => () => styles }), ["npm:slices"]],
+        // The colour of a token in the theme of now. d.theme is "dark" or "light".
+        "design/tokens/native/useToken.tsx": () => ({ useToken: t => { React.useState(0); return t && t.token ? `${self.theme}(${t.token})` : undefined; } }),
+        // react-native-svg reads SVG text. Nothing has used it yet; its neighbours must stay untouched.
+        "npm:svg": [() => ({ SvgAst: () => null, SvgXml: ({ xml, width, height }) => /^<svg [^]*<\/svg>$/.test(xml) ? jsx("Svg", { xml, width, height }) : null }),
+            ["b1", "b2", "b3", "b4", "b5", "b6", "npm:slices", "npm:react", "npm:jsx", "tags", "x"], "lazy"],
+        "npm:not-svg": [() => { log.push(["loaded the wrong one"]); return {}; }, ["b1", "b2", "b3", "b4", "b5", "b6", "other", "npm:react", "npm:jsx", "tags", "x"], "lazy"],
         "design/components/Icon/native/BaseIconImage.tsx": () => ({ BaseIconImage: host("IconImage") }),
         ...Object.fromEntries(ICON_NAMES.flatMap(name => [
             [`npm:asset-${name}`, () => ({ asset: name }), []],
@@ -98,7 +105,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         [`${SHEET}BottomSheetTitleHeader.native.tsx`]: [() => ({ BottomSheetTitleHeader: ({ title }) => jsx("Title", { children: title }) }),
             ["npm:slices", "npm:react", "npm:react-native", "npm:jsx", STYLES, TOKENS, "a", "b", "design/components/Text/native/Text.tsx", "c", TRACKER]],
         [`${TABLE}TableRow.native.tsx`]: () => ({ TableRow: host("Row") }),
-        [`${TABLE}TableRowIcon.native.tsx`]: () => ({ TableRowIcon: ({ IconComponent }) => IconComponent ? jsx(IconComponent, {}) : null }),
+        [`${TABLE}TableRowIcon.native.tsx`]: () => ({ TableRowIcon: ({ IconComponent }) => IconComponent ? jsx(IconComponent, { size: "md", color: ROW_ICON }) : null }),
         [`${TABLE}TableRowGroup.native.tsx`]: () => ({ TableRowGroup: host("Group") }),
         [`${TABLE}TableSwitchRow.native.tsx`]: () => ({ TableSwitchRow: host("Switch") }),
         [`${SHEET}ActionSheetRow.native.tsx`]: [r => {
@@ -221,7 +228,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     for (const p of lazy) { const f = files[p]; files[p] = [Array.isArray(f) ? f[0] : f, Array.isArray(f) ? f[1] : [], "lazy"]; }
 
     const self = {
-        files, log, sheets, channels: {}, selected: undefined, developer: true, roleSheet: "RoleItem", appState: null,
+        files, log, sheets, channels: {}, selected: undefined, developer: true, theme: "dark", roleSheet: "RoleItem", appState: null,
         async show(phone, path, props, key = path) {
             await actions.openLazy(Promise.resolve(phone.discord.r(path)), key, props);
             await phone.settle();

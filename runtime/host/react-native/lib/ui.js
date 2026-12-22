@@ -5,7 +5,7 @@
 const isReact = e => ["createElement", "cloneElement", "useState", "useEffect", "Component"].every(k => own(e, k));
 const isJsx = e => ["jsx", "jsxs", "Fragment"].every(k => own(e, k));
 const isReactNative = e => ["View", "Pressable", "Image", "AppState", "StyleSheet"].every(k => own(e, k));
-const isSvg = e => ["Svg", "SvgXml", "Path"].every(k => own(e, k));
+const isSvg = e => ["SvgXml", "SvgAst"].every(k => own(e, k));
 const isTracker = e => own(e, "fileFinishedImporting");
 let own;
 
@@ -30,6 +30,9 @@ const PARTS = {
     createStyles: [STYLES, "createStyles"],
     showUserProfile: ["modules/user_profile/native/showUserProfileActionSheet.tsx", "default", [null, null, "stores/RelationshipStore.tsx", null, "stores/UserStore.tsx", null, null, null, null, "modules/action_sheet/native/ActionSheetActionCreators.tsx", null, isTracker]],
 };
+// What the module of react-native-svg that reads SVG text depends on. Discord loads the package with the first
+// picture of its own that needs it.
+const SVG = [null, null, null, null, null, null, [STYLES, 0], isReact, isJsx, null, null];
 // Phoenix's names for icons that are called something else here.
 const SAME_ICON = { Code: "Embed", TextUser: "User", Checkmark: "CheckmarkLarge" };
 
@@ -49,8 +52,10 @@ function create(cinder) {
         get React() { return once("React", () => cinder.library(isReact)); },
         get RN() { return once("RN", () => cinder.library(isReactNative)); },
         part,
-        // What draws the source of an icon. undefined until Discord has loaded the package.
-        get SvgXml() { const svg = cinder.library(isSvg); return svg && cinder.value(svg, "SvgXml"); },
+        // What draws SVG text, and what gives the colour of a token in the theme of now (a hook). undefined when
+        // this Discord has none. lib/picture.js uses them.
+        get SvgXml() { return once("SvgXml", () => cinder.value(cinder.load(isSvg, SVG, 1), "SvgXml")); },
+        get useToken() { return once("useToken", () => cinder.value(cinder.find("design/tokens/native/useToken.tsx"), "useToken")); },
         h: (type, props, ...children) => self.React.createElement(type, props, ...children),
 
         // The component of an icon, by Phoenix's name ("Copy"). undefined when Discord has none of that name.
