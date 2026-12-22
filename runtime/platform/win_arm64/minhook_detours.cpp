@@ -31,13 +31,15 @@
 
 #include "detours.h"
 
+void vp_log(const char* fmt, ...);                // core/vpcore.cpp (the test has its own)
+
 namespace {
 
 constexpr size_t kPage = 0x1000;
 constexpr size_t kBlockSize = 0x10000;                       // one allocation granule
 constexpr size_t kHookPages = kBlockSize / kPage - 1;         // page 0: the cells
 constexpr size_t kMaxThreads = 4096;                          // more: the hook fails, nothing stopped
-constexpr ULONGLONG kPrepareMs = 2000;                        // phase A's budget (see patch())
+constexpr ULONGLONG kBudgetMs = 2000;                         // list and stop, per hook (see patch())
 #if defined(_M_ARM64)
 constexpr size_t kPatch = 4;                                  // one instruction: b gate
 constexpr int64_t kReach = (128ll << 20) - (int64_t)kBlockSize;
@@ -195,24 +197,47 @@ void patch_bytes(uint8_t* out, const uint8_t* target, const uint8_t* gate) {
 #endif
 }
 
-// Opens every other thread of the process into g_threads; their number, or -1 when there are more
-// than kMaxThreads (the hook then fails: nothing is stopped, nothing changed).
-int open_threads() {
+// Why open_threads() or the stopping failed; patch() logs it once the threads run again.
+enum class ListError { none, too_many, no_list, not_opened, over_budget, no_context };
+const char* list_error_text(ListError e) {
+    switch (e) {
+    case ListError::too_many: return "more threads than the list holds";
+    case ListError::no_list: return "the thread list could not be made";
+    case ListError::not_opened: return "a live thread could not be opened";
+    case ListError::over_budget: return "the time budget ran out";
+    case ListError::no_context: return "a stopped thread's context could not be read, and it is not ending";
+    default: return "none";
+    }
+}
+
+// Opens every other thread of the process into g_threads; their number, or -1 with *err set when
+// the list isn't complete (the hook then fails: nothing is stopped, nothing changed). Complete
+// means: the snapshot was made and read, every live thread of ours in it was opened (a thread that
+// ended since the snapshot is left out, as OpenThread can't find its id), at most kMaxThreads.
+int open_threads(ULONGLONG start, ListError* err) {
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
-    if (snap == INVALID_HANDLE_VALUE) return 0;
+    if (snap == INVALID_HANDLE_VALUE) { *err = ListError::no_list; return -1; }
     int n = 0;
-    bool too_many = false;
+    ListError e = ListError::none;
     THREADENTRY32 te{sizeof te};
     DWORD pid = GetCurrentProcessId(), me = GetCurrentThreadId();
-    for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
+    BOOL ok = Thread32First(snap, &te);
+    if (!ok) e = ListError::no_list;                          // there is always one thread: ours
+    for (; ok; ok = Thread32Next(snap, &te)) {
+        if (GetTickCount64() - start > kBudgetMs) { e = ListError::over_budget; break; }
         if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
-        if (n == (int)kMaxThreads) { too_many = true; break; }
-        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT, FALSE, te.th32ThreadID);
-        if (h) g_threads[n++] = h;
+        if (n == (int)kMaxThreads) { e = ListError::too_many; break; }
+        HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | SYNCHRONIZE, FALSE, te.th32ThreadID);
+        if (h) { g_threads[n++] = h; continue; }
+        if (GetLastError() == ERROR_INVALID_PARAMETER) continue;   // no such thread now: it has ended
+        e = ListError::not_opened;
+        break;
     }
+    if (e == ListError::none && !ok && GetLastError() != ERROR_NO_MORE_FILES) e = ListError::no_list;   // read to the end?
     CloseHandle(snap);
-    if (too_many) {
+    if (e != ListError::none) {
         for (int i = 0; i < n; i++) CloseHandle(g_threads[i]);
+        *err = e;
         return -1;
     }
     return n;
@@ -223,35 +248,50 @@ int open_threads() {
 // A. Everything that may allocate, take a lock or wait runs while every thread runs: the thread
 //    list (fixed array, at most kMaxThreads), and making the target's page writable while it stays
 //    executable (its other code keeps running). Writing the page's own bytes back to it makes the
-//    private copy of an image page now, not in phase B. Phase A is bounded by kPrepareMs: with a
-//    storm of threads the heap or the loader may make us wait; past the budget the hook fails, with
-//    nothing stopped or changed.
+//    private copy of an image page now, not in phase B. The list must be complete, or the hook
+//    fails with nothing stopped: no snapshot, a snapshot that can't be read to its end, a live
+//    thread that can't be opened, or more than kMaxThreads (open_threads()).
 // B. The threads are stopped, and nothing in this phase allocates, loads a module, takes a lock or
-//    waits on one: SuspendThread, GetThreadContext, the store, FlushInstructionCache and
-//    ResumeThread are system calls only, and the arrays are fixed. A stopped thread may hold the
-//    heap's or the loader's lock (a thread that is starting or ending holds the loader lock); as we
-//    take neither, we can't wait for it. Every thread stopped is resumed: there is no way out of
-//    the phase before the resume loop.
+//    waits on one: SuspendThread, GetThreadContext, a zero-timeout wait on a thread whose context
+//    can't be read, the store, FlushInstructionCache and ResumeThread are system calls only, and
+//    the arrays are fixed. A stopped thread may hold the heap's or the loader's lock (a thread that
+//    is starting or ending holds the loader lock); as we take neither, we can't wait for it. Every
+//    thread stopped is resumed: there is no way out of the phase before the resume loop.
 //    SuspendThread returns before the thread has really stopped (the request is queued); only
 //    GetThreadContext waits until it has. So the context of every stopped thread is read (into one
 //    CONTEXT on the stack) before anything is written, on ARM64 too, where it isn't needed for
 //    anything else: a thread still running on another core while its instruction changes under it
 //    is exactly what stopping them is for (on ARM64 a concurrently changed instruction may run as
 //    neither the old nor the new one, unless both are branches or NOPs, which a function's first
-//    instruction isn't).
-//    On ARM64 the patch is one aligned instruction, so no stopped thread can be halfway through it:
-//    nothing is moved. On x64 (test host only) a thread whose RIP is inside the 5 bytes makes the
-//    round end without writing; it is tried again, at most kRounds times.
-// C. The page's protection is set back, the handles closed.
+//    instruction isn't). When a context can't be read, the thread must have ended (its handle is
+//    signalled); otherwise it isn't proven stopped, so nothing is written, all are resumed and the
+//    round counts as failed.
+//    On ARM64 the patch is one aligned instruction (MH_CreateHook refuses a target that isn't
+//    4-byte aligned), so no stopped thread can be halfway through it: nothing is moved. On x64
+//    (test host only) a thread whose RIP is inside the 5 bytes makes the round end without
+//    writing; it is tried again, at most kRounds times.
+// C. The page's protection is set back and checked, the handles closed.
+//
+// Time: kBudgetMs counts from the start of the hook, for making the list and for stopping the
+// threads; it is looked at before each thread is opened, stopped or read. Past it, every thread
+// already stopped is resumed and the hook fails with nothing written. A single system call that
+// waits (the snapshot itself, one GetThreadContext) can't be cut short from here.
 //
 // Not closed: a thread created after phase A's snapshot isn't stopped, and may run the target's
-// first instruction on another core in the moment the store lands. It would have to be new (made
-// in the microseconds between the snapshot and the store) and reach exactly this function's first
-// instruction then; Cinder makes its hooks at start, before most of Phoenix's threads run its code.
-// What would happen: the old instruction (that one call isn't hooked), the new branch (it is), or,
-// as the architecture allows, something else for that one instruction, which could crash Discord.
-// Taking a second list while the threads are stopped would make the gap smaller still, but needs a
-// big buffer for NtQuerySystemInformation; not done.
+// first instruction on another core in the moment the store lands. The window is milliseconds,
+// not less: between the snapshot and the store come all of the system's threads in the snapshot,
+// opening each of ours, stopping each and waiting for each one's context. The hooks go in from
+// Cinder's own thread while Phoenix starts up beside it, when many threads are made, so a new
+// thread in the window is likely; what keeps the risk small is that it would also have to reach
+// exactly this function's first instruction at the moment of the store. What would happen: the
+// old instruction (that one call isn't hooked), the new branch (it is), or, as the architecture
+// allows, something else for that one instruction, which could crash Discord.
+// Today every hook on Windows ARM64 is made once at start (gateway_arm64_install and
+// http_arm64_install, before the plugins start). Once plugins' native code runs here, hooks are
+// made whenever a plugin is turned on, some on functions that run all the time, and the gap then
+// counts at any moment on hot code. Closing it is a condition for that port: in phase B, walk the
+// process's threads with NtGetNextThread (no buffer of ours), stop each one not yet held, and
+// repeat until a walk finds no new one, then write.
 //
 // The page being writable and executable for a moment: the other code in it keeps running, as
 // execute is never taken away. An image page is shared copy-on-write, so the first write gives
@@ -260,37 +300,50 @@ int open_threads() {
 // VirtualProtect on image code doesn't change the bitmap, so the functions in the page stay valid
 // targets. Where the process forbids writable code (Arbitrary Code Guard), VirtualProtect fails
 // and the hook fails with MH_ERROR_MEMORY_PROTECT, with nothing changed.
-MH_STATUS patch(uint8_t* target, const uint8_t* bytes) {
+//
+// *written tells whether the bytes are in. The result is MH_OK, or, with *written, the
+// protection couldn't be set back (logged; MH_ERROR_MEMORY_PROTECT), or, without, why not.
+MH_STATUS patch(uint8_t* target, const uint8_t* bytes, bool* written) {
     constexpr int kRounds = 3;
+    *written = false;
     const ULONGLONG start = GetTickCount64();
     uint8_t* page = (uint8_t*)((uintptr_t)target & ~(uintptr_t)(kPage - 1));
-    size_t span = (size_t)(target + kPatch - page) > kPage ? 2 * kPage : kPage;   // x64: may cross a page
-    DWORD old = 0;
-    if (!VirtualProtect(page, span, PAGE_EXECUTE_READWRITE, &old)) return MH_ERROR_MEMORY_PROTECT;
+    const int pages = (size_t)(target + kPatch - page) > kPage ? 2 : 1;           // x64: may cross a page
+    DWORD old[2] = {};
+    for (int p = 0; p < pages; p++)
+        if (!VirtualProtect(page + p * kPage, kPage, PAGE_EXECUTE_READWRITE, &old[p])) {
+            if (p) { DWORD was; VirtualProtect(page, kPage, old[0], &was); }
+            return MH_ERROR_MEMORY_PROTECT;
+        }
     for (size_t i = 0; i < kPatch; i++) ((volatile uint8_t*)target)[i] = target[i];   // private copy now
     MH_STATUS st = MH_UNKNOWN;
-    for (int round = 0; round < kRounds; round++) {
-        int n = open_threads();                                                   // phase A
-        if (n < 0) { st = MH_ERROR_MEMORY_ALLOC; break; }
-        if (GetTickCount64() - start > kPrepareMs) {
-            for (int i = 0; i < n; i++) CloseHandle(g_threads[i]);
-            st = MH_UNKNOWN;
-            break;
-        }
+    ListError why = ListError::none;
+    bool inside = false;
+    for (int round = 0; round < kRounds && !*written; round++) {
+        why = ListError::none;
+        inside = false;
+        int n = open_threads(start, &why);                                        // phase A
+        if (n < 0) { st = why == ListError::too_many ? MH_ERROR_MEMORY_ALLOC : MH_UNKNOWN; break; }
         int held = 0;                                                              // phase B
-        for (int i = 0; i < n; i++)
-            if (SuspendThread(g_threads[i]) != (DWORD)-1) g_held[held++] = g_threads[i];
-        bool inside = false;
+        for (int i = 0; i < n && why == ListError::none; i++) {
+            if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
+            if (SuspendThread(g_threads[i]) != (DWORD)-1) g_held[held++] = g_threads[i];   // else: it has ended
+        }
         alignas(16) CONTEXT ctx;
-        for (int i = 0; i < held; i++) {
+        for (int i = 0; i < held && why == ListError::none; i++) {
+            if (GetTickCount64() - start > kBudgetMs) { why = ListError::over_budget; break; }
             memset(&ctx, 0, sizeof ctx);
             ctx.ContextFlags = CONTEXT_CONTROL;
-            if (!GetThreadContext(g_held[i], &ctx)) continue;   // it is ending: it runs no user code
+            if (!GetThreadContext(g_held[i], &ctx)) {
+                if (WaitForSingleObject(g_held[i], 0) == WAIT_OBJECT_0) continue;   // ended: runs no code
+                why = ListError::no_context;
+                break;
+            }
 #if defined(_M_X64)
             if (ctx.Rip > (DWORD64)target && ctx.Rip < (DWORD64)target + kPatch) inside = true;
 #endif
         }
-        if (!inside) {
+        if (why == ListError::none && !inside) {
 #if defined(_M_ARM64)
             uint32_t insn;
             memcpy(&insn, bytes, 4);
@@ -299,13 +352,26 @@ MH_STATUS patch(uint8_t* target, const uint8_t* bytes) {
             memcpy(target, bytes, kPatch);
 #endif
             FlushInstructionCache(GetCurrentProcess(), target, kPatch);
+            *written = true;
+            st = MH_OK;
         }
         for (int i = 0; i < held; i++) ResumeThread(g_held[i]);
         for (int i = 0; i < n; i++) CloseHandle(g_threads[i]);                      // phase C
-        if (!inside) { st = MH_OK; break; }
-        Sleep(1);                                                                  // x64: let it leave
+        if (why == ListError::over_budget) break;
+        if (!*written) Sleep(1);                                                   // let it leave, or end
     }
-    VirtualProtect(page, span, old, &old);
+    for (int p = 0; p < pages; p++) {
+        DWORD was = 0;
+        if (!VirtualProtect(page + p * kPage, kPage, old[p], &was)) {
+            vp_log("hook layer: the protection of the page at %p could not be set back (error %lu): it stays "
+                   "writable and executable", (void*)(page + p * kPage), GetLastError());
+            if (*written) st = MH_ERROR_MEMORY_PROTECT;
+        }
+    }
+    if (!*written)
+        vp_log("hook layer: %p not patched: %s", (void*)target,
+               why != ListError::none ? list_error_text(why) : inside ? "a thread stayed inside the bytes to patch"
+                                                                      : "failed");
     return st;
 }
 
@@ -370,11 +436,13 @@ MH_STATUS remove_locked(void* target) {
     if (it == g_hooks.end()) return MH_ERROR_NOT_CREATED;
     Hook& h = it->second;
     set_cell(h.cell, h.real);                     // calls still in flight go to the trampoline
-    MH_STATUS st = patch((uint8_t*)h.target, h.saved);   // the original bytes back
-    if (st != MH_OK) return st;
+    h.enabled = false;                            // so it is, also if the bytes can't go back now
+    bool written = false;
+    MH_STATUS st = patch((uint8_t*)h.target, h.saved, &written);   // the original bytes back
+    if (!written) return st;
     set_cell(h.cell, h.target);                   // the gate (never freed) now reaches the target
     g_hooks.erase(it);
-    return MH_OK;
+    return st;                                    // MH_OK, or the page's protection not set back
 }
 
 }  // namespace
@@ -407,6 +475,9 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOrigina
     if (!g_init) return MH_ERROR_NOT_INITIALIZED;
     if (!pTarget || !pDetour || !executable(pTarget) || !executable(pDetour)) return MH_ERROR_NOT_EXECUTABLE;
     if (g_hooks.count(pTarget)) return MH_ERROR_ALREADY_CREATED;
+#if defined(_M_ARM64)
+    if ((uintptr_t)pTarget & 3) return MH_ERROR_UNSUPPORTED_FUNCTION;   // not an instruction: refused before anything is stopped
+#endif
     Hook h;
     h.target = pTarget;
     h.detour = pDetour;
@@ -414,11 +485,12 @@ MH_STATUS WINAPI MH_CreateHook(LPVOID pTarget, LPVOID pDetour, LPVOID* ppOrigina
     if (st != MH_OK) return st;
     uint8_t bytes[kPatch];
     patch_bytes(bytes, (uint8_t*)pTarget, (uint8_t*)h.gate);
-    st = patch((uint8_t*)pTarget, bytes);
-    if (st != MH_OK) return st;                   // the target unchanged; its page stays unused
+    bool written = false;
+    st = patch((uint8_t*)pTarget, bytes, &written);
+    if (!written) return st;                      // the target unchanged; its page stays unused
     if (ppOriginal) *ppOriginal = h.real;
-    g_hooks.emplace(pTarget, h);
-    return MH_OK;
+    g_hooks.emplace(pTarget, h);                  // in, disabled: MH_RemoveHook can take it out again
+    return st;                                    // MH_OK, or the page's protection not set back
 }
 
 MH_STATUS WINAPI MH_CreateHookApiEx(LPCWSTR pszModule, LPCSTR pszProcName, LPVOID pDetour, LPVOID* ppOriginal,

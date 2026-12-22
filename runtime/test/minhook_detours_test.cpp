@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <string_view>
+#include <cstdarg>
 #include <cstdio>
 #include <cstring>
 #include <thread>
@@ -14,6 +15,16 @@
 extern "C" LPVOID AllocateBuffer(LPVOID pOrigin);   // platform/win_arm64/minhook_detours.cpp
 
 static int g_fail = 0;
+
+// The hook layer's log (core/vpcore.cpp in Cinder): its lines are part of the test's output.
+void vp_log(const char* fmt, ...) {
+    va_list a;
+    va_start(a, fmt);
+    std::printf("log: ");
+    std::vprintf(fmt, a);
+    std::printf("\n");
+    va_end(a);
+}
 #define CHECK(c)                                                         \
     do {                                                                 \
         if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_fail++; } \
@@ -72,8 +83,10 @@ static uint8_t* make_targets(int n, int base) {
 }
 static int gen_detour() { return -1; }
 
-// Limits: no part of this test may run away. The whole program ends itself after
-// kWatchdogMs, whatever it is doing; each part with threads has its own deadline.
+// Limits: no part of this test may run away. Each part with threads has its own deadline, and a
+// watchdog thread ends the program after kWatchdogMs. The watchdog can't be relied on alone: while
+// a hook is made every other thread is stopped, the watchdog too, so a hang there is only ended
+// from outside. Run the test with a time and memory limit around it.
 constexpr DWORD kWatchdogMs = 30000;
 constexpr ULONGLONG kPartMs = 10000;
 static bool past(ULONGLONG start) { return GetTickCount64() - start > kPartMs; }
@@ -81,9 +94,7 @@ static bool past(ULONGLONG start) { return GetTickCount64() - start > kPartMs; }
 int main() {
     std::thread([] {
         Sleep(kWatchdogMs);
-        std::printf("minhook_detours_test: watchdog: still running after %lu ms, ended\n", (unsigned long)kWatchdogMs);
-        std::fflush(stdout);
-        ExitProcess(3);
+        TerminateProcess(GetCurrentProcess(), 3);   // no output: printf or ExitProcess could wait on a lock
     }).detach();
     CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, (void**)&g_add1_orig) == MH_ERROR_NOT_INITIALIZED);
     CHECK(MH_Initialize() == MH_OK);
@@ -96,6 +107,9 @@ int main() {
     CHECK(g_add1_orig(1) == 2);
     CHECK(MH_CreateHook((void*)add1, (void*)add1_detour, nullptr) == MH_ERROR_ALREADY_CREATED);
     CHECK(MH_CreateHook((void*)&g_data, (void*)add1_detour, nullptr) == MH_ERROR_NOT_EXECUTABLE);
+#if defined(_M_ARM64)
+    CHECK(MH_CreateHook((uint8_t*)add1 + 2, (void*)add1_detour, nullptr) == MH_ERROR_UNSUPPORTED_FUNCTION);   // not aligned
+#endif
     CHECK(MH_EnableHook((void*)twice) == MH_ERROR_NOT_CREATED);
 
     // enable / disable
@@ -177,7 +191,7 @@ int main() {
         uint8_t* targets = make_targets(kNew, 9000);
         CHECK(targets != nullptr);
         const ULONGLONG t0 = GetTickCount64();
-        std::atomic<bool> stop3{false};
+        std::atomic<bool> stop3{false}, spawning{true};
         std::atomic<int> started{0};
         std::thread spawner([&] {
             HANDLE live[kLive];
@@ -199,18 +213,21 @@ int main() {
                 started++;
                 reap(0);
             }
+            spawning = false;
             if (n) WaitForMultipleObjects((DWORD)n, live, TRUE, 2000);
             for (int i = 0; i < n; i++) CloseHandle(live[i]);
         });
         while (started == 0 && !past(t0)) std::this_thread::yield();
-        int made = 0, failed = 0;
+        int made = 0, failed = 0, during = 0;
         MH_STATUS last = MH_OK;
         for (int i = 0; targets && i < kNew && !past(t0); i++) {
             MH_STATUS st = MH_CreateHook(targets + i * 32, (void*)gen_detour, nullptr);
-            if (st == MH_OK) made++; else { failed++; last = st; }
+            if (st == MH_OK) { made++; if (spawning) during++; } else { failed++; last = st; }
         }
         stop3 = true;
         spawner.join();
+        std::printf("thread churn: %d of %d hooks made while threads were being started, %d threads started\n",
+                    during, kNew, started.load());
         if (failed) std::printf("thread churn: %d of %d hooks failed (last %s), %d threads started\n", failed, kNew,
                                 MH_StatusToString(last), started.load());
         CHECK(!past(t0));
