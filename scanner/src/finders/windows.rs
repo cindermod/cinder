@@ -17,11 +17,13 @@ use crate::patterns::{self, Tables};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, OnceLock};
 
+pub mod channel_click;
 pub mod chat;
 pub mod clicks;
 pub mod field_state;
 pub mod fields;
 pub mod gif;
+pub mod idle;
 pub mod links;
 pub mod lists;
 pub mod menu;
@@ -138,6 +140,7 @@ const LAST: &[Symbol] = &[
     ("message_requests_count", "lists", lists::symbol),
     ("typing_dots_anim", "chat", chat::symbol),
     ("typing_dots_anim_ret", "chat", chat::symbol),
+    ("channel_list_click", "chat", |s, _| channel_click::click(s)),
     ("composer_sticker_draft", "chat", chat::symbol),
     ("sound_play", "sounds", sounds::symbol),
     ("sound_send", "sounds", sounds::symbol),
@@ -158,6 +161,7 @@ const LAST: &[Symbol] = &[
     ("forum_default_layout", "lists", lists::symbol),
     ("forum_default_sort", "lists", lists::symbol),
     ("experiment_eval_bool", "system", system::symbol),
+    ("idle_timer_poll", "system", |s, _| Ok(idle::timer(s)?.poll)),
     ("modal_open", "modal", modal::symbol),
     ("modal_close", "modal", modal::symbol),
     ("client_mods_false", "data", modal::data_symbol),

@@ -2,7 +2,7 @@
 //! instruction that uses it, and the ones phxpatch.py works out from code (DERIVED_FIELDS), in the
 //! order Python writes them.
 use super::ui::{button, select, style_mut, switch, wndproc};
-use super::{calls_in, clicks, gateway_ws, has, net_symbol, paint_line, picture, plugins, ranked, settings, text_paint, themes, user_menu};
+use super::{calls_in, clicks, gateway_ws, has, idle, net_symbol, paint_line, picture, plugins, ranked, settings, text_paint, themes, user_menu};
 use crate::dis::Ins;
 use crate::finders::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::finders::{resolve, FieldFinder};
@@ -35,6 +35,7 @@ pub const FIELDS: &[FieldFinder] = &[
     (listeners, None),
     (|s| named(s, "window_modifiers", window_modifiers(s)), None),
     (|s| named(s, "spotify_poll_state", plugins::spotify_poll(s).map(|x| x.1)), None),
+    (|s| named(s, "idle_timer_ms", idle::timer(s).map(|t| t.off)), Some("system")),
     (|s| named(s, "text_run_size", text_run_size(s)), Some("text")),
     (|s| named(s, "text_paint_app", text_paint_app(s)), Some("text")),
     (|s| named(s, "render_image_shift", picture::shift(s)), None),
