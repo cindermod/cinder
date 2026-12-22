@@ -38,9 +38,15 @@ These are the steps behind those commands and how to try the result in Discord.
    with Cinder installed once with `./install-linux.sh --dev` so it loads the checkout's build, then
    restart `cinder`.
 5. **Turn it on.** Plugins start off (unless `enabledByDefault: true`): the "Cinder" row in
+<<<<<<< HEAD
    Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux some
-   hooks are not in yet (context menus, message decorations, the message box, toasts, ...: the README's
-   Linux section and `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
+   hooks are not in yet (context menus, message decorations, the message box, toasts, ...:
+   [Working on Cinder](development.md#linux) and `vpcore.log` list them), so a plugin using those runs but does nothing there for now.
+=======
+   Discord's User Settings (or Ctrl+Shift+F10), Plugins. Its settings are there too. On Linux, REST and
+   outgoing rewrites work. Check [Linux support](development.md#linux) and `vpcore.log`
+   before relying on context menus, slash commands or toasts.
+>>>>>>> origin/main
 6. **Debug it.** `console.log` and errors (with the plugin's name) go to `vpcore.log`:
    `%LOCALAPPDATA%\Cinder\vpcore.log` on Windows, `~/.local/share/cinder/vpcore.log` on Linux.
 
