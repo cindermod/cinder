@@ -608,15 +608,24 @@ def test_nobody_signs_publishes_or_lists_a_map_without_its_approval(tmp_path):
                    (a_map(t) | {"checks": {"ai": {"answer": "approved"}}}, "changed after")):
         path.write_text(json.dumps(m))
         with pytest.raises(PermissionError, match=why):
-            am.mp.sign_with_seed(str(path), seed, pub)
+            am.mp.sign_with_seed(str(path), seed, pub, unchecked=True)       # not even then
         assert json.loads(path.read_text())["signature"] is None and am.mp.write_index(str(tmp_path)) == []
         signed = m | {"signature": am.mp.pm.SIG_PREFIX + base64.b64encode(am.mp.ed25519.sign(seed, am.mp.pm.signing_bytes(m))).decode()}
         path.write_text(json.dumps(signed))
         assert why in mappublish.publishable(str(path), pub)[1]           # signed some other way: still not published
     for m in (good, a_map(t)):
         path.write_text(json.dumps(m))
-        am.mp.sign_with_seed(str(path), seed, pub)
+        am.mp.sign_with_seed(str(path), seed, pub, unchecked=True)           # a map with less in it than a real one
         assert mappublish.publishable(str(path), pub)[0] and len(am.mp.write_index(str(tmp_path))) == 1
+
+
+def test_an_approved_map_is_signed_by_hand_only():
+    import test_mapshape as shapes
+    m = mapai.mark(shapes.a_map(), "approved", "x", "fine")
+    name = "stable-linux-x64-2.0.100.json"
+    assert shapes.s.why_not(name, m, ai=True) is None and "checks" in shapes.s.why_not(name, m)
+    m["checks"]["ai"]["more"] = ["x"]
+    assert shapes.s.why_not(name, m, ai=True)
 
 
 # --- what a patch may be

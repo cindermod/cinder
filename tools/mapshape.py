@@ -44,11 +44,12 @@ def need(ok, why):
         raise No(why)
 
 
-def why_not(name, m, statuses=("verified-static",)):
+def why_not(name, m, statuses=("verified-static",), ai=False):
     """Why the map m from the file `name` isn't signed, in one sentence, or None when it may be. It never
-    raises, whatever m is, so that one bad map doesn't stop the others."""
+    raises, whatever m is, so that one bad map doesn't stop the others. ai: a map an AI helped with may have
+    its word in checks (the caller asks mapverify.ai_ok what it says); the signer that runs by itself refuses it."""
     try:
-        check(name, m, statuses)
+        check(name, m, statuses, ai)
     except No as e:
         return str(e)
     except Exception as e:                             # noqa: BLE001  (a form nobody thought of)
@@ -98,7 +99,7 @@ def runtime_names():
     return out
 
 
-def check(name, m, statuses=("verified-static",)):
+def check(name, m, statuses=("verified-static",), ai=False):
     """Raise No unless m may be signed as the file `name`."""
     need(isinstance(m, dict), "not a map")
     try:
@@ -123,13 +124,13 @@ def check(name, m, statuses=("verified-static",)):
     need(m["signature"] is None, "it has a signature already")
     text(m["cinder_min"], r"[0-9]{1,4}\.[0-9]{1,4}\.[0-9]{1,4}", "cinder_min")
     need("made" not in m or type(m["made"]) is int and 0 < m["made"] <= time.time() + 86400, "it was made in the future")
-    more = {"live"} if m["status"] != "verified-static" else set()
+    more = ({"live"} if m["status"] != "verified-static" else set()) | ({"ai"} if ai else set())
     need(isinstance(m["checks"], dict) and "static" in m["checks"] and set(m["checks"]) <= {"static", "scanner"} | more, "checks has other parts than it should")
     for key, v in m["checks"].items():
-        if key == "live":
+        if key in ("live", "ai"):
             need(isinstance(v, dict), "checks has a strange form")
-        for t in v.values() if key == "live" else [v]:
-            text(t, r"[ -~]{0,400}", "checks")
+        for t in v.values() if key in ("live", "ai") else [v]:
+            text(t, r"[ -~]{0,4000}", "checks")
     need(m["checks"]["static"].startswith("static gate passed: "), "the static check didn't pass")
 
     declared = set(cinder_symbols.declared(mapapply.FINDERS[d["platform"]]))
