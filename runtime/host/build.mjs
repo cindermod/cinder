@@ -35,20 +35,41 @@ async function bundleFolder(folder, first, last, options) {
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
 // none can: { name, what, needs, "message.send": [routes], "http.request": [...], "http.block": [...] }. It is in
 // plugins.json, and runtime() compares it with the plugin.
-const guards = Object.values(plugins).filter(p => p.protects).map(p => ({ needs: p.needs ?? [], ...p.protects }));
+// files: what it protects in messages is only their files, so one without never waits for it.
+const guards = Object.values(plugins).filter(p => p.protects).map(({ needs = [], protects: { name, what, words, ...on } }) =>
+    ({ name, what, needs, on, files: words.includes("file names") && !words.includes("message text") }));
+// The runtime says of a route that what protects there runs, not which plugin does.
+for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
+    if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/wanted.js)`);
 const MESSAGES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
-function protects(p) {
-    if (typeof p.protects !== "string" || !p.protects) return undefined;
-    const routes = Object.keys(p.httpRequest ?? {}), found = {
+// The plugin says what it protects in words of contract.json, and exactly that waits when it can't do its work. A word
+// that isn't there, or a plugin that does nothing for a word, never ships.
+export function protects(p) {
+    if (p.protects === undefined) return undefined;
+    const words = p.protects, wrong = text => { throw new Error(`${p.name}: protects ${text}`); };
+    if (!Array.isArray(words) || !words.length) wrong(`must be a list with some of: ${Object.keys(contract.protects).join(", ")}`);
+    const routes = Object.keys(p.httpRequest ?? {}), does = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
         "http.block": Object.keys(p.httpBlock ?? {}), "http.request": routes.filter(r => !MESSAGES.includes(r)),
     };
-    return { name: p.name, what: p.protects, ...Object.fromEntries(Object.entries(found).filter(([, list]) => list.length)) };
+    const on = {};
+    for (const word of words) {
+        if (!Object.hasOwn(contract.protects, word)) wrong(`"${word}", which contract.json doesn't have`);
+        let any = false;
+        for (const [feature, list] of Object.entries(contract.protects[word].on)) for (const route of list) {
+            if (!does[feature]?.includes(route)) continue;
+            any = true;
+            if (!(on[feature] ??= []).includes(route)) on[feature].push(route);
+        }
+        if (!any) wrong(`"${word}", but it does nothing for that`);
+    }
+    if ((p.onBeforeMessageSend || p.onBeforeMessageEdit) && !words.includes("message text")) wrong("something and changes texts: say \"message text\" too");
+    return { name: p.name, what: words.join(", "), words, ...on };
 }
 
-export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js";`,
+export const reactNative = () => bundleFolder("react-native", `import { start } from "./react-native/kernel.js"; import gate from "./react-native/always/gate.js";`,
     `const bridge = globalThis.__cinderHost; delete globalThis.__cinderHost;
-     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards)});`,
+     if (bridge) start(bridge, Object.fromEntries(Object.entries(features).filter(([id]) => !(bridge.without || []).includes(id))), ${JSON.stringify(guards)}, [gate]);`,
     { target: "es2017", supported: { "async-await": false } });
 
 const wrap = code => `(function (require, exports, module) {${code}\n})`;
@@ -105,7 +126,7 @@ export async function runtime(only) {
         if (guarded !== JSON.stringify(plugins[folder].protects)) throw new Error(`plugins.json: ${folder} needs "protects": ${guarded}`);
         // What can never run here isn't shipped.
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
-        return { folder, ...described.get(names[i]), verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also, note };
+        return { folder, ...described.get(names[i]), protects: plugins[folder].protects?.words, verdict, needs: hook ? [...needs, `hook.${hook}`] : needs, also, note };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });

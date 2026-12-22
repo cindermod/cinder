@@ -14,6 +14,7 @@ public final class SettingsStore: @unchecked Sendable {
     private var data: Data?
     private var root: [String: Any] = [:]
     private var changes = 1
+    private var broken = false
 
     public init(defaults: UserDefaults) {
         self.defaults = defaults
@@ -48,17 +49,23 @@ public final class SettingsStore: @unchecked Sendable {
 
     func isOn(_ plugin: String, byDefault: Bool) -> Bool { value(plugin, "enabled") as? Bool ?? byDefault }
 
+    /// There are settings, but nobody can read them. Then a plugin that protects something counts as on.
+    var isBroken: Bool { lock.withLock { read(); return broken } }
+
     private func read() {
         let now = defaults.data(forKey: Self.key)
         guard now != data else { return }
         data = now
-        root = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] } ?? [:]
+        let saved = now.flatMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        broken = now != nil && saved == nil
+        root = saved ?? [:]
         changes += 1
     }
 
     private func save() {
         guard let new = try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys]) else { return }
         data = new
+        broken = false
         changes += 1
         defaults.set(new, forKey: Self.key)
     }
