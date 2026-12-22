@@ -3,6 +3,7 @@
 // own file is linked in; the network, the clock, the window and Phoenix's paint are made up here.
 //   test\inline_images_test.cmd   (from runtime/)
 #include <windows.h>
+#include <process.h>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -142,6 +143,7 @@ static void all_free(const char* after) {
 }
 
 int main() {
+    setvbuf(stdout, nullptr, _IONBF, 0);   // what a run said is there even if it hangs
     CHECK(inline_icons_init(g_exe));
     all_free("the start");
 
@@ -236,5 +238,5 @@ int main() {
     CHECK(g_painted == 240);
     printf("inline_images_test: %d checks, %d failed, at most %zu at once\n", g_checks, g_fail, g_most);
     CHECK(g_most == 6);
-    return g_fail ? 1 : 0;
+    _exit(g_fail ? 1 : 0);   // a thread may still wait for the clock, which stands still
 }
