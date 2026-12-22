@@ -4,10 +4,11 @@
 // a promise for { status, body, text, ... }, which rejects with the same when Discord refuses. The sign-in is
 // added further in, where Cinder never looks. Of a request only its address, query and body are read.
 import { arrives, isOpen, kindOf, mayAsk, mayHaveSecrets, routeOf, split, splitList, stopped } from "../../routes.mjs";
-import { settle, uploaded } from "./filenames.js";
-import { note, offer } from "./note.js";
+import { endPass, mayPass, settle, uploaded } from "./filenames.js";
+import { question } from "./note.js";
 
 const PATH = "../discord_common/js/packages/http-utils/HTTPUtils.tsx";
+const SEND = "POST /channels/:id/messages", UPLOAD = "POST /channels/:id/attachments";
 const METHODS = { get: "GET", post: "POST", put: "PUT", patch: "PATCH", del: "DELETE" };
 export const plain = {};   // "GET" -> Discord's own function, which plugins don't see
 const parts = {};          // "block", "url", "request", "response" -> { cinder, wanted: Set, watched: Set, told }
@@ -104,6 +105,9 @@ function runs(name, route) {
         me.wait.add(look);
     });
 }
+// For message.send: whether what protects files runs, so a message can stay in the box before anything is uploaded. true or
+// false at once, or a promise while it may still be starting.
+export const filesRun = () => !!parts.request && (parts.request.runs.has(UPLOAD) || runs("request", UPLOAD));
 // JSON data, and not a form, a file or text.
 const isData = v => {
     if (!v || typeof v !== "object") return false;
@@ -132,10 +136,11 @@ function round() {
             const out = await ask(name, ...args(seen ? seen.text : ""));
             if (!out) return { none: true };
             if (out && out.cancel) return out;
-            if (out.body === undefined) return {};
+            const saw = out.saw || [];
+            if (out.body === undefined) return { saw };
             // An answer that makes no sense is none: nobody knows what a plugin protected in it.
             const body = seen && isData(out.body) && Array.isArray(out.body) === Array.isArray(data) ? seen.back ? seen.back(out.body) : out.body : undefined;
-            return body ? { body: Array.isArray(data) ? body : Object.assign({}, body, seen.kept) } : { none: true };
+            return body ? { saw, body: Array.isArray(data) ? body : Object.assign({}, body, seen.kept) } : { none: true };
         },
     };
 }
@@ -165,7 +170,7 @@ function wrap(method) {
         if (held && held.waits) return through(held, original, options, callback, rest);
         // Nobody holds it. The files in it have to be right all the same.
         const last = method === "GET" ? undefined : lastLook(method, options);
-        if (last && last.stop) return answered(last.stop, callback);
+        if (last && last.ask) return last.ask().then(yes => yes ? original.call(this, options, callback, ...rest) : answered(last.stop, callback));
         const result = original.call(this, last ? last.send : options, callback, ...rest);
         if (held && watches("response", held.route)) {
             const tell = r => { if (r && typeof r.status === "number") try { parts.response.cinder.post("response", held.route, held.asked, r.status, textOf(r), ""); } catch (e) { report("http"); } };
@@ -176,12 +181,13 @@ function wrap(method) {
 }
 // Right before a request leaves: every file in it has the name under which it was uploaded, whatever way it goes
 // (a message, a forum post, a command). undefined: there is nothing to say about it.
-const SEND = "POST /channels/:id/messages", UPLOAD = "POST /channels/:id/attachments";
+let asks = 0;
 function lastLook(method, options) {
     const url = typeof options === "string" ? options : options && options.url, body = options && options.body;
     if (typeof url !== "string" || !body) return undefined;
     const route = `${method} ${routeOf(url)}`;
     if (route === UPLOAD) return undefined;   // held by hold(), and remembered by through()
+    if (route === SEND) endPass(url.split("/")[2]);
     const guard = any.protectors(UPLOAD).find(g => g.files);
     let out;
     try { out = settle(body); } catch (e) { report("files"); out = { unknown: true }; }
@@ -189,8 +195,7 @@ function lastLook(method, options) {
         if (!guard || !isObject(body) && typeof body !== "string") return undefined;
         report(`held-${kindOf(route)}`);
         if (route === SEND) any.overdue("message.send");
-        offer(any, guard, any.whyNot(guard) || "unknown");
-        return { stop: stopped(route) };
+        return { stop: stopped(route), ask: () => question(any, guard, "unknown", `${++asks}`).then(a => { if (a === "anyway") report(`anyway-${kindOf(route)}`); return a === "anyway"; }) };
     }
     if (out.body === body) return undefined;
     report("name-set");
@@ -213,11 +218,13 @@ function hold(method, options) {
     const asked = query ? given.url + (given.url.includes("?") ? "&" : "?") + query : given.url;
     if (watches("block", route)) parts.block.cinder.post("block", route, asked);
     if (watches("request", route)) parts.request.cinder.post("request", route, asked, (isData(given.body) && split(given.body) || { text: "" }).text, "");
-    return { method, given, route, asked, waits, protectors };
+    return { method, given, route, asked, waits };
 }
 
 // What the plugins made of a request before it is sent: { stop } or { send, path, cut }.
-async function decide({ method, given, route, asked, protectors }) {
+async function decide({ method, given, route, asked }) {
+    // As the user has it now: something may have been switched while this waited.
+    const protectors = any.protectors(route);
     for (const guard of protectors) {
         let why = any.whyNot(guard);
         for (const name of ["block", "request"]) if (!why && (guard.on[`http.${name}`] || []).includes(route) && !await runs(name, route)) why = any.whyNot(guard) || "idle";
@@ -225,12 +232,14 @@ async function decide({ method, given, route, asked, protectors }) {
         if (why && any.protectors(route).some(g => g.name === guard.name)) { report(`${why}-${kindOf(route)}`); return { stop: stopped(route), guard, why }; }
     }
     const now = round(), { ask, askBody } = now;
-    // Nothing goes out without what a plugin protects in it. why, for diagnostics: no answer, or a body nobody can read.
-    const held = why => { report(`${why}-${kindOf(route)}`); return { stop: stopped(route), note: true }; };
+    // Nothing goes out without what a plugin protects in it. why: "silent" when there was no answer, "unread" when nobody
+    // can read the body, "idle" when there was one, but not from that plugin.
+    const guard = protectors[0], held = why => { report(`${why}-${kindOf(route)}`); return { stop: stopped(route), guard, why: why === "unread" ? "idle" : why }; };
+    const missed = (name, out) => protectors.some(g => (g.on[`http.${name}`] || []).includes(route) && !(out.saw || []).includes(g.name));
     if (wants("block", route)) {
         const stop = await ask("block", route, asked);
         if (stop && typeof stop.status === "number") return { stop };
-        if (!stop && guards("block", route)) return held("unanswered");
+        if (guards("block", route) && (!stop || missed("block", stop))) return held(stop ? "idle" : "silent");
     }
     let send = given, path = asked, cut;
     if (method === "GET" && wants("url", route)) {
@@ -247,8 +256,8 @@ async function decide({ method, given, route, asked, protectors }) {
         // The plugins can't see what is in it, so none can protect it.
         if (body !== undefined && body !== null && !seen && guards("request", route)) return held("unread");
         const out = await askBody("request", body, text => [route, path, text, path === asked ? "" : asked], seen);
-        if (out.cancel) return { stop: out.cancel };
-        if (out.none && guards("request", route)) return held("unanswered");
+        if (out.cancel) return out.failed && guards("request", route) ? held("failed") : { stop: out.cancel };
+        if (guards("request", route) && (out.none || missed("request", out))) return held(out.none ? "silent" : "idle");
         if (out.body) send = Object.assign({}, send, { body: out.body });
     }
     return { send, path, cut };
@@ -256,16 +265,26 @@ async function decide({ method, given, route, asked, protectors }) {
 
 async function through(held, original, options, callback, rest) {
     const { method, route, asked } = held;
+    const channel = held.given.url.split("/")[2], names = () => held.given.body && Array.isArray(held.given.body.files) ? held.given.body.files.map(f => f && f.filename) : [];
     let todo;
-    try { todo = await decide(held); } catch (e) {
-        report("http");
-        todo = any.protectors(route).length ? { stop: stopped(route), note: true } : { send: held.given, path: asked };
+    for (;;) {
+        // The user has said that this message goes out as it is, and its files with it.
+        if (route === UPLOAD && mayPass(channel, names())) { todo = { send: held.given, path: asked }; break; }
+        try { todo = await decide(held); } catch (e) {
+            report("http");
+            const guard = any.protectors(route)[0];
+            todo = guard ? { stop: stopped(route), guard, why: "silent" } : { send: held.given, path: asked };
+        }
+        // Nobody has to know about a request that Discord makes by itself, such as the one for typing.
+        if (!todo.guard || arrives(route)) break;
+        report(`held-${kindOf(route)}`);
+        const answer = await question(any, todo.guard, todo.why, `${route} ${channel}`);
+        if (answer === "no") break;
+        if (answer === "anyway") { report(`anyway-${kindOf(route)}`); todo = { send: held.given, path: asked }; break; }
     }
     if (todo.stop) {
-        // Nobody has to know about a request that Discord makes by itself, such as the one for typing.
-        if (!arrives(route)) { if (todo.guard) offer(any, todo.guard, todo.why); else if (todo.note) note(any); }
-        // Held: what the user did doesn't happen. Blocked: a plugin wants that, or nobody notices.
-        report(`${(todo.guard || todo.note) && !arrives(route) ? "held" : "blocked"}-${kindOf(route)}`);
+        // Blocked: a plugin wants that, or nobody notices. What the user did and what is held is counted above.
+        if (!todo.guard || arrives(route)) report(`blocked-${kindOf(route)}`);
         return answered(todo.stop, callback);
     }
     const { path, cut } = todo;
@@ -279,8 +298,8 @@ async function through(held, original, options, callback, rest) {
         };
     } else {
         const last = lastLook(method, send);
-        if (last && last.stop) return answered(last.stop, callback);
-        if (last) send = last.send;
+        if (last && last.ask && !await last.ask()) return answered(last.stop, callback);
+        if (last && last.send) send = last.send;
     }
     const wanted = wants("response", route);
     // Changes an answer before Discord sees it. Discord can take it twice, as a callback and as a promise.

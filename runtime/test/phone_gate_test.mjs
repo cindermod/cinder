@@ -3,6 +3,7 @@
 import { startPhone } from "./phone.mjs";
 import { makeDiscord } from "./phone_discord.mjs";
 import { api, http, PATH, placed, uploader } from "./phone_http.mjs";
+import { protects } from "../host/build.mjs";
 import { check, done, ok } from "./harness.mjs";
 
 const ACTIONS = "actions/MessageActionCreators.tsx", CHAT = "modules/chat_input/native/ChatInput.tsx";
@@ -11,7 +12,7 @@ const MINE = "Anna passport.png", LEAK = /anna.?passport/i;
 const spin = async (p, n = 16) => { for (let i = 0; i < n; i++) { await p.settle(); await new Promise(r => setImmediate(r)); } };
 
 async function begin({ upload = {}, plugins = PROTECTORS, settings, files = {}, ...options } = {}) {
-    const server = api(placed), up = uploader(upload), d = makeDiscord();
+    const server = api(s => { const r = placed(s); return server.reply && /attachments$/.test(s.url) ? server.reply(r) : r; }), up = uploader(upload), d = makeDiscord();
     const p = await startPhone({ plugins, settings: { SilentTyping: { isEnabled: true }, ...settings }, ...options,
         discord: { ...d.files, ...server.modules, ...up.modules, [CHAT]: [() => ({ chatInputHandleSendText() { } }), [ACTIONS]], ...files } });
     // Whatever is asked for: until it is over. ms: the time that passes for what waits.
@@ -32,6 +33,8 @@ async function begin({ upload = {}, plugins = PROTECTORS, settings, files = {}, 
         file: async (file = up.file(MINE), content = "look", more) => { await end(up.choose("1", file)); return end(actions().sendMessage("1", { content }, true, { attachmentsToUpload: [file], ...more })); },
         text: content => end(actions().sendMessage("1", { content }, true, {})),
         edit: content => end(actions().editMessage("1", "5", { content })),
+        // The user's answer to the question that is open.
+        answer: async text => { d.alerts.at(-1).buttons.find(x => x.text === text).onPress(); await spin(p, 40); },
         // What got out that shouldn't have.
         leaks: () => server.sent.flatMap(s => [
             ...LEAK.test(JSON.stringify([s.url, s.body]) ?? "") ? [`name in ${s.url}`] : [], ...s.url.endsWith("/typing") ? ["typing"] : [],
@@ -58,8 +61,8 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         check(`${what}: nothing gets out, a text and an edit do`, state(b), NONE);
         const needed = without.includes("http.request");
         check(`${what}: ${needed ? "the user is told why the file wasn't sent" : "the file is sent, under another name"}`,
-            [b.d.alerts.map(a => [a.title, /AnonymiseFileNames protects file names, but it can't work right now/.test(a.text), a.buttons.map(x => x.text)]), b.names().length],
-            needed ? [[["Not sent", true, ["Switch it off", "Not now"]]], 0] : [[], 1]);
+            [b.d.alerts.map(a => [a.title, /AnonymiseFileNames is on and protects file names, but a part of Cinder/.test(a.text), a.buttons.map(x => x.text)]), b.names().length],
+            needed ? [[["Not sent yet", true, ["Try again", "Send anyway", "Not now"]]], 0] : [[], 1]);
         // The way out.
         for (const name of NAMES) b.p.setPlugin(name, false);
         await spin(b.p);
@@ -68,13 +71,6 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         await b.file(b.up.file(MINE), "now");
         check(`${what}: once they are off, everything goes out`, [b.leaks().sort(), b.contents()], [["name in /channels/1/attachments", "name in /channels/1/messages", "typing"], ["now"]]);
     }
-    // "Switch it off" in the dialog does that, also when no crash is the reason.
-    const b = await begin({ without: ["http.request"] });
-    await b.file();
-    b.d.alerts[0].buttons.find(x => x.text === "Switch it off").onPress();
-    await spin(b.p);
-    await b.file(b.up.file(MINE), "again");
-    check("switched off in the dialog: it goes out", b.contents(), ["again"]);
 }
 {   // ---- 2. on for the user, but it doesn't run ----
     // The runtime has said what runs, and these plugins aren't in it.
@@ -99,10 +95,9 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     await everything(crashed);
     check("off after a crash: nothing gets out", state(crashed), NONE);
     const { buttons } = crashed.d.alerts[0];
-    check("the dialog", buttons.map(x => x.text), ["Try again", "Switch it off", "Not now"]);
-    buttons[0].onPress();
-    await crashed.file(crashed.up.file(MINE), "again");
-    check("tried again, at once: under another name", [crashed.contents().includes("again"), crashed.leaks()], [true, []]);
+    check("the dialog", buttons.map(x => x.text), ["Try again", "Send anyway", "Switch it off", "Not now"]);
+    await crashed.answer("Try again");
+    check("tried again: it goes out by itself, under another name", [crashed.contents().includes("look"), crashed.names().length, crashed.leaks()], [true, 1, []]);
     // The runtime dies in between.
     const dead = await begin();
     dead.p.host.from = () => { throw Error("dead"); };
@@ -112,6 +107,78 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     gone.p.host.from = () => undefined;
     await everything(gone);
     check("or never answers", state(gone), NONE);
+}
+{   // ---- the user's answers ----
+    const states = { "a part is missing": { without: ["http.request"] }, "off after a crash": { crashed: NAMES }, "it never started": { plugins: [], bridge: { isOn: name => name === "Cinder" || NAMES.includes(name) } } };
+    for (const [what, options] of Object.entries(states)) {
+        const b = await begin(options), next = b.up.file("Anna passport 2.png");
+        await b.file(b.up.file(MINE), "omw :)");
+        check(`${what}: one question`, [b.d.alerts.length, b.leaks()], [1, []]);
+        await b.answer("Send anyway");
+        check(`${what}: "Send anyway" sends this one, as it was typed, without a second question`, [b.contents(), b.names(), b.d.alerts.length], [["omw :)"], [MINE], 1]);
+        // The next one is another matter.
+        b.server.sent.length = 0;
+        check(`${what}: another file of the same name isn't covered by it`, [await b.end(b.up.upload("1", b.up.file(MINE))), b.leaks(), b.d.alerts.length], ["waits", [], 2]);
+        await b.answer("Not now");
+        b.d.alerts.pop();
+        await b.file(next, "next");
+        check(`${what}: the next one waits again`, [b.leaks(), b.d.alerts.length], [[], 2]);
+        await b.answer("Not now");
+        check(`${what}: "Not now" sends nothing`, b.server.sent.filter(s => s.body?.content === "next" || s.body?.files), []);
+        // Uploaded as soon as it is chosen: that is what waits then.
+        const e = await begin({ ...options, upload: { early: true } }), file = e.up.file(MINE);
+        await e.end(e.up.choose("1", file));
+        check(`${what}, uploaded when chosen: asked at once`, [e.d.alerts.length, e.server.sent], [1, []]);
+        await e.answer("Send anyway");
+        await e.file(file, "omw :)");
+        check(`${what}, uploaded when chosen: the answer counts for its message too`, [e.contents(), e.names(), e.d.alerts.length], [["omw :)"], [MINE], 1]);
+    }
+    const b = await begin({ crashed: NAMES });
+    await b.file();
+    await b.answer("Switch it off");
+    check("switched off: it goes out as it is", [b.contents(), b.names()], [["look"], [MINE]]);
+    // The runtime comes back in between.
+    const c = await begin(), from = c.p.host.from;
+    c.p.host.from = () => undefined;
+    await c.file();
+    check("no answer: it waits", [c.contents(), c.d.alerts.length], [[], 1]);
+    c.p.host.from = from;
+    await c.answer("Try again");
+    check("then it goes out, protected", [c.contents(), c.leaks()], [["look"], []]);
+}
+{   // ---- an answer that proves nothing: the plugin was never asked ----
+    const b = await begin();
+    for (const p of b.p.C.plugins) if (NAMES.includes(p.name)) { p.httpBlock = undefined; p.httpRequest = undefined; }
+    await everything(b);
+    check("the runtime answers, but nobody asked the plugins", state(b), NONE);
+    const c = await begin(), http = c.p.C.http;
+    c.p.C.http = (key, ...a) => { c.p.C.saw().length; return key.startsWith("res:") ? http(key, ...a) : ""; };
+    await everything(c);
+    check("nor when the core loses it", state(c), NONE);
+    // A plugin that has seen it, and leaves it alone, is no reason to wait.
+    const left = await begin({ settings: { AnonymiseFileNames: { anonymiseByDefault: false }, SilentTyping: { isEnabled: false } } });
+    await left.file();
+    await left.typing();
+    check("a plugin that wants it to go out", [left.names(), left.d.alerts, left.leaks().includes("typing")], [[MINE], [], true]);
+}
+{   // ---- places without ids, and in another order ----
+    for (const [what, change] of [["no ids, the other way round", l => l.map(({ upload_filename }) => ({ upload_filename })).reverse()], ["other ids", l => l.map((x, i) => ({ ...x, id: 90 + i })).reverse()]]) {
+        const b = await begin();
+        const files = ["Anna passport.png", "Anna passport.pdf"].map((filename, i) => ({ id: String(i), filename }));
+        const HTTP = b.p.discord.r(PATH);
+        b.server.reply = r => ({ ...r, body: { attachments: change(r.body.attachments) } });
+        let places;
+        await b.end(HTTP.HTTP.post({ url: "/channels/1/attachments", body: { files } }).then(r => { places = r.body.attachments; }));
+        await b.post("/channels/1/messages", { content: "x", attachments: places.map((x, i) => ({ id: String(i), filename: MINE, uploaded_filename: x.upload_filename })) });
+        check(`${what}: each file has the name of its place`, [b.names().map((n, i) => places[i].upload_filename.endsWith(n)), b.leaks()], [[true, true], []]);
+    }
+}
+{   // ---- what a plugin may say that it protects ----
+    const make = more => ({ name: "X", protects: ["file names"], httpRequest: { "POST /channels/:id/attachments": () => { } }, ...more });
+    const words = (what, plugin) => { try { return protects(plugin) && "fine"; } catch (e) { return e.message; } };
+    check("one of the fixed words", words("", make()), "fine");
+    for (const [what, more] of [["no list", { protects: "file names" }], ["an empty one", { protects: [] }], ["an unknown word", { protects: ["secrets"] }], ["one it does nothing for", { protects: ["file names", "typing"] }], ["changes texts and doesn't say so", { onBeforeMessageSend() { } }]])
+        ok(`${what}: never ships`, /^X: protects /.test(words("", make(more))));
 }
 {   // ---- 3. Discord has renamed something ----
     const b = await begin({ upload: { renamed: true } });
@@ -145,11 +212,13 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
         const [url, body] = make(b.up.payload([f]));
         check(`${what}${own ? ", named from another field" : ""}: sent, under the name it was uploaded under`, [await b.post(url, body), b.leaks(), b.names().filter(n => n !== "there already.png").every(n => n === b.server.sent[0].body.files[0].filename)], [200, [], true]);
         const [url2, body2] = make([{ id: "0", filename: MINE, uploaded_filename: "0c5e/never_seen.png" }]);
-        check(`${what}: an upload that Cinder didn't see isn't sent`, [await b.post(url2, body2), b.leaks(), b.d.alerts.map(a => a.title)], [403, [], ["Not sent"]]);
+        check(`${what}: an upload that Cinder didn't see isn't sent`, [await b.post(url2, body2), b.leaks(), b.d.alerts.map(a => [a.title, a.buttons.map(x => x.text)])], ["waits", [], [["Not sent yet", ["Send anyway", "Not now"]]]]);
+        await b.answer("Not now");
+        check(`${what}: nor after "Not now"`, [b.server.sent.length, b.leaks()], [2, []]);
     }
     const b = await begin();
-    check("a form with a file", [await b.post("/channels/1/messages", { _parts: [["files[0]", { uri: "file:///x", name: MINE, type: "image/png" }]] }), b.leaks()], [403, []]);
-    check("a body that is text already", [await b.post("/channels/1/messages", JSON.stringify({ attachments: [{ id: "0", filename: MINE }] })), b.leaks()], [403, []]);
+    check("a form with a file", [await b.post("/channels/1/messages", { _parts: [["files[0]", { uri: "file:///x", name: MINE, type: "image/png" }]] }), b.leaks()], ["waits", []]);
+    check("a body that is text already", [await b.post("/channels/1/messages", JSON.stringify({ attachments: [{ id: "0", filename: MINE }] })), b.leaks()], ["waits", []]);
     b.d.alerts.length = 0;
     check("an old file, no file, no JSON", [await b.post("/channels/1/messages", { attachments: [{ id: "123456789012345678", filename: "old.png" }] }), await b.post("/guilds/1/roles", { name: "attachments" }), await b.post("/x", "plain text"), b.d.alerts], [200, 200, 200, []]);
     // Discord's answer to an upload, in another order.

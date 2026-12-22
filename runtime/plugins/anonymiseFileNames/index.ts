@@ -110,7 +110,7 @@ export default definePlugin({
     settings,
     // Runs before slow plugins (Translate), and a message is never sent without it where the host
     // can stop it (js/cinder.js "answers that come later").
-    protects: "file names",
+    protects: ["file names"],
 
     httpRequest: {
         "POST /channels/:id/attachments"(body, { path }) {
