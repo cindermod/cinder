@@ -794,7 +794,7 @@ final class InstallerView: FlippedView {
                 : "!Discord is not installed for this Mac user. Install it from discord.com, open it once, then run this again.")
             return
         }
-        if !install && !confirm(purge ? "Uninstall Cinder and delete all its data?\n\nThis deletes the folder \(cinderHome): settings, plugins, themes, plugin data and logs. Move files of your own out of it first."
+        if !install && !confirm(purge ? "Uninstall Cinder and delete all its data?\n\nThis deletes the settings, plugins, themes, plugin data and logs in \(cinderHome). Other files of yours in it stay."
                                       : "Uninstall Cinder? Your settings, plugins, themes and plugin data stay in \(cinderHome).", ok: "Uninstall") { return }
         if !cinderDiscordPids().isEmpty {
             if !confirm("Discord is running with Cinder. It has to be closed to continue.\n\nClose it now?", ok: "Close Discord") { return }
