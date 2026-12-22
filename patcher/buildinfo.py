@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import hashlib, json, logging, os, re, sys
+import hashlib, json, logging, logging.handlers, os, re, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
@@ -22,21 +22,52 @@ DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") i
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
                  "anchor_rules.py", "native_anchors.py")
 
-# What never goes into a log, because people share it when they ask for help: the user's name in a path, what a
-# discord:// link opens, and ids. The same for the runtime's log: runtime/core/log_clean.h.
-_PRIVATE = [(re.compile(p), r) for p, r in (
-    (r'(?i)(\\users\\+)[^\\/:"<>|\r\n]+', r"\1~"),
-    (r'(:/Users/)[^\\/:"<>|\r\n]+', r"\1~"),   # C:/Users/John Smith; no spaces on a Mac or Linux
-    (r'(/Users/|/home/)[^\\/:"<>|\s]+', r"\1~"),
-    (r"""(discord://)[^\s"'<>)]+""", r"\1..."),
-    (r"(?<![\d.])[1-9]\d{15,}", ":id"),
-)]
+# What never goes into a log, because people share it when they ask for help: everything after the site in an address,
+# the user's name in a path, and ids. The same as runtime/core/log_clean.h, with the same cases: runtime/test/log_cases.json.
+_ADDRESS = re.compile(r'''(?i:(?<=[a-z0-9+.-][a-z0-9])(?::(?:\\*/){2}([^\s"<>`]*)|(%(?:25)*3a(?:%(?:25)*2f){2})[^\s"<>`]*))''')
+_SITE = re.compile(r"(?:[^/?#\\]*@)?([A-Za-z0-9_.-]*(?::[0-9]+)?)")
+_FOLDERS = (
+    # C:\Users\Anna Andersson, C:/users/..., /c/Users/...: a name can have spaces there.
+    re.compile(r'(?i)((?:(?:(?<=:)|(?<=[/\\][a-z]))[/\\]+users[/\\]+|\\[/\\]*users[/\\]+|/[/\\]*users\\[/\\]*))[^\\/:"<>|\r\n]+'),
+    # Discord has routes that begin with /users/, so without a drive only with a capital.
+    re.compile(r'(/+Users/+|/+home/+)[^\\/:"<>|\s]+'))
+_ID = re.compile(r"(?<!\d)(?<!\d\.)[1-9]\d{15,}")
+
+
+def _site(m):
+    if m[2]:
+        return m[2]   # an address inside another one
+    rest = m[1]
+    return m[0][:len(m[0]) - len(rest)] + _SITE.match(rest)[1]
 
 
 def clean_log(text):
-    for pattern, to in _PRIVATE:
-        text = pattern.sub(to, text)
-    return text
+    text = _ADDRESS.sub(_site, text)
+    for folder in _FOLDERS:
+        text = folder.sub(r"\1~", text)
+    return _ID.sub(":id", text)
+
+
+# The first line of every log. Its number goes up when more is taken out than before: a log that begins with another line
+# is started again, so that the line is true for all of it (cinder_log_note in log_clean.h, install.sh, install.ps1).
+LOG_NOTE = "Cinder's log (2). "
+LOG_FIRST = LOG_NOTE + "No names, texts, links or ids\n"
+
+
+def restart_old_logs(home):
+    """Empties every log in Cinder's folder that is from before, whoever writes it, with the older half of each."""
+    for folder in ("", "ptb", "canary"):
+        for name in ("vpcore", "cinder", "launcher", "redirect", "install"):
+            for end in (".log", ".log.1"):
+                path = os.path.join(home, folder, name + end)
+                try:
+                    with open(path, "rb") as f:
+                        old = f.readline(200)
+                    if old and not old.startswith(LOG_NOTE.encode()):
+                        with open(path, "wb") as f:
+                            f.write(LOG_FIRST.encode())
+                except OSError:
+                    pass   # there is none, or it is being written
 
 
 class LogFormatter(logging.Formatter):
@@ -44,17 +75,17 @@ class LogFormatter(logging.Formatter):
         return clean_log(super().format(record))   # with the traceback
 
 
-class CleanStream:
-    """A stream whose text goes into a log (linux.py's stderr when the launcher runs it)."""
-    def __init__(self, stream):
-        self._stream = stream
+class LogFile(logging.handlers.RotatingFileHandler):
+    """A log of Cinder's: cleaned, and with its first line, also after the old half was put aside."""
+    def __init__(self, path):
+        super().__init__(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
+        self.setFormatter(LogFormatter("%(asctime)s %(levelname)s %(message)s"))
 
-    def write(self, text):
-        self._stream.write(clean_log(text))
-        return len(text)
-
-    def __getattr__(self, name):
-        return getattr(self._stream, name)
+    def _open(self):
+        stream = super()._open()
+        if os.fstat(stream.fileno()).st_size == 0:
+            stream.write(LOG_FIRST)
+        return stream
 
 
 _VERSION_RE = re.compile(r"phoenix-(\d+)\.(\d+)\.(\d+)")
@@ -165,3 +196,9 @@ def patcher_hash(root=HERE, names=PATCHER_FILES):
         with open(os.path.join(root, name), "rb") as f:
             h.update(f.read())
     return h.hexdigest()
+
+
+if __name__ == "__main__":   # the launcher on Linux (linux.py): buildinfo.py FOLDER <a log of its own >>launcher.log
+    restart_old_logs(sys.argv[1])
+    sys.stdin.reconfigure(errors="replace")
+    sys.stdout.write(clean_log(sys.stdin.read()))

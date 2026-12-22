@@ -773,9 +773,13 @@ LAUNCHER = """#!/bin/sh
 data={data}
 py={python}
 cli={cli}
+clean={clean}
 bin={phoenix}
 so={runtime}
 rt="$data/runtime"
+# What a helper says goes into launcher.log when it is done, in whole lines and without what nobody should share
+# (patcher/buildinfo.py): people send that log when they ask for help.
+say() {{ "$py" "$clean" "$data" <"$1" >>"$data/launcher.log" 2>/dev/null; rm -f "$1"; }}
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
 esac
@@ -783,8 +787,10 @@ esac
 want="$(stat -Lc '%s %Y %i' "$bin" 2>/dev/null)|$(stat -Lc '%s %Y %i' "$so" 2>/dev/null)"
 # A Phoenix or runtime Cinder has not scanned yet: the one-line installer's saved copy checks that a
 # Cinder release supports this Discord build (install.sh --check-update; it may pause Cinder for it).
+[ -d "$rt" ] || mkdir -p "$rt" 2>/dev/null
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] && [ -f "$data/install.sh" ] && [ -z "${{CINDERLAUNCH_CHECKED:-}}" ]; then
-   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >>"$data/launcher.log" 2>&1
+   CINDERLAUNCH_CHECKED=1 sh "$data/install.sh" --check-update --gui >"$rt/check.$$" 2>&1
+   say "$rt/check.$$"
    [ -f "$0" ] && CINDERLAUNCH_CHECKED=1 exec "$0" "$@"
    exec "$bin" "$@"   # Cinder was uninstalled from the question
 fi
@@ -794,8 +800,10 @@ if [ -f "$data/paused" ] && [ "$(sed -n 2p "$data/paused")" = "$(stat -Lc '%s %Y
    exec "$bin" "$@"
 fi
 if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" ]; then
-   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >>"$data/launcher.log" 2>&1
-   case $? in
+   CINDER_DATA_DIR="$data" "$py" "$cli" --scan-only >"$rt/scan.$$" 2>&1
+   rc=$?
+   say "$rt/scan.$$"
+   case $rc in
       0) ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
       *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
@@ -806,7 +814,7 @@ fi
 # The symbols come from a signed map older than this Cinder: look for a refreshed one now and then, in the
 # background, for the next start (refresh_map).
 if [ -n "$(find "$rt/map-refresh" -mmin +360 2>/dev/null)" ]; then
-   ( CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >>"$data/launcher.log" 2>&1 & )
+   ( {{ CINDER_DATA_DIR="$data" "$py" "$cli" --refresh-map </dev/null >"$rt/refresh.$$" 2>&1; say "$rt/refresh.$$"; }} >/dev/null 2>&1 & )
 fi
 # A runtime built with CINDER_SANITIZE=address: libasan goes first in LD_PRELOAD (write_preload; read after
 # the scan above, which rewrites it).
@@ -907,7 +915,7 @@ def write_launcher(conf, root):
     # be cut or run).
     q = shlex.quote
     body = LAUNCHER.format(version=conf.get("version", ""), mode=" --dev" if conf.get("dev") else "",
-                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), phoenix=q(conf["phoenix"]),
+                           data=q(root), python=q(conf["python"]), cli=q(conf["cli"]), clean=q(os.path.join(os.path.dirname(conf["cli"]), "buildinfo.py")), phoenix=q(conf["phoenix"]),
                            runtime=q(conf["runtime"]), relocated=EXIT_RELOCATED, desktop_id=q(desktop_id(conf)))
     with open(launcher + ".new", "w") as f:
         f.write(body)
@@ -1396,8 +1404,6 @@ def main():
     if a.update:
         return update(root)
 
-    if sys.stderr and not sys.stderr.isatty():   # it goes into launcher.log (write_launcher)
-        sys.stderr = buildinfo.CleanStream(sys.stderr)
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
     runtime = a.runtime or conf.get("runtime") or default_runtime()

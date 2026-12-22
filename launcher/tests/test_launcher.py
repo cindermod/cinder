@@ -4,7 +4,7 @@ Only temp dirs and fake files; the real patcher is never run (run_patcher is
 replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
-import hashlib, io, json, os, sys, time, unittest
+import hashlib, json, os, sys, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1098,17 +1098,20 @@ def test_expand_brotli_bad_args_never_launch(tmp_path):
     assert not os.path.exists(tmp_path / "out")
 
 
-def test_the_log_has_no_user_name_link_or_id(tmp_path):
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+
+def log_cases():
+    with open(os.path.join(REPO, "runtime", "test", "log_cases.json"), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def test_the_log_has_nothing_that_nobody_should_share(tmp_path):
     """launcher.log is shared when somebody asks for help (buildinfo.clean_log)."""
-    import logging
-    for text, want in ((r"starting C:\Users\SECRET\AppData\Local\Cinder\app\Discord.exe", r"starting C:\Users\~\AppData\Local\Cinder\app\Discord.exe"),
-                       (r"No such file: 'c:\\users\\SECRET NAME (1)\\x'", r"No such file: 'c:\\users\\~\\x'"),
-                       ("C:/Users/SECRET NAME/x", "C:/Users/~/x"),
-                       ("run: /home/SECRET/.local/bin/cinder in /Users/SECRET now", "run: /home/~/.local/bin/cinder in /Users/~ now"),
-                       ("Discord.exe --url -- discord://-/invite/SECRET", "Discord.exe --url -- discord://..."),
-                       ("user 80351110224678912", "user :id"),
-                       ("https://github.com/cindermod/cinder/releases 2.0.101321 1734567890.12345678901234567 sha256 0f3a",) * 2):
-        assert buildinfo.clean_log(text) == want
+    cases = log_cases()
+    assert len(cases) > 30
+    for c in cases:
+        assert buildinfo.clean_log(c["in"]) == c["out"]
     path = str(tmp_path / "launcher.log")
     before = list(cinder.log.handlers)
     try:
@@ -1117,17 +1120,80 @@ def test_the_log_has_no_user_name_link_or_id(tmp_path):
             open("/home/SECRET/nothing/here")
         except OSError:
             cinder.log.error("failed: %s", cinder.traceback.format_exc())
-        cinder.log.info("building %s", r"C:\Users\SECRET\x")
+        cinder.log.info("building %s for %s", r"C:\Users\SECRET\x", "https://site.example/SECRET?a=SECRET")
+        cinder.log.info("cinder launcher: %s", " ".join(["--runtime", "C:/users/SECRET-lane/x", "HTTPS://me:SECRET@site.example/x"]))
+        for h in cinder.log.handlers:
+            if isinstance(h, buildinfo.LogFile):
+                h.doRollover()
+        cinder.log.info("a new file")
     finally:
         for h in [h for h in cinder.log.handlers if h not in before]:
             cinder.log.removeHandler(h)
-            if isinstance(h, logging.FileHandler):
+            if isinstance(h, buildinfo.LogFile):
                 h.close()
-    text = open(path, encoding="utf-8").read()
-    assert "SECRET" not in text and "/home/~/nothing/here" in text and r"C:\Users\~\x" in text
-    out = io.StringIO()
-    print("cinder: missing /home/SECRET/x", file=buildinfo.CleanStream(out))
-    assert out.getvalue() == "cinder: missing /home/~/x\n"
+    old, new = open(path + ".1", encoding="utf-8").read(), open(path, encoding="utf-8").read()
+    assert "SECRET" not in old and "/home/~/nothing/here" in old and r"C:\Users\~\x for https://site.example" in old
+    assert old.startswith(buildinfo.LOG_FIRST) and new.startswith(buildinfo.LOG_FIRST) and new.count("\n") == 2
+
+
+def test_every_log_from_before_is_started_again(tmp_path):
+    """Once, whichever of Cinder's programs starts first: vpcore.log and cinder.log too, the older halves, all channels."""
+    logs = [os.path.join(folder, name + end) for folder in ("", "ptb", "canary")
+            for name in ("vpcore", "cinder", "launcher", "redirect", "install") for end in (".log", ".log.1")]
+    for d in ("ptb", "canary"):
+        os.makedirs(tmp_path / d)
+    for p in logs:
+        (tmp_path / p).write_text("12:00 SECRET\nmore SECRET\n")
+    (tmp_path / "settings.json").write_text("{}")
+    os.remove(tmp_path / "vpcore.log.1")
+    buildinfo.restart_old_logs(str(tmp_path))
+    assert not os.path.exists(tmp_path / "vpcore.log.1") and (tmp_path / "settings.json").read_text() == "{}"
+    logs.remove("vpcore.log.1")
+    for p in logs:
+        assert (tmp_path / p).read_bytes() == buildinfo.LOG_FIRST.encode()
+        with open(tmp_path / p, "a") as f:
+            f.write("new\n")
+    ids = tmp_path / "vpcore.log"   # with log-ids.txt
+    ids.write_text(buildinfo.LOG_NOTE + "DON'T SHARE IT\n1\n")
+    (tmp_path / "install.log").write_text("Cinder's log. No names, texts, links or ids\nSECRET\n")   # the first of its kind
+    buildinfo.restart_old_logs(str(tmp_path))
+    assert ids.read_text().endswith("\n1\n") and (tmp_path / "install.log").read_text() == buildinfo.LOG_FIRST
+    assert all((tmp_path / p).read_text() == buildinfo.LOG_FIRST + "new\n" for p in logs if p not in ("vpcore.log", "install.log"))
+    buildinfo.restart_old_logs(str(tmp_path / "nothing"))
+
+
+def test_the_first_line_is_the_same_everywhere():
+    """Else one program would empty the logs of another at every start."""
+    for path in ("runtime/core/log_clean.h", "install/install.sh", "install/install.ps1"):
+        text = open(os.path.join(REPO, path), encoding="utf-8").read()
+        assert '"' + buildinfo.LOG_NOTE + '"' in text and "No names, texts, links or ids" in text, path
+
+
+def test_the_installers_clean_their_logs_the_same_way(tmp_path):
+    import re, shutil
+    import subprocess as sp   # the real one
+    cases = log_cases()
+    lines = "".join(c["in"] + "\n" for c in cases)
+    (tmp_path / "in.txt").write_bytes(lines.encode())
+    ran = 0
+    sh = shutil.which("sh")
+    if sh:
+        source = open(os.path.join(REPO, "install", "install.sh"), encoding="utf-8").read()
+        (tmp_path / "clean.sh").write_bytes((re.search(r"^clean_log\(\) \{\n.*?^\}\n", source, re.S | re.M)[0] + "clean_log <in.txt\n").encode())
+        got = sp.run([sh, "clean.sh"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True).stdout.decode().splitlines()
+        assert got == [c["out"] for c in cases]
+        ran += 1
+    for exe in ("powershell", "pwsh") if os.name == "nt" else ():
+        if not shutil.which(exe):
+            continue
+        source = open(os.path.join(REPO, "install", "install.ps1"), encoding="utf-8").read()
+        (tmp_path / "clean.ps1").write_text(re.search(r"^function Clean-Log.*?^\}\n", source, re.S | re.M)[0] +
+                                            "Get-Content -LiteralPath in.txt -Encoding UTF8 | ForEach-Object { Clean-Log $_ }\n", encoding="utf-8-sig")
+        got = sp.run([exe, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "clean.ps1"], cwd=tmp_path, stdin=sp.DEVNULL, capture_output=True).stdout.decode().splitlines()
+        assert got == [c["out"] for c in cases], exe
+        ran += 1
+    if not ran:
+        raise unittest.SkipTest("neither sh nor PowerShell")
 
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed

@@ -1,7 +1,9 @@
-// core/log_clean.h: what is taken out of every line of the log, and of a route.
+// core/log_clean.h: what is taken out of every line of the log (test/log_cases.json), and of a route.
 #include "core/log_clean.h"
+#include <fstream>
 #include <stdexcept>
 #include <vector>
+#include "json.hpp"
 
 static int bad = 0, total = 0;
 static void check(const std::string& got, const std::string& want) {
@@ -19,30 +21,20 @@ static std::string clean(const std::string& s, bool ids = false) {
 }
 
 int main() {
-    // ids
-    check(clean("menu: click quote on message 1234567890123456789"), "menu: click quote on message :id");
-    check(clean("80351110224678912 <@80351110224678912> a80351110224678912b"), ":id <@:id> a:idb");
-    check(clean("message 1234567890123456789", true), "message 1234567890123456789");
-    check(clean("hook x @ +0x6b620b8: MH_OK, 123456789012345 bytes"), "hook x @ +0x6b620b8: MH_OK, 123456789012345 bytes");
-    check(clean("0.30000000000000004 and 1.12345678901234567890"), "0.30000000000000004 and 1.12345678901234567890");
-    check(clean("rcx=0000024512345678"), "rcx=0000024512345678");
+    std::ifstream f("test/log_cases.json");
+    size_t cases = 0;
+    for (const auto& c : nlohmann::json::parse(f)) {
+        const std::string in = c["in"], out = c["out"];
+        check(clean(in), out);
+        for (size_t k = 0; k <= in.size(); k++) {   // a line that was cut off, or that begins in the middle
+            clean(in.substr(0, k));
+            clean(in.substr(k));
+        }
+        cases++;
+    }
+    check(cases > 30 ? "all cases" : "too few cases", "all cases");
+    check(clean("message 1234567890123456789 https://123456789012345678.site.example/x", true), "message 1234567890123456789 https://123456789012345678.site.example");
     check(clean(""), "");
-    check(clean("1234567890123456"), ":id");
-    // links
-    check(clean("could not open https://example.com/a/SECRET?q=SECRET#SECRET: offline"), "could not open https://example.com offline");
-    check(clean("(https://me:SECRET@example.com/SECRET) and \"http://x.y?SECRET\""), "(https://example.com) and \"http://x.y\"");
-    check(clean("discord://-/channels/123456789012345678/1 https://discord.gg/SECRET"), "discord://- https://discord.gg");
-    check(clean("https://123456789012345678.example.com/x", true), "https://123456789012345678.example.com");
-    check(clean("https://123456789012345678.example.com/x"), "https://:id.example.com");
-    check(clean("fetch https://site.example: offline"), "fetch https://site.example: offline");
-    check(clean("https://"), "https://");
-    // the user's name in a path
-    check(clean("cannot write C:\\Users\\SECRET\\AppData\\Local\\Cinder\\settings.json; kept"), "cannot write C:\\Users\\~\\AppData\\Local\\Cinder\\settings.json; kept");
-    check(clean("c:\\users\\SECRET NAME (1)\\x and C:\\\\Users\\\\SECRET\\\\x"), "c:\\users\\~\\x and C:\\\\Users\\\\~\\\\x");
-    check(clean("C:/Users/SECRET NAME/x"), "C:/Users/~/x");
-    check(clean("/home/SECRET/.local/share/cinder/settings.json: no"), "/home/~/.local/share/cinder/settings.json: no");
-    check(clean("no space on /Users/SECRET left"), "no space on /Users/~ left");
-    check(clean("/users/@me/settings and C:\\Users\\"), "/users/@me/settings and C:\\Users\\");
     // exceptions
     check(cinder_error_text(std::runtime_error("[json.exception.parse_error.101] parse error; last read: 'SECRET'")), "[json.exception.parse_error.101]");
     check(cinder_error_text(std::runtime_error("no more threads")), "no more threads");
@@ -66,6 +58,16 @@ int main() {
             check(cinder_log_is_other(f, ids) ? "again" : "goes on", i == (ids ? 2 : 1) ? "goes on" : "again");
         }
     }
+    for (const char* first : {"Cinder's log. No names, texts, links or ids", "", cinder_log_note(true), cinder_log_note(false)}) {
+        FILE* t = tmpfile();
+        if (!t) continue;
+        fprintf(t, "%s\n", first);
+        rewind(t);
+        check(cinder_log_is_other(t, false, false) ? "again" : "goes on", strstr(first, "(2)") ? "goes on" : "again");   // another program's log
+    }
+    size_t logs = 0;
+    cinder_logs([&](const std::string& name) { logs += name == "vpcore.log" || name == "ptb/launcher.log.1" || name == "install.log"; });
+    check(std::to_string(logs), "3");
     check(cinder_log_is_other(nullptr, false) ? "again" : "goes on", "goes on");
     printf("%d/%d\n", total - bad, total);
     return bad != 0;

@@ -176,8 +176,32 @@ kill_tree() {
    return 0
 }
 
-# The log on stdin without the user's name in its paths: people share it when they ask for help.
-clean_log() { sed -e 's#/home/[^/: ]*#/home/~#g' -e 's#/Users/[^/: ]*#/Users/~#g'; }
+# The log on stdin without what nobody should share when they ask for help: what follows the site in an address, the
+# user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py, for lines of this script. LC_ALL=C: a
+# byte that isn't UTF-8 must not stop it.
+clean_log() {
+   LC_ALL=C sed -E -e 's!([A-Za-z0-9+.-][A-Za-z0-9]:(\\*/){2})([^[:space:]/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(:[0-9]+)?)[^[:space:]"<>`]*!\1\4!g' \
+      -e 's!([A-Za-z0-9+.-][A-Za-z0-9]%(25)*3[Aa](%(25)*2[Ff]){2})[^[:space:]"<>`]*!\1!g' \
+      -e 's!((:|[/\\][A-Za-z])[/\\]+[Uu][Ss][Ee][Rr][Ss][/\\]+|\\[/\\]*[Uu][Ss][Ee][Rr][Ss][/\\]+|/[/\\]*[Uu][Ss][Ee][Rr][Ss]\\[/\\]*)[^\\/:"<>|]+!\1~!g' \
+      -e 's!(/+Users/+|/+home/+)[^\\/:"<>|[:space:]]+!\1~!g' -e 's!(^|[^0-9.]|[^0-9][.])([1-9][0-9]{15,})!\1:id!g'
+}
+
+# The first line of every log says what isn't in it. One that begins with another line is from before, and is started
+# again (restart_old_logs in patcher/buildinfo.py).
+log_note="Cinder's log (2). "
+restart_old_logs() {
+   for old_log in "$1"/vpcore.log "$1"/cinder.log "$1"/launcher.log "$1"/redirect.log "$1"/install.log; do
+      for old_log in "$old_log" "$old_log.1"; do
+         [ -s "$old_log" ] || continue
+         case $(head -c 200 "$old_log" 2>/dev/null | tr -d '\000') in
+            "$log_note"*) ;;
+            *) first_line >"$old_log" ;;
+         esac
+      done
+   done 2>/dev/null
+   return 0
+}
+first_line() { printf '%sNo names, texts, links or ids\n' "$log_note"; }
 
 # Every run's log goes on the end of install.log in the state folder, under a header line
 # (install.log.1 holds the older runs once it passes 1 MB). A finished uninstall took install.log
@@ -185,14 +209,16 @@ clean_log() { sed -e 's#/home/[^/: ]*#/home/~#g' -e 's#/Users/[^/: ]*#/Users/~#g
 keep_run_log() {
    [ -n "${log:-}" ] && [ -s "$log" ] || return 0
    if [ -n "${dry_run:-}" ]; then
-      cp "$log" "${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" 2>/dev/null
+      { first_line; clean_log <"$log"; } >"${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}" 2>/dev/null
       return 0
    fi
    [ -n "${state_dir:-}" ] || return 0
    [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
    mkdir -p "$state_dir" 2>/dev/null || return 0
+   restart_old_logs "$state_dir"
    kept=$state_dir/install.log
    if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
+   [ -s "$kept" ] || first_line >"$kept" 2>/dev/null
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
    { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log >>"$kept" 2>/dev/null
    return 0

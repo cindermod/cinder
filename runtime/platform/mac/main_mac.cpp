@@ -178,6 +178,11 @@ void open_log(const std::filesystem::path& dir) {
     const std::filesystem::path path = dir / "cinder.log";
     if (cinder_log_is_other(fopen(path.c_str(), "rb"), g_log_ids))
         if (FILE* f = fopen(path.c_str(), "wb")) fclose(f);   // see cinder_log_is_other
+    cinder_logs([&](const std::string& name) {
+        const std::filesystem::path p = dir / name;
+        if (p != path && cinder_log_is_other(fopen(p.c_str(), "rb"), false, false))
+            if (FILE* f = fopen(p.c_str(), "wb")) { fprintf(f, "%s\n", cinder_log_note(false)); fclose(f); }
+    });
     g_log = fopen(path.c_str(), "a");
     if (!g_log) return;
     fseek(g_log, 0, SEEK_END);

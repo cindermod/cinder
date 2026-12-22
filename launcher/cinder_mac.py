@@ -35,7 +35,7 @@ Usage:
 Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
 CINDER_REST_GET_ONLY=1); nothing is set by default.
 """
-import argparse, contextlib, hashlib, io, json, logging, logging.handlers, os, plistlib, re, shutil
+import argparse, contextlib, hashlib, io, json, logging, os, plistlib, re, shutil
 import subprocess, sys, threading, time, traceback
 
 FROZEN = bool(getattr(sys, "frozen", False))
@@ -371,9 +371,8 @@ def app_of(binary):
 def setup_logging(path=LOG_PATH):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
-    h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
-    h.setFormatter(buildinfo.LogFormatter("%(asctime)s %(levelname)s %(message)s"))
-    log.addHandler(h)
+    buildinfo.restart_old_logs(os.path.dirname(path))
+    log.addHandler(buildinfo.LogFile(path))
     if sys.stderr is not None and sys.stderr.isatty():
         log.addHandler(logging.StreamHandler(sys.stderr))
 

@@ -54,6 +54,11 @@ static void open_log(const std::wstring& dir) {
     const std::wstring path = dir + L"/vpcore.log";
     if (cinder_log_is_other(_wfopen(path.c_str(), L"rb"), g_log_ids))
         if (FILE* f = _wfopen(path.c_str(), L"wb")) fclose(f);   // see cinder_log_is_other
+    cinder_logs([&](const std::string& name) {   // all names are plain letters
+        const std::wstring p = dir + L"/" + std::wstring(name.begin(), name.end());
+        if (p != path && cinder_log_is_other(_wfopen(p.c_str(), L"rb"), false, false))
+            if (FILE* f = _wfopen(p.c_str(), L"wb")) { fprintf(f, "%s\n", cinder_log_note(false)); fclose(f); }
+    });
     g_log = _wfsopen(path.c_str(), L"a", _SH_DENYNO);
     if (!g_log) return;
     fseek(g_log, 0, SEEK_END);

@@ -180,18 +180,46 @@ function Log-Keep-Path {
     return Join-Path $script:CinderHome 'install.log'
 }
 
-# A line of the log without the user's name in its paths: people share it when they ask for help.
-function Clean-Log([string]$Text) { return $Text -replace '(?i)(\\Users\\+)[^\\/:"<>|]+', '$1~' }
+# A line of the log without what nobody should share when they ask for help: what follows the site in an address, the
+# user's name in a path, and ids. The same as clean_log in patcher/buildinfo.py.
+function Clean-Log([string]$Text) {
+    $Text = $Text -replace '((?<=[A-Za-z0-9+.-][A-Za-z0-9]):(?:\\*/){2})(?:[^\s/?#"<>`\\]*@)?([A-Za-z0-9_.-]*(?::[0-9]+)?)[^\s"<>`]*', '$1$2'
+    $Text = $Text -replace '((?<=[A-Za-z0-9+.-][A-Za-z0-9])%(?:25)*3a(?:%(?:25)*2f){2})[^\s"<>`]*', '$1'
+    $Text = $Text -replace '((?:(?<=:)|(?<=[/\\][a-z]))[/\\]+users[/\\]+|\\[/\\]*users[/\\]+|/[/\\]*users\\[/\\]*)[^\\/:"<>|]+', '$1~'
+    $Text = $Text -creplace '(/+Users/+|/+home/+)[^\\/:"<>|\s]+', '$1~'
+    return $Text -replace '(?<![0-9])(?<![0-9]\.)[1-9][0-9]{15,}', ':id'
+}
+# The first line of every log says what isn't in it. One that begins with another line is from before, and is started
+# again (restart_old_logs in patcher/buildinfo.py).
+$script:LogNote = "Cinder's log (2). "
+$script:LogFirst = $script:LogNote + 'No names, texts, links or ids'
+function Restart-OldLogs {
+    $root = Join-Path $script:LocalAppData 'Cinder'
+    foreach ($folder in $root, (Join-Path $root 'ptb'), (Join-Path $root 'canary')) {
+        foreach ($name in 'vpcore', 'cinder', 'launcher', 'redirect', 'install') {
+            foreach ($end in '.log', '.log.1') {
+                $old = Join-Path $folder ($name + $end)
+                try {
+                    if (-not (Test-Path -LiteralPath $old) -or (Get-Item -LiteralPath $old).Length -eq 0) { continue }
+                    $first = [string](Get-Content -LiteralPath $old -TotalCount 1 -Encoding UTF8 -ErrorAction Stop)
+                    if (-not $first.StartsWith($script:LogNote, [StringComparison]::Ordinal)) { Set-Content -LiteralPath $old -Value $script:LogFirst -Encoding ASCII -ErrorAction Stop }
+                } catch { }   # being written
+            }
+        }
+    }
+}
 
 function Keep-Log([string]$Result) {
     if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
     $keep = Log-Keep-Path
     try {
-        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Copy-Item -LiteralPath $script:LogPath $keep -Force }
+        if ($DryRun) { New-Item -ItemType Directory -Force -Path (Split-Path $keep) | Out-Null; Set-Content -LiteralPath $keep -Value (@($script:LogFirst) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8 | ForEach-Object { Clean-Log $_ })) -Encoding UTF8 }
         elseif ($Uninstall -and $Result -eq 'ok') { return }   # the uninstall took install.log away with the rest
         else {
             if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
             if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB) { Move-Item -LiteralPath $keep "$keep.1" -Force }
+            Restart-OldLogs
+            if (-not (Test-Path -LiteralPath $keep)) { Set-Content -LiteralPath $keep -Value $script:LogFirst -Encoding ASCII }
             $head = "===== $(Get-Date -Format s)  install.ps1 $($script:RunArgs)  ($Result)"
             Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8) | ForEach-Object { Clean-Log $_ }) -Encoding UTF8
         }

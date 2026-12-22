@@ -8,6 +8,7 @@ script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
+log_out=$(printf '%s\n' "$out" | sed -e 's!/home/[^/]*!/home/~!g' -e 's!/Users/[^/]*!/Users/~!g')   # as the installer's log has it
 first3=$(head -n 1 "$out/scan-detail.txt" | cut -f3 | awk -F', ' '{ print $1 ", " $2 ", " $3 }')   # its first groups, as the headline lists them
 
 # macOS /bin/sh can keep VAR=value after a function returns. Isolate each override
@@ -117,7 +118,7 @@ lrun() {
 # switch must not leave it behind), and the last install's extras go only once linux.py succeeded.
 lrun linux-repair-log     linux x86_64  home-linux-installed  0 --repair --yes
 has linux-repair-log "--desktop-id com.discord.libdiscord"
-before linux-repair-log "linux.py --install" "would run: rm -f $out/home-linux-installed/.local/bin/discord"
+before linux-repair-log "linux.py --install" "would run: rm -f $log_out/home-linux-installed/.local/bin/discord"
 lrun linux-repair-along   linux x86_64  home-linux-installed  0 --repair --yes --mode alongside
 has linux-repair-along "--desktop-id none"
 
@@ -167,13 +168,13 @@ has linux-paused-check "is supported by Cinder 0.9.0"
 # The update asks first (the release manifest is not signed yet); a dry run says so and goes on.
 has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
 before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
-before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
+before linux-paused-check "would save" "would run: rm -f $log_out/home-linux-paused/.local/share/cinder/paused"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
 lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose
 has linux-paused-file "paused for     Discord 2.0.20261218000000"
-has linux-paused-file "would run: rm -f $out/home-linux-paused-file/.local/share/cinder/paused"
-before linux-paused-file "would save" "would run: rm -f $out/home-linux-paused-file/.local/share/cinder/paused"
+has linux-paused-file "would run: rm -f $log_out/home-linux-paused-file/.local/share/cinder/paused"
+before linux-paused-file "would save" "would run: rm -f $log_out/home-linux-paused-file/.local/share/cinder/paused"
 for pf_run in linux-paused-check linux-paused-file; do
    if grep "would set in" "$out/$pf_run.sh.txt" | grep -q " paused "; then
       printf 'FAIL  %-26s writes paused into install.conf\n' "$pf_run"; fail=$((fail + 1))
