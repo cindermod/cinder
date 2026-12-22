@@ -73,7 +73,7 @@ function decode(bio: string): ThemeColors | null {
 }
 
 // ---- "Copy 3y3" (Vencord: the settings' Usage section) --------------------------------------------
-let ownColors: ThemeColors | null = null;   // from your own profile, when Discord fetched it
+let ownColors: { id: string; colors: ThemeColors | null; } | null = null;   // from your own profile, when Discord fetched it, and whose that was
 const toHex = (n: number) => "#" + n.toString(16).padStart(6, "0");
 const parseHex = (s: string) => /^#?[0-9a-fA-F]{6}$/.test(s.trim()) ? parseInt(s.trim().replace("#", ""), 16) : null;
 
@@ -126,9 +126,17 @@ function Preview({ primary, accent }: { primary: number; accent: number; }) {
 }
 
 function ColorsHelper() {
-    const [initial] = useState<ThemeColors>(() => ownColors ?? [0, 0]);
-    const [primary, setPrimary] = useState(toHex(initial[0]));
-    const [accent, setAccent] = useState(toHex(initial[1]));
+    // Both fields belong to the account they were filled in for: another one starts with its own.
+    const me = UserStore.getCurrentUser()?.id;
+    const start = () => {
+        const [primary, accent] = ownColors?.id === me && ownColors?.colors || [0, 0];
+        return { me, primary: toHex(primary), accent: toHex(accent) };
+    };
+    const [kept, setKept] = useState(start);
+    const now = kept.me === me ? kept : start();
+    const { primary, accent } = now;
+    const setPrimary = (v: string) => setKept(old => ({ ...(old.me === me ? old : now), primary: v }));
+    const setAccent = (v: string) => setKept(old => ({ ...(old.me === me ? old : now), accent: v }));
     const p = parseHex(primary), a = parseHex(accent);
 
     return (
@@ -193,7 +201,7 @@ export default definePlugin({
             const me = UserStore.getCurrentUser()?.id;
             if (!me) return;
             if (body.user?.id === me) {
-                ownColors = decode(user.bio);
+                ownColors = { id: me, colors: decode(user.bio) };
                 return;
             }
 

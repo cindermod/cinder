@@ -45,4 +45,16 @@ const swatches = nodes(tree()).filter(x => x.click && !x.c?.length);
 check("swatches", swatches.length, 40);
 C.uiClick(swatches[21].click, 0); await settle();
 check("a click on one fills the field", [inputs().map(i => i.v), await copy()], [["00FF00", "#2ecc71"], secret("[#00ff00,#2ecc71]")]);
+
+// Another account signs in: neither the colours of the first one's bio nor its half-made choice.
+const signIn = (id, name) => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: name }, guilds: [] } }));
+signIn("2", "other"); await settle();
+check("another account while the settings are open: starts over, with its name", [inputs().map(i => i.v), text(tree()).includes("other")], [["#000000", "#000000"], true]);
+C.settingsExpanded("FakeProfileThemes", false); await settle();
+C.settingsExpanded("FakeProfileThemes", true); await settle();
+check("another account: not the first one's colours", inputs().map(i => i.v), ["#000000", "#000000"]);
+seen(profile("2", secret("[#0000ff,#ff00ff]")));
+C.settingsExpanded("FakeProfileThemes", false); await settle();
+C.settingsExpanded("FakeProfileThemes", true); await settle();
+check("another account: its own, once its profile was seen", inputs().map(i => i.v), ["#0000ff", "#ff00ff"]);
 done();
