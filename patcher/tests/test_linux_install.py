@@ -832,6 +832,33 @@ def test_an_uninstall_without_a_proof_changes_nothing_at_all():
             assert everything(h.home) == before and "nothing else was changed" in err.getvalue() and "touch -- " in err.getvalue()
 
 
+def test_the_programs_themselves_leave_a_foreign_folder_alone():
+    """linux.py and install.sh as they are started, with CINDER_DATA_DIR on somebody else's private folder: a backup in it is not
+    "put back", and another program's linux.json proves nothing. Every file stays where it is, and nothing new appears."""
+    if not sys.platform.startswith("linux"):
+        return
+    backup = {"notes.txt": "notes", "backup/applications/foo.desktop": "[Desktop Entry]\n", "backup/bin/discord": "mine", "backup/bin/cinder": "mine"}
+    config = {"settings.json": "{}", "themes/dark.css": "x"}
+    theirs = {"phoenix": "/px", "python": "/py", "cli": "/elsewhere/app/patcher/linux.py", "runtime": "/elsewhere/app/libcinder.so"}
+    for files in (backup, {**config, "linux.json": '{"wm": "sway"}'}, {**config, "linux.json": json.dumps(theirs)}, {**backup, "linux.json": '{"wm": "sway"}'}):
+        for purge in ((), ("--purge",)):
+            with temp_home() as h:
+                folder = os.path.join(h.home, "theirs")
+                for n, text in files.items():
+                    write(os.path.join(folder, *n.split("/")), text)
+                os.chmod(folder, 0o700)
+                for d in (".local/bin", ".local/share/applications", "no release"):
+                    os.makedirs(os.path.join(h.home, *d.split("/")), exist_ok=True)
+                before = everything(h.home)
+                r = subprocess.run([sys.executable, os.path.join(PATCHER, "linux.py"), "--uninstall", *purge], capture_output=True, text=True, timeout=60,
+                                   env={"HOME": h.home, "PATH": os.environ["PATH"], "CINDER_DATA_DIR": folder, "PYTHONDONTWRITEBYTECODE": "1"})
+                assert r.returncode == 1 and "nothing else was changed" in r.stderr and "restored" not in r.stderr, (files, r)
+                assert everything(h.home) == before, (files, purge, r)
+                rc, said = installer(h, "--uninstall", "--yes", *purge, CINDER_DATA_DIR=folder)
+                assert rc == 1 and "holds other files" in said and {k: v for k, v in everything(h.home).items() if k != h.home} == \
+                    {k: v for k, v in before.items() if k != h.home}, (files, purge, said)
+
+
 def test_another_program_in_the_default_folder_is_left_alone():
     """~/.local/share/cinder of a program that isn't this one. The same from a checkout, from a bundle and with install.sh."""
     if not sys.platform.startswith("linux"):
