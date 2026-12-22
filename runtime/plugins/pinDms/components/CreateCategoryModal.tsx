@@ -91,7 +91,7 @@ export function NewCategoryModal({ categoryId, modalProps, initialChannelId }: P
         if (!categoryId) {
             createCategory(category);
         }
-        syncPins();
+        syncPins(false);
 
         modalProps.onClose();
     };

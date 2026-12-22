@@ -18,15 +18,22 @@ Asset names say what they are and for which os-arch (os-arch as the installers n
   cinder-windows-<arch>.zip              the Cinder launcher folder (Cinder.exe, PyInstaller one-folder) + VERSION
   vpcore-windows-<arch>.dll              the Windows runtime
   CinderInstaller-windows-<arch>.exe     the GUI installer (offered for download; not used by install.ps1)
-  cinder-linux-<arch>.tar.gz             libcinder.so + the patcher (patcher/*.py, requirements-scan.txt) + VERSION
+  cinder-linux-<arch>.tar.gz             libcinder.so + cinder-scan (static) + the patcher (patcher/*.py) + VERSION
+                                         + LICENSE + THIRD_PARTY_NOTICES.md
   CinderInstaller-macos-<arch>.zip       "Cinder Installer.app" (carries Cinder.app), driven by its CLI
 
 Windows and Linux use x86_64 / aarch64, macOS arm64 / x86_64. Today's builds are windows-x86_64
-(installer/build.py), linux-x86_64 (runtime/build.sh) and macos-arm64 (installer/mac/build.sh);
+(installer/build.py), linux-x86_64 (runtime/tools/build_linux_release.sh, scanner/build_release.sh) and macos-arm64 (installer/mac/build.sh);
 an os-arch without files is listed as missing and the installers say "not available yet".
 
 Which Discord builds the release supports comes from compat.json (see its _doc). Every file is
 listed with its size and SHA-256; the installers refuse anything that does not match.
+
+GitHub releases (docs/updater.md): `--flat` puts every file at the top of OUT, with each `url` its
+bare name, so OUT uploads as a release's assets as it is and
+https://github.com/<owner>/<repo>/releases/latest/download is the base URL. `--notes FILE` (a
+short plain-text changelog) and `--notes-url URL` (the release page) go into manifest.json for the
+update notice; older installers ignore them.
 """
 import argparse, datetime, glob, io, json, os, re, shutil, subprocess, sys, tarfile, zipfile
 
@@ -48,6 +55,28 @@ ROLES = {
 SCRIPTS = ("install.sh", "install.ps1")
 DISCORD_URL_RE = re.compile(r"https://[A-Za-z0-9.-]+\.dl2\.discordapp\.net/distro/phoenix/[^\s?#]+")
 VERSION_RE = re.compile(r"\d+\.\d+\.\d+")
+
+
+def elf_interp(path):
+    """The program interpreter a 64-bit little-endian x86-64 ELF asks for (PT_INTERP), or "" for a
+    static one. Anything else (another machine, a script) stops the build."""
+    import struct
+    with open(path, "rb") as f:
+        head = f.read(64)
+        if len(head) < 64 or head[:6] != b"\x7fELF\x02\x01":
+            raise SystemExit(f"{path} is not a 64-bit ELF")
+        machine, = struct.unpack_from("<H", head, 18)
+        if machine != 0x3E:   # EM_X86_64; the release is x86-64 only
+            raise SystemExit(f"{path} is not an x86-64 program (e_machine {machine:#x})")
+        phoff, = struct.unpack_from("<Q", head, 32)
+        phentsize, phnum = struct.unpack_from("<HH", head, 54)
+        for i in range(phnum):
+            f.seek(phoff + i * phentsize)
+            p_type, _, p_offset, _, _, p_filesz = struct.unpack("<IIQQQQ", f.read(40))
+            if p_type == 3:   # PT_INTERP
+                f.seek(p_offset)
+                return f.read(p_filesz).rstrip(b"\0").decode()
+    return ""
 
 
 def cinder_version():
@@ -157,12 +186,23 @@ def collect(dist):
         if bad:
             raise SystemExit(f"{so} needs {', '.join(bad)}, newer than Phoenix's floor; "
                              "build it with runtime/tools/build_linux_release.sh")
+        # The scanner ships static (musl), so it runs on any distribution: scanner/build_release.sh.
+        scan = os.path.join(REPO, "scanner", "out", "cinder-scan")
+        if not os.path.isfile(scan):
+            raise SystemExit(f"{scan} is missing: build it with scanner/build_release.sh")
+        if elf_interp(scan):
+            raise SystemExit(f"{scan} is dynamically linked ({elf_interp(scan)}); build it with scanner/build_release.sh")
         _, full = cinder_version()
         with tarfile.open(os.path.join(dist, "cinder-linux-x86_64.tar.gz"), "w:gz") as t:
             t.add(so, "libcinder.so")
-            # linux.py reads its scanner packages from requirements-scan.txt
-            for f in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))) + [os.path.join(REPO, "patcher", "requirements-scan.txt")]:
-                t.add(f, "patcher/" + os.path.basename(f))
+            # 755 whatever its mode here (a checkout without the x bit, a umask): install.sh no longer
+            # needs it, but a bundle unpacked by hand should run as it is.
+            t.add(scan, "cinder-scan", filter=lambda ti: (setattr(ti, "mode", 0o755), ti)[1])
+            # cinder-scan's Capstone (BSD) wants its notice with the binary; the rest come along.
+            for doc in ("LICENSE", "THIRD_PARTY_NOTICES.md"):
+                t.add(os.path.join(REPO, doc), doc)
+            for py in sorted(glob.glob(os.path.join(REPO, "patcher", "*.py"))):
+                t.add(py, "patcher/" + os.path.basename(py))
             data = (full + "\n").encode()
             info = tarfile.TarInfo("VERSION")
             info.size = len(data)
@@ -174,11 +214,22 @@ def collect(dist):
     return done
 
 
-def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None):
-    """Writes the release into out. Returns the manifest dict."""
+NOTES_MAX = 4000   # characters: the notice and the Updater page show a short changelog
+
+
+def make(dist, out, compat_path, version=None, build=None, now=None, min_updater=None, flat=False, notes=None,
+         notes_url=None):
+    """Writes the release into out. Returns the manifest dict. flat: every file at the top of out
+    (GitHub release assets) instead of under <version>/."""
     if min_updater and not re.fullmatch(r"\d+\.\d+\.\d+", str(min_updater)):
         # launchers read it with parse_version: anything else would be ignored, silently
         raise ValueError(f"--min-updater must be X.Y.Z, not {min_updater!r}")
+    if notes is not None:
+        notes = notes.replace("\r\n", "\n").strip()
+        if len(notes) > NOTES_MAX:
+            raise ValueError(f"notes: {len(notes)} characters, at most {NOTES_MAX} (put the rest behind --notes-url)")
+    if notes_url is not None and not re.fullmatch(r"https://[^\s]+", notes_url):
+        raise ValueError(f"notes_url must be an https:// URL, not {notes_url!r}")
     if version is None:
         version, build = cinder_version()
     build = build or version
@@ -186,14 +237,15 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
     names = sorted(n for n in os.listdir(dist) if os.path.isfile(os.path.join(dist, n)))
     if os.path.isdir(out) and os.listdir(out):
         raise SystemExit(f"{out} is not empty; give an empty or new folder")
-    os.makedirs(os.path.join(out, version), exist_ok=True)
+    sub = "" if flat else version
+    os.makedirs(os.path.join(out, sub) if sub else out, exist_ok=True)
     files = []
     for name in names:
         os_, arch, role = classify(name)
-        dst = os.path.join(out, version, name)
+        dst = os.path.join(out, sub, name) if sub else os.path.join(out, name)
         shutil.copy2(os.path.join(dist, name), dst)
         files.append({"name": name, "os": os_, "arch": arch, "role": role, "size": os.path.getsize(dst),
-                      "sha256": sha256_file(dst), "url": f"{version}/{name}"})
+                      "sha256": sha256_file(dst), "url": f"{sub}/{name}" if sub else name})
     for name in SCRIPTS:
         dst = os.path.join(out, name)
         write_script(os.path.join(HERE, name), dst)
@@ -212,6 +264,10 @@ def make(dist, out, compat_path, version=None, build=None, now=None, min_updater
     }
     if min_updater:   # older launchers only tell about this release (launcher/updater.py)
         manifest["min_updater"] = min_updater
+    if notes:
+        manifest["notes"] = notes
+    if notes_url:
+        manifest["notes_url"] = notes_url
     with open(os.path.join(out, "manifest.json"), "w", encoding="utf-8", newline="\n") as f:
         json.dump(manifest, f, indent=2)
         f.write("\n")
@@ -262,13 +318,18 @@ def main(argv=None):
     ap.add_argument("--version", help="Cinder version (default: tools/version.py)")
     ap.add_argument("--build", help="full build id (default: tools/version.py --full)")
     ap.add_argument("--min-updater", help="oldest installed Cinder that may install this release by itself")
+    ap.add_argument("--flat", action="store_true", help="every file at the top of OUT (GitHub release assets)")
+    ap.add_argument("--notes", metavar="FILE", help="short plain-text changelog (UTF-8) for the update notice")
+    ap.add_argument("--notes-url", help="https:// page with the full changelog (the GitHub release)")
     a = ap.parse_args(argv)
     if a.collect:
         collect(a.collect)
         return 0
     if not (a.dist and a.out):
         ap.error("--dist and --out are needed (or --collect DIST)")
-    m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater)
+    notes = open(a.notes, encoding="utf-8").read() if a.notes else None
+    m = make(a.dist, a.out, a.compat, a.version, a.build, min_updater=a.min_updater, flat=a.flat, notes=notes,
+             notes_url=a.notes_url)
     print(f"Cinder {m['version']}: {len(m['files'])} files in {a.out}")
     for f in m["files"]:
         print(f"  {f['os']}-{f['arch']:<8} {f['role']:<14} {f['name']} ({f['size']} bytes)")

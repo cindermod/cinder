@@ -89,7 +89,7 @@ void ui_inject_add_hover(uint8_t* div, uint64_t id);                            
 // without plugins in between.
 void cinder_open_url_direct(const std::string& url);
 // Vencord's "View Source Code" quick action opens its repository; this is Cinder's.
-static const char kSourceUrl[] = "https://github.com/InimicalPart/cinder";
+static const char kSourceUrl[] = "https://github.com/cindermod/cinder";
 // ui/nav_menus.cpp (macOS: platform/mac/unported_mac.cpp): Phoenix's own profile of a user, opened
 // from a click (the click handler's event, window and app).
 bool nav_user_profile_ready();
@@ -136,12 +136,20 @@ const char* const kFns[F_COUNT] = {
 };
 
 void* g_fn[F_COUNT] = {};
-std::atomic<bool> g_ready{false};   // set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread
+// Set by native_page_init (Cinder's start thread) after g_fn, read on the UI thread; cleared again
+// when a page or modal build faults (native pages off). Redraws do not depend on it (g_redraw_ready).
+std::atomic<bool> g_ready{false};
 bool g_widgets = true;   // Switch, Button and Select found (settings pages, plugin modals); element trees need none
 bool g_text_fields = false;   // all of field_state_new/text, text_input_new/placeholder, child_text_input, entity_map_get
+#ifdef _WIN32
+// Both written once by native_page_init (Cinder's start thread), then published by g_redraw_ready
+// (release); native_page_request_redraw (any thread) reads them only after loading it (acquire).
+// Not g_ready: a build fault turns that off, and redraws (toasts, notices, JS) must go on.
+std::atomic<bool> g_redraw_ready{false};
 uint32_t g_token_off = 0;   // validation token offset in the GPUI window (wParam of g_redraw_msg)
 // GPUI's "force update window" message (WM_USER + 5, WM_USER + 4 on 2.0.101989; field ui_redraw_msg)
 uint32_t g_redraw_msg = 0x405;
+#endif
 
 // Sizes (bytes) of the values the builders move; buffers get slack on top.
 constexpr size_t kDiv = 0x88, kAny = 0x20;
@@ -2548,6 +2556,7 @@ bool build_guarded(int page, void* out, int* code) {
 }
 #endif
 
+#ifdef _WIN32
 // 0x405 is only accepted with the window's validation token: `cmp rdx, [rcx + disp32]` (48 3B 91)
 // followed by `jne` in the GPUI window procedure.
 uint32_t find_token_offset(const uint8_t* wndproc) {
@@ -2560,6 +2569,7 @@ uint32_t find_token_offset(const uint8_t* wndproc) {
         }
     return 0;
 }
+#endif
 
 std::atomic<int> g_builds{0};
 
@@ -2843,6 +2853,7 @@ bool native_page_init(uint8_t* exe) {
 #ifdef _WIN32
     if (g_widgets) probe_button_styles();
 #endif
+#ifdef _WIN32
     // The patcher reads both off the window procedure (fields ui_redraw_msg, ui_redraw_token).
     // Without them only the baseline is scanned here: posting a WM_USER message GPUI numbers
     // differently could do something else to the window, so other builds then get no redraws
@@ -2857,7 +2868,11 @@ bool native_page_init(uint8_t* exe) {
         g_token_off = 0;
         vp_log("native page: the window redraw message is unknown on this build, scrolled modals redraw late");
     }
+    g_redraw_ready.store(true, std::memory_order_release);
     vp_log("native page: ready (redraw message %#x, token at +%#x)", g_redraw_msg, g_token_off);
+#else
+    vp_log("native page: ready");   // Linux redraws through modal_redraw_request
+#endif
     g_ready = true;
     return true;
 }
@@ -3006,6 +3021,36 @@ bool native_page_wrap_bottom(void* any, float height, void (*decorate)(uint8_t* 
     fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
     return true;
 }
+
+// Like native_page_wrap (the element stays in the flow, in a plain column the size of its content),
+// plus a marker: a Div absolutely positioned at the wrapper's top left (inset top 0, left 0),
+// exactly `size` x `size`, added after the element. Absolute, it takes no place in the layout, and
+// its explicit size makes its hitbox a known one; it does not occlude, so the element keeps its own
+// hover and clicks. `decorate` gets the marker.
+int native_page_wrap_marker(void* any, float size, void (*decorate)(uint8_t* div, void* ctx), void* ctx) {
+    if (!g_ready || !any || !decorate) return 0;
+    DivBuf d, t, o;
+    column(o, 0);
+    uint8_t* oi = *(uint8_t**)(o.b + 8);
+    uint8_t* S = oi ? *(uint8_t**)(oi + kStyleBox) : nullptr;
+    // Before `any` is taken. `o` is left to leak (a Div has no drop here): -1 so the caller stops.
+    if (!S) return -1;
+    column(d, 0);
+    fn<DivChild>(F_CHILD_ANY)(t.b, d.b, any);
+    auto len = [&](size_t off, float v) { uint32_t tag = 0; memcpy(S + off, &tag, 4); memcpy(S + off + 4, &v, 4); };
+    S[kPosition] = 1;
+    len(kInset, 0);        // top
+    len(kInset + 24, 0);   // left
+    len(kWidth, size);
+    len(kHeight, size);
+    decorate(o.b, ctx);
+    add_div(t, o);
+    fn<DivIntoAny>(F_DIV_INTO_ANY)(any, t.b);
+    return 1;
+}
+
+// A layer ("layer" in a node's style: gpui's deferred) can be drawn over what clips its parent.
+bool native_page_layers() { return g_ready && g_fn[F_DEFERRED_ANY] != nullptr; }
 
 // Phoenix's global allocator (memory Phoenix frees with its own dealloc). nullptr if not ready.
 void* native_alloc(size_t align, size_t size) {
@@ -3209,7 +3254,7 @@ void native_page_request_redraw() {
 #ifdef __linux__
     modal_redraw_request();   // forced frames and a notify of the view Cinder draws in
 #else
-    if (!g_token_off) return;
+    if (!g_redraw_ready.load(std::memory_order_acquire) || !g_token_off) return;
     EnumWindows(redraw_one, 0);
 #endif
 }

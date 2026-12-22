@@ -23,6 +23,7 @@
 #include "core/toast.h"
 #include "core/inline_icons.h"
 #include "core/notice.h"
+#include "core/asset_overrides.h"
 #include "core/loading_quotes.h"
 #include "ui/ui_inject.h"
 #include "ui/native_page.h"
@@ -32,11 +33,13 @@ bool cinder_native_helpers_ready();                  // core/plugins.cpp
 bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
+#include "core/http_url.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
 #include "core/platform.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
+#include "core/flux_slices.h"
 #include <cstdlib>
 #include <thread>
 #include <atomic>
@@ -56,6 +59,8 @@ using json = nlohmann::json;
 void native_page_request_redraw();   // ui/native_page.cpp
 bool click_actions_last_press(float* x, float* y);                 // ui/click_actions.cpp
 void click_actions_run_later(const std::string& res);              // ui/click_actions.cpp
+bool click_actions_on();                                           // ui/click_actions.cpp
+bool click_actions_drop_key_commands();                            // ui/click_actions.cpp
 bool nav_menu_open(const std::string& nav, float x, float y);      // ui/nav_menus.cpp
 void native_tree_set_input_listener(void (*fn)(const std::string& id, const std::string& text));   // ui/native_page.cpp
 void native_page_set_expand_listener(void (*fn)(const std::string& plugin, bool open));   // ui/native_page.cpp
@@ -72,6 +77,8 @@ JSContext* g_ctx = nullptr;
 // The JS lock (core/js_lock.h). Never freed, as jsq(): Phoenix's threads may still wait for it
 // when the process exits.
 JsLock& g_mu = *new JsLock;
+// The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
+JsStartup& g_startup = *new JsStartup;
 std::filesystem::path g_user_dir;
 std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
 
@@ -219,6 +226,20 @@ struct JsScope {
     }
 };
 
+// Between two slices of a long job on the JS thread (core/flux_slices.h): while another thread waits
+// for the JS lock, it takes it now and the job goes on once it has let go (core/js_lock.h yield_held).
+// Only with no JS on this thread's stack (a job run inline by __native.waitIO has its caller's), and
+// only when the lock is held once, by the job's own JsScope. The job's deadline moves by the time
+// away, and QuickJS's stack limit is this thread's again (the other thread's JsScope moved it).
+bool js_yield_between() {
+    if (!g_mu.waiting() || js_on_stack()) return false;
+    uint64_t t0 = plat::now_ms();
+    if (!g_mu.yield_held()) return false;
+    JS_UpdateStackTop(g_rt);
+    if (g_deadline) g_deadline = g_deadline + (plat::now_ms() - t0);
+    return true;
+}
+
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
     if (!d || plat::now_ms() <= d) return 0;
@@ -297,7 +318,8 @@ JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(fals
 // __native.waitIO(ms): from code that must finish before it returns (a pre-send listener runs while
 // Phoenix encodes the request), wait up to ms for queued completions (fetch, rest, ...) and run them
 // here, then the promise jobs they unlock. The time budget grows by the wait. Other JS (the UI's
-// calls included) waits meanwhile, so keep it for short, opt-in waits.
+// calls included) waits meanwhile, so keep it for short, opt-in waits. Gateway events stay queued
+// for the JS thread (js_take_io).
 JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int32_t ms = 50;
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
@@ -305,13 +327,13 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (ms > 1000) ms = 1000;
     uint64_t want = plat::now_ms() + ms + 100;
     if (g_deadline < want) g_deadline = want;
-    std::deque<std::function<void()>> work;
+    std::deque<JsJob> work;
     {
         std::unique_lock<std::mutex> lk(jsq().mu);
-        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return !jsq().jobs.empty(); });
-        work.swap(jsq().jobs);
+        jsq().cv.wait_for(lk, std::chrono::milliseconds(ms), [] { return js_has_io(jsq()); });
+        work = js_take_io(jsq());
     }
-    for (auto& fn : work) fn();
+    for (auto& job : work) job.fn();
     run_jobs(false);   // called from JS (MessageEvents' settle): its caller may still handle a rejection
     return JS_NewBool(ctx, !work.empty());
 }
@@ -420,7 +442,8 @@ JSValue n_toast(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     toast_show(arg_str(ctx, argv[0]), kind);
     return JS_TRUE;
 }
-// iconMarker(path, svg, rgba, size): marker text that draws an icon inside text ("" if unavailable).
+// iconMarker(path, svg, rgba, size, tip): marker text that draws an icon inside text ("" if
+// unavailable); tip: the text of the Tooltip around it (shown when the icon is hovered: ui/tooltip.cpp).
 // appFocused(): whether one of this process's windows is the foreground window.
 // noticeShow(id, text, button, colour) / noticeClear(id): Phoenix's notice bar (core/notice.cpp).
 // Clicks come back as __cinder.noticeEvent(id, "button" | "close" | "gone").
@@ -518,6 +541,26 @@ JSValue n_replace_draft_text(JSContext* ctx, JSValueConst, int argc, JSValueCons
 // MessageAccessories puts { top: true } accessories there.
 std::atomic<bool> g_message_top{false};
 JSValue n_message_top_slot(JSContext*, JSValueConst, int, JSValueConst*) { return g_message_top ? JS_TRUE : JS_FALSE; }
+// channelListRows(): the server channel list rows that take plugins' channelListName (ui/channel_list.cpp):
+// bit 1 voice rows, bit 2 text rows. 0 where there is no such hook (Linux and macOS for now, a build
+// whose finders failed, or after the hook turned itself off).
+std::atomic<int> g_channel_list_rows{0};
+JSValue n_channel_list_rows(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewInt32(ctx, g_channel_list_rows.load()); }
+// assetOverrides(json?): the JS plugins' asset overrides ({"<path>": {"path": ...} | {"data": ...}},
+// every one at once; core/asset_overrides.cpp). With no argument only asks. True when the hook is on.
+JSValue n_asset_overrides(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (argc < 1 || JS_IsUndefined(argv[0])) return JS_NewBool(ctx, asset_overrides_active());
+    return JS_NewBool(ctx, asset_overrides_set(arg_str(ctx, argv[0])));
+}
+// assetOverridesPlatform(): whether this platform's Cinder can override assets at all (Windows
+// only for now: the patcher finds asset_embedded_get only in the Windows build).
+JSValue n_asset_overrides_platform(JSContext*, JSValueConst, int, JSValueConst*) {
+#ifdef _WIN32
+    return JS_TRUE;
+#else
+    return JS_FALSE;
+#endif
+}
 // loadingQuotes(json?): sets the connecting screen's quotes ({"<plugin>": {"quotes": [...],
 // "discord": bool}}, every source at once; core/loading_quotes.cpp) and saves them for the next
 // start. With no argument only asks. True when this build shows them.
@@ -562,7 +605,12 @@ JSValue n_icon_marker(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv
     double size = 0;
     JS_ToUint32(ctx, &rgba, argv[2]);
     JS_ToFloat64(ctx, &size, argv[3]);
+#ifdef __APPLE__
     std::string m = inline_icon_marker(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size);
+#else
+    std::string tip = argc > 4 && JS_IsString(argv[4]) ? arg_str(ctx, argv[4]) : std::string();
+    std::string m = inline_icon_marker_tip(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]), rgba, (float)size, tip);
+#endif
     return JS_NewStringLen(ctx, m.data(), m.size());
 }
 // imageMarker(url, w, h, radius): marker text that draws an image (Vencord's <img>) w x h px from
@@ -651,14 +699,25 @@ JSValue n_fetch(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 5) return JS_FALSE;
     std::string id = arg_str(ctx, argv[0]), method = arg_str(ctx, argv[1]), url = arg_str(ctx, argv[2]);
     std::vector<std::pair<std::string, std::string>> headers;
+    bool bad_header = false;
     json h = json::parse(arg_str(ctx, argv[3]), nullptr, false);
     if (h.is_object())
-        for (auto& [k, v] : h.items()) if (v.is_string()) headers.emplace_back(k, v.get<std::string>());
+        for (auto& [k, v] : h.items()) {
+            if (!v.is_string()) continue;
+            if (!header_ok(k, v.get_ref<const std::string&>())) bad_header = true;   // CR/LF: a header (or body) of its own
+            headers.emplace_back(k, v.get<std::string>());
+        }
     auto done = [id](FetchResult r) {
         post([id, r = std::move(r)] {
             call_cinder_bin("fetchDone", {id, std::to_string(r.status), r.error, r.headers}, r.body);
         });
     };
+    if (bad_header) {   // the whole request is refused, as a browser's fetch throws
+        FetchResult r;
+        r.error = "bad header name or value (CR, LF or NUL)";
+        done(std::move(r));
+        return JS_TRUE;
+    }
     // fetch's redirect: "manual" (6th argument): the 3xx itself, with its Location header.
     if (argc > 5 && arg_str(ctx, argv[5]) == "manual") {
 #ifdef __APPLE__
@@ -771,6 +830,11 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     return JS_TRUE;
 }
 
+// __native.messageClicksOn(): whether a keybind's reply/edit can run on this build.
+JSValue n_message_clicks_on(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, click_actions_on()); }
+// __native.dropKeyCommands(): drops a keybind's reply/edit still waiting to run; whether one was.
+JSValue n_drop_key_commands(JSContext* ctx, JSValueConst, int, JSValueConst*) { return JS_NewBool(ctx, click_actions_drop_key_commands()); }
+
 // __native.keyPressedWithin(vk, ms): held now, or pressed in Phoenix within the last ms.
 JSValue n_key_pressed_within(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     int32_t vk = 0, ms = 0;
@@ -811,10 +875,13 @@ void install_native() {
     struct { const char* name; JSCFunction* fn; int len; } fns[] = {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
-        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
+        {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 1}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
         {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
-        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 4}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
+        {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
+        {"channelListRows", n_channel_list_rows, 0},
+        {"assetOverrides", n_asset_overrides, 1},
+        {"assetOverridesPlatform", n_asset_overrides_platform, 0},
         {"loadingQuotes", n_loading_quotes, 1},
         {"loadingQuotesPlatform", n_loading_quotes_platform, 0},
         {"dataKeepBad", n_data_keep_bad, 0},
@@ -1044,10 +1111,10 @@ void register_plugins() {
 // Starts/stops the JS plugins to match their settings, one call per plugin with a time budget of
 // its own: QuickJS's interrupt (a start() that runs past its budget) cannot be caught in JS, so one
 // runaway plugin must not abort the loop for the plugins after it. start() errors are caught in JS.
-// yield (the JS thread): a thread waiting for the JS lock goes first, between two plugins.
-void sync_plugins(bool yield) {
+// Called without the JS lock held: a thread waiting for it goes first, between two plugins.
+void sync_plugins() {
     for (const JsPlugin& p : g_js_plugins) {
-        if (yield) g_mu.yield();
+        g_mu.yield();
         JsScope js(3000);
         bool threw = false;
         call_cinder("syncOne", {p.name}, &threw);
@@ -1120,19 +1187,21 @@ void dev_reload() {
 // ---- the JS thread ---------------------------------------------------------------------------------
 // Each job, the plugin sync and the tick enter JS on their own (js_run_queued): between them a thread
 // of Phoenix's that waits for the JS lock (a gateway rewrite) goes first, so a burst of jobs does not
-// hold it for its whole length.
+// hold it for its whole length. A pass runs the jobs queued when it began; those queued meanwhile
+// run in the next one, after the plugin sync and the timers.
 void js_thread() {
     unsigned seen_gen = cinder_settings_generation();
     uint32_t wait = 1000;
     for (;;) {
         {
             std::unique_lock<std::mutex> lk(jsq().mu);
-            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake; });
+            // (jobs left by the last pass, queued while it ran, have set wake)
+            jsq().cv.wait_for(lk, std::chrono::milliseconds(wait), [] { return jsq().wake || !jsq().jobs.empty(); });
             jsq().wake = false;
         }
         js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
         unsigned gen = cinder_settings_generation();
-        if (gen != seen_gen) { seen_gen = gen; sync_plugins(true); }
+        if (gen != seen_gen) { seen_gen = gen; sync_plugins(); }
         if (!g_dev_dir.empty()) { g_mu.yield(); JsScope js(10000); dev_reload(); }
         g_mu.yield();
         std::string next;
@@ -1151,6 +1220,10 @@ void js_thread() {
 // core/loading_quotes.cpp is not in the macOS build (macOS has no loading_tip_text yet).
 bool loading_quotes_set(const std::string&) { return false; }   // no loading_tip_text on macOS yet
 bool loading_quotes_active() { return false; }
+// core/asset_overrides.cpp is not in the macOS build either (no asset_embedded_get there yet).
+AssetOverride::AssetOverride(const char*, const char*, const char*) {}
+bool asset_overrides_set(const std::string&) { return false; }
+bool asset_overrides_active() { return false; }
 #endif
 
 // ---- public ------------------------------------------------------------------------------------------
@@ -1159,6 +1232,10 @@ bool loading_quotes_active() { return false; }
 void cinder_message_top_set(bool on) {
     if (g_message_top.exchange(on) != on) post([] { call_cinder("uiSchedule", {}); });
 }
+
+// From ui/channel_list.cpp: which channel list rows take plugin names now (see channelListRows).
+// Read when a plugin asks; nothing to wake.
+void cinder_channel_list_rows_set(int rows) { g_channel_list_rows = rows; }
 
 // cinder.js failed: JS stays off for this session. Every entry point sees g_ctx null; the context is
 // freed with what cinder.js made before it failed, and the job queue is closed (a listener installed
@@ -1222,7 +1299,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -1299,12 +1376,12 @@ void cinder_js_start() {
             }
         }, "js");
     }
-    // Under one hold of the lock: a READY that arrives meanwhile waits for every plugin to start,
-    // rather than being rewritten by the few started so far.
-    {
-        std::lock_guard<JsLock> lk(g_mu);
-        sync_plugins(false);
-    }
+    // The lock is taken per plugin, so clicks, menus and REST bodies are not held up for the whole
+    // sync; a READY that arrives meanwhile waits for every plugin to start (g_startup), rather than
+    // being rewritten by the few started so far.
+    g_startup.begin();
+    sync_plugins();
+    g_startup.end();
     plat::start_thread(1 << 20, js_thread);
 }
 
@@ -1343,6 +1420,14 @@ bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return false;
     JsScope js(250);
     return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
+}
+
+// Text sent from Phoenix's message box, any text, from the UI thread (ui/composer.cpp), before
+// commands: true when a plugin's refuseSend kept it from being sent.
+bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
 }
 
 // Whether the message box text names a Cinder command (ui/composer.cpp, before Phoenix's command
@@ -1502,7 +1587,34 @@ void cinder_js_gateway_event(const std::string& type, const uint8_t* frame, size
     }
     // One copy (megabytes for READY), moved into the job: this runs on Phoenix's gateway thread.
     auto text = std::make_shared<std::string>((const char*)frame, len);
-    post([type, text] { call_cinder("flux", {type, *text}); });
+    if (len < kFluxSlicedFrameBytes) {
+        // Its store update may run early, from a gateway rewrite (js_feed_ahead): id ties it to this
+        // job, which then hands the event to the plugins without feeding the stores again.
+        static std::atomic<uint64_t> ids{0};
+        std::string id = std::to_string(++ids);
+        js_post(jsq(), [type, text, id] { call_cinder("flux", {type, *text, id}); }, true,
+                [type, text, id] { call_cinder("feedEarly", {id, type, *text}); });
+        return;
+    }
+    // A big one (READY: megabytes) in slices of a few ms, each a call of its own, and a thread that
+    // waits for the JS lock (a gateway rewrite, a click) goes first between two (core/flux_slices.h).
+    // Each call has the budget the whole job had: a handler that ran before runs now.
+    js_post(jsq(), [type, text] {
+        static std::atomic<unsigned> n_sliced{0};
+        uint64_t t0 = plat::now_ms();
+        unsigned calls = 0, yields = 0;
+        auto call = [&](const char* fn, std::initializer_list<std::string> args) {
+            calls++;
+            JsScope js(5000);
+            return call_cinder(fn, args);
+        };
+        auto between = [&] { yields += js_yield_between(); };
+        if (!flux_in_slices(type, *text, call, between)) call_cinder("flux", {type, *text});
+        unsigned n = ++n_sliced;
+        if (n <= 3 || (n & (n - 1)) == 0)   // first few, then powers of two
+            vp_log("js: %s (%zu bytes) handed over in %u calls in %llu ms, %u time(s) let a waiting thread in first",
+                   type.c_str(), text->size(), calls, (unsigned long long)(plat::now_ms() - t0), yields);
+    }, true);
 }
 
 bool cinder_js_wants(const std::string& key) {
@@ -1519,11 +1631,13 @@ std::string cinder_js_open_link(const std::string& url) {
 }
 
 // A REST request body ("req:METHOD /route") or response body ("res:METHOD /route") for JS plugins'
-// httpRequest / httpResponse handlers. Returns the replacement body, or "" to keep it.
-std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body) {
+// httpRequest / httpResponse handlers. asked: the URL Phoenix built when a "url:" handler replaced
+// it (path is what was sent), else "". Returns the replacement body, or "" to keep it.
+std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
+                           const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
-    return call_cinder("http", {key, path, std::to_string(status), body});
+    return call_cinder("http", {key, path, std::to_string(status), body, asked});
 }
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
@@ -1550,7 +1664,8 @@ std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len) {
 // The JS lock for a rewrite on Phoenix's gateway task, waited for at most wait_ms (js_gateway_wait_ms):
 // a timed wait that ends when the lock is let go, and the JS thread lets a waiting rewrite in before
 // its next job. False: JS stayed busy (one job ran past the wait) and the frame goes to Phoenix
-// unchanged. READY waits without a bound, as it did before the wait was bounded. CINDER_DIAG reports
+// unchanged. READY waits without a bound, as it did before the wait was bounded, and for the startup
+// sync first (js_lock_after_startup; that part is not in the reported wait). CINDER_DIAG reports
 // the waits; READY's are kept apart.
 static std::atomic<uint32_t> g_gw_wait_max_us{0}, g_gw_ready_wait_max_us{0}, g_gw_waits{0}, g_gw_skipped{0};
 static bool gateway_lock(const std::string& type, uint32_t wait_ms, bool ready) {
@@ -1589,8 +1704,14 @@ std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* fr
         rewrites = rewrites_locked(type);
     }
     bool ready = type == "READY";
-    if (!gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready)) return {};
+    auto take = [&] { return gateway_lock(type, js_gateway_wait_ms(ready, rewrites), ready); };
+    if (!(ready ? js_lock_after_startup(g_startup, g_mu, take) : take())) return {};
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    // The stores first take the events queued ahead of this one (bounded; core/js_lock.h js_feed_ahead).
+    js_feed_ahead(g_mu, jsq(), [](const std::function<void()>& feed) {
+        JsScope js(kGatewayRewriteBudgetMs);
+        feed();
+    });
     std::string text((const char*)frame, len), res;
     {
         // runs on Phoenix's gateway task: keep it short

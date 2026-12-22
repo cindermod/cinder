@@ -109,6 +109,7 @@ def freeze(icon):
                     "--hidden-import", "fields", "--hidden-import", "native_fields", "--hidden-import", "cinder_symbols",
                     "--hidden-import", "progress_text", "--hidden-import", "brotli", "--hidden-import", "_brotli",
                     "--hidden-import", "anchor_rules", "--hidden-import", "native_anchors",
+                    "--hidden-import", "mapapply", "--hidden-import", "map_pubkey", "--hidden-import", "ed25519",
                     *patcher_data(),
                     "--icon", icon, os.path.join(REPO, "launcher", "cinder.py")], check=True)
     return os.path.join(work, "dist", "Cinder")
@@ -172,7 +173,8 @@ def main():
         f.write(f'@echo off\ncall "{VCVARS}" >nul || exit /b 1\ncd /d "%~dp0"\n'
                 'rc /nologo installer.rc || exit /b 1\n'
                 'cl /nologo /O2 /MT /EHsc /std:c++20 /DUNICODE /D_UNICODE ..\\installer.cpp installer.res '
-                '/Fe:CinderInstaller.exe /link /SUBSYSTEM:WINDOWS || exit /b 1\n')
+                '/Fe:CinderInstaller.exe /link /SUBSYSTEM:WINDOWS /DEPENDENTLOADFLAG:0x800 /WX '
+                'delayimp.lib /DELAYLOAD:dwmapi.dll /DELAYLOAD:cabinet.dll /DELAYLOAD:gdiplus.dll || exit /b 1\n')
     subprocess.run(["cmd", "/c", script], check=True)
     exe = os.path.join(OUT, "CinderInstaller.exe")
     print(f"built {exe} ({os.path.getsize(exe) // 1024} KiB, {n} files, version {ver})")

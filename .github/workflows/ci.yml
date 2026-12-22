@@ -3,13 +3,12 @@
 # to main and by hand), also with ASan + UBSan (CINDER_SANITIZE; by hand only). Kept small to save
 # Actions minutes. Phoenix itself is never downloaded here. linux-runtime also keeps the Linux
 # release bundle (cinder-linux-x86_64.tar.gz, built for Phoenix's glibc floor) as an artifact for
-# 14 days: `gh run download <run> -n cinder-linux-x86_64` (docs/install.md, Releasing).
+# 14 days, with the static cinder-scan in it: `gh run download <run> -n cinder-linux-x86_64`
+# (docs/install.md, Releasing).
 name: ci
 
+# Manual-only until 2027-01-01 (Actions minutes); restore push/pull_request triggers after.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
@@ -24,19 +23,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive   # sehlint_test parses the runtime, which includes MinHook.h and QuickJS
+      - uses: actions/setup-node@v7
         with:
           node-version: 26   # url_test compares with node's own URL: older nodes differ (^ in paths)
           cache: npm
           cache-dependency-path: runtime/tools/package-lock.json
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: Install packages
         run: |
+          # clang++ for sehlint_test (tools/seh_lint.mjs), which fails rather than skips in CI without it
+          command -v clang++ >/dev/null || { sudo apt-get update -q && sudo apt-get install -y -q clang; }
+          clang++ --version | head -1
           npm ci --prefix runtime/tools
-          # The scanner's packages (requirements-scan.txt, as patcher/linux.py installs them), pytest, brotli
+          # The Python scanner's packages (requirements-scan.txt: phxpatch.py's tests), pytest, brotli
           python3 -m pip install --disable-pip-version-check -r patcher/requirements-test.txt
       - name: JS plugin tests
         run: node runtime/test/run_all.mjs
@@ -44,7 +48,7 @@ jobs:
         # test_sanitize_preload starts programs under ASan: see linux-runtime-sanitize for the sysctl
         run: |
           sudo sysctl -w vm.mmap_rnd_bits=28
-          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py
+          python3 -m pytest -q -rs launcher/tests patcher/tests tools/test_version.py tools/test_patchmap.py tools/test_discord_manifests.py
       - name: Installer dry runs
         run: |
           python3 install/tests/make_fixtures.py "$RUNNER_TEMP/install-fixtures"
@@ -55,11 +59,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
           fetch-depth: 0   # tools/version.py walks main's history: the version in the lib and in VERSION
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm
@@ -84,9 +88,12 @@ jobs:
         # The build above binds to ubuntu-latest's newer glibc, which --collect refuses: compile again
         # in Ubuntu 22.04 (docker) from the JS bundle already made, into runtime/out/libcinder.so.
         run: CINDER_SKIP_JS=1 sh runtime/tools/build_linux_release.sh
+      - name: Release build of cinder-scan (static, musl)
+        # --collect puts scanner/out/cinder-scan in the bundle and refuses a dynamically linked one.
+        run: sh scanner/build_release.sh
       - name: Collect the Linux release bundle
         run: python3 install/make_manifest.py --collect "$RUNNER_TEMP/dist"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: cinder-linux-x86_64
           path: ${{ runner.temp }}/dist/cinder-linux-x86_64.tar.gz
@@ -101,10 +108,10 @@ jobs:
     env:
       CINDER_SANITIZE: address,undefined
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 26
           cache: npm

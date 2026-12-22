@@ -9,6 +9,7 @@
 //                      fallback (off by default, other people's messages only) still writes it;
 //                      msglog_guard_outgoing takes such text out of outgoing message bodies.
 // Everything happens on frames Discord already sent us; nothing is sent back.
+#include "core/session_marker.h"
 #include "core/deferred.h"
 #include <memory>
 #include "plugins/messageLogger/logger.h"
@@ -19,6 +20,10 @@
 #include <ctime>
 #ifdef _WIN32
 #include <share.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #endif
 #include <deque>
 #include <list>
@@ -46,7 +51,7 @@ struct Cached {
 std::mutex g_mu;
 std::unordered_map<std::string, Cached> g_cache;
 std::list<std::string> g_order;             // front = newest
-FILE* g_out = nullptr;
+std::filesystem::path g_log_path;
 MsgLogStats g_stats;
 std::string g_self_id;
 std::unordered_set<std::string> g_own_deletes;   // ids the user is deleting (msglog_mark_own_delete)
@@ -110,7 +115,7 @@ json trim(const json& d) {
     if (d.contains("attachments") && d["attachments"].is_array()) {
         json at = json::array();
         for (const json& x : d["attachments"])
-            at.push_back({{"filename", str(x, "filename")}, {"url", str(x, "url")}, {"size", x.value("size", 0)}});
+            at.push_back({{"filename", str(x, "filename")}, {"url", str(x, "url")}, {"size", x.contains("size") && x["size"].is_number_unsigned() ? x["size"] : json(0)}});
         if (!at.empty()) m["attachments"] = at;
     }
     return m;
@@ -144,14 +149,27 @@ void put(const std::string& id, json full) {
 }
 
 void emit(const json& rec) {
-    if (!g_out || !cinder_setting_bool("MessageLogger", "logToFile", true)) return;
+    if (g_log_path.empty() || !opt("logToFile", false)) return;
     // The write happens on Cinder's background thread: emit can run on Phoenix's gateway thread.
     auto line = std::make_shared<std::string>(rec.dump(-1, ' ', false, json::error_handler_t::replace));
-    FILE* out = g_out;
-    cinder_defer([out, line] {
+    cinder_defer([path = g_log_path, line] {
+#ifdef _WIN32
+        FILE* out = _wfsopen(path.c_str(), L"ab", _SH_DENYNO);
+#else
+        int fd = open(path.c_str(), O_WRONLY | O_APPEND | O_CREAT | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK, 0600);
+        if (fd < 0) return;
+        struct stat st{};
+        if (fstat(fd, &st) || !S_ISREG(st.st_mode) || st.st_uid != geteuid() || st.st_nlink != 1 || fchmod(fd, 0600)) {
+            close(fd);
+            return;
+        }
+        FILE* out = fdopen(fd, "a");
+        if (!out) close(fd);
+#endif
+        if (!out) return;
         fwrite(line->data(), 1, line->size(), out);
         fputc('\n', out);
-        fflush(out);
+        fclose(out);
     });
 }
 
@@ -198,7 +216,7 @@ bool ignored(const json& msg) {
     if (listed("ignoreChannels", channel) || listed("ignoreChannels", parent_of(channel)) || listed("ignoreGuilds", str(msg, "guild_id"))) return true;
     const json* a = msg.contains("author") && msg["author"].is_object() ? &msg["author"] : nullptr;
     if (!a) return false;
-    if (opt("ignoreBots", true) && a->value("bot", false)) return true;
+    if (opt("ignoreBots", true) && a->contains("bot") && (*a)["bot"] == true) return true;
     if (opt("ignoreSelf", false) && !g_self_id.empty() && str(*a, "id") == g_self_id) return true;
     return listed("ignoreUsers", str(*a, "id"));
 }
@@ -213,10 +231,7 @@ std::string one_line(std::string s, size_t max) {
 // span by span (often word by word), so every word of a marked line carries its own marker, right
 // after the word. Both survive Phoenix's text pipeline with zero width (U+200B/U+2060/U+034F/U+FEFF
 // are dropped, U+200D gets a visible advance, a marker in front of a word is split off).
-//   old edit version: "word" ZWNJ (U+200C)
-//   deleted:          "word" VS15 (U+FE0E)
-const char kZwnj[] = "\xE2\x80\x8C";
-const char kVs15[] = "\xEF\xB8\x8E";
+// Process-local tags come from core/session_marker.h.
 enum Mark { kMarkOld, kMarkDeleted };
 bool g_styled = false;   // render hook live: Vencord look instead of text-only markers
 
@@ -252,7 +267,7 @@ bool markable(const std::string& w) {
 // Appends the marker for one word (no spaces) to out.
 void mark_word(std::string& out, const std::string& w, Mark mark) {
     if (w.empty() || !markable(w) || w[0] == '<') { out += w; return; }   // <@mention>, <:emoji:id>, <t:...>
-    out += w + (mark == kMarkDeleted ? kVs15 : kZwnj);
+    out += w + session_marker::tag(mark == kMarkDeleted ? session_marker::Deleted : session_marker::Edited);
 }
 
 bool is_fence(const std::string& line) {
@@ -491,11 +506,7 @@ std::string process(const std::string& t, const json& frame) {
 
 void msglog_open(const std::filesystem::path& path) {
     std::lock_guard<std::mutex> lk(g_mu);
-#ifdef _WIN32
-    if (!g_out) g_out = _wfsopen(path.c_str(), L"ab", _SH_DENYNO);
-#else
-    if (!g_out) g_out = fopen(path.c_str(), "ab");
-#endif
+    g_log_path = path;
 }
 
 // Channel events: only read, for the parents (never change the frame).
@@ -516,7 +527,15 @@ static std::string handle(const std::string& t, const uint8_t* p, size_t n) {
         g_stats.parse_errors++;
         return {};
     }
-    return process(t, frame);
+    // Gateway fields cannot set private cache flags or seed edit history.
+    if (t == "MESSAGE_CREATE" || t == "MESSAGE_UPDATE") {
+        auto& d = frame["d"];
+        for (auto it = d.begin(); it != d.end();)
+            if (it.key().starts_with("_cinder_")) it = d.erase(it);
+            else ++it;
+    }
+    try { return process(t, frame); }
+    catch (const json::exception&) { g_stats.parse_errors++; return {}; }
 }
 
 // Runs on Phoenix's gateway thread, so only what can change the frame stays there. READY (Cinder

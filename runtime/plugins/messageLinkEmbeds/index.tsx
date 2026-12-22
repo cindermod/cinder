@@ -19,14 +19,15 @@
 // Cinder: Vencord draws the linked message with Discord's own Embed and ChannelMessage components;
 // Phoenix has neither for plugins, so the preview is a message accessory drawn as an embed-like
 // card: where the message is ("Server - #channel" / "Direct Message - @name"), its author, time,
-// text (mentions and custom emoji shown by name, no other markdown) and images. Messages not in
+// text (Discord's markdown through Cinder's Parser: blocks drawn, inline styles as words), images and a line per other
+// file. Vencord's automod embeds setting picks a smaller card (same rule for "prefer"). Messages not in
 // Cinder's store are fetched one at a time (the history around them, as Vencord does) and kept.
 
 import { definePluginSettings } from "@api/Settings";
 import { fetchMessage } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, ChannelStore, GuildStore, MessageStore, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
 
 const messageLinkRegex = /(?<!<)https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\/(?:\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})/g;
 const tenorRegex = /^https:\/\/(?:www\.)?tenor\.com\//;
@@ -37,6 +38,15 @@ const settings = definePluginSettings({
     messageBackgroundColor: {
         description: "Background color for messages in rich embeds",
         type: OptionType.BOOLEAN,
+    },
+    automodEmbeds: {
+        description: "Use automod embeds instead of rich embeds (smaller but less info)",
+        type: OptionType.SELECT,
+        options: [
+            { label: "Always use automod embeds", value: "always" },
+            { label: "Prefer automod embeds, but use rich embeds if some content can't be shown", value: "prefer" },
+            { label: "Never use automod embeds", value: "never", default: true },
+        ],
     },
     listMode: {
         description: "Whether to use ID list as blacklist or whitelist",
@@ -142,24 +152,8 @@ function where(channel: any): [string, string | undefined] {
     return [`Server - #${channel.name ?? "unknown"}`, guild?.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.png?size=32` : undefined];
 }
 
-// Mentions and custom emoji by name, as Discord shows them; other markdown stays as typed.
-export function plainText(content: string, guildId?: string) {
-    return content
-        .replace(/<@!?(\d+)>/g, (m, id) => {
-            const u = UserStore.getUser(id);
-            return u ? `@${u.globalName ?? u.username}` : m;
-        })
-        .replace(/<@&(\d+)>/g, (m, id) => {
-            const role = guildId && GuildStore.getRole?.(guildId, id);
-            return role ? `@${role.name}` : m;
-        })
-        .replace(/<#(\d+)>/g, (m, id) => {
-            const c = ChannelStore.getChannel(id);
-            return c?.name ? `#${c.name}` : m;
-        })
-        .replace(/<a?(:\w+:)\d+>/g, "$1")
-        .replace(/<t:(-?\d+)(?::\w)?>/g, (_, s) => new Date(+s * 1000).toLocaleString());
-}
+// The words of a message as one line of text (mentions, emoji, timestamps as Discord shows them).
+export const plainText = (content: string, guildId?: string) => Parser.inlineText(content, { guildId });
 
 function images(message: any) {
     const out: { url: string, width: number, height: number; }[] = [];
@@ -194,13 +188,67 @@ function noContent(attachments: number, embeds: number) {
     return `[no content, ${s(attachments, "attachment")} and ${s(embeds, "embed")}]`;
 }
 
-function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
+// As Vencord: what the small (automod) embed can't show, so "prefer" falls back to the rich one.
+export function requiresRichEmbed(message: any) {
+    if (message.components?.length) return true;
+    if ((message.attachments ?? []).some((a: any) => !a.content_type?.startsWith("image/"))) return true;
+    if ((message.embeds ?? []).some((e: any) => e.type !== "image" && (e.type !== "gifv" || tenorRegex.test(e.url ?? "")))) return true;
+    return false;
+}
+
+export const useAutomod = (message: any, mode = settings.store.automodEmbeds) =>
+    mode === "always" || (mode === "prefer" && !requiresRichEmbed(message));
+
+// Files that aren't images: a line each, as Discord's message view lists them.
+export function fileLines(message: any): string[] {
+    const size = (n: number) => !(n >= 0) ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`;
+    return (message.attachments ?? [])
+        .filter((a: any) => !a.content_type?.startsWith("image/"))
+        .map((a: any) => `\u{1F4CE} ${a.filename || String(a.url ?? "").split("?")[0].split("/").pop() || "file"}${a.size >= 0 ? ` (${size(a.size)})` : ""}`);
+}
+
+// The automod embed's look: smaller, the place and author on one line each, a bar on the left.
+function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
     const [label, icon] = where(channel);
     const author = UserStore.getUser(message.author?.id) ?? message.author;
     const pics = images(message);
     const text = message.content
-        ? plainText(message.content, channel.guild_id)
+        ? Parser.parse(message.content, false, { guildId: channel.guild_id })
         : (message.attachments?.length ?? 0) <= pics.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
+    const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
+    return (
+        // (Cinder's UI draws no borders and has no maxWidth: the bar is a 4 px child, stretched.)
+        <div style={{
+            display: "flex", flexDirection: "row", alignItems: "stretch", marginTop: 4, borderRadius: 4, width: 400,
+            background: "var(--background-secondary)",
+        }}>
+            <div className="vc-mle-automod-bar" style={{ width: 4, background: "var(--background-modifier-accent)", borderRadius: 4 }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--text-muted)" }}>
+                {icon && <img src={icon} width={14} height={14} style={{ borderRadius: "50%" }} />}
+                <span>{label}</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 13 }}>
+                <img src={avatarOf(author)} width={16} height={16} style={{ borderRadius: "50%" }} />
+                <span style={{ fontWeight: 600 }}>{author?.globalName ?? author?.username ?? "Unknown"}</span>
+                {time && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{time}</span>}
+            </div>
+            {text && <div style={{ fontSize: 13 }}>{text}</div>}
+            {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            </div>
+        </div>
+    );
+}
+
+function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
+    const [label, icon] = where(channel);
+    const author = UserStore.getUser(message.author?.id) ?? message.author;
+    const pics = images(message);
+    const files = fileLines(message);
+    // No text: the placeholder only when nothing below shows what the message has (the files are listed).
+    const text = message.content
+        ? Parser.parse(message.content, false, { guildId: channel.guild_id })
+        : (message.attachments?.length ?? 0) <= pics.length || files.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
     const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
     return (
         <div style={{
@@ -216,8 +264,9 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
                 <span style={{ fontWeight: 600 }}>{author?.globalName ?? author?.username ?? "Unknown"}</span>
                 {time && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{time}</span>}
             </div>
-            {text && <span>{text}</span>}
+            {text && <div>{text}</div>}
             {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
         </div>
     );
 }
@@ -226,7 +275,9 @@ function Accessory({ message }: { message: any; }) {
     const cards = [] as any[];
     for (const { channelId, messageId, channel } of linksIn(message)) {
         const linked = linkedMessage(channelId, messageId);
-        if (linked) cards.push(<LinkedMessage message={linked} channel={channel} />);
+        if (linked) cards.push(useAutomod(linked)
+            ? <AutomodMessage message={linked} channel={channel} />
+            : <LinkedMessage message={linked} channel={channel} />);
     }
     return cards.length ? <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>{cards}</div> : null;
 }

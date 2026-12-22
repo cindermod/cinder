@@ -425,7 +425,9 @@ def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
         d = paths.stage("0.15.0")
         os.makedirs(os.path.join(d, "app"))
         open(os.path.join(d, "app", "Cinder.exe"), "w").close()
-        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0"})
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0+old"})
+        assert cinder.idle(0.3, step=0.1) is None                # another build than update.json's: not that stage
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0"})
         assert cinder.idle(10, step=0.1) == "restart"
         cinder.updater.write_json(paths.request, {"action": "check"})
         assert cinder.idle(10, step=0.1) == "request"
@@ -735,6 +737,14 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
 def test_watch_builds_a_new_discord_build_in_a_child(tmp_path):
     calls = _watch(tmp_path, [0], 1)
     assert len(calls) == 1 and "--build-only" in calls[0]
+
+
+def test_watch_looks_for_a_refreshed_map_only_when_the_build_is_current(tmp_path):
+    seen = []
+    with mock.patch.object(cinder, "refresh_map", lambda a, name: seen.append(name)):
+        assert len(_watch(tmp_path, [0], 1)) == 1 and seen == []               # a build to make: nothing else
+        with mock.patch.object(cinder, "check_build", lambda *a, **k: None):
+            assert _watch(tmp_path, [], 2) == [] and len(seen) == 2 and seen[0].startswith("phoenix-")
 
 
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
@@ -1107,3 +1117,73 @@ if __name__ == "__main__":  # minimal runner when pytest is not installed
     print(f"{len(tests) - failed - skipped} passed, {failed} failed, {skipped} skipped")
     sys.exit(1 if failed else 0)
 
+
+
+# ---------------------------------------------------------------- PTB and canary
+
+def test_check_build_of_a_ptb_install(tmp_path):
+    src_dir = str(tmp_path / "DiscordPTB" / "phoenix-2.0.101966")
+    write(os.path.join(src_dir, "DiscordPTB.exe"), "ptb exe")
+    write(os.path.join(src_dir, "DiscordHookHelper.exe"), "helper")
+    runtime = write(str(tmp_path / "runtime" / "vpcore.dll"), "runtime v1")
+    build = str(tmp_path / "builds" / "phoenix-2.0.101966")
+    info = {"version": "phoenix-2.0.101966", "status": "ok", "runtime": True, "app_access": False,
+            "sources": {"DiscordPTB.exe": sha(b"ptb exe")}, "runtime_sha256": sha(b"runtime v1"),
+            "patcher_sha256": PHASH}
+    write(os.path.join(build, "build.json"), json.dumps(info))
+    for f in ("DiscordPTB.exe", "vpcore.dll", "vp-symbols.json"):
+        write(os.path.join(build, f), "patched")
+    assert buildinfo.pick_version(os.path.dirname(src_dir)) == "phoenix-2.0.101966"
+    assert check(build, src_dir, runtime) is None
+    assert cinder.app_exe_path(build) == os.path.join(build, "DiscordPTB.exe")
+    write(os.path.join(src_dir, "DiscordPTB.exe"), "ptb exe 2")
+    assert check(build, src_dir, runtime) == "official DiscordPTB.exe changed"
+
+
+def test_channel_from_args_and_install_folder():
+    local = cinder.LOCAL
+    assert cinder.channel_from(["--channel", "PTB"]) == "ptb"
+    assert cinder.channel_from(["--channel=canary", "--watch"]) == "canary"
+    assert cinder.channel_from(["--", "--channel", "ptb"]) == "stable"         # Discord's arguments
+    assert cinder.channel_from([], os.path.join(local, "Cinder", "ptb", "app", "Cinder.exe")) == "ptb"
+    assert cinder.channel_from([], os.path.join(local, "Cinder", "canary", "updates", "1.0", "Cinder.exe")) == "canary"
+    assert cinder.channel_from([], os.path.join(local, "Cinder", "app", "Cinder.exe")) == "stable"
+    assert cinder.channel_from([], os.path.join(local, "Other", "ptb", "Cinder.exe")) == "stable"
+
+
+def test_use_channel_moves_the_launcher_files():
+    try:
+        cinder.use_channel("ptb")
+        home = os.path.join(cinder.LOCAL, "Cinder", "ptb")
+        assert cinder.CINDER_HOME == home and cinder.DEFAULT_OUT == os.path.join(home, "builds")
+        assert {os.path.dirname(p) for p in (cinder.LOG_PATH, cinder.CONFIG_PATH, cinder.STATE_PATH,
+                                             cinder.RECORD_PATH, cinder.PROGRESS_PATH, cinder.DETAIL_PATH)} == {home}
+        assert cinder.DISCORD_SOURCE.endswith("DiscordPTB") and cinder.LNK_NAME == "Cinder PTB"
+        assert "--channel" in cinder.self_command("--build-only") or buildinfo.FROZEN
+    finally:
+        cinder.use_channel("stable")
+    assert cinder.CINDER_HOME == os.path.join(cinder.LOCAL, "Cinder") and cinder.LNK_NAME == "Cinder"
+    assert cinder.DISCORD_SOURCE == buildinfo.DEFAULT_SOURCE
+
+
+def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_path):
+    # updater.tick's ask() while Cinder is paused: a window on its own thread; Yes is an "install"
+    # request naming the release and Discord build shown, No writes nothing (the release manifest
+    # is not signed yet).
+    home = str(tmp_path / "home")
+    os.makedirs(home)
+    request = os.path.join(home, "update-request.json")
+    for answer, want in ((cinder.IDYES, "install"), (7, None)):   # 7: IDNO
+        boxes = []
+        with mock.patch.object(cinder, "CINDER_HOME", home), \
+                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append((text, flags)) or answer), \
+                mock.patch.object(cinder.threading, "Thread", lambda target, **k: mock.Mock(start=target)):
+            cinder.ask_paused_update({"version": "0.15.0", "build": "0.15.0+def", "discord": "2.0.7"})
+        assert len(boxes) == 1 and "0.15.0 (build 0.15.0+def)" in boxes[0][0] and "2.0.7" in boxes[0][0]
+        assert boxes[0][1] & cinder.MB_YESNO and boxes[0][1] & cinder.MB_DEFBUTTON2   # No is the default
+        got = json.load(open(request)) if os.path.exists(request) else {}
+        assert got.get("action") == want
+        if want:   # the yes names what was shown: tick counts it only for that release and build
+            assert (got["version"], got["build"], got["discord"]) == ("0.15.0", "0.15.0+def", "2.0.7")
+        if os.path.exists(request):
+            os.remove(request)

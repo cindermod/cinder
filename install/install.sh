@@ -158,6 +158,7 @@ cleanup() {
    fi
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
+   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || rm -rf "$state_dir/.brotli-venv"
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1233,7 +1234,7 @@ get_phoenix() {
 }
 
 # A brotli decoder: the brotli command, node, else (Linux, where python3 is required anyway)
-# Python's brotli module: python3's own, or pip installed into the scanner's venv (brotli_python).
+# Python's brotli module: python3's own, or pip installed into a venv (brotli_python).
 # Tests: CINDER_TEST_NO_DECODER=1 in a dry run hides the brotli command and node.
 has_decoder() {
    [ -n "$dry_run" ] && [ "${CINDER_TEST_NO_DECODER:-}" = 1 ] && return 1
@@ -1247,13 +1248,31 @@ unbrotli_cmd() {
    else return 1; fi
 }
 
-# brotli_python: prints a Python that can import brotli: python3, else the venv the scanner uses
-# ($state_dir/venv, which linux.py makes and fills itself later; dry run: one in the temp folder),
-# with brotli pip-installed into it (needs internet once, like the scanner's packages).
+# py_has_brotli: python3 can import brotli. Tests: CINDER_TEST_PY_BROTLI=0|1 in a dry run says so.
+py_has_brotli() {
+   if [ -n "$dry_run" ] && [ -n "${CINDER_TEST_PY_BROTLI:-}" ]; then [ "$CINDER_TEST_PY_BROTLI" = 1 ]; return; fi
+   python3 -c 'import brotli' 2>/dev/null
+}
+
+# needs_brotli_venv: this run downloads Discord and nothing but a venv can decode it (no brotli
+# command, no node, no brotli module in python3): then, and only then, python3-venv is needed.
+needs_brotli_venv() {
+   [ -n "$want_phoenix" ] && ! has_decoder brotli && ! has_decoder node && ! py_has_brotli
+}
+
+# brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
+# brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
+# never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
+# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run: the temp folder.
+brotli_venv() {
+   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
+}
+
+# brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
+# brotli pip-installed into it (needs internet).
 brotli_python() {
-   python3 -c 'import brotli' 2>/dev/null && { printf '%s' python3; return 0; }
-   bp_venv=$state_dir/venv
-   [ -n "$dry_run" ] && bp_venv=$work/venv
+   py_has_brotli && { printf '%s' python3; return 0; }
+   bp_venv=$(brotli_venv)
    bp_py=$bp_venv/bin/python
    if [ ! -x "$bp_py" ]; then
       echo "setting up a Python venv in $bp_venv for brotli" >&2
@@ -1292,6 +1311,7 @@ unpack_phoenix() {
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
+      [ "$up_py" = python3 ] || rm -rf "$(brotli_venv)"
    else
       echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
@@ -1491,7 +1511,7 @@ do_install() {
    step "Download Cinder's updater"; s_self=$steps
    if [ "$os" = linux ]; then
       step "Unpack Cinder"; s_unpack=$steps
-      step "Get Cinder ready for your Discord (about 2 minutes)"; s_inst=$steps
+      step "Get Cinder ready for your Discord (a few seconds)"; s_inst=$steps
       step "$([ "$mode" = replace ] && echo "Make Discord open with Cinder" || echo "Add Cinder to your app menu")"; s_mode=$steps
    else
       step "Unpack Cinder"; s_unpack=$steps
@@ -1547,6 +1567,7 @@ Cinder Setup $CINDER_SETUP_VERSION installs Cinder $release, the newest release.
    [ -n "$remove_owned" ] && run_step "$s_px" remove_owned_phoenix "$remove_owned"
    run_step "$s_rec" save_record
    end_plan
+   [ "$os" = linux ] && patch_source
    undo_note
    summary_install
 }
@@ -1721,9 +1742,10 @@ pkg_hint() {
    else printf "install %s with your distribution's package manager" "$(pkg_names apt "$@")"; fi
 }
 
-# Linux needs Python 3.9+ with venv (the scanner runs in its own virtualenv). With a terminal the
-# installer offers to install what is missing through the distribution's package manager (sudo asks
-# for the password); without one, or when declined, it stops and prints the command.
+# Linux needs Python 3.9+ (linux.py; the scanner is cinder-scan), tar, and python3-venv only when a
+# Discord download has no other brotli decoder (needs_brotli_venv). With a terminal the installer
+# offers to install what is missing through the distribution's package manager (sudo asks for the
+# password); without one, or when declined, it stops and prints the command.
 linux_preflight() {
    pf_missing
    [ -z "$miss" ] && return 0
@@ -1734,7 +1756,7 @@ linux_preflight() {
    # where nobody sees it.
    if [ -n "$pf_cmd" ] && [ -z "$gui" ] && [ -t 1 ] && need sudo && (exec 3<>/dev/tty) 2>/dev/null; then
       section "One thing first"
-      say "  Cinder needs Python's venv module, which isn't installed yet. This installs it:"
+      say "  Cinder needs$miss, not installed yet. This installs it:"
       say "    sudo $pf_cmd"
       if confirm "Install it now? (your password may be asked)"; then
          if sudo sh -c "$pf_cmd || { command -v apt-get >/dev/null && apt-get update && $pf_cmd; }" </dev/tty >>"$log" 2>&1; then
@@ -1751,7 +1773,8 @@ linux_preflight() {
 # preflight_cmds: h (what a person runs) and pf_cmd (what sudo runs; empty without a known package
 # manager) for what pf_missing found missing.
 preflight_cmds() {
-   pf_f="python venv"
+   pf_f=python
+   case $miss in *venv*) pf_f="$pf_f venv" ;; esac
    case $miss in *tar*) pf_f="$pf_f tar" ;; esac
    pf_pm=$(pkg_mgr)
    if [ -n "$pf_pm" ]; then
@@ -1768,7 +1791,9 @@ pf_missing() {
    need python3 || miss=" python3"
    if need python3; then
       python3 -c 'import sys; sys.exit(sys.version_info < (3, 9))' 2>/dev/null || miss="$miss python3>=3.9"
-      python3 -c 'import venv, ensurepip' 2>/dev/null || miss="$miss python3-venv"
+   fi
+   if needs_brotli_venv && ! { need python3 && python3 -c 'import venv, ensurepip' 2>/dev/null; }; then
+      miss="$miss python3-venv"
    fi
    need tar || miss="$miss tar"
 }
@@ -1779,7 +1804,7 @@ source_fallback() {
       say "  This is a Cinder checkout: build from source with"
       say "    sh $here/../install-linux.sh${phoenix_arg:+ --phoenix $phoenix_arg}"
    else
-      say "  To build it from source: git clone --recursive https://github.com/InimicalPart/cinder"
+      say "  To build it from source: git clone --recursive https://github.com/cindermod/cinder"
       say "  then run ./install-linux.sh in it (needs g++, node 18+, Python 3.9+, git)."
    fi
 }
@@ -1787,7 +1812,11 @@ source_fallback() {
 linux_unpack() {
    mkdir -p "$work/bundle"
    tar -xzf "$main_file" -C "$work/bundle" || return 1
-   [ -f "$work/bundle/libcinder.so" ] && [ -f "$work/bundle/patcher/linux.py" ] || { echo "bundle is incomplete"; return 1; }
+   # cinder-scan by its ELF header, not `[ -x ]`: on a /tmp mounted noexec nothing there can run,
+   # whatever its mode. linux.py copies it into <data>/app, makes it executable and runs it there.
+   [ -f "$work/bundle/libcinder.so" ] && [ -f "$work/bundle/patcher/linux.py" ] && [ -f "$work/bundle/cinder-scan" ] &&
+      [ "$(od -An -tx1 -N4 "$work/bundle/cinder-scan" | tr -d ' \n')" = 7f454c46 ] ||
+      { echo "bundle is incomplete"; return 1; }
    vlog "bundle: $(cat "$work/bundle/VERSION" 2>/dev/null)"
 }
 
@@ -1799,6 +1828,18 @@ linux_install() {
    if [ "$mode" = alongside ]; then set -- "$@" --desktop-id none; else set -- "$@" --desktop-id com.discord.libdiscord; fi
    act env CINDER_DATA_DIR="$state_dir" python3 "$work/bundle/patcher/linux.py" "$@" || { fail_step; return 1; }
    scan_replay
+}
+
+# How linux.py got this Discord build's symbols (docs/patch-maps.md): a signed patch map
+# ($CINDER_MAP_URL, the bundle's maps folder, or cinder.inimi.dev/maps) when one matches the binary, else the local scan
+# (experimental). linux.py writes the line to runtime/patch-source.txt.
+patch_source() {
+   if [ -n "$dry_run" ]; then
+      vlog "would use ${CINDER_MAP_URL:-a signed patch map from the maps folder of the bundle or cinder.inimi.dev/maps} if it is signed and matches this Discord build, else the local scan (experimental)"
+      return 0
+   fi
+   [ -f "$state_dir/runtime/patch-source.txt" ] && say "  $(cat "$state_dir/runtime/patch-source.txt")"
+   return 0
 }
 
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
@@ -2125,7 +2166,6 @@ do_check_update() {
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
       if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
-         say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
          # A pause is lifted by save_record, once the release that supports $target is in: a failed
          # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
@@ -2191,6 +2231,9 @@ install_offered() {
    steps=0
    step "Download Phoenix $pick_version from Discord"
    step "Unpack and install Phoenix"
+   # A Discord download, as do_install's: the same preflight first (python3-venv when only a venv
+   # can decode the package), so it stops before downloading, not while unpacking.
+   if [ "$os" = linux ]; then want_phoenix=1; linux_preflight; fi
    phoenix_room
    draw_plan "Updating Phoenix"
    get_phoenix 1 2
@@ -2201,7 +2244,27 @@ install_offered() {
    fi
 }
 
+# The release manifest is not signed yet, so --check-update (which the launchers run with --gui)
+# installs an update only after the user says yes; otherwise nothing changes and the way to update
+# later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
+# manifest-signing PR).
 check_run_update() {
+   if [ "$os" = linux ]; then cru_how="cinder --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
+   # the version comes from the unsigned manifest and goes into a window: version characters only
+   case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
+   ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"
+   cru_rc=$?
+   if [ "$cru_rc" != 0 ]; then
+      # Only the new release supports $target: keep Cinder off it (paused) until it is installed.
+      if [ -n "${cp_cinder:-}" ] && ! version_ge "$installed_version" "$cp_cinder" && [ "$target" != "$paused_build" ]; then
+         pause_for "$target"
+      fi
+      say "Not updated. To update: $cru_how"
+      # no window to ask with: say so (no manifest values in this text, gui_note puts it in a script)
+      [ "$cru_rc" = 2 ] && [ -n "$gui" ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run the Cinder installer with --update to install it."
+      return 0
+   fi
+   say "Updating Cinder${offered:+ and Phoenix} and preparing Discord $target..."
    action=update yes=1
    [ -n "$offered" ] && [ "$offered" != "$current" ] && channel=${phx_channel:-stable}
    do_install
@@ -2212,6 +2275,32 @@ repatch() {
    [ -n "${CINDERLAUNCH_CHECKED:-}" ] && return 0
    if [ "$os" = linux ]; then act "$bindir/cinder" --rescan </dev/null
    else act open -W -n "$home/Applications/Cinder.app" --args --build-only; fi
+}
+
+# ask_update "question": 0 only for an explicit yes, 1 for a no, 2 when there is no way to ask. In a
+# terminal [y/N]; with --yes (no --gui) the user said yes already; from a launcher (--gui) a window
+# with Update / Not now (Not now the default where the tool lets us choose). A dry run says what it would ask and takes yes (it changes nothing). The
+# text may hold manifest values: it goes to osascript as an argument, never into the script.
+ask_update() {
+   if [ -n "$dry_run" ]; then say "would ask: $1 (dry run: taking yes)"; return 0; fi
+   if [ -n "$tty_in" ]; then
+      printf '\n%s%s%s %s[y/N]%s ' "$c_bold" "$1" "$c_reset" "$c_dim" "$c_reset"
+      read -r answer </dev/tty || answer=
+      case $answer in y | Y | yes | Yes) return 0 ;; *) return 1 ;; esac
+   fi
+   [ -n "$gui" ] || { [ -n "$yes" ] && return 0; return 2; }
+   if [ "$os" = macos ] && need osascript; then
+      au_r=$(osascript -e 'on run argv' \
+         -e 'button returned of (display dialog (item 1 of argv) with title "Cinder" buttons {"Not now", "Update"} default button "Not now")' \
+         -e 'end run' "$1" 2>/dev/null) || return 1
+      [ "$au_r" = Update ] || return 1
+   elif need zenity && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      win_zenity --question --title=Cinder --width=420 --text="$(printf '%s' "$1" | win_esc)" --ok-label=Update --cancel-label="Not now" --default-cancel </dev/null >/dev/null 2>&1 || return 1
+   elif need kdialog && [ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+      kdialog --title Cinder --yes-label Update --no-label "Not now" --yesno "$1" </dev/null >/dev/null 2>&1 || return 1
+   else
+      return 2
+   fi
 }
 
 # A three-button question without a terminal (the launchers run --check-update --gui).

@@ -73,9 +73,60 @@ CONFIG_PATH = os.path.join(CINDER_HOME, "launcher.json")
 RECORD_PATH = os.path.join(CINDER_HOME, "install.json")
 # What the launcher learned about builds (failed patches, crashes at start), launcher-owned.
 STATE_PATH = os.path.join(CINDER_HOME, "launcher-state.json")
+# Discord's channel this launcher serves (use_channel): stable, or a PTB/canary Cinder beside it.
+CHANNEL = "stable"
+DISCORD_SOURCE = buildinfo.DEFAULT_SOURCE   # Discord's own install of CHANNEL
+LNK_NAME = "Cinder"                         # Start Menu name: "Cinder PTB", "Cinder Canary"
 CONFIRM_SECS = 90   # a Discord that runs this long counts as a good start
 CRASH_LIMIT = 2     # crashes at start in a row before Discord starts without Cinder
 TELL_EVERY = 18 * 3600   # "Discord started without Cinder" at most this often within one session
+
+
+def channel_from(argv, exe=None):
+    """The channel to serve: --channel, else (the installed Cinder.exe, also a staged update's copy)
+    the folder it sits in: %LOCALAPPDATA%\\Cinder\\ptb\\... or ...\\canary\\..., else stable."""
+    for i, x in enumerate(argv):
+        if x == "--":
+            break
+        if x.startswith("--channel="):
+            return x.split("=", 1)[1].lower()
+        if x == "--channel" and i + 1 < len(argv):
+            return argv[i + 1].lower()
+    if exe:
+        home = os.path.normcase(os.path.abspath(os.path.join(LOCAL, "Cinder"))) + os.sep
+        path = os.path.normcase(os.path.abspath(exe))
+        if path.startswith(home):
+            first = path[len(home):].split(os.sep)[0]
+            if first in ("ptb", "canary"):
+                return first
+    return "stable"
+
+
+def use_channel(ch):
+    """PTB and canary get a Cinder of their own beside stable's: its launcher files, builds, locks
+    and records under %LOCALAPPDATA%\\Cinder\\<channel>, Discord's own %LOCALAPPDATA%\\DiscordPTB (or
+    DiscordCanary) as the default source, and "Cinder PTB" (or "Cinder Canary") as the Start Menu
+    name. vpcore's settings, plugins and themes (%LOCALAPPDATA%\\Cinder) are shared."""
+    global CHANNEL, CINDER_HOME, DEFAULT_OUT, LOG_PATH, PROGRESS_PATH, DETAIL_PATH, CONFIG_PATH, RECORD_PATH, \
+        STATE_PATH, DISCORD_SOURCE, LNK_NAME
+    if ch not in buildinfo.CHANNEL_DIRS:
+        raise ValueError(f"unknown channel {ch!r} (stable, ptb or canary)")
+    CHANNEL = ch
+    CINDER_HOME = os.path.join(LOCAL, "Cinder") if ch == "stable" else os.path.join(LOCAL, "Cinder", ch)
+    DEFAULT_OUT = os.path.join(CINDER_HOME, "builds")
+    LOG_PATH = os.path.join(CINDER_HOME, "launcher.log")
+    PROGRESS_PATH = os.path.join(CINDER_HOME, "progress.txt")
+    DETAIL_PATH = os.path.join(CINDER_HOME, "progress-detail.txt")
+    CONFIG_PATH = os.path.join(CINDER_HOME, "launcher.json")
+    RECORD_PATH = os.path.join(CINDER_HOME, "install.json")
+    STATE_PATH = os.path.join(CINDER_HOME, "launcher-state.json")
+    DISCORD_SOURCE = buildinfo.channel_source(ch)
+    LNK_NAME = {"stable": "Cinder", "ptb": "Cinder PTB", "canary": "Cinder Canary"}[ch]
+
+
+def app_exe_path(folder):
+    """The app's exe in a phoenix-<ver> folder (official or a build): Discord.exe, DiscordPTB.exe, ..."""
+    return os.path.join(folder, buildinfo.app_exe(folder))
 
 
 def load_config(path=None):
@@ -93,7 +144,7 @@ def pick_build(source, cfg):
     current one (buildinfo.pick_version)."""
     pin = cfg.get("pin")
     if isinstance(pin, str) and buildinfo.parse_version(pin) and \
-            os.path.isfile(os.path.join(source, pin, "Discord.exe")):
+            os.path.isfile(app_exe_path(os.path.join(source, pin))):
         return pin
     return buildinfo.pick_version(source)
 
@@ -236,7 +287,8 @@ def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_r
         return "app-access patch " + ("requested" if app_access else "must be removed")
     if (info.get("app_access") == "auto") != (app_access == "auto"):
         return "app-access setting changed"
-    for f in ("Discord.exe", "vpcore.dll", "vp-symbols.json") if with_runtime else ("Discord.exe",):
+    exe = buildinfo.app_exe(src_dir)   # Discord.exe; DiscordPTB.exe, DiscordCanary.exe
+    for f in (exe, "vpcore.dll", "vp-symbols.json") if with_runtime else (exe,):
         if not os.path.isfile(os.path.join(build_dir, f)):
             return f"{f} missing from build"
     if "runtime_sha256" not in info or "patcher_sha256" not in info:
@@ -245,9 +297,9 @@ def check_build(build_dir, src_dir, *, runtime, app_access, patcher_hash, with_r
         return "patcher changed"
     if with_runtime and os.path.isfile(runtime) and info["runtime_sha256"] != buildinfo.sha256_file(runtime):
         return "vpcore.dll changed"
-    recorded = (info.get("sources") or {}).get("Discord.exe")
-    if not recorded or recorded != buildinfo.sha256_file(os.path.join(src_dir, "Discord.exe")):
-        return "official Discord.exe changed"
+    recorded = (info.get("sources") or {}).get(exe)
+    if not recorded or recorded != buildinfo.sha256_file(os.path.join(src_dir, exe)):
+        return f"official {exe} changed"
     return None
 
 
@@ -269,8 +321,8 @@ def reported_failure(build_dir, src_dir, runtime, patcher_hash, app_access, with
             continue
         if info.get("app_access") != app_access:
             continue
-        exe = os.path.join(src_dir, "Discord.exe")
-        if not os.path.isfile(exe) or (info.get("sources") or {}).get("Discord.exe") != buildinfo.sha256_file(exe):
+        exe = app_exe_path(src_dir)
+        if not os.path.isfile(exe) or (info.get("sources") or {}).get(os.path.basename(exe)) != buildinfo.sha256_file(exe):
             continue
         if with_runtime and (not os.path.isfile(runtime) or info.get("runtime_sha256") != buildinfo.sha256_file(runtime)):
             continue
@@ -290,7 +342,7 @@ def run_key(build_dir):
         info = {}
     if not isinstance(info, dict):
         info = {}
-    src = ((info.get("sources") or {}).get("Discord.exe") or "-")[:16]
+    src = ((info.get("sources") or {}).get(buildinfo.app_exe(build_dir)) or "-")[:16]
     return "|".join((os.path.normcase(os.path.abspath(build_dir)), src, str(info.get("runtime_sha256") or "-")[:16],
                      str(info.get("patcher_sha256") or "-")[:16]))
 
@@ -341,16 +393,17 @@ def builds_to_prune(out, keep=KEEP, protect=()):
     return [p for _, p in builds[room:]] + sorted(junk)
 
 
-def shortcut_spec(out=DEFAULT_OUT, python=sys.executable):
+def shortcut_spec(out=None, python=sys.executable):
     """(target, arguments, working dir) for the Start Menu shortcut. Never adds --app-access."""
-    if buildinfo.FROZEN:   # the installed Cinder.exe starts itself
+    out = out or DEFAULT_OUT
+    if buildinfo.FROZEN:   # the installed Cinder.exe starts itself (its folder says the channel)
         args = "" if os.path.normcase(os.path.abspath(out)) == os.path.normcase(os.path.abspath(DEFAULT_OUT)) \
             else f'--out "{os.path.abspath(out)}"'
         return sys.executable, args, os.path.dirname(sys.executable)
     d = os.path.dirname(python)
     pyw = os.path.join(d, "pythonw.exe")
     target = pyw if os.path.isfile(pyw) else python
-    args = f'"{os.path.join(HERE, "cinder.py")}"'
+    args = f'"{os.path.join(HERE, "cinder.py")}"' + (f" --channel {CHANNEL}" if CHANNEL != "stable" else "")
     if os.path.normcase(os.path.abspath(out)) != os.path.normcase(os.path.abspath(DEFAULT_OUT)):
         args += f' --out "{os.path.abspath(out)}"'
     return target, args, REPO
@@ -358,7 +411,8 @@ def shortcut_spec(out=DEFAULT_OUT, python=sys.executable):
 
 # ---------------------------------------------------------------- side effects
 
-def setup_logging(path=LOG_PATH):
+def setup_logging(path=None):
+    path = path or LOG_PATH
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
     h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
@@ -397,6 +451,7 @@ def single_instance(path, timeout=900):
 
 
 MB_OK, MB_YESNO, MB_ICONERROR, MB_ICONWARNING, MB_ICONINFORMATION, MB_SETFOREGROUND, IDYES = 0x0, 0x4, 0x10, 0x30, 0x40, 0x10000, 6
+MB_DEFBUTTON2 = 0x100
 
 
 def message_box(text, flags, timeout=None):
@@ -509,7 +564,7 @@ def install_shortcut(source, out):
         shutil.copyfile(icon_src, icon)
     target, args, workdir = shortcut_spec(out)
     appdata = os.environ.get("APPDATA") or os.path.expanduser(r"~\AppData\Roaming")
-    lnk = os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", "Cinder.lnk")
+    lnk = os.path.join(appdata, "Microsoft", "Windows", "Start Menu", "Programs", f"{LNK_NAME}.lnk")
     ps = ("$s = (New-Object -ComObject WScript.Shell).CreateShortcut($env:CINDER_LNK);"
           "$s.TargetPath = $env:CINDER_TARGET; $s.Arguments = $env:CINDER_ARGS;"
           "$s.WorkingDirectory = $env:CINDER_WORKDIR; $s.Description = 'Discord Phoenix with Cinder';"
@@ -552,7 +607,7 @@ def retry_shortcut(on):
     removed once Cinder runs again. Installed Cinder.exe only; best effort."""
     if not buildinfo.FROZEN:
         return
-    RETRY_LNK = os.path.join(programs_dir(), RETRY_NAME)
+    RETRY_LNK = os.path.join(programs_dir(), RETRY_NAME.replace("Cinder", LNK_NAME, 1))
     try:
         if not on:
             if os.path.exists(RETRY_LNK):
@@ -580,7 +635,7 @@ def start_stock(src, a, why, tell=False, retry=False):
     is queued in a.notes for main()); retry: offer "Cinder (try again)"."""
     log.info("starting Discord %s without Cinder: %s", os.path.basename(src), why)
     update_state(lambda st: st.__setitem__("stock_started", stamp()))
-    p = start_detached(os.path.join(src, "Discord.exe"), a.discord_args)
+    p = start_detached(app_exe_path(src), a.discord_args)
     if retry:
         retry_shortcut(True)
     if tell and not a.build_only:
@@ -712,7 +767,7 @@ def launch(a):
     if a.build_only:
         return 0
     key = run_key(dst)
-    exe = os.path.join(dst, "Discord.exe")
+    exe = app_exe_path(dst)
     crash = load_state()["crashes"].get(key)
     if crash and crash["count"] >= CRASH_LIMIT and not a.force:
         why = f"Discord {ver} closed {crash['count']} times right after starting with Cinder"
@@ -786,14 +841,42 @@ def confirm_start(started, a, secs=CONFIRM_SECS):
     return rc
 
 
+def refresh_map(a, name, now=None):
+    """A build made from a signed patch map older than this Cinder lacks the functions its finders
+    didn't know, so the features that need them are off. Every few hours, look for a refreshed map and
+    put it into the build for Discord's next start (mapapply.refresh_build). Quick when there is
+    nothing to do; never raises."""
+    try:
+        import mapapply
+        dst, now = os.path.join(a.out, name), time.time() if now is None else now
+        with open(os.path.join(dst, "build.json"), encoding="utf-8") as f:
+            info = json.load(f)
+        if not (info.get("patch_map") or {}).get("not_looked_for") or info.get("patcher_sha256") != buildinfo.patcher_hash():
+            return   # (a build by another patcher is about to be made anew)
+        last = load_state().get("map_checked")
+        if isinstance(last, (int, float)) and 0 <= now - last < mapapply.REFRESH_EVERY:
+            return
+        update_state(lambda st: st.__setitem__("map_checked", int(now)))
+        gained, why = mapapply.refresh_build(
+            dst, os.path.join(a.out, "maps"),
+            lock=lambda: single_instance(os.path.join(CINDER_HOME, "launcher.lock"), timeout=30))
+        if why:
+            log.info("%s was built from a patch map older than this Cinder, and stays as it is: %s", name, why)
+        elif gained is not None:
+            log.info("%s has a refreshed patch map now; from Discord's next start Cinder also has: %s", name,
+                     ", ".join(gained) or "nothing new")
+    except Exception as e:
+        log.warning("refreshing the patch map of %s: %s: %s", name, type(e).__name__, e)
+
+
 WATCH_INTERVAL = 120   # seconds between looks at the Discord folder
 
 
 def self_command(*args):
     """The command line that runs this launcher again (installed Cinder.exe or cinder.py)."""
-    if buildinfo.FROZEN:
+    if buildinfo.FROZEN:   # its folder says the channel
         return [sys.executable, *args]
-    return [sys.executable, os.path.join(HERE, "cinder.py"), *args]
+    return [sys.executable, os.path.join(HERE, "cinder.py"), *(["--channel", CHANNEL] if CHANNEL != "stable" else []), *args]
 
 
 def watch(a):
@@ -829,7 +912,7 @@ def watch(a):
             # stock Discord that Cinder started (paused, fallback) took discord:// too: take it back
             reassert_url_handler(cfg, stock_dirs=[a.source] if load_state().get("stock_started") else ())
             if buildinfo.FROZEN:   # the installed Cinder.exe: what the shortcuts start
-                retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, buildinfo.DEFAULT_SOURCE])
+                retake_shortcuts(load_config(RECORD_PATH), sys.executable, [a.source, DISCORD_SOURCE])
             name = pick_build(a.source, cfg)
             if name and name not in asked and cfg.get("check_update") and \
                     check_build(os.path.join(a.out, name), os.path.join(a.source, name), runtime=a.runtime,
@@ -860,6 +943,8 @@ def watch(a):
                     else:
                         log.error("watch: build of %s failed (exit %d)", name, rc)
                         failed[name] = key
+                elif not reason:
+                    refresh_map(a, name)
             if buildinfo.FROZEN and update_round(a, cfg, current) == "exit":
                 log.info("watch: the update runs from its own copy; this watcher stops")
                 return 0
@@ -879,9 +964,32 @@ def idle(seconds, step=5):
         if os.path.exists(paths.request):
             return "request"
         st = updater.load_state(paths)
-        if st.get("restart") and st.get("state") == "staged" and updater.staged(paths, st.get("latest")):
+        if st.get("restart") and st.get("state") == "staged" and updater.staged_latest(paths, st):
             return "restart"
     return None
+
+
+def ask_paused_update(approval):
+    """updater.tick's ask(): while Cinder is paused for this Discord build, stock Discord runs and
+    has no Updater page, so a window asks whether to install the release that supports it. On its
+    own thread, so the watcher keeps going. Yes writes an "install" request naming the release
+    (version and build) and the Discord build that were shown: tick counts it only for those.
+    (The release manifest is not signed yet, so nothing installs without this yes.)"""
+    version, build, discord_build = approval["version"], approval["build"], approval["discord"]
+
+    def run():
+        shown = version if build == version else f"{version} (build {build})"   # same version, another build: told apart
+        text = (f"Cinder {shown} supports Discord {discord_build}, which runs without Cinder for now.\n\n"
+                f"Install Cinder {shown} now?\n\n"
+                "No: Cinder stays paused for this Discord build (run the Cinder installer to update later).")
+        if message_box(text, MB_YESNO | MB_ICONINFORMATION | MB_DEFBUTTON2) == IDYES:   # No is the default
+            updater.write_json(updater.Paths(CINDER_HOME).request,
+                               {"action": "install", "at": updater.now_iso(), "version": version,
+                                "build": build, "discord": discord_build})
+            log.info("update: the user asked to install Cinder %s", version)
+        else:
+            log.info("update: the user declined Cinder %s for now", version)
+    threading.Thread(target=run, name="update-question", daemon=True).start()
 
 
 def update_round(a, cfg, name):
@@ -889,7 +997,8 @@ def update_round(a, cfg, name):
     paths = updater.Paths(CINDER_HOME)
     record = load_config(paths.record)
     discord = name.removeprefix("phoenix-") if name else None
-    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid())
+    return updater.tick(paths, cfg, record, discord, start=start_detached, my_pid=os.getpid(),
+                        ask=ask_paused_update)
 
 
 URL_KEY = r"Software\Classes\discord"
@@ -1066,7 +1175,7 @@ def installing_now(a):
     name = buildinfo.pick_version(a.source)
     log.info("a Cinder update is being installed: starting Discord %s without Cinder this time", name)
     if name:
-        start_detached(os.path.join(a.source, name, "Discord.exe"), a.discord_args)
+        start_detached(app_exe_path(os.path.join(a.source, name)), a.discord_args)
     # This process runs from app\, which the applier swaps: the note closes by itself.
     message_box("Cinder is installing an update, so Discord started without Cinder this time.\n\n"
                 "Start Discord again in a minute to have Cinder back.", MB_OK | MB_ICONINFORMATION, timeout=5)
@@ -1094,7 +1203,8 @@ def run_check_update(script):
     if not os.path.isfile(script):
         log.info("watch: %s is gone; not checking Discord updates", script)
         return
-    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-CheckUpdate", "-Gui"]
+    cmd = ["powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", script, "-CheckUpdate", "-Gui",
+           *(["-Channel", CHANNEL] if CHANNEL != "stable" else [])]
     log.info("watch: %s", " ".join(cmd))
     try:
         rc = subprocess.call(cmd, creationflags=0x08000000, stdin=subprocess.DEVNULL,
@@ -1112,7 +1222,10 @@ def parse_args(argv):
         argv, extra = argv[:i], argv[i + 1:]
     ap = argparse.ArgumentParser(prog="cinder", description="Start Discord Phoenix with Cinder.")
     cfg = load_config()
-    source = cfg.get("source") if isinstance(cfg.get("source"), str) and cfg.get("source") else buildinfo.DEFAULT_SOURCE
+    source = cfg.get("source") if isinstance(cfg.get("source"), str) and cfg.get("source") else DISCORD_SOURCE
+    ap.add_argument("--channel", default=CHANNEL, choices=tuple(buildinfo.CHANNEL_DIRS),
+                    help="Discord's channel (stable, ptb, canary): PTB and canary get their own files "
+                         "under %%LOCALAPPDATA%%\\Cinder\\<channel>")
     ap.add_argument("--source", default=source, help="official Discord folder (read only)")
     ap.add_argument("--out", default=DEFAULT_OUT, help=f"where patched builds live (default {DEFAULT_OUT})")
     ap.add_argument("--runtime", default=buildinfo.DEFAULT_RUNTIME, help="vpcore.dll to bundle")
@@ -1186,6 +1299,8 @@ def main(argv=None):
     argv = sys.argv[1:] if argv is None else argv
     if argv and argv[0] == "--expand-brotli":
         return expand_brotli_cli(argv[1:])
+    ch = channel_from(argv, sys.executable if buildinfo.FROZEN else None)
+    use_channel(ch if ch in buildinfo.CHANNEL_DIRS else "stable")   # a wrong --channel: argparse says so
     a = parse_args(argv)
     setup_logging()
     log.info("cinder launcher: %s", " ".join(argv))
@@ -1205,6 +1320,7 @@ def main(argv=None):
         show_notes(a)
         if a.started and not a.build_only:
             confirm_start(a.started, a)   # outside the lock: a second start is not held up
+            refresh_map(a, os.path.basename(a.started[2]))
         return rc
     except Exception as e:
         log.error("launcher crashed:\n%s", traceback.format_exc())
@@ -1219,7 +1335,7 @@ def main(argv=None):
                 with contextlib.suppress(Exception):
                     name = buildinfo.pick_version(a.source)
                     if name:
-                        start_detached(os.path.join(a.source, name, "Discord.exe"), a.discord_args)
+                        start_detached(app_exe_path(os.path.join(a.source, name)), a.discord_args)
         return 1
 
 
