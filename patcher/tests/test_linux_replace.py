@@ -428,6 +428,7 @@ def test_the_users_files_in_the_downloaded_discord_stay_at_the_uninstall():
                     mine = {k: v for k, v in whole.items() if not k.startswith(".cinder-phoenix")}
                 assert os.path.isdir(app) and tree(app) == mine and r.returncode == 0, (listed, what, tree(app), r)
                 assert f"kept ~/opt/phx: {'Cinder did not put this there' if listed else 'something in it was added'}" in r.stderr, (listed, what, r)
+                assert "move or delete it yourself" in r.stderr and ("so the whole Discord app stays" in r.stderr) == (not listed), (listed, what, r)
                 assert os.path.isdir(os.path.join(home, "work"))
 
 

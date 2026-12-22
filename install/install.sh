@@ -1139,7 +1139,7 @@ take_phoenix() {
       return 1
    fi
    if [ -n "$tp_old" ]; then
-      echo "something in it was added or changed after the download, and there is no list of what was in that download" >"$work/phx.why"
+      echo "something in it was added or changed after the download, and there is no list of what was in that download, so the whole Discord app stays" >"$work/phx.why"
       return 2
    fi
    while IFS= read -r tp; do
