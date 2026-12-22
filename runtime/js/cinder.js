@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "canvas collate fallbackNames fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -1019,7 +1019,7 @@
     function cutStart(p) {
         const name = p.name, again = !!p.cinderCut;
         if (again) {
-            console.warn(`plugin ${name}: its start was cut off by the time budget again; it doesn't protect ${protects(name)} until it is switched off and on`);
+            console.warn(`plugin ${name}: its start was cut off by the time budget again; what it protects isn't protected until it is switched off and on`);
             try { if (realFn("toast")) N.toast(`${name} couldn't start in time, so it doesn't protect ${protects(name)} yet. Switch it off and on.`, "failure"); } catch { }
         } else console.warn(`plugin ${name}: its start was cut off by the time budget; started again`);
         p.cinderRedo = addTimer(() => {
@@ -1884,11 +1884,11 @@
     const protectText = v => v === undefined || v === null || v === false ? ""
         : (Array.isArray(v) ? v : [v]).filter(w => typeof w === "string" && w).map(w => Object.hasOwn(PROTECTS, w) ? PROTECTS[w] : w).join(", ") || "something";
     const protects = o => o ? protectText(byName.get(o)?.protects) : "";
-    function checkProtects({ name, protects: v }) {
-        const words = Object.keys(PROTECTS).map(w => `"${w}"`).join(", "), says = text => console.error(`plugin ${name}: protects ${text}. It takes a list with some of ${words}, or a text`);
-        if (!protectText(v)) return;
-        if (Array.isArray(v) ? !v.length : typeof v !== "string" || !v) return says(Array.isArray(v) ? "is an empty list" : v === "" ? "is an empty text" : `is a ${typeof v}`);
-        for (const w of Array.isArray(v) ? v : []) if (typeof w !== "string" || !Object.hasOwn(PROTECTS, w)) says(`has ${typeof w === "string" ? `"${w}"` : `a ${typeof w}`} in its list, which isn't known`);
+    function checkProtects({ name, protects: v }) {   // (the log says what is wrong, not what the plugin wrote)
+        const known = Object.keys(PROTECTS).map(w => `"${w}"`).join(", ");
+        const wrong = !protectText(v) ? "" : !Array.isArray(v) ? typeof v !== "string" ? "is neither a list nor a text" : v ? "" : "is an empty text"
+            : !v.length ? "is an empty list" : v.every(w => typeof w === "string" && Object.hasOwn(PROTECTS, w)) ? "" : "has something in its list that isn't known";
+        if (wrong) console.error(`plugin ${name}: protects ${wrong}. It takes a list with some of ${known}, or a text of its own`);
     }
     // Whether a handler [who, fn, self, owner] protects something: its plugin does, or (a shared
     // module's interceptor: MessageEvents' guard for the protecting pre-send listeners) fn says so.
