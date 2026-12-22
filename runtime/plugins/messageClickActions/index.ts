@@ -22,6 +22,7 @@ import definePlugin, { OptionType } from "@utils/types";
 import { ApplicationIntegrationType, MessageFlags } from "@vencord/discord-types/enums";
 import { findByPropsLazy } from "@webpack";
 import { AuthenticationStore, FluxDispatcher, MessageTypeSets, PermissionsBits, PermissionStore } from "@webpack/common";
+import { hostHas } from "cinder/host";
 
 const MessageActions = findByPropsLazy("deleteMessage", "startEditMessage");
 const EditStore = findByPropsLazy("isEditing", "isEditingAny");
@@ -95,6 +96,7 @@ export default definePlugin({
             }
         } else if (settings.store.enableDeleteOnClick && (isMe || PermissionStore.can(PermissionsBits.MANAGE_MESSAGES, channel) || isSelfInvokedUserApp)) {
             if (msg.deleted) {
+                if (!hostHas("gateway.inject")) return;   // phones: no key to hold there either
                 FluxDispatcher.dispatch({
                     type: "MESSAGE_DELETE",
                     channelId: channel.id,

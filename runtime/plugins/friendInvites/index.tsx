@@ -29,6 +29,7 @@ export default definePlugin({
     description: "Create and manage friend invite links via slash commands (/create friend invite, /view friend invites, /revoke friend invites).",
     tags: ["Friends", "Commands"],
     authors: [Devs.afn, Devs.Dziurwa],
+    requires: ["gateway.inject"],
     commands: [
         {
             name: "create friend invite",
