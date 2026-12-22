@@ -66,6 +66,25 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
         check(`something in it, ${how}: on without menus`, [p.info.plugins[0].needs, p.status("Full").state, p.status("Full").started], [[], "yes", true]);
     }
     check("requires", await needs(plugin(`requires: ["message.send"], start() { addMessagePreSendListener(() => { }); }`, `import { addMessagePreSendListener } from "@api/MessageEvents";`)), [["message.send"], []]);
+    const oneOf = `requires: ["rest", ["menu.user", "menu.guild"]], start() { console.log(1); }, contextMenus: { "user-context"() { }, "guild-context"() { } }`;
+    check("requires one of several", await needs(plugin(oneOf)), [["rest", ["menu.user", "menu.guild"]], []]);
+    check("a list with one in it is that one", await needs(plugin(`requires: [["rest"]], start() { console.log(1); }`)), [["rest"], []]);
+    check("without a start(): what starts it isn't asked for twice", await needs(plugin(oneOf.replace("start() { console.log(1); },", ""))), [["rest", ["menu.user", "menu.guild"]], []]);
+    check("one of fewer than start it is enough as well", await needs(plugin(`requires: [["menu.user", "menu.guild"]], contextMenus: { "user-context"() { }, "guild-context"() { }, message() { } }`)), [[["menu.user", "menu.guild"]], ["menu.message"]]);
+    check("one that starts nothing doesn't replace what does", await needs(plugin(`requires: [["rest", "menu.user"]], contextMenus: { "user-context"() { } }`)), [[["rest", "menu.user"], "menu.user"], []]);
+    {
+        const state = async (features, source = oneOf) => {
+            const p = await startPhone({ plugins: [write(plugin(source, "", "Several"))], client: features });
+            for (const f of features) p.client.state(f, "yes");
+            const { state, started, missing, without } = p.status("Several");
+            return [state, started, missing, without];
+        };
+        check("both are there", await state(["rest", "menu.user", "menu.guild"]), ["yes", true, [], []]);
+        check("one of them is enough, the other has a line", [await state(["rest", "menu.user"]), await state(["rest", "menu.guild"])], [["yes", true, [], ["menu.guild"]], ["yes", true, [], ["menu.user"]]]);
+        check("none: off, with a name for each", await state(["rest"]), ["no", false, ["menu.user", "menu.guild"], []]);
+        check("the other one that it requires isn't there", await state(["menu.user"]), ["no", false, ["rest"], ["menu.guild"]]);
+        check("nothing at all: each name once", await state(["toast"], oneOf.replace(`["rest", [`, `["rest", ["rest", "menu.user"], [`)), ["no", false, ["rest", "menu.user", "menu.guild"], []]);
+    }
     check("an import that isn't used doesn't count", await needs(plugin(`contextMenus: { "user-context"() { } }`, `import { openModal } from "@utils/modal"; import { showToast } from "@webpack/common";`)), [["menu.user"], []]);
     check("under another name, from a file next to it, and through a whole module", await needs(plugin(`contextMenus: { "user-context"() { go(); all.RestAPI.get({ url: "/x" }); } }`, `import { go } from "./more"; import * as all from "@webpack/common";`), { "more.ts": `import { showNotification as tell } from "@api/Notifications"; import { UserStore } from "@webpack/common"; export const go = () => { tell({}); UserStore.getUser("1"); fetch("https://example.com"); __native.copy("x"); };` }),
         [["menu.user"], ["clipboard", "fetch", "gateway.events", "notify", "rest"]]);
@@ -118,6 +137,10 @@ const fails = async source => { try { await runtime([write(source)]); return "bu
     check("choices instead of options in a setting", await fails(plugin(`settings: definePluginSettings({ a: { type: OptionType.SELECT, description: "", choices: [{ label: "A", value: 1 }] } })`)), 'the setting "a" is a select without options: [{ label, value }]');
     check("the same in a hidden setting", await fails(plugin(`settings: definePluginSettings({ a: { type: OptionType.SELECT, description: "", hidden: true, choices: [{ label: "A", value: 1 }] } })`)), 'the setting "a" is a select without options: [{ label, value }]');
     check("a feature that doesn't exist", await fails(plugin(`requires: ["message.sent"]`)), 'there is no feature "message.sent" to require (docs/host-contract.md, "All features")');
+    check("one that doesn't exist among several", await fails(plugin(`requires: [["rest", "menu.server"]]`)), 'there is no feature "menu.server" to require (docs/host-contract.md, "All features")');
+    check("one of none", await fails(plugin(`requires: ["rest", []]`)), "requires has an empty list in it, and one of none can never be there");
+    check("a list in a list in the list", await fails(plugin(`requires: [[["rest"]]]`)), 'there is no feature ["rest"] to require (docs/host-contract.md, "All features")');
+    check("no name, and no list", [await fails(plugin(`requires: [5]`)), await fails(plugin(`requires: "rest"`))], ['there is no feature 5 to require (docs/host-contract.md, "All features")', "requires must be a list"]);
     check("a choice that doesn't exist", await fails(plugin(`choices: { "gifs.size": 3 }`)), 'there is no choice "gifs.size" (docs/host-contract.md, "Choices")');
 }
 {   // ---- the plugins there are ----

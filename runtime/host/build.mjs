@@ -145,7 +145,12 @@ export async function runtime(only) {
         const p = made[i], about = described.get(p.name), wrong = text => { throw new Error(`plugins/${folder}: ${text}`); };
         for (const [key, o] of Object.entries(p.settings?.def ?? {})) if (o.type === SELECT && !o.options?.length) wrong(`the setting "${key}" is a select without options: [{ label, value }]`);
         for (const c of Object.keys(p.choices ?? {})) if (!contract.choices[c]) wrong(`there is no choice "${c}" (docs/host-contract.md, "Choices")`);
-        for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
+        if (p.requires && !Array.isArray(p.requires)) wrong("requires must be a list");
+        // A list inside it: one of those is enough.
+        for (const r of p.requires ?? []) {
+            if (Array.isArray(r) && !r.length) wrong("requires has an empty list in it, and one of none can never be there");
+            for (const f of [].concat(r)) if (!ids.has(f)) wrong(`there is no feature ${JSON.stringify(f)} to require (docs/host-contract.md, "All features")`);
+        }
         const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
         const guard = protects(p);
         // A file gets its name in its upload, whatever message.send does.

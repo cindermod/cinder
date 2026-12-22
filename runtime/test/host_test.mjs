@@ -64,6 +64,42 @@ for (const [platform, want] of [["linux", [false, false, true]], ["macos", [fals
     check("a hostInfo that isn't JSON: as an old core", [C.host.info(), C.host.platform()], [null, "windows"]);
 }
 
+// ---- requires, on the desktop core and on a host that lists its features: every one, and one of several ----
+{
+    const plugin = (name, requires) => `export const ${name} = definePlugin({ name: "${name}", description: "d", authors: [], requires: ${requires}, start() { this.runs = true; }, contextMenus: { "user-context"() { }, "guild-context"() { } } });`;
+    const several = `["rest", ["menu.user", "menu.guild"]]`;
+    const load = async (host, list, options) => {
+        const core = bootCinder({ ...base, hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", ...host }), pluginEnabled: () => true }, options);
+        await bundle({ ts: `import definePlugin from "@utils/types"; ${Object.entries(list).map(e => plugin(...e)).join("\n")}` });
+        core.sync();
+        return Object.fromEntries(JSON.parse(core.describe()).filter(p => list[p.name]).map(p => [p.name, [!!core.plugins.find(x => x.name === p.name).started, !!p.unusable, p.notes ?? []]]));
+    };
+    check("desktop: one of several, all of them are there", (await load({}, { Several: several })).Several, [true, false, []]);
+    const phone = async there => (await load({ platform: "ios", features: Object.fromEntries(there.map(f => [f, "yes"])) }, { Several: several })).Several;
+    const words = globalThis.__cinder.host.words, no = f => `Not available on this platform: ${words(f)}`;
+    check("one of the two is enough, and the other has its line", [await phone(["rest", "menu.user"]), await phone(["rest", "menu.guild"])], [[true, false, [no("menu.guild")]], [true, false, [no("menu.user")]]]);
+    check("none: off, with a line for each", await phone(["rest"]), [false, true, [no("menu.user"), no("menu.guild")]]);
+    check("one of them, but not what it needs besides", await phone(["menu.user"]), [false, true, [no("rest"), no("menu.guild")]]);
+    check("a list of one is that one", [(await load({ features: { rest: "yes" } }, { One: `[["rest"]]` })).One.slice(0, 2), (await load({ features: { toast: "yes" } }, { One: `[["rest"]]` })).One.slice(0, 2)], [[true, false], [false, true]]);
+
+    // A mistake never counts as there, also on a desktop core, which has everything there is.
+    const mistakes = {
+        Typo: [`["message.sent"]`, `there is no feature "message.sent" to require`],
+        TypoInside: [`["rest", ["menu.user", "menu.server"]]`, `there is no feature "menu.server" to require`],
+        Empty: [`["rest", []]`, "requires has an empty list in it"],
+        Deeper: [`[[["rest"]]]`, `there is no feature ["rest"] to require`],
+        NoName: [`[5]`, "there is no feature 5 to require"],
+        NoList: [`"rest"`, "requires must be a list"],
+    };
+    for (const [where, host] of Object.entries({ desktop: {}, "a phone": { platform: "ios", features: { rest: "yes", "menu.user": "yes", "menu.guild": "yes" } } })) {
+        logs.length = 0;
+        const got = await load(host, Object.fromEntries(Object.entries(mistakes).map(([name, [requires]]) => [name, requires])), { allowErrors: / requires: / });
+        for (const [name, [requires, words]] of Object.entries(mistakes))
+            check(`${where}: requires: ${requires} is off, says why, and is in the log once`, [got[name], logs.filter(([l, t]) => l === "error" && t.startsWith(`${name} requires`)).map(([, t]) => t.includes(words))], [[false, true, [`A mistake in this plugin's file: ${words}`]], [true]]);
+    }
+    check("desktop: what no phone has is there", (await load({}, { Closed: `["signin", "cpp", "hook.linkTrust"]` })).Closed, [true, false, []]);
+}
+
 // ---- a phone host: what it lists -------------------------------------------------------------
 logs.length = 0;
 let features = { "core": "yes", "toast": "yes", "menu.message": "starting", "keys": "no", "text.typing": "missing", "gateway.events": "yes", "settings.pages": "yes",
