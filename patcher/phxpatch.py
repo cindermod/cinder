@@ -6577,6 +6577,274 @@ def sym_user_panels_child_call(img):
     return calls[0].address
 
 
+_GPR = {}
+for _r, _subs in {"rax": "eax ax al ah", "rbx": "ebx bx bl bh", "rcx": "ecx cx cl ch", "rdx": "edx dx dl dh",
+                  "rsi": "esi si sil", "rdi": "edi di dil", "rbp": "ebp bp bpl", "rsp": "esp sp spl"}.items():
+    for _n in [_r] + _subs.split():
+        _GPR[_n] = _r
+for _i in range(8, 16):
+    for _n in (f"r{_i}", f"r{_i}d", f"r{_i}w", f"r{_i}b"):
+        _GPR[_n] = f"r{_i}"
+_VOLATILE = ("rax", "rcx", "rdx", "r8", "r9", "r10", "r11")
+_NO_WRITE = {"cmp", "test", "push", "bt", "jmp", "call", "ret", "nop", "ucomiss", "ucomisd", "comiss", "comisd"}
+_IMPLICIT = {"mul": ("rax", "rdx"), "div": ("rax", "rdx"), "idiv": ("rax", "rdx"), "cqo": ("rdx",), "cdq": ("rdx",),
+             "cdqe": ("rax",), "cpuid": ("rax", "rbx", "rcx", "rdx"), "rdtsc": ("rax", "rdx"),
+             "rep movsb": ("rcx", "rsi", "rdi"), "rep stosb": ("rcx", "rdi"), "rep movsq": ("rcx", "rsi", "rdi"),
+             "rep stosq": ("rcx", "rdi"), "syscall": ("rax", "rcx", "r11")}
+
+
+def _reg_writes(m, o):
+    """The 64-bit registers an instruction writes (its register destination, implicit ones, a call's
+    volatile registers); conservative where it does not know."""
+    ops = o.split(", ") if o else []
+    out = set(_IMPLICIT.get(m, ()))
+    if m == "call":
+        out |= set(_VOLATILE)
+    if m in ("imul", "mul") and len(ops) == 1:
+        out |= {"rax", "rdx"}
+    base = m.split()[-1] if m else m   # without a lock / rep prefix
+    if base in ("xchg", "xadd"):
+        out |= {_GPR[x] for x in ops if x in _GPR}
+    if base.startswith("cmpxchg"):
+        out |= {_GPR[x] for x in ops if x in _GPR} | {"rax"}
+    if m == "pop" and ops and ops[0] in _GPR:
+        out.add(_GPR[ops[0]])
+    if ops and ops[0] in _GPR and m not in _NO_WRITE and not m.startswith("j") and not m.startswith("lock "):
+        out.add(_GPR[ops[0]])
+    return out
+
+
+def _value_flow(img, beg, end, seeds):
+    """Must-dataflow over the instructions of [beg, end): where tagged values sit (registers and
+    [rbp +- X] slots), moved by plain 64-bit movs, lost on any other write (a call loses the volatile
+    registers). seeds: {location: tag} at the entry, plus {(address, register): tag} for a value
+    produced by the instruction at that address. Branches follow direct targets and a `jmp reg`
+    through a `lea r, [rip + T]` jump table of i32 offsets to T. Returns ([(address, mnemonic,
+    op_str)], {address: state before it}) with states as frozensets of (location, tag)."""
+    import re
+    ins = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+    at = {a: k for k, (a, *_) in enumerate(ins)}
+
+    def slot(x):
+        mm = re.fullmatch(r"qword ptr \[rbp ([+-]) (0x[0-9a-f]+)\]", x)
+        return (f"[rbp{mm.group(1)}{mm.group(2)}]") if mm else None
+
+    def succ(k):
+        a, sz, m, o = ins[k]
+        out = []
+        if m not in ("jmp", "ret", "ud2", "int3") and k + 1 < len(ins):
+            out.append(k + 1)
+        if (m == "jmp" or (m.startswith("j") and m != "jmp")) and o.startswith("0x"):
+            t = int(o, 16)
+            if t in at:
+                out.append(at[t])
+        if m == "jmp" and o in _GPR:
+            # Only the shape of a jump table: lea t, [rip + T]; movsxd o, dword ptr [t + i*4]; add o, t.
+            for j in range(max(0, k - 6), k - 2):
+                mt = re.fullmatch(r"(r\w+), \[rip \+ (0x[0-9a-f]+)\]", ins[j][3])
+                if not (ins[j][2] == "lea" and mt and ins[j + 1][2] == "movsxd"
+                        and re.fullmatch(rf"{o}, dword ptr \[{mt.group(1)} \+ r\w+\*4\]", ins[j + 1][3])
+                        and (ins[j + 2][2], ins[j + 2][3]) == ("add", f"{o}, {mt.group(1)}")):
+                    continue
+                tbl = ins[j][0] + ins[j][1] + int(mt.group(2), 16)
+                for e in range(64):
+                    try:
+                        (d,) = struct.unpack_from("<i", img.data, img.rva_to_off(tbl + 4 * e))
+                    except Exception:
+                        break
+                    if tbl + d not in at:
+                        break
+                    out.append(at[tbl + d])
+                break
+            else:
+                # Where it goes is not known: the states after it can't be trusted.
+                raise PatchError(f"value flow: the indirect jump at {a:#x} is not a jump table")
+        return out
+
+    def step(k, st):
+        a, sz, m, o = ins[k]
+        d = dict(st)
+        ops = o.split(", ") if o else []
+        moved = None
+        if m == "mov" and len(ops) == 2:
+            src = ops[1] if ops[1] in _GPR and _GPR[ops[1]] == ops[1] else slot(ops[1])
+            if ops[0] in _GPR and _GPR[ops[0]] == ops[0]:
+                moved = (ops[0], d.get(src))
+            elif slot(ops[0]):
+                d.pop(slot(ops[0]), None)
+                if src in _GPR and src in d:
+                    d[slot(ops[0])] = d[src]
+        elif ops and "[rbp" in ops[0] and m not in _NO_WRITE:
+            # A store of another size: the slots it overlaps are lost (any slot when it can't tell).
+            mw = re.fullmatch(r"(byte|word|dword|qword|xmmword|ymmword) ptr \[rbp(?: ([+-]) (0x[0-9a-f]+))?\]", ops[0])
+            size = {"byte": 1, "word": 2, "dword": 4, "qword": 8, "xmmword": 16, "ymmword": 32}
+            lo = (int(mw.group(3) or "0", 16) * (-1 if mw.group(2) == "-" else 1)) if mw else None
+            for key in [x for x in d if x.startswith("[rbp")]:
+                k0 = int(key[4:-1].replace("+", ""), 16) if "+" in key else -int(key[5:-1], 16)
+                if lo is None or (k0 < lo + size[mw.group(1)] and lo < k0 + 8):
+                    d.pop(key, None)
+        for r in _reg_writes(m, o):
+            d.pop(r, None)
+        if moved and moved[1] is not None:
+            d[moved[0]] = moved[1]
+        for key, tag in seeds.items():
+            if isinstance(key, tuple) and key[0] == a:
+                d[key[1]] = tag
+        return frozenset(d.items())
+
+    entry = frozenset((k, v) for k, v in seeds.items() if isinstance(k, str))
+    before = {0: entry}
+    work = [0]
+    while work:
+        k = work.pop()
+        out = step(k, before[k])
+        for n in succ(k):
+            new = out if n not in before else before[n] & out
+            if n not in before or new != before[n]:
+                before[n] = new
+                work.append(n)
+    return [(a, m, o) for a, _, m, o in ins], {ins[k][0]: st for k, st in before.items()}
+
+
+def _idle_timer(img):
+    """CustomIdle: Phoenix's idle timer (libdiscord client ops/presence.rs). The presence update
+    spawns a timer future holding the idle timeout in milliseconds, a fixed 10 minutes (600000;
+    10000 under a debug flag on 2.0.101989). Each time it is polled it reads that field, compares the
+    time since the last input with it (idle or not, the state behind status "idle") and sleeps until
+    the earlier of the idle and AFK deadlines. threshold() (min(AFK timeout * 1000, 10 min), the
+    one presence.rs function with `imul rcx, .., 1000`, the 600000 cap and `cmovb rax, rcx`) is
+    the AFK side and is left alone; the timer's poll calls it, which ties the poll to presence.rs.
+
+    The spawn: the 600000 goes into the future's field on the stack (inline, `mov qword ptr
+    [rbp - X], 0x927c0`, on 2.0.101321 and 2.0.101652; in a spawn helper called with it in rdx,
+    `mov qword ptr [rbp - X], rdx`, on 2.0.101989), the future is copied (`lea rdx, [rbp - Y];
+    mov r8d, N`) into a box and spawned with its dyn vtable (`lea r9, [rip + V]`: {drop, N, 8,
+    poll}). The field's offset is Y - X (0 on 321 and 652, 0x20 on 989); in a helper, rdx must still
+    be its argument at the store. Every reference to the vtable must be such a spawn, all with the
+    same field, and the poll must call threshold(), load the field through self and compare the
+    time since the last input with that value (`cmp elapsed, timeout; adc state, 1`: 1 idle, 2
+    active). Returns {"poll", "off"}: the poll (0xb37be20 / 0xc484720 / 0xc4f03e0 on
+    2.0.101321 / 101652 / 101989) and the field's offset."""
+    import re
+    cache = img.__dict__.setdefault("_idle_timer", {})
+    if "v" in cache:
+        return cache["v"]
+    path = "external/+desktop_crates+ld_desktop_src/misc/incubator/libdiscord/crates/client/src\\ops\\presence.rs"
+    funcs = sorted({img.func_of(f)[0] for f in _location_funcs_any(img, path)})
+    if not funcs:
+        raise PatchError("idle_timer: no presence.rs functions")
+    code = {}
+
+    def ops_of(f):
+        if f not in code:
+            beg, end = img.func_of(f)
+            code[f] = [(i.address, i.size, i.mnemonic, i.op_str) for i in img.disasm(beg, end)]
+        return code[f]
+
+    def cap(ops):
+        return any(m in ("mov", "cmp") and o.endswith(", 0x927c0") for _, _, m, o in ops)
+
+    def is_threshold(ops):
+        imuls = [k for k, (_, _, m, o) in enumerate(ops) if m == "imul" and o.endswith(", 0x3e8")]
+        if len(imuls) != 1 or not ops[imuls[0]][3].startswith("rcx, ") or not cap(ops):
+            return False
+        rets = [k for k, (_, _, m, _) in enumerate(ops) if m == "ret" and k > imuls[0]]
+        if not rets:
+            return False
+        return any((m, o) == ("cmovb", "rax, rcx") for _, _, m, o in ops[imuls[0]:rets[0]])
+
+    thr = _one([f for f in funcs if is_threshold(ops_of(f))], "idle_timer: threshold() (afk * 1000, capped at 10 min)")
+
+    def rbp_slot(o):
+        m = re.fullmatch(r"qword ptr \[rbp - (0x[0-9a-f]+)\], (\S+)", o)
+        return (-int(m.group(1), 16), m.group(2)) if m else None
+
+    def spawns(ops, value):
+        """(site, vtable, poll, size, field offset) of each boxed spawn in ops whose future holds
+        `value` (the 0x927c0 immediate, or rdx) in a stack slot stored before its copy."""
+        out = []
+        for k, (a, sz, m, o) in enumerate(ops):
+            mv = re.fullmatch(r"r9, \[rip \+ (0x[0-9a-f]+)\]", o)
+            if m != "lea" or not mv:
+                continue
+            vt = a + sz + int(mv.group(1), 16)
+            try:
+                drop, n, align, poll = struct.unpack_from("<4Q", img.data, img.rva_to_off(vt))
+            except Exception:
+                continue
+            if align != 8 or not 0x20 <= n <= 0x1000:
+                continue
+            copy = None
+            for j in range(max(0, k - 16), k):
+                ml = re.fullmatch(r"rdx, \[rbp - (0x[0-9a-f]+)\]", ops[j][3])
+                if ops[j][2] == "lea" and ml and any(x[3] == f"r8d, {n:#x}" for x in ops[j + 1:j + 3]):
+                    copy = (j, -int(ml.group(1), 16))
+            if copy is None:
+                continue
+            stores = [k2 for k2, x in enumerate(ops[:copy[0]]) if x[2] == "mov" and rbp_slot(x[3]) and rbp_slot(x[3])[1] == value]
+            if value == "rdx":
+                # The helper's argument: rdx untouched from the entry to the store.
+                stores = [k2 for k2 in stores if not any("rdx" in _reg_writes(x[2], x[3]) for x in ops[:k2])]
+            slots = {rbp_slot(ops[k2][3])[0] for k2 in stores}
+            offs = {sl - copy[1] for sl in slots if 0 <= sl - copy[1] < n and (sl - copy[1]) % 8 == 0}
+            if not offs:
+                continue   # another future: nothing of `value` in it
+            if len(offs) > 1:
+                raise PatchError(f"idle_timer: the spawn at {a:#x} holds {value} at {sorted(offs)}")
+            out.append((a, vt, poll - img.base, n, offs.pop()))
+        return out
+
+    found = []
+    for f in funcs:
+        if f == thr or not cap(ops_of(f)):
+            continue
+        found += spawns(ops_of(f), "0x927c0")
+        for a, sz, m, o in ops_of(f):
+            if m == "call" and o.startswith("0x") and int(o, 16) != thr:
+                try:
+                    g = img.func_of(int(o, 16))[0]
+                except PatchError:
+                    continue
+                if g == int(o, 16) and len(ops_of(g)) < 400:
+                    found += spawns(ops_of(g), "rdx")
+    kinds = {(vt, poll, n, off) for _, vt, poll, n, off in found}
+    if len(kinds) != 1:
+        raise PatchError(f"idle_timer: expected one timer future, found {[(hex(v), hex(p), off) for v, p, _, off in kinds]}")
+    vt, poll, n, off = kinds.pop()
+    sites = {a for a, *_ in found}
+    refs = set(img.refs(vt))
+    spawn_refs = {img.func_of(r)[0] for r in refs}
+    if len(refs) != len(sites) or spawn_refs != {img.func_of(a)[0] for a in sites}:
+        raise PatchError(f"idle_timer: the timer's vtable {vt:#x} is used at {[hex(r) for r in sorted(refs)]}, "
+                         f"the spawns found are at {[hex(a) for a in sorted(sites)]}")
+    pops = ops_of(poll)
+    if not any(m == "call" and o == hex(thr) for _, _, m, o in pops):
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} does not call threshold() {thr:#x}")
+    # The field must be read through self (rcx at the entry, wherever the poll keeps it) and that
+    # value compared with the time since the last input: `cmp elapsed, timeout; adc state, 1`
+    # (state 1 idle, 2 active).
+    pb, pe = img.func_of(poll)
+    mem = r"qword ptr \[(r\w+)\]" if off == 0 else rf"qword ptr \[(r\w+) \+ {off:#x}\]"
+    ins, st = _value_flow(img, pb, pe, {"rcx": "self"})
+    reads = {}
+    for a, m, o in ins:
+        mr = re.fullmatch(rf"(r\w+), {mem}", o)
+        if m == "mov" and mr and a in st and (mr.group(2), "self") in st[a] and _GPR.get(mr.group(1)) == mr.group(1):
+            reads[(a, mr.group(1))] = "timeout"
+    if not reads:
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} never reads the field at {off:#x} through self")
+    ins, st = _value_flow(img, pb, pe, {"rcx": "self", **reads})
+    cmps = [a for k, (a, m, o) in enumerate(ins[:-1])
+            if m == "cmp" and a in st and len(o.split(", ")) == 2 and (o.split(", ")[1], "timeout") in st[a]
+            and o.split(", ")[0] in _GPR and (o.split(", ")[0], "timeout") not in st[a]
+            and ins[k + 1][1] == "adc" and re.fullmatch(r"\w+, 1", ins[k + 1][2])]
+    if not cmps:
+        raise PatchError(f"idle_timer: the timer's poll {poll:#x} reads the field at {off:#x} "
+                         f"({[hex(a) for a, _ in reads]}) but never compares the elapsed time with it")
+    cache["v"] = {"poll": poll, "off": off}
+    return cache["v"]
+
+
 def sym_volume_slider_call_ret(img):
     """VolumeBooster: the return address of the volume item's slider_new(out, min, max, value) call,
     the only one with min 0 (`xorps xmm1, xmm1`) and max 200.0 (`movss xmm2, [rip + ..]`) in a
@@ -7020,6 +7288,7 @@ DERIVED_FIELDS.update({
     "listeners_mouse_move": _listener_mouse_move,
     "window_modifiers": _window_modifiers,
     "spotify_poll_state": lambda img: _spotify_poll(img)[1],
+    "idle_timer_ms": lambda img: _idle_timer(img)["off"],
     "text_run_size": _text_run_size,
     "text_paint_app": _text_paint_app,
     "render_image_shift": lambda img: _render_image_shift(img),   # defined with paint_image's check
@@ -7511,6 +7780,8 @@ def sym_experiment_eval_bool(img):
 
 
 SYMBOLS.append(("experiment_eval_bool", sym_experiment_eval_bool, "discord.exe"))
+# CustomIdle: the idle timer future's poll (its timeout field is DERIVED_FIELDS["idle_timer_ms"])
+SYMBOLS.append(("idle_timer_poll", lambda img: _idle_timer(img)["poll"], "discord.exe"))
 
 
 def _workspace_hooks(img):
