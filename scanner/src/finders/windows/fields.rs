@@ -2,7 +2,7 @@
 //! instruction that uses it, and the ones phxpatch.py works out from code (DERIVED_FIELDS), in the
 //! order Python writes them.
 use super::ui::{button, select, style_mut, switch, wndproc};
-use super::{calls_in, clicks, gateway_ws, has, net_symbol, paint_line, picture, plugins, ranked, settings, text_paint, user_menu};
+use super::{calls_in, clicks, gateway_ws, has, net_symbol, paint_line, picture, plugins, ranked, settings, text_paint, themes, user_menu};
 use crate::dis::Ins;
 use crate::finders::util::{one, parse_int, rip_target, rmatch, Fields, Miss, Scan, R};
 use crate::finders::{resolve, FieldFinder};
@@ -38,6 +38,7 @@ pub const FIELDS: &[FieldFinder] = &[
     (|s| named(s, "text_run_size", text_run_size(s)), Some("text")),
     (|s| named(s, "text_paint_app", text_paint_app(s)), Some("text")),
     (|s| named(s, "render_image_shift", picture::shift(s)), None),
+    (|s| named(s, "theme_def_id", themes::themes(s).map(|t| t.id)), None),
 ];
 
 /// One field, or a note why it is missing.

@@ -34,6 +34,7 @@ pub mod runtime;
 pub mod settings;
 pub mod sounds;
 pub mod system;
+pub mod themes;
 pub mod ui;
 pub mod user_menu;
 
@@ -167,6 +168,12 @@ const LAST: &[Symbol] = &[
 
 /// phxpatch's NATIVE_FALLBACKS: what finds a symbol where its pattern fits nothing.
 const FALLBACKS: &[(&str, Finder)] = &[
+    // the theme setters say which they are, whatever Discord changes inside them
+    ("app_refresh_windows", themes::symbol),
+    ("theme_builtin", themes::symbol),
+    ("theme_current", themes::symbol),
+    ("theme_rebuild_derived", themes::symbol),
+    ("theme_resolve", themes::symbol),
     ("composer_plus_clicked", chat::symbol),
     ("dm_row_render", lists::symbol),
     ("header_author_name", lists::symbol),
@@ -243,7 +250,11 @@ const FALLBACKS: &[(&str, Finder)] = &[
 /// `LAYOUT_CHECKS`: symbols whose structs the runtime builds itself count only while the layout is the
 /// one it builds, however they were found.
 pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
-    match name { "paint_image" => picture::check(s, rva), _ => Ok(()) }
+    match name {
+        "paint_image" => picture::check(s, rva),
+        "theme_resolve" | "theme_rebuild_derived" | "theme_builtin" => themes::check(s, name, rva),
+        _ => Ok(()),
+    }
 }
 
 /// `_native_symbols`: a symbol by its pattern, else by its fallback.
