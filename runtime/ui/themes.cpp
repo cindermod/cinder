@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 #include "MinHook.h"
+#include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -61,6 +62,7 @@ std::vector<uint32_t> g_light;   // index -> default colour of the light theme, 
 int g_last_base = -1;            // base of the theme Phoenix resolved last (the one on screen)
 std::vector<ThemeInfo> g_themes;
 int g_mention = -1;              // index of the colour of user mentions, -1: not found
+std::vector<int> g_header;       // the colours that role headers can have, by what was painted
 uint32_t* g_screen = nullptr;    // the table resolved last, if it is one we may keep
 
 // Every colour table we have written: its base and the values it had before.
@@ -532,13 +534,18 @@ uint32_t* live_table(uint64_t tag, uint8_t* p) {
     return nullptr;
 }
 
-// Tells who looks for mentions what colour they have in the theme's table now (g_mu held). t can be a table that isn't
+// Tells who looks for mentions and role headers what colour they have in the theme's table now (g_mu held). t can be a table that isn't
 // kept, right after Phoenix made it.
 uint32_t read_at(const uint32_t* t, size_t i) {
     SEH_TRY { return t[i]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
 }
-void tell_mention(const uint32_t* t) {
+void tell_colors(const uint32_t* t) {
     if (t && g_mention >= 0) mention_color::theme(read_at(t, (size_t)g_mention));
+    header_color::theme_changed();
+    if (!t || g_header.empty()) return;
+    uint32_t v = read_at(t, (size_t)g_header[0]);
+    for (int i : g_header) if (read_at(t, (size_t)i) >> 8 != v >> 8) return;   // which of them it is isn't known yet
+    header_color::learn(v);
 }
 
 int base_of_theme(uint8_t* theme) {
@@ -578,7 +585,7 @@ uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     g_last_base = base;
     g_screen = live_table(r[0], (uint8_t*)r[1]);
     patch_table(g_screen, base);
-    tell_mention(g_screen ? g_screen : table_of(r[0], (uint8_t*)r[1]));
+    tell_colors(g_screen ? g_screen : table_of(r[0], (uint8_t*)r[1]));
     return r;
 }
 
@@ -654,6 +661,19 @@ static uint32_t read_token(uint64_t tag, uint8_t* p, size_t idx, uint32_t fallba
     }
 }
 
+std::string themes_header_color(uint32_t rgba) {
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (!g_ready || !g_screen) return "theme not known";
+    std::vector<int> now, both;
+    for (size_t i = 0; i < g_tokens.size(); i++) if (read_at(g_screen, i) >> 8 == rgba >> 8) now.push_back((int)i);
+    for (int i : now) if (std::find(g_header.begin(), g_header.end(), i) != g_header.end()) both.push_back(i);
+    g_header = both.empty() ? now : both;   // each theme it was seen in leaves fewer
+    std::string names;
+    for (size_t i = 0; i < g_header.size() && i < 8; i++) names += (i ? " " : "") + g_tokens[(size_t)g_header[i]];
+    if (g_header.size() > 8) names += " and " + std::to_string(g_header.size() - 8) + " more";
+    return names.empty() ? "none of the theme's" : names;
+}
+
 uint32_t themes_token(void* app, const char* name, uint32_t fallback) {
     if (!g_ready || !app || !name) return fallback;
     auto it = g_token_idx.find(name);
@@ -681,7 +701,7 @@ void themes_apply(void* app) {
         if (theme) {
             g_screen = live_table(tag, p);
             patch_table(g_screen, base_of_theme(theme));
-            tell_mention(g_screen ? g_screen : table_of(tag, p));
+            tell_colors(g_screen ? g_screen : table_of(tag, p));
         } else {
             vp_log("themes: reading the current theme faulted");
         }
@@ -782,7 +802,7 @@ int themes_set_plugin_colors(const std::string& plugin, const std::vector<std::p
         compose();
         if (g_builtins_done) patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);
-        tell_mention(g_screen);
+        tell_colors(g_screen);
     }
     bool ui = modal_run_ui([](const void*, void* app, void*) { themes_apply(app); });
     native_page_request_redraw();

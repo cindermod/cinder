@@ -18,6 +18,7 @@
 // Linux has no such hook (gpui inlines the paints into their callers). There core/inline_icons.cpp's
 // paint_line hook sees every line with its text and the same runs, and asks render_line_runs for the
 // runs to draw it with: a recoloured copy, so the cached ones stay as Phoenix made them.
+#include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/word_mark.h"
 #include <windows.h>
@@ -31,6 +32,7 @@
 #include "core/prehook.h"
 #include "core/inline_icons.h"
 #include "core/settings.h"
+#include "ui/themes.h"
 #include "MinHook.h"
 
 #include "core/log.h"
@@ -109,8 +111,6 @@ bool recolor_mention(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     return true;
 }
 
-// RoleColorEverywhere's member list role headers: Phoenix paints a group header's name in a grey.
-// Grey text that names a hoisted role gets the colour plugins give it.
 // TypingTweaks' role colours: Phoenix paints "Name is typing..." as one text whose name is its own
 // run, brighter than the rest (read live: name l 0.94, text l 0.68). Each such run gets the colour
 // plugins give the name. Only the one-user case was seen live; several names are assumed to be
@@ -147,9 +147,20 @@ bool recolor_typing(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     return changed;
 }
 
-volatile LONG g_headers = 0;
+// RoleColorEverywhere's member list role headers: a text that names a hoisted role and has the headers' colour
+// (core/header_color.h) gets the colour plugins give it.
+volatile LONG g_headers = 0, g_header_colors = 0;
 bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
     if (!runs || nruns == 0 || nruns > 4) return false;
+    float* first = (float*)(runs + kRunColor);
+    if (header_color::count((const char*)t, n)) {
+        uint32_t rgba = header_color::rgba_of(first);
+        if (header_color::learn(rgba)) {
+            std::string tokens = themes_header_color(rgba);
+            if (InterlockedIncrement(&g_header_colors) <= 6) vp_log("render: role headers have the colour #%06x (%s)", rgba >> 8, tokens.c_str());
+        }
+        return false;
+    }
     // Phoenix paints the name and the " — N" count as separate texts; "Name — N" in one text is
     // matched too. JS only answers for names of the open server's hoisted roles.
     size_t dash = n;
@@ -157,10 +168,10 @@ bool recolor_header(const uint8_t* t, size_t n, uint8_t* runs, size_t nruns) {
         if (t[i] == ' ' && t[i + 1] == 0xE2 && t[i + 2] == 0x80 && t[i + 3] == 0x94 && t[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (t[i] < '0' || t[i] > '9') return false;   // "Name — 12"
     if (t[0] == ' ' || memchr(t, '\n', dash)) return false;
-    float* first = (float*)(runs + kRunColor);
-    if (first[1] > 0.15f) return false;   // Phoenix's header grey only
+    if (!header_color::is(first)) return false;
     int32_t rgb = role_colors_name("roleHeader", (const char*)t, dash);
     if (rgb <= 0) return false;
+    header_color::confirm(first);
     float h, sat, l;
     rgb_to_hsl(rgb, &h, &sat, &l);
     for (size_t i = 0; i < nruns; i++) {

@@ -1,12 +1,15 @@
 #!/bin/sh
-# core/mention_color.h: the colour of user mentions (test/mention_color_test.cpp).
+# core/mention_color.h and core/header_color.h: the colours of user mentions and of role headers.
 # Run from runtime/: sh test/mention_color_test.sh
 set -e
 cd "$(dirname "$0")/.."
 out=${TMPDIR:-/tmp}/cinder-mention-color-test.$$
 . test/sanitize.inc
-${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra $SAN_FLAGS -Wno-attributes -pthread -I. -Iplatform/linux/include \
-    test/mention_color_test.cpp -o "$out"
-if "$out"; then rc=0; else rc=$?; fi
-rm -f "$out"
-exit $rc
+bad=0
+for t in mention_color header_color; do
+    ${CXX:-c++} -std=c++20 -O1 -g -Wall -Wextra $SAN_FLAGS -Wno-attributes -pthread -I. -Iplatform/linux/include \
+        test/${t}_test.cpp -o "$out"
+    "$out" || bad=1
+    rm -f "$out"
+done
+exit $bad

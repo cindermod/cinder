@@ -24,6 +24,7 @@ bool shiki_code_color(const float* c, float* out) {
     out[0] = 0.75f;
     return true;
 }
+std::string themes_header_color(uint32_t) { return {}; }
 void inline_icons_paint(uint8_t*, uint8_t, void*, void*) {}
 void* make_prehook_stub(void*, uintptr_t, void**) { return nullptr; }
 void vp_log(const char*, ...) {}
@@ -127,6 +128,14 @@ int main() {
         r = draw("@Ada", Runs().add(4, 0.0793f, 0.7257f, 0.5569f));
         check(r && color(r, 0)[0] > 0.33f && color(r, 0)[0] < 0.34f, "and one in the colour of the current theme");
         check(!draw("@Bob", Runs().add(4, 0.0793f, 0.7257f, 0.5569f)) && !draw("Members", header), "a name without a colour changes nothing");
+        const Runs tinted = Runs().add(6, 0.6667f, 0.1626f, 0.6020f);   // #8989aa
+        r = draw("Admins", tinted);
+        check(r && color(r, 0)[1] == 1.0f, "so does a header in a theme's tinted grey");
+        check(!draw(" \xE2\x80\x94 3", tinted), "its count keeps the grey");
+        r = draw("Admins", tinted);
+        check(r && color(r, 0)[1] == 1.0f, "the header after it");
+        check(!draw("Admins", header) && !draw("Admins", Runs().add(6, 0.6429f, 0.0435f, 0.6843f)) && !draw("Admins", Runs().add(6, 0.6458f, 0.0412f, 0.6157f)) &&
+              !draw("Admins", Runs().add(6, 0, 0, 0.95f)), "then no muted text, channel or message with a role's name");
         g_names = false;
     }
     {   // code blocks

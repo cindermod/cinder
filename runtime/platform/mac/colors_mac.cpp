@@ -21,6 +21,7 @@
 //
 // Phoenix's memory is read in place only once a hook's layout has been checked: the first calls
 // of each paint hook read through mac_safe_read, and a hook whose reads fail is turned off.
+#include "core/header_color.h"
 #include "core/mention_color.h"
 #include "core/settings.h"
 #include "core/symbols.h"
@@ -214,7 +215,7 @@ void paint_run(uint64_t run, int32_t rgb) {
 
 bool run_color(uint64_t runs, size_t i, float c[4]) { return rd(c, runs + i * kRunSize + kRunColor, 16); }
 
-std::atomic<int> g_logged_at{0}, g_mentions{0}, g_headers{0}, g_typing{0};
+std::atomic<int> g_logged_at{0}, g_mentions{0}, g_headers{0}, g_header_colors{0}, g_typing{0};
 
 void recolor_mention(const char* t, size_t n, uint64_t runs, size_t nruns) {
     if (nruns == 0 || nruns > 4) return;
@@ -256,19 +257,26 @@ void recolor_typing(const char* t, size_t n, uint64_t runs, size_t nruns) {
     }
 }
 
-// A member list group header ("Name", or "Name — N" in one text) in Phoenix's grey.
+// A member list group header ("Name", or "Name — N" in one text) in the headers' colour (core/header_color.h).
 void recolor_header(const char* t, size_t n, uint64_t runs, size_t nruns) {
     if (nruns == 0 || nruns > 4) return;
+    float first[4];
+    if (header_color::count(t, n)) {
+        if (!run_color(runs, 0, first)) return;
+        uint32_t rgba = header_color::rgba_of(first);
+        if (header_color::learn(rgba) && g_header_colors.fetch_add(1) < 6) vp_log("colors: role headers have the colour #%06x", rgba >> 8);
+        return;
+    }
     const uint8_t* u = (const uint8_t*)t;
     size_t dash = n;
     for (size_t i = 1; i + 5 <= n; i++)
         if (u[i] == ' ' && u[i + 1] == 0xE2 && u[i + 2] == 0x80 && u[i + 3] == 0x94 && u[i + 4] == ' ') { dash = i; break; }
     if (dash < n) for (size_t i = dash + 5; i < n; i++) if (u[i] < '0' || u[i] > '9') return;
     if (u[0] == ' ' || memchr(t, '\n', dash)) return;
-    float first[4];
-    if (!run_color(runs, 0, first) || first[1] > 0.15f) return;
+    if (!run_color(runs, 0, first) || !header_color::is(first)) return;
     int32_t rgb = name_color("roleHeader", t, dash);
     if (rgb <= 0) return;
+    header_color::confirm(first);
     for (size_t i = 0; i < nruns; i++) paint_run(runs + i * kRunSize, rgb);
     if (g_headers.fetch_add(1) < 2) vp_log("colors: role header coloured (%06x, %s)", rgb, kKindName[t_kind]);
 }

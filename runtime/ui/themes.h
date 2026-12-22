@@ -24,6 +24,10 @@ bool themes_ready();
 // with Phoenix's App*.
 uint32_t themes_token(void* app, const char* name, uint32_t fallback);
 
+// A role's header in the member list was painted in this colour. Finds which of the theme's colours that can be, tells
+// core/header_color.h their value with every change of theme, and returns their names for the log.
+std::string themes_header_color(uint32_t rgba);
+
 // Re-reads the theme files and the enabled list (no colours change until themes_apply).
 void themes_reload();
 // Writes the current overrides into every known colour table and repaints. UI thread only, outside
