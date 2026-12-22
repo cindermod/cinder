@@ -39,7 +39,7 @@ Use two consenting test accounts with a shared private server. Start with no fri
 
 **VolumeBooster · [#213](https://github.com/cindermod/cinder/pull/213) merged**
 
-- **Setup** · Use an account approved by the owner for synced volume changes and a second client signed into that account. Start with a normal user volume at or below 100% and note it. **Keep every physical output muted, monitoring disabled and an isolated recording of the test sample running throughout the high-volume check, including restarts. Skip if any of these controls cannot be maintained.** Use only a quiet synthetic sample. Never listen to the boosted signal.
+- **Setup** · Use an account that Inimi has approved for synced volume changes and a second client signed into that account. Start with a normal user volume at or below 100% and note it. **Keep every physical output muted, monitoring disabled and an isolated recording of the test sample running throughout the high-volume check, including restarts. Skip if any of these controls cannot be maintained.** Use only a quiet synthetic sample. Never listen to the boosted signal.
 - **Steps** · Enable the plugin, restart, rejoin the DM call and set User Volume to 250%. Restart again and check the slider. On the other client check the synced value, then set it to 80%. Restart the test client.
 - **Expect** · The local slider returns to 250% while the synced value is 200%. Record separately if Phoenix caps the outgoing value early or clamps the restored slider. The remote 80% change should persist locally after restart.
 - **Reset** · Restore the original volume and verify both clients. Disable the plugin and check the slider maximum is 200%. Leave the call before stopping capture. Keep outputs muted until all boosted settings are cleared. Discard the recording after scoring.
@@ -72,7 +72,7 @@ Use two consenting test accounts with a shared private server. Start with no fri
 **VoiceChatDoubleClick · [#284](https://github.com/cindermod/cinder/pull/284) pending · Windows Narrator**
 
 - **Setup** · Use empty test channels and a working Narrator configuration. With the plugin off, a single voice-channel click should join. Leave.
-- **Steps** · Enable the plugin. Try single clicks a second apart, then two clicks within 500 ms on the same voice or stage row. Leave between attempts. Click two different voice rows once each. Focus a voice row and press Enter. Repeat with Space. Leave, then focus it with Narrator and activate once with Caps Lock + Enter.
+- **Steps** · Enable the plugin. Try single clicks a second apart, then two clicks within 500 ms on the same voice or stage row. Leave between attempts. Click two different voice rows once each. Focus a voice row and press Enter. Leave voice, refocus the row and press Space. Leave again, then focus it with Narrator and activate once with Caps Lock + Enter.
 - **Expect** · For mouse input on an unjoined voice or stage channel, only the fast same-row pair joins. Keyboard and Narrator should each join immediately. Check that the current voice view, text channels and row buttons still open with one click. Record Narrator separately.
 - **Reset** · Leave voice and restore Narrator and plugin settings.
 
