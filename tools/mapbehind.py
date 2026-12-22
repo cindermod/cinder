@@ -5,7 +5,7 @@ made by older finders keeps the features off, however good the new finders are. 
 - the finders behind the map never looked for a symbol this Cinder knows (mapapply.not_looked_for). The map
   alone shows that;
 - the finders got better: they find something that the map lists as missing, or another address. Only a new
-  scan shows that. So the maps are made again from the release's commit (`mappipeline.py build` or `fetch`),
+  scan shows that. So the maps are made again from the release's commit (`allmaps.py`, or `mappipeline.py build`),
   and what they say is compared with the published ones. When it is the same, the published map stays, with
   its signature: nobody has to sign anything.
 
@@ -84,16 +84,20 @@ def records(folder):
     return out
 
 
-def record(folder, name, m, made_by):
-    """Note in folder/finders.txt that the finders made_by (finders()) made the map m. With None, a note from
-    before goes away: it was about another map."""
+def noted(folder, name, m, made_by):
+    """folder/finders.txt with a note that the finders made_by (finders()) made the map m. With None, a note
+    from before goes away: it was about another map."""
     lines = records(folder)
     lines.pop(name, None)
     if made_by:
         lines[name] = (made_by, says(m))
-    path = os.path.join(folder, FINDERS)
+    return "".join(f"{a} {b} {n}\n" for n, (a, b) in sorted(lines.items()))
+
+
+def record(folder, name, m, made_by):
+    path, text = os.path.join(folder, FINDERS), noted(folder, name, m, made_by)
     with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
-        f.write("".join(f"{a} {b} {n}\n" for n, (a, b) in sorted(lines.items())))
+        f.write(text)
     os.replace(path + ".part", path)
 
 

@@ -571,7 +571,7 @@ the draft and the `/dl` upload are published by hand.
      in the Linux bundle, `version.txt` (RCDATA 2) in `CinderInstaller-windows-x86_64.exe`, and the
      installer app's `CFBundleShortVersionString` on macOS. A build from another commit or with
      uncommitted changes has to be built again;
-   - the patch maps are made again from this commit, into `../rel/maps`, and compared with the published ones
+   - the patch maps are made again from this commit, into `../rel/maps` (`python tools/allmaps.py --root ../rel/cinder-maps`, then copy its folder `maps` there), and compared with the published ones
      ([before a release](patch-maps.md#before-a-release)). Stop when one is behind: it has to be signed and published
      before the release;
    - the notes read well (edit them on the draft if needed);

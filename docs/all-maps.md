@@ -52,7 +52,7 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 
 | | |
 | --- | --- |
-| `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json` |
+| `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json`, and `finders.txt`: which finders made them, for the check [before a release](patch-maps.md#before-a-release) |
 | `experimental/` | maps that failed the static check |
 | `waiting/`, `rejected/`, `finder-patches/` | with `--ai`: maps no AI has answered yet, maps it said no to, and its changes to the finders |
 | `excerpts/` | a little code around each symbol, to compare the next build with |
