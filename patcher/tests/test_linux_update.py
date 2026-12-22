@@ -765,7 +765,7 @@ def test_launcher_text():
         conf = {"python": "/usr/bin/python3", "cli": "/a/linux.py", "phoenix": "/p/discord", "runtime": "/a/libcinder.so",
                 "launcher": os.path.join(t, "cinder"), "desktop_id": "none"}
         text = open(linux.write_launcher(conf, t)).read()
-    assert "--apply-staged" in text and f"[ $? = {LU.EXIT_RELAUNCH} ]" in text and linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
+    assert "--apply-staged" in text and f"[ $rc = {LU.EXIT_RELAUNCH} ]" in text and linux.EXIT_RELAUNCH == LU.EXIT_RELAUNCH
     assert f"-mmin -{LU.CHECK_EVERY // 60}" in text and linux.CHECK_EVERY == LU.CHECK_EVERY and "--update-check" in text
     assert "|--update-now|--updates|" in text
     # the update comes before the pause and the scan (it may lift the pause and changes the runtime)

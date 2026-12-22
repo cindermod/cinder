@@ -237,7 +237,7 @@ def test_launcher_text():
         text = open(linux.write_launcher(conf, t)).read()
     assert "--retry) shift; rm -f \"$rt/stock\" \"$rt/told\" \"$data/launcher-state.json\" ;;" in text
     assert '   "$bin" "$@" &\npid=$!' in text and "exit $rc" in text
-    assert f'--exited "$want" "$rc" "$secs"' in text and f"[ $? = {linux.EXIT_STOCK} ] && stock" in text
+    assert f'--exited "$want" "$rc" "$secs"' in text and f"[ $told = {linux.EXIT_STOCK} ] && stock" in text
     assert "--relink" in text and "[ -n com.discord.libdiscord ]" in text
     assert text.count('exec "$bin" "$@"') == 2   # stock(), and Cinder uninstalled from the question
 
