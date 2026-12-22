@@ -5,7 +5,9 @@
 //   { body }            send this instead
 //   { cancel: true }    a plugin doesn't want it sent. That is final: the client must not send it.
 //   { pending: id }     a plugin is still working. The client gets answer(id, one of the above) once.
-// Only a failure of Cinder's own (an exception, a timeout, no answer) means: send the original.
+// Only a failure of Cinder's own (an exception, a timeout, no answer) means: send the original. But not
+// while the client was told guarded(true): then a plugin that is on protects something in messages, and
+// without an answer the message stays in the box, as if it had been cancelled.
 import { read } from "./lib/http.js";
 
 const ROUTES = {
@@ -48,7 +50,22 @@ export default host => {
         return out;
     }
 
+    // Whether a plugin that is on protects something in messages (definePlugin({ protects })).
+    let told = false, watching;
+    function tell() {
+        const cinder = globalThis.__cinder;
+        if (cinder && watching !== cinder) {
+            watching = cinder;
+            cinder.pluginHooks.add({ start: tell, stop: tell });
+        }
+        const now = (cinder?.plugins ?? []).some(p => p.started && cinder.protects?.(p.name) &&
+            (p.onBeforeMessageSend || p.onBeforeMessageEdit || Object.values(ROUTES).some(r => p.httpRequest?.[r.route])));
+        if (now !== told && host.state() === "yes") host.send("guarded", told = now);
+    }
+
     return {
+        connected: tell,
+        disconnected() { told = false; },
         from: {
             message(m) {
                 const session = host.asking;
