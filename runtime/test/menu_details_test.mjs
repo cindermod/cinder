@@ -71,6 +71,55 @@ for (const [name, info] of CORES) {
         ['<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="#000" d="M0 0h24v24z"></path></svg>', '<svg xmlns="http://www.w3.org/2000/svg" width="24" viewBox="0 0 24 24"></svg>', undefined]);
 }
 
+// ---- what the drawing of an entry starts ends with it, and the rest with the plugin ----
+for (const kind of ["message", "server", "custom"]) {
+    let clock = 1000, on = true;
+    const { C } = await start(PHONE, { ...marks, now: () => clock, pluginEnabled: () => on, contextMenuOpen: () => true });
+    const h = C.h, owners = [], fired = [], every = name => { owners.push(C.currentOwner()); setInterval(() => fired.push(name), 100); setTimeout(() => fired.push(`${name} once`), 100); };
+    const Label = () => { every("label"); return "Drawn label"; };
+    const entries = () => [
+        h("MenuItem", { id: "a", label: { type: Label, props: {} }, icon: () => { every("icon"); return h("svg", { viewBox: "0 0 1 1" }); }, action: () => fired.push("action") }),
+        h("MenuItem", { id: "s", label: { type: Label, props: {} } }, h("MenuItem", { id: "b", label: "B", icon: { type: () => { every("element"); return h("svg", {}); }, props: {} }, action() { } })),
+    ];
+    let started = 0;
+    const patch = children => { setInterval(() => started++, 100); children.push(...entries()); };
+    C.definePlugin({ name: "Demo", description: "", authors: [], start() { }, contextMenus: { message: patch, "guild-context": patch } });
+    C.sync();
+    let navId;
+    if (kind === "custom") { C.runAs("Demo", () => C.openContextMenu(null, () => { setInterval(() => started++, 100); return h("Menu", {}, ...entries()); })); navId = "cinder-open:0"; }
+    const build = () => kind === "message" ? JSON.parse(C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" }))).add
+        : JSON.parse(C.navMenu(navId ?? "guild-context", "3"));
+    const tap = () => C.menuAction(kind === "custom" ? "Cinder" : "Demo", kind === "message" ? "a" : `${navId ?? "guild-context"}|a`);
+    const later = () => { for (let i = 0; i < 3; i++) { clock += 110; C.tick(); } };
+
+    const items = build();
+    check(`${kind} menu: labels and icons are drawn`, items.map(i => [i.text, !!i.svg]), [["Drawn label", true], ["B", true]]);
+    check(`${kind} menu: as the plugin's code`, [...new Set(owners)], ["Demo"]);
+    later();
+    check(`${kind} menu: no timer of a label or icon runs on, with the plugin still on`, fired, []);
+    ok(`${kind} menu: what the plugin starts besides drawing goes on, as on desktop`, started > 0);
+    tap();
+    check(`${kind} menu: a tap runs`, fired, ["action"]);
+
+    build();
+    on = false;
+    C.sync();
+    fired.length = started = 0;
+    later();
+    tap();
+    check(`${kind} menu: switched off, nothing runs any more, not even a tap`, [fired, started], [[], 0]);
+    ok(`${kind} menu: and it has no entries`, kind === "message" ? C.messageMenu("Demo", "{\"id\":\"1\",\"content\":\"\"}") === null : !build().length);
+}
+{
+    // On a desktop core nothing of this is drawn: a label that is an element never was.
+    const { C } = await start(DESKTOP("windows"));
+    let drawn = 0;
+    C.definePlugin({ name: "Demo", description: "", authors: [], start() { }, contextMenus: { message(c) { c.push(C.h("MenuItem", { id: "a", label: { type: () => { drawn++; return "x"; }, props: {} }, icon: () => { drawn++; return C.h("svg", {}); } })); } } });
+    C.sync();
+    C.messageMenu("Demo", JSON.stringify({ id: "1", channel_id: "2", content: "x" }));
+    check("a desktop core draws no icon or label of a menu", drawn, 0);
+}
+
 // ---- elements: windows, settings, slots ----
 const elements = h => h("div", { style: { padding: 4 } },
     h("span", {}, h("svg", { width: 16, height: 16, fill: "#ff0000", viewBox: "0 0 1 1" }), " after"),
