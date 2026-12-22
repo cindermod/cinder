@@ -96,6 +96,8 @@ PATCHED_TREE = {**{r: patched(r) for r in STOCK}, "app.ico": b"icon", **ADD}
 @pytest.fixture
 def app(tmp_path, monkeypatch):
     monkeypatch.setattr(inplace.os, "fsync", lambda fd: None)      # made-up files: no need to wait for the disk
+    os.mkdir(tmp_path / "temp")                                    # lock files: not in the real temp folder
+    monkeypatch.setattr(inplace.tempfile, "gettempdir", lambda: str(tmp_path / "temp"))
     folder = str(tmp_path / "phoenix-2.0.101989")
     for rel, data in STOCK_TREE.items():
         write(os.path.join(folder, *rel.split("/")), data)
@@ -407,11 +409,11 @@ def test_discord_replaces_the_folder_midway(app, monkeypatch):
 
     def put(run, path, replace=True):
         if path.endswith("vpcore.dll") and not swapped:
-            data = read(run.new(path))
+            os.rename(run.new(path), app + "-kept")
             shutil.rmtree(app)
             for rel, stock in STOCK_TREE.items():
                 write(os.path.join(app, *rel.split("/")), stock)
-            write(run.new(path), data)
+            os.rename(app + "-kept", run.new(path))
             swapped.append(1)
         return real(run, path, replace)
     with monkeypatch.context() as mp:
@@ -433,16 +435,16 @@ def test_one_run_at_a_time(app, monkeypatch):
             patch(app)
         seen.append(1)
         return real(*a)
-    monkeypatch.setattr(inplace._Run, "prepare", prepare)
-    patch(app)
+    with monkeypatch.context() as mp:
+        mp.setattr(inplace._Run, "prepare", prepare)
+        patch(app)
     assert seen
-    monkeypatch.undo()
     inplace.restore(app, HASHES)
     assert tree(app) == STOCK_TREE
 
 
 def test_a_disk_that_fills_up_changes_nothing(app, monkeypatch):
-    room = [3]
+    room = [6]         # each new file twice: noted in the lock file, then written
 
     def fsync(fd):
         room[0] -= 1
@@ -696,16 +698,28 @@ def test_leftovers_of_a_cut_run_are_removed_and_nothing_else(app, monkeypatch):
     assert tree(app) == {**STOCK_TREE, **STRANGERS}
     token = "0" * 32
     here = os.path.realpath(app)
-    for note in ({"folder": here, "token": "mine", "names": [EXE]}, {"token": token}, [], "torn",
-                 {"folder": here + "-other", "token": token, "names": [EXE]},
-                 {"folder": here, "token": token, "names": ["../outside", EXE]}):
+    files = [os.path.join(app, EXE + f".{t}.cinder-new") for t in ("mine", token)]
+    for path in files:
+        write(path, b"x")
+    mine, other = ([os.stat(p).st_dev, os.stat(p).st_ino] for p in files)
+    for note in ({"folder": here, "token": "mine", "names": {EXE: mine}}, {"token": token}, {"names": [EXE]},
+                 {"folder": here + "-other", "token": token, "names": {EXE: other}},
+                 {"folder": here, "token": token, "names": {"../outside": other, EXE: other}},
+                 {"folder": here, "token": token, "names": {EXE: mine}}, {"folder": here, "token": token, "names": {EXE: None}}):
         with inplace._Run(app) as run:
-            run._note(note)
-        files = {os.path.join(app, EXE + f".{t}.cinder-new"): b"x" for t in ("mine", token)}
-        for path, data in files.items():
-            write(path, data)
+            assert run
+        lock = lock_path(app)
+        write(lock, inplace.LOCK_HEAD + b"1, " + json.dumps(note)[1:].encode())
         inplace.clean(app)
-        assert all(read(path) == data for path, data in files.items()), note
+        assert all(read(path) == b"x" for path in files), note
+    write(lock, inplace.LOCK_HEAD + b"1, " + json.dumps({"folder": here, "token": token, "names": {EXE: other}})[1:].encode())
+    inplace.clean(app)
+    assert os.path.exists(files[0]) and not os.path.exists(files[1])        # that one fits in every way
+
+
+def lock_path(app):
+    key = hashlib.sha256(os.path.normcase(os.path.realpath(app)).encode()).hexdigest()[:24]
+    return os.path.join(inplace.tempfile.gettempdir(), f"cinder-inplace-{key}.lock")
 
 
 def test_a_new_file_never_reuses_an_existing_one(app, tmp_path, monkeypatch):
@@ -714,11 +728,85 @@ def test_a_new_file_never_reuses_an_existing_one(app, tmp_path, monkeypatch):
     write(outside, b"outside")
     taken = os.path.join(app, EXE + "." + "a" * 32 + ".cinder-new")
     os.link(outside, taken)
-    monkeypatch.setattr(inplace.secrets, "token_hex", lambda n: "a" * (2 * n))
-    with pytest.raises(inplace.InPlaceError):
-        patch(app)
+    for again in range(4):          # a refusal must not make it look like ours the next time
+        with monkeypatch.context() as mp:
+            mp.setattr(inplace.secrets, "token_hex", lambda n: "a" * (2 * n))
+            with pytest.raises(inplace.InPlaceError):
+                patch(app)
+        for use in (lambda: inplace.clean(app), lambda: inplace.clean(app), lambda: inplace.unload(app)):
+            use()
+            assert read(outside) == b"outside" and os.path.samefile(taken, outside), again
+        assert {k: v for k, v in tree(app).items() if "cinder-new" not in k} == STOCK_TREE
+    patch(app)
+    inplace.restore(app, HASHES)
     assert read(outside) == b"outside" and os.path.samefile(taken, outside)
-    assert {k: v for k, v in tree(app).items() if "cinder-new" not in k} == STOCK_TREE
+
+
+def test_a_file_that_took_the_place_of_a_leftover_stays(app, monkeypatch):
+    """A cut run wrote its files down; before the next one, someone puts another file at that name."""
+    with monkeypatch.context() as mp:
+        stop_after(mp, 0)
+        with pytest.raises(PowerCut):
+            patch(app)
+    left = [n for n in tree(app) if n.endswith(".cinder-new")]
+    mine = os.path.join(app, *left[0].split("/"))
+    os.rename(mine, mine + ".was")                          # keeps the old file's identity in use
+    write(mine, b"not Cinder's")
+    for _ in range(3):
+        inplace.clean(app)
+        assert read(mine) == b"not Cinder's"
+    assert not [n for n in tree(app) if n.endswith(".cinder-new") and n != left[0]]
+
+
+@pytest.mark.parametrize("content", [b"someone's notes", b"{}", b'{"folder": "x"}'])
+def test_a_file_under_the_lock_files_name_is_never_written_to(app, tmp_path, monkeypatch, content):
+    monkeypatch.setattr(inplace.tempfile, "gettempdir", lambda: str(tmp_path / "t"))
+    os.mkdir(tmp_path / "t")
+    inplace.clean(app)
+    lock = lock_path(app)
+    write(lock, content)
+    for _ in range(3):
+        for use in (lambda: patch(app), lambda: inplace.clean(app)):
+            with pytest.raises(inplace.InPlaceError, match="lock file"):
+                use()
+        assert read(lock) == content and tree(app) == STOCK_TREE
+    for torn in (b"", b"\0" * 300, inplace.LOCK_HEAD[:5], inplace.LOCK_HEAD + b'1, "names": {"Disc',      # after a power cut
+                 inplace.LOCK_HEAD + b'2, "other": true}'):                             # or from a later Cinder
+        write(lock, torn)
+        inplace.clean(app)
+
+
+REFUSALS = ["stranger", "stranger, damaged record", "changed dll", "wrong bytes in record", "no checksum"]
+
+
+@pytest.mark.parametrize("why", REFUSALS)
+def test_a_refusal_stays_a_refusal(app, why):
+    """However often it is tried, by whatever way in, the file in doubt stays as it is."""
+    patch(app)
+    doubt = "vpcore.dll" if why.startswith("stranger") else DLL
+    if doubt == "vpcore.dll":
+        if why.endswith("record"):
+            for rel in STOCK:
+                write(os.path.join(app, *rel.split("/")), STOCK[rel])
+            write(os.path.join(app, inplace.RECORD_NAME), b"garbage")
+        write(os.path.join(app, doubt), b"in doubt")
+    elif why == "changed dll":
+        write(os.path.join(app, doubt), b"in doubt")
+    elif why == "wrong bytes in record":
+        change_record(app, lambda r: r["files"][DLL]["edits"][0].update(stock="00"))
+    known = {**HASHES, DLL: "0" * 64} if why == "no checksum" else HASHES
+    was = read(os.path.join(app, doubt))
+    ways = [lambda: inplace.restore(app, known), lambda: patch(app), lambda: inplace.clean(app), lambda: inplace.unload(app),
+            lambda: patch(app, add={"vpcore.dll": b"newer", "vp-symbols.json": b"{3}"})]
+    for n in range(3):
+        for use in ways[n:] + ways[:n]:
+            try:
+                use()
+            except inplace.InPlaceError:
+                pass
+            if why == "no checksum" and inplace.check(app)["state"] == "patched":
+                continue        # patched and whole: a newer runtime may go in
+            assert read(os.path.join(app, doubt)) == was, (n, why)
 
 
 def test_a_strange_lock_file_is_not_used(app, tmp_path, monkeypatch):
@@ -828,13 +916,13 @@ def test_a_stock_file_put_back_never_looks_like_the_patched_one(app):
 
 def test_unload_takes_cinder_out_without_any_disk_space(app, monkeypatch):
     patch(app)
-    monkeypatch.setattr(inplace.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 10, 0))
-    with pytest.raises(inplace.InPlaceError, match="disk space"):
-        inplace.restore(app, HASHES)
-    assert inplace.unload(app) is True
-    t = tree(app)
-    assert not any(n in t for n in ADD) and t[EXE] == patched(EXE) and inplace.check(app)["state"] == "mixed"
-    monkeypatch.undo()
+    with monkeypatch.context() as mp:
+        mp.setattr(inplace.shutil, "disk_usage", lambda p: shutil._ntuple_diskusage(10, 10, 0))
+        with pytest.raises(inplace.InPlaceError, match="disk space"):
+            inplace.restore(app, HASHES)
+        assert inplace.unload(app) is True
+        t = tree(app)
+        assert not any(n in t for n in ADD) and t[EXE] == patched(EXE) and inplace.check(app)["state"] == "mixed"
     inplace.restore(app, HASHES)
     assert tree(app) == STOCK_TREE
     patch(app)
@@ -842,11 +930,13 @@ def test_unload_takes_cinder_out_without_any_disk_space(app, monkeypatch):
     assert inplace.unload(app) is False                     # it stays, and the caller knows
 
 
-def test_real_build(tmp_path):
+def test_real_build(tmp_path, monkeypatch):
     src, where = os.environ.get("CINDER_TEST_INPLACE_BUILD"), os.environ.get("CINDER_TEST_INPLACE_MAP")
     if not src or not where:
         pytest.skip("no CINDER_TEST_INPLACE_BUILD and CINDER_TEST_INPLACE_MAP")
     m = json.loads(read(where))
+    os.mkdir(tmp_path / "temp")
+    monkeypatch.setattr(inplace.tempfile, "gettempdir", lambda: str(tmp_path / "temp"))
     folder = str(tmp_path / os.path.basename(os.path.normpath(src)))
     for rel in m["files"]:
         dst = os.path.join(folder, *rel.split("/"))

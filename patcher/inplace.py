@@ -40,6 +40,7 @@ RECORD_NAME = "cinder-unpatch.json"
 MAX_RECORD_BYTES = 16 << 20
 ADDED = ("vpcore.dll", "vp-symbols.json")       # the only files Cinder ever adds or deletes
 TMP_SUFFIX = ".cinder-new"
+LOCK_HEAD = b'{"cinder-inplace": '          # how every version of Cinder starts its lock file; then its format
 LOCK_BYTE = 1 << 30         # past anything the lock file holds: a locked byte can't be read on Windows
 CHUNK = 1 << 20
 SPARE_BYTES = 64 << 20      # free space to leave on top of the new files
@@ -204,19 +205,39 @@ def _read(path, limit=None):
         return None
 
 
+def _identity(st):
+    return st.st_dev, st.st_ino
+
+
+def _remove_if(path, identity):
+    """Delete the file at path only if it is the very one that identity was taken from. True when
+    that file is gone from there."""
+    try:
+        st = os.lstat(path)
+        if stat.S_ISREG(st.st_mode) and _identity(st) == identity:
+            os.remove(path)
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
 class _Run:
     """One run on one folder, with the unfinished files it makes.
 
     Two runs on one folder (the watcher and an uninstall) must not mix: the lock file is in the temp
     folder, not Discord's, and the system lets go of it when the process ends, however it ends.
     Unfinished files get a random name of this run and are created new, so a file that is already
-    there is never written to. The lock file lists them before the first one is made: the next run
-    removes exactly those if this one is cut short, and nothing else."""
+    there is never written to. As soon as one exists, and before anything is written to it, the lock
+    file gets its name and its identity (volume and file id). If this run is cut short, the next one
+    removes a file only when both still fit: a name alone never makes a file Cinder's, however often
+    a refused run is repeated."""
 
     def __init__(self, folder):
         self.folder = os.path.realpath(folder)
         self.token = secrets.token_hex(16)
-        self.made = set()
+        self.made = {}          # path: identity of its unfinished new version
 
     def __enter__(self):
         key = hashlib.sha256(os.path.normcase(self.folder).encode("utf-8", "surrogatepass")).hexdigest()[:24]
@@ -226,9 +247,12 @@ class _Run:
             fd = os.open(path, os.O_RDWR | os.O_CREAT | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0), 0o600)
             self.f = os.fdopen(fd, "r+b")
             st = os.fstat(fd)
-            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (hasattr(os, "getuid") and st.st_uid != os.getuid()):
+            head = self.f.read(len(LOCK_HEAD))
+            # empty, ours, or ours after a power cut (its start only, or zeros); anything else stays
+            if not stat.S_ISREG(st.st_mode) or st.st_nlink != 1 or (hasattr(os, "getuid") and st.st_uid != os.getuid()) \
+                    or not (LOCK_HEAD.startswith(head) or not head.strip(b"\0")):
                 self.f.close()
-                raise InPlaceError(f"{path} is not Cinder's lock file")
+                raise InPlaceError(f"{path} is not Cinder's lock file: move it away first")
         try:
             if os.name == "nt":
                 import msvcrt
@@ -255,33 +279,30 @@ class _Run:
                 msvcrt.locking(self.f.fileno(), msvcrt.LK_UNLCK, 1)
         self.f.close()
 
-    def _note(self, what):
+    def _note(self):
+        """The unfinished files there are now, for the next run in case this one is cut short."""
+        names = {os.path.relpath(p, self.folder).replace(os.sep, "/"): list(i) for p, i in self.made.items()}
+        note = json.dumps({"cinder-inplace": FORMAT, "folder": self.folder, "token": self.token, "names": names}).encode()
         with _io("lock"):
             self.f.seek(0)
             self.f.truncate()
-            self.f.write(json.dumps(what).encode() if what else b"")
+            self.f.write(note)
             self.f.flush()
             os.fsync(self.f.fileno())
 
     def _remove_leftovers(self):
-        """What a run that was cut short wrote down and didn't get to remove."""
+        """The unfinished files of a run that was cut short."""
         try:
             self.f.seek(0)
             note = json.loads(self.f.read(1 << 20))
-            token, names = note["token"], note["names"]
-            if note["folder"] != self.folder or not _TOKEN.match(token):
+            token = note["token"]
+            if note["cinder-inplace"] != FORMAT or note["folder"] != self.folder or not _TOKEN.match(token):
                 return
-            left = [_path(self.folder, n) + f".{token}{TMP_SUFFIX}" for n in names]
+            left = [(_path(self.folder, n) + f".{token}{TMP_SUFFIX}", tuple(i)) for n, i in note["names"].items()]
         except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, InPlaceError):
             return
-        for p in left:
-            with contextlib.suppress(OSError):
-                if stat.S_ISREG(os.lstat(p).st_mode):
-                    os.remove(p)
-
-    def plan(self, names):
-        """The files (relative) this run may make an unfinished version of."""
-        self._note({"folder": self.folder, "token": self.token, "names": list(names)})
+        for path, identity in left:
+            _remove_if(path, identity)
 
     def new(self, path):
         return f"{path}.{self.token}{TMP_SUFFIX}"
@@ -289,7 +310,8 @@ class _Run:
     def write(self, path, write):
         """Make the new version of path through write(f), flushed to the disk."""
         with open(self.new(path), "xb") as f:
-            self.made.add(path)
+            self.made[path] = _identity(os.fstat(f.fileno()))
+            self._note()
             result = write(f)
             f.flush()
             os.fsync(f.fileno())
@@ -298,6 +320,8 @@ class _Run:
     def put(self, path, replace=True):
         """The finished new version becomes path, in one rename. replace=False: only when there is no
         file at path."""
+        if _identity(os.lstat(self.new(path))) != self.made[path]:
+            raise WrongBytes(f"{os.path.basename(path)}: its new version was replaced by another file")
         if replace:
             os.replace(self.new(path), path)
         elif os.name == "nt":
@@ -305,16 +329,15 @@ class _Run:
         else:
             os.link(self.new(path), path)       # refuses an existing file
             os.remove(self.new(path))
-        self.made.discard(path)
+        del self.made[path]
 
     def write_bytes(self, path, data, replace=True):
         self.write(path, lambda f: f.write(data))
         self.put(path, replace)
 
     def clean_one(self, path):
-        with contextlib.suppress(OSError):
-            _drop(self.new(path))
-            self.made.discard(path)
+        if path in self.made and _remove_if(self.new(path), self.made[path]):
+            del self.made[path]
 
     def clean(self):
         for path in list(self.made):
@@ -526,7 +549,6 @@ def _patch(run, folder, m, edits, add):
         with _io("patching"):
             _need_unlocked(in_use)
             _need_room(folder, [os.path.getsize(paths[rel]) for rel in todo] + [len(b) for b in new.values()])
-            run.plan([*todo, *new, RECORD_NAME])
             entries = {rel: old["files"][rel] for rel in files if rel not in todo}
             for rel in todo:
                 h, size = files[rel], os.path.getsize(paths[rel])
@@ -637,7 +659,6 @@ def _restore(run, folder, rec, stock):
         with _io("restoring"):
             _need_unlocked(in_use)
             _need_room(folder, [os.path.getsize(paths[rel]) for rel in todo])
-            run.plan([*rec["files"], *rec["added"], RECORD_NAME])
             for rel in list(todo):
                 r = rec["files"][rel]
                 try:

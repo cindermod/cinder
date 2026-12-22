@@ -59,7 +59,7 @@ A record that is damaged, or written by a newer Cinder, also means `NeedsReinsta
 4. If a rename fails halfway through a patch, the stock files go back. If it fails while only Cinder's own files are being updated, the old ones and their record go back and Discord stays patched.
 5. The sha256s show how far a run got, so running the same step again finishes it. The tests stop a run at every rename and delete.
 6. Only one run at a time can work on a folder. The lock file is in the temp folder.
-7. Unfinished files get a random name and are always created new, so Cinder never writes to a file that is already there. The lock file lists them, and the next run removes exactly those if a run was cut short.
+7. Unfinished files get a random name and are always created new, so Cinder never writes to a file that is already there. The lock file lists each one with its identity (Windows' file ID) once it exists. If a run was cut short, the next one removes a file only when name and identity both fit, so a refused file stays however often a run is repeated.
 
 A running `Discord.exe` can't be opened for writing on Windows, so both steps stop before any change and say to close Discord. They look again just before the first rename. If Discord starts in the moment after that, the failed rename undoes the run; what can't be undone yet is finished by the next one. Discord is never closed for this.
 
