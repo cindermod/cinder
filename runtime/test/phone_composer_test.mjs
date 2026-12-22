@@ -183,15 +183,17 @@ const OMW = { TextReplace: { stringRules: [{ id: "1", name: "", find: "omw", rep
     check("a box Cinder doesn't know", [N().draftText(), p.reports.filter(r => r === "box").length], ["", 1]);
 }
 {   // ---- a mention as Discord writes it into the box ----
-    const { box, p } = await start({ files: {
-        "modules/autocompleter/native/AutocompleterUtils.tsx": () => ({ getMentionTextWithUser: (sign, user) => `${sign}${user.username}` }),
-        "stores/UserStore.tsx": () => ({ default: { getUser: id => id === "20" ? { id, username: "ann" } : undefined } }),
-    } });
-    const chat = box.open(p, "1");
-    await round(p);
-    p.shim("@utils/discord").insertTextIntoChatInputBox("<@20> and <@!21> ");
-    await round(p);
-    check("the name, and an unknown user as they were", chat.text(), "@ann and <@!21> ");
+    for (const loaded of [true, false]) {
+        const { box, p } = await start({ files: {
+            ...(loaded ? { "modules/autocompleter/native/AutocompleterUtils.tsx": () => ({ getMentionTextWithUser: (sign, user) => `${sign}${user.username}` }) } : {}),
+            "stores/UserStore.tsx": () => ({ default: { getUser: id => id === "20" ? { id, username: "ann", discriminator: "0" } : undefined } }),
+        } });
+        const chat = box.open(p, "1");
+        await round(p);
+        p.shim("@utils/discord").insertTextIntoChatInputBox("<@20> and <@!21> ");
+        await round(p);
+        check(`the name, and an unknown user as they were${loaded ? "" : ", also before Discord's own function has loaded"}`, chat.text(), "@ann and <@!21> ");
+    }
 }
 {   // ---- a protecting plugin is off after a crash: files wait for the user's word ----
     const file = () => ({ filename: "my name.png", resetState() { } });
