@@ -14,6 +14,9 @@ on a win arm64 Discord.exe: the same functions, found the way the build differs.
   mov wK, #N; csel`, N >= 6), not the numbers.
 - ws_buffer_frame_a/b: the WebSocketContext test of self+0xf8 loads into any register.
 
+fields() works out struct sizes the runtime needs from the code that uses them:
+- rest_opts_size: sizeof(RequestOpts), from rest_encode_body's reads of its opts argument.
+
 Each locator takes the mac_ui_symbols context (c.img is the PeArm64Image) and returns an rva or
 raises MachOError. find() runs the ones the mac finders left out.
 """
@@ -316,6 +319,61 @@ LOCATORS = {
     "shaped_line_paint_runs": shaped_line_paint_runs, "rich_text_glyph_runs": rich_text_glyph_runs,
     "gateway_ws_next": gateway_ws_next, "ws_buffer_frame_a": ws_buffer_frame_a, "ws_buffer_frame_b": ws_buffer_frame_b,
 }
+
+
+# --- fields
+
+# RequestOpts layouts core/rest.cpp knows: size -> the offset rest_encode_body reads that only that
+# layout has. 2.0.101989 added a None at +0x210 and moved everything from there on by 0x18, so the
+# read at +0x258 (0x2a0 layout) became +0x270 (0x2b8).
+OPTS_LAYOUTS = {0x2a0: 0x258, 0x2b8: 0x270}
+OPTS_COMMON = (0x178, 0x1b0)          # raw body and multipart: the fields Cinder sets, read in both
+
+
+def _opts_reads(ins):
+    """Offsets rest_encode_body(x8 = out, x0 = json, x1 = opts) reads through opts: loads off x1
+    until x1 is written, and off the callee-saved copy it makes (`mov xS, x1`) before its first call."""
+    regs, out = {"x1"}, set()
+    for x in ins:
+        m, o = x.mnemonic, x.op_str
+        if m == "mov" and re.match(r"^x(19|2[0-8]), x1$", o) and "x1" in regs:
+            regs.add(o.split(",")[0])
+            continue
+        mm = re.match(r"^[wxqs]\d+(?:, [wxqs]\d+)?, \[(x\d+), #(0x[0-9a-f]+|\d+)\]$", o) if m.startswith("ld") else None
+        if mm and mm.group(1) in regs:
+            out.add(int(mm.group(2), 0))
+        dests = [] if m.startswith("st") or m in ("cmp", "cmn", "tst") else o.split(", ")[:2 if m == "ldp" else 1]
+        if m == "bl":
+            regs.discard("x1")
+        regs.difference_update(dests)
+    return out
+
+
+def rest_opts_size(c, encode):
+    """sizeof(RequestOpts) (field rest_opts_size; core/rest.cpp builds it for Cinder's own requests):
+    the layout whose own offset rest_encode_body reads through its opts argument, besides the raw
+    body and multipart fields both layouts share. Exactly one layout must match, else MachOError
+    (and the field stays out of the map: the runtime then makes no requests of its own)."""
+    reads = _opts_reads(c.ins(encode))
+    if not all(o in reads for o in OPTS_COMMON):
+        raise M.MachOError(f"rest_opts_size: rest_encode_body does not read opts+{OPTS_COMMON[0]:#x}/+{OPTS_COMMON[1]:#x}")
+    hits = [size for size, off in OPTS_LAYOUTS.items() if off in reads]
+    if len(hits) != 1:
+        raise M.MachOError(f"rest_opts_size: layouts matching rest_encode_body's reads: {[hex(h) for h in hits]}")
+    return hits[0]
+
+
+def fields(img, syms, problems):
+    """Fields from the symbols found ({name: value}); a field whose check fails is left out and its
+    reason added to problems."""
+    c = context(img)
+    out = {}
+    if "rest_encode_body" in syms:
+        try:
+            out["rest_opts_size"] = rest_opts_size(c, int(syms["rest_encode_body"]))
+        except M.MachOError as e:
+            problems.append(f"fields: win arm64: {e}")
+    return out
 
 
 def context(img):
