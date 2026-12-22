@@ -158,11 +158,21 @@ line then says not to share it.
 |---|---|
 | JS plugin tests (Node 26; `npm install` in `runtime/tools` once) | `node runtime/test/run_all.mjs` |
 | C++ tests (Linux; `qjs_smoke` after a build) | `sh runtime/test/<name>.sh`, each |
-| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_version.py` |
+| Python tests | `python3 -m pytest launcher/tests patcher/tests tools/test_testguard.py tools/test_version.py` |
 | Installer dry runs | `python3 install/tests/make_fixtures.py OUT && sh install/tests/run_sh.sh OUT` |
 
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
+
+The JS and Python tests can change files in a temporary folder of their own only. The home, app data
+and temporary folders they see are in there, and a test that reaches outside fails, also when the code
+it tests caught the error. For Python that is `tools/testguard.py`, started by `conftest.py`
+(`CINDER_KEEP_TEST_DIR=1` keeps the folder to look at); for JS `runtime/test/test_folder.mjs`, with
+Node's permission model. A test file that also runs by itself imports `keep_in_folder` first
+(`testguard` in `tools/` and `install/tests/`), as does a JS test without `harness.mjs`. Programs a test
+starts get the same folders in their environment, but nothing stops them from writing elsewhere.
+The patcher tests that can check a real Discord build look for it in `_ref/` or where
+`PHX_EXE_<build>` says, never at the installed one.
 
 `.github/workflows/ci.yml` runs them in three jobs. Until 2027-01-01 it only runs when started by hand
 (Actions → ci → Run workflow), to save Actions minutes, so run the tests yourself before a PR:

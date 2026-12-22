@@ -3,6 +3,7 @@ hints where it cannot (install/install.sh and install-linux.sh are standalone sh
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_pkg_hints.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import glob, hashlib, os, re, subprocess, sys, tempfile, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

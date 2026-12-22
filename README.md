@@ -11,7 +11,8 @@
   <a href="#get-cinder"><strong>Get Cinder</strong></a> &nbsp; · &nbsp;
   <a href="PROGRESS.md">Plugins</a> &nbsp; · &nbsp;
   <a href="docs/writing-plugins.md">Develop</a> &nbsp; · &nbsp;
-  <a href="https://cinder.inimi.dev/">Website</a>
+  <a href="https://cinder.inimi.dev/">Website</a> &nbsp; · &nbsp;
+  <a href="https://discord.gg/qjFwxh7JRA">Discord</a>
 </p>
 
 ## Get Cinder
@@ -143,7 +144,8 @@ work and what ships.
 Changes are reviewed by a separate agent that didn’t write them, and changes to the core are tested in a real Discord
 environment before they go in. The code is all here, so you can check it yourself.
 
-Found something we missed? [Open an issue](https://github.com/cindermod/cinder/issues).
+Found something we missed? [Open an issue](https://github.com/cindermod/cinder/issues) or tell us in our
+[Discord server](https://discord.gg/qjFwxh7JRA). For a security problem, [report it privately](SECURITY.md) instead.
 
 ## Credits and license
 
