@@ -104,6 +104,7 @@ export async function startPhone({ plugins = [], settings = {}, system = {}, dis
             post: (...a) => { queue.push(() => { try { phone.host.from(...a); } catch (e) { log.push(`error ${a[1]} ${a[2]}: ${e.message}`); } }); },
             receive: fn => receivers.set(session, fn),
             report: word => reports.push(word),
+            isOn: name => name === "Cinder" ? saved.get("Cinder.changeMessages") !== "false" : on.has(name),
             failed: text => failed.push(text),
             ...bridge,
         };

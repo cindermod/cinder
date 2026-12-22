@@ -57,7 +57,7 @@ import Combine
         host.status { status in Task { @MainActor [weak self] in self?.status = status } }
     }
 
-    func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
+    func isOn(_ plugin: Bundled.Plugin) -> Bool { host.isOn(plugin) }
     func setOn(_ plugin: String, _ on: Bool) { set(plugin, "enabled", on) }
 
     func value(_ plugin: String, _ option: Bundled.Plugin.Option) -> Any? { store.value(plugin, option.key) ?? option.default?.value }

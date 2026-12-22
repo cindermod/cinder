@@ -48,7 +48,16 @@
   "needs": [
    "http.request"
   ],
-  "android": "same"
+  "android": "same",
+  "protects": {
+   "name": "AnonymiseFileNames",
+   "message.send": [
+    "POST /channels/:id/messages"
+   ],
+   "http.request": [
+    "POST /channels/:id/attachments"
+   ]
+  }
  },
  "autoDndWhilePlaying": {
   "verdict": "no",
@@ -658,7 +667,17 @@
    "http.request"
   ],
   "phone": "Discord’s native crash reporter starts before Cinder and is not covered.",
-  "android": "same"
+  "android": "same",
+  "protects": {
+   "name": "NoTrack",
+   "http.block": [
+    "POST /science"
+   ],
+   "http.request": [
+    "POST /science",
+    "POST /metrics/v2"
+   ]
+  }
  },
  "noTypingAnimation": {
   "verdict": "hook",
@@ -1044,7 +1063,13 @@
    "commands",
    "gateway.inject"
   ],
-  "android": "same"
+  "android": "same",
+  "protects": {
+   "name": "SilentTyping",
+   "http.block": [
+    "POST /channels/:id/typing"
+   ]
+  }
  },
  "spotifyControls": {
   "verdict": "as-is",

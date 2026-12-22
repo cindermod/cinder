@@ -44,13 +44,22 @@ final class RuntimeTests: XCTestCase {
         let host = CinderHost(defaults: try defaults())
         let all: (String) -> Bool = { _ in true }
         XCTAssertFalse(host.guardsMessages(all), "nothing is on")
+        XCTAssertFalse(host.asksAboutMessages(all), "so no message waits for the runtime to start")
+        XCTAssertFalse(host.asksAboutMessages)
         host.store.set("TextReplace", "enabled", true)
         XCTAssertFalse(host.guardsMessages(all), "protects nothing")
+        XCTAssertTrue(host.asksAboutMessages(all), "but changes messages")
+        host.store.set("TextReplace", "enabled", false)
+        host.store.set("PermissionsViewer", "enabled", true)
+        XCTAssertFalse(host.asksAboutMessages(all), "a plugin that does nothing with messages")
         host.store.set("AnonymiseFileNames", "enabled", true)
         XCTAssertTrue(host.guardsMessages(all), "without the runtime")
+        XCTAssertTrue(host.asksAboutMessages(all))
+        XCTAssertTrue(host.isOn("AnonymiseFileNames"))
         XCTAssertFalse(host.guardsMessages { $0 != "http.request" }, "it can't run here, and its settings say so")
         host.store.changesMessages = false
         XCTAssertFalse(host.guardsMessages(all), "the user has switched message changes off")
+        XCTAssertFalse(host.asksAboutMessages(all))
         host.store.changesMessages = true
         host.store.set("AnonymiseFileNames", "enabled", false)
         XCTAssertFalse(host.guardsMessages(all), "the plugin is off")

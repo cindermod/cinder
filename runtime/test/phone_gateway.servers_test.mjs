@@ -25,13 +25,16 @@ const NEEDS = ["gateway.events", "menu.guild", "modal", "navigate", "rest"];
     await p.settle();
     check("there after all: on again by itself", p.status("ServerInfo").started, true);
 }
-{   // ---- Discord's React Native client says it when its stores are there ----
-    const store = () => ({ default: {} });
-    const files = Object.fromEntries(["GuildStore", "ChannelStore", "GuildRoleStore", "GuildMemberStore"].map(n => [`stores/${n}.tsx`, store]));
-    const p = await startPhone({ plugins: [], discord: files });
-    check("React Native has them", p.state("gateway.servers"), "yes");
-    delete files["stores/GuildRoleStore.tsx"];
-    const q = await startPhone({ plugins: [], discord: files });
-    check("without the roles it goes on looking", q.state("gateway.servers"), "starting");
+{   // ---- Discord's React Native client: its stores, and in each the function that Cinder calls ----
+    const CALLS = { GuildStore: "getGuild", ChannelStore: "getMutableGuildChannelsForGuild", GuildRoleStore: "getUnsafeMutableRoles", GuildMemberStore: "getSelfMember" };
+    // As Discord's: an object of a class, so the functions are on its prototype.
+    const store = name => () => { class Store { } if (name) Store.prototype[name] = () => undefined; return { default: new Store() }; };
+    const files = changed => Object.fromEntries(Object.entries({ ...CALLS, ...changed }).map(([file, name]) => [`stores/${file}.tsx`, store(name)]));
+    const state = async discord => (await startPhone({ plugins: [], discord })).state("gateway.servers");
+    check("all are there", await state(files()), "yes");
+    for (const [file, name] of Object.entries(CALLS)) check(`without ${name}: missing`, await state(files({ [file]: "renamed" })), "missing");
+    check("a store without anything", await state({ ...files(), "stores/GuildStore.tsx": () => ({}) }), "missing");
+    const { "stores/GuildRoleStore.tsx": roles, ...others } = files();
+    check("one that hasn't loaded: still looked for", await state(others), "starting");
 }
 done();

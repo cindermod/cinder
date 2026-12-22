@@ -14,7 +14,13 @@ enum Bundled {
         }
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
-        let needs: [String], also: [String], guards: Bool
+        let needs: [String], also: [String]
+        /// Where it protects something (definePlugin({ protects })). Without an answer nothing goes out there.
+        struct Protects: Decodable {
+            let messages: [String]?
+            enum CodingKeys: String, CodingKey { case messages = "message.send" }
+        }
+        let protects: Protects?
         let options: [Option]
     }
     struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
@@ -117,11 +123,9 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private var reasons: [String: String] = [:]
     func reason(_ feature: String) -> String? { lock.withLock { reasons[feature] } }
 
-    /// The plugins that are on and find everything they need. Doesn't start the runtime.
+    /// The plugins that are on in the saved settings and find everything they need. Doesn't start the runtime.
     func on(_ exists: (String) -> Bool = CinderHost.existsInPhoenix) -> [Bundled.Plugin] {
-        Bundled.info.plugins.filter {
-            ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault)) && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists)
-        }
+        Bundled.info.plugins.filter { isOn($0) && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists) }
     }
     static func existsInPhoenix(_ id: String) -> Bool {
         let name = id.replacingOccurrences(of: ".", with: "_")
@@ -131,10 +135,27 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Whether a plugin that is on needs this feature in Discord's Phoenix client.
     @objc public func needs(_ feature: String) -> Bool { on().contains { $0.needs.contains(feature) } }
 
-    /// Whether a plugin that is on protects something in messages there. From the saved settings, so it is
-    /// right before the runtime has started, when it fails, and as soon as the user switches something off.
+    /// Whether a plugin that is on protects something in messages there (plugins.json). From the saved
+    /// settings, so it is right before the runtime has started, when it fails, and as soon as the user
+    /// switches something off.
     @objc public var guardsMessages: Bool { guardsMessages(CinderHost.existsInPhoenix) }
-    func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains(where: \.guards) }
+    func guardsMessages(_ exists: (String) -> Bool) -> Bool { store.changesMessages && on(exists).contains { $0.protects?.messages?.isEmpty == false } }
+
+    /// Whether a message in Phoenix has to wait for the plugins. Once the runtime is up it answers at once,
+    /// so yes. Before that only if a plugin that is on would do something with it.
+    @objc public var asksAboutMessages: Bool { isLive || asksAboutMessages(CinderHost.existsInPhoenix) }
+    func asksAboutMessages(_ exists: (String) -> Bool) -> Bool {
+        store.changesMessages && on(exists).contains { ($0.needs + $0.also).contains("message.send") || $0.protects?.messages?.isEmpty == false }
+    }
+
+    /// Whether the user has this plugin on, in the saved settings; "Cinder": whether plugins may change messages.
+    /// Doesn't start the runtime, so it is right before that runs and when it fails. For Discord's React Native
+    /// client, which decides by it about a message that got no answer (kernel.js, isOn).
+    @objc(isOn:) public func isOn(_ name: String) -> Bool {
+        if name == "Cinder" { return store.changesMessages }
+        return Bundled.info.plugins.first { $0.name == name }.map(isOn) ?? false
+    }
+    func isOn(_ plugin: Bundled.Plugin) -> Bool { plugin.required || store.isOn(plugin.name, byDefault: plugin.enabledByDefault) }
 
     /// Starts the runtime, so the first message doesn't wait for it.
     @objc public func prepare() {

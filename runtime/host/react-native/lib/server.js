@@ -1,8 +1,9 @@
 // All of a server from Discord's stores, in the form of a GUILD_CREATE. Reading them asks the network for
 // nothing: what isn't in memory comes from Discord's own cache on the device.
 const STORES = { guilds: "GuildStore", channels: "ChannelStore", roles: "GuildRoleStore", members: "GuildMemberStore", counts: "GuildMemberCountStore" };
-// Without these there are no whole servers.
-export const NEEDED = ["guilds", "channels", "roles", "members"].map(name => `stores/${STORES[name]}.tsx`);
+// Without these there are no whole servers: a store's file, and the function that server() calls.
+const FUNCTIONS = { guilds: "getGuild", channels: "getMutableGuildChannelsForGuild", roles: "getUnsafeMutableRoles", members: "getSelfMember" };
+export const NEEDED = Object.keys(FUNCTIONS).map(name => [`stores/${STORES[name]}.tsx`, FUNCTIONS[name]]);
 
 // Discord's records have the gateway's fields under names of their own: rateLimitPerUser_, vanityURLCode.
 const names = new Map();
@@ -30,15 +31,15 @@ const listOf = v => kind(v) === "Map" ? [...v.values()] : Object.values(v);
 // undefined when Discord doesn't have all of what permissions depend on.
 export function server(cinder, id) {
     const store = name => cinder.value(cinder.find(`stores/${STORES[name]}.tsx`), "default");
-    const guild = store("guilds") && store("guilds").getGuild(id);
-    const roles = store("roles") && store("roles").getUnsafeMutableRoles(id);
-    const channels = store("channels") && store("channels").getMutableGuildChannelsForGuild(id);
+    const guild = store("guilds") && store("guilds")[FUNCTIONS.guilds](id);
+    const roles = store("roles") && store("roles")[FUNCTIONS.roles](id);
+    const channels = store("channels") && store("channels")[FUNCTIONS.channels](id);
     if (!guild || !roles || !channels) return undefined;
     const roleList = listOf(roles).map(r => plain(r));
     if (!roleList.some(r => r.id === id && typeof r.permissions === "string")) return undefined;   // @everyone
     const channelList = listOf(channels);
     if (!channelList.length) return undefined;
-    const me = store("members") && store("members").getSelfMember(id);
+    const me = store("members") && store("members")[FUNCTIONS.members](id);
     const count = store("counts") && store("counts").getMemberCount(id);
     const out = Object.assign(plain(guild), {
         id, data_mode: "full", roles: roleList,

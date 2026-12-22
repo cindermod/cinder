@@ -9,7 +9,7 @@
 // while the client was told guarded(true): then a plugin that is on protects something in messages, and
 // without an answer the message stays in the box, as if it had been cancelled. The client hears guarded(true
 // or false) once it is connected and after each change. Before that it has to find out itself: a plugin
-// that is on but hasn't started counts as one that gave no answer (guards in build.mjs). When the runtime
+// that is on but hasn't started counts as one that gave no answer (protects in plugins.json). When the runtime
 // fails altogether, only the saved settings are right: a message held for a plugin must go out once it is off.
 import { read } from "./lib/http.js";
 

@@ -127,6 +127,8 @@ static id value(NSString *text) {
 // The runtime also says guarded(...) (message.send.js). It isn't used here: when the runtime is what fails, only
 // the saved settings are right (CinderHost.guardsMessages), also after the user has switched the plugin off.
 - (void)message:(NSString *)message channel:(NSString *)channel edited:(NSString *)edited done:(void (^)(CinderOutcome, NSString *))done {
+    // At the start of the app the runtime can take a while. Nobody waits for it when no plugin would answer.
+    if (!CinderHost.shared.asksAboutMessages) return done(CinderOutcomeSame, nil);
     if (!self.session) return done(CinderOutcomeNone, nil);
     NSDictionary *body = @{@"content": message, @"tts": @NO};
     NSDictionary *what = edited ? @{@"kind": @"edit", @"channelId": channel, @"messageId": edited, @"body": body} : @{@"kind": @"send", @"channelId": channel, @"body": body};
