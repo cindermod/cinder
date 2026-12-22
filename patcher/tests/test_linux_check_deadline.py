@@ -33,6 +33,7 @@ TRICKLE = "while :; do printf x; sleep 0.2; done"
 FAIL = "exit 6"
 # curl and wget: the answers per host in $T/cinder and $T/discord; -o or -O names the file.
 NET = """#!/bin/sh
+case " $* " in *" --version "*) exit 0 ;; esac   # (install.sh asks whether wget knows its options)
 echo "net $(basename "$0") $*" >>"$T/net"
 for x; do case $x in https://cinder*) a=cinder ;; https://discord*) a=discord ;; esac; done
 while [ $# -gt 1 ]; do case $1 in -o | -O) out=$2 ;; esac; shift; done
@@ -158,7 +159,8 @@ def test_the_normal_discord_opens_when_the_scan_fails_too():
             w.net(STALL)
             secs = w.start(w.tools(*without))
             said, told = ([], []) if without else (["notify Getting Discord ready. It opens in a moment."],
-                                                   ["notify Starting Discord without it. Details: cinder --status"])
+                                                   ["notify Starting Discord without it. Details: "
+                                                    + linux.cinder_command({"launcher": w.launcher}) + " --status"])
             assert w.log() == [*said, "scan", *told, f"discord stock {LINK}"]
             return secs
     for without in ((), ("notify-send",)):

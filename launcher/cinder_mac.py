@@ -36,8 +36,8 @@ Usage:
 Environment variables named CINDER_* are passed on to Discord (for tests, e.g.
 CINDER_REST_GET_ONLY=1); nothing is set by default.
 """
-import argparse, contextlib, hashlib, io, json, logging, os, plistlib, re, shutil
-import subprocess, sys, threading, time, traceback
+import argparse, contextlib, hashlib, json, logging, os, plistlib, re, shutil
+import subprocess, sys, time, traceback
 
 FROZEN = bool(getattr(sys, "frozen", False))
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -606,11 +606,6 @@ def running_copy_list(out):
     return found
 
 
-def running_copies(out):
-    """pids of patched Discord processes (any build under `out`) owned by this user."""
-    return [pid for pid, _ in running_copy_list(out)]
-
-
 def start_patched(build_dir, discord_args, urls=()):
     app = os.path.join(build_dir, APP)
     dylib = os.path.join(build_dir, "libcinder.dylib")
@@ -864,8 +859,11 @@ def main(argv=None):
         if a.takeover == "status":
             lines, ok = takeover.takeover_status(), True
         else:
-            ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
-                         takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+            try:
+                ok, lines = (takeover.takeover_on(a.app) if a.takeover == "on" else
+                             takeover.takeover_off(None if a.app == takeover.INSTALLED_APP else a.app))
+            except OSError as e:   # the record or a backup could not be written: it stopped there
+                ok, lines = False, [f"! stopped halfway: {e}. Fix that, then do it again"]
         for line in lines:
             log.info("  %s", line)
             print(line)

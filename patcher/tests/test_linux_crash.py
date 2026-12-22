@@ -61,7 +61,7 @@ def test_two_crashes_in_a_row_start_discord_without_cinder():
         assert linux.exited(h.root, KEY, 134, 5, tell) == linux.EXIT_STOCK
         key, why = linux.read_stock(h.root)
         assert key == KEY and "closed 2 times right after starting with Cinder" in why, why
-        assert len(calls) == 1 and "cinder --retry" in calls[0][1], calls
+        assert len(calls) == 1 and f"now: {linux.cinder_command()} --retry" in calls[0][1], calls
         # the launcher says it once: told is fresh, so its next start does not notify again
         assert os.path.isfile(os.path.join(h.root, "runtime", "told"))
 
@@ -225,7 +225,7 @@ def test_status_says_discord_starts_without_cinder():
         finally:
             (linux.phoenix_sha256, linux.phoenix_release, linux.phoenix_expired, linux.discord_running,
              linux.runtime_load_problem) = saved
-        assert "WITHOUT Cinder: Discord closed 2 times" in out.getvalue() and "cinder --retry" in out.getvalue()
+        assert "WITHOUT Cinder: Discord closed 2 times" in out.getvalue() and f"`{linux.cinder_command()} --retry`" in out.getvalue()
 
 
 def test_launcher_text():
