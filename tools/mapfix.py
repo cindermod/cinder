@@ -198,8 +198,7 @@ def in_copy(tree, what, spec, edits, cargo_target=None):
             raise RuntimeError("the patch is for a Rust finder, and there is no Rust (cargo) on this machine to build it")
         target = cargo_target or os.path.join(tree, "target")
         # dev-fast (scanner/Cargo.toml) finds the same as a release build and is built much faster
-        jobs = max(1, min(os.cpu_count() or 1, (hostinfo.memory()[1] or 4000) // 700))     # each takes some 100 MB
-        r = subprocess.run([cargo(), "build", "--profile", "dev-fast", "--locked", "--jobs", str(jobs)], cwd=os.path.join(tree, "scanner"),
+        r = subprocess.run([cargo(), "build", "--profile", "dev-fast", "--locked", "--jobs", str(hostinfo.build_jobs())], cwd=os.path.join(tree, "scanner"),
                            env=env | {"CARGO_TARGET_DIR": target}, stdin=subprocess.DEVNULL, capture_output=True, text=True,
                            encoding="utf-8", errors="replace")
         print(r.stderr[-20000:], flush=True)

@@ -3,10 +3,11 @@ import { useEffect, useState } from 'react';
 import Announcement from './Announcement';
 import { pages, notices, publishedSettings } from '../admin/settings.mjs';
 import VersionHistory from './VersionHistory';
+import { Authors, PluginCredits, creditProblems } from './AuthorEditor';
 import MapManager, { useIndex } from './MapManager';
 import { channels, devices, systems } from './map-status.mjs';
 
-const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'History'];
+const sections = ['Patch maps', 'Builds', 'Announcements', 'Overview', 'Pages', 'Plugins', 'Authors', 'History'];
 function AdminHistory({ draft }) {
   const [data] = useIndex();
   return <VersionHistory data={data} site={draft} admin />;
@@ -184,6 +185,7 @@ export default function Editor({ plugins }) {
       change={(v) => update(field, v ? draft[field].filter((x) => x !== id) : [...draft[field], id])}
     />
   );
+  const invalid = creditProblems(draft);
   const includes = (value) => value.toLowerCase().includes(query.trim().toLowerCase());
   return (
     <div className="rail inner admin">
@@ -339,17 +341,22 @@ export default function Editor({ plugins }) {
           {panel === 'Plugins' && (
             <>
               <Field label="Find a plugin" value={query} onChange={search} placeholder="Plugin name" />
-              {plugins.filter(includes).map((name) => (
+              {plugins.filter(([name]) => includes(name)).map(([name, ids]) => (
                 <div className="editor-row" key={name}>
                   {visible('hiddenPlugins', name, name)}
                   {note('pluginNotes', name, 'Directory description', 'Use the project description')}
+                  <PluginCredits plugin={name} {...{ ids, draft, update }} />
                 </div>
               ))}
             </>
           )}
+          {panel === 'Authors' && <Authors {...{ plugins, draft, update, query, search }} />}
           {panel === 'History' && (
             <>
-              <p>Restore any of the last 20 published versions. Each restore creates a new revision.</p>
+              <p>
+                Restore any of the last 20 published versions. Each restore creates a new revision. It
+                also brings back the author settings of that time, so a hidden name can show again.
+              </p>
               {!user.history.length && <p>No previous publications yet.</p>}
               {user.history.map((v) => (
                 <div className="editor-row" key={v.revision}>
@@ -365,7 +372,7 @@ export default function Editor({ plugins }) {
         </fieldset>
       </div>
       <div className={dirty || busy || status ? 'save-bar' : 'save-bar idle'}>
-        <span role="status">{status || (dirty ? 'Unpublished changes' : 'Up to date')}</span>
+        <span role="status">{status || (invalid ? 'Correct the marked names or links first.' : dirty ? 'Unpublished changes' : 'Up to date')}</span>
         <button
           disabled={!dirty || busy}
           onClick={() => {
@@ -375,7 +382,7 @@ export default function Editor({ plugins }) {
         >
           Discard
         </button>
-        <button className="publish" disabled={!dirty || busy} onClick={() => save()}>
+        <button className="publish" disabled={!dirty || busy || invalid} onClick={() => save()}>
           {busy ? 'Saving…' : 'Publish changes'}
         </button>
       </div>

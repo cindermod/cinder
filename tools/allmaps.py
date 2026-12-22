@@ -481,6 +481,18 @@ def judge(t, answer, old=None, old_name="", plugin_index=None):
 
 
 def put_away(t, answer, root, run):
+    """_put_away(), and then what waited for an AI's answer about this target isn't open any more. It stays when
+    nothing took its place: no map came of this, or it could not be written."""
+    _put_away(t, answer, root, run)
+    if t["result"] != "waiting" and (answer.get("found") or t.get("ai")):
+        try:
+            for fn in (_review_name(t["name"]), t["name"], t["name"][:-len(".json")] + ".debug.jsonc"):       # the record first
+                root.move_aside(os.path.join(root.waiting, fn))
+        except OSError as e:
+            t["notes"].append(f"What waited for an AI before is still in waiting/, so the next run asks about it again: {e}")
+
+
+def _put_away(t, answer, root, run):
     """The target's map into its place: a good one into maps/ (what it takes the place of moves to
     replaced/; one that says the same leaves the old one as it is, signature included), one that
     failed the static check into experimental/. The map and its readable copy get there together or
@@ -571,7 +583,11 @@ class AiLook:
                 return self.answer
             return self._talk(t, old, old_name)
         except mapai.Gone:
-            self._save_waiting(t)
+            try:
+                self._save_waiting(t)
+            except (OSError, NotOurs) as e:           # what was saved before is still there
+                self.answer = {}
+                t.update(result="failed", why=f"no AI answered, and it could not be saved for the next run: {type(e).__name__}: {e}", again=True)
             raise
         finally:
             unpacked.empty()
@@ -630,8 +646,6 @@ class AiLook:
                     t["ai"] = mapai.word(word, want["by"], want["reason"])
                 if do == "reject" and self.answer.get("found"):
                     t.update(result="rejected", why="")
-                for fn in (t["name"], _review_name(t["name"]), t["name"][:-len(".json")] + ".debug.jsonc"):
-                    self.root.move_aside(os.path.join(self.root.waiting, fn))
                 self.reviewer.close(word)
                 return self.answer
             self.log(f"      the AI: {want['do']} {', '.join(want['names'])}" + (f" ({want['reason']})" if want.get("reason") else ""))
@@ -964,18 +978,28 @@ def _side_by_side(todo, root, run, args, state, download, run_worker, log):
     room, numbers, say = mapsetup.Room(args.jobs), {id(t): i for i, t in enumerate(todo, 1)}, threading.Lock()
     memory = {id(t): mapsetup.needs(t, state) for t in todo}      # before anything runs: the caller adds to state
 
+    def loads(*what):
+        room.go_on()
+        got = download(*what)
+        room.go_on()                                  # before it is unpacked
+        return got
+
+    def scans(*what):
+        room.go_on()
+        return run_worker(*what)
+
     def one(t):
         with room.take(memory[id(t)]) as tight:
             with say:
                 log(f"[{numbers[id(t)]}/{len(todo)}] {_short(t)}: {t['why']}"
                     + (" (there is less free memory than it needs, so it will be slow)" if tight else ""))
-            return make(t, root, run, args, download, run_worker)
+            return make(t, root, run, args, loads, scans)
     with concurrent.futures.ThreadPoolExecutor(room.jobs) as pool:
         try:
             waiting = {pool.submit(one, t): t for t in todo}
             for done in concurrent.futures.as_completed(waiting):
                 yield waiting[done], done.result()
-        finally:                                      # an error or Ctrl+C: what runs ends, nothing else begins
+        finally:                                      # an error or Ctrl+C: the step that runs ends, no other one begins
             room.close()
             pool.shutdown(wait=False, cancel_futures=True)
 
@@ -1088,8 +1112,7 @@ def doctor(args, log=print, poll=dm.poll):
     """What this machine has. Returns 0 when everything Discord offers and Cinder can scan could be made
     here, else 1."""
     root = Root(args.root)
-    if args.install:
-        mapsetup.install((lambda text: log(text) or True) if args.yes else _ask, log)
+    installed = not args.install or mapsetup.install((lambda text: log(text) or True) if args.yes else _ask, log)
     state, can = root.state(), []
     for platform, arch in ORDER:
         try:
@@ -1108,8 +1131,10 @@ def doctor(args, log=print, poll=dm.poll):
     small = min(mapsetup.needs(t, state) for t in can)
     log(f"\nScans at once with the memory that is free now: up to {max(1, min(room.jobs, (free - mapsetup.SPARE) // small))}.")
     good = all(ok is not False for ok, _, _ in found)
-    log("Everything is here." if good else "Not everything is here" + ("." if args.install else ": python tools/allmaps.py doctor --install offers what it can."))
-    return 0 if good else 1
+    if not installed:
+        log("Something that was to be installed didn't work: see above.")
+    log(("Everything that is needed is here." if not installed else "Everything is here.") if good else "Not everything is here" + ("." if args.install else ": python tools/allmaps.py doctor --install offers what it can."))
+    return 0 if good and installed else 1
 
 
 def _with_ai(root, args, log=_say, **kw):

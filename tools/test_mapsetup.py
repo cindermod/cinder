@@ -53,6 +53,9 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
 
     def run(cmd, **kw):
         ran.append(cmd)
+        if "build" in cmd and code[0] == 0 and works[0]:
+            assert kw["env"]["CARGO_TARGET_DIR"].startswith(kw["cwd"])
+            machine["native"] = "/x/cinder-scan"
         if "pip" in cmd and code[0] == 0 and works[0]:
             machine["packages"] |= {re.match("[a-z]+", part).group() for part in cmd[4:] if not part.startswith("-")}
         return subprocess.CompletedProcess(cmd, code[0], "", err[0])
@@ -65,9 +68,10 @@ def test_install_asks_for_each_and_never_for_admin_rights(machine, monkeypatch):
     assert ms.install(lambda text: True, said.append, run)
     assert ran[0] == [sys.executable, "-m", "pip", "install", "--user", "numpy", "capstone", "pefile"] and ran[1][:3] == ["/x/cargo", "build", "--release"]
     assert not any("sudo" in part or "runas" in part for cmd in ran for part in cmd)
-    machine["packages"] = {"brotli"}
+    machine |= {"packages": {"brotli"}, "native": None}
     works[0] = False                                                               # pip is content, and nothing came of it
     assert not ms.install(lambda text: True, said.append, run) and "still doesn't find numpy" in " ".join(said)
+    assert "isn't where it is looked for" in said[-1]
     monkeypatch.setattr(ms.sys, "prefix", "/a/venv")
     assert "--user" not in ms.pip_command(["x"])
     ms.install(lambda text: asked.append(text), said.append, run)
@@ -221,6 +225,43 @@ def test_nothing_begins_after_an_early_end(monkeypatch):
         room.take(1).__enter__()
 
 
+@pytest.mark.parametrize("step", ["download", "unpack"])
+def test_no_scan_begins_when_the_end_comes_during_the_step_before(tmp_path, monkeypatch, step):
+    """The real make(): the run stops while a package is loaded or unpacked."""
+    monkeypatch.setattr(ms.hostinfo, "memory", lambda: (16000, 90000))
+    root, scans, unpacks, busy, go = am.Root(str(tmp_path / "root")), [], [], threading.Event(), threading.Event()
+    root.make()
+    run = am.new_run(root.work, "run")
+
+    def waits():
+        busy.set()
+        assert go.wait(20)
+
+    def download(b, folder):
+        if step == "download" and b["channel"] == "ptb":
+            waits()
+        return os.path.join(folder, "x")
+
+    def unpack(t, root, run, download, unpacked):
+        download(t["feed"], run)
+        unpacks.append(t["channel"])
+        if step == "unpack" and t["channel"] == "ptb":
+            waits()
+        return str(tmp_path), {}
+
+    def worker(cmd, log, timeout):
+        scans.append(json.load(open(cmd[-1]))["channel"])
+        return 1, 5
+    monkeypatch.setattr(am, "unpack", unpack)
+    todo = [{"platform": "win", "arch": "x64", "channel": c, "build": "2.0.9", "name": f"{c}-win-x64-2.0.9.json", "why": "", "feed": {"channel": c}}
+            for c in ("stable", "ptb", "canary")]
+    results = am._side_by_side(todo, root, run, am.parser().parse_args(["run", "--jobs", "1"]), {}, download, worker, lambda text: None)
+    assert next(results)[0]["channel"] == "stable" and scans == ["stable"] and busy.wait(10)
+    threading.Timer(0.3, go.set).start()
+    results.close()
+    assert scans == ["stable"] and unpacks == (["stable"] if step == "download" else ["stable", "ptb"])
+
+
 def test_what_was_measured_is_kept_with_the_scanner(tmp_path, monkeypatch):
     w = World(tmp_path, monkeypatch, {("stable", "win", "x64"): "2.0.9", ("stable", "linux", "x64"): "2.0.9"})
     seen = []
@@ -247,6 +288,16 @@ def test_the_doctor_command(tmp_path, machine, monkeypatch, capsys):
     monkeypatch.setattr(am.mapplatforms, "adapter", lambda platform, arch, need_scan=True: None)
     assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 0 and not (tmp_path / "r").exists()
     assert "Everything is here" in capsys.readouterr().out
+    # what was asked for didn't come, though everything that is needed is here
+    machine["native"] = None
+    monkeypatch.setattr(ms.subprocess, "run", lambda cmd, **kw: subprocess.CompletedProcess(cmd, 101, "", "error: no linker"))
+    monkeypatch.setattr(ms.install, "__defaults__", (print, ms.subprocess.run))
+    assert am.main(["doctor", "--install", "--yes", "--root", str(tmp_path / "r")]) == 1
+    out = capsys.readouterr().out
+    assert "no linker" in out and "didn't work: see above" in out and "Everything is here." not in out
+    monkeypatch.setattr(am, "_ask", lambda text, stop=None: False)                   # a no is no failure
+    assert am.main(["doctor", "--install", "--root", str(tmp_path / "r")]) == 0 and "Everything is here." in capsys.readouterr().out
+    machine["native"] = "/x/cinder-scan"
     answer[:] = [], [{"error": "bad manifest: a strange build number"}]              # it answers, with something that isn't used
     assert am.main(["doctor", "--root", str(tmp_path / "r")]) == 1 and "a strange build number" in capsys.readouterr().out
     answer[:] = [[{"build": "2.0.1"}], []]

@@ -118,6 +118,11 @@ class Room:
             self.closed = True
             self.change.notify_all()
 
+    def go_on(self):
+        """Between two steps of a scan that has begun: Closed when the next one mustn't begin."""
+        if self.closed:
+            raise Closed
+
     def take(self, mb):
         room = self
 
@@ -196,7 +201,8 @@ def pip_command(names):
 
 
 def install(ask, log=print, run=subprocess.run):
-    """Offer what a user can install for themselves. Returns whether everything that was tried worked."""
+    """Offer what a user can install for themselves. Returns whether everything that was tried worked; a no
+    to an offer is no failure."""
     good, names = True, missing_packages()
     if names:
         cmd = pip_command(names)
@@ -215,16 +221,15 @@ def install(ask, log=print, run=subprocess.run):
                 log(f"That didn't work:\n{(r.stderr or r.stdout or '').strip()[-1500:]}")
     if not native() and mapfix.cargo():
         if ask("Build cinder-scan here? It makes Linux maps fast, and takes from a few minutes to a quarter of an hour."):
-            r = run([mapfix.cargo(), "build", "--release", "--locked", "--jobs", str(build_jobs())], cwd=os.path.join(REPO, "scanner"),
+            scanner_folder = os.path.join(REPO, "scanner")                    # and its own target/, where native() looks
+            r = run([mapfix.cargo(), "build", "--release", "--locked", "--jobs", str(hostinfo.build_jobs())], cwd=scanner_folder,
+                    env=os.environ | {"CARGO_TARGET_DIR": os.path.join(scanner_folder, "target")},
                     capture_output=True, text=True, encoding="utf-8", errors="replace")
-            good = good and r.returncode == 0
-            log("Built it." if r.returncode == 0 else f"That didn't work:\n{(r.stderr or '').strip()[-1500:]}")
+            built = r.returncode == 0 and native() is not None
+            good = good and built
+            log("Built it." if built else "It was built, but isn't where it is looked for." if r.returncode == 0 else
+                f"That didn't work:\n{(r.stderr or '').strip()[-1500:]}")
     return good
-
-
-def build_jobs():
-    """How many compilers at once, by free memory."""
-    return max(1, min(os.cpu_count() or 1, (hostinfo.memory()[1] or 4000) // SPARE))
 
 
 def text(found):

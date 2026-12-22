@@ -517,6 +517,107 @@ def test_a_takeover_while_the_one_before_still_waits():
         server.close()
 
 
+@pytest.fixture
+def bare():
+    """A reviewer and its server, without a run."""
+    reviewer = mapai.Reviewer(60, log=lambda text: None)
+    server = mapai.Server(reviewer)
+    yield reviewer, type("W", (), {"server": server})
+    server.close()
+
+
+def ends(reviewer):
+    """finished() in a thread, as a run ends."""
+    t = threading.Thread(target=reviewer.finished, args=("2 maps made", "the report"), daemon=True)
+    t.start()
+    end = time.monotonic() + 10
+    while not reviewer.over and time.monotonic() < end:
+        time.sleep(0.01)
+    return t
+
+
+def hangs_up(ai, streams):
+    """A next_result call of ai, whose connection breaks while it waits."""
+    if streams:
+        c, r = stream(ai, 20)
+        r.readline()
+        r.close()
+        c.close()
+    else:
+        c = http.client.HTTPConnection("127.0.0.1", ai.server.port, timeout=30)
+        c.request("POST", "/mcp", json.dumps({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
+            "name": "next_result", "arguments": {"wait_seconds": 20}}}), {"Authorization": f"Bearer {ai.server.token}", "Mcp-Session-Id": ai.session})
+        time.sleep(0.3)
+        c.close()
+
+
+def test_one_that_takes_over_at_the_very_end_gets_the_report_once(bare):
+    reviewer, world = bare
+    first = Ai(world, name="first")
+    ending = ends(reviewer)
+    second = Ai(world, name="second")                                    # before the first one has asked for it
+    assert ending.is_alive() and "taken over" in first.no("next_result", wait_seconds=0)
+    assert second.next("finished")["report"] == "the report"
+    ending.join(5)
+    assert not ending.is_alive() and second.ok("next_result", wait_seconds=0)["event"] == "nothing yet"
+    third = Ai(world, name="third")                                      # also when the one before has heard it
+    assert third.next("finished")["headline"] == "2 maps made" and third.ok("next_result", wait_seconds=0)["event"] == "nothing yet"
+
+
+@pytest.mark.parametrize("streams", [True, False])
+def test_the_report_is_told_again_when_the_connection_broke(bare, streams):
+    reviewer, world = bare
+    ai = Ai(world)
+    hangs_up(ai, streams)
+    ending = ends(reviewer)
+    assert ai.next("finished")["report"] == "the report"
+    ending.join(5)
+    assert not ending.is_alive() and ai.ok("next_result", wait_seconds=0)["event"] == "nothing yet"
+    # it leaves instead: nobody is waited for
+    reviewer.over, reviewer.over_heard = None, False
+    ending = ends(reviewer)
+    ai.ok("finish")
+    ending.join(5)
+    assert not ending.is_alive()
+
+
+@pytest.mark.parametrize("streams", [True, False])
+def test_a_broken_connection_is_no_sign_of_life(bare, streams):
+    """The time limit runs from when it broke, also when nothing comes that would wake the call."""
+    reviewer, world = bare
+    ai = Ai(world)
+    reviewer.show({"result": {"target": "x", "can_be_approved": True, "checksum": "1" * 64, "why": ""}})
+    ai.next()
+    reviewer.wait = 1.5
+    hangs_up(ai, streams)
+    start = time.monotonic()
+    with pytest.raises(mapai.Gone):
+        reviewer.answer()
+    assert time.monotonic() - start < 4                                  # the call would have waited for 20
+    # one that comes now is too late for that target, and is told so instead of "approved"
+    late = Ai(world, name="late")
+    assert late.ok("next_result", wait_seconds=0)["event"] == "nothing yet"
+    assert "the run is ending" in late.no("approve", checksum="1" * 64, reason="fine") and "the run is ending" in late.no("reject", reason="no")
+    assert not reviewer.asked
+    ending = ends(reviewer)
+    assert late.next("finished")["report"] == "the report"
+    ending.join(5)
+    assert not ending.is_alive()
+
+
+def test_a_call_that_waits_keeps_the_ai_here(bare):
+    reviewer, world = bare
+    ai = Ai(world)
+    reviewer.show({"result": {"target": "x"}})
+    ai.next()
+    reviewer.wait = 1.5
+    c, r = stream(ai, 3)
+    threading.Timer(2.5, lambda: reviewer._ask("reject", reason="no")).start()
+    assert reviewer.answer()["do"] == "reject"                           # after longer than the limit
+    r.read()
+    c.close()
+
+
 def test_an_approval_that_slips_past_the_server_counts_for_nothing(tmp_path, monkeypatch):
     """The script looks at each approval itself: the right map, and only when the static check passed."""
     w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
@@ -780,6 +881,75 @@ def test_what_waits_is_used_only_when_its_two_files_belong_together(tmp_path, mo
         ai.ok("approve", checksum=r["checksum"], reason="fine")
     ai.next("finished")
     assert w.end() == (1 if spoil == "nothing found" else 0)
+
+
+def test_a_forced_run_settles_what_waited(tmp_path, monkeypatch):
+    """Nobody answered; then a run without --ai makes the map again. When it can't be written, what waits stays."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.wait = 0.5
+    w.start("--channels", "stable")
+    Ai(w).next()
+    assert w.end() == 5
+    waits = w.files("waiting")
+    assert len(waits) == 2
+
+    def run(*argv):
+        args = am.parser().parse_args([*(argv or ["run"]), "--root", str(w.root), "--platforms", "win", "--arches", "x64", "--channels", "stable"])
+        code, report = am.run(args, w.log.append, poll=w.poll, download=w.download, run_worker=w.worker, get_hosted=dict)
+        return code, report["targets"][0]["result"]
+    assert run("check") == (1, "waiting")
+    real = am.put
+
+    def full(*_):
+        raise OSError("the disk is full")
+    monkeypatch.setattr(am, "put", full)
+    assert run("run", "--force") == (1, "failed") and w.files("waiting") == waits and w.files("maps") == []
+    monkeypatch.setattr(am, "put", real)
+    w.finds["stable"] = {"broken": 1}                                    # no map comes of it: nothing takes its place
+    assert run("run", "--force") == (1, "failed") and w.files("waiting") == waits
+    w.finds["stable"] = PIN
+    assert run("run", "--force") == (0, "made") and w.files("waiting") == [] and len(w.files("maps")) == 1
+    assert run("check") == (0, "current") and run() == (0, "current")
+    assert {f.split("-", 3)[3] for f in w.files("replaced")} >= set(waits)          # not deleted
+
+
+def test_an_approved_map_that_cannot_be_written_waits_on(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.wait = 0.5
+    w.start("--channels", "stable")
+    Ai(w).next()
+    assert w.end() == 5
+    w.wait, waits, real = 60, w.files("waiting"), am.put
+
+    def full(*_):
+        raise OSError("the disk is full")
+    monkeypatch.setattr(am, "put", full)
+    w.start("--channels", "stable")
+    ai = Ai(w)
+    ai.ok("approve", checksum=ai.next()["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == 1 and w.files("waiting") == waits and "the disk is full" in w.report["targets"][0]["why"]
+    monkeypatch.setattr(am, "put", real)
+    w.start("--channels", "stable")
+    ai = Ai(w)
+    ai.ok("approve", checksum=ai.next()["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == 0 and w.files("waiting") == [] and len(w.files("maps")) == 1 and w.scans == [("stable", "scan")]
+
+
+def test_a_timeout_that_cannot_be_saved_still_gives_a_report(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.wait, real = 0.5, am.write_own
+
+    def write_own(path, *more):
+        if path.endswith(".review.json"):
+            raise OSError("the disk is full")
+        return real(path, *more)
+    monkeypatch.setattr(am, "write_own", write_own)
+    w.start("--channels", "stable")
+    Ai(w).next()
+    assert w.end() == 5 and w.report["targets"][0]["result"] == "failed" and "could not be saved" in w.report["targets"][0]["why"]
+    assert w.files("waiting") == [] and w.files("maps") == [] and w.files("experimental") == []
 
 
 def test_nobody_connects(tmp_path, monkeypatch):
