@@ -360,3 +360,19 @@ The body offset inside that struct still has to be found with a probe. Until the
    `cinder_rest(PATCH, "/users/@me/settings-proto/...")` or a harmless JSON POST should show the body and
    `application/json` coming through the raw-body branch.
 4. A request that returns 404, to probe the `rest_transport_poll` output (body offset).
+
+## iOS (PhoenixFatClient 359.0, arm64)
+
+Static reading only, like the rest of this file: nothing has been run. Addresses are offsets in that build.
+
+| What | Address | Conf. |
+|---|---|---|
+| request future vtable `{drop 0x28c658c, size 0x1e68, align 8, poll 0x2aa01e8}` | `0x54b7688` | high |
+| boxer: copies a finished future of 0x1e68 bytes from the stack to the heap, returns the box and its vtable. 88 direct callers, with the paths of 88 routes next to them | `0x28b1d74` | high |
+| `rest_request` | none: it is inlined in every caller | high |
+| tokio `context::set_current(ctx, &Handle)` ("reached max `enter` depth") | `0x4bdca58` | medium |
+
+- **A request can be built by hand.** Before the first poll the future only has, as on Windows: `+0x00` Method (24 bytes, first one is the tag, POST = 2), `+0x18` `&Client`, `+0x20/+0x28` path, `+0x30` `&RequestOpts` (0x2b8 bytes), `+0x38` `Option<&Value>`, `+0x1e60` state = 0. Read from the typing route (call `0x204ae80`).
+- **`&Client` and the runtime handle** have to come from a real request of Phoenix's. Code can't be changed on iOS. The poll entry in the vtable could be swapped in memory; the handle is in the thread's context that `set_current` writes.
+- **An over-the-air update probably replaces all of this.** The strings describe an update as a WebAssembly module (`app.wasm`, `wasmtime-pulley`, `crates/wasm-ota`) or a new native library, which iOS can't load. With such a module the requests are made inside it, and the native code above no longer runs. A call into it would then use a client that nobody has signed in. This is inferred from strings, not seen.
+- **It can notice that by itself.** The swapped poll entry sees every request of the native client. If URLSession gets API requests from Phoenix and that entry sees none, the module is running, and `rest` has to say that it isn't available.
