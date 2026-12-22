@@ -18,6 +18,10 @@
  * wrote out of an outgoing message. The context menus are Vencord's: the message menu ("Toggle
  * Deleted Highlight", "Clear Message History") and the channel menu's "Clear Message Log". They
  * call logger.cpp through VencordNative.pluginHelpers, as a Vencord plugin calls its native.ts.
+ *
+ * On phones Discord's side does all of this (runtime/host/react-native/hook.deletedLook.js), and only has the first
+ * three helpers. It gets the settings from messageLog below and no message comes here, except the one whose history
+ * is opened (openHistory).
  */
 
 import { findGroupChildrenByChildId, NavContextMenuPatchCallback } from "@api/ContextMenu";
@@ -40,11 +44,13 @@ const Native = VencordNative.pluginHelpers.MessageLogger as {
     toggleHighlight(messageId: string): boolean;
     clearHistory(messageId: string): boolean;
     historyIds(channelId: string): string[];
-    entries(channelId: string): Record<string, Entry> | undefined;
-    ownDelete(messageId: string): void;
-    remember(messages: any[]): void;
-    guardOutgoing(method: string, path: string, body: string): any;
+    entries?(channelId: string): Record<string, Entry> | undefined;
+    ownDelete?(messageId: string): void;
+    remember?(messages: any[]): void;
+    guardOutgoing?(method: string, path: string, body: string): any;
 };
+// The messages come through here, and the history is drawn here.
+const here = !!Native.entries;
 
 // Vencord's settings, names and defaults (deleteStyle "overlay", collapseDeleted and
 // logDeletedAttachments are not available on Phoenix yet), plus Cinder's own two at the end.
@@ -95,11 +101,13 @@ const settings = definePluginSettings({
     logToFile: {
         type: OptionType.BOOLEAN,
         description: "Save deleted and edited messages, including DMs, to msglog.jsonl on this device",
+        hidden: !here,
         default: false,
     },
     editsInContent: {
         type: OptionType.BOOLEAN,
         description: "Fallback: write other people's edit history into their message text (above it, as Vencord draws it) instead of drawing it under the message. Never used for your own messages.",
+        hidden: !here,
         default: false,
     },
 });
@@ -119,7 +127,7 @@ function entries(channelId: string) {
     const now = Date.now();
     if (cache.channel !== channelId || now - cache.at > 100) {
         let data: Record<string, Entry> = {};
-        try { data = Native.entries(channelId) ?? {}; } catch { }
+        try { data = Native.entries!(channelId) ?? {}; } catch { }
         cache = { channel: channelId, at: now, data };
     }
     return cache.data;
@@ -257,7 +265,7 @@ function renderDeleted({ message }: { message: any; }) {
 // Phoenix may send a message whose text Cinder once rewrote: the guard takes Cinder's text out.
 function guard(method: string, body: any, path: string) {
     if (typeof body?.content !== "string") return undefined;
-    try { return Native.guardOutgoing(method, path, JSON.stringify(body)) ?? undefined; } catch { return undefined; }
+    try { return Native.guardOutgoing!(method, path, JSON.stringify(body)) ?? undefined; } catch { return undefined; }
 }
 
 // Same list and ids as Vencord: a deleted message cannot be edited, replied to, pinned...
@@ -345,24 +353,34 @@ export default definePlugin({
     // Vencord keeps your own deleted messages too (unless ignoreSelf). Phoenix removes its copy as
     // soon as the delete request succeeds, so tell the native side to add it back.
     // Channel history Phoenix loads: cached too, so deleting or editing an older message is logged.
-    httpResponse: {
+    httpResponse: here ? {
         "GET /channels/:id/messages"(body: any, { status }: { status: number }) {
-            if (status === 200 && Array.isArray(body)) Native.remember(body);
+            if (status === 200 && Array.isArray(body)) Native.remember!(body);
         },
-    },
+    } : undefined,
 
-    httpRequest: {
+    httpRequest: here ? {
         "DELETE /channels/:id/messages/:id"(_, { path }) {
-            Native.ownDelete(path.split("?")[0].split("/").pop()!);
+            Native.ownDelete!(path.split("?")[0].split("/").pop()!);
         },
         // Defence in depth (Windows also checks natively in core/http.cpp, after every plugin).
         "PATCH /channels/:id/messages/:id"(body, { path }) { return guard("PATCH", body, path); },
         "POST /channels/:id/messages"(body, { path }) { return guard("POST", body, path); },
+    } : undefined,
+
+    messageLog() {
+        const s = settings.store;
+        return {
+            deletes: s.logDeletes, edits: s.logEdits, inline: s.inlineEdits, bots: s.ignoreBots, self: s.ignoreSelf,
+            users: s.ignoreUsers, channels: s.ignoreChannels, guilds: s.ignoreGuilds,
+        };
     },
+    openHistory: openHistoryModal,
 
     // Edits above the text; the deleted label above Translate's (4) and other accessories, right
     // under the message (the edits too where they can't go above).
     start() {
+        if (!here) return;
         addMessageAccessory("MessageLogger", renderEdits, -1, { top: true });
         addMessageAccessory("MessageLoggerDeleted", renderDeleted, -1);
     },

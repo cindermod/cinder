@@ -52,6 +52,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | Plugin | Note |
 | --- | --- |
 | `alwaysTrust` | On phones, only the “You are leaving Discord” question goes away. Discord still warns about files that can be dangerous. |
+| `messageLogger` | On phones, it logs chats you have opened since Discord started. It can miss what is deleted while Discord is closed or in the background. Everything is forgotten when Discord closes or you turn the plugin off, and there is no log file. |
 | `volumeBooster` | Louder than 200% is only for this phone. Your account keeps 200%. |
 
 <!-- /decided -->
@@ -75,6 +76,7 @@ Some things can’t be seen in a file, so a person decides them, with the reason
 | MessageClickActions | Double tap to reply or edit. It counts as one with Ctrl held, so “only when shift/ctrl is held” works. Discord uses the double tap for a reaction, so an option decides. Delete needs something else than holding Backspace. |
 | MessageLatency | The delay is written after the time (“delay of 3 seconds”), without an icon. |
 | NoMaskedUrlPaste | Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off. |
+| MessageLogger | Discord’s side keeps, marks and draws the messages itself, only in memory. No message text goes to the plugins, except the history a tap on “(edited)” opens. |
 | NoPendingCount | Message requests: the number on their button. Friend requests: the line “3 incoming, 1 outgoing”; phones have no badge for them. |
 | NoReplyMention | Needs the reply and its mentions from message.send, not only the text. As on desktop it can’t see how you started the reply, so it also overrides the ping switch in the reply bar. |
 | NoSystemBadge | The number on the app icon. One that comes with a push is set by the system, which Cinder can’t stop. |
@@ -106,7 +108,7 @@ Changing what this device tells Discord about itself (`gateway.send`) isn’t av
 | FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.first`. |
 | GifPaste | Passes “insert” instead of “send” when a GIF is picked. | Yes, as a value: the choice `gifs.tap`. |
 | ImageLink | Answers no to “hide the text that is only this picture’s link”. | Yes, as a value: the choice `messages.imageLink`. |
-| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines. |
+| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | No. On phones the same work is JavaScript on Discord’s side, so that message texts stay there. |
 | NoMaskedUrlPaste | Answers “not a link” when pasting over a selection. | No. Inside Discord’s editor. |
 | NoPendingCount | Answers 0 for the number of friend requests and takes message requests out of the total. | Yes, as a value: the choice `requests.friendCount`. |
 | NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now. |

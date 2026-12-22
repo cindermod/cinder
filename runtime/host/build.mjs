@@ -11,7 +11,7 @@ import { createRequire } from "node:module";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { pluginBuildOptions } from "../tools/plugin_syntax.mjs";
-import { MESSAGES, needsOf } from "./needs.mjs";
+import { needsOf } from "./needs.mjs";
 import { start } from "./phone.mjs";
 
 const { build, transform } = createRequire(new URL("../tools/package.json", import.meta.url))("esbuild");
@@ -44,7 +44,7 @@ async function bundleFolder(folder, first, last, options) {
 
 // What plugins protect (definePlugin({ protects })), for a client that has to know it before any plugin runs, or when
 // none can: { what, "message.send": [routes], "http.request": [...], "http.block": [...] }.
-function protects(p) {
+function protects(p, MESSAGES) {
     if (typeof p.protects !== "string" || !p.protects) return undefined;
     const routes = Object.keys(p.httpRequest ?? {}), found = {
         "message.send": MESSAGES.filter((r, i) => routes.includes(r) || (i ? p.onBeforeMessageEdit : p.onBeforeMessageSend)),
@@ -86,11 +86,13 @@ export async function runtime(only) {
         .map(async f => { modules[f.slice(0, -3)] = await commonjs(readFileSync(join(root, "js", f), "utf8"), f); }));
     modules["cinder/version"] = await commonjs(`export const version = ${JSON.stringify(number)}; export const gitHash = "";`, "cinder/version.js");
 
-    const wanted = only ?? folders;
+    const wanted = only ?? folders, code = {};   // code: what needs.mjs reads
     await Promise.all(wanted.map(async folder => {
         const entry = INDEX.map(f => join(root, "plugins", folder, f)).find(existsSync);
         if (!entry) throw new Error(`no plugin ${folder}`);
         const { outputFiles } = await build({ ...pluginBuildOptions(root, entry, join(root, "out/unused.js")), format: "cjs", target: "safari16", write: false });
+        const plain = await transform(outputFiles[0].text, { supported: { "template-literal": false }, charset: "utf8", legalComments: "none" });
+        code[folder] = plain.code;
         modules[`plugin:${folder}`] = wrap(outputFiles[0].text);
     }));
     // The modules core/js.cpp imports at startup, before any plugin.
@@ -110,18 +112,18 @@ export async function runtime(only) {
         return phone.C.plugins.at(-1);
     });
     const described = new Map(JSON.parse(phone.C.describe()).map(d => [d.name, d]));
-    const { fields, menus, startsItself } = phone.C.host;
+    const { fields, menus, startsItself, messageRoutes } = phone.C.host;
     const list = wanted.map((folder, i) => {
         const p = made[i], about = described.get(p.name), wrong = text => { throw new Error(`plugins/${folder}: ${text}`); };
-        for (const o of about.options) if (o.type === SELECT && !o.options.length) wrong(`the setting "${o.key}" is a select without options: [{ label, value }]`);
+        for (const [key, o] of Object.entries(p.settings?.def ?? {})) if (o.type === SELECT && !o.options?.length) wrong(`the setting "${key}" is a select without options: [{ label, value }]`);
         for (const c of Object.keys(p.choices ?? {})) if (!contract.choices[c]) wrong(`there is no choice "${c}" (docs/host-contract.md, "Choices")`);
         for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
         const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
-        const needs = needsOf(p, modules[`plugin:${folder}`], { fields, menus, startsItself, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
+        const needs = needsOf(p, code[folder], { fields, menus, startsItself, ...contract }, cpp, phone.host.insteadOfCpp(p.name));
         // What is left out isn't shipped.
         const leftOut = isLeftOut(folder);
         if (leftOut) delete modules[`plugin:${folder}`];
-        return { folder, ...about, ...needs, protects: protects(p), leftOut, note: decided.notes[folder] };
+        return { folder, ...about, ...needs, protects: protects(p, messageRoutes), leftOut, note: decided.notes[folder] };
     });
     // Starts it all on a phone, whose engine has no import of its own.
     const { outputFiles } = await build({ stdin: { contents: `import { start } from "./phone.mjs"; globalThis.__start = start;`, resolveDir: here }, bundle: true, write: false, format: "iife", target: "safari16" });

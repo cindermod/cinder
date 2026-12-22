@@ -202,6 +202,9 @@
         stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
         choices: "choices",
     };
+    // Sending and editing. A handler for these requests is part of message.send: a phone's http.request
+    // leaves them out.
+    const MESSAGE_ROUTES = ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"];
     function entryFeatures(p) {
         const out = new Set();
         for (const [field, f] of Object.entries(FIELD_FEATURES)) {
@@ -209,16 +212,27 @@
             // a field with several features (userColor: lists, and message authors) needs one of them
             if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
         }
+        const routes = Object.keys(p.httpRequest ?? {});
+        if (routes.some(r => MESSAGE_ROUTES.includes(r))) out.add("message.send");
+        if (routes.length && routes.every(r => MESSAGE_ROUTES.includes(r))) out.delete("http.request");
         for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
         return out;
     }
     // An empty start() { }, as in the plugin that tools/new-plugin.mjs makes, starts nothing.
-    const startsItself = p => typeof p.start === "function" && !/\)\s*\{\s*\}$/.test(String(p.start));
+    // However it is written: start() {}, start: () => {}, async start() {} (which the build turns into __async).
+    const ASYNC = String.raw`__async\(\w+, null, function\s*\*\s*\(\)\s*\{\s*\}\)`;
+    const EMPTY = new RegExp(String.raw`(?:\)|=>)\s*(?:\{\s*(?:return ${ASYNC};?\s*)?\}|${ASYNC})$`);
+    const startsItself = p => typeof p.start === "function" && !EMPTY.test(String(p.start).replace(/\/\*[^]*?\*\/|\/\/.*$/gm, ""));
     const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
     // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
     // requires is there (its own hook too), and something can start it. The saved setting is left as
     // it is, so it is on again on a host that has it.
+    // A host whose build has found out what each plugin needs (runtime/host/phone.mjs) answers for those
+    // itself: decidedBy(name => true, false, or undefined for one it doesn't know).
+    let decided = () => undefined;
     function hostUsable(p) {
+        const answer = decided(p.name);
+        if (answer !== undefined) return answer;
         if (requiredFeatures(p).some(f => !hostHas(f))) return false;
         if (startsItself(p)) return true;
         const entries = [...entryFeatures(p)];
@@ -239,7 +253,8 @@
         features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
         usable: hostUsable, notes: hostNotes,
         // For runtime/host/needs.mjs, which finds what a plugin needs from its file.
-        fields: entryFeatures, menus: MENU_FEATURES, startsItself,
+        fields: entryFeatures, menus: MENU_FEATURES, startsItself, messageRoutes: MESSAGE_ROUTES,
+        decidedBy: fn => { decided = fn; },
     };
 
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
@@ -1651,7 +1666,7 @@
     const LATER_MS = 4500;
     const laterQueues = new Map();   // queue -> [{ n, done, answer, timer }], oldest first
     let laterSeq = 0;
-    const MESSAGE_KEYS = new Set(["req:POST /channels/:id/messages", "req:PATCH /channels/:id/messages/:id"]);
+    const MESSAGE_KEYS = new Set(MESSAGE_ROUTES.map(r => `req:${r}`));
     const queueOf = key => MESSAGE_KEYS.has(key) ? "messages" : key;
     const isThenable = v => v != null && (typeof v === "object" || typeof v === "function") && typeof v.then === "function";
     const LATER = Symbol("later");
@@ -1713,12 +1728,23 @@
         info.isAnswered = () => job.over;
         // MessageEvents: the body after each of its listeners that finished (what a timeout sends),
         // and the plugin whose listener runs now (who failed, when the time runs out).
-        info.progress = v => { if (!job.over) job.partial = serial(job, v); };
+        info.progress = v => {
+            if (job.over) return;
+            const t = serial(job, v);
+            if (!refused(job, t)) job.partial = t;
+        };
         info.running = o => { if (!job.over) job.running = o ?? null; };
         const out = runHttp(job);
         if (out === LATER || queued) return later(job, out);
         job.over = true;   // answered: a promise left out starts nothing more
         return out;
+    }
+    // A host may set __cinder.checkBody(key, first, now): why Discord wouldn't take what a request has become, or "".
+    // A handler's change that can't be sent counts for nothing, as if it had failed. Desktop sets none.
+    let checkBody = null;
+    function refused(job, t) {
+        if (!checkBody || !job.json || t === job.snap) return "";
+        try { return checkBody(job.key, job.first, t) || ""; } catch (e) { report(`checkBody ${job.key}`, e); return "bad"; }
     }
     const serial = (job, v) => typeof v === "string" && !job.json ? v : JSON.stringify(v);
     // The answer from what finished: the last snapshot ("" when nothing changed).
@@ -1791,6 +1817,16 @@
             if (hostFull()) return "CANCEL";
             console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
             return "";
+        }
+        const why = refused(job, serial(job, r !== undefined ? r : work));
+        if (why) {
+            console.warn(`[${who}] http ${job.key}: what it made of it can't be sent (${why}); left out`);
+            const f = job.fns[job.i], by = f && guards(f) ? protects(f[3]) ? f[3] : who : null;
+            if (by && protectFailed(by, job.key, "made something of it that can't be sent")) return "CANCEL";
+            // MessageEvents: up to its last listener that made something that can be sent
+            if (job.partial !== null) { job.snap = job.partial; job.body = JSON.parse(job.snap); job.changed = job.snap !== job.first; }
+            job.partial = job.running = null;
+            return undefined;
         }
         commit(job, r, work);
         return undefined;
@@ -1891,6 +1927,7 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         set noteOwner(fn) { noteOwner = fn; },
+        set checkBody(fn) { checkBody = fn; },
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, CANCEL,
@@ -2021,12 +2058,26 @@
                 token = frame.d.token;
                 frame.d.token = TOKEN_HIDDEN;
             }
-            let changed = false;
-            for (const [who, fn, self, o] of fns) {
+            // What the next handler gets when this one fails: the payload as it was before, without what
+            // the failed one had changed in it so far. Only made again when one fails.
+            let changed = false, good = null;
+            for (const [i, [who, fn, self, o]] of fns.entries()) {
                 let r;
-                try { r = runAs(o, fn, self, frame.d); } catch (e) { report(`${who} gateway ${type}`, e); continue; }
+                try { r = runAs(o, fn, self, frame.d); } catch (e) {
+                    report(`${who} gateway ${type}`, e);
+                    frame.d = good === null ? JSON.parse(frameText).d : JSON.parse(good);
+                    if (token !== undefined) frame.d.token = TOKEN_HIDDEN;
+                    continue;
+                }
                 if (r === null || r === false) { if (outgoing) continue; return "DROP"; }
-                if (r !== undefined) { frame.d = r; changed = true; }
+                if (r === undefined) continue;
+                if (i < fns.length - 1) try { good = JSON.stringify(r) ?? null; } catch (e) {   // nothing that can be sent
+                    report(`${who} gateway ${type}`, e);
+                    frame.d = good === null ? JSON.parse(frameText).d : JSON.parse(good);
+                    continue;
+                }
+                frame.d = r;
+                changed = true;
             }
             if (!changed) return "";   // native sends the frame it had, byte for byte
             if (token !== undefined && frame.d && typeof frame.d === "object") return JSON.stringify({ ...frame, d: { ...frame.d, token } });
