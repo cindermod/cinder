@@ -8,12 +8,15 @@ import { messageOf } from "./lib/message.js";
 
 // The runtime's ids (cinder.js STOCK_MESSAGE_GROUPS), and the keys of the labels Discord has for them, from
 // longPressMessageOptionHandler in LongPressMessageActionSheetUtils. Two: one for each state of the row.
-// Reporting, copying an id, and what is about safety isn't here, so it can't be hidden (cinder.js mayHideRow).
 export const ROWS = {
     reply: ["5IEsGx"], forward: ["I3ltXO"], thread: ["rBIGBL"], edit: ["fsBWmS"], delete: ["xwMqD7"],
     pin: ["CvQ18w", "Bse+F/"], bookmark: ["tpxJto", "SvXS1Z"], reminder: ["mJ3P0N", "vrbqs1"], "mark-unread": ["RpE9k7"], apps: ["PHjkRE"],
     "copy-text": ["JrGD7E"], "copy-link": ["Xrt5Po"], publish: ["MFGE51"], reactions: ["gHp0C4"], "remove-reactions": ["ZbtGBm"],
     "end-poll-early": ["grdwwt"], "view-interaction-info": ["Rjezbz"],
+    // Every other row of the sheet. They are never hidden (cinder.js mayHideRow, and no plugin can name them), but
+    // a language may give one of them the label of a row above.
+    report: ["+78Pfm", "n5EBAJ", "1D+vqy"], "copy-id": ["zBoHlf"], other: ["39d0Wj", "Y8ujqr", "kFwAsa", "5911Lb", "lfIHs4", "g33r/P", "k5WiPf", "+TSRGD", "P8tvKG", "cduTBL",
+        "lE/PG3", "2km5Gf", "S/xNKV", "JVuuz3", "vbAEaA", "92CPQ+", "8xHmxo", "ZH7P2h", "4sxKOb", "wUIMqa"],
 };
 
 export default cinder => ({

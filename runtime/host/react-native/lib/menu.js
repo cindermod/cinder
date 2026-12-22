@@ -90,28 +90,43 @@ export function group(cinder, target, { icons = true, close = () => ui(cinder).c
     return h(Boundary, { key: "CINDER" }, h(Rows, { cinder, target, close, icons }));
 }
 
-// A sheet of Discord's from which plugins may also hide rows. rows: { id: keys of Discord's translations }. A row
-// is known by its label, as Discord's own code knows which one was tapped. What isn't found stays, and if
-// nothing would be left, all of it stays.
+// A sheet of Discord's from which plugins may also hide rows. rows: { id: keys of Discord's translations }, for
+// every row the sheet can have. A row is known by its label, as Discord's own code knows which one was tapped.
+// Only what is certain is hidden: a label that a second row has, here or in Discord's table, says nothing. If
+// nothing would be left, or a translation fails, all of it stays.
 function Sheet({ cinder, target, sheet, rows: known, close }) {
     const { React, h, Boundary } = ui(cinder);
     const menu = useMenu(cinder, target, close);
     const own = menu.items.length ? h(Boundary, { key: "CINDER" }, rows(cinder, menu, true)) : null;
-    const less = menu.menu.hide ? without(cinder, sheet, menu.menu.hide.flatMap(id => Object.prototype.hasOwnProperty.call(known, id) ? known[id] : [])) : sheet;
+    const less = menu.menu.hide ? without(cinder, sheet, menu.menu.hide, known) : sheet;
     return own ? between(cinder, less, own) : less;
 }
 export function hiding(cinder, target, sheet, known) {
     const { h, Boundary, close } = ui(cinder);
     return h(Boundary, { key: sheet.key === null ? undefined : sheet.key, instead: sheet }, h(Sheet, { cinder, target, sheet, rows: known, close: () => close() }));
 }
-function without(cinder, sheet, keys) {
+function without(cinder, sheet, hide, known) {
     const { React } = ui(cinder), intl = cinder.find("intl/index.native.tsx");
     const texts = cinder.value(intl, "intl"), names = cinder.value(intl, "t");
-    const labels = new Set();
-    for (const key of keys) try { const text = texts.string(names[key]); if (typeof text === "string" && text) labels.add(text); } catch (e) { cinder.report("label"); }
+    const owner = new Map();   // label -> the id of its row, or null when several have it
+    try {
+        for (const id of Object.keys(known)) for (const key of known[id]) {
+            const text = texts.string(names[key]);
+            if (typeof text === "string" && text) owner.set(text, owner.has(text) && owner.get(text) !== id ? null : id);
+        }
+    } catch (e) { cinder.report("label"); return sheet; }
+    const seen = new Map();   // label -> how many have it, however deep
+    (function count(node) {
+        if (Array.isArray(node)) return node.forEach(count);
+        if (!node || !node.props) return;
+        const { label, children } = node.props;
+        if (typeof label === "string") seen.set(label, (seen.get(label) || 0) + 1);
+        count(children);
+    })(sheet.props.children);
+    const goes = row => !!row.props && hide.includes(owner.get(row.props.label)) && seen.get(row.props.label) === 1;
     const groups = groupsOf(sheet).map(group => {
         if (!group.props) return group;
-        const all = [].concat(group.props.children).filter(Boolean), left = all.filter(row => !(row.props && labels.has(row.props.label)));
+        const all = [].concat(group.props.children).filter(Boolean), left = all.filter(row => !goes(row));
         return left.length === all.length ? group : left.length ? React.cloneElement(group, { children: left }) : null;
     }).filter(Boolean);
     return groups.length ? React.cloneElement(sheet, { children: groups }) : sheet;
