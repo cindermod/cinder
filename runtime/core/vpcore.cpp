@@ -530,8 +530,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
     gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
-    // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
-    // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
+    // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
+    // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
