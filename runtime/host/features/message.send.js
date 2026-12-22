@@ -7,7 +7,10 @@
 //   { pending: id }     a plugin is still working. The client gets answer(id, one of the above) once.
 // Only a failure of Cinder's own (an exception, a timeout, no answer) means: send the original. But not
 // while the client was told guarded(true): then a plugin that is on protects something in messages, and
-// without an answer the message stays in the box, as if it had been cancelled.
+// without an answer the message stays in the box, as if it had been cancelled. The client hears guarded(true
+// or false) once it is connected and after each change. Before that it has to find out itself: a plugin
+// that is on but hasn't started counts as one that gave no answer (guards in build.mjs). When the runtime
+// fails altogether, only the saved settings are right: a message held for a plugin must go out once it is off.
 import { read } from "./lib/http.js";
 
 const ROUTES = {
@@ -51,7 +54,7 @@ export default host => {
     }
 
     // Whether a plugin that is on protects something in messages (definePlugin({ protects })).
-    let told = false, watching;
+    let told, watching;
     function tell() {
         const cinder = globalThis.__cinder;
         if (cinder && watching !== cinder) {
@@ -65,7 +68,7 @@ export default host => {
 
     return {
         connected: tell,
-        disconnected() { told = false; },
+        disconnected() { told = undefined; },
         from: {
             message(m) {
                 const session = host.asking;
