@@ -698,10 +698,23 @@
     // Plugins defined while a reload runs (CINDER_JS_DIR, core/js.cpp): a definition under a name
     // already taken replaces that plugin, stopped first, in its place in the load order.
     let reloading = null;
+    // name -> the ids of Discord's rows that it may hide in a menu, as hidesMenuItems named them when it was
+    // defined. Its settings show this list, and a host that has them hides nothing else for it.
+    const hidden = new Map();
+    function hideable(p) {
+        try {
+            const ids = p.hidesMenuItems;
+            return Object.freeze(Array.isArray(ids) ? [...new Set(ids)].filter(id => typeof id === "string" && STOCK_MESSAGE_GROUPS.flat().includes(id) && mayHideRow(id)) : []);
+        } catch {
+            console.warn(`[Cinder] plugin ${p.name}: hidesMenuItems can't be read, so it hides nothing`);
+            return Object.freeze([]);
+        }
+    }
     function definePlugin(p) {
         if (!p || typeof p.name !== "string") throw new Error("definePlugin: name required");
         const old = byName.get(p.name);
         if (old && !reloading) throw new Error(`definePlugin: duplicate plugin ${p.name}`);
+        const hides = hideable(p);   // before anything is replaced: it runs code of the plugin
         if (p.settings) p.settings.pluginName = p.name;
         else if (p.options) { p.settings = definePluginSettings(p.options); p.settings.pluginName = p.name; }
         p.started = false;
@@ -710,6 +723,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        hidden.set(p.name, hides);
         reloading?.push(p.name);
         return p;
     }
@@ -1771,6 +1785,8 @@
                     const notes = hostNotes(p);
                     return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
                 })(),
+                // Only for a host that draws the settings itself: which of Discord's rows it can hide.
+                ...(hostFull() && hidden.get(p.name).length ? { hides: hidden.get(p.name) } : {}),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -2108,7 +2124,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
-        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, iconSvg,
+        messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         fetchDone: (...a) => globalThis.__cinderFetchDone(...a),
         fileDone: (...a) => globalThis.__cinderFileDone?.(...a),
         keyDown,
