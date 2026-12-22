@@ -17,6 +17,9 @@ async function start(lists, options = {}) {
         guilds: [{ id: "g1", owner_id: "3", name: "G", roles: [{ id: "g1", permissions: "3072" }], channels: lists.state.channels.map(c => ({ id: c.id, name: c.name, type: c.type === "voice" ? 2 : 0 })) }],
         merged_members: [[]], private_channels: lists.state.dms.map(d => ({ id: d.id, type: d.users.length > 1 ? 3 : 1, recipient_ids: d.users })) });
     p.change = async () => { globalThis.__native.requestRedraw(); p.tick(60); await p.settle(); };
+    const { from } = p.host;
+    p.asked = 0;
+    p.host.from = (session, id, name, args) => { if (name === "rows") p.asked += JSON.parse(args).length; return from(session, id, name, args); };
     await p.settle();
     p.tick(60);
     await p.settle();
@@ -32,7 +35,9 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     check("the rows", texts(root), ["u1", "u2", "u3"]);
     ok("nothing of Cinder's is in them", !JSON.stringify(root.tree()).includes("maxWidth"));
     await p.settle();
-    check("nothing was asked", p.asked ?? 0, 0);
+    check("nothing was asked", p.asked, 0);
+    const MEMO = Symbol.for("react.memo");
+    check("Discord's memo() is still there", [PATHS.row, PATHS.dm, PATHS.text, PATHS.item].filter(path => p.discord.r(path).default.$$typeof !== MEMO), []);
     const before = total(lists.drawn);
     await p.change();
     root.render();
@@ -46,14 +51,26 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     check("then they have it", [texts(root), texts(chats), texts(channels)], [["u1|guild1", "u2|guild2", "u3|guild3"], ["u2|dm2|2h"], ["general"]]);
     check("the list keeps its ref", lists.listRef.current, "the list");
     removeMemberListDecorator("test");
+    p.asked = 0;
     await p.change();
     check("and lose it", [texts(root), texts(chats)], [["u1", "u2", "u3"], ["u2|2h"]]);
+    await p.settle();
+    check("nothing is asked any more", p.asked, 0);
+
+    // Off while questions are on their way, and on again with the same text.
+    const add = () => addMemberListDecorator("test", ({ user }) => `#${user.id}`);
+    add(); await p.change();
+    const late = lists.show(p, "members");
+    await Promise.resolve(); await Promise.resolve();
+    removeMemberListDecorator("test"); p.tick(60); await p.settle();
+    add(); await p.change(); late.render(); await p.settle();
+    check("on again: the text is back", texts(late), ["u1|#1", "u2|#2", "u3|#3"]);
 }
 {   // ---- the member list ----
     const lists = makeLists({ users: people(3000), visible: 12, groups: [group("Online", Array.from({ length: 3000 }, (_, i) => String(i + 1)))] });
     const p = await start(lists);
-    let calls = 0, word = "";
-    p.shim("@api/MemberListDecorators").addMemberListDecorator("test", ({ user, isOwner, guildId }) => { calls++; return user.id === "5" && word ? word : `#${user.id}`; });
+    let calls = 0, word = "", who = "5";
+    p.shim("@api/MemberListDecorators").addMemberListDecorator("test", ({ user, isOwner, guildId }) => { calls++; return user.id === who && word ? word : `#${user.id}`; });
     await p.change();
     const { drawn } = lists;
     const root = lists.show(p, "members");
@@ -76,6 +93,10 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     ok("a reused row never shows the text of the one before", now.every(t => { const [name, mine] = t.split("|"); return !mine || mine === "five" || mine === `#${name.slice(1)}`; }), now.join());
     await p.settle();
     check("only the new people were asked for", calls, 6);
+    [who, word] = ["15", "fifteen"];
+    await p.change();
+    check("a reused row is told about its new person", texts(root).find(t => t.startsWith("u15")), "u15|fifteen");
+    [who, word, calls] = ["5", "five", 6];
     lists.scroll("members", 0); root.render(); await p.settle();
     check("back at the top: known already", [texts(root)[0], calls], ["u1|#1", 6]);
     for (let at = 0; at < 3000; at += 10) { lists.scroll("members", at); root.render(); if (at % 100 === 0) await p.settle(); }
@@ -86,9 +107,20 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     await p.change();
     ok("only the newest are asked again", calls <= 1000, String(calls));
 
+    // A row that stays on screen while the same list is scrolled elsewhere
+    lists.scroll("members", 0); root.render(); await p.settle();
+    const second = lists.show(p, "members");
+    for (let at = 20; at < 1400; at += 12) { lists.scroll("members", at); second.render(); if (at % 5 === 0) await p.settle(); }
+    word = "still here";
+    await p.change();
+    check("is still told", texts(root)[4], "u5|still here");
+    second.unmount();
+    lists.show(p, "members"); lists.scroll("members", 0);
+
     // Touch and VoiceOver
-    lists.scroll("members", 1); root.render(); await p.settle();
-    const row = root.all("Pressable")[0];
+    const third = lists.show(p, "members");
+    lists.scroll("members", 1); third.render(); await p.settle();
+    const row = third.all("Pressable")[0];
     row.props.onPress();
     check("a tap still works", lists.pressed, "1");
     check("what VoiceOver reads", row.children.at(-1).children.map(c => c.props.accessibilityLabel).filter(Boolean), ["u1, Online", "#1"]);
@@ -182,6 +214,15 @@ const total = d => Object.entries(d).filter(([k]) => k !== "svg read").reduce((n
     q.discord.r("npm:svg").parse = () => { throw Error("not an svg"); };
     await q.settle();
     check("a picture that can't be drawn leaves Discord's name", texts(c2), ["general"]);
+}
+{   // ---- rows that are built differently ----
+    const lists = makeLists({ users: people(2), groups: [group("Online", ["1", "2"])], dms: [{ id: "d2", users: ["2"], name: "u2" }], channels: [{ id: "c1", type: "text", name: "general" }, { id: "c3", type: "voice", name: "Lounge" }],
+        files: { [PATHS.row]: () => ({ default: () => null }), [PATHS.dm]: () => ({ default: () => "a chat" }), [PATHS.dmRow]: () => ({ default: () => "a row" }), [PATHS.text]: () => ({ default: () => "a channel" }), [PATHS.item]: () => ({ default: () => null }) } });
+    const p = await start(lists);
+    p.C.plugins.push({ name: "T", started: true, renderMemberListDecorator: () => "x", channelListName: () => "y" });
+    await p.change();
+    check("Discord's own, whatever it is", ["members", "dms", "channels"].map(name => lists.show(p, name).text()), ["Online — 2", "a row", "a channel"]);
+    check("said once for each kind of row", p.reports.filter(r => r === "rows").length, 2);
 }
 {   // ---- a Discord where a place has changed ----
     const other = f => ({ [PATHS.row]: () => ({ default: f }), [PATHS.dm]: () => ({ Content: f }) });

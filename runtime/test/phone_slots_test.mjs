@@ -88,13 +88,12 @@ const cells = root => Object.fromEntries(root.all("Cell").map(c => [c.key, c.pro
     check("something that isn't a page", createList({}).type, "list");
 }
 {   // ---- an element that can't be drawn, and a Discord that changed ----
-    const lists = makeLists({ users: USERS });
+    const lists = makeLists({ users: USERS, files: { "design/void/Pressables/native/Pressables.tsx": () => ({ PressableHighlight: "Pressable" }) } });
     const p = await start(lists);
-    p.shim("cinder/ui").addSlotRenderer("serverlist-above", () => p.C.h("div", {}, "text"));
-    p.discord.r("design/components/Text/native/Text.tsx");
+    p.shim("@api/ServerList").addServerListElement(0, () => p.C.h("div", { onClick() { } }, "a button"));
     await p.later(400);
-    const { useState } = p.discord.r("npm:react");
-    ok("React is what it was", typeof useState === "function");
+    const root = lists.show(p, "servers");
+    check("only the element is missing", [root.text(), root.all("Server").length, p.reports.includes("draw")], ["", 2, true]);
     const l2 = makeLists({ users: USERS, files: { [PATHS.servers]: () => ({ default: () => ({ listProps: {}, listDataProps: { sections: [], itemSize: 56, footerSize: () => 0, renderFooter() { } } }) }) } });
     const q = await start(l2);
     q.shim("cinder/ui").addSlotRenderer("serverlist-above", () => q.C.h("div", {}, "text"));
