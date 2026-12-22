@@ -65,6 +65,61 @@ const start = async (plugins = [], { discord, system } = {}) => {
     const N = globalThis.__native;
     check("nothing else", ["/login", "/channels/30/20/../..", "https://discord.com/channels/1/2", "/users/@me", "/channels/30/20?x", "", null].map(x => N.navigate(x)), [false, false, false, false, false, false, false]);
 }
+{   // ---- a Discord that can't open one of them ----
+    const PROFILE = "modules/user_profile/native/showUserProfileActionSheet.tsx";
+    const { d, p, open } = await start([], { discord: { without: [PROFILE] } }), N = globalThis.__native;
+    check("asked for a profile: nobody knows yet, so true", N.navigate("/users/8"), true);
+    await p.settle();
+    check("it can't: the page opens in Discord's browser, not the system's", d.log, [["browser", "in-app", "https://discord.com/users/8"]]);
+    d.log.length = 0;
+    check("from then on it is known, for profiles only", [N.navigate("/users/9"), N.navigate("/channels/30/20")], [false, true]);
+    await p.settle();
+    check("and nothing opens behind the caller's back", d.log, [["go", "/channels/30/20", true]]);
+    check("a link still opens", await open("https://discord.com/users/9"), [true, ["browser", "in-app", "https://discord.com/users/9"]]);
+    ok("said once, without who it was", p.log.filter(l => l.includes("can't open users")).length === 1 && !p.log.some(l => /users\/[89]/.test(l)), p.log);
+    p.startDiscord(makeDiscord().files);
+    await p.settle();
+    check("Discord starts again: it is asked again", N.navigate("/users/9"), true);
+}
+{   // ---- Discord's router fails, once ----
+    const { d, p } = await start(), N = globalThis.__native, router = p.discord.r("modules/routing/router_utils.tsx"), { transitionTo } = router;
+    let fail = 1, calls = 0;
+    router.transitionTo = (...a) => { calls++; if (fail-- > 0) throw Error("Discord's own"); return transitionTo(...a); };
+    N.navigate("/channels/1/2");
+    await p.settle();
+    check("the page opens in Discord's browser, without asking the router again", [d.log, calls, p.reports.includes("navigate"), p.failed], [[["browser", "in-app", "https://discord.com/channels/1/2"]], 1, true, []]);
+    d.log.length = 0;
+    check("it is there, so it is asked again", N.navigate("/channels/1/5"), true);
+    await p.settle();
+    check("and opens", d.log, [["go", "/channels/1/5", true]]);
+
+    d.log.length = calls = 0; fail = 1;
+    check("two at once: both are asked for", [N.navigate("/channels/1/2"), N.navigate("/channels/1/3")], [true, true]);
+    await p.settle();
+    check("the first fails, the second opens: nothing takes its place", [d.log, calls], [[["go", "/channels/1/3", true]], 2]);
+    check("and the next one opens too", N.navigate("/channels/1/4"), true);
+    await p.settle();
+    check("in its turn", d.log.at(-1), ["go", "/channels/1/4", true]);
+
+    // The runtime has said "page" for one that failed, and asks for another before Discord gets to that.
+    d.log.length = 0; fail = 1;
+    const link = globalThis.__link, { send } = link;
+    link.send = (s, feature, name, args) => {
+        if (feature !== "navigate" || name !== "page") return send(s, feature, name, args);
+        link.send = send;
+        N.navigate("/channels/1/6");
+        return send(s, feature, name, args);
+    };
+    N.navigate("/channels/1/2");
+    await p.settle();
+    check("the page of the older one doesn't come over the newer", d.log, [["go", "/channels/1/6", true]]);
+}
+{   // ---- an older request, for what this Discord doesn't have ----
+    const { d, p } = await start([], { discord: { without: ["modules/user_profile/native/showUserProfileActionSheet.tsx"] } }), N = globalThis.__native;
+    N.navigate("/users/8"); N.navigate("/channels/1/3");
+    await p.settle();
+    check("nothing opens for it, and nothing is remembered from it", [d.log, N.navigate("/channels/1/4"), N.navigate("/users/8")], [[["go", "/channels/1/3", true]], true, true]);
+}
 {   // ---- the channel that is open, for plugins that ask ----
     const { d, p } = await start(["keepCurrentChannel"]);
     p.C.storeFeed("READY", { user: { id: "7", username: "me" }, session_id: "s", users: [], private_channels: [], relationships: [], guilds: [{ id: "30", name: "S", roles: [], channels: [{ id: "20", type: 0, name: "general" }], threads: [], emojis: [], stickers: [], members: [] }] });
