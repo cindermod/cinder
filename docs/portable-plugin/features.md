@@ -40,6 +40,7 @@ design. Verify behavior on each client and Discord build you support.
 | `http.block` | stopping requests to Discord | Assumed | Check host |
 | `http.url` | changing Discord’s searches | Assumed | Check host |
 | `message.send` | changing messages you send | Assumed | Check host |
+| `message.cancel` | stopping a message before it goes out | Functions | Check host |
 | `clipboard` | copying text | Functions | Check host |
 | `links` | opening links | Functions | Check host |
 | `navigate` | opening channels and profiles | Functions | Check host |
@@ -50,7 +51,7 @@ design. Verify behavior on each client and Discord build you support.
 | `menu.message` | the menu of a message | Assumed | Check host |
 | `menu.user` | the menu of a user | Assumed | Check host |
 | `menu.channel` | the menu of a channel | Assumed | Check host |
-| `menu.guild` | the menu of a server | Assumed | Check host |
+| `menu.guild` | the menu of a server | Functions | Check host |
 | `menu.role` | the menu of a role | Assumed | Check host |
 | `menu.expression` | the menu of an emoji or sticker | Assumed | Check host |
 | `menu.element` | this plugin’s own menu | Functions | Check host |
