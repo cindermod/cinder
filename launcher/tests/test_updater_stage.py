@@ -599,6 +599,13 @@ def test_an_update_record_that_cannot_be_read_never_costs_the_download(name):
     assert nth > 1
 
 
+def test_the_message_says_what_could_not_be_read():
+    h, _ = _staged_home()
+    with unreadable(h, 1), pytest.raises(updater.StateUnreadable) as e:
+        updater.load_state(h.paths)
+    assert str(e.value) == "could not read update.json (Permission denied)"
+
+
 def test_a_record_that_stays_unreadable_changes_nothing():
     for name, (before, run) in READERS.items():
         h, w = _staged_home()
