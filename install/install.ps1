@@ -893,7 +893,7 @@ function Fixture([string]$Url) {
 # @{ file } to read, or @{ url; fetch } to download (fetch: the address to ask, the URL itself, or
 # with CINDER_TEST_WEB=1 in a dry run the fixture as a file:// URI, so tests go through the web path).
 function Resolve-Source([string]$Url) {
-    if ($Url -match '^https://') {
+    if ($Url -match '^https://' -or ($Url -match '^http://' -and (Url-Ok $Url))) {
         if ($DryRun -and $env:CINDER_FIXTURES) {
             $f = Fixture $Url
             if ($env:CINDER_TEST_WEB -eq '1') { return @{ url = $Url; fetch = ([Uri]$f).AbsoluteUri } }
@@ -905,22 +905,61 @@ function Resolve-Source([string]$Url) {
     throw "refusing $Url (not https)"
 }
 
+# https. For tests also http on this computer, with CINDER_ALLOW_LOCAL=1.
+function Url-Ok([Uri]$Url) {
+    return $Url.Scheme -eq 'https' -or ($Url.Scheme -eq 'http' -and $env:CINDER_ALLOW_LOCAL -eq '1' -and
+        @('127.0.0.1', 'localhost') -contains $Url.Host)
+}
+
+# Only TLS 1.2 and 1.3 for the downloads. The setting belongs to the whole process: Main puts it back.
+function Limit-Tls {
+    $want = [Net.SecurityProtocolType]::Tls12
+    # .NET before 4.8 has no Tls13, and Windows before build 20348 can't do it: asking for it there can break 1.2 too.
+    if ([Enum]::GetNames([Net.SecurityProtocolType]) -contains 'Tls13' -and [Environment]::OSVersion.Version.Build -ge 20348) {
+        $want = $want -bor [Net.SecurityProtocolType]::Tls13
+    }
+    $why = ''
+    try { [Net.ServicePointManager]::SecurityProtocol = $want } catch { $why = ": $($_.Exception.Message)" }
+    if ([Net.ServicePointManager]::SecurityProtocol -ne $want) {
+        throw "Could not limit downloads to TLS 1.2 or newer$why. Nothing was downloaded. Try again in a new PowerShell window."
+    }
+}
+
+# The response for an address of Resolve-Source. Only follows https redirects, one at a time, the same
+# in Windows PowerShell 5.1 and PowerShell 7.
+function Open-Url([string]$Url, [string]$Method = 'GET') {
+    $u = [Uri]$Url
+    if ($u.IsFile) { $r = [Net.WebRequest]::Create($u); $r.Method = $Method; return $r.GetResponse() }   # (CINDER_TEST_WEB)
+    for ($hop = 0; $hop -lt 10; $hop++) {
+        $site = "$($u.Scheme)://$($u.Authority)"   # (people share the log: no path, query or name of a redirect)
+        if (-not (Url-Ok $u)) { throw "redirected to $site (not https)" }
+        if ($hop) { Log "redirected to $site" }
+        $r = [Net.WebRequest]::Create($u)
+        $r.Method = $Method; $r.UserAgent = 'cinder-install'; $r.AllowAutoRedirect = $false
+        $r.ConnectionGroupName = 'cinder-install'   # never a connection this session opened before Limit-Tls
+        $resp = $r.GetResponse()
+        if (@(301, 302, 303, 307, 308) -notcontains [int]$resp.StatusCode) { return $resp }
+        $to = $resp.Headers['Location']
+        $resp.Close()
+        if (-not $to) { throw "$site redirects to nowhere" }
+        try { $u = [Uri]::new($u, $to) } catch { throw "$site redirects to something that is no address" }
+    }
+    throw "too many redirects from $Url"
+}
+
 function Get-Text([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return [IO.File]::ReadAllText($src.file) }
     Log "GET $Url"
-    $wc = New-Object Net.WebClient
-    $wc.Headers['User-Agent'] = 'cinder-install'
-    try { return $wc.DownloadString($src.fetch) } finally { $wc.Dispose() }
+    $resp = Open-Url $src.fetch
+    try { return (New-Object IO.StreamReader($resp.GetResponseStream(), [Text.Encoding]::UTF8)).ReadToEnd() } finally { $resp.Close() }
 }
 
 function Head-Size([string]$Url) {
     $src = Resolve-Source $Url
     if ($src.ContainsKey('file')) { return (Get-Item -LiteralPath $src.file).Length }
     try {
-        $r = [Net.WebRequest]::Create($src.fetch); $r.Method = 'HEAD'
-        if ($r -is [Net.HttpWebRequest]) { $r.UserAgent = 'cinder-install' }
-        $resp = $r.GetResponse(); $n = $resp.ContentLength; $resp.Close(); return $n
+        $resp = Open-Url $src.fetch 'HEAD'; $n = $resp.ContentLength; $resp.Close(); return $n
     } catch { return 0 }
 }
 
@@ -933,11 +972,7 @@ function Download-Step([int]$I, [string]$Url, [string]$Dest, [long]$Size, [strin
         if ($src.ContainsKey('file')) { $in = [IO.File]::OpenRead($src.file); if (-not $Size) { $Size = $in.Length } }
         else {
             Log "GET $Url"
-            $req = [Net.WebRequest]::Create($src.fetch)
-            if ($req -is [Net.HttpWebRequest]) { $req.UserAgent = 'cinder-install'; $req.AllowAutoRedirect = $true }
-            $resp = $req.GetResponse()
-            # https (file only for a CINDER_TEST_WEB dry run)
-            if ($resp.ResponseUri.Scheme -ne ([Uri]$src.fetch).Scheme) { throw "redirected to $($resp.ResponseUri) (not https)" }
+            $resp = Open-Url $src.fetch
             if (-not $Size -and $resp.ContentLength -gt 0) { $Size = $resp.ContentLength }
             $in = $resp.GetResponseStream()
         }
@@ -1012,6 +1047,7 @@ function Supported([string]$Build) {
 
 function Phoenix-Offers {
     $offers = @()
+    $script:WrongAnswers = @()   # the channels Discord answered for with a package of another one (never taken)
     $cdn = if ($script:Arch -eq 'x86_64') { 'x64' } else { 'arm64' }
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $script:Side -eq 'stable') {   # the release's tested builds are stable's
@@ -1028,6 +1064,7 @@ function Phoenix-Offers {
         try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         $url = $j.full.url
         if (-not (Discord-UrlOk $url)) { Log "skipping $ch`: $url is not on Discord's package host"; continue }
+        if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
         if ($offers | Where-Object { $_.Url -eq $url }) { continue }
         $sup = Supported $v
@@ -1046,6 +1083,9 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
+    if ($Channel -and $script:WrongAnswers -contains $Channel -and -not ($Channel -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
+        Fail "Discord's answer for its $Channel channel names a package of another channel. Nothing was changed. Try again later."
+    }
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel and install Discord yourself, then rerun this installer' })
@@ -1055,6 +1095,14 @@ function Choose-Phoenix {
     $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
+    # A repair never goes back to an older build of the same channel by itself: the app that is there stays.
+    $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
+    if ($Repair -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+        $ok = $null
+        if (-not (Supported $script:PhxVersion)) {
+            Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
+        }
+    }
     if ($Update -and -not $Channel) {
         # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
         # calls this only then); never to an untested build.
@@ -1974,7 +2022,6 @@ function Save-Screen([string]$Path) {
 
 function Main {
     if (-not [Environment]::Is64BitOperatingSystem) { Fail 'Cinder needs 64-bit Windows' }
-    try { [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12 } catch { }
     Init-Paths
     $script:Work = Join-Path ([IO.Path]::GetTempPath()) ('cinder-install-' + [Guid]::NewGuid().ToString('N').Substring(0, 8))
     New-Item -ItemType Directory -Force -Path $script:Work | Out-Null
@@ -1984,12 +2031,15 @@ function Main {
     Detect-System
     $script:OsArch = "windows-$($script:Arch)"
     $result = 'failed'
+    $tlsBefore = [Net.ServicePointManager]::SecurityProtocol
     try {
+        if (-not $Uninstall) { Limit-Tls }   # (an uninstall downloads nothing)
         if ($Uninstall) { Do-Uninstall }
         elseif ($CheckUpdate) { Do-CheckUpdate }
         else { Do-Install }
         $result = 'ok'
     } finally {
+        try { [Net.ServicePointManager]::SecurityProtocol = $tlsBefore } catch { }   # (with irm | iex it is the user's own session)
         if ($script:PlanTop -ge 0) { End-Plan }
         Set-Cursor $true
         Keep-Log $result
