@@ -522,6 +522,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Cinder can't tell why a command waits: one that waits for an event on purpose (the next message,
   say) and then shows what it got still has its three answers. So do that only when that is what the
   user asked for, and never show what somebody else wrote as a side effect.
+- What a command sends belongs to the account it was typed in. If the user has switched it by then, `sendMessage`, `sendFiles`
+  and every changing request of `RestAPI` reject with `AccountSwitched`, and the user gets a short message. That counts
+  for what the command's own code does, also after an `await`. A `BUILT_IN_TEXT` command never sends what is marked as
+  only for the user (`flags: 64`, or what `sendBotMessage` gave back); nothing is shown for it either.
 - npm libraries: import them as usual (`import { GIFEncoder } from "gifenc"`); built-in plugins
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its

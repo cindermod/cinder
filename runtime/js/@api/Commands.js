@@ -61,6 +61,7 @@ function toastOf(content) {
     const text = content.replace(/\n?```\n?/g, "\n").trim(), characters = [...text];   // an emoji is one, not two halves
     return characters.length > LONGEST_TOAST ? `${characters.slice(0, LONGEST_TOAST).join("").replace(/[\u200d\ufe0f]+$/, "")}...` : text;
 }
+const onlyMine = new WeakSet();   // what is only for the user, whatever a plugin makes of its fields
 let lastId = 0n;   // two in one millisecond are still two messages
 export function sendBotMessage(channelId, message) {
     const now = Date.now(), id = BigInt(SnowflakeUtils.fromTimestamp(now));
@@ -72,6 +73,8 @@ export function sendBotMessage(channelId, message) {
         timestamp: new Date(now).toISOString(), edited_timestamp: null,
         ...message,
     };
+    msg.flags = (Number(msg.flags) || 0) | MessageFlags.EPHEMERAL;
+    onlyMine.add(msg);
     if (C.host.full() && globalThis.__native.answerNeeded()) {
         const o = C.currentOwner(), ask = C.takeAnswer(channelId);
         if (ask) {
@@ -247,7 +250,7 @@ C.runCommand = (text, channelId) => {
             : command.execute(args, ctx));
         // As Discord does: only text commands (/shrug style) send what they return.
         // Never one that is marked as only for the user.
-        if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content && !(r.flags & MessageFlags.EPHEMERAL) && current())
+        if (command.inputType === ApplicationCommandInputType.BUILT_IN_TEXT && r?.content && !onlyMine.has(r) && !(r.flags & MessageFlags.EPHEMERAL) && current())
             await sendMessage(channelId, { content: r.content });
     }).catch(err => {
         if (!current()) return;

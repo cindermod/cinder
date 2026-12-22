@@ -10,6 +10,8 @@
 const N = globalThis.__native;
 const pending = new Map();
 let seq = 0;
+// Nothing that a command or a tap of one account started changes anything for another (js/cinder.js sender).
+const mine = () => globalThis.__cinder?.sender?.()();
 
 globalThis.__cinderRestDone = (id, status, body, error) => {
     const p = pending.get(id);
@@ -42,6 +44,7 @@ function formOf(opts) {
 }
 
 function send(method, opts) {
+    if (method !== "GET") try { mine(); } catch (e) { return Promise.reject(e); }
     if (typeof opts === "string") opts = { url: opts };
     let url = String(opts.url ?? "");
     if (/^https?:/i.test(url)) url = url.replace(/^https?:\/\/[^/]+\/api(\/v\d+)?/i, "");
