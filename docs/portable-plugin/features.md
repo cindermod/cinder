@@ -36,6 +36,7 @@ design. Verify behavior on each client and Discord build you support.
 | `activity.hide` | hiding what you are doing | Assumed | Check host |
 | `activity.own` | showing an activity you made up | Assumed | Check host |
 | `gateway.inject` | updating messages on screen | Functions | Check host |
+| `answer` | answers only you see | Assumed | Check host |
 | `rest` | asking Discord’s servers | Functions | Check host |
 | `http.request` | changing requests to Discord | Assumed | Check host |
 | `http.response` | changing Discord’s answers | Assumed | Check host |

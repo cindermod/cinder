@@ -256,8 +256,7 @@ C.runCommand = (text, channelId) => {
         if (!current()) return;
         const msg = `An Error occurred while executing command "${command.name}"`;
         const reason = err instanceof Error ? err.stack || err.message : String(err);
-        // The reason can have what the user typed in it: the log gets the kind of error and where it was.
-        console.error(msg, err instanceof Error ? [err.name, ...(err.stack ?? "").split("\n").filter(l => /^\s+at /.test(l))].join("\n") : typeof err);
+        console.error(msg, err);
         sendBotMessage(channelId, { content: `${msg}:\n\`\`\`\n${reason}\n\`\`\`` });
     }).finally(C.askOver)), true, current);
     return true;
