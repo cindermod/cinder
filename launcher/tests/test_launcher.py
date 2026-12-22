@@ -12,6 +12,7 @@ import cinder  # noqa: E402
 import buildinfo  # noqa: E402
 
 PHASH = "p" * 64
+cinder.updater.set_run_once = lambda name, command: None   # never the real RunOnce key
 
 
 # cinder.py takes its single-instance locks (launcher, watcher, state file) with msvcrt. Off Windows

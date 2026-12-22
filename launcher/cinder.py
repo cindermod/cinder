@@ -869,7 +869,10 @@ def watch(a):
     asked = set()  # builds install.ps1 -CheckUpdate already ran for
     if buildinfo.FROZEN:
         with contextlib.suppress(OSError):
-            updater.clean_stages(updater.Paths(CINDER_HOME))
+            paths = updater.Paths(CINDER_HOME)
+            updater.clean_stages(paths)
+            if not updater.lock_held(paths.lock):   # this runs from app\: nothing to put back any more
+                updater.clear_way_back(paths)
     woke = None
     while True:
         try:
@@ -1152,9 +1155,23 @@ def installing_now(a):
     return True
 
 
-def apply_update(a):
-    """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher."""
+def leave_prev(a, argv):
+    """True when this Cinder.exe was started from app.prev (updater.leave_prev) and another took over."""
     paths = updater.Paths(CINDER_HOME)
+    if not buildinfo.FROZEN or a.build_only or \
+            os.path.normcase(os.path.dirname(os.path.abspath(sys.executable))) != os.path.normcase(os.path.abspath(paths.prev)):
+        return False
+    log.info("started from app.prev")
+    return updater.leave_prev(paths, start_detached, os.getpid(), argv, restart=not a.watch)
+
+
+def apply_update(a):
+    """Cinder.exe --apply-update VERSION, run from updates\\<version>\\app by the watcher (with
+    --if-missing: by the RunOnce entry of a swap that was cut short)."""
+    paths = updater.Paths(CINDER_HOME)
+    if a.if_missing:
+        return updater.put_back(paths, a.apply_update, start=start_detached, restart=a.restart,
+                                wait=lambda: updater.wait_pid(a.wait_pid))
     run = lambda cmd: subprocess.call(cmd, creationflags=0x00004000 | 0x08000000, stdin=subprocess.DEVNULL,
                                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                       timeout=updater.BUILD_TIMEOUT)   # killed and counted as a failure
@@ -1219,6 +1236,7 @@ def parse_args(argv):
     ap.add_argument("--restart", action="store_true", help=argparse.SUPPRESS)
     ap.add_argument("--discord-build", default=None, help=argparse.SUPPRESS)
     ap.add_argument("--roll-back", action="store_true", help=argparse.SUPPRESS)
+    ap.add_argument("--if-missing", action="store_true", help=argparse.SUPPRESS)
     a = ap.parse_args(argv)
     a.discord_args = extra
     # --app-access: the patch must apply. launcher.json's app_access: where it is ported ("auto").
@@ -1279,10 +1297,12 @@ def main(argv=None):
             lnk = install_shortcut(a.source, a.out)
             print(f"created {lnk}")
             return 0
-        if a.watch:
-            return watch(a)
         if a.apply_update:
             return apply_update(a)
+        if leave_prev(a, argv):
+            return 0
+        if a.watch:
+            return watch(a)
         if not a.build_only and installing_now(a):
             return 0
         with single_instance(os.path.join(CINDER_HOME, "launcher.lock")):

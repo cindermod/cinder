@@ -237,7 +237,11 @@ The order is fixed, and each step can fail without leaving the user without Disc
    of the installer or the applier: `app` missing and `app.prev` present means put `app.prev` back.
    `install.ps1` does that first thing on every run (`App-Leftovers`, before it reads the installed
    version), also for its own swap's `app.old`, which it prefers (it is the newer one); not while
-   the applier holds `update.lock`.
+   the applier holds `update.lock`. Between the two renames there is no `app`, and the sign-in
+   entry, the shortcuts and `discord://` all point into it. For that moment, and only then, the
+   applier keeps a `RunOnce` entry of the current user (`CinderUpdate`, `CinderUpdate-ptb`,
+   `CinderUpdate-canary`; no admin rights) that starts the downloaded copy with `--if-missing`. See
+   "Cut short between the renames" below.
 4. **Patch**: the new launcher builds the current Discord (`launcher.json` `paused` is lifted
    first when the release lists that build, and put back on a rollback). The patcher (#94, not the
    updater) builds into `phoenix-<ver>.partial` and swaps it in only when it is complete, so a
@@ -261,6 +265,29 @@ The order is fixed, and each step can fail without leaving the user without Disc
    either state is recorded, nothing is checked, staged or installed, and requests are dropped. If
    the stage was deleted meanwhile, the state stays `rollback-pending` with an error saying to run
    the installer (the watcher runs from `app` and cannot put `app.prev` back itself).
+
+**Cut short between the renames** (the power went, or the applier was killed). At the next sign-in
+Windows removes the `RunOnce` entry and runs its command once. The downloaded copy puts `app.prev`
+back under `update.lock`, records the install as cut short (tried again after 30 minutes) and starts
+the watcher.
+
+- The entry only ever names a download that has just matched its receipt. If it cannot be written
+  (a policy, an antivirus, a path that makes the command longer than Windows' 260 characters), the
+  update goes on without it, as it did before there was one.
+- With `app` there, `--if-missing` touches nothing. So an entry that stayed behind cannot bring an
+  old release back, whatever was installed since. The next watcher from `app` and both uninstallers
+  also remove it. If the download is gone, Windows finds nothing to start.
+- The entry is flushed to the disk before the first rename, and the copied files before both; it is
+  removed once the renames are on the disk. Otherwise a power cut could keep the renames and lose
+  what they rely on.
+- Before the next sign-in (only possible when the applier was killed and Windows runs on): Windows
+  follows the rename, so a shortcut to `app\Cinder.exe` starts `app.prev\Cinder.exe`. That one starts
+  the downloaded copy, which puts `app` back and starts Discord. Where Windows does not find it
+  (another file system, a `discord://` link), the shortcut or link does nothing useful until the next
+  sign-in; stock Discord's own `Discord.exe` works, and so does running the installer again.
+- Why not a small starter outside `app` that everything points at: it would move every registered
+  path of every install, be one more unsigned program, and need an update of its own. The entry
+  exists for a moment during an update and changes nothing else.
 
 `app.prev` and the previous build are deleted only after the new release has started Discord
 successfully once.
@@ -337,10 +364,16 @@ stock while it has to.
   `off` nothing installs it, so a window says why Cinder stays paused: the watcher runs the script
   hidden). It records the
   build, and updates a Phoenix that Cinder installed itself (a new folder the watcher then
-  patches). Uninstall also removes `updates\`, `app.prev` / `app.new` / `app.failed`,
-  `update.json`, `update.json.lock`, `update-request.json` and `update.lock`, and closes an applier
-  running from `updates\`; `CinderInstaller.exe`'s uninstall does the same, and its install
-  resets them like `-Update`.
+  patches). Uninstall also closes an applier running from `updates\`. `CinderInstaller.exe`'s install
+  resets the self-update's files like `-Update`.
+- **Uninstall**: both uninstallers remove the same files (`$CinderFiles` / `$CinderDirs` in
+  `install.ps1`, `kOurFiles` / `kOurDirs` in `installer.cpp`; `launcher/tests/test_uninstall_lists.py`
+  compares them and checks that every file the launcher keeps is listed). Settings, plugins, themes,
+  `launcher.log` and `vpcore.log` stay; "purge" removes them too. Never removed: `map-signing` (a
+  developer's signing key, `tools/mapkey.py`), another channel's Cinder, and what a link in the
+  folder points at. For an install made by `install.ps1`, `CinderInstaller.exe` first runs the saved
+  script's `-Uninstall`: only `install.json` knows how Discord's shortcuts and `discord://` were. If
+  that fails, the record, the backups and the script stay, and the window says so.
 - **Stale stages**: at watcher start, stages no state points at are deleted.
 - **Notify**: the runtime shows the update notice in Discord (below). Outside Discord (stock while
   paused or falling back) the launcher's window is the only message, once per cause.

@@ -12,6 +12,7 @@ import updater  # noqa: E402
 
 updater.set_display_version = lambda build: None   # never the real Apps & Features entry
 updater.display_version = lambda: None
+updater.set_run_once = lambda name, command: None   # never the real RunOnce key
 
 BASE = "https://example.test/releases/latest/download"
 TAG = "https://example.test/releases/download/v0.15.0"

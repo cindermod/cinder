@@ -26,7 +26,8 @@ then nothing is staged or installed without the user's yes (the Updater page, ti
 Cinder is paused) or "auto", which the user turns on; TODO: relax this once the signature is checked.
 
 The applier holds update.lock while it swaps app\\ and patches; update.json "applying" records
-what it was doing, so a round after a crash can finish the rollback (finish_interrupted).
+what it was doing, so a round after a crash can finish the rollback (handoff_rollback). Between the
+swap's two renames there is no app\\ and nothing that could look: way_back() covers that moment.
 """
 import contextlib, hashlib, json, os, re, shutil, tempfile, time, urllib.error, urllib.parse, urllib.request, zipfile
 
@@ -100,6 +101,8 @@ def write_json(path, obj):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as f:
             json.dump(obj, f, indent=1)
+            f.flush()
+            os.fsync(f.fileno())   # else a power cut can leave the new name on an empty file
         for i in range(20):
             try:
                 os.replace(tmp, path)
@@ -708,7 +711,9 @@ def _stage_windows(m, files, fbase, opener, dest):
             p = os.path.normpath(os.path.join(app, n))
             if not p.startswith(os.path.normpath(app) + os.sep):
                 raise ValueError(f"{files['app']['name']}: entry outside the folder: {n}")
-        z.extractall(app)
+        z.extractall(os.path.join(dl, "app"))
+    _copy_tree(os.path.join(dl, "app"), app)
+    shutil.rmtree(os.path.join(dl, "app"), ignore_errors=True)
     if not os.path.isfile(os.path.join(app, "Cinder.exe")):
         raise ValueError(f"{files['app']['name']} has no Cinder.exe")
     shutil.copyfile(os.path.join(dl, files["runtime"]["name"]), os.path.join(app, "vpcore.dll"))
@@ -1020,13 +1025,147 @@ def _rename(src, dst, tries=20):
             time.sleep(0.5)
 
 
+# ---------------------------------------------------------------- the way back when app\ is missing
+
+RUN_ONCE = r"Software\Microsoft\Windows\CurrentVersion\RunOnce"
+RUN_ONCE_MAX = 260   # characters; Windows ignores a longer command
+
+
+def run_once_name(paths):
+    """CinderUpdate, CinderUpdate-ptb, CinderUpdate-canary: one per Cinder, as the uninstallers
+    (install.ps1 Remove-Cinder, installer.cpp do_uninstall) know it."""
+    leaf = os.path.basename(os.path.normpath(paths.home)).lower()
+    return "CinderUpdate" + (f"-{leaf}" if leaf in ("ptb", "canary") else "")
+
+
+def set_run_once(name, command):
+    """This user's RunOnce entry name (no admin rights needed), on disk when this returns; None
+    removes it. Raises OSError."""
+    import winreg
+    with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_ONCE, 0, winreg.KEY_SET_VALUE | winreg.KEY_QUERY_VALUE) as k:
+        if command is None:
+            with contextlib.suppress(FileNotFoundError):
+                winreg.DeleteValue(k, name)
+        else:
+            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, command)
+            winreg.FlushKey(k)   # Windows writes the registry up to a minute later by itself
+
+
+def clear_way_back(paths):
+    try:
+        set_run_once(run_once_name(paths), None)
+    except (OSError, ImportError) as e:   # harmless: put_back does nothing while app\ is there
+        _warn("could not remove the RunOnce entry: %s", e)
+
+
+@contextlib.contextmanager
+def way_back(paths):
+    """Around the two renames that swap app\\: killed (or the power cut) between them, there is no
+    app\\, and the sign-in entry, the shortcuts and discord:// all point into it. So for that
+    moment only, the next sign-in also starts the downloaded copy, which lies outside app\\
+    (put_back). Windows removes a RunOnce entry before it runs it: it runs once at most.
+
+    Only a download that still matches its receipt is ever named there. Without the entry (a damaged
+    download, a policy, an antivirus that blocks it) the update goes on as it did before there was one."""
+    armed = False
+    try:
+        st = load_state(paths)
+        if _verified_stage(paths, st):
+            exe = os.path.join(paths.stage(st["latest"]), "app", "Cinder.exe")
+            command = f'"{exe}" ' + " ".join(put_back_args(st["latest"]))
+            if len(command) > RUN_ONCE_MAX:
+                raise OSError(f"the path is too long for it ({len(command)} characters)")
+            set_run_once(run_once_name(paths), command)
+            armed = True
+    except (OSError, ImportError) as e:
+        _warn("no RunOnce entry for this swap: %s", e)
+    try:
+        yield
+    finally:
+        if armed and os.path.isdir(paths.app):
+            _settle(paths)   # the entry must not be gone from the disk before the renames are on it
+            clear_way_back(paths)
+
+
+def put_back_args(version):
+    return ["--apply-update", version, "--roll-back", "--if-missing"]
+
+
+def put_back(paths, version, *, start, wait=None, restart=False):
+    """The downloaded copy, started by the RunOnce entry (way_back) or by a Cinder.exe that was
+    started from app.prev (leave_prev). app\\ there: whatever happened since (the swap finished, an
+    installer ran), nothing is touched. Missing: the previous release goes back, the update stays
+    downloaded for a later try, and the watcher starts."""
+    if wait:
+        wait()
+    if os.path.isdir(paths.app):
+        _log("app is there: nothing to put back")
+        if restart:
+            start(os.path.join(paths.app, "Cinder.exe"), [])
+        return 0
+    apply_update(paths, version, run=None, start=start, restart=restart, roll_back_only=True)
+    return 0 if os.path.isdir(paths.app) else 1
+
+
+def leave_prev(paths, start, my_pid, args, restart=True, wait=20):
+    """For a Cinder.exe running from app.prev: Windows follows a rename, so with app\\ missing a
+    click on a shortcut to app\\Cinder.exe starts app.prev\\Cinder.exe (and Windows rewrites the
+    shortcut). True when the Cinder that belongs there takes over: app\\Cinder.exe, or the
+    downloaded copy, which puts app.prev back once this process has ended (a folder cannot be renamed
+    while a program runs from it) and then starts it."""
+    app_exe = os.path.join(paths.app, "Cinder.exe")
+    deadline = time.monotonic() + wait
+    while not os.path.isfile(app_exe) and lock_held(paths.lock) and time.monotonic() < deadline:
+        time.sleep(0.2)   # an update between its two renames
+    if os.path.isfile(app_exe):
+        start(app_exe, args)
+        return True
+    st = load_state(paths)
+    if os.path.isdir(paths.app) or not _verified_stage(paths, st):
+        return False
+    exe = os.path.join(paths.stage(st["latest"]), "app", "Cinder.exe")
+    more = ["--wait-pid", str(my_pid)] + (["--restart"] if restart else [])
+    return handed_off(start(exe, put_back_args(st["latest"]) + more), 1)
+
+
+def _copy_file(src, dst, *, follow_symlinks=True):
+    """shutil.copy2, with the file on the disk before it is closed (opening it again to flush it costs
+    a virus scan per file)."""
+    with open(src, "rb") as i, open(dst, "wb") as o:
+        shutil.copyfileobj(i, o, 1 << 20)
+        o.flush()
+        os.fsync(o.fileno())
+    shutil.copystat(src, dst)
+    return dst
+
+
+def _copy_tree(src, dst):
+    """Written files reach the disk some seconds later, and a rename can get there first: after a
+    power cut app\\ would be there with empty files. So these are written through."""
+    shutil.copytree(src, dst, copy_function=_copy_file)
+
+
+def _settle(paths):
+    """The renames so far on disk: flushing a file created after them writes NTFS's journal that far."""
+    with contextlib.suppress(OSError):
+        fd, tmp = tempfile.mkstemp(prefix="update.json.", suffix=".tmp", dir=paths.home)
+        try:
+            os.write(fd, b"x")
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+            os.remove(tmp)
+
+
+# ---------------------------------------------------------------- swap and roll back
+
 def swap_in(paths, version, *, expected=None):
     """updates\\<v>\\app -> app.new -> app, the old app kept as app.prev. On any failure app is as
     it was. Returns True when the old app was moved to app.prev."""
     src = os.path.join(paths.stage(version), "app")
     new = paths.app + ".new"
     shutil.rmtree(new, ignore_errors=True)
-    shutil.copytree(src, new)
+    _copy_tree(src, new)
     # Check the copy before adding the existing local uninstaller or moving app.
     if expected is not None:
         try:
@@ -1041,17 +1180,18 @@ def swap_in(paths, version, *, expected=None):
     # An install made by CinderInstaller.exe keeps it in app\ as its uninstaller (Apps & Features).
     keep = os.path.join(paths.app, "CinderInstaller.exe")
     if os.path.isfile(keep) and not os.path.exists(os.path.join(new, "CinderInstaller.exe")):
-        shutil.copy2(keep, new)
+        _copy_file(keep, os.path.join(new, "CinderInstaller.exe"))
     shutil.rmtree(paths.prev, ignore_errors=True)
     had = os.path.isdir(paths.app)
-    if had:
-        _rename(paths.app, paths.prev)
-    try:
-        _rename(new, paths.app)
-    except OSError:
+    with way_back(paths):
         if had:
-            _rename(paths.prev, paths.app)
-        raise
+            _rename(paths.app, paths.prev)
+        try:
+            _rename(new, paths.app)
+        except OSError:
+            if had:
+                _rename(paths.prev, paths.app)
+            raise
     return had
 
 
@@ -1063,18 +1203,19 @@ def roll_back(paths):
         return False
     bad = paths.app + ".failed"
     shutil.rmtree(bad, ignore_errors=True)
-    if os.path.isdir(paths.app):
-        _rename(paths.app, bad)
-    try:
-        _rename(paths.prev, paths.app)
-    except OSError as e:
-        _warn("could not put app.prev back (%s)", e)
-        if os.path.isdir(bad):
-            with contextlib.suppress(OSError):
-                _rename(bad, paths.app)
+    with way_back(paths):
         if os.path.isdir(paths.app):
-            return False
-        shutil.copytree(paths.prev, paths.app)   # last resort: never no app\
+            _rename(paths.app, bad)
+        try:
+            _rename(paths.prev, paths.app)
+        except OSError as e:
+            _warn("could not put app.prev back (%s)", e)
+            if os.path.isdir(bad):
+                with contextlib.suppress(OSError):
+                    _rename(bad, paths.app)
+            if os.path.isdir(paths.app):
+                return False
+            shutil.copytree(paths.prev, paths.app)   # last resort: never no app\
     shutil.rmtree(bad, ignore_errors=True)
     return True
 
@@ -1090,7 +1231,7 @@ def recover(paths):
 def _save_installer(paths, version, expected):
     """The build may have taken minutes. Check the copy before replacing the
     saved installer so a changed source or a full disk leaves the old one intact."""
-    with tempfile.NamedTemporaryFile(dir=paths.home, delete=False) as f:
+    with tempfile.NamedTemporaryFile(prefix="install.ps1.", suffix=".tmp", dir=paths.home, delete=False) as f:
         tmp = f.name
     try:
         shutil.copyfile(os.path.join(paths.stage(version), "install.ps1"), tmp)
