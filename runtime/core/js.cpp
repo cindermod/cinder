@@ -827,10 +827,13 @@ JSValue n_request_redraw(JSContext*, JSValueConst, int, JSValueConst*) {
 // __native.decorationsChanged(): what decorators show changed (e.g. a presence, for
 // PlatformIndicators). The native caches of decorator answers (message headers, member and DM rows)
 // drop what they hold, and Phoenix's windows draw again, so rows update without a hover or click.
+// Not when no row has ever asked for a decoration: on a build without those hooks (Linux) presences,
+// which come several times a second in a big server, would redraw everything for nothing.
 std::atomic<uint32_t> g_deco_gen{1};
+std::atomic<bool> g_deco_asked{false};
 JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
-    g_deco_gen.fetch_add(1, std::memory_order_relaxed);
-    native_page_request_redraw();
+    g_deco_gen.fetch_add(1);
+    if (g_deco_asked.load()) native_page_request_redraw();
     return JS_UNDEFINED;
 }
 
@@ -1502,7 +1505,10 @@ void cinder_js_menu_action(const std::string& plugin, const std::string& id) {
 }
 
 // The decorator caches' generation: an answer cached under an older one is asked for again.
-uint32_t cinder_deco_gen() { return g_deco_gen.load(std::memory_order_relaxed); }
+uint32_t cinder_deco_gen() {
+    if (!g_deco_asked.load(std::memory_order_relaxed)) g_deco_asked = true;
+    return g_deco_gen.load();
+}
 
 // Text plugins add after the time in a message's header (ui/message_header.cpp). Called while
 // Phoenix draws, so it never waits: false when the JS runtime is busy (keep the last answer).
