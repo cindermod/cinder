@@ -541,8 +541,8 @@ pwsh -File install/tests/test_swap_recovery.ps1                                 
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
 
-`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
-logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
+`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, which
+it says with the size before it starts, and logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
 `CINDER_TEST_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
 `CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
 `CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step),

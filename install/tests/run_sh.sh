@@ -276,6 +276,16 @@ has linux-no-brotli "would fetch the brotli module from PyPI into a temporary fo
 has linux-no-brotli "Set up Discord's new app"
 lacks linux-no-brotli "setting up a Python venv"
 
+# A dry run downloads for real: it says what, and how much, before it starts.
+has linux-no-phoenix "Dry run: this downloads Cinder ("
+has linux-no-phoenix ") and Discord's app ("
+has linux-no-phoenix "into a temporary folder,"
+has linux-alongside "Dry run: this downloads Cinder ("
+lacks linux-alongside "and Discord's app ("
+has macos-no-phoenix ") and Discord's app ("
+has linux-update "Dry run: this downloads Cinder ("
+lacks linux-uninstall "Dry run: this downloads"
+
 # tar failing while it unpacks Discord's package (a full disk): the step fails, even though the
 # decoder finished. A stand-in tar fails only on the package's extract (--strip-components), after
 # writing what it could (here: all of it, so only tar's status tells).
