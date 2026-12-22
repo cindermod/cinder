@@ -114,4 +114,16 @@ features = { ...features, keys: "missing" };
 C.hostChanged();
 check("hostChanged: one that can't run any more stops", [h1.started, describe(C).KeysOnly.notes], [false, ["Doesn't work with this version of Discord: keyboard shortcuts"]]);
 
+// What hostInfo() hands out can't change what Cinder believes: a plugin that edits it (or tries to)
+// doesn't make a feature there, and doesn't start another plugin.
+{
+    const { hostInfo: info } = await bundle("cinder/host");
+    const got = info();
+    try { got.features.keys = "yes"; } catch { }
+    try { got.platform = "windows"; } catch { }
+    C.sync();
+    check("hostInfo(): a plugin editing it changes nothing", [C.host.state("keys"), C.host.platform(), h1.started, got.features.keys], ["missing", "ios", false, "missing"]);
+    check("hostInfo(): frozen, the features too", [Object.isFrozen(got), Object.isFrozen(got.features)], [true, true]);
+}
+
 done();

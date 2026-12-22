@@ -108,6 +108,10 @@
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
     //   and has every plugin's C++.
     let hostInfo = null, listedStates = null, featureState = {};
+    function deepFreeze(v) {
+        if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+        return v;
+    }
     function readHost() {
         let text, info = null;
         try { text = realFn("hostInfo") ? N.hostInfo() : undefined; } catch (e) { report("hostInfo", e); }
@@ -115,8 +119,10 @@
             try { info = JSON.parse(text); } catch (e) { report("hostInfo: not JSON", e); }
             if (!info || typeof info !== "object" || Array.isArray(info)) info = null;
         }
-        hostInfo = info;
-        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? info.features : null;
+        // Frozen all the way down, and the states are a copy of their own: what cinder/host
+        // hostInfo() hands a plugin can't change what Cinder believes the host can do.
+        hostInfo = info && deepFreeze(info);
+        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
     }
