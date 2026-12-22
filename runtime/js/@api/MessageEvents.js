@@ -50,10 +50,10 @@ const toCamelRef = r => r && { channelId: r.channel_id, messageId: r.message_id,
 // it is done; once the host has its answer (over(): the time is up), no other listener starts.
 // save() keeps what listeners may change and returns a function that puts it back; done() hands the
 // body after each finished listener to the host side (info.progress), running(o) the plugin at work.
-function run(listeners, args, what, save, over, done, running, key) {
+// pick(l): the listeners this run is for (the guard's or the ordinary ones, below).
+function run(listeners, args, what, save, over, done, running, key, pick) {
     const owner = l => C.ownerOf(l);
-    const all = [...listeners];
-    const list = [...all.filter(l => C.protects(owner(l))), ...all.filter(l => !C.protects(owner(l)))];   // protecting ones first
+    const list = [...listeners].filter(pick);
     const waits = C.host.has("wait");
     const cancelled = r => !!r?.cancel;
     // A listener failed or ran out of time: its changes undone; true when the message must stop
@@ -107,8 +107,14 @@ function run(listeners, args, what, save, over, done, running, key) {
 }
 const thenDo = (r, f) => r && typeof r.then === "function" ? r.then(f) : f(r);
 
-function onSend(body, { path, isAnswered, progress, running }) {
-    if (!sendListeners.size || typeof body !== "object" || !body) return;
+// Each route has two interceptors: the guard runs the listeners of plugins that protect something,
+// the other the rest. js/cinder.js runs every protecting handler (plugins' own and the guard) before
+// every ordinary one (cinderProtects), so a slow ordinary handler can never keep a protecting
+// listener from its turn, and one that is still to come when the time runs out counts as failed.
+const guarding = l => !!C.protects(C.ownerOf(l));
+const ordinary = l => !guarding(l);
+const onSend = pick => (body, { path, isAnswered, progress, running }) => {
+    if (![...sendListeners].some(pick) || typeof body !== "object" || !body) return;
     const channelId = path.split("/")[2];
     const messageObj = { content: body.content ?? "", tts: !!body.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
     const options = {
@@ -136,9 +142,9 @@ function onSend(body, { path, isAnswered, progress, running }) {
     };
     const done = () => progress?.(sendBody(body, messageObj, options));
     return thenDo(run(sendListeners, [channelId, messageObj, options, props], "MessageSendHandler", save, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:POST /channels/:id/messages"),
+        done, o => running?.(o), "req:POST /channels/:id/messages", pick),
     cancelled => cancelled ? C.CANCEL : sendBody(body, messageObj, options));
-}
+};
 
 function sendBody(body, messageObj, options) {
     const out = { ...body, content: messageObj.content, tts: messageObj.tts };
@@ -151,19 +157,24 @@ function sendBody(body, messageObj, options) {
     return out;
 }
 
-function onEdit(body, { path, isAnswered, progress, running }) {
-    if (!editListeners.size || typeof body !== "object" || !body || typeof body.content !== "string") return;
+const onEdit = pick => (body, { path, isAnswered, progress, running }) => {
+    if (![...editListeners].some(pick) || typeof body !== "object" || !body || typeof body.content !== "string") return;
     const [, , channelId, , messageId] = path.split("/");
     const messageObj = { content: body.content, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     const save = () => { const content = messageObj.content; return () => { messageObj.content = content; }; };
     const done = () => progress?.({ ...body, content: messageObj.content });
     return thenDo(run(editListeners, [channelId, messageId, messageObj], "MessageEditHandler", save, isAnswered ?? (() => false),
-        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id"),
+        done, o => running?.(o), "req:PATCH /channels/:id/messages/:id", pick),
     cancelled => cancelled ? C.CANCEL : { ...body, content: messageObj.content });
-}
+};
 
-addHttpInterceptor("request", "POST /channels/:id/messages", onSend);
-addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit);
+const guardSend = onSend(guarding), guardEdit = onEdit(guarding);
+guardSend.cinderProtects = () => [...sendListeners].some(guarding);
+guardEdit.cinderProtects = () => [...editListeners].some(guarding);
+addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
+addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
+addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", guardEdit);
+addHttpInterceptor("request", "PATCH /channels/:id/messages/:id", onEdit(ordinary));
 
 export function addMessagePreSendListener(listener) { sendListeners.add(C.claim(listener)); return listener; }
 export function addMessagePreEditListener(listener) { editListeners.add(C.claim(listener)); return listener; }
