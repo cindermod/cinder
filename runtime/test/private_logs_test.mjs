@@ -32,10 +32,11 @@ const ID = "123456789012345678", said = async p => p.then(() => "fine", e => e.m
         globalThis.__cinderRestDone(rests.at(-1)[0], status, '{"message":"SECRET"}', error);
         return p;
     };
-    check("no ids, no query, not what the system says", await failed(`/channels/${ID}/messages/search`, { content: "SECRET" }), "GET /channels/:id/messages/search: status 404");
+    check("no ids, no query, not what the system says", await failed(`/channels/${ID}/messages/search`, { content: "SECRET" }), "GET /channels/:id/messages/search: HTTP 404");
     for (const [path, route] of [["/invites/SECRET", "/invites/:id"], ["/guilds/templates/secret", "/guilds/templates/:id"], [`/webhooks/${ID}/SECRET-token`, "/webhooks/:id/:id"], [`/interactions/${ID}/aW50SECRET/callback`, "/interactions/:id/:id/callback"],
         [`/channels/${ID}/messages/${ID}/reactions/secret/@me`, "/channels/:id/messages/:id/reactions/:id/@me"], ["/entitlements/gift-codes/secret", "/entitlements/gift-codes/:id"], ["/users/@me/relationships", "/users/@me/relationships"]])
         check(route, await failed(path, undefined, "0"), `GET ${route}: no answer`);
+    check("Cinder's own words for it stay", await failed("/users/@me", undefined, "0", "timed out"), "GET /users/@me: timed out");
     check("a request that can't be made", await said(RestAPI.get(`/off/${ID}`)), "GET /off/:id: not supported");
     const f = said(fetch("https://site.example/SECRET?q=SECRET#SECRET"));
     globalThis.__cinderFetchDone(fetches.at(-1)[0], "0", "Could not resolve https://site.example/SECRET");
