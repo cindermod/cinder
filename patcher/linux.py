@@ -1554,7 +1554,9 @@ OURS_FILES = {"symbols-cache.json", HASH_CACHE, "linux.json", "linux.json.new", 
               "paused", "launcher.json", STATE, *SELF_UPDATE_FILES,
               # beside a file and renamed over it, or taken by a round of the update: left when that was cut short
               "install.sh.new", "install.conf.new", "launcher.json.*.tmp", "update.json.*.tmp", "update-request.json.*.tmp",
-              "update-request.json.*.taking"}
+              "update-request.json.*.taking",
+              # install.sh's, from mktemp: a log, and the request for the updater
+              ".log." + "[0-9A-Za-z]" * 6, ".update-request.json." + "[0-9A-Za-z]" * 6}
 REMOVING = ".cinder-removing"   # remove_folder, for a venv; install.sh linux_uninstall knows it too
 SECOND_TRY = {"linux.json", "install.sh", "install.conf"}   # these go last, once nothing else is in the way
 DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.json.*", "msglog.jsonl", "msglog.jsonl.*",
@@ -1628,11 +1630,12 @@ def remove_ours(root, names, left, folders=False):
 MODULE_LIST = "cinder-modules.txt"   # <app>: the modules copy_app put into patcher/
 APP_LAST = ("patcher/linux.py", "patcher/keep.py", "patcher/buildinfo.py", "libcinder.so", MODULE_LIST)   # (the list last: a second try needs it)
 # For an app without that list: every module a release had until then (test_linux_steps.py compares it).
-MODULES = frozenset("""anchor_rules buildinfo cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
+MODULES = frozenset("""anchor_rules buildinfo check cinder_symbols ed25519 elf_arm64 fields gen_native_patterns keep linux
     linux_update mac_symbols mac_ui_symbols macho map_notes map_pubkey mapapply native_anchors native_fields native_patterns
-    pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
+    net pe_arm64 phxpatch port_symbols progress_text support_report update updater winarm64_patch winarm64_symbols""".split())
 RUNTIME_FILES = ("libcinder.so.new", "vp-symbols.json.new", "preload", "preload.new", "map-refresh", "stamp", "stamp.retry",
                  "stock", "stock.new", "told", "check-failed", "patch-source.txt", "vp-symbols.json", "libcinder.so")
+RUNTIME_SAID = re.compile(r"say\.[0-9A-Za-z]{6}")   # what a helper of the launcher said (mktemp), when it was killed before it was logged
 
 
 APP_FOLDERS = ("app", "app.new", "app.old", "app.prev", "app.failed")   # copy_app; the update keeps the old one as app.prev
@@ -1682,6 +1685,8 @@ def our_files(folder):
     """What Cinder put into its app (or a copy of it) or runtime folder. Whatever else is in there is somebody's."""
     if os.path.basename(folder) == "runtime":
         names = list(RUNTIME_FILES)
+        if os.path.isdir(folder) and not os.path.islink(folder):
+            names = [n for n in sorted(os.listdir(folder)) if RUNTIME_SAID.fullmatch(n)] + names
     else:
         names = [SCANNER, "VERSION"]
         modules, cache = our_modules(folder), os.path.join(folder, "patcher", "__pycache__")
