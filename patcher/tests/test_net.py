@@ -10,6 +10,7 @@ import ssl
 import sys
 import threading
 import time
+import types
 
 import pytest
 
@@ -166,7 +167,7 @@ def test_this_computer_may_be_asked_over_http(serve):
 
 
 def test_a_missing_truststore_is_in_the_log_once(monkeypatch, caplog):
-    monkeypatch.setattr(net.sys, "platform", "win32")
+    monkeypatch.setattr(net, "sys", types.SimpleNamespace(platform="win32"))     # (net's alone: ssl reads it too)
     monkeypatch.setitem(sys.modules, "truststore", None)
     monkeypatch.setattr(net, "_said", set())
     with caplog.at_level(logging.WARNING, logger="cinder"):
