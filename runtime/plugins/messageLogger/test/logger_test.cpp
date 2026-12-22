@@ -7,6 +7,7 @@
 #include "core/settings.h"
 #include "json.hpp"
 #include <windows.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <fstream>
@@ -288,6 +289,38 @@ int main() {
         check(msglog_history_ids("900").empty(), "nor has one whose history was cleared");
         edit("3001", "45", "newer");
         check(msglog_history_ids("900") == std::vector<std::string>{"3001"}, "until it is edited again");
+    }
+
+    // Random messages, edits, deletes, clearings and loaded history: the ids with a history are the ones that asking
+    // about every single message gives.
+    {
+        unsigned seed = 1, wrong = 0;
+        auto rnd = [&](unsigned n) { seed = seed * 1103515245 + 12345; return (seed >> 16) % n; };
+        for (int i = 0; i < 20000 && wrong < 3; i++) {
+            const std::string id = std::to_string(600000 + rnd(60));
+            switch (rnd(7)) {
+                case 0: case 1: create(id.c_str(), "45", "a"); break;
+                case 2: case 3: edit(id.c_str(), "45", rnd(2) ? "b" : "c"); break;
+                case 4: del(id.c_str()); break;
+                case 5: msglog_clear_history(id, rnd(2)); break;
+                case 6: msglog_remember(json::array({{{"id", id}, {"channel_id", "900"}, {"content", "old"}, {"author", {{"id", "45"}}}}})); break;
+            }
+            if (i % 20) continue;
+            cinder_defer_drain();
+            auto quick = msglog_history_ids("900");
+            std::sort(quick.begin(), quick.end());
+            std::vector<std::string> slow;
+            for (int k = 0; k < 60; k++) {
+                const std::string one = std::to_string(600000 + k);
+                const auto st = msglog_menu_state(one);
+                if (st.deleted || st.edited) slow.push_back(one);
+            }
+            quick.erase(std::remove_if(quick.begin(), quick.end(), [](const std::string& q) { return q.size() != 6 || q[0] != '6'; }), quick.end());
+            json drawn = parse(msglog_entries_json("900"));
+            for (const std::string& s : slow) wrong += !drawn.contains(s);
+            wrong += quick != slow;
+        }
+        check(!wrong, "20,000 random changes: the same histories as from asking about every message");
     }
 
     settings(R"("logToFile":true)");
