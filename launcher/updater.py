@@ -673,6 +673,20 @@ def _prune_stages(paths, keep):
             shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
 
 
+def _recorded(paths, want, tries=5):
+    """Whether update.json on the disk holds want, or None when it cannot be read at all. Not read_json: for
+    that one, a file that cannot be read for a moment is an empty one."""
+    for i in range(tries):
+        try:
+            with open(paths.state, encoding="utf-8-sig") as f:
+                st = json.load(f)
+            return isinstance(st, dict) and all(st.get(k) == v for k, v in want.items())
+        except (OSError, ValueError):
+            if i < tries - 1:
+                time.sleep(0.1)
+    return None
+
+
 @contextlib.contextmanager
 def new_stage(paths, version, *, receipt=False):
     """Publish only a complete download. The lock also excludes startup cleanup until
@@ -698,11 +712,12 @@ def new_stage(paths, version, *, receipt=False):
                 moved = True
             _rename(work, dest)
             placed = True
-            # The stage from before goes only once update.json is on the disk and names this one:
-            # with the old record neither of them would be a complete download.
+            # The folder has to be the one update.json names, so what is on the disk decides: this download
+            # stays if it is named there, else the stage from before comes back. If update.json cannot be
+            # read, whether it could be written decides, and the stage from before is not deleted yet.
             saved = update_state(paths, lambda st: st.update(state="staged", error=None, **extra) or True)
-            now = read_json(paths.state)
-            if not saved or now.get("state", "downloading") == "downloading" or any(now.get(k) != v for k, v in extra.items()):
+            named = _recorded(paths, {"state": "staged", **extra})
+            if not (saved if named is None else named):
                 raise OSError("could not save the download in update.json")
         except BaseException:
             if placed:
@@ -714,7 +729,8 @@ def new_stage(paths, version, *, receipt=False):
             if moved:
                 _rename(old, dest)
             raise
-        _prune_stages(paths, (version,))
+        if named:
+            _prune_stages(paths, (version,))
 
 
 def stage(paths, m, fbase, opener=open_url):

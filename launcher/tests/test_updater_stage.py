@@ -238,6 +238,39 @@ def test_the_old_stage_stays_until_the_new_one_is_recorded(how):
     assert listing(h) == ["0.15.0"] and updater.staged(h.paths, "0.15.0", "0.15.0+other")
 
 
+@pytest.mark.parametrize("how, stays", [("one failed read", True), ("no read at all", True), ("full disk", False), ("lost", False)])
+def test_the_folder_is_the_one_the_record_names(how, stays):
+    """The last write of update.json, and the read after it: whatever fails, a fresh read finds one download."""
+    from unittest.mock import patch
+    h = Home()
+    staged_015(h)
+    w, load, write_json, written, failed = Web(build="0.15.0+other"), updater.json.load, updater.write_json, [], []
+
+    def last_write(path, obj):
+        if path != h.paths.state or obj.get("state") != "staged":
+            return write_json(path, obj)
+        written.append(how)
+        if how == "full disk":
+            raise OSError(28, "No space left on device")
+        return None if how == "lost" else write_json(path, obj)
+
+    def read(f, *a, **k):
+        if written and getattr(f, "name", None) == h.paths.state and (how == "no read at all" or how == "one failed read" and not failed):
+            failed.append(how)
+            raise OSError(5, "read error")
+        return load(f, *a, **k)
+    with patch.object(updater, "write_json", last_write), patch.object(updater.json, "load", read):
+        try:
+            updater.stage(h.paths, w.manifest, TAG, w.open)
+            ok = True
+        except OSError:
+            ok = False
+    assert written and bool(failed) == stays and ok == stays
+    assert updater.staged(h.paths, "0.15.0", "0.15.0+other" if stays else "0.15.0+def")
+    updater.clean_stages(h.paths)     # (the next start)
+    assert listing(h) == ["0.15.0"]
+
+
 def test_cleanup_respects_active_download_and_unrelated_folders():
     h = Home()
     marker = os.path.join(h.paths.updates, "other", "files")

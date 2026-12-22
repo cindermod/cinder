@@ -949,6 +949,35 @@ def test_the_staged_release_stays_until_the_new_one_is_recorded():
         assert LU.staged(h.paths, "0.15.0", REPLACEMENT) and _updates(h) == ["0.15.0"], how
 
 
+def test_the_folder_is_the_one_the_record_names():
+    # update.json is written, but cannot be read right after: the new download stays with its own record
+    for how in ("one failed read", "no read at all"):
+        h = Home("auto")
+        h.tick(Web(), now=1000)
+        load, write_json, written, failed = json.load, U.write_json, [], []
+
+        def last_write(path, obj):
+            write_json(path, obj)
+            if path == h.paths.state and obj.get("state") == "staged":
+                written.append(how)
+
+        def read(f, *a, **k):
+            if written and getattr(f, "name", None) == h.paths.state and (how == "no read at all" or not failed):
+                failed.append(how)
+                raise OSError(5, "read error")
+            return load(f, *a, **k)
+        w = Web(build=REPLACEMENT)
+        U.write_json, json.load = last_write, read
+        try:
+            LU.stage(h.paths, w.manifest, BASE, w.open)
+        finally:
+            U.write_json, json.load = write_json, load
+        assert written and failed, how
+        assert LU.staged(h.paths, "0.15.0", REPLACEMENT) and LU.staged(h.paths, "0.15.0", NEW) is None, how
+        h.tick(Web(build=REPLACEMENT), now=1001)
+        assert _updates(h) == ["0.15.0"] and staged_build(h) == REPLACEMENT, how
+
+
 def test_the_next_start_cleans_a_download_cut_short():
     h = Home("auto")
     h.tick(Web(), now=1000)
