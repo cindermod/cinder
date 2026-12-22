@@ -100,8 +100,7 @@ function run(listeners, what, fresh, keep, over, done, running, key, pick, left,
         return false;
     };
     const rerun = new Set();   // indexes run once more already (once each)
-    let reused = false;
-    const fromEnter = (l, st) => { if (reused || !reuse) return null; const k = reuse(l, st); if (k) reused = true; return k; };
+    const fromEnter = (l, st) => reuse ? reuse(l, st) : null;
     const once = i => { if (rerun.has(i) || !current(i)) return false; rerun.add(i); return true; };
     const from = i => {
         for (; i < list.length; i++) {
@@ -192,14 +191,17 @@ const onSend = base => (body, info) => {
     };
     const keep = c => { state.m = c.m; state.o = c.o; };
     const done = () => progress?.(sendBody(body, state.m, state.o));
-    // A listener's answer at Enter (asked before the request: a promise still to come, or one that read
-    // the reply or the files, which weren't known there yet): its copies, as this run's own.
-    const k = carriedAtEnter.get(info);
-    const reuse = k && ((l, st) => {
-        // (only for the message it was asked about: a protecting plugin that ran only on the request
-        // changed it since, so it is asked again, on what that left)
-        if (l !== k.l || st !== k.st || !pick(l) || !fits(k.c.rd, body) || !sameBase(k.sent, state)) return null;
-        k.c.rd.real = body;   // what it reads from now on is this request's own
+    // The answers given at Enter by listeners that run here all the same (after one that is asked
+    // again, as it read what the message turned out to have, or a promise still to come): each its
+    // copies, as this run's own, once.
+    const answers = carriedAtEnter.get(info);
+    const reuse = answers && ((l, st) => {
+        const k = answers.get(l);
+        // (only for the message it was asked about: one asked again here, or a protecting plugin that
+        // ran only on the request, changed it since, so it is asked again, on what that left)
+        if (!k || k.st !== st || k.again || !pick(l) || !fits(k.c.rd, body) || !sameMessage(k.base, state)) return null;
+        answers.delete(l);
+        if (k.pending) k.c.rd.real = body;   // what it reads from now on is this request's own
         // Its changes: text and mentions as it left them; tts and flags only where it changed them
         // (Enter knew neither, the request has both: "@silent", a TTS message).
         const c = {
@@ -257,7 +259,7 @@ const onEdit = pick => (body, { path, isAnswered, progress, running, guardsLeft,
 // only from inside Phoenix's own Enter. Failed, or not through PROTECT_MS after Enter: the toast
 // that it wasn't sent, and the text stays.
 const PREPARED_MS = 15000, ENTER_WAIT_MS = 50, PROTECT_MS = 5000;
-const prepared = [];   // { channelId, typed, content, tts, flags, mentions, ran, at }: for enterSend
+const prepared = [];   // { channelId, typed, state, steps, ran, carry, at }: for enterSend
 const waiting = new Map();   // channelId -> a run still at work in the background, or through ("ready")
 const nowMs = () => (typeof N.now === "function" ? N.now() : Date.now());
 const DEFAULT_MENTIONS = () => ({ parse: ["users", "roles", "everyone"], repliedUser: true });
@@ -285,7 +287,7 @@ function settleFor(v, ms) {
 // its plugin it was called in: switched off while it works, it is left out however that ends;
 // switched on again meanwhile, it runs once more (once). run.ran: listener -> the start it ran in.
 function newRun(text, channelId) {
-    const run = { channelId, typed: text, ran: new Map(), rerun: new Set(), carry: null, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
+    const run = { channelId, typed: text, ran: new Map(), steps: [], rerun: new Set(), carry: null, state: "", entry: null, deadline: nowMs() + PROTECT_MS };
     run.m = { content: text, tts: false, validNonShortcutEmojis: [], invalidEmojis: [] };
     run.o = { allowedMentions: DEFAULT_MENTIONS(), flags: 0 };
     run.channel = ChannelStore.getChannel(channelId);
@@ -296,7 +298,7 @@ function newRun(text, channelId) {
 // Copies for one listener. What only the request knows (the reply target, stickers, attachments)
 // reads as none here, and rd notes that it was read: its answer then counts only for a message that
 // has none (fits), else it is asked again on the request. Setting the reply target or the stickers
-// (rd.set) can't be done here: it and the rest run on the request. An answer that is still to come
+// (rd.set) can't be done here: it is asked again on the request (the rest still have their say here). An answer that is still to come
 // when the request takes it (rd.real: that request's body) reads the request's own from then on,
 // so a listener that looks after an await sees what is really sent, and is asked once.
 function fresh(run) {
@@ -321,26 +323,38 @@ const assumed = rd => rd.reply || rd.stickers || rd.files;
 // What a listener at Enter was given (the message before it), to tell on the request whether its
 // answer is for the same message.
 const baseOf = run => ({ content: run.m.content, tts: !!run.m.tts, flags: run.o.flags ?? 0, mentions: clone(run.o.allowedMentions) });
-// The same of a request's body (what enterSend put in: the message the answer is for there).
-const baseOfBody = b => ({
-    content: b.content ?? "", tts: !!b.tts, flags: b.flags ?? 0,
-    mentions: b.allowed_mentions ? { parse: [...b.allowed_mentions.parse ?? []], repliedUser: b.allowed_mentions.replied_user ?? true } : DEFAULT_MENTIONS(),
-});
-const sameBase = (b, state) => b.content === state.m.content && b.tts === !!state.m.tts && b.flags === (state.o.flags ?? 0) &&
-    b.mentions.repliedUser === state.o.allowedMentions?.repliedUser && JSON.stringify(b.mentions.parse ?? []) === JSON.stringify(state.o.allowedMentions?.parse ?? []);
+// (tts and the flags aside: Enter knew neither, and a listener's own changes to them are carried over)
+const sameMessage = (b, state) => b.content === state.m.content && sameMentions(b.mentions, state.o.allowedMentions);
+const snap = run => ({ m: clone(run.m), o: clone(run.o) });
+// An answer that is a promise or has a then() of its own: its then() is called once, here, and what
+// it gives is kept for all that wait for it (settleFor, later, the request). A native promise is
+// marked handled: a failure is reported where it is waited for, or not at all when nobody does.
+function once(r) {
+    if (r instanceof Promise) { r.catch(() => { }); return r; }
+    const got = { done: false, ok: false, v: undefined, waiting: [] };
+    const fin = (ok, v) => {
+        if (got.done) return;
+        Object.assign(got, { done: true, ok, v });
+        for (const [a, b] of got.waiting.splice(0)) try { (ok ? a : b)?.(v); } catch (e) { console.error("[MessageEvents]", e); }
+    };
+    try { r.then(v => fin(true, v), e => fin(false, e)); } catch (e) { fin(false, e); }
+    return { then(a, b) { if (got.done) (got.ok ? a : b)?.(got.v); else got.waiting.push([a, b]); } };
+}
 // Whether an answer given at Enter holds for the request's body: nothing set that only the request
 // has, and none of what it read as "none" is there.
 const fits = (rd, body) => !rd.set && !(rd.reply && body.message_reference) &&
     !(rd.stickers && body.sticker_ids?.length) && !(rd.files && body.attachments?.length);
-// A listener at Enter finished with v on copies c: true when the run goes on. False: the run ends
-// here and it and the rest run on the request; an answer that read the reply or the files goes
-// along (run.carry), so it isn't asked twice when the message has none.
-function ended(run, l, st, c, v) {
-    if (c.rd.set) return false;
-    if (assumed(c.rd)) { run.carry = { l, st, r: v, c, base: c.base }; return false; }
-    keepAt(run, c);
+// A listener at Enter finished with v on copies c (the message was before before it); the run goes on
+// with the next, so every listener that can be asked at Enter has its say there. Its answer counts
+// for a message without what it read as none (fits), else it is asked again on the request (the
+// ones before it count, the ones after it are asked again only if that changed the message). One
+// that sets the reply target or the stickers (rd.set, again) is always asked again on the request,
+// and its changes don't count here.
+function ended(run, l, st, c, v, before) {
+    const again = !!c.rd.set;
+    run.steps.push({ l, st, c, r: v, base: c.base, before, again });
     run.ran.set(l, st);
-    return true;
+    if (!again) keepAt(run, c);
 }
 const keepAt = (run, c) => {
     run.m = { content: c.m.content, tts: !!c.m.tts, validNonShortcutEmojis: [], invalidEmojis: [] };
@@ -368,37 +382,44 @@ function step(run, i, atEnter) {
         const l = currentAt(run, i);
         if (!l) continue;   // its plugin is off
         const o = C.ownerOf(l), guard = !!C.protects(o), st = startOf(l);
-        const c = fresh(run);
+        const c = fresh(run), before = snap(run);
         let r;
         try {
             r = C.callOwned(l, undefined, ...c.args);
         } catch (e) {
-            if (c.rd.set || assumed(c.rd)) break;   // (it failed on what it couldn't know yet): on the request
+            if (c.rd.set || assumed(c.rd)) {   // (it failed on what it couldn't know yet): asked again on the request
+                c.rd.set = true;
+                ended(run, l, st, c, undefined, before);
+                continue;
+            }
             console.error("[MessageEvents] MessageSendHandler: Listener encountered an unknown error\n", e);
             if (guard) return notSent(o, "failed");
             run.ran.set(l, st);   // its changes dropped, done with
             continue;
         }
-        if (c.rd.set) break;   // it changes the reply or the stickers: on the request
-        if (r && typeof r.then === "function") {
+        const later_ = r && typeof r.then === "function";
+        if (later_) r = once(r);
+        if (c.rd.set) {   // it sets the reply or the stickers: asked again on the request (its answer, a promise too, isn't waited for)
+            if (!later_ && r?.cancel) return "CANCEL";
+            ended(run, l, st, c, undefined, before);
+            continue;
+        }
+        if (later_) {
             if (!guard) {   // ordinary, answers later (Translate): the request waits for this answer, it isn't asked again
-                Promise.resolve(r).catch(() => { });
-                run.carry = { l, st, r, c, base: c.base };
+                run.carry = { l, st, r, c, base: c.base, pending: true };
                 break;
             }
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
-            if (!got.done) { later(run, i, r, c, o, st); return "WAIT"; }
+            if (!got.done) { later(run, i, r, c, o, st, before); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
             if (!got.ok) return notSent(o, "failed");
             r = got.value;
         }
         if (r?.cancel) return "CANCEL";
-        if (!ended(run, l, st, c, r)) break;
+        ended(run, l, st, c, r, before);
     }
     run.entry = run.ran.size || run.carry ? {
-        channelId: run.channelId, typed: run.typed, content: run.m.content, tts: run.m.tts, flags: run.o.flags,
-        mentions: sameMentions(run.o.allowedMentions, DEFAULT_MENTIONS()) ? null : run.o.allowedMentions,
-        ran: run.ran, carry: run.carry, at: nowMs(),
+        channelId: run.channelId, typed: run.typed, state: snap(run), steps: run.steps, ran: run.ran, carry: run.carry, at: nowMs(),
     } : null;
     return "DONE";
 }
@@ -414,7 +435,7 @@ const drop = run => { if (waiting.get(run.channelId) === run) waiting.delete(run
 // in the background, at most until run.deadline. Switched off meanwhile, it is left out however it
 // ends (finished, cancelled, failed or out of time) and the run goes on; switched on again, it runs
 // once more.
-function later(run, i, r, c, o, st) {
+function later(run, i, r, c, o, st, before) {
     run.state = "pending";
     waiting.set(run.channelId, run);
     let over = false;
@@ -448,7 +469,8 @@ function later(run, i, r, c, o, st) {
         if (over || !end()) return;
         if (!liveAt(l, st)) return left();
         if (v?.cancel) { drop(run); return; }
-        goOn(ended(run, l, st, c, v) ? i + 1 : run.list.length);
+        ended(run, l, st, c, v, before);
+        goOn(i + 1);
     }, e => {
         if (over || !end()) return;
         console.error("[MessageEvents] MessageSendHandler: listener failed\n", e);
@@ -498,7 +520,7 @@ C.preSendAtEnterStuck = () => {
 // The request of a message preSend began: what its listeners at Enter changed goes into the body
 // first (this handler runs before all others: cinderFirst), and they are not asked again.
 const ranAtEnter = new WeakMap();   // a request's info -> the listeners that ran at Enter
-const carriedAtEnter = new WeakMap();   // a request's info -> the answer of the one asked at Enter that runs on (fresh's rd)
+const carriedAtEnter = new WeakMap();   // a request's info -> listener -> its answer at Enter, for those that run here all the same
 function enterSend(body, info) {
     if (!prepared.length || typeof body?.content !== "string") return;
     const channelId = info.path.split("/")[2], t = body.content.trim();
@@ -506,18 +528,27 @@ function enterSend(body, info) {
     if (i === -1) return;
     const e = prepared.splice(i, 1)[0];
     if (!stands(e.ran)) return;   // stale: all listeners run on the request, from what was typed
-    ranAtEnter.set(info, new Set(e.ran.keys()));
-    for (const l of e.ran.keys()) info.finished?.(C.ownerOf(l));   // (js/cinder.js owed(): done at Enter)
+    // The first answer that doesn't hold for this body (it read as none what the message has, or it
+    // sets the reply or the stickers): the message as it was before it goes in, the ones before it
+    // are done; it is asked again here, and the ones after it give their answers from Enter (reuse)
+    // unless that changed the message they were given.
+    const k = e.steps.findIndex(x => x.again || !fits(x.c.rd, body));
+    const done = k === -1 ? e.steps : e.steps.slice(0, k), state = k === -1 ? e.state : e.steps[k].before;
+    ranAtEnter.set(info, new Set(done.map(x => x.l)));
+    for (const x of done) info.finished?.(C.ownerOf(x.l));   // (js/cinder.js owed(): done at Enter)
+    const answers = new Map();
+    if (k !== -1) for (const x of e.steps.slice(k + 1)) answers.set(x.l, x);
+    if (e.carry) answers.set(e.carry.l, e.carry);
+    if (answers.size) carriedAtEnter.set(info, answers);
     // Enter knew neither tts nor the flags (it saw them as off): the request's own stay, with what the
     // listeners there turned on ("@silent", a TTS message held or cancelled and sent again).
-    const out = { ...body, content: e.content, tts: !!e.tts || !!body.tts };
-    const flags = (body.flags ?? 0) | (e.flags ?? 0);
+    const out = { ...body, content: state.m.content, tts: !!state.m.tts || !!body.tts };
+    const flags = (body.flags ?? 0) | (state.o.flags ?? 0);
     if (flags) out.flags = flags; else delete out.flags;
-    if (e.mentions) {
+    if (!sameMentions(state.o.allowedMentions, DEFAULT_MENTIONS())) {
         const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
-        out.allowed_mentions = { ...before, parse: [...e.mentions.parse ?? []], replied_user: e.mentions.repliedUser };
+        out.allowed_mentions = { ...before, parse: [...state.o.allowedMentions.parse ?? []], replied_user: state.o.allowedMentions.repliedUser };
     }
-    if (e.carry) carriedAtEnter.set(info, { ...e.carry, sent: baseOfBody(out) });
     return out;
 }
 enterSend.cinderFirst = true;

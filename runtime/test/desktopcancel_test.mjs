@@ -13,12 +13,12 @@ const settled = async (n = 5) => { for (let i = 0; i < n; i++) await new Promise
 const C = bootCinder({
     now: () => now, pluginEnabled: n => !off.has(n), log: (l, t) => logs.push([l, String(t)]),
     hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
-    composerAtEnter: () => true, toast: m => { toasts.push(String(m)); return true; },
+    composerAtEnter: () => true, runJobs: () => globalThis.dc?.jobs?.(), toast: m => { toasts.push(String(m)); return true; },
 }, { allowErrors: /Listener encountered|boom/ });
 check("windows core with its Enter hook: message.cancel", [C.host.has("message.cancel"), C.host.full()], [true, false]);
 
 const calls = [], gates = {};
-globalThis.dc = { calls, xlate: 0, files: 0, phase: "enter", fguard: { calls: 0, saw: [], gate: true }, late: { calls: 0, saw: [], reject: false }, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
+globalThis.dc = { calls, xlate: 0, files: 0, phase: "enter", fguard: { calls: 0, saw: [], gate: true }, late: { calls: 0, thens: 0, saw: [], reject: false, answer: null }, jobs: () => { const D = globalThis.dc; if (D.phase === "request" && D.late.answer) { const a = D.late.answer; D.late.answer = null; a(); } }, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
 await bundle({ ts: `
     import definePlugin from "@utils/types";
     const D = globalThis.dc;
@@ -61,16 +61,32 @@ await bundle({ ts: `
         } });
     // (an ordinary one that answers on the request, after an await, and looks at the files then:
     // a thenable that settles when asked there)
+    // (its then() counted: called once, whoever waits for it)
     export const LateFiles = definePlugin({ name: "LateFiles", description: "d", authors: [],
         onBeforeMessageSend(_, m, o, p) {
             if (!m.content.includes("lateatt")) return;
             D.late.calls++;
             return { then(ok, no) {
-                if (D.phase !== "request") return;
-                D.late.saw.push(p.hasAttachments);
-                if (D.late.reject) return no(new Error("boom"));
-                m.content += p.hasAttachments ? " [files]" : " [none]"; ok();
+                D.late.thens++;
+                // it answers when the request runs the promise jobs (the core's runJobs)
+                D.late.answer = () => {
+                    D.late.saw.push(p.hasAttachments);
+                    if (D.late.reject) return no(new Error("boom"));
+                    m.content += p.hasAttachments ? " [files]" : " [none]"; ok();
+                };
             } };
+        } });
+    // (two protecting ones: one that only looks at the files, one that holds a message back)
+    export const GuardRead = definePlugin({ name: "GuardRead", description: "d", authors: [], protects: "file checks",
+        onBeforeMessageSend(_, m, o, p) { if (m.content.includes("hold")) { D.reads = (D.reads ?? 0) + 1; void p.hasAttachments; } } });
+    export const GuardHold = definePlugin({ name: "GuardHold", description: "d", authors: [], protects: "held words",
+        onBeforeMessageSend(_, m) { if (m.content.includes("hold back")) return { cancel: true }; } });
+    // (a setter whose answer is a promise that fails)
+    export const SetRejects = definePlugin({ name: "SetRejects", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o) {
+            if (!m.content.includes("setrej")) return;
+            if (m.content.includes("stickers")) o.stickerIds = []; else o.messageReference = undefined;
+            return Promise.reject(new Error("boom"));
         } });
     // (an ordinary one with a real promise that fails after looking at the files)
     export const Rejects = definePlugin({ name: "Rejects", description: "d", authors: [],
@@ -110,10 +126,11 @@ const sent = rest("teh secret shh reply", { message_reference: { message_id: "9"
 check("... the text as the listeners at Enter made it", sent.content, "the ***** shh reply");
 check("... their other changes too (flags)", sent.flags, 1 << 12);
 check("... the listener that needs the reply target ran on the request, with it", sent.allowed_mentions?.replied_user, false);
-// Reply asked for the reply target at Enter: its call there is undone, it and the ones after it
-// run on the request (the only listener asked twice, its changes counted once)
-check("... at Enter up to the one that needs the reply target", enterCalls, ["Guard", "Replace", "Veto", "Silent", "Reply"]);
-check("... it and the ones after it on the request, the others not again", calls, ["Reply", "Later"]);
+// Reply asked for the reply target at Enter: its answer there counts only for a message without
+// one; every listener still has its say at Enter. On the request Reply is asked again, and the
+// ones after it again only as it changed their message (here the mentions)
+check("... every listener asked at Enter, past the one that needs the reply target", enterCalls, ["Guard", "Replace", "Veto", "Silent", "Reply", "Later"]);
+check("... on the request: it, and the one after it whose message it changed; the others not again", calls, ["Reply", "Later"]);
 
 // ---- each listener once per message, as in Vencord --------------------------------------------
 reset();
@@ -282,6 +299,19 @@ for (const [how, end] of [["fails", g => g.no(new Error("boom"))], ["finishes", 
     off.delete("GuardB"); C.syncOne("GuardB");
 }
 
+// ---- one that only looks at the files never keeps the others from their say at Enter -----------
+for (const order of ["read first", "hold first"]) {
+    if (order === "hold first") { off.add("GuardRead"); C.syncOne("GuardRead"); off.delete("GuardRead"); C.syncOne("GuardRead"); }   // (now after GuardHold)
+    reset(); dc.reads = 0;
+    check(`${order}: a message the other holds back is held at Enter, without files`, C.preSend("please hold back", "10"), "CANCEL");
+    check(`${order}: ... the one that looks at the files was asked only if it comes first`, dc.reads, order === "read first" ? 1 : 0);
+    dc.reads = 0;
+    check(`${order}: one it doesn't hold back is sent`, C.preSend("hold on", "10"), "");
+    check(`${order}: ... without files, nobody asked again`, [rest("hold on", undefined, "10").content, dc.reads], ["hold on", 1]);
+    C.preSend("hold on", "10");
+    check(`${order}: ... with files, only the one that looks at them is asked again`, [rest("hold on", { attachments: [{ id: "0", filename: "a.png" }] }, "10").content, dc.reads], ["hold on", 3]);
+}
+
 // ---- tts and flags: Enter knows neither, the request's own stay (with what listeners turned on) --
 reset();
 check("a text-only listener at Enter: the request's tts and @silent stay", [C.preSend("teh tts", "6"), (r => [r.content, r.tts, r.flags])(rest("teh tts", { tts: true, flags: 4096 }, "6"))], ["", ["the tts", true, 4096]]);
@@ -314,7 +344,7 @@ dc.phase = "enter";
 check("an ordinary listener that answers on the request: asked at Enter", [C.preSend("lateatt x", "8"), dc.late.calls], ["", 1]);
 await settled();
 dc.phase = "request";
-check("... it looks at the files after an await, on the request: the real ones, asked once", [rest("lateatt x", { attachments: [{ id: "0", filename: "a.png" }] }, "8").content, dc.late.saw, dc.late.calls], ["lateatt x [files]", [true], 1]);
+check("... it looks at the files after an await, on the request: the real ones, asked once, its then() called once", [rest("lateatt x", { attachments: [{ id: "0", filename: "a.png" }] }, "8").content, dc.late.saw, dc.late.calls, dc.late.thens], ["lateatt x [files]", [true], 1, 1]);
 dc.phase = "enter"; dc.late.saw.length = 0;
 C.preSend("lateatt y", "8"); await settled(); dc.phase = "request";
 check("... without files: the same, once", [rest("lateatt y", undefined, "8").content, dc.late.saw, dc.late.calls], ["lateatt y [none]", [false], 2]);
@@ -328,8 +358,11 @@ dc.phase = "enter"; dc.late.reject = false;
     process.on("unhandledRejection", count);
     C.preSend("rejects", "9");
     await settled(10);
-    process.off("unhandledRejection", count);
     check("a real promise that fails after looking at the files: no unhandled rejection", unhandled, 0);
+    C.preSend("setrej reply", "9"); C.preSend("setrej stickers", "9");
+    await settled(10);
+    process.off("unhandledRejection", count);
+    check("one that sets the reply target or the stickers and answers with a promise that fails: no unhandled rejection", unhandled, 0);
 }
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
