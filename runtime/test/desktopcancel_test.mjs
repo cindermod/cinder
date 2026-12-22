@@ -18,7 +18,7 @@ const C = bootCinder({
 check("windows core with its Enter hook: message.cancel", [C.host.has("message.cancel"), C.host.full()], [true, false]);
 
 const calls = [], gates = {};
-globalThis.dc = { calls, xlate: 0, files: 0, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
+globalThis.dc = { calls, xlate: 0, files: 0, phase: "enter", fguard: { calls: 0, saw: [], gate: true }, late: { calls: 0, saw: [], reject: false }, gate: name => new Promise((ok, no) => { gates[name] = { ok, no }; }) };
 await bundle({ ts: `
     import definePlugin from "@utils/types";
     const D = globalThis.dc;
@@ -50,6 +50,33 @@ await bundle({ ts: `
             if (!m.content.includes("waitb")) return;
             m.content += " [b-half]"; o.flags |= 4;   // on its copies: count only once it finished
             return D.gate("b").then(() => { m.content += " [b]"; });
+        } });
+    // (a protecting one that looks at the files only after an await, and cancels when there are any)
+    export const FileGuard = definePlugin({ name: "FileGuard", description: "d", authors: [], protects: "files",
+        onBeforeMessageSend(_, m, o, p) {
+            if (!m.content.includes("fguard")) return;
+            D.fguard.calls++;
+            const wait = D.fguard.gate ? D.gate("fg") : { then(f) { f(); } };
+            return { then(ok, no) { wait.then(() => { D.fguard.saw.push(p.hasAttachments); ok(p.hasAttachments ? { cancel: true } : undefined); }, no); } };
+        } });
+    // (an ordinary one that answers on the request, after an await, and looks at the files then:
+    // a thenable that settles when asked there)
+    export const LateFiles = definePlugin({ name: "LateFiles", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o, p) {
+            if (!m.content.includes("lateatt")) return;
+            D.late.calls++;
+            return { then(ok, no) {
+                if (D.phase !== "request") return;
+                D.late.saw.push(p.hasAttachments);
+                if (D.late.reject) return no(new Error("boom"));
+                m.content += p.hasAttachments ? " [files]" : " [none]"; ok();
+            } };
+        } });
+    // (an ordinary one with a real promise that fails after looking at the files)
+    export const Rejects = definePlugin({ name: "Rejects", description: "d", authors: [],
+        onBeforeMessageSend(_, m, o, p) {
+            if (!m.content.includes("rejects")) return;
+            return Promise.resolve().then(() => { if (!p.hasAttachments) throw new Error("boom"); });
         } });
     export const GuardLate = definePlugin({ name: "GuardLate", description: "d", authors: [], protects: "keys",
         onBeforeMessageSend(_, m) {
@@ -253,6 +280,56 @@ for (const [how, end] of [["fails", g => g.no(new Error("boom"))], ["finishes", 
     check("B switched off, then finishes: its copies count for nothing, flags included", [C.preSend("secret waitb more", "4"), (() => { const r = rest("secret waitb more", undefined, "4"); return [r.content, r.flags ?? 0]; })()],
         ["", ["***** waitb more", 0]]);
     off.delete("GuardB"); C.syncOne("GuardB");
+}
+
+// ---- tts and flags: Enter knows neither, the request's own stay (with what listeners turned on) --
+reset();
+check("a text-only listener at Enter: the request's tts and @silent stay", [C.preSend("teh tts", "6"), (r => [r.content, r.tts, r.flags])(rest("teh tts", { tts: true, flags: 4096 }, "6"))], ["", ["the tts", true, 4096]]);
+check("... a flag a listener turns on at Enter joins them", [C.preSend("shh tts", "6"), (r => [r.tts, r.flags])(rest("shh tts", { tts: true, flags: 4 }, "6"))], ["", [true, 4 | 4096]]);
+C.preSend("keylate tts", "6"); gates.late.ok(); await settled();
+check("held for a slow check, sent on the next Enter: tts and @silent stay", [C.preSend("keylate tts", "6"), (r => [r.content, r.tts, r.flags])(rest("keylate tts", { tts: true, flags: 4096 }, "6"))], ["", ["***late tts", true, 4096]]);
+check("cancelled at Enter, then sent: the same", [C.preSend("veto tts", "6"), C.preSend("teh tts again", "6"), (r => [r.tts, r.flags])(rest("teh tts again", { tts: true, flags: 4096 }, "6"))], ["CANCEL", "", [true, 4096]]);
+dc.xlate = 0;
+check("an answer from Enter used on the request: tts and @silent stay, asked once", [C.preSend("xlate tts", "6"), (r => [r.content, r.tts, r.flags])(rest("xlate tts", { tts: true, flags: 4096 }, "6")), dc.xlate], ["", ["translated tts", true, 4096], 1]);
+
+// ---- what only the request knows, read after an await -------------------------------------------
+reset();
+check("a protecting listener looks at the files after an await: kept in the box meanwhile", C.preSend("fguard pic", "7"), "HOLD");
+gates.fg.ok(); await settled();
+check("... it saw none (Enter can't know them): checked", [dc.fguard.saw.at(-1), toasts.some(t => /press Enter/.test(t))], [false, true]);
+dc.fguard.gate = false;
+check("... sent without files: its answer stands, not asked again", [C.preSend("fguard pic", "7"), rest("fguard pic", undefined, "7").content, dc.fguard.calls], ["", "fguard pic", 1]);
+dc.fguard.gate = true; C.preSend("fguard pic2", "7"); gates.fg.ok(); await settled();
+dc.fguard.gate = false;
+const fgBefore = dc.fguard.calls;
+C.preSend("fguard pic2", "7");
+logs.length = 0;
+rest("fguard pic2", { attachments: [{ id: "0", filename: "a.png" }] }, "7");
+check("... sent with files: asked again on the request, on the real ones (an answer about none doesn't count)", [dc.fguard.calls - fgBefore, dc.fguard.saw.at(-1)], [1, true]);
+check("... its cancel there is logged (this host can't stop a request)", logs.some(([l, t]) => /FileGuard/.test(t)), true);
+dc.fguard.gate = true;
+
+reset();
+dc.phase = "enter";
+check("an ordinary listener that answers on the request: asked at Enter", [C.preSend("lateatt x", "8"), dc.late.calls], ["", 1]);
+await settled();
+dc.phase = "request";
+check("... it looks at the files after an await, on the request: the real ones, asked once", [rest("lateatt x", { attachments: [{ id: "0", filename: "a.png" }] }, "8").content, dc.late.saw, dc.late.calls], ["lateatt x [files]", [true], 1]);
+dc.phase = "enter"; dc.late.saw.length = 0;
+C.preSend("lateatt y", "8"); await settled(); dc.phase = "request";
+check("... without files: the same, once", [rest("lateatt y", undefined, "8").content, dc.late.saw, dc.late.calls], ["lateatt y [none]", [false], 2]);
+dc.phase = "enter"; dc.late.reject = true;
+C.preSend("lateatt z", "8"); await settled(); dc.phase = "request";
+check("... failing there: its changes dropped, the message sent, asked once", [rest("lateatt z", undefined, "8").content, dc.late.calls], ["lateatt z", 3]);
+dc.phase = "enter"; dc.late.reject = false;
+{
+    let unhandled = 0;
+    const count = () => { unhandled++; };
+    process.on("unhandledRejection", count);
+    C.preSend("rejects", "9");
+    await settled(10);
+    process.off("unhandledRejection", count);
+    check("a real promise that fails after looking at the files: no unhandled rejection", unhandled, 0);
 }
 
 // ---- the core cut preSend off (over its time): kept in the box only with a protecting listener --
