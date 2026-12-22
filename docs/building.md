@@ -73,6 +73,14 @@ runtime\build.cmd x64-detours  x64 with the ARM64 hook layer: runtime\out\x64-de
   install and answers "not available" until it is ported. Plugins' `native.cpp` (patches and
   helpers) stays off entirely ("native plugin code off"). The ports start from the macOS arm64
   ones in `runtime/platform/mac/`.
+- **Ported hooks.** `runtime/platform/win_arm64/` holds the ports, starting with the gateway
+  (`gateway_arm64.cpp`, from `platform/mac/gateway_mac.cpp`). Their call and hook thunks
+  (`abi_arm64.asm`, assembled with `armasm64`: a result pointer goes to x8, the arguments from x0)
+  let the detours keep the Windows shape. `CINDER_ARM64_HOOKS` chooses what they do: unset or
+  `off` installs nothing; `passthru` hooks the same functions, only forwards, and logs counts and
+  kinds ("arm64 passthru:" lines: event names, op numbers, lengths, result tags, never contents);
+  `on` is the full behaviour. Offsets come only from the map: a part whose field is missing turns
+  itself off.
 - **The patch map.** A win arm64 map's entry loader (`.vpload`, `patcher/winarm64_patch.py`)
   loads `vpcore.dll` from Discord's folder; see `docs/patch-maps.md`.
 - **Checking without the tools.** `x64-detours` builds the same sources with the ARM64 build's

@@ -55,6 +55,12 @@ if %HOOKS%==minhook (
 ) else (
   cl %CF% platform\win_arm64\minhook_detours.cpp %DT%\detours.cpp %DT%\modules.cpp %DT%\disasm.cpp %DT%\image.cpp %DT%\creatwth.cpp %DT%\disolx86.cpp %DT%\disolx64.cpp %DT%\disolia64.cpp %DT%\disolarm.cpp %DT%\disolarm64.cpp /Fo:%O%\obj\hooks\ >%O%\obj\hooks.log 2>&1 || (type %O%\obj\hooks.log & exit /b 1)
 )
+rem Windows ARM64's ported Phoenix hooks and their call thunks (armasm64: no inline assembly there)
+if /i "%MACHINE%"=="ARM64" (
+  mkdir %O%\obj\arm64
+  armasm64 -nologo platform\win_arm64\abi_arm64.asm -o %O%\obj\arm64\abi_arm64.obj >%O%\obj\arm64.log 2>&1 || (type %O%\obj\arm64.log & exit /b 1)
+  cl %CF% platform\win_arm64\abi_arm64.cpp platform\win_arm64\gateway_arm64.cpp /Fo:%O%\obj\arm64\ >>%O%\obj\arm64.log 2>&1 || (type %O%\obj\arm64.log & exit /b 1)
+)
 set OBJS=
 for /r %O%\obj %%f in (*.obj) do call set OBJS=%%OBJS%% "%%f"
 for %%f in (%O%\qjs\*.obj) do call set OBJS=%%OBJS%% "%%f"
