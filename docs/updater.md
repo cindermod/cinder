@@ -410,7 +410,8 @@ carries as `patcher/updater.py`. There is no watcher, so the launcher script doe
 - roll back: an install that fails (its exit status, a scan that fails, the wrong app/VERSION)
   puts `app.prev`, `linux.json` and the old launcher and menu entries back; the release is tried
   again after 30 minutes, 3 times, then given up for this Discord build (`cinder --status` says
-  so). An install cut short (`update.json` "applying", `update.lock` free) is put back at the
+  so). `--restart-for VERSION BUILD` (what a Restart button showed) tries at once, but only when
+  that is exactly the staged release, looked at under `update.lock`. An install cut short (`update.json` "applying", `update.lock` free) is put back at the
   next start the same way.
 - the launcher's `install.sh --check-update --gui` (a new Discord build) no longer installs a
   newer release on such an install: a build this Cinder supports lifts a pause and is rescanned,

@@ -1750,6 +1750,7 @@ def main():
     ap.add_argument("--update-check", action="store_true", help=argparse.SUPPRESS)   # the launcher, in the background
     ap.add_argument("--apply-staged", action="store_true", help=argparse.SUPPRESS)   # the launcher, before Discord
     ap.add_argument("--after-pid", type=int, help=argparse.SUPPRESS)                 # with --apply-staged: wait for it
+    ap.add_argument("--restart-for", nargs=2, metavar=("VERSION", "BUILD"), help=argparse.SUPPRESS)   # and: Restart was for this
     ap.add_argument("args", nargs="*", help="passed to Phoenix (after --)")
     a = ap.parse_args()
     if a.purge:
@@ -1783,7 +1784,7 @@ def main():
             return linux_update.want(root, me)
         if a.update_check:
             return linux_update.tick(root, me)
-        return linux_update.apply_staged(root, me, after_pid=a.after_pid)
+        return linux_update.apply_staged(root, me, after_pid=a.after_pid, restart_for=a.restart_for)
 
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
