@@ -5,19 +5,17 @@ const ROUTER = "modules/routing/router_utils.tsx";
 const SELECTED = "stores/SelectedChannelStore.tsx";
 
 export default cinder => {
-    let wanted = false, watching = false, last;
-    // Which channel is open, now and after each change.
+    let wanted = false, store, last;
+    // Which channel is open, now and after each change. null: none, or Discord hasn't loaded that part yet.
+    function tell() {
+        const id = store && store.getChannelId(), now = typeof id === "string" ? id : null;
+        if (now === last) return;
+        last = now;
+        cinder.post("selected", now);
+    }
     function watch() {
-        const store = cinder.value(cinder.find(SELECTED), "default");
-        if (!wanted || watching || !store) return;
-        watching = true;
-        const tell = () => {
-            const id = store.getChannelId();
-            if (id === last) return;
-            last = id;
-            cinder.post("selected", typeof id === "string" ? id : null);
-        };
-        store.addChangeListener(tell);
+        if (!wanted) return;
+        if (!store && (store = cinder.value(cinder.find(SELECTED), "default"))) store.addChangeListener(tell);
         tell();
     }
     return {
@@ -28,7 +26,7 @@ export default cinder => {
         },
         on: {
             go(path) { go(cinder, path); },
-            watch() { wanted = true; watch(); },
+            watch() { wanted = true; last = undefined; watch(); },
         },
     };
 };

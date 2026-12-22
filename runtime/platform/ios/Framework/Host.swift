@@ -162,6 +162,7 @@ public final class CinderHost: NSObject, @unchecked Sendable {
         }
         let link = JSValue(newObjectIn: context)!
         link.setValue(["platform": "ios", "arch": "arm64"], forProperty: "info")
+        if !Self.trial.isEmpty { link.setValue(Self.trial, forProperty: "trial") }
         let off = Set(crashes.offFeatures)
         for id in Bundled.info.features where !off.contains(id) {
             guard let type = NSClassFromString("CinderSystem_" + id.replacingOccurrences(of: ".", with: "_")) as? CinderFeature.Type else { continue }
@@ -292,6 +293,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// Whether something is named for the last crash. Then the older protection must not count it too. A
     /// Discord that hung until the user closed it isn't a crash here, and stays that one's to notice.
     @objc public var crashExplained: Bool { if case .suspect = crashes.verdict { return true } else { return false } }
+    /// Only in a test build of our own (tools/ios_package.py --try): features that aren't ready, and the plugins
+    /// they are tried with. It is in the Info.plist of the packaged app, so no other app has it.
+    private static let trial = Bundle.main.object(forInfoDictionaryKey: "CinderTry") as? [String: [String]] ?? [:]
+    @objc public var triedFeatures: [String] { Self.trial.keys.sorted() }
+
     /// Features that are off after a crash.
     @objc public var featuresOff: [String] { crashes.offFeatures }
 
