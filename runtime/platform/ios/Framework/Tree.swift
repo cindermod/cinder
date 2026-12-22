@@ -65,7 +65,7 @@ struct TreeView: View {
         HStack(spacing: 4) {
             ForEach(node.parts!.indices, id: \.self) { i in
                 if let words = node.parts![i].text {
-                    TreeView(node: TreeNode(t: "text", s: words, st: node.st), runtime: runtime)
+                    TreeView(node: TreeNode(t: "text", s: words, st: node.st, dir: nil, click: nil, c: nil), runtime: runtime)
                 } else if let image = node.parts![i].image {
                     Picture(address: image.url, width: image.width, height: image.height, radius: image.radius)
                 }
