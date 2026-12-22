@@ -1474,6 +1474,20 @@ bool cinder_js_message_author_name(uint64_t message_id, const std::string& name,
     return true;
 }
 
+// The colour of that name: plugins' userColor("author", { guildId, userId, name, colored }), colored:
+// Phoenix has a role colour for it. As above. rgb: 0xRRGGBB, -1 to keep Phoenix's, -2 author not known yet.
+bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb) {
+    if (!g_ctx || !g_mu.try_lock()) return false;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    std::string id = std::to_string(message_id);
+    json message = json::parse(msglog_message_json(id), nullptr, false);
+    if (!message.is_object()) message = {{"id", id}};
+    JsScope js(20);
+    std::string r = call_cinder("authorColor", {message.dump(), name, colored ? "1" : ""});
+    *rgb = r.empty() ? -1 : r == "\x01" ? -2 : (int32_t)strtol(r.c_str(), nullptr, 10);
+    return true;
+}
+
 // The name a server's channel list shows for a channel (ui/channel_list.cpp), while Phoenix draws:
 // never waits for the JS runtime (false when busy). out: "" keeps Phoenix's name.
 bool cinder_js_channel_list_name(uint64_t channel_id, const std::string& name, std::string& out) {

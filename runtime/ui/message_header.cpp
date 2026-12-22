@@ -26,12 +26,16 @@
 #include "MinHook.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "ui/name_contrast.h"
 #include "ui/native_page.h"
+#include "ui/themes.h"
 
 #include "core/log.h"
 uint32_t cinder_deco_gen();   // core/js.cpp: bumped when what decorators show changed
 bool cinder_js_message_decoration(uint64_t message_id, std::string& out);   // core/js.cpp
 bool cinder_js_message_author_name(uint64_t message_id, const std::string& name, std::string& out);   // core/js.cpp
+bool cinder_js_author_color(uint64_t message_id, const std::string& name, bool colored, int32_t* rgb);   // core/js.cpp
+void* modal_app();   // ui/modal.cpp
 
 namespace {
 
@@ -253,6 +257,67 @@ bool snowflake_like(u64 id) {
     return ms > 0 && ms < now + 86400000ull;
 }
 
+// ---- author colour -----------------------------------------------------------------------------
+// Plugins' userColor("author", ..). The producer's argument 4 points to the name's colour,
+//   { u8 set; f32 h, s, l, a at +4 }   (set 0: no role colour, the theme's is used)
+// which it only reads, once (0x5f0a0a2 on 2.0.101989). The hook passes a pointer to its own.
+// A name with a gradient (argument 6, a ready-made element) is drawn over it and keeps its colours.
+struct NameColor { uint8_t set, pad[3]; float h, s, l, a; };
+static_assert(sizeof(NameColor) == 20);
+constexpr const char* kColorBuilds[] = {"phoenix-2.0.101989"};   // where argument 4 was compared
+bool g_color_on = false;
+std::atomic<bool> g_color_failed{false};
+struct ColorEntry { int32_t rgb = -1; ULONGLONG at = 0; uint32_t gen = 0; };
+std::unordered_map<std::string, ColorEntry> g_colors;   // "id:colored:name" -> answer (under g_mu)
+
+int32_t author_color_for(u64 id, const std::string& name, bool colored) {
+    std::string key = std::to_string(id) + (colored ? ":1:" : ":0:") + name;
+    ULONGLONG now = GetTickCount64();
+    {
+        std::lock_guard<std::mutex> lk(g_mu);
+        auto it = g_colors.find(key);
+        if (it != g_colors.end() && now - it->second.at < kTtlMs && it->second.gen == cinder_deco_gen()) return it->second.rgb;
+    }
+    int32_t rgb = -1;
+    uint32_t gen = cinder_deco_gen();   // before asking: a change while JS answers asks again
+    bool asked = cinder_js_author_color(id, name, colored, &rgb);
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (rgb == -2) return -1;   // author not known yet: ask again next time
+    if (!asked) {
+        auto it = g_colors.find(key);
+        return it != g_colors.end() ? it->second.rgb : -1;
+    }
+    if (g_colors.size() >= kMaxCache) g_colors.clear();
+    g_colors[key] = {rgb, now, gen};
+    return rgb;
+}
+
+bool read_color(u64 p, NameColor* c) {
+    SEH_TRY { memcpy(c, (const void*)p, sizeof *c); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    if (c->set > 1) return false;
+    if (!c->set) return true;
+    for (float v : {c->h, c->s, c->l, c->a}) if (!(v >= 0.0f && v <= 1.0f)) return false;
+    return true;
+}
+
+// The colour a plugin gives this name, in *ours; false to keep Phoenix's.
+bool author_color(u64 id, const std::string& name, u64 arg, NameColor* ours) {
+    if (!g_color_on || g_color_failed) return false;
+    NameColor theirs;
+    if (arg < 0x10000 || !read_color(arg, &theirs)) {
+        g_color_failed = true;
+        vp_log("header: unexpected author colour layout, plugin author colours off");
+        return false;
+    }
+    int32_t rgb = author_color_for(id, name, theirs.set == 1);
+    if (rgb <= 0) return false;
+    NameHsl c = name_readable((uint32_t)rgb, themes_token(modal_app(), "chat-background-default", 0x323339ff) >> 8);
+    *ours = {1, {}, c.h, c.s, c.l, theirs.set ? theirs.a : 1.0f};
+    static std::atomic<int> logged{0};
+    if (logged.fetch_add(1) < 3) vp_log("header: author name of %llu coloured (%06x)", (unsigned long long)id, (unsigned)rgb);
+    return true;
+}
+
 u64 __fastcall name_hook(ARGS16) {
     if (g_name_failed || !snowflake_like(a1) || a2 < 0x10000 || !a3) return g_name_orig(PASS16);
     std::string name;
@@ -261,6 +326,8 @@ u64 __fastcall name_hook(ARGS16) {
         vp_log("header: unexpected author name layout, plugin author names off");
         return g_name_orig(PASS16);
     }
+    NameColor color;
+    if (author_color(a1, name, a4, &color)) a4 = (u64)&color;
     std::string ours = author_name_for(a1, name);
     if (ours.empty() || ours == name) return g_name_orig(PASS16);
     size_t size = (16 + ours.size() + 7) & ~(size_t)7;   // ArcInner<str>: two counters, then the bytes
@@ -289,6 +356,7 @@ bool message_author_name_install() {
     uint8_t* target = cinder_symbol_opt("header_author_name");
     if (!target) { vp_log("header: author name producer not found on this build, plugin author names off"); return false; }
     MH_STATUS st = MH_CreateHook(target, (void*)&name_hook, (void**)&g_name_orig);
+    for (const char* b : kColorBuilds) g_color_on |= strcmp(cinder_build(), b) == 0;
     if (st == MH_OK) st = MH_EnableHook(target);
     vp_log("header: author name hook @ +%#llx: %s", (unsigned long long)(target - exe), MH_StatusToString(st));
     return st == MH_OK;
