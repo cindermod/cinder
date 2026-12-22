@@ -115,6 +115,7 @@ EXPECTED = {
             "tray_icon_load": 0x9b5e0c4, "experiment_eval_bool": 0xc2859f0,
             "menu_user_build_guild": 0x1265530, "menu_user_build_members": 0x1265cd2,
             "menu_profile_actions_build": 0x14d54b0,
+            "composer_sticker_draft": 0x79b2ccc,
             "sound_play": 0x9b7c214, "sound_send": 0x9b7cc9d,
             "voice_sound_play": 0x9b7d674, "voice_sound_loop": 0x9b7bafc,
             "msg_image_link_hide": 0xe83e700, "msg_image_link_reply": 0xe83e830,
