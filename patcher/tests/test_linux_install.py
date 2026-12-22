@@ -212,6 +212,22 @@ def test_launcher_keeps_odd_paths_as_they_are():
         assert "linux.py --install" in open(launcher).read()   # how uninstall() knows the launcher
 
 
+def test_the_check_before_a_start_gets_the_data_folder():
+    """install.sh --check-update looks in $CINDER_DATA_DIR: in the default folder it would find no install
+    and check nothing when Cinder's data is elsewhere."""
+    if os.name == "nt":
+        return   # (runs the launcher with sh)
+    with temp_home() as h:
+        del os.environ["CINDER_DATA_DIR"]       # as for a start from the menu
+        data, out = os.path.join(h.home, "else where"), os.path.join(h.home, "out")
+        write(os.path.join(data, "install.sh"), f'echo "$CINDER_DATA_DIR" "$@" >>"{out}"\n')
+        ok = write(os.path.join(h.home, "true"), "#!/bin/sh\nexit 0\n", 0o755)
+        conf = {"python": ok, "cli": "linux.py", "phoenix": ok, "runtime": write(os.path.join(h.home, "libcinder.so"), ""),
+                "launcher": os.path.join(h.home, "bin", "cinder")}
+        subprocess.run(["sh", linux.write_launcher(conf, data)], capture_output=True, timeout=30)
+        assert open(out).read() == f"{data} --check-update --gui\n"
+
+
 def test_undo_keeps_what_it_could_not_undo():
     """installer-undo keeps the lines that failed (and uninstall keeps the backups they name);
     the ones that worked are gone from it."""

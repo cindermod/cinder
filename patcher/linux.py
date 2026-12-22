@@ -776,6 +776,7 @@ cli={cli}
 bin={phoenix}
 so={runtime}
 rt="$data/runtime"
+export CINDER_DATA_DIR="$data"   # for install.sh too: this folder may not be the default one
 case "${{1:-}}" in
    --status|--doctor|--rescan|--update|--uninstall|--purge|--help|-h) CINDER_DATA_DIR="$data" exec "$py" "$cli" "$@" ;;
 esac
