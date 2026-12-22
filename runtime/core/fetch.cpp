@@ -18,6 +18,8 @@ std::string narrow(const std::wstring& w) {
     return s;
 }
 
+bool set_option(HINTERNET h, DWORD option, DWORD value) { return WinHttpSetOption(h, option, &value, sizeof(value)); }
+
 FetchResult run(const std::string& method, const std::string& url,
                 const std::vector<std::pair<std::string, std::string>>& headers, const std::string& body, bool follow) {
     FetchResult r;
@@ -34,6 +36,16 @@ FetchResult run(const std::string& method, const std::string& url,
     HINTERNET s = WinHttpOpen(L"Cinder", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
     if (!s) { r.error = "WinHttpOpen failed"; return r; }
     WinHttpSetTimeouts(s, 10000, 10000, 15000, 30000);
+    // Windows 10's own default has older versions too, and an old Windows may not know TLS 1.3.
+    if (!set_option(s, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2 | WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_3) &&
+        !set_option(s, WINHTTP_OPTION_SECURE_PROTOCOLS, WINHTTP_FLAG_SECURE_PROTOCOL_TLS1_2)) {
+        WinHttpCloseHandle(s);
+        r.error = "could not ask for TLS 1.2";
+        return r;
+    }
+    // From https only to https. (WinHTTP's default as well; without it no redirect is followed.)
+    bool redirects = follow && fetch_can_follow(method, url, headers, body) &&
+                     set_option(s, WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_DISALLOW_HTTPS_TO_HTTP);
     HINTERNET c = WinHttpConnect(s, std::wstring(host, uc.dwHostNameLength).c_str(), uc.nPort, 0);
     HINTERNET q = c ? WinHttpOpenRequest(c, widen(method).c_str(), object.c_str(), nullptr, WINHTTP_NO_REFERER,
                                          WINHTTP_DEFAULT_ACCEPT_TYPES, uc.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
@@ -41,9 +53,8 @@ FetchResult run(const std::string& method, const std::string& url,
     if (q) {
         DWORD decomp = WINHTTP_DECOMPRESSION_FLAG_ALL;
         WinHttpSetOption(q, WINHTTP_OPTION_DECOMPRESSION, &decomp, sizeof(decomp));
-        if (!follow || !fetch_can_follow(method, url, headers, body)) {
-            DWORD off = WINHTTP_DISABLE_REDIRECTS;
-            if (!WinHttpSetOption(q, WINHTTP_OPTION_DISABLE_FEATURE, &off, sizeof(off))) {
+        if (!redirects) {
+            if (!set_option(q, WINHTTP_OPTION_DISABLE_FEATURE, WINHTTP_DISABLE_REDIRECTS)) {
                 WinHttpCloseHandle(q);
                 WinHttpCloseHandle(c);
                 WinHttpCloseHandle(s);
