@@ -1047,6 +1047,7 @@ function Supported([string]$Build) {
 
 function Phoenix-Offers {
     $offers = @()
+    $script:WrongAnswers = @()   # the channels Discord answered for with a package of another one (never taken)
     $cdn = if ($script:Arch -eq 'x86_64') { 'x64' } else { 'arm64' }
     $d = $script:Man.discord.PSObject.Properties[$script:OsArch]
     if ($d -and $script:Side -eq 'stable') {   # the release's tested builds are stable's
@@ -1063,6 +1064,7 @@ function Phoenix-Offers {
         try { $j = (Get-Text "$($DiscordApi)?channel=$ch&platform=win&arch=$cdn") | ConvertFrom-Json } catch { Log "latest $ch`: $($_.Exception.Message)"; continue }
         $url = $j.full.url
         if (-not (Discord-UrlOk $url)) { Log "skipping $ch`: $url is not on Discord's package host"; continue }
+        if (($url -replace '^https://[^/]+') -notlike "/distro/phoenix/$ch/*") { Log "skipping $ch`: $url is not a package of this channel"; $script:WrongAnswers += $ch; continue }
         $v = ($j.full.host_version -join '.')
         if ($offers | Where-Object { $_.Url -eq $url }) { continue }
         $sup = Supported $v
@@ -1081,6 +1083,9 @@ function Choose-Phoenix {
     }
     if (-not $script:Phx) { Log-Or-Say "  Setup could not find Discord's new desktop app (Phoenix). Cinder can download it directly from Discord." }
     $offers = @(Phoenix-Offers)
+    if ($Channel -and $script:WrongAnswers -contains $Channel -and -not ($Channel -eq 'stable' -and $offers.Count)) {   # (stable has the release's tested build)
+        Fail "Discord's answer for its $Channel channel names a package of another channel. Nothing was changed. Try again later."
+    }
     if ($offers.Count -eq 0) { if ($script:Phx) { return }; Fail "Check your connection and try again. If no download appears, Discord may not offer its new app for $($script:OsArch) yet." }
     $labels = @($offers | ForEach-Object { 'Download ' + $_.Label })
     $labels += $(if ($script:Phx) { "Keep Phoenix $($script:PhxVersion)" } else { 'Cancel and install Discord yourself, then rerun this installer' })
@@ -1090,6 +1095,14 @@ function Choose-Phoenix {
     $ok = if ($Channel) { $offers | Where-Object { $_.Channel -eq $Channel } | Select-Object -First 1 }
         elseif ($pinOk) { $pinOk }
         else { $offers | Where-Object { $_.Supported } | Sort-Object { [version]$_.Version } -Descending | Select-Object -First 1 }
+    # A repair never goes back to an older build of the same channel by itself: the app that is there stays.
+    $same = $script:PhxChannel -eq $Channel -or ($Channel -eq 'stable' -and $script:PhxChannel -notin 'ptb', 'canary')
+    if ($Repair -and $ok -and $Channel -and $same -and $script:PhxVersion -and [version]$ok.Version -lt [version]$script:PhxVersion) {
+        $ok = $null
+        if (-not (Supported $script:PhxVersion)) {
+            Say "  Cinder $($script:Release) does not support Discord $($script:PhxVersion) yet. It stays, because the other build is older. To go back to it, run this installer without -Yes and choose it."
+        }
+    }
     if ($Update -and -not $Channel) {
         # -Update moves Cinder's own Phoenix to the pinned build when that is newer (Do-Install
         # calls this only then); never to an untested build.
