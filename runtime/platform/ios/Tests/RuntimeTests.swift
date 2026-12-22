@@ -77,6 +77,22 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(saved, ["plugins": ["SendTimestamps": ["enabled": true]]])
     }
 
+    /// What the two versions of build.mjs say about a plugin.
+    func testBothFormsOfAPlugin() throws {
+        func plugin(_ more: String) throws -> Bundled.Plugin {
+            try JSONDecoder().decode(Bundled.Plugin.self, from: Data(#"{"folder":"a","name":"A","description":"","authors":[],"enabledByDefault":false,"required":false,"hidden":false,\#(more)}"#.utf8))
+        }
+        let before = try plugin(#""verdict":"hook","needs":["toast","hook.a"],"options":[{"key":"k","type":4,"description":"","choices":[{"label":"L","value":1}]}]"#)
+        let after = try plugin(#""needs":["toast",["menu.user","menu.guild"]],"options":[{"key":"k","type":4,"description":"","options":[{"label":"L","value":1}]}]"#)
+        XCTAssertEqual([before.isShipped, after.isShipped], [true, true])
+        XCTAssertEqual(before.needs?.map(\.oneOf), [["toast"], ["hook.a"]])
+        XCTAssertEqual(after.needs?.map(\.oneOf), [["toast"], ["menu.user", "menu.guild"]])
+        XCTAssertEqual([before, after].map { $0.options[0].values.map(\.label) }, [["L"], ["L"]])
+        XCTAssertFalse(try plugin(#""verdict":"no","options":[]"#).isShipped)
+        XCTAssertFalse(try plugin(#""verdict":"ask","options":[]"#).isShipped)
+        XCTAssertFalse(try plugin(#""leftOut":"It is for a keyboard.","options":[]"#).isShipped)
+    }
+
     // MARK: messages, from the plugins' normal files
 
     func testMessagesFollowSettings() async throws {
@@ -187,12 +203,12 @@ final class RuntimeTests: XCTestCase {
         let host = CinderHost(defaults: try defaults()), start = Date()
         XCTAssertEqual(host.evaluate("typeof __phone"), "object")
         print("MEASURE start of the runtime: \(Int(Date().timeIntervalSince(start) * 1000)) ms")
-        let shipped = Bundled.info.plugins.filter { ["as-is", "hook"].contains($0.verdict) }
+        let shipped = Bundled.info.plugins.filter(\.isShipped)
         XCTAssertGreaterThan(shipped.count, 90)
         for plugin in shipped {
             XCTAssertEqual(host.evaluate("__phone.load('plugin:\(plugin.folder)'); String(__cinder.plugins.some(p => p.name === '\(plugin.name)'))"), "true", plugin.name)
         }
-        XCTAssertTrue(Bundled.info.plugins.allSatisfy { ["as-is", "hook"].contains($0.verdict) || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
+        XCTAssertTrue(Bundled.info.plugins.allSatisfy { $0.isShipped || Bundled.source("plugin:" + $0.folder) == nil }, "what is left out isn't in the app")
     }
 
     /// What the runtime sends reaches the client, and one that is over gets nothing more.

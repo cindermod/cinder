@@ -105,7 +105,7 @@ export async function runtime(only) {
         const guarded = JSON.stringify(protects(plugin));
         if (guarded !== JSON.stringify(plugins[folder].protects)) throw new Error(`plugins.json: ${folder} needs "protects": ${guarded}`);
         // Saves lists or data of its own, which stay when it is switched off. Its page says so.
-        const keeps = plugins[folder].keeps || modules[`plugin:${folder}`].includes('"@api/DataStore"')
+        const keeps = plugin.keepsData || modules[`plugin:${folder}`].includes('"@api/DataStore"')
             || Object.values(plugin.settings?.def ?? {}).some(d => d.type === 7) || undefined;   // OptionType.CUSTOM
         // What can never run here isn't shipped.
         if (verdict === "no" || verdict === "ask") delete modules[`plugin:${folder}`];
