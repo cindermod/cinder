@@ -21,10 +21,20 @@ Quit Discord completely first, also in the tray. Else the command only brings th
 
 - **Linux:** `cinder --status` shows a line `Discord` with the path of Discord's own program. Start that file.
 
-**Discord's usual shortcut is not a way out in Replace mode,** and Replace is what the Windows installer sets up unless you choose otherwise: there it
-starts Cinder, and so do `discord://` links and, on Linux, the command `discord`. Only if you installed Cinder **alongside** does it open Discord without Cinder.
+**Discord's usual shortcut is only a way out if Cinder is installed alongside it.** In Replace mode it starts Cinder, and so do
+`discord://` links and, on Linux, the command `discord`. Which one you have depends on how you installed it:
 
-To stay without Cinder, run the installer again and choose Alongside, or uninstall Cinder. Both put the shortcut back.
+| Installed with | Discord's usual shortcut |
+|---|---|
+| Windows, `CinderInstaller.exe` (the window) | opens Discord without Cinder. Cinder has a shortcut of its own |
+| Windows, the PowerShell command, for normal Discord | starts Cinder (Replace), unless you chose `-Mode Alongside` |
+| Windows, the PowerShell command, for PTB or Canary | always opens Discord without Cinder |
+| Linux | starts Cinder if no other Discord was installed, else opens that Discord. `--mode` changes it |
+
+That is for a first install: a later one keeps what was chosen before, also from the window. If you aren't sure, use the
+command above: it works either way.
+
+To stay without Cinder, install it again with `-Mode Alongside` (Linux: `--mode alongside`), or uninstall it. Both put the shortcut back.
 Your settings stay ([install.md](install.md#modes)).
 
 ## Windows
