@@ -271,7 +271,10 @@ def test_the_folder_is_the_one_the_record_names(how, stays):
     for start in (False, True):
         if start:
             updater.clean_stages(h.paths)
-        assert listing(h) == ["0.15.0"] and updater.staged(h.paths, "0.15.0", "0.15.0+other" if stays else "0.15.0+def"), start
+        # (without a read of the record the replaced one stays beside it until the next start)
+        beside = [".old-0.15.0"] if how == "no read at all" and not start else []
+        assert sorted(listing(h)) == beside + ["0.15.0"], start
+        assert updater.staged(h.paths, "0.15.0", "0.15.0+other" if stays else "0.15.0+def"), start
         assert updater._digest(os.path.join(h.paths.stage("0.15.0"), "staged.json")) == h.state()["stage_sha256"], start
     # the next download goes in as usual, and only that one is left
     updater.stage(h.paths, w.manifest, TAG, w.open)
