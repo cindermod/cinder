@@ -80,8 +80,10 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
         [STYLES]: [() => ({ createStyles: styles => () => styles }), ["npm:slices"]],
         // The colour of a token in the theme of now. d.theme is "dark" or "light".
         "design/tokens/native/useToken.tsx": () => ({ useToken: t => { React.useState(0); return t && t.token ? `${self.theme}(${t.token})` : undefined; } }),
-        // react-native-svg reads SVG text. Nothing has used it yet; its neighbours must stay untouched.
-        "npm:svg": [() => ({ SvgAst: () => null, SvgXml: ({ xml, width, height }) => /^<svg [^]*<\/svg>$/.test(xml) ? jsx("Svg", { xml, width, height }) : null }),
+        // react-native-svg: parse reads SVG text, SvgAst draws it. Nothing has used it yet; its neighbours must
+        // stay untouched. d.parsed counts what was read.
+        "npm:svg": [() => ({ SvgAst: ({ ast, override }) => ast ? jsx("Svg", { xml: ast.xml, ...override }) : null,
+            parse(xml) { self.parsed.push(xml); if (!/^<svg [^]*<\/svg>$/.test(xml) || xml.includes("<broken")) throw Error("not SVG"); return { xml }; } }),
             ["b1", "b2", "b3", "b4", "b5", "b6", "npm:slices", "npm:react", "npm:jsx", "tags", "x"], "lazy"],
         "npm:not-svg": [() => { log.push(["loaded the wrong one"]); return {}; }, ["b1", "b2", "b3", "b4", "b5", "b6", "other", "npm:react", "npm:jsx", "tags", "x"], "lazy"],
         "design/components/Icon/native/BaseIconImage.tsx": () => ({ BaseIconImage: host("IconImage") }),
@@ -228,7 +230,7 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
     for (const p of lazy) { const f = files[p]; files[p] = [Array.isArray(f) ? f[0] : f, Array.isArray(f) ? f[1] : [], "lazy"]; }
 
     const self = {
-        files, log, sheets, channels: {}, selected: undefined, developer: true, theme: "dark", roleSheet: "RoleItem", appState: null,
+        files, log, sheets, channels: {}, selected: undefined, developer: true, theme: "dark", parsed: [], roleSheet: "RoleItem", appState: null,
         async show(phone, path, props, key = path) {
             await actions.openLazy(Promise.resolve(phone.discord.r(path)), key, props);
             await phone.settle();
