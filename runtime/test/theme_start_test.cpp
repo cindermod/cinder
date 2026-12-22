@@ -51,14 +51,21 @@ uint8_t* cinder_symbol_opt(const char* n) {
     return s == "theme_current" ? (uint8_t*)&fake_current : s == "theme_resolve" ? (uint8_t*)&fake_resolve : s == "theme_rebuild_derived" ? (uint8_t*)&fake_rebuild :
            s == "app_refresh_windows" ? (uint8_t*)&fake_refresh : s == "theme_builtin" ? (uint8_t*)&fake_builtin : s == "theme_tokens_json" ? (uint8_t*)g_blob.data() : nullptr;
 }
-int64_t cinder_field_opt(const char*, int64_t absent) { return absent; }
+static bool g_field = true;
+int64_t cinder_field_opt(const char*, int64_t absent) { return g_field ? 0xc24 : absent; }
 nlohmann::json cinder_setting(const char*, const char*) { return nullptr; }
 bool cinder_setting_set(const char*, const char*, const nlohmann::json&) { return true; }
 std::wstring native_page_cinder_dir() { return {}; }
 void native_page_request_redraw() {}
 static Resolve g_detour = nullptr;
-MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) { g_detour = (Resolve)detour; *orig = target; return MH_OK; }
-MH_STATUS WINAPI MH_EnableHook(LPVOID) { return MH_OK; }
+static int g_hooks = 0;
+MH_STATUS WINAPI MH_CreateHook(LPVOID target, LPVOID detour, LPVOID* orig) { g_hooks++; g_detour = (Resolve)detour; *orig = target; return MH_OK; }
+static bool g_early = false;
+MH_STATUS WINAPI MH_EnableHook(LPVOID) {
+    uint64_t out[5] = {};
+    if (g_early) g_detour(out, (uint8_t*)&g_mana);
+    return MH_OK;
+}
 const char* WINAPI MH_StatusToString(MH_STATUS) { return ""; }
 static bool g_window = true;
 static std::vector<std::function<void(const void*, void*, void*)>> g_queue;
@@ -67,16 +74,17 @@ bool modal_run_ui(std::function<void(const void*, void*, void*)> fn) { if (g_win
 // ---- the test
 constexpr int kColor = 7, kMention = 60;   // two colours' places
 constexpr uint32_t kMine = 0x112233ff;
+static uint32_t own(int b, int i) { return 0x40000000u | (uint32_t)(b << 20 | i << 8) | 0xff; }
 static int g_app = 0;
 static void reset(const char* name, bool gradient, bool theme_on) {
     g_case = name;
     g_tables.clear(); g_tokens.clear(); g_token_idx.clear(); g_header.clear(); g_plugin_over.clear();
-    g_screen = nullptr; g_ready = false; g_start = S_LOOK; g_builtins_done = false; g_detour = nullptr; g_resolve_orig = nullptr;
+    g_screen = nullptr; g_ready = false; g_start = S_LOOK; g_builtins_done = false; g_sure = 0; g_field = true; g_hooks = 0; g_detour = nullptr; g_resolve_orig = nullptr;
     for (auto& t : mention_color::g_theme) t = 0;
     g_log.clear(); g_queue.clear(); g_rebuilds = g_refreshes = 0; g_window = true; g_gradient = gradient; g_now += 100000;
     memset(g_arcs, 0, sizeof g_arcs);
     for (int b = 0; b < 4; b++) {
-        for (int i = 0; i < 200; i++) ((uint32_t*)(g_defs[b].b + 0x60))[i] = 0x40000000u | (uint32_t)(b << 20 | i << 8) | 0xff;
+        for (int i = 0; i < 200; i++) ((uint32_t*)(g_defs[b].b + 0x60))[i] = own(b, i);
         g_defs[b].b[0xc24] = (uint8_t)b;
     }
     g_mana = {0, g_defs[3].b, 0, nullptr};   // "darker"
@@ -99,8 +107,8 @@ int main() {
     for (int i = 0; i < 200; i++) {
         char b[80];
         // sorted: a-000 ... , with the mentions' name in its place
-        if (i == kMention) snprintf(b, sizeof b, "%s\"mention-foreground\": \"#cdd7ffff\"", ", ");
-        else snprintf(b, sizeof b, "%s\"%c-%03d\": \"#010203ff\"", i ? ", " : "", i < kMention ? 'a' : 'n', i);
+        if (i == kMention) snprintf(b, sizeof b, ", \"mention-foreground\": \"#%08x\"", own(0, i));
+        else snprintf(b, sizeof b, "%s\"%c-%03d\": \"#%06x\"", i ? ", " : "", i < kMention ? 'a' : 'n', i, own(0, i) >> 8);
         g_blob += b;
     }
     g_blob += "}}";
@@ -168,6 +176,79 @@ int main() {
     g_mana.def = g_defs[1].b;   // light: the colours above are for dark ones
     discord(); init(); frame(); between_frames();
     check(shown(kColor) != kMine && g_rebuilds == 0, "a theme for dark leaves light alone");
+
+    // What Cinder doesn't know for sure it doesn't write to: nothing changes, no repaint, and the log says why, once.
+    static Def before[4];
+    auto keep = [&] { memcpy(before, g_defs, sizeof before); };
+    auto same = [&] { return !memcmp(before, g_defs, sizeof before); };
+    auto run = [&](bool hook_first) {
+        if (!hook_first) discord();
+        themes_init(nullptr);
+        if (hook_first) discord();
+        for (int i = 0; i < 3; i++) { frame(); between_frames(); g_now += 5000; }
+        themes_apply(&g_app);
+        discord();
+    };
+    auto off = [&] {
+        check(same() && shown(kColor) != kMine && g_rebuilds == 0 && !themes_ready(), "themes are off");
+        check(logged("aren't where they are expected") == 1 && logged("written now") == 0, "the log says so, once");
+    };
+    for (bool field : {true, false})   // without the field, as the maps for Linux are
+        for (bool hook_first : {false, true})
+            for (bool gradient : {false, true}) {
+                reset(field ? "the table lies four bytes further on" : "the table lies four bytes further on, no field", gradient, true);
+                g_field = field;
+                for (auto& d : g_defs) memmove(d.b + 0x64, d.b + 0x60, 199 * 4);
+                keep(); run(hook_first); off();
+
+                reset(field ? "a theme's id lies elsewhere" : "a theme's id lies elsewhere, no field", gradient, true);
+                g_field = field;
+                g_defs[2].b[0xc24] = 9;
+                keep(); run(hook_first); off();
+            }
+    reset("no field, but all is where it was", false, true);
+    g_field = false;
+    discord(); init(); frame(); between_frames();
+    check(themes_ready() && shown(kColor) == kMine && g_rebuilds == 1, "themes work");
+    reset("a hook that finds it out before the start is over", false, true);
+    g_defs[1].b[0xc24] = 0;
+    g_early = true;
+    check(!themes_init(nullptr) && !themes_ready(), "themes stay off");
+    g_early = false;
+
+    reset("a few of the dark theme's colours are others", false, true);
+    for (int i = 100; i < 115; i++) ((uint32_t*)(g_defs[0].b + 0x60))[i] ^= 0x01010100;
+    discord(); init(); frame(); between_frames();
+    check(shown(kColor) == kMine && g_rebuilds == 1, "that is all right");
+
+    reset("tag 0, but none of the built-in tables", false, true);
+    static uint32_t foreign[200];
+    memset(foreign, 0x55, sizeof foreign);
+    discord();
+    g_mana.table = (uint8_t*)foreign;
+    init();
+    for (int i = 0; i < 3; i++) { frame(); between_frames(); g_now += 5000; }
+    bool touched = false;
+    for (uint32_t v : foreign) touched |= v != 0x55555555;
+    check(!touched && g_rebuilds == 0 && g_queue.empty(), "not written, no repaint");
+    check(logged("can't be written") == 1 && logged("written now") == 0 && logged("start:") == 1, "the log says so, once");
+    check(!mention_color::g_theme[0], "nor is a mention's colour taken from it");
+
+    reset("a table that can only be read", true, true);
+    discord();
+    auto* page = (Held*)VirtualAlloc(nullptr, sizeof(Held), MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    memcpy(page, (void*)g_mana.table, sizeof(Held));
+    DWORD was;
+    VirtualProtect(page, sizeof(Held), PAGE_READONLY, &was);
+    g_mana.table = (uint8_t*)page;
+    init();
+    for (int i = 0; i < 3; i++) { frame(); between_frames(); g_now += 5000; }
+    check(shown(kColor) != kMine && g_rebuilds == 0 && logged("can't be written") == 1 && logged("written now") == 0, "no repaint, and the log is right");
+    check(mention_color::g_theme[0] >> 8 == shown(kMention) >> 8, "it can still be read");
+
+    reset("started twice", false, true);
+    init(); init();
+    check(g_hooks == 1 && logged("themes: ready") == 1, "the second does nothing");
 
     printf("theme_start_test: %d checks, %d failed\n", g_checks, g_failed);
     return g_failed != 0;

@@ -348,7 +348,8 @@ void drain() {
                         else modal_requeue_open(g_requests, requeued, std::move(r));
                         retry_soon();
                     } else {
-                        vp_log("modal: UI request dropped (no workspace handle yet)");
+                        static bool said = false;
+                        if (!said) { said = true; vp_log("modal: UI request dropped (no workspace handle yet)"); }
                         if (!r.fn) closed_unopened(r.key);
                     }
                     continue;

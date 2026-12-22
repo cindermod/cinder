@@ -48,6 +48,8 @@ constexpr size_t kTableOff = 0x60;     // ThemeDef: colour table
 // ThemeDef: built-in id, one byte behind the table. It moves when Discord adds colours (0xc54 from
 // 2.0.102086 on, with 764 of them), so the map says where it is: field theme_def_id.
 size_t g_id_off = 0xc24;
+uint32_t* g_builtin[kBases];           // the built-in themes' tables, once tables_sure() found them
+int g_sure = 0;                        // tables_sure's answer: 1 yes, -1 no, 0 not asked yet
 const char* const kBaseNames[kBases] = {"dark", "light", "midnight", "darker"};
 
 std::atomic<bool> g_ready{false};
@@ -505,11 +507,49 @@ void load_all() {
 
 uint32_t* table_of(uint64_t tag, uint8_t* p) { return theme_table::at(tag, p, kTableOff); }
 
-// Restores what we changed in a table, then writes the base's current overrides (g_mu held).
-void patch_table(uint32_t* t, int base) {
-    if (!t || base < 0 || base >= kBases || g_tokens.empty()) return;
+uint32_t read_at(const uint32_t* t, size_t i) {
+    SEH_TRY { return t[i]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+}
+int id_at(const uint8_t* def) {
+    SEH_TRY { return def[g_id_off]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return -1; }
+}
+// Built-in theme b's definition; null on a fault. A function of its own so that the loops over
+// them do not run across the guard (core/seh.h).
+uint8_t* builtin_def(int b) {
+    SEH_TRY { return ((Builtin)g_fn[T_BUILTIN])(b); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+}
+
+// Asked before anything is written (g_mu held): whether the built-in themes are laid out as this file thinks. Each has
+// its id where it is looked for, and the dark one has the colours that Discord's theme file gives for it. Otherwise the
+// tables lie elsewhere on this build, and themes stay off.
+bool tables_sure() {
+    if (g_sure) return g_sure > 0;
+    size_t n = g_tokens.size(), same = 0;
+    int ids = 0;
+    for (int b = 0; b < kBases; b++) {
+        uint8_t* def = builtin_def(b);
+        g_builtin[b] = def ? (uint32_t*)(def + kTableOff) : nullptr;
+        ids += def && id_at(def) == b;
+    }
+    // "#rrggbb" in the file is ff behind it in the table. A few may differ: nearly all have to be right.
+    if (g_builtin[0])
+        for (size_t i = 0; i < n; i++) {
+            uint32_t v = read_at(g_builtin[0], i);
+            same += v == g_dark[i] || v == (g_dark[i] << 8 | 0xff);
+        }
+    g_sure = n && ids == kBases && same * 10 >= n * 9 ? 1 : -1;
+    if (g_sure < 0) {
+        g_ready = false;
+        vp_log("themes: the colour tables aren't where they are expected (%zu of %zu colours, %d of %d ids), themes off", same, n, ids, kBases);
+    }
+    return g_sure > 0;
+}
+
+// Restores what we changed in a table, then writes the base's current overrides (g_mu held). False: nothing written.
+bool patch_table(uint32_t* t, int base) {
+    if (!t || g_sure <= 0 || base < 0 || base >= kBases || g_tokens.empty()) return false;
     size_t n = g_tokens.size();
-    if (!theme_table::writable(t, n * 4)) return;   // checked memory: plain writes from here on
+    if (!theme_table::writable(t, n * 4)) return false;   // checked memory: plain writes from here on
     {
         auto it = g_tables.find(t);
         if (it != g_tables.end()) {
@@ -525,14 +565,18 @@ void patch_table(uint32_t* t, int base) {
             t[idx] = rgba;
         }
     }
+    return true;
 }
 
 // The table behind a handle, ready to be written to: kept alive the first time (g_tables remembers
 // it). Null when that isn't possible: Phoenix could free such a table while we still know its address.
+// Tag 0 is a built-in theme's table and nothing else.
 uint32_t* live_table(uint64_t tag, uint8_t* p) {
     uint32_t* t = table_of(tag, p);
-    if (!t || tag == 0 || g_tables.count(t)) return t;
-    if (theme_table::pin(tag, p, kTableOff, g_tokens.size() * 4)) return t;
+    if (!t || g_tables.count(t)) return t;
+    if (tag == 0) {
+        if (std::find(std::begin(g_builtin), std::end(g_builtin), t) != std::end(g_builtin)) return t;
+    } else if (theme_table::pin(tag, p, kTableOff, g_tokens.size() * 4)) return t;
     static bool said = false;   // g_mu held
     if (!said) { said = true; vp_log("themes: the current theme's colours aren't where they are expected, left as they are"); }
     return nullptr;
@@ -540,9 +584,6 @@ uint32_t* live_table(uint64_t tag, uint8_t* p) {
 
 // Tells who looks for mentions and role headers what colour they have in the theme's table now (g_mu held). t can be a table that isn't
 // kept, right after Phoenix made it.
-uint32_t read_at(const uint32_t* t, size_t i) {
-    SEH_TRY { return t[i]; } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return 0; }
-}
 void tell_colors(const uint32_t* t) {
     if (t && g_mention >= 0) mention_color::theme(read_at(t, (size_t)g_mention));
     header_color::theme_changed();
@@ -565,15 +606,8 @@ int base_of_theme(uint8_t* theme) {
     }
 }
 
-// Built-in theme b's definition; null on a fault. A function of its own so that the loop in
-// patch_builtins does not run across the guard (core/seh.h).
-uint8_t* builtin_def(int b) {
-    SEH_TRY { return ((Builtin)g_fn[T_BUILTIN])(b); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
-}
-
 void patch_builtins() {
-    for (int b = 0; b < kBases; b++)
-        if (uint8_t* def = builtin_def(b)) patch_table((uint32_t*)(def + kTableOff), b);
+    for (int b = 0; b < kBases; b++) patch_table(g_builtin[b], b);
 }
 
 // Phoenix resolves a theme into its live table on every theme change (base, gradient, contrast,
@@ -583,13 +617,14 @@ bool g_builtins_done = false;
 uint64_t* __fastcall hook_resolve(uint64_t* out, uint8_t* theme) {
     uint64_t* r = g_resolve_orig(out, theme);
     std::lock_guard<std::mutex> lk(g_mu);
+    if (!tables_sure()) return r;
     if (!g_builtins_done) { g_builtins_done = true; patch_builtins(); }
     if (!r) return r;
     int base = base_of_theme(theme);
     g_last_base = base;
     g_screen = live_table(r[0], (uint8_t*)r[1]);
     patch_table(g_screen, base);
-    tell_colors(g_screen ? g_screen : table_of(r[0], (uint8_t*)r[1]));
+    tell_colors(g_screen ? g_screen : r[0] ? table_of(r[0], (uint8_t*)r[1]) : nullptr);
     return r;
 }
 
@@ -620,6 +655,7 @@ bool repaint(void* app) {
 std::wstring themes_dir() { return native_page_cinder_dir() + L"\\themes"; }
 
 bool themes_init(uint8_t* /*exe*/) {
+    if (g_ready) return true;
     for (int i = 0; i < T_COUNT; i++) {
         g_fn[i] = cinder_symbol_opt(kFns[i]);
         if (!g_fn[i]) { vp_log("themes: %s not found on this build, themes off", kFns[i]); return false; }
@@ -633,9 +669,8 @@ bool themes_init(uint8_t* /*exe*/) {
         for (auto& t : g_tokens) if (t.find("mention") != std::string::npos) like += " " + t;
         vp_log("themes: no colour for mentions known, only:%s", like.c_str());
     }
-    // A map without the field is from a finder that did not know it yet: 0xc24 was right on every
-    // build with 752 colours. With more of them it lies inside the table, and a colour would be
-    // taken for the id.
+    // A map without the field is from a finder that did not know it yet (Linux): then 0xc24, which was right on every
+    // build with 752 colours. tables_sure() proves the place, whichever it is, before anything is written.
     int64_t id_off = cinder_field_opt("theme_def_id", 0xc24);
     if (id_off < (int64_t)(kTableOff + 4 * g_tokens.size()) || id_off > 0x4000) {
         vp_log("themes: %zu colours do not fit before the theme's id at %#llx, themes off", g_tokens.size(), (unsigned long long)id_off);
@@ -649,6 +684,8 @@ bool themes_init(uint8_t* /*exe*/) {
     size_t n = 0;
     for (auto& t : g_themes) n += t.enabled;
     vp_log("themes: ready, %zu tokens, %zu theme files, %zu enabled", g_tokens.size(), g_themes.size(), n);
+    std::lock_guard<std::mutex> lk(g_mu);
+    if (g_sure < 0) return false;   // the hook ran already and found them elsewhere
     g_ready = true;
     return true;
 }
@@ -707,6 +744,7 @@ void themes_first_frame(void* app) {
             vp_log("themes: start: the current theme can't be read");
             return;
         }
+        if (!tables_sure()) return;
         int base = base_of_theme(theme);
         if (g_tables.count(t)) {
             g_start = S_DONE;
@@ -719,9 +757,13 @@ void themes_first_frame(void* app) {
         patch_builtins();
         g_last_base = base;
         g_screen = live_table(tag, p);
-        patch_table(g_screen, base);
-        tell_colors(g_screen ? g_screen : t);
-        g_start = g_over[base].empty() ? S_DONE : S_REPAINT;
+        bool written = patch_table(g_screen, base);
+        tell_colors(g_screen ? g_screen : tag ? t : nullptr);
+        g_start = written && !g_over[base].empty() ? S_REPAINT : S_DONE;
+        if (!written) {
+            vp_log("themes: start: Discord made its theme before the hook, and its colours can't be written");
+            return;
+        }
         vp_log("themes: start: Discord made its theme before the hook, %zu overrides written now", g_over[base].size());
         if (g_start == S_DONE) return;
     }
@@ -742,6 +784,7 @@ void themes_apply(void* app) {
     g_start = S_DONE;
     {
         std::lock_guard<std::mutex> lk(g_mu);
+        if (!tables_sure()) return;
         g_builtins_done = true;
         patch_builtins();
         for (auto& [t, p] : g_tables) patch_table(t, p.base);
@@ -751,7 +794,7 @@ void themes_apply(void* app) {
         if (theme) {
             g_screen = live_table(tag, p);
             patch_table(g_screen, base_of_theme(theme));
-            tell_colors(g_screen ? g_screen : table_of(tag, p));
+            tell_colors(g_screen ? g_screen : tag ? table_of(tag, p) : nullptr);
         } else {
             vp_log("themes: reading the current theme faulted");
         }
