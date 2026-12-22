@@ -980,7 +980,17 @@ stock() {{
 # Discord starts (then this script, rewritten, starts again); every 6 hours, or when the Updater page
 # asks, a check runs in the background.
 if [ -f "$data/update.json" ] && grep -Eq '"state": *"(staged|applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
-   CINDER_DATA_DIR="$data" "$py" "$cli" --apply-staged </dev/null >>"$data/launcher.log" 2>&1
+   # A crash just after app/ moved aside leaves the updater itself in app.prev/.
+   # Only this recovery call may use it. Scans, checks and user commands keep the configured CLI.
+   apply_cli="$cli"
+   if [ "$cli" = "$data/app/patcher/linux.py" ] && [ -f "$data/install.sh" ] &&
+      [ ! -e "$data/app" ] && [ ! -L "$data/app" ] &&
+      [ ! -L "$data/app.prev" ] && [ ! -L "$data/app.prev/patcher" ] &&
+      [ -f "$data/app.prev/patcher/linux.py" ] && [ ! -L "$data/app.prev/patcher/linux.py" ] &&
+      grep -Eq '"state": *"(applying|rollback-pending)"' "$data/update.json" 2>/dev/null; then
+      apply_cli="$data/app.prev/patcher/linux.py"
+   fi
+   CINDER_DATA_DIR="$data" "$py" "$apply_cli" --apply-staged </dev/null >>"$data/launcher.log" 2>&1
    [ $? = {relaunch} ] && [ -f "$0" ] && exec "$0" "$@"
 fi
 if [ -f "$data/install.sh" ] && {{ [ -f "$data/update-request.json" ] || [ -z "$(find "$data/update.json" -mmin -{check_mins} 2>/dev/null)" ]; }}; then
