@@ -310,6 +310,7 @@ GROUPS = [
         ("pending_home_total", "w", ""),
         ("message_requests_count", "w", ""),           # called, not hooked
         ("tray_icon_load", "w", ""),                   # noSystemBadge
+        ("experiment_eval_bool", "w", ""),             # core/experiments.cpp (pictureInPicture)
     ]),
     ("Detections (patcher only): must stay a constant false, see docs/detections.md", [
         ("client_mods_false", "w", ""),

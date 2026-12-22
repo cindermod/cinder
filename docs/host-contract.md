@@ -196,7 +196,9 @@ The runtime sees the same event. The host decides what the user does for it.
 1. `speech` as a host function, taken out of VcNarrator's C++.
 2. Cancelling a message on desktop.
 
-The menus already tell a host with `hostInfo` more than Phoenix's flat ones need: `messageMenu` and `navMenu` also say which submenus an item is in (`path`), its own label (`text`), and whether it is a switch, a choice or only text (`type`, `checked`, `plain`). An item that can't be read is left out alone. A picture in an element tree has its address (`img`) where the host has no `imageMarker`.
+The menus already tell a host with `hostInfo` more than Phoenix's flat ones need: `messageMenu` and `navMenu` also say which submenus an item is in (`path`), its own label (`text`), and whether it is a switch, a choice or only text (`type`, `checked`, `plain`). An item that can't be read is left out alone. An icon that a plugin draws is there as SVG text (`svg`).
+
+In an element tree such a host gets icons and pictures by themselves: `{ t: "text", s: label, icon: { name | svg, color, size } }`, and a box with `img`, the address. In SVG text every colour is `#000` and stands for the colour of the icon, except inside a `<mask>`. In React Native, `lib/picture.js` draws both kinds of icons, for every feature.
 
 ## How to add a host function
 
@@ -229,6 +231,7 @@ export default host => ({
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
 - `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `gaveUp` is taken.
 - `connected()` and `disconnected()` are explained above.
+- `onlySystem: true` says that no client brings this feature: without a system half it is `no` from the start (`files.pick`, `image.decode`).
 - `host.sendClient(...)` is `host.send` to the client even if the system side has the feature.
 - `host.later(n, convert)` passes on an answer that comes later (see `message.send.js`). `host.asking` is the client that asks, while a `from` function runs.
 - A client only copies what something listens to: `features/lib/wanted.js` sends it that list (see `gateway.events.js`). Code that several files share goes into a `lib` folder.
@@ -257,7 +260,7 @@ export default cinder => {
 - `cinder.ask(ms, name, ...args)` asks the runtime's half without holding up Discord: a promise for the answer, `null` when it failed, `undefined` when none came in time.
 - With `several: true`, `module` goes on after `ready()`, for a feature with more than one place.
 - **Discord loads most modules only when they are first used**, a sheet when it first opens. So choose a module that loads with the screen, or use `late: true`. `cinder.find(path)` gives the exports of a module that has loaded. `cinder.load(path, like)` loads one that hasn't, found by what it depends on; read its comment in `react-native/kernel.js` first.
-- What several features share is in `react-native/lib` and `features/lib` (files there are no features): `ui.js` has Discord's rows, sheets, text and icons, `menu.js` the entries of plugins in a menu, `tree.js` draws an element tree.
+- What several features share is in `react-native/lib` and `features/lib` (files there are no features): `ui.js` has Discord's rows, sheets, text and icons, `menu.js` the entries of plugins in a menu, `tree.js` draws an element tree, `picture.js` the icons of plugins, `colors.js` turns their colours into those of the theme.
 - `cinder.call(name, ...args)` asks the runtime's half and waits. `cinder.post(name, ...args)` doesn't wait: use it for everything that needs no answer.
 - An error here never reaches Discord. The feature goes on looking, and gives up after ten.
 
