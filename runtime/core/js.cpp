@@ -596,6 +596,15 @@ JSValue n_loading_quotes_platform(JSContext*, JSValueConst, int, JSValueConst*) 
     return JS_FALSE;
 #endif
 }
+// serverMenus(): whether this platform's Cinder can add to the menu of a server (ui/nav_menus.cpp; Windows
+// only for now).
+JSValue n_server_menus(JSContext*, JSValueConst, int, JSValueConst*) {
+#ifdef _WIN32
+    return JS_TRUE;
+#else
+    return JS_FALSE;
+#endif
+}
 JSValue n_notice_clear(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     double id = 0;
     if (argc > 0) JS_ToFloat64(ctx, &id, argv[0]);
@@ -934,6 +943,7 @@ void install_native() {
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
+        {"serverMenus", n_server_menus, 0},
         {"assetOverrides", n_asset_overrides, 1},
         {"assetOverridesPlatform", n_asset_overrides_platform, 0},
         {"loadingQuotes", n_loading_quotes, 1},
@@ -1467,6 +1477,14 @@ bool cinder_js_message_decoration(uint64_t message_id, std::string& out) {
     JsScope js(20);
     out = call_cinder("messageDecoration", {message.dump()});
     return true;
+}
+
+// A click on a channel in the channel list, from the UI thread (ui/channel_click.cpp); clicks: 0 for the
+// keyboard or a screen reader. True when a plugin's onChannelClick prevented it.
+bool cinder_js_channel_click(uint64_t channel_id, int clicks) {
+    if (!g_ctx) return false;
+    JsScope js(100);
+    return call_cinder("channelClick", {std::to_string(channel_id), std::to_string(clicks)}) == "true";
 }
 
 // Text sent from Phoenix's message box that starts with "/", from the UI thread (ui/composer.cpp).

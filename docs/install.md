@@ -143,7 +143,6 @@ WOW64); on macOS `sysctl hw.optional.arm64` sees through Rosetta.
 | (none) | (none) | Review the proposed Discord build and confirm the install. Linux can also offer to install missing prerequisites. See [Modes](#modes) for the shortcut defaults. |
 | `--update` | `-Update` | newest release, no questions; a Phoenix the script installed moves to the newest supported build (install.sh), or to the pinned build when that is newer than it (install.ps1: never to a build the release was not tested with) |
 | `--repair` | `-Repair` | reinstall the current release (keeps the mode unless `--mode` / `-Mode` switches it). install.ps1 keeps the Phoenix that is there: only `-Update` (to a newer pinned build) or `-Channel` downloads another. With no Phoenix there it downloads the pinned build and says so in one line first |
-
 | `--uninstall [--purge] [--keep-phoenix]` | `-Uninstall [-Purge] [-KeepPhoenix]` | remove Cinder and put back everything it changed |
 | `--check-update [--gui]` | `-CheckUpdate [-Gui]` | the Discord update gate (below) |
 | `--window` | | Linux: install in windows (zenity), no terminal: see "No terminal: cinder-setup.deb" |
@@ -256,7 +255,7 @@ handler before Cinder the `discord` key is removed.
 
 ## Downloading Phoenix
 
-`DOWNLOAD_PHOENIX_ALLOWED=1` (top of each script). When no Phoenix is installed, with `--channel`, or
+`DOWNLOAD_PHOENIX_ALLOWED=1` (`$DownloadPhoenixAllowed` in install.ps1, both at the top). When no Phoenix is installed, with `--channel`, or
 when a Phoenix the script installed is older than the tested pin, the script offers:
 
 1. the tested pin from our manifest (`discord.<os-arch>.pin` with url, size, SHA-256), and
@@ -272,12 +271,13 @@ after a brotli decoder:
   `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
   venv is `<data>/.brotli-venv`, not in the temp folder: on a `/tmp` mounted `noexec` its C extension
   would not load. Only that case needs `python3-venv`, and the Linux preflight asks for it only then,
-  also before `--check-update` downloads a Discord update.
+  also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
+  a real run would, and leaves Discord's package packed.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
   Windows PowerShell 5.1, so that last one is what most people get: install.ps1 downloads and
-  SHA-checks the Cinder zip *before* "Unpack and install Phoenix" (and `-CheckUpdate`'s Phoenix
+  SHA-checks the Cinder zip *before* the step "Set up Discord's new app" (and `-CheckUpdate`'s Phoenix
   update downloads it too, as its own step, when there is no other decoder), unpacks it into the temp
   folder, runs Cinder.exe from there and checks its exit code (stderr goes into the error message).
 
@@ -440,11 +440,11 @@ the draft and the `/dl` upload are published by hand.
    - macOS (on a Mac): `bash runtime/platform/mac/build.sh`, then `installer/mac/build.sh`. Gives
      `CinderInstaller-macos-arm64.zip` (the `.zip` build.sh writes next to `CinderInstaller.dmg`; the
      `.dmg` is not a release asset).
-   - Linux (from Ray's AI): `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
+   - Linux: `sh runtime/tools/build_linux_release.sh` (built for Phoenix's glibc
      floor; `--collect` refuses a `libcinder.so` that needs more) and `sh scanner/build_release.sh`
      (the static musl `cinder-scan`; `--collect` refuses a dynamically linked one). Both need docker.
-     Gives `cinder-linux-x86_64.tar.gz`. CI's `linux-runtime` job does the same on every push to main
-     and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
+     Gives `cinder-linux-x86_64.tar.gz`. CI's `linux-runtime` job does the same when it is started by hand
+     (Actions, ci, Run workflow) and keeps the bundle as the `cinder-linux-x86_64` artifact for 14 days:
      `gh run download <run id> -n cinder-linux-x86_64` (the run of the commit the other builds use).
 
    Copy the files into one folder outside the checkout on the Windows machine (`../rel/dist` below:
@@ -509,7 +509,7 @@ the draft and the `/dl` upload are published by hand.
 6. **Publish, by hand**:
    - Open the draft on GitHub, look over the files and notes, and publish it. Publishing creates the
      tag `v<version>` on the commit (`git fetch --tags` afterwards, so the next notes start there).
-     The website's download buttons use `releases/latest/download/<asset>` and follow it.
+     The website has no download button yet.
    - The one-line installers and Cinder's updater read only the `/dl` tree
      (https://cinder.inimi.dev/dl: `manifest.json` / `manifest.txt` and `<version>/`). Updating from
      GitHub's `releases/latest/download` links is not supported, so a release is not out for
@@ -540,8 +540,8 @@ pwsh -File install/tests/test_swap_recovery.ps1                                 
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
 
-`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
-logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
+`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, which
+it says with the size before it starts, and logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
 `CINDER_TEST_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
 `CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
 `CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step),
@@ -629,6 +629,7 @@ that once. Over ssh someone still has to click Allow on the Mac itself.
    when `%LOCALAPPDATA%\Cinder\install.json` exists.
 6. **Discord re-taking its entry points**: Discord's updater can recreate `Discord.lnk`, and stock
    Discord re-registers `discord://` to itself when it starts. `--repair` takes them over again. The
-   watcher only takes discord:// back from a Cinder build (not from stock Discord, which is the user
-   starting Discord itself); whether Phoenix on Linux re-registers its xdg handler from Cinder's copy
-   is not checked yet.
+   watcher takes discord:// back from a Cinder build and from stock Discord that Cinder started
+   itself (paused or falling back), not from one the user started. On Linux Phoenix rewrites its
+   handler entry at every start too: the runtime puts Cinder's back while it runs, and
+   `linux.py --relink` for 2 minutes after a start without Cinder.

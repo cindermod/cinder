@@ -60,6 +60,21 @@ ringtone events (those rings win). Restart before each step: Phoenix keeps its p
 4. Plugin off again: the normal ring.
 The log has `the ring is always a secret one` (or `always Snow Halation`) at startup.
 
+## VoiceChatDoubleClick
+**Not fully tested.** Passed in Windows Sandbox build 3 (`4ae81307`). Nobody tried Narrator (step 6) yet.
+
+Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
+1. Plugin off: one click on the voice channel joins. Leave it again.
+2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
+   clicks join. The same for the stage channel.
+3. While in that voice channel: one click opens its view, as with the plugin off.
+4. One click on a text channel opens it, two quick ones do nothing special.
+5. One click on voice channel A, then at once one on B: neither joins.
+6. Keyboard: move the focus to the voice channel (Tab, arrows) and press Enter: it joins at once. With
+   Narrator, its own click (Caps Lock + Enter) joins at once too.
+7. The row's buttons (chat, invite, settings) work with one click.
+The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
+
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the
@@ -150,6 +165,11 @@ Needs an account that talks to people it isn't friends with (a throwaway likely 
    opens the old account's DM.
 
 ## NoUnblockToJump
+
+**Not fully tested.** In the Windows Sandbox (`ea8050e1`), Discord started with the plugin, and it could
+be switched on and off. Nobody has jumped to a message of a blocked or ignored author yet, or looked
+whether that author is still blocked or ignored afterwards. That is what the steps below are for.
+
 Windows. Needs a second account you can block and ignore, with a message from it in a channel you
 can see, and a message from someone you haven't blocked as a control. Judge by what the jump does:
 the log line ("jumps answer allowed", once a session) comes from the first jump of any kind, so it
