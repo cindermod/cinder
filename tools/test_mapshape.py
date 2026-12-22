@@ -228,7 +228,8 @@ def test_an_address_belongs_to_its_place_in_the_file():
     assert _changed(lambda m, e: moved(e["krisp-host-check 4"], 0x100)) is None
     assert "header" in _changed(lambda m, e: e["krisp-host-check 4"].update(rva="0x100", offset="0x100"))
     assert _changed(lambda m, e: [moved(e[f"crash-reports-off {i}"], 0x4000000 - 0x2000100 + 0x1000000) for i in (0, 1)])           # over Discord's start
-    assert _changed(lambda m, e: [moved(e[f"crash-reports-off {i}"], 0x8FF1100 - 0x2000100) for i in (0, 1)])                       # over the signature
+    into_the_end = lambda by: _changed(lambda m, e: [moved(e[f"crash-reports-off {i}"], by - 0x2000100) for i in (0, 1)])           # noqa: E731
+    assert into_the_end(0x8FF11DB) is None and "behind the end" in into_the_end(0x8FF11DC)          # the second one ends where the file does
 
 
 def test_the_whole_header_change_or_none():
