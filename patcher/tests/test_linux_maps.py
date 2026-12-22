@@ -272,6 +272,98 @@ def test_a_map_after_an_internal_error_ends_the_retry():
         assert source(root) == MAP_SOURCE + " (supported)"
 
 
+WRONG = ("m2",)
+
+
+def revoked_world(t, monkeypatch, wrong=WRONG):
+    """A binary whose signed map, stored by an earlier Cinder, is revoked: m2 is at a wrong place in it."""
+    phoenix, cache = setup(t)
+    bad = linux_map(phoenix)
+    monkeypatch.setattr(mapapply, "REVOKED_MAPS", {hashlib.sha256(mapapply.signing_bytes(bad)).hexdigest(): wrong})
+    put_map(os.path.dirname(cache), bad)
+    os.environ["CINDER_MAP_URL"] = "off"
+    return phoenix, cache, bad, linux_map(phoenix, made=1797942000, symbols={**bad["symbols"], "m2": {"rva": "0x2020", "head": "41"}})
+
+
+def symbols(root):
+    with open(os.path.join(root, "runtime", "vp-symbols.json")) as f:
+        return {n: s["rva"] for n, s in json.load(f)["symbols"].items()}
+
+
+def test_a_revoked_map_is_replaced_by_the_newer_one(tmp_path, monkeypatch):
+    from test_hosted_maps import serve, tree
+    with world() as t:
+        phoenix, cache, bad, good = revoked_world(t, monkeypatch)
+        os.remove(os.environ["CINDER_SCAN"])
+        tree(str(tmp_path), [good])
+        with serve(str(tmp_path)) as (base, _):
+            os.environ["CINDER_MAP_URL"] = base
+            root, err = start(t, phoenix, cache)
+        assert symbols(root) == {"m1": 0x2000, "m2": 0x2020}
+        assert "this map was revoked: it has m2 at a wrong place" in err and "using the signed patch map" in err, err
+        with open(os.path.join(root, "maps", "stable-linux-x64-2.0.101989.json")) as f:
+            assert json.load(f) == good                                    # the stored one is gone
+        assert not os.path.exists(os.path.join(root, "runtime", linux.MAP_REFRESH))
+
+
+@runs_scanner
+def test_a_revoked_map_and_no_newer_one_scans(monkeypatch):
+    with world() as t:
+        phoenix, cache, _, _ = revoked_world(t, monkeypatch)
+        root, err = start(t, phoenix, cache)
+        assert runs(t) == 1 and symbols(root) == {"a": 4096, "b": 4097} and "revoked" in err, err
+
+
+def test_a_revoked_map_without_network_and_scanner_counts_but_for_what_is_wrong(tmp_path, monkeypatch):
+    """Never worse than before: Cinder still starts, without the wrong function, and looks for a newer map
+    by itself. Also when the revoked map is all the server has."""
+    from test_hosted_maps import serve, tree
+    for where in ("stored", "only on the server"):
+        with world() as t:
+            phoenix, cache, bad, good = revoked_world(t, monkeypatch)
+            os.remove(os.environ["CINDER_SCAN"])
+            srv = str(tmp_path / where)
+            tree(srv, [bad])
+            with serve(srv) as (base, _):
+                if where != "stored":
+                    os.remove(os.path.join(os.path.dirname(cache), "maps", "stable-linux-x64-2.0.101989.json"))
+                    os.environ["CINDER_MAP_URL"] = base
+                root, err = start(t, phoenix, cache)
+            assert symbols(root) == {"m1": 0x2000}, where
+            assert "without m2, which are wrong in it" in err and "[m2] not found, feature off: it is at a wrong place" in err, err
+            assert source(root).startswith(MAP_SOURCE + ", without 1 function")
+            assert os.path.exists(os.path.join(root, "runtime", "stamp"))
+            mark = os.path.join(root, "runtime", linux.MAP_REFRESH)
+            assert os.path.exists(mark)
+            # the background look: nothing newer yet, then there is
+            runtime = os.path.join(t, "libcinder.so")
+            for maps, want in (([bad], {"m1": 0x2000}), ([good], {"m1": 0x2000, "m2": 0x2020})):
+                tree(srv, maps)
+                with serve(srv) as (base, _):
+                    os.environ["CINDER_MAP_URL"] = base
+                    linux.refresh_map(phoenix, runtime, root)
+                assert symbols(root) == want, (where, want)
+            assert not os.path.exists(mark) and source(root) == MAP_SOURCE + " (supported)"
+
+
+def test_nothing_of_a_wholly_revoked_map_is_used(monkeypatch):
+    with world() as t:
+        phoenix, cache, _, _ = revoked_world(t, monkeypatch, wrong=())
+        os.remove(os.environ["CINDER_SCAN"])
+        try:
+            start(t, phoenix, cache)
+            raise AssertionError("no exit")
+        except SystemExit as e:
+            assert "reinstall Cinder" in str(e.code), e.code
+
+
+def test_the_revoked_maps_are_named_whole():
+    import cinder_symbols
+    assert len(mapapply.REVOKED_MAPS) == 2
+    for content, wrong in mapapply.REVOKED_MAPS.items():
+        assert len(content) == 64 and int(content, 16) and wrong and set(wrong) <= set(cinder_symbols.declared("l"))
+
+
 def test_no_map_and_no_scanner_stops():
     """Nothing applies (no map, no cache, no scanner): require_scanner's message, nothing cached."""
     with world() as t:
@@ -287,7 +379,7 @@ def test_no_map_and_no_scanner_stops():
 
 if __name__ == "__main__":
     for name, fn in list(globals().items()):
-        if name.startswith("test_"):
+        if name.startswith("test_") and not fn.__code__.co_argcount:      # the others need pytest's fixtures
             try:
                 fn()
             except unittest.SkipTest as e:

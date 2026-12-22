@@ -530,7 +530,7 @@ def test_signed_policy(change):
 
 def test_revocation(monkeypatch):
     m, _ = make_map()
-    monkeypatch.setattr(mapapply, "REVOKED_MAPS", {sha(mapapply.signing_bytes(m))})
+    monkeypatch.setattr(mapapply, "REVOKED_MAPS", {sha(mapapply.signing_bytes(m)): ()})
     with pytest.raises(mapapply.MapError, match="revoked"):
         mapapply.check_map(m, EXPECT, PUB)
 

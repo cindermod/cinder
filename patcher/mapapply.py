@@ -182,8 +182,14 @@ def _write_atomic(path, data):
 # --- checking and applying a map
 
 # Revocations ship with the trusted client, never with the unsigned hosted index.
-# Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it.
-REVOKED_MAPS = frozenset()
+# Each entry is SHA-256 over signing_bytes, so reformatting or re-signing cannot restore it, with the
+# symbols that are at a wrong place in that map. A client takes a newer map or scans Discord itself;
+# only when it can do neither, what is right in the map still counts (without_wrong).
+_WRONG_TWINS = ("ui_select_option_new_str", "click_hitbox_is_hovered")     # fixed in #370 and #257
+REVOKED_MAPS = {
+    "bcd5756abb9c987be259454a6721c217e80f2a0ce5bace1e8398462fe7868640": _WRONG_TWINS,    # ptb-linux-x64-2.0.101966
+    "eb8ff69aa184ada5af8eee15d03f8c7c71e14117069f389bf75ab00834c8b03d": _WRONG_TWINS,    # canary-linux-x64-2.0.102033
+}
 VERSION_FLOOR = (0, 53, 1)  # source checkout or package without version.txt
 
 
@@ -225,10 +231,26 @@ def _inside(root, rel):
     raise MapError("map file resolves outside the selected folder")
 
 
-def check_map(m, expect, pubkey=None):
+def revoked(m):
+    """None, or the symbols a revoked map has at a wrong place (empty: nothing in it can be trusted)."""
+    return REVOKED_MAPS.get(hashlib.sha256(signing_bytes(m)).hexdigest())
+
+
+def without_wrong(m):
+    """A revoked map without the symbols that are wrong in it, for this start only: it has no valid
+    signature any more. None when nothing in it can be trusted."""
+    wrong = revoked(m)
+    if not wrong:
+        return None
+    return {**m, "symbols": {n: s for n, s in m["symbols"].items() if n not in wrong},
+            "missing": sorted({*(m.get("missing") or ()), *wrong}), "signature": None}
+
+
+def check_map(m, expect, pubkey=None, only_revoked=False):
     """Raise MapError unless the map is format 1, signed with pubkey (default map_pubkey.PUBLIC_KEY)
     and for the Discord in `expect` ({"build", "platform", "arch", "channel"}; a value of None is not
-    checked: the files' hashes still tie the map to the build)."""
+    checked: the files' hashes still tie the map to the build). A revoked map is refused, and with
+    only_revoked every other one."""
     if not isinstance(m, dict) or m.get("format") != FORMAT:
         raise MapError(f"unknown map format {m.get('format') if isinstance(m, dict) else None!r}")
     pub = default_pubkey() if pubkey is None else pubkey
@@ -240,8 +262,11 @@ def check_map(m, expect, pubkey=None):
         raise MapError("unapproved map status")
     if _version(m.get("cinder_min")) > _client_version():
         raise MapError("map requires a newer Cinder")
-    if hashlib.sha256(signing_bytes(m)).hexdigest() in REVOKED_MAPS:
-        raise MapError("this map was revoked")
+    wrong = revoked(m)
+    if wrong is not None and not only_revoked:
+        raise MapError("this map was revoked" + (f": it has {' and '.join(wrong)} at a wrong place" if wrong else ""))
+    if wrong is None and only_revoked:
+        raise MapError("this map was not revoked")
     if not isinstance(m.get("files"), dict) or not isinstance(m.get("discord"), dict):
         raise MapError("invalid map metadata")
     seen = set()
@@ -327,6 +352,7 @@ def apply_map(m, install_dir, pubkey=None, expect=None, out_dir=None, version=No
 # The finders behind each map platform (cinder_symbols' letters).
 FINDERS = {"win": "w", "linux": "l", "osx": "m", "ios": "m", "android": "m"}
 NOT_LOOKED_FOR = "the signed patch map was made before Cinder looked for it"
+WRONG_IN_MAP = "it is at a wrong place in the only signed patch map there is"
 
 
 def not_looked_for(m):
@@ -556,7 +582,7 @@ def hosted_maps(base, expect, files_hint=None, deadline=None, opener=None, have=
 
 
 def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, cache_dir=None,
-             files_hint=None, deadline=None, opener=None):
+             files_hint=None, deadline=None, opener=None, only_revoked=False):
     """(map, where, why) for a map that loads and passes check_map (and `accept(map)`, if given, which
     raises MapError to refuse it), else (None, None, why); why lists each map refused on the way.
     That is the first one when $CINDER_MAP_URL names a map or a folder, else the best local one
@@ -572,7 +598,7 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
     for where in candidates(expect, dirs, env):
         try:
             m = _load(where)
-            check_map(m, expect, pubkey)
+            check_map(m, expect, pubkey, only_revoked)
             if accept:
                 accept(m)
             if kind in ("map", "path"):
@@ -600,7 +626,7 @@ def find_map(expect, dirs=(), pubkey=None, env=None, accept=None, hosted=False, 
             continue
         try:
             m = json.loads(raw.decode("utf-8"))
-            check_map(m, expect, pubkey)
+            check_map(m, expect, pubkey, only_revoked)
             d = m.get("discord") or {}
             if not all(isinstance(d.get(k), str) and _TOKEN.match(d[k]) for k in ("channel", "platform", "arch", "build")) \
                     or url.rsplit("/", 1)[-1] != map_name(d):

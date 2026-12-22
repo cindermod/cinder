@@ -501,11 +501,8 @@ PATCH_SOURCE = []
 MAP_REFRESH = "map-refresh"
 
 
-def signed_map(phoenix, exe_sha, root, **kw):
-    """A signed patch map for this exact binary (its sha256 is the map's stock_sha256 for the binary,
-    with no edits: on Linux the binary is never patched), or None. Looked for in $CINDER_MAP_URL, the
-    release's maps/ folder, <root>/maps, then the hosted map tree (a few seconds at most; a map from
-    it is cached in <root>/maps; docs/patch-maps.md). kw: for mapapply.find_map."""
+def _find_signed(phoenix, exe_sha, root, **kw):
+    """mapapply.find_map for this exact binary."""
     sys.path.insert(0, HERE)
     import platform
     import mapapply
@@ -519,11 +516,32 @@ def signed_map(phoenix, exe_sha, root, **kw):
             raise mapapply.MapError(f"not for this {name} (sha256 {exe_sha[:12]})")
         if m.get("edits"):
             raise mapapply.MapError("a Linux map has no edits")
+    return mapapply.find_map(expect, [os.path.join(os.path.dirname(HERE), "maps"), os.path.join(root, "maps")],
+                             accept=fits, files_hint={name: exe_sha}, **kw)
 
-    found, where, why = mapapply.find_map(expect, [os.path.join(os.path.dirname(HERE), "maps"),
-                                                   os.path.join(root, "maps")], accept=fits,
-                                          hosted=True, cache_dir=os.path.join(root, "maps"),
-                                          files_hint={name: exe_sha}, **kw)
+
+def revoked_map(phoenix, exe_sha, root):
+    """What is right in a revoked map for this binary (mapapply.without_wrong), or None: for a start
+    that has no other map and no scan. The local one, else the server's."""
+    import mapapply
+    for hosted in (False, True):
+        found, where, _ = _find_signed(phoenix, exe_sha, root, hosted=hosted, only_revoked=True)
+        rest = mapapply.without_wrong(found) if found else None
+        if rest:
+            wrong = sorted(mapapply.revoked(found))
+            log(f"using the revoked patch map {where} without {' and '.join(wrong)}, which are wrong in it")
+            PATCH_SOURCE[:] = ["Cinder used the signed patch map for this Discord build, without "
+                               f"{len(wrong)} functions that are wrong in it. A corrected map replaces it by itself"]
+            return rest, wrong
+    return None, ()
+
+
+def signed_map(phoenix, exe_sha, root, **kw):
+    """A signed patch map for this exact binary (its sha256 is the map's stock_sha256 for the binary,
+    with no edits: on Linux the binary is never patched), or None. Looked for in $CINDER_MAP_URL, the
+    release's maps/ folder, <root>/maps, then the hosted map tree (a few seconds at most; a map from
+    it is cached in <root>/maps; docs/patch-maps.md). kw: for mapapply.find_map."""
+    found, where, why = _find_signed(phoenix, exe_sha, root, hosted=True, cache_dir=os.path.join(root, "maps"), **kw)
     for w in why:
         log(f"patch map refused: {w}")
     if found is None:
@@ -636,11 +654,16 @@ def symbol_map(phoenix, cache_path, rescan=False):
         return hit["map"], hit["errors"]
     report = progress_text.ScanReport(detail, log=lambda line: print(f"  {line}", file=sys.stderr))
 
-    signed = signed_map(phoenix, exe_sha, os.path.dirname(os.path.abspath(cache_path)))
-    if signed is not None:
+    root = os.path.dirname(os.path.abspath(cache_path))
+
+    def use(signed, wrong=()):
+        """The start's map from a signed one. wrong: what was taken out of it; like what its finders
+        didn't look for, that makes Cinder look for a newer map every few hours (refresh_map)."""
+        nonlocal cache
         import mapapply
         m, stale = mapapply.symbol_map(signed, f"linux-{exe_sha[:12]}"), mapapply.not_looked_for(signed)
-        errors = [[n, mapapply.NOT_LOOKED_FOR] for n in stale]
+        errors = [[n, mapapply.NOT_LOOKED_FOR] for n in stale] + [[n, mapapply.WRONG_IN_MAP] for n in wrong]
+        stale = sorted({*stale, *wrong})
         cache = {k: v for k, v in cache.items() if k != exe_sha}
         cache = dict(list(cache.items())[-2:])
         # keyed by the modules alone: a map's symbols owe nothing to the scanner (cache_fresh)
@@ -652,6 +675,21 @@ def symbol_map(phoenix, cache_path, rescan=False):
         os.replace(cache_path + ".new", cache_path)
         return m, errors
 
+    signed = signed_map(phoenix, exe_sha, root)
+    if signed is not None:
+        return use(signed)
+    try:
+        return _scan(phoenix, exe_sha, cache, cache_path, report)
+    except SystemExit as e:      # no scanner that can run, or its scan failed: Discord would start without Cinder
+        rest, wrong = revoked_map(phoenix, exe_sha, root)
+        if rest is None:
+            raise
+        log(str(e.code).removeprefix("cinder: ").replace("; Discord starts without Cinder", ""))
+        return use(rest, wrong)
+
+
+def _scan(phoenix, exe_sha, cache, cache_path, report):
+    """symbol_map from a fresh scan."""
     scanner = require_scanner()
     import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
@@ -762,7 +800,7 @@ def prepare(phoenix, runtime, root, rescan=False):
         json.dump(m, f, indent=2)
     os.replace(os.path.join(rt, "vp-symbols.json.new"), os.path.join(rt, "vp-symbols.json"))
     import mapapply   # (symbol_map put this folder on sys.path)
-    if any(err == mapapply.NOT_LOOKED_FOR for _, err in errors):
+    if any(err in (mapapply.NOT_LOOKED_FOR, mapapply.WRONG_IN_MAP) for _, err in errors):
         log("the patch map is older than this Cinder: the features above stay off until a refreshed map is "
             "there (Cinder looks for one by itself)")
         with open(os.path.join(rt, MAP_REFRESH), "w"):
