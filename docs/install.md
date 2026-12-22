@@ -408,13 +408,14 @@ half done:
 - The package (336 MB for 2.0.101989) is downloaded to a hidden file next to that folder,
   `.<name>.cinder-download`.
 - It is unpacked into a hidden folder next to it, `.<name>.cinder-new`, then swapped in by renames
-  (the folder to `.old`, the new one in its place). Each rename is checked. When the first fails
+  (the folder to `.<name>.cinder-old`, the new one in its place). Each rename is checked. When the first fails
   (the folder is a mount point: busy), the step fails, the unpack folder goes, and the old app stays
-  as it was. So does a `.old` left from before that cannot be deleted: the rename would move the
+  as it was. So does an old app left from before that cannot be deleted: the rename would move the
   folder inside it. A stop between the two renames puts the old app back before the unpack folder
   is deleted. After a kill (`kill -9`, no cleanup), the next real run does it, and it does so
-  before it looks for a Phoenix, which would otherwise find the app at its `.old` path. Only a
-  `.old` with Cinder's `.cinder-phoenix` marker is moved back. A package counts as a Phoenix when its binary is found as for an installed one
+  before it looks for a Phoenix. Only a folder with Cinder's `.cinder-phoenix` marker is moved back. A `<name>.old` is
+  yours and stays, also a copy of the app (older installers used that name for the swap: it is moved back only
+  when the app is missing and their unpack folder is there). A package counts as a Phoenix when its binary is found as for an installed one
   (`discord-packaging.json`'s `runtime_executable`, `bin/discord-phoenix`, `bin/DiscordDevelopment`, ...).
 - The package is deleted once unpacked. Both are deleted when a step fails or the run is stopped
   (Ctrl-C), and a run that was killed outright leaves them for the next real run to delete.

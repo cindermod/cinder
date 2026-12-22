@@ -1485,7 +1485,8 @@ find_phoenix() {
       fi
       if [ -n "$phx" ]; then
          root=$(linux_phoenix_root "$phx")
-         if [ -f "$root/.cinder-phoenix" ]; then
+         # (a copy the user made of the app has the marker too)
+         if [ -f "$root/.cinder-phoenix" ] && { [ "${root%.old}" = "$root" ] || [ "$root" = "$prev_owned" ]; }; then
             phx_owned=$root
             phx_version=$(sed -n 1p "$root/.cinder-phoenix")
             phx_channel=$(sed -n 2p "$root/.cinder-phoenix")
@@ -1587,14 +1588,18 @@ phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
-# Stopped between the swap's two renames, the old app is aside (.old) and the new one still in the
-# unpack folder: the old one goes back first, so there is always a Phoenix. Only a .old of Cinder's
-# (its .cinder-phoenix marker) is moved in. Runs before find_phoenix, which would otherwise find the
-# app at its .old path.
+# Stopped between the swap's two renames, the old app is aside (phoenix_aside) and the new one still in
+# the unpack folder: the old one goes back first, so there is always a Phoenix. Only one of Cinder's
+# (its .cinder-phoenix marker) is moved in. Stopped after them, the old one is only left over. Runs
+# before find_phoenix, which looks at the folder itself.
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
-   if ! there "$pl_t" && cinders_phoenix "$pl_t.old"; then mv "$pl_t.old" "$pl_t"; fi
+   pl_old=$(phoenix_aside "$pl_t")
+   if there "$pl_t"; then clear_old "$pl_old" || :
+   elif cinders_phoenix "$pl_old"; then mv "$pl_old" "$pl_t"
+   elif cinders_phoenix "$pl_t.old" && [ -d "$(phoenix_stage "$pl_t")" ]; then mv "$pl_t.old" "$pl_t"   # (an older installer's name)
+   fi
    remove_tree "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
 }
@@ -1647,6 +1652,9 @@ unbrotli_cmd() {
    elif has_decoder node; then echo node
    elif [ "$os" = linux ] && need python3; then echo python3
    else return 1; fi
+# Linux: the name the old app has during the swap: hidden, and only this script's (TARGET.old may be the user's own copy).
+phoenix_aside() { printf '%s/.%s.cinder-old' "$(dirname "$1")" "$(basename "$1")"; }
+
 }
 
 # py_has_brotli: python3 can import brotli. Tests: CINDER_TEST_PY_BROTLI=0|1 in a dry run says so.
@@ -1756,9 +1764,10 @@ install_phoenix() {
          fail_step
          return 1
       fi
-      # The old app is moved to this name below. Something else of the user's may have it.
-      if there "$target.old" && ! cinders_phoenix "$target.old" && ! { [ -d "$target.old" ] && [ -z "$(ls -A "$target.old")" ]; }; then
-         echo "$target.old is in the way, and Cinder did not put it there; not touching it (move it away, or use --dir)"
+      # The old app is moved to this name below.
+      old=$(phoenix_aside "$target")
+      if there "$old" && ! cinders_phoenix "$old" && ! { [ -d "$old" ] && [ -z "$(ls -A "$old")" ]; }; then
+         echo "$old is in the way, and Cinder did not put it there; not touching it (move it away, or use --dir)"
          fail_step
          return 1
       fi
@@ -1775,30 +1784,30 @@ install_phoenix() {
       fi
       if [ -n "$dry_run" ]; then
          act mkdir -p "$(dirname "$target")"
-         act rm -rf "$target.old"
-         [ -e "$target" ] && act mv "$target" "$target.old"
+         act rm -rf "$old"
+         [ -e "$target" ] && act mv "$target" "$old"
          act mv "$un" "$target"
-         act rm -rf "$target.old"
+         act rm -rf "$old"
          return 0
       fi
       # (one that could not be deleted would take the folder inside it at the rename below)
-      if ! clear_old "$target.old"; then
-         echo "could not delete $target.old, which is in the way of the swap"
+      if ! clear_old "$old"; then
+         echo "could not delete $old, which is in the way of the swap"
          remove_tree "$un"; fail_step; return 1
       fi
       # Each rename checked: a first one that fails (the folder is a mount point: busy) would make
       # the second move the new app into the old folder, and the old app would stay in use.
-      if [ -e "$target" ] && ! mv "$target" "$target.old"; then
+      if [ -e "$target" ] && ! mv "$target" "$old"; then
          echo "could not move $target aside to put the new app in its place"
          remove_tree "$un"; fail_step; return 1
       fi
       if [ -e "$target" ] || ! mv "$un" "$target"; then
          echo "could not move the new app to $target"
-         [ -e "$target.old" ] && [ ! -e "$target" ] && mv "$target.old" "$target"
+         [ -e "$old" ] && [ ! -e "$target" ] && mv "$old" "$target"
          remove_tree "$un"; fail_step; return 1
       fi
-      [ -L "$target.old" ] && rm -f "$target.old"   # (the target was a link: only the link goes)
-      clear_old "$target.old" || echo "the old app is still in $target.old: it could not be deleted"
+      [ -L "$old" ] && rm -f "$old"   # (the target was a link: only the link goes)
+      clear_old "$old" || echo "the old app is still in $old: it could not be deleted"
    else
       unpack_phoenix "$1" "$un" || return 1
       [ -d "$un/Discord.app" ] || { echo "no Discord.app in the package"; fail_step; return 1; }

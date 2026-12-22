@@ -368,26 +368,29 @@ install_phoenix pkg'''
 
 
 def test_install_sh_leaves_an_old_folder_of_the_users_alone():
-    """--dir ~/Discord with a ~/Discord.old of the user's beside it."""
-    with made_up_home() as home:
-        target = os.path.join(home, "Discord")
-        write(os.path.join(target, ".cinder-phoenix"), "old\npinned\n")
-        write(os.path.join(target + ".old", "save.dat"))
-        before = tree(home)
-        r = sh(home, SWAP, target)
-        assert r.returncode != 0 and "not touching it" in r.stdout, r
-        after = tree(home)
-        assert {k: after.get(k) for k in before} == before, after
+    """--dir ~/Discord with a ~/Discord.old of the user's beside it, also a copy of the app with Cinder's marker."""
+    for name in ("save.dat", ".cinder-phoenix"):
+        with made_up_home() as home:
+            target = os.path.join(home, "opt", "Discord")
+            write(os.path.join(target, ".cinder-phoenix"), "old\npinned\n")
+            write(os.path.join(target + ".old", name))
+            r = sh(home, "phx_owned= prev_owned= dir_arg=$1; phoenix_leftovers\n" + SWAP, target)
+            assert r.returncode == 0, r
+            assert tree(target)[".cinder-phoenix"] == "new\npinned\n" and tree(target + ".old") == {name: "mine"}
+            assert sorted(os.listdir(os.path.dirname(target))) == ["Discord", "Discord.old"]
 
 
 def test_install_sh_replaces_its_own_old_folder():
-    with made_up_home() as home:
-        target = os.path.join(home, "Discord")
-        write(os.path.join(target, ".cinder-phoenix"), "old\npinned\n")
-        write(os.path.join(target + ".old", ".cinder-phoenix"), "older\npinned\n")
-        r = sh(home, SWAP, target)
-        assert r.returncode == 0, r
-        assert tree(target)[".cinder-phoenix"] == "new\npinned\n" and not os.path.exists(target + ".old")
+    """The hidden name is the installer's. Something without its marker stays there all the same."""
+    for name, ours in ((".cinder-phoenix", True), ("save.dat", False)):
+        with made_up_home() as home:
+            target = os.path.join(home, "Discord")
+            aside = os.path.join(home, ".Discord.cinder-old")
+            write(os.path.join(target, ".cinder-phoenix"), "old\npinned\n")
+            write(os.path.join(aside, name))
+            r = sh(home, SWAP, target)
+            assert (r.returncode == 0) == ours and ("not touching it" in r.stdout) != ours, r
+            assert tree(target)[".cinder-phoenix"] == ("new" if ours else "old") + "\npinned\n" and os.path.exists(aside) != ours
 
 
 def test_install_sh_on_macos_leaves_discord_app_old_alone():
