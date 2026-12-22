@@ -210,7 +210,7 @@ final class PrivacyTests: XCTestCase {
     }
 
     /// Everything Cinder can store is there first. Then nothing of it is, wherever one looks.
-    func testAResetLeavesNothing() throws {
+    @MainActor func testAResetLeavesNothing() throws {
         let defaults = try newDefaults(), secrets = Secrets(), folder = newFolder(), system = Lines()
         let other = "another-made-up-key", marks = [message, id, key, other]
         defaults.set("Discord's", forKey: "SomethingElse")
