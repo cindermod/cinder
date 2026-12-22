@@ -69,13 +69,17 @@ def test_the_uninstall_entry_goes_last():
     record and the program it starts."""
     ps = PS[PS.index("function Remove-UninstallEntry {"):]
     ps = ps[:ps.index("\n}\n")]
-    assert ps.index("'install.json'") < ps.index("'install.ps1'") < ps.index("$script:UninstallKey")
+    assert ps.index("{ Remove-Item -LiteralPath $json") < ps.index("{ Remove-Item -LiteralPath $script:UninstallKey") < ps.index("{ Remove-Item -LiteralPath $ps")
     assert "Remove-Item -LiteralPath $script:UninstallKey" not in PS.replace(ps, "")
     steps = PS[PS.index("function Do-Uninstall {"):]
     assert steps.index("Run-Step $sRm") < steps.index("Run-Step $sPx") < steps.index("Run-Step $sLast { Remove-UninstallEntry }") < steps.index("End-Plan")
+    last = CPP[CPP.index("std::wstring remove_entry("):]
+    last = last[:last.index("\n}\n")]
+    assert last.index('delete_files(home, L"install.json")') < last.index("RegDeleteKeyW(HKEY_CURRENT_USER, key") < last.index('delete_files(home, L"install.ps1")')
+    assert "RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key()" not in CPP
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    entry = cpp.index("RegDeleteKeyW(HKEY_CURRENT_USER, uninstall_key()")
-    assert cpp.count("uninstall_key()") == 1 and cpp.rindex("gone(") < cpp.index('L"install.ps1"}) stuck += delete_files') < cpp.index("if (!stuck.empty())") < entry
+    entry = cpp.index("stuck = remove_entry(home)")
+    assert cpp.rindex("gone(") < entry < cpp.index("if (!stuck.empty())")
     assert len(re.findall(r"(?<!stuck \+= )delete_files\(|(?<!\? !)remove_tree\(", cpp)) == 0, "a delete whose failure nobody hears of"
     assert "remove_tree(" not in cpp[entry:] and "delete_files(" not in cpp[entry:]
 
