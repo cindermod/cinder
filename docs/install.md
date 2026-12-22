@@ -343,7 +343,13 @@ restore would see Cinder's file still there, drop its line, and leave the user's
 an uninstall also looks for what `linux_mode` makes (its `discord`, the user's own in `backup/`, the
 "Cinder" menu entry), and without a readable `linux.json` for saved menu entries of any desktop id. A menu
 entry that cannot be put back stops `linux.py --uninstall` before it deletes anything. A `--purge`
-that cannot delete a file goes on with the rest and names what it kept. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
+that cannot delete a file goes on with the rest and names what it kept.
+
+On Linux an install or an update replaces Cinder's `app` folder. A file in it that isn't Cinder's is kept in
+`app.kept` in the data folder, which Cinder never deletes, also not with `--purge`. No folder with another disk
+mounted in it is deleted.
+
+On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
 the handler Replace set or the one Cinder's build registered (also in Alongside mode). With no
