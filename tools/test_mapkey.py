@@ -269,3 +269,24 @@ def test_cli_sign_all_asks_once(tmp_path, monkeypatch, capsys):
     d = maps_folder(tmp_path)
     assert mp.main(["sign", "--all", str(d)]) == 0
     assert len(asked) == 1
+
+
+def test_invalid_input_never_reaches_storage_or_signing(tmp_path, monkeypatch, capsys):
+    invalid = "invalid-test-input"
+    monkeypatch.setattr(mp.getpass, "getpass", lambda prompt: invalid)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("invalid seed reached the signing or storage path")
+
+    monkeypatch.setattr(mapkey, "store", unexpected)
+    monkeypatch.setattr(mp, "sign_with_seed", unexpected)
+    monkeypatch.setattr(mp, "sign_all", unexpected)
+    path = str(tmp_path / "test.json")
+    with pytest.raises(mapkey.KeyStoreError):
+        mp.sign_file(path, invalid)
+    assert mp.main(["key-setup", "--key-store", str(tmp_path / "key")]) == 1
+    assert mp.main(["sign", path]) == 2
+    assert mp.main(["sign", "--all", str(tmp_path)]) == 2
+    out = capsys.readouterr()
+    assert invalid not in out.out + out.err
+    assert not list(tmp_path.iterdir())

@@ -341,13 +341,13 @@ def test_linux_py_accepts_the_signed_map():
     sys.path.insert(0, os.path.join(os.path.dirname(HERE), "patcher"))
     import linux
     import map_pubkey
-    password = "made-up test password, not Cinder's key"
-    pub = base64.b64encode(ed25519.public_key(hashlib.sha256(password.encode()).digest())).decode()
+    seed = bytes(range(32))
+    pub = base64.b64encode(ed25519.public_key(seed)).decode()
     saved = (map_pubkey.PUBLIC_KEY, platform.machine, os.environ.get("CINDER_MAP_URL"))
     with tempfile.TemporaryDirectory() as d, scanners(d):
         stock = stock_folder(d)
         path, _ = mp.make_map(stock, "stable", "0.36.0", os.path.join(d, "out"), "linux", "x64")
-        signed = mp.sign_file(path, password, pub)
+        signed = mp.sign_file(path, base64.b64encode(seed).decode(), pub)
         root = os.path.join(d, "data")
         write(os.path.join(root, "maps", NAME), open(path, "rb").read())
         binary = os.path.join(stock, "bin", "discord-phoenix")
