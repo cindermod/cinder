@@ -240,7 +240,7 @@ function snapshot(run) {
     const mentions = allowedMentions && { ...allowedMentions, parse: [...allowedMentions.parse ?? []] };
     return () => {
         Object.assign(messageObj, { content, tts });
-        Object.assign(options, { flags, allowedMentions: mentions });
+        Object.assign(options, { flags, allowedMentions: mentions && { ...mentions, parse: [...mentions.parse] } });
     };
 }
 
@@ -269,6 +269,7 @@ function step(run, i, atEnter) {
             if (!guard) { undo(); break; }   // ordinary, answers later: it and the rest on the request
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
             if (!got.done) { later(run, i, r, undo, o); return "WAIT"; }
+            if (!sendListeners.has(l)) { undo(); continue; }   // switched off while it worked: left out
             if (!got.ok) { undo(); return notSent(o, "failed"); }
             r = got.value;
         }
@@ -291,27 +292,39 @@ function later(run, i, r, undo, o) {
     run.state = "pending";
     waiting.set(run.channelId, run);
     let over = false;
-    const timer = setTimeout(() => {
-        if (over) return;
-        over = true;
-        if (waiting.get(run.channelId) !== run) return;
-        undo(); drop(run); notSent(o, "took too long");
-    }, Math.max(0, run.deadline - nowMs()));
-    const end = () => { over = true; clearTimeout(timer); return waiting.get(run.channelId) === run; };
-    r.then(v => {
-        if (over || !end()) return;
-        if (v?.cancel) { drop(run); return; }
-        run.ran.add(run.list[i]);
+    const l = run.list[i];
+    // The rest of the run, from i + 1, in the background.
+    const goOn = () => {
         const out = step(run, i + 1, false);
         if (out === "WAIT") return;
         if (out === "CANCEL") { drop(run); return; }
         run.state = "ready";
         run.at = nowMs();
         toast("Checked: press Enter to send", "success");
+    };
+    const timer = setTimeout(() => {
+        if (over) return;
+        over = true;
+        if (waiting.get(run.channelId) !== run) return;
+        undo();
+        if (!sendListeners.has(l)) return goOn();   // switched off: left out, not a failure
+        drop(run); notSent(o, "took too long");
+    }, Math.max(0, run.deadline - nowMs()));
+    const end = () => { over = true; clearTimeout(timer); return waiting.get(run.channelId) === run; };
+    // Switched off while it worked: left out however it ends (finished, cancelled or failed), as on
+    // the request (js/cinder.js switchedOff); what ran before it stays.
+    r.then(v => {
+        if (over || !end()) return;
+        if (!sendListeners.has(l)) { undo(); return goOn(); }
+        if (v?.cancel) { drop(run); return; }
+        run.ran.add(l);
+        goOn();
     }, e => {
         if (over || !end()) return;
         console.error("[MessageEvents] MessageSendHandler: listener failed\n", e);
-        undo(); drop(run); notSent(o, "failed");
+        undo();
+        if (!sendListeners.has(l)) return goOn();
+        drop(run); notSent(o, "failed");
     });
 }
 
@@ -359,7 +372,7 @@ function enterSend(body, info) {
     if (e.flags) out.flags = e.flags; else delete out.flags;
     if (e.mentions) {
         const before = body.allowed_mentions ?? { parse: ["users", "roles", "everyone"], replied_user: true };
-        out.allowed_mentions = { ...before, parse: e.mentions.parse, replied_user: e.mentions.repliedUser };
+        out.allowed_mentions = { ...before, parse: [...e.mentions.parse ?? []], replied_user: e.mentions.repliedUser };
     }
     return out;
 }
