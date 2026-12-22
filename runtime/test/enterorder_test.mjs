@@ -7,7 +7,10 @@
 //   change in it (or is logged as failed on the request, where the core can't stop it); every
 //   change comes from a start of its plugin that was current when it finished, and none twice;
 // - kept in the box (CANCEL) only for a protecting plugin that is on and still at work or failed,
-//   or a listener that cancelled; a not-sent toast names only a protecting plugin that is on.
+//   or a listener that cancelled; a not-sent toast names only a protecting plugin that is on;
+// - a protecting plugin's cancel at Enter always holds the message there: two plugins that only
+//   look at the attachments (one protecting, one not), at any place in the row, never change what
+//   the others decide (also when the request then has files, and they are asked again there).
 // Run: node runtime/test/enterorder_test.mjs [runs] [seed] (needs npm install in runtime/tools).
 import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
 
@@ -18,7 +21,7 @@ let seed = SEED >>> 0;
 const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
 const pick = list => list[Math.floor(rnd() * list.length)];
 
-const ALL = ["GA", "GB", "OL", "OS"], GUARDS = new Set(["GA", "GB"]);
+const ALL = ["GA", "GB", "OL", "OS", "RG", "RO"], GUARDS = new Set(["GA", "GB"]), READERS = new Set(["RG", "RO"]);
 const MARK = { GA: "A", GB: "B", OL: "o", OS: "s" };
 const enabled = new Map(), toasts = [], warns = [];
 let now = 1000, badToast = null;
@@ -42,9 +45,10 @@ globalThis.eo = G;
 const ends = (name, st, cancel) => {
     const live = G.starts[name] === st && on(name);
     if (live && !cancel) (G.legit[name] ??= new Set()).add(st);
-    if (live && cancel) { G.cancelled = true; G.cancelledBy.add(name); }
+    if (live && cancel) { G.cancelled = true; G.cancelledBy.add(name); if (G.inPreSend && GUARDS.has(name)) G.enterCancel ??= name; }
 };
 G.call = (name, st, apply) => {
+    if (G.phase === "enter") G.asked.add(name);   // (at an Enter or in its run in the background)
     const r = rnd(), cancel = rnd() < 0.06;
     if (r < 0.08) throw new Error("boom");
     if (G.phase === "request" || r < 0.4) { ends(name, st, cancel); return apply(cancel); }
@@ -72,6 +76,11 @@ await bundle({ ts: `
     export const GB = make("GB", "B", "more");
     export const OL = make("OL", "o");
     export const OS = make("OS", "s");
+    // (they only look at the files, at once)
+    const reads = (name, protects) => definePlugin({ name, description: "d", authors: [], protects,
+        onBeforeMessageSend(_, m, o, p) { G.reads = (G.reads ?? 0) + 1; void p.hasAttachments; } });
+    export const RG = reads("RG", "files");
+    export const RO = reads("RO");
 ` }, { imports: BOOT_IMPORTS });
 const set = (n, v) => { enabled.set(n, v); C.syncOne(n); };
 const marks = (content, n) => [...content.matchAll(new RegExp(` ${MARK[n]}(\\d+)`, "g"))].map(m => +m[1]);
@@ -81,16 +90,23 @@ const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${
 for (let run = 0; run < RUNS; run++) {
     for (const n of ALL) set(n, false);
     const atStart = ALL.filter(() => rnd() < 0.65);
+    for (let i = atStart.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [atStart[i], atStart[j]] = [atStart[j], atStart[i]]; }   // any order in the row
     for (const n of atStart) set(n, true);
-    G.legit = {}; G.pending.length = 0; toasts.length = 0; warns.length = 0; badToast = null;
+    G.legit = {}; G.asked = new Set(); G.toggled = new Set(); G.pending.length = 0; toasts.length = 0; warns.length = 0; badToast = null;
     const ch = String(run);   // a channel of its own each run: no run left over from the last
     const text = "m";
     const log = [`on: ${atStart.join("+") || "none"}`];
     const enter = () => {
         G.phase = "enter"; G.cancelled = false; G.cancelledBy.clear();
         const before = toasts.length;
+        G.inPreSend = true; G.enterCancel = null;
         const out = C.preSend(text, ch);
+        G.inPreSend = false;
         log.push(`Enter: ${out || "sent"}`);
+        if (out === "" && G.enterCancel) fail(`let go at Enter, though ${G.enterCancel} cancelled there`, log);
+        // every protecting plugin that is on, and was so all along, had its say before the message went
+        const skipped = out === "" ? [...GUARDS].filter(n => on(n) && atStart.includes(n) && !G.toggled.has(n) && !G.asked.has(n)) : [];
+        if (skipped.length) fail(`let go at Enter without asking ${skipped.join("+")}, which is on and protects something`, log);
         if (out === "CANCEL" || out === "HOLD") {
             kept++;
             const named = toasts.slice(before).some(t => /Not sent/.test(t));
@@ -103,12 +119,14 @@ for (let run = 0; run < RUNS; run++) {
         // waits for them; one that never comes would hold it up to 5 s)
         G.phase = "request"; G.cancelled = false; G.cancelledBy.clear(); warns.length = 0;
         for (const p of G.pending) if (!p.done && !GUARDS.has(p.name)) { p.done = true; p.ok(); }
-        const a = C.http(SEND, `/channels/${ch}/messages`, 0, JSON.stringify({ content: text, nonce: "1" }));
+        const files = rnd() < 0.3;   // (with files: the ones that looked at them are asked again)
+        if (files) log.push("with files");
+        const a = C.http(SEND, `/channels/${ch}/messages`, 0, JSON.stringify({ content: text, nonce: "1", ...(files ? { attachments: [{ id: "0", filename: "a.png" }] } : {}) }));
         if (a === "CANCEL") { fail("the request was cancelled on a core that can't cancel", log); return true; }
         sent++;
         const content = a === "" ? text : JSON.parse(a).content;
         log.push(`sent: ${content}`);
-        for (const n of ALL) {
+        for (const n of ALL.filter(n => !READERS.has(n))) {
             const ms = marks(content, n);
             if (ms.length > 1) fail(`${n}'s change went out ${ms.length} times (${content})`, log);
             for (const st of ms) if (!G.legit[n]?.has(st)) fail(`${n}'s change from start ${st} went out, which wasn't current when it finished (${content})`, log);
@@ -125,7 +143,7 @@ for (let run = 0; run < RUNS; run++) {
         const open = G.pending.filter(p => !p.done);
         if (r < 0.3 && open.length) { const p = pick(open); p.done = true; p.ok(); log.push(`${p.name}@${p.st} ${p.cancel ? "cancels" : "finishes"}`); }
         else if (r < 0.4 && open.length) { const p = pick(open); p.done = true; p.no(new Error("boom")); log.push(`${p.name}@${p.st} fails`); }
-        else if (r < 0.65) { const n = pick(ALL); set(n, !on(n)); log.push(`${n} ${on(n) ? "on" : "off"}`); }
+        else if (r < 0.65) { const n = pick(ALL); set(n, !on(n)); G.toggled.add(n); log.push(`${n} ${on(n) ? "on" : "off"}`); }
         else if (r < 0.8) { now += 2000; C.tick(); log.push("+2 s"); }
         else { await settled(); over = enter(); continue; }
         await settled();

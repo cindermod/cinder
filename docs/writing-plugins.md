@@ -533,8 +533,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   there, that listener is asked again on the request, which knows it; a `{ cancel: true }` given
   only there can't stop the message on Windows yet (it is logged), so a plugin that protects the
   files can't hold back a message with files there for now. Setting the reply target or
-  the stickers can't be done at Enter either: such a listener is asked again on the request, and the
-  ones after it run only there. A listener is also asked again when its plugin was switched off and on, and all
+  the stickers can't be done at Enter either: such a listener is asked again on the request. Every
+  listener still has its say at Enter, so a cancel there counts whatever the ones before it read or
+  set; on the request the ones after a listener asked again are asked again only when it changed
+  their message. A listener is also asked again when its plugin was switched off and on, and all
   of them when Discord's request carries other text than was typed. A listener with side effects (a
   counter, a paid translation) should be written for these cases.
 - Stores are rebuilt from the gateway (Cinder asks Discord for a full READY, as a client
