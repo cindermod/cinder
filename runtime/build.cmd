@@ -62,7 +62,8 @@ for %%t in (cl.exe link.exe lib.exe) do if /i not "%%~$PATH:t"=="%OWN%\bin\Hostx
 if defined MISSING goto own_incomplete
 :tools_set
 where cl >nul 2>&1 || goto no_tools
-cl 2>&1 | findstr /i /c:" for %MACHINE%" >nul
+rem the banner names the target arch as a word in every language, not always after " for "
+cl 2>&1 | findstr /i /r /c:"\<%MACHINE%\>" >nul
 if errorlevel 1 goto no_tools
 if /i "%MACHINE%"=="ARM64" if not exist "%VCToolsInstallDir%lib\arm64\libcmt.lib" goto no_tools
 cd /d "%~dp0"

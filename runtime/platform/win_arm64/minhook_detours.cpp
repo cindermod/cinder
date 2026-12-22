@@ -77,27 +77,31 @@ bool write_gate(uint8_t* code, void* volatile* cell) {
 #endif
 }
 
-// A new gate whose cell holds `to`, or nullptr.
+// A new gate whose cell holds `to`, or nullptr. A block's code page is written whole while it is new
+// (every gate's code depends only on its place), made executable once and never written again:
+// threads run through the older gates of a page at any time, also while a hook is being made, so
+// that page must never lose its execute right. Only the cells (the RW page) change afterwards.
 void* new_gate(void* to, void* volatile** cell_out) {
     if (g_blocks.empty() || g_blocks.back().used == kGatesPerBlock) {
         uint8_t* mem = (uint8_t*)VirtualAlloc(nullptr, 2 * kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE);
         if (!mem) return nullptr;
-        g_blocks.push_back({mem, (void* volatile*)(mem + kPage), 0});
+        void* volatile* cells = (void* volatile*)(mem + kPage);
+        bool ok = true;
+        for (size_t i = 0; i < kGatesPerBlock && ok; i++) ok = write_gate(mem + i * kGateSize, cells + i);
+        DWORD old = 0;
+        if (!ok || !VirtualProtect(mem, kPage, PAGE_EXECUTE_READ, &old)) {
+            VirtualFree(mem, 0, MEM_RELEASE);      // never executable, no gate of it handed out
+            return nullptr;
+        }
+        FlushInstructionCache(GetCurrentProcess(), mem, kPage);
+        g_blocks.push_back({mem, cells, 0});
     }
     Block& b = g_blocks.back();
-    size_t i = b.used;
-    uint8_t* code = b.code + i * kGateSize;
+    size_t i = b.used++;
     void* volatile* cell = b.cells + i;
-    *cell = to;
-    DWORD old = 0;
-    if (!VirtualProtect(b.code, kPage, PAGE_READWRITE, &old)) return nullptr;
-    bool ok = write_gate(code, cell);
-    VirtualProtect(b.code, kPage, PAGE_EXECUTE_READ, &old);
-    FlushInstructionCache(GetCurrentProcess(), code, kGateSize);
-    if (!ok) return nullptr;
-    b.used++;
+    InterlockedExchangePointer((PVOID volatile*)cell, to);   // set before the gate is reachable
     *cell_out = cell;
-    return code;
+    return b.code + i * kGateSize;
 }
 
 void set_cell(void* volatile* cell, void* to) {
@@ -137,15 +141,25 @@ MH_STATUS from_detours(LONG err) {
 }
 
 // One Detours transaction attaching (or detaching) `h`, the other threads updated.
+// Detours allocates and frees (new/delete: with /MT the process heap) while other threads are
+// suspended: DetourUpdateThread allocates after the threads before it are stopped, and the commit
+// frees its records before it resumes them. A thread stopped while it held the process heap's lock
+// would then hang us, and with us the process. So the heap's lock is taken first and held for the
+// whole transaction: no stopped thread can hold it, and ours may take it again (it is recursive).
+// Phoenix's own allocator may use other heaps; Detours only uses this one.
 MH_STATUS transact(Hook& h, bool attach) {
     std::vector<HANDLE> threads = other_threads();
+    HANDLE heap = GetProcessHeap();
+    bool locked = HeapLock(heap) != FALSE;
     LONG err = DetourTransactionBegin();
     if (err == NO_ERROR) {
-        for (HANDLE t : threads) DetourUpdateThread(t);
         err = attach ? DetourAttach(&h.real, h.gate) : DetourDetach(&h.real, h.gate);
+        if (err == NO_ERROR)
+            for (HANDLE t : threads) DetourUpdateThread(t);
         if (err == NO_ERROR) err = DetourTransactionCommit();
         else DetourTransactionAbort();
     }
+    if (locked) HeapUnlock(heap);
     for (HANDLE t : threads) CloseHandle(t);
     return from_detours(err);
 }
