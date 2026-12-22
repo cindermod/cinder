@@ -37,6 +37,7 @@
 #include "core/plugins.h"
 #include "core/settings.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #ifdef __APPLE__
 // macOS (arm64): the builder and collector return through x8; their hooks keep the Windows shape
 // through the entry/call thunks of platform/mac/native_page_mac.cpp. Reads of Phoenix memory use
@@ -551,7 +552,7 @@ void convert(uint8_t* out, const MenuItem& item, uint64_t message, bool layout_k
     *(const char**)(out + kLabel + 8) = label->data();
     *(uint64_t*)(out + kLabel + 16) = label->size();
 
-    size_t n = item.id.size() < kSmolInlineMax ? item.id.size() : kSmolInlineMax;
+    size_t n = utf8_cut(item.id, kSmolInlineMax).size();
     memset(out + kId, 0, 24);
     out[kId] = (uint8_t)n;
     memcpy(out + kId + 1, item.id.data(), n);

@@ -26,6 +26,7 @@
 #include "MinHook.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 
 #include "core/log.h"
@@ -147,7 +148,7 @@ bool add_tooltip(u64 time_arg, u64 tip_arg, const std::string& tips) {
                "message headers off", (unsigned)tag, (int)ok);
         return false;
     }
-    std::string full = tip + "\n" + tips.substr(0, 1000);
+    std::string full = tip + "\n" + utf8_cut(tips, 1000);
     uint8_t ours[24] = {};
     if (!cinder_smolstr_make(ours, full.data(), full.size())) return false;
     uint8_t old[24];

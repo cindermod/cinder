@@ -68,6 +68,7 @@ extern char** environ;
 #include "core/context_menu.h"
 #include "core/inline_icons.h"
 #include "core/platform.h"
+#include "core/utf8_text.h"
 
 bool modal_ready();                                   // ui/modal.cpp
 bool modal_request_open(const std::string& key);      // ui/modal.cpp
@@ -646,7 +647,7 @@ void logv_load() {
             if (e == std::string::npos) e = text.size();
             std::string l = text.substr(i, e - i);
             if (!l.empty() && l.back() == '\r') l.pop_back();
-            if (!l.empty()) lines.push_back(redact(l));
+            if (!l.empty()) lines.push_back(utf8_repair(redact(l)));   // "%.40s" in the log may end inside a character
             i = e + 1;
         }
         if (lines.size() > kLogLines) lines.erase(lines.begin(), lines.end() - kLogLines);

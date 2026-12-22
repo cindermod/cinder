@@ -13,6 +13,7 @@
 #include "core/toast.h"
 #include "core/smolstr.h"
 #include "core/symbols.h"
+#include "core/utf8_text.h"
 #include "ui/native_page.h"
 #include <windows.h>
 #include "core/seh.h"
@@ -90,7 +91,7 @@ void toast_show(const std::string& text, int kind) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (g_queue.size() >= 16) g_queue.pop_front();
-        g_queue.push_back({text.substr(0, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
+        g_queue.push_back({utf8_cut(text, 1000), (uint8_t)(kind < 0 || kind > 2 ? 0 : kind)});
         g_pending = true;
     }
     vp_log("toast: queued \"%.40s\"", text.c_str());

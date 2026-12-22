@@ -35,6 +35,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/link_schemes.h"
+#include "core/utf8_text.h"
 #include "quickjs.h"
 // The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
 #if __has_include("out/gen/qjs_commit.h")
@@ -280,7 +281,7 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
         log_exception(fn);
         if (threw) *threw = true;
     } else if (!JS_IsUndefined(r) && !JS_IsNull(r)) {
-        if (const char* s = JS_ToCString(g_ctx, r)) { out = s; JS_FreeCString(g_ctx, s); }
+        if (const char* s = JS_ToCString(g_ctx, r)) { out = utf8_from_js(s); JS_FreeCString(g_ctx, s); }
     }
     for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
@@ -323,7 +324,7 @@ std::string arg_str(JSContext* ctx, JSValueConst v) {
     const char* s = JS_ToCStringLen(ctx, &n, v);
     std::string out = s ? std::string(s, n) : std::string();
     if (s) JS_FreeCString(ctx, s);
-    return out;
+    return utf8_from_js(std::move(out));   // it may go to Phoenix, or into settings.json as a key
 }
 
 JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
@@ -391,7 +392,7 @@ JSValue n_plugin_settings(JSContext* ctx, JSValueConst, int argc, JSValueConst* 
 }
 JSValue n_setting_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 3) return JS_FALSE;
-    json v = json::parse(arg_str(ctx, argv[2]), nullptr, false);
+    json v = json::parse(json_from_js(arg_str(ctx, argv[2])), nullptr, false);
     if (v.is_discarded()) return JS_FALSE;
     return JS_NewBool(ctx, cinder_setting_set(arg_str(ctx, argv[0]).c_str(), arg_str(ctx, argv[1]).c_str(), v));
 }
@@ -513,7 +514,7 @@ JSValue n_ui_set(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
             post([plugin, open] { call_cinder("settingsExpanded", {plugin, open ? "1" : ""}); });
         });
     }
-    ui_inject_set(arg_str(ctx, argv[0]), arg_str(ctx, argv[1]));
+    ui_inject_set(arg_str(ctx, argv[0]), json_from_js(arg_str(ctx, argv[1])));
     return JS_UNDEFINED;
 }
 // draftText(): the open message box's text (ui/ui_inject.cpp; Vencord's DraftStore).
@@ -1130,7 +1131,7 @@ void register_plugins() {
     native_page_set_setting_listener([](const std::string& plugin, const std::string& key) {
         post([plugin, key] { call_cinder("settingChanged", {plugin, key}); });
     });
-    json list = json::parse(call_cinder("describe", {}), nullptr, false);
+    json list = json::parse(json_from_js(call_cinder("describe", {})), nullptr, false);
     if (!list.is_array()) return;
     for (const json& p : list) {
         PluginDef d{};
@@ -1417,7 +1418,7 @@ void cinder_js_start() {
                 res = call_cinder("messageMenu", {name, message.dump()});
             }
             if (res.empty()) return;
-            json r = json::parse(res, nullptr, false);
+            json r = json::parse(json_from_js(std::move(res)), nullptr, false);
             if (!r.is_object()) return;
             for (const json& id : r["hide"]) m.hide.push_back(id.get<std::string>());
             for (const json& it : r["add"]) {
@@ -1448,7 +1449,7 @@ void cinder_js_start() {
 std::string cinder_js_nav_menu(const char* nav, uint64_t a, uint64_t b) {
     if (!g_ctx) return "";
     JsScope js(250);
-    return call_cinder("navMenu", {nav, a ? std::to_string(a) : std::string(), b ? std::to_string(b) : std::string()});
+    return json_from_js(call_cinder("navMenu", {nav, a ? std::to_string(a) : std::string(), b ? std::to_string(b) : std::string()}));
 }
 
 // A click on a plugin's item in one of those menus: runs its action on the JS thread.
