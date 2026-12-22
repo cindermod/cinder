@@ -37,7 +37,7 @@ def url(channel, version):
     return f"https://{channel}.dl2.discordapp.net/distro/phoenix/{channel}/linux/x64/{version}/full.distro"
 
 
-def build(tmp_path, stopped=False, action="update", os_="linux", pin="2.0.200", latest=None, unlisted="try", tail="do_install", **given):
+def build(tmp_path, stopped=False, wrong=None, action="update", os_="linux", pin="2.0.200", latest=None, unlisted="try", tail="do_install", **given):
     """What the script would download ("" for nothing), and the channels it asked Discord about."""
     key = "linux-x86_64" if os_ == "linux" else "macos-arm64"
     (tmp_path / "man").write_text("".join("\t".join(row) + "\n" for row in (
@@ -46,7 +46,7 @@ def build(tmp_path, stopped=False, action="update", os_="linux", pin="2.0.200", 
     for channel, version in (latest or {}).items():
         numbers = ", ".join(version.split("."))
         (tmp_path / f"latest-of-{channel}").write_text(
-            f'{{"full": {{"host_version": [{numbers}], "package_sha256": "{"1" * 64}", "url": "{url(channel, version)}"}}}}', newline="\n")
+            f'{{"full": {{"host_version": [{numbers}], "package_sha256": "{"1" * 64}", "url": "{url((wrong or {}).get(channel, channel), version)}"}}}}', newline="\n")
     with open(SCRIPT, encoding="utf-8") as f:
         lines = f.read().rstrip("\n").split("\n")
     assert re.match(r"main\b", lines[-1])       # the call that starts it
@@ -142,6 +142,53 @@ def test_a_named_channel_without_a_question_is_that_channel_or_a_stop(tmp_path, 
     (tmp_path / f"latest-of-{channel}").unlink()
     out = build(tmp_path, stopped=True, **(new | {"latest": {}}))[0]
     assert f"Discord named no {name} build" in out
+
+
+@pytest.mark.parametrize("os_", ["linux", "macos"])
+@pytest.mark.parametrize("action", ["repair", "install"])
+def test_the_installed_build_stays_when_the_named_channel_has_only_older_ones(tmp_path, os_, action):
+    said = "say() { echo \"$1\"; }\ndo_install"
+    new = {"os_": os_, "action": action, "channel": "stable", "phx_version": "2.0.300", "latest": {"stable": "2.0.400"}}
+    assert build(tmp_path, **new)[0] == ""                                  # supported: it stays, also without the latest one
+    assert build(tmp_path, **(new | {"latest": {"stable": "2.0.250"}}))[0] == ""
+    assert build(tmp_path, **new, phx_channel="pinned")[0] == ""
+    assert build(tmp_path, **(new | {"phx_version": "2.0.200"}))[0] == ""    # the tested one itself
+    assert build(tmp_path, **(new | {"phx_version": "2.0.100"}))[0] == "2.0.200 pinned"
+    # not supported: said, and it stays all the same
+    out = build(tmp_path, unlisted="pause", tail=said, **new)[0]
+    assert "does not support Discord 2.0.300 yet. It stays" in out and "--channel stable, without --yes" in out and "2.0.200 pinned" not in out
+    # another channel's app is still replaced by the channel that was asked for
+    assert build(tmp_path, **new, phx_channel="canary")[0] == "2.0.200 pinned"
+
+
+def test_a_repair_keeps_a_newer_app_the_user_installed(tmp_path):
+    new = {"action": "repair", "channel": "stable", "latest": NEWER} | OWN_DISCORD
+    assert build(tmp_path, phx_version="2.0.300", **new)[0] == ""
+    assert build(tmp_path, phx_version="2.0.100", **new)[0] == "2.0.200 pinned"
+
+
+def test_an_older_build_can_still_be_chosen(tmp_path):
+    tail = "menu() { echo \"starts at $2\"; eval \"$1=1\"; }\ndo_install"
+    assert build(tmp_path, action="repair", channel="stable", latest={"stable": "2.0.400"}, phx_version="2.0.300", tty_in="1", yes="",
+                 tail=tail)[0] == "starts at 3\n2.0.200 pinned"
+
+
+@pytest.mark.parametrize("os_", ["linux", "macos"])
+@pytest.mark.parametrize("action", ["install", "repair", "update"])
+@pytest.mark.parametrize("asked_for,got", [("canary", "stable"), ("canary", "ptb"), ("ptb", "stable")])
+def test_a_package_of_another_channel_is_never_taken(tmp_path, os_, action, asked_for, got):
+    new = {"os_": os_, "latest": NEWER, "wrong": {asked_for: got}, "stopped": True}
+    name = {"ptb": "PTB", "canary": "Canary"}[asked_for]
+    want = f"Discord's answer for its {name} channel names a package of another channel. Nothing was changed."
+    assert want in build(tmp_path, action=action, channel=asked_for, **new)[0]
+    assert want in build(tmp_path, action=action, **new, **(GONE | {"prev_channel": asked_for}))[0]
+    if action == "update":
+        assert want in build(tmp_path, phx_channel=asked_for, **new)[0]
+
+
+def test_a_wrong_answer_for_stable_leaves_the_tested_build(tmp_path):
+    for given in ({}, {"channel": "stable"}):
+        assert build(tmp_path, latest={"stable": "2.0.400"}, wrong={"stable": "canary"}, **given)[0] == "2.0.200 pinned"
 
 
 def test_an_update_in_a_terminal_asks_nothing_so_it_stops_too(tmp_path):

@@ -1168,9 +1168,10 @@ own_channel() {
 json_field() { sed -n "s/.*\"$1\": *\"\{0,1\}\([^\",}]*\).*/\1/p" | head -n 1; }
 
 # phoenix_offers: lines "label|version|url|sha256|size|tested|channel" in $work/offers, the tested pin first. For
-# --update only the latest build of the user's own channel, else every channel's.
+# --update only the latest build of the user's own channel, else every channel's. $po_wrong: the channels Discord
+# answered for with a package of another one, which is never taken.
 phoenix_offers() {
-   offers=$work/offers
+   offers=$work/offers po_wrong=
    : >"$offers"
    po_channels=${channel:-stable ptb canary}
    [ "$action" = update ] && po_channels=$(own_channel)
@@ -1190,6 +1191,7 @@ phoenix_offers() {
       sha=$(printf '%s' "$full" | json_field package_sha256)
       v=$(printf '%s' "$full" | sed -n 's/.*"host_version": *\[\([^]]*\)\].*/\1/p' | tr -d ' ' | tr , .)
       discord_url_ok "$url" || { vlog "skipping $ch: $url is not on Discord's package host"; continue; }
+      case ${url#https://*/} in distro/phoenix/"$ch"/*) ;; *) vlog "skipping $ch: $url is not a package of this channel"; po_wrong="$po_wrong $ch"; continue ;; esac
       grep -q "|$v|$url|" "$offers" && continue
       if supported "$v"; then t="supported by Cinder $release" ok=1; else t="not tested with Cinder yet" ok=0; fi
       printf 'Latest %s: Phoenix %s (%s)|%s|%s|%s||%s|%s\n' "$ch" "$v" "$t" "$v" "$url" "$sha" "$ok" "$ch" >>"$offers"
@@ -1744,6 +1746,17 @@ maybe_newer() {
    [ "$action" = update ] && [ "$(own_channel)" != stable ]
 }
 
+# newest_offer VERSION: the line in $offers of the newest build of $cp_own that this release supports and that is
+# newer than VERSION, else $keep.
+newest_offer() {
+   awk -F'|' -v own="$cp_own" -v cur="$1" -v keep="$keep" '
+      function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
+         for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
+         return 1 }
+      $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
+      END { print (line ? line : keep) }' "$offers"
+}
+
 choose_phoenix() {
    dsection "Discord Phoenix"
    if [ "$DOWNLOAD_PHOENIX_ALLOWED" != 1 ]; then
@@ -1756,6 +1769,10 @@ choose_phoenix() {
    # cp_switch: another channel than the app's was asked for (or there is no app of Cinder's yet)
    cp_own=$(own_channel) cp_gone='' cp_switch=''
    if [ -n "$channel" ] && { [ -z "$phx_owned" ] || [ "$(channel=''; own_channel)" != "$cp_own" ]; }; then cp_switch=1; fi
+   case $cp_own in ptb) cp_name=PTB ;; canary) cp_name=Canary ;; *) cp_name=stable ;; esac
+   # (for stable the release's own tested build is still right)
+   case " $po_wrong " in *" $cp_own "*) grep -q "|$cp_own\$" "$offers" ||
+      die "Discord's answer for its $cp_name channel names a package of another channel. Nothing was changed. Try again later" ;; esac
    [ -s "$offers" ] || { [ -n "$phx" ] && [ -z "$cp_switch" ] && return 0; die "no Phoenix build for $osarch found (Discord's servers or the manifest)"; }
    set --
    while IFS='|' read -r label _; do set -- "$@" "Download $label"; done <"$offers"
@@ -1771,16 +1788,25 @@ choose_phoenix() {
       # is installed from that channel.
       cp_cur=${phx_version:-0}
       [ -z "$cp_switch" ] || cp_cur=0
-      pick=$(awk -F'|' -v own="$cp_own" -v cur="$cp_cur" -v keep="$keep" '
-         function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
-            for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
-            return 1 }
-         $6 == 1 && $7 == own && ge($2, cur) && $2 != cur && (best == "" || ge($2, best)) { best = $2; line = NR }
-         END { print (line ? line : keep) }' "$offers")
+      pick=$(newest_offer "$cp_cur")
    elif [ -n "$channel" ] || [ -n "$verbose" ]; then
       cp_line=1   # with --channel ptb or canary, that channel's build
       if [ -n "$channel" ] && [ "$cp_own" != stable ]; then
          cp_line=$(awk -F'|' -v own="$cp_own" -v keep="$keep" '$7 == own { print NR; f = 1; exit } END { if (!f) print keep }' "$offers")
+      fi
+      # Never an older build than the installed one by itself: a repair keeps the app that is there, and so does an
+      # install over Cinder's own app of that channel. Only a choice in the menu goes back.
+      if [ -n "$phx_version" ] && [ "$cp_line" != "$keep" ] &&
+         { { [ -n "$phx_owned" ] && [ -z "$cp_switch" ]; } || { [ -z "$phx_owned" ] && [ "$action" = repair ] && [ "$cp_own" = stable ]; }; }; then
+         cp_new=$(sed -n "${cp_line}p" "$offers" | cut -d'|' -f2)
+         if version_ge "$phx_version" "$cp_new"; then
+            cp_line=$keep cp_switch=
+            if ! supported "$phx_version"; then
+               cp_line=$(newest_offer "$phx_version")
+               [ "$cp_line" != "$keep" ] ||
+                  say "  Cinder $release does not support Discord $phx_version yet. It stays, because the newest build Cinder supports is older. To go back to one, run this installer in a terminal with --channel $cp_own, without --yes, and choose it."
+            fi
+         fi
       fi
       menu pick "$cp_line" "Which version of Discord's new desktop app (Phoenix) do you want?" "$@"
    else
@@ -1788,7 +1814,6 @@ choose_phoenix() {
       vlog "Phoenix build: $(sed -n 1p "$offers" | cut -d'|' -f1)"
    fi
    if [ "$pick" = "$keep" ]; then
-      case $cp_own in ptb) cp_name=PTB ;; canary) cp_name=Canary ;; *) cp_name=stable ;; esac
       if grep -q "|$cp_own\$" "$offers"; then cp_why="Cinder $release does not support a current $cp_name build yet"
       else cp_why="Discord named no $cp_name build for $osarch"; fi
       cp_ways="Nothing was changed. To install $cp_name anyway, run this installer in a terminal with --channel $cp_own, without --yes or --update, and choose its build. To use the stable app instead, run it with --channel stable."

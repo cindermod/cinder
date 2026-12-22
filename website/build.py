@@ -15,7 +15,6 @@ OUTPUT = HERE / 'public'
 PROGRESS = (REPO / 'PROGRESS.md').read_text(encoding='utf-8')
 SOURCE = REPO / 'runtime' / 'plugins'
 UPDATED = re.search(r'Last updated: (\d{4}-\d{2}-\d{2})', PROGRESS)[1]
-SYSTEMS = ('Windows', 'macOS', 'Linux')
 
 
 def table(title):
