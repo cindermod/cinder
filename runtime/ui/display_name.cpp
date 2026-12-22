@@ -411,7 +411,9 @@ bool display_name_install() {
     std::wstring dir = native_page_cinder_dir();
     if (FILE* f = dir.empty() ? nullptr : _wfopen((dir + L"/probes.txt").c_str(), L"rb")) { g_verbose = true; fclose(f); }
     uint8_t* paint = cinder_symbol_opt("display_name_paint");
-    if (!paint && (paint = cinder_symbol_opt("display_name_paint_40"))) { g_glyph_size = 0x40; g_glyph_shift = 8; }
+    uint8_t* paint_40 = cinder_symbol_opt("display_name_paint_40");
+    if (paint && paint_40) { vp_log("display name: the map has both painters, so the glyphs' size is not known: off"); return false; }
+    if (paint_40) { paint = paint_40; g_glyph_size = 0x40; g_glyph_shift = 8; }
     uint8_t* glyphs = cinder_symbol_opt("display_name_glyphs");
     if (!exe || !paint || !glyphs) {
         vp_log("display name: painter not in the symbol map (re-run the patcher), styled names show no icons on hover");

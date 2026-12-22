@@ -566,7 +566,7 @@ u64 __fastcall guild_click_hook(ARGS20) {
 // 2.0.101652 grew the item to 0xe8 bytes, the slot moving to +0x38 (the element is unchanged). Both
 // are read from the code (the push's item stride, the constructor's `add rcx, slot`) and must be
 // one of those two pairs; every item is checked after it is made (slot tag, no click yet, our label).
-constexpr size_t kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
+constexpr size_t kSlotSize = 0x38, kChainMenu = 0xb0, kElemLabel = 0x88, kElemClick = 0x100, kChainMax = 0x100;
 size_t g_chain_item = 0xe0, g_chain_slot = 0x30;
 constexpr u64 kChainMagic = 0x6e69756372656e63ull;
 using chain_item_new_t = void(__fastcall*)(uint8_t* out, const char* id, size_t len, const uint8_t* label);
@@ -640,9 +640,18 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
         if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }   // the item leaks once
         rc[0] = 1; rc[1] = 1; rc[2] = kChainMagic; rc[3] = seq; rc[4] = 0;
-        alignas(16) uint8_t slot[0x38];
+        // set_click writes the slot, 0x38 bytes (the finder reads that from its code). The room behind it is for
+        // a build where that is not so, found by a map from before that check.
+        alignas(16) uint8_t slot[0x100];
+        memset(slot, 0xa5, sizeof slot);
         ((chain_set_click_t)g_fn[CHAIN_SET_CLICK])(slot, item + kChainSlot, rc, kChainVt);
-        memcpy(item + kChainSlot, slot, sizeof slot);
+        for (size_t i = kSlotSize; i < sizeof slot; i++) {
+            if (slot[i] == 0xa5) continue;
+            g_failed_chain = true;   // as above: the item leaks once
+            vp_log("menus: an emoji menu item's slot is larger than %#zx bytes, plugin items there off", kSlotSize);
+            return;
+        }
+        memcpy(item + kChainSlot, slot, kSlotSize);
         alignas(16) uint8_t next[kChainMenu];
         ((chain_push_t)g_fn[CHAIN_PUSH])(next, menu, item);   // moves the menu and the item
         memcpy(menu, next, sizeof next);

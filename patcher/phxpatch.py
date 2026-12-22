@@ -2773,7 +2773,8 @@ def _display_name_paint(img):
     caller of one) that calls one large function (the painter, >= 0x1000 bytes) exactly three times
     and reads the canvas state's text at +0x70; and the painter's glyph loop: a small callee that
     reads run+0x14/+0x18 (origin) and walks the run's glyphs in 0x38-byte steps (imul [rcx + 8],
-    0x38) or 0x40-byte ones (shl 6, see _glyphs_40)."""
+    0x38) or 0x40-byte ones (shl 6). Once the painter is found, everything else has to be as the runtime
+    knows it (_check_glyphs), or the build is Refused: no anchor rule may stand in."""
     cache = img.__dict__.setdefault("_display_name_cache", {})
     if "v" in cache:
         return cache["v"]
@@ -2809,6 +2810,15 @@ def _display_name_paint(img):
                     pass
         hits = canvases(callers - named)
     canvas, painter = _one(hits, "display name canvas paint and effect painter")
+    try:
+        cache["v"] = _display_name_glyphs(img, canvas, painter)
+    except PatchError as e:
+        raise Refused(str(e)) from None
+    return cache["v"]
+
+
+def _display_name_glyphs(img, canvas, painter):
+    """_display_name_paint's result, from its canvas and painter."""
     loops = set()
     for x in img.disasm(*img.func_of(painter)):
         if x.mnemonic != "call" or not x.op_str.startswith("0x"):
@@ -2832,8 +2842,7 @@ def _display_name_paint(img):
                 all(any(o.endswith(f"dword ptr [rbx + r15 + {w:#x}]") for o in ops) for w in (0x10, 0x14, 0x28, 0x2c, 0x34)):
             loops.add((t, 0x40))
     glyphs, size = _one(loops, "display name glyph loop")
-    if size == 0x40:
-        _glyphs_40(img, canvas, painter)
+    _check_glyphs(img, canvas, painter, size)
     glyph_id = "[r8 + 0x2c]" if size == 0x38 else "[r8 + 0x34]"
     # gpui's glyph paints, which every effect ends in: the glyph loop's (window in rsi: mov rcx, rsi;
     # call), without a colour argument; and the one with a colour argument (stack +0x38), called by
@@ -2859,20 +2868,26 @@ def _display_name_paint(img):
         for k, y in enumerate(ins):
             if k and y.mnemonic == "call" and y.op_str.startswith("0x") and ins[k - 1].op_str == "rcx, rdx":
                 colour.add(int(y.op_str, 16))
-    cache["v"] = {"canvas": canvas, "painter": painter, "glyphs": glyphs, "glyph_size": size,
-                  "paint_glyph_plain": _one(plain, "glyph paint without colour"),
-                  "paint_glyph": _one(colour, "glyph paint with colour")}
-    return cache["v"]
+    return {"canvas": canvas, "painter": painter, "glyphs": glyphs, "glyph_size": size,
+            "paint_glyph_plain": _one(plain, "glyph paint without colour"),
+            "paint_glyph": _one(colour, "glyph paint with colour")}
 
 
-def _glyphs_40(img, canvas, painter):
-    """Refuses 0x40-byte glyphs unless the code shows everything display_name.cpp reads through them:
-    where the glyphs are made (from the canvas, at most four calls down) the font id is stored at
-    +0x18, the byte index at +0x20, x at +0x28 and the glyph id at +0x34; the painter reads the font size
-    at state+0xa4; and the canvas hands it &bounds, the window and the app on the stack each time."""
-    want = ("qword ptr [rcx + 0x18]", "qword ptr [rcx + 0x20]", "dword ptr [rcx + 0x28]", "dword ptr [rcx + 0x34]",
-            "byte ptr [rcx + 0x3c]")
-    seen, level, makers = {canvas, painter}, {canvas}, set()
+# Where display_name.cpp reads a glyph, by its size: font id, byte index, x, glyph id and pass (each with the
+# size of its store), and where its room ends (the next glyph's x).
+_GLYPH_FIELDS = {0x38: (("qword", 0x10), ("qword", 0x18), ("dword", 0x20), ("dword", 0x2c), ("byte", 0x34)),
+                 0x40: (("qword", 0x18), ("qword", 0x20), ("dword", 0x28), ("dword", 0x34), ("byte", 0x3c))}
+_GLYPH_ROOM = {0x38: 0x28, 0x40: 0x30}
+
+
+def _check_glyphs(img, canvas, painter, size):
+    """Raises unless the code shows what display_name.cpp reads of a `size`-byte glyph: where the glyphs are
+    made (from the canvas, at most four calls down) one function stores all of _GLYPH_FIELDS, and one gives
+    every glyph the next one's x as its room's end; the painter reads the font size at state+0xa4; and the
+    canvas hands it &bounds, the window and the app on the stack each time."""
+    import re
+    x_at = _GLYPH_FIELDS[size][2][1]
+    seen, level, makers, rooms = {canvas, painter}, {canvas}, set(), set()
     for _ in range(4):
         below = set()
         for f in level:
@@ -2885,12 +2900,30 @@ def _glyphs_40(img, canvas, painter):
                     continue
                 seen.add(t)
                 below.add(t)
+                ins = img.disasm(b, e)
                 if e - b <= 0x300:
-                    stores = [y.op_str for y in img.disasm(b, e) if y.mnemonic in ("mov", "movss")]
-                    if all(any(o.startswith(w + ", ") for o in stores) for w in want):
+                    stores = {}                      # {register the glyph is in: the fields stored through it}
+                    for y in ins:
+                        m = re.match(r"(\w+) ptr \[(\w+) \+ (0x[0-9a-f]+)\], ", y.op_str) if y.mnemonic in ("mov", "movss") else None
+                        if m and m[2] not in ("rbp", "rsp"):
+                            stores.setdefault(m[2], set()).add((m[1], int(m[3], 16)))
+                    if any(set(_GLYPH_FIELDS[size]) <= s for s in stores.values()):
                         makers.add(t)
+                # lea R, [glyphs + size + x]; then for each: movss V, [R]; movss [R - d], V; add R, size
+                for k, y in enumerate(ins):
+                    m = re.fullmatch(rf"(\w+), \[\w+ \+ {size + x_at:#x}\]", y.op_str) if y.mnemonic == "lea" else None
+                    if not m:
+                        continue
+                    near = [f"{z.mnemonic} {z.op_str}" for z in ins[k + 1:k + 16]]
+                    for load, store in zip(near, near[1:]):
+                        v = re.fullmatch(rf"movss (xmm\d+), dword ptr \[{m[1]}\]", load)
+                        d = re.fullmatch(rf"movss dword ptr \[{m[1]} - (0x[0-9a-f]+)\], {v[1]}", store) if v else None
+                        if d and f"add {m[1]}, {size:#x}" in near:
+                            rooms.add(size + x_at - int(d[1], 16))
         level = below
     _one(makers, "display name glyph maker")
+    if rooms != {_GLYPH_ROOM[size]}:
+        raise PatchError(f"display name glyphs: their room ends at {[hex(r) for r in sorted(rooms)]}, not at {_GLYPH_ROOM[size]:#x}")
     if not any(y.op_str.endswith(" + 0xa4]") and y.mnemonic == "movss" for y in img.disasm(*img.func_of(painter))[:60]):
         raise PatchError("display name painter: no font size at +0xa4")
     body = img.disasm(*img.func_of(canvas))
@@ -4285,8 +4318,36 @@ def _chain_fns(img):
         clicks |= set_click_in(s[2], 1)
     if len(clicks) != 1:
         raise PatchError(f"menu_chain_set_click: expected 1, found {[hex(c) for c in clicks]}")
+    _check_set_click(img, min(clicks))
     cache.update(item_new=item_new, icon=icon, push=push, set_click=clicks.pop())
     return cache
+
+
+def _check_set_click(img, f):
+    """Refuses set_click(out, slot, rc, vtable) unless it writes exactly the 0x38 bytes of an item's slot to out,
+    which is what append_chain gives it. Its writes are only to out (one register, kept from rcx), to its own
+    stack frame and to the element's click (+0x100, +0x108), and out goes to nobody else."""
+    import re
+    b, e = img.func_of(f)
+    ins = [(y.mnemonic, y.op_str) for y in img.disasm(b, e)]
+    kept = [o.split(", ")[0] for m, o in ins[:12] if m == "mov" and o.endswith(", rcx") and "[" not in o]
+    if b != f or len(kept) != 1:
+        raise Refused(f"menu_chain_set_click: {f:#x} does not keep its result's address")
+    out, size, wrote = kept[0], {"xmmword": 16, "qword": 8, "dword": 4, "word": 2, "byte": 1}, set()
+    for k, (m, o) in enumerate(ins):
+        if m == "call" and not any(x in ("lea", "mov") and y.startswith("rcx, ") for x, y in ins[max(0, k - 3):k]):
+            raise Refused("menu_chain_set_click: its result's address may still be in rcx at a call")
+        to = re.match(r"(\w+) ptr \[(\w+)(?: \+ (0x[0-9a-f]+|\d+))?\], ", o) if m.startswith("mov") else None
+        if to and to[2] == out:
+            at = int(to[3] or "0", 0)
+            wrote.update(range(at, at + size.get(to[1], 0x1000)))
+        elif to and int(to[3] or "0", 0) not in (0x100, 0x108):
+            if to[2] not in ("rbp", "rsp"):
+                raise Refused(f"menu_chain_set_click: an unknown write, {m} {o}")
+        elif re.search(rf"\b{out}\b", o) and (m, o) not in (("mov", f"{out}, rcx"), ("mov", f"rax, {out}"), ("push", out), ("pop", out)):
+            raise Refused(f"menu_chain_set_click: its result's address goes elsewhere, {m} {o}")
+    if wrote != set(range(0x38)):
+        raise Refused(f"menu_chain_set_click: writes {len(wrote):#x} bytes to its result, not 0x38")
 
 
 def _role_fns(img):

@@ -106,6 +106,9 @@ int main() {
     CHECK(!display_name_install());   // nothing in the map
     g_syms["display_name_glyphs"] = g_code[1];
     g_syms["display_name_paint_40"] = g_code[2];
+    g_syms["display_name_paint"] = g_code[2];    // both: the glyphs' size isn't known
+    CHECK(!display_name_install());
+    g_syms.erase("display_name_paint");
     g_fields["window_content_masks"] = 0x2e68;
     layout(0x40, 0x2e68);
     g_fields["window_content_masks"] = 0x2e6c;   // not a place for a pointer
