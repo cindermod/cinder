@@ -1,10 +1,9 @@
 """The patch map signing key on the map build machine (docs/map-schedule.md).
 
-    python tools/mappipeline.py key-setup [--key-store PATH]       Inimi, once, on that machine
+    python tools/mappipeline.py key-setup [--key-store PATH]       once, by hand, on that machine
     python tools/mappipeline.py sign --all DIR --key-store [PATH]  the scheduled job, unattended
 
-key-setup asks for the map signing
-password without echo, derives the seed exactly as `sign` does (the key of the password),
+key-setup asks for the map signing password without echo, derives the key exactly as `sign` does,
 checks that it gives PUBLIC_KEY in patcher/map_pubkey.py, and stores the seed protected for the
 user running the job; the password is not kept. Nothing prints the seed or the password.
 
@@ -41,7 +40,7 @@ def default_path():
 
 
 def seed_from_password(password):
-    """The signing seed: the key of the password, as mappipeline.sign_file derives it."""
+    """The signing seed, as mappipeline.sign_file derives it."""
     return hashlib.sha256(password.encode("utf-8")).digest()
 
 
@@ -176,7 +175,7 @@ def load(path=None, pubkey=None, dpapi=None, env=None):
         path = path or default_path()
         use_dpapi = (os.name == "nt") if dpapi is None else dpapi
         if not os.path.isfile(path):
-            raise KeyStoreError(f"no stored signing key at {path}: Inimi runs `mappipeline.py key-setup` once")
+            raise KeyStoreError(f"no stored signing key at {path}: run `mappipeline.py key-setup` once")
         _check_private(path)
     with open(path, "rb") as f:
         data = f.read()

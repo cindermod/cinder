@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // CustomIdle: the time before Discord goes idle comes from the plugin's idleTimeout (minutes, 0 =
 // never), as Vencord swaps Discord's 10 minutes (`Date.now() - lastActive > 6e5`) for its setting.
 //

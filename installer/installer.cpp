@@ -79,7 +79,8 @@ constexpr const wchar_t* kDiscordExe[kChannels] = {L"Discord.exe", L"DiscordPTB.
 constexpr wchar_t kGateNote[] =
     L"Cinder needs Discord's new desktop app. Only some accounts have access. "
     L"If you see \"No Access\" after signing in, Cinder may not be able to "
-    L"change that. You can still use your regular Discord app if installed.";
+    L"change that. You can still use your regular Discord app if installed. "
+    L"Client mods are against Discord's Terms of Service and can put your account at risk.";
 
 
 struct State {
@@ -954,7 +955,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR cmd, int) {
     DwmSetWindowAttribute(S.wnd, 20 /* DWMWA_USE_IMMERSIVE_DARK_MODE */, &dark, sizeof dark);
     COLORREF caption = kTitlebar;
     DwmSetWindowAttribute(S.wnd, 35 /* DWMWA_CAPTION_COLOR */, &caption, sizeof caption);
-    RECT r{0, 0, px(600), px(464)};
+    RECT r{0, 0, px(600), px(500)};
     AdjustWindowRectExForDpi(&r, style, FALSE, 0, S.dpi);
     MONITORINFO mi{sizeof mi};
     GetMonitorInfoW(MonitorFromWindow(S.wnd, MONITOR_DEFAULTTOPRIMARY), &mi);

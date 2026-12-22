@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // CharacterCounter: Vencord's character counter for the chat input ("123/2000" while the draft is
 // not empty). Native, because it runs on every keystroke.
 //

@@ -35,7 +35,7 @@ export default definePlugin({
     authors: [Devs.Kyuuhachi],
     tags: ["Chat", "Appearance"],
 
-    // For hosts that ask for the name above a reply: phones (docs/host-contract.md). On desktop native.cpp does it.
+    // For hosts that ask for the name above a reply: phones. On desktop native.cpp does it.
     messageReplyName(answered: { id: string; }, name: string, reply: { id: string; }) {
         return `${name} [${replyTime(new Date(SnowflakeUtils.extractTimestamp(answered.id)), new Date(SnowflakeUtils.extractTimestamp(reply.id)))}]`;
     },

@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // VolumeBooster: the user and stream volume sliders go past 200%, as Vencord raises their maxValue
 // to 200 * multiplier on desktop.
 //

@@ -23,6 +23,6 @@ export default definePlugin({
     tags: ["Media", "Chat"],
     authors: [Devs.Ven],
 
-    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
     choices: { "gifs.tap": "insert" },
 });

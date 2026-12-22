@@ -29,7 +29,7 @@ After startup the proto is applied over `local_volumes` and replaces the boosted
 
 ## Done (2026-12-20): Vencord's sync rule
 
-`plugins/volumeBooster/index.ts` and `sync.ts` (agreed):
+`plugins/volumeBooster/index.ts` and `sync.ts`:
 - Outgoing `PATCH /users/@me/settings-proto/1`: each `audio_context_settings` volume over 200 is
   written as 200, in place (the same 4 bytes; every other byte of the proto is kept). The real
   value is kept in the DataStore (`VolumeBooster_syncedVolumes`, per account id) with the

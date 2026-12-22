@@ -1,3 +1,9 @@
+// Copyright 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO,
+// Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: BSD-3-Clause AND GPL-3.0-or-later
+// The BSD text is in THIRD_PARTY_NOTICES.md, "libopus".
+
 /*
  * Loudness of Opus audio without decoding it, for VoiceMessages' waveform.
  *

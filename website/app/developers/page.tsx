@@ -67,7 +67,7 @@ export default function Developers() {
         </section>
         <section>
           <h2>Source and reference</h2>
-          <p>These guides require access to the private Cinder repository.</p>
+          <p>These guides are in the Cinder repository.</p>
           <div className="dev-links">
             <a href="https://github.com/cindermod/cinder/blob/main/docs/writing-plugins.md">
               Plugin API and tests

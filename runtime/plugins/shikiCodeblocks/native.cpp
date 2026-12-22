@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // ShikiCodeblocks: a Shiki (VS Code) theme's colours for Phoenix's code blocks.
 //
 // Phoenix highlights code blocks itself, with Discord's highlight.js classes, and draws each token

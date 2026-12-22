@@ -1,7 +1,7 @@
 # Security policy
 
-Cinder runs inside Discord's desktop client, next to your logged-in account, and its installer
-patches Discord's files. We take security problems in it seriously and would rather hear about
+Cinder runs inside Discord's desktop client, next to your logged-in account. On Windows and macOS it
+runs a modified copy of Discord. Discord's own installation stays as it is. We take security problems in it seriously and would rather hear about
 them privately first.
 
 ## Reporting a vulnerability
@@ -11,8 +11,8 @@ these ways:
 
 - **Email:** `security@inimi.dev`, with a subject line starting with **`[CINDER]`**
   (for example `[CINDER] patch map signature bypass`). Mail without the prefix may be missed.
-- **GitHub** (once the repository is public): the repository's **Security** tab, then
-  **Report a vulnerability** (private vulnerability reporting). Until then, use email.
+- **GitHub:** the repository's **Security** tab, then **Report a vulnerability** (private
+  vulnerability reporting). If you don't see it, use email.
 
 Please include:
 
@@ -116,9 +116,17 @@ If anything below is not true, that is a vulnerability: please report it.
   fixed list compiled into Cinder (`runtime/core/experiment_override.h`), each only while the plugin
   listed with it is on; there is no plugin, JS or settings API to force another. A name about who
   may use Phoenix (access), rollouts or eligibility is refused even if it is on the list, so this
-  never reaches Discord's Phoenix access gate. Phoenix's own evaluation still runs first (its
+  never reaches Discord's Phoenix access gate. (The Windows launcher has a separate patch for that, see
+  below.) Phoenix's own evaluation still runs first (its
   exposure logging unchanged), and nothing is saved or sent: turning the plugin off gives Discord's
   answer again. Changing the list is a change to what plugins can do (see below).
+- **Access gate:** Discord opens Phoenix to some accounts only. On Windows the patcher can change that
+  check in Cinder's copy of Discord. `install.ps1` turns this on (`-Gate Leave` leaves the check as it
+  is), and it only takes effect on versions the patch was made for (`gate` in `install/compat.json`).
+  Linux and macOS have no such patch.
+- **Krisp's signature check:** Krisp, Discord's noise suppression, only runs in a program signed by Discord, and
+  Cinder's copy no longer is. On Windows the patcher makes that one check in the copy's `discord_media_core.dll`
+  always pass, so noise suppression keeps working. It changes no other signature check.
 - **Inline decorations:** Cinder requires per-process markers to draw inline icons and images
   or style MessageLogger history. Treat copied decorated text as local UI data. These markers
   prevent ordinary remote text from requesting styling, and are not an authentication mechanism.
@@ -143,6 +151,32 @@ If anything below is not true, that is a vulnerability: please report it.
   on, and running the installer's update by hand (`--update`, `-Update`, `install.sh
   --check-update --yes`, or `install.ps1 -CheckUpdate` in a terminal).
 
+### What Cinder contacts
+
+Cinder has no telemetry of its own. Before you turn on any plugin, it contacts:
+
+| Address | When | What the request shows | Turn it off |
+| --- | --- | --- | --- |
+| `https://cinder.inimi.dev/dl` | Every 6 hours for new versions (Windows, Linux). When a new Discord build appears (macOS). To download a release | The file's name | The Updater plugin's settings, `cinder --updates off` on Linux |
+| `https://cinder.inimi.dev/maps` | A new Discord build, or a map that is out of date (Windows, Linux) | The map's name: Discord build, platform, architecture and channel | `CINDER_MAP_URL=off` |
+| `https://discord.com/api/updates` and `https://*.dl2.discordapp.net` | The installer looks for or downloads Phoenix | The version's name | Have Discord install Phoenix |
+
+As with any download, the server also sees your IP address and the name of the program that asks. No account
+data, messages, ids or plugin lists are sent.
+
+Discord goes on talking to its own servers. Cinder changes this:
+
+- **Crash reports:** Cinder switches Discord's crash reports off in the Discord it starts, on Windows,
+  macOS and Linux. They would go to Discord with every loaded library listed, Cinder's included, for
+  crashes that may be Cinder's fault. There is no setting for it.
+- **Analytics:** NoTrack can't be turned off. By default it removes all analytics events but the ones
+  Discord's badges count, and it empties Discord's metrics. Its settings can let the analytics through.
+- **Connecting:** Cinder asks Discord for the full list of servers and channels, not only for what changed
+  since the last start, because plugins need it.
+
+A plugin you turn on can contact other services. For example, ClearURLs loads its rules from GitHub,
+Translate sends the text to the translator you pick, and Dearrow sends the ids of YouTube videos in embeds.
+
 ### Message history
 
 MessageLogger keeps its history in memory by default. Saving messages to `msglog.jsonl`, including
@@ -151,7 +185,7 @@ Disable file logging to stop future writes.
 
 ## Where the signing key lives
 
-Maps are built and signed automatically on one build machine of Inimi's (docs/map-schedule.md). The
+Maps are built and signed automatically on one build machine (docs/map-schedule.md). The
 signing key is stored there for the job's user only: a DPAPI-protected file (CurrentUser) on
 Windows, a 0600 file of a dedicated user (or a systemd credential) on Linux. Nothing prints it, and
 the job signs only maps that passed the static gate. **Whoever controls that machine, or that

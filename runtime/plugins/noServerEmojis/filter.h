@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 #pragma once
 // NoServerEmojis' row logic (plugins/noServerEmojis/native.cpp), free of Phoenix and Windows so
 // test/noserveremojis_filter_test.cpp runs it on rows made up there.

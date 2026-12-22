@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // NotificationVolume: Discord's in-app sounds play at the plugin's volume, as Vencord's patch of
 // web's Sound.ensureAudio (the sound's volume times notificationVolume / 100).
 //

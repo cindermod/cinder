@@ -1689,6 +1689,7 @@ gate_note() {
    gate_line "Cinder runs on Discord's new desktop app (Phoenix). Only some accounts have access."
    gate_line "If your account lacks access, Discord shows \"No Access\" after you log in."
    gate_line "Cinder can't grant access. Your regular Discord keeps working either way."
+   gate_line "Client mods are against Discord's Terms of Service and can put your account at risk."
    return 0
 }
 # A line of the gate note: on the terminal, and in --window's question as one paragraph.

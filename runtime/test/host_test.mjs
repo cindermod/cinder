@@ -1,4 +1,4 @@
-// Node test: what the host is and can do (docs/host-contract.md, js/cinder.js "the host"): hostInfo,
+// Node test: what the host is and can do (js/cinder.js "the host"): hostInfo,
 // the platform constants, cinder/host, stand-ins for missing functions, the lines on a plugin's
 // settings page and the switch of a plugin that can't run, and hostChanged.
 // FEATURES in js/cinder.js is checked against core/js.cpp, and against runtime/host/contract.json

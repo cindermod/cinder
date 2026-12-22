@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // ImageLink: a message whose text is only the link to its image or gif keeps that link shown, as
 // Vencord's makes Discord's `SimpleEmbedTypes.has(embed.type) && isEmbedInline(embed)` false.
 //

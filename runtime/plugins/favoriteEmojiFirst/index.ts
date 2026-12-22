@@ -22,6 +22,6 @@ export default definePlugin({
     authors: [Devs.Aria, Devs.Ven],
     tags: ["Emotes", "Customisation"],
 
-    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    // For hosts that ask for it as a value: phones. On desktop native.cpp does it.
     choices: { "emojis.first": "favorites" },
 });
