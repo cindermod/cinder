@@ -165,7 +165,8 @@ export function createHost(link, features, contract) {
     }
     // What a plugin's own native code offers it on desktop, for the ones that a feature does here: helpers in
     // features/, by plugin (speech.js).
-    const helpersOf = plugin => Object.assign({}, ...[...modules].filter(([id, m]) => m.helpers?.[plugin] && stateOf(id) === "yes").map(([, m]) => m.helpers[plugin]));
+    // Also while Discord hasn't loaded that part yet: a plugin asks for them once, when its file runs.
+    const helpersOf = plugin => Object.assign({}, ...[...modules].filter(([id, m]) => m.helpers?.[plugin] && ["yes", "starting"].includes(stateOf(id))).map(([, m]) => m.helpers[plugin]));
     native.nativeHelpers = plugin => JSON.stringify(Object.keys(helpersOf(plugin)));
     native.nativeCall = (plugin, name, args) => {
         const fns = helpersOf(plugin);

@@ -25,7 +25,7 @@ export const TEXTS = { "5IEsGx": "Reply", fsBWmS: "Edit Message", I3ltXO: "Forwa
     CvQ18w: "Pin Message", "Bse+F/": "Unpin Message", tpxJto: "Bookmark", SvXS1Z: "Remove Bookmark", mJ3P0N: "Remind Me", zBoHlf: "Copy Message ID", "+78Pfm": "Report Message", xwMqD7: "Delete Message" };
 const LOADED_ICONS = new Set(["Copy", "Link", "Trash", "Flag", "Reaction"]);   // what the message sheet uses itself
 
-const MINE = /^(core|menu\.|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.|color\.user|slot\.(?!chatbar)|message\.click|choices|hook\.(emojiAutocomplete|linkTrust|relativeTime|imageLink|typingDots|forumDefaults|charCounter|gifPicker|dmOrder|appBadge|callIdle|callTimer|friendBadge|soundVolume|volume)$)/;
+const MINE = /^(core|menu\.|modal|toast|notice|notify|navigate|links$|clipboard|settings\.|message\.send|redraw|image\.inline|text\.|color\.user|slot\.(?!chatbar)|message\.click|choices|hook\.(emojiAutocomplete|linkTrust|relativeTime|imageLink|typingDots|forumDefaults|charCounter|gifPicker|dmOrder|appBadge|callIdle|callTimer|friendBadge|soundVolume|volume|deletedLook)$)/;
 export const others = more => ({
     ...Object.fromEntries([...contract.features.map(f => f.id), ...Object.keys(contract.hooks).map(h => `hook.${h}`)].filter(id => !MINE.test(id))
         .map(id => [id, new Proxy({}, { get: () => () => undefined })])),
@@ -67,6 +67,8 @@ export function makeDiscord({ lazy = [], without = [] } = {}) {
             Alert: { alert(title, text, buttons, options) { self.alerts.push({ title, text, buttons, options }); } },
             get View() { return "View"; }, get ScrollView() { return "ScrollView"; }, get Pressable() { return "Pressable"; }, get Image() { return "Image"; },
             get StyleSheet() { return { absoluteFill: { position: "absolute" } }; },
+            // "#rrggbbaa" as the number that native views take: aarrggbb
+            get processColor() { return c => { const h = c.slice(1).padEnd(8, "f"); return parseInt(h.slice(6) + h.slice(0, 6), 16); }; },
             get AppState() { return { currentState: "active", addEventListener(_, f) { self.appState = f; } }; },
             get Linking() { return { openURL(url) { log.push(["system", url]); return Promise.resolve(); } }; },
         }),
