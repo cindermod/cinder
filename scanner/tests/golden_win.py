@@ -7,12 +7,11 @@ byte, the one phxpatch.py's finders and fields.py give for the same symbols, at 
 The reference is a live run of the Python scan (--patcher: the folder with phxpatch.py, default this
 checkout's; it needs patcher/requirements-scan.txt), or with --map a map made earlier: a
 vp-symbols.json, a published patch map, or what --save wrote. The build is checked against the
-hash a patch map names. --only compares those symbols and no fields, else every symbol cinder-scan
-looks for on this build and the fields; a symbol the reference has and cinder-scan does not look for,
-or says it has no finder for yet, is counted, not compared. Prints each symbol and field that
-differs, with both sides' reason for one not found, the symbols an anchor rule found (cinder-scan
-names those under "fallbacks" in its map, which Python's has no place for), and the time and peak
-memory of each scan. Exit 0 only when nothing differs.
+hash a patch map names. --only compares those symbols and no fields, else every symbol and the fields;
+one of phxpatch's symbols that cinder-scan does not look for is a difference. Prints each symbol and
+field that differs, with both sides' reason for one not found, the symbols an anchor rule found
+(cinder-scan names those under "fallbacks" in its map, which Python's has no place for), and the time
+and peak memory of each scan. Exit 0 only when nothing differs.
 """
 import argparse
 import hashlib
@@ -24,9 +23,6 @@ import tempfile
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-
-NOT_YET = "cinder-scan does not have phxpatch's finder yet"
 
 
 def rva(v):
@@ -66,7 +62,8 @@ def peak_mib():
 
 
 def python_scan(patcher, exe, names, with_fields):
-    """({name: {"rva", "head"}}, {field: value}, {name: why}) of the Python scan for these symbols."""
+    """({name: {"rva", "head"}}, {field: value}, {name: why}, the names) of the Python scan for these
+    symbols, or with the fields for all of its own."""
     sys.path.insert(0, patcher)
     import phxpatch
     t = time.time()
@@ -82,6 +79,7 @@ def python_scan(patcher, exe, names, with_fields):
                 own[name] = str(e)
                 raise
         return find
+    names = [n for n, _, f in phxpatch.SYMBOLS if f == "discord.exe" and (with_fields or n in names)]
     phxpatch.SYMBOLS = [(n, finder(n, fn), f) for n, fn, f in phxpatch.SYMBOLS if n in names]
     symbols, errors = phxpatch.symbols(img)
     for n, why in own.items():
@@ -93,7 +91,7 @@ def python_scan(patcher, exe, names, with_fields):
         fields, field_errors = fieldmod.fields(img, symbols)
         errors = errors + field_errors
     print(f"python: {len(symbols)} of {len(names)} symbols, {len(fields)} fields, {time.time() - t:.1f} s, peak {peak_mib()} MiB")
-    return symbols, fields, dict(errors)
+    return symbols, fields, dict(errors), names
 
 
 def run_rust(scan, exe, extra, tmp):
@@ -151,15 +149,15 @@ def main(argv):
         fields |= {} if a.only else {n: v for n, v in ref["fields"].items() if n not in fields}
         print(f"reference: {a.map}, {len(known)} symbols, {len(set(known) - set(names))} of them not looked for here")
     else:
-        want, fields, why = python_scan(os.path.abspath(a.patcher), a.exe, names, not a.only)
+        want, fields, why, theirs = python_scan(os.path.abspath(a.patcher), a.exe, names, not a.only)
+        for n in theirs:
+            if n not in names:
+                print(f"  {n:28} DIFFERENT: cinder-scan does not look for it")
+                bad += 1
     if a.save:
         with open(a.save, "w", encoding="utf-8", newline="") as f:
             f.write(map_text(got["version"], want, fields))
     errors = runs[0][2]
-    later = [n for n in want if n not in got["symbols"] and NOT_YET in errors.get(n, "")]
-    if later:
-        print(f"no finder in cinder-scan yet, not compared: {', '.join(later)}")
-        want = {n: v for n, v in want.items() if n not in later}
     for n, f in got.pop("fallbacks", {}).items():
         print(f"by {f['by']} rule: {n}")
 

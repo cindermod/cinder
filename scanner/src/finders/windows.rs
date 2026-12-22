@@ -1,7 +1,5 @@
 //! The Windows finders: phxpatch.py's SYMBOLS for discord.exe, in the same order, so the map this
-//! writes is the one the Python scan writes for the same symbols. Not all are here yet: a symbol
-//! whose finder is missing is left out of the scan, or, if its byte pattern fits nothing on a build,
-//! its error says so.
+//! writes is the one the Python scan writes.
 //!
 //! Each names the Python it ports; the docstrings there say what the function is and how it was
 //! told apart. The code is the Linux build's Rust compiled for the Win64 ABI (arguments in rcx,
@@ -23,6 +21,7 @@ pub mod chat;
 pub mod clicks;
 pub mod field_state;
 pub mod fields;
+pub mod gif;
 pub mod links;
 pub mod lists;
 pub mod menu;
@@ -33,6 +32,8 @@ pub mod picture;
 pub mod plugins;
 pub mod runtime;
 pub mod settings;
+pub mod sounds;
+pub mod system;
 pub mod ui;
 pub mod user_menu;
 
@@ -40,7 +41,7 @@ pub const TABLES: Tables = Tables { patterns: crate::tables::win_x64::PATTERNS, 
 
 type Symbol = (&'static str, &'static str, Finder);
 
-/// phxpatch's SYMBOLS that are ported, in its order: (name, its group, the group's finder). First the
+/// phxpatch's SYMBOLS, in its order: (name, its group, the group's finder). First the
 /// ones before the patterns, then every symbol with a pattern and no finder of its own, then LAST.
 pub fn symbols() -> &'static [Symbol] {
     static ALL: OnceLock<Vec<Symbol>> = OnceLock::new();
@@ -91,6 +92,7 @@ const FIRST: &[Symbol] = &[
     ("tokio_try_current", "runtime", runtime::symbol),
     ("tokio_enter", "runtime", runtime::symbol),
     ("rust_dealloc", "runtime", runtime::symbol),
+    ("ringtone_secret_roll", "sounds", sounds::symbol),
 ];
 
 const LAST: &[Symbol] = &[
@@ -103,6 +105,9 @@ const LAST: &[Symbol] = &[
     ("dm_list_keys", "lists", lists::symbol),
     ("dm_list_heights", "lists", lists::symbol),
     ("msg_text_build", "message text", plugins::symbol),
+    ("ui_node_new_node", "system", system::symbol),
+    ("ui_node_add_cached", "system", system::symbol),
+    ("ui_node_keyed_element", "system", system::symbol),
     ("ui_site_settings_footer", "sites", ui::site),
     ("rust_alloc", "runtime", runtime::symbol),
     ("menu_items_grow", "menus", menus::symbol),
@@ -114,6 +119,15 @@ const LAST: &[Symbol] = &[
     ("char_counter_props", "char counter", plugins::symbol),
     ("emoji_search", "chat", chat::symbol),
     ("emoji_rows_drop", "chat", chat::symbol),
+    ("volume_slider_call_ret", "sounds", sounds::symbol),
+    ("user_panels_child_call", "system", system::symbol),
+    ("gif_picker_new", "gif", gif::symbol),
+    ("gif_picker_view_store", "gif", gif::symbol),
+    ("gif_picker_chat_pick", "gif", gif::symbol),
+    ("gif_tab_new", "gif", gif::symbol),
+    ("gif_tab_view_store", "gif", gif::symbol),
+    ("gif_tab_load_favorites", "gif", gif::symbol),
+    ("voice_call_idle_check", "sounds", sounds::symbol),
     ("display_name_paint", "lists", lists::symbol),
     ("display_name_glyphs", "lists", lists::symbol),
     ("paint_glyph", "lists", lists::symbol),
@@ -124,8 +138,13 @@ const LAST: &[Symbol] = &[
     ("typing_dots_anim", "chat", chat::symbol),
     ("typing_dots_anim_ret", "chat", chat::symbol),
     ("composer_sticker_draft", "chat", chat::symbol),
+    ("sound_play", "sounds", sounds::symbol),
+    ("sound_send", "sounds", sounds::symbol),
+    ("voice_sound_play", "sounds", sounds::symbol),
+    ("voice_sound_loop", "sounds", sounds::symbol),
     ("msg_image_link_hide", "chat", chat::symbol),
     ("msg_image_link_reply", "chat", chat::symbol),
+    ("asset_embedded_get", "system", system::symbol),
     ("masked_link_paste", "links", links::symbol),
     ("masked_link_domain_trusted", "links", links::symbol),
     ("masked_link_domain_trusted_ret", "links", links::symbol),
@@ -134,8 +153,10 @@ const LAST: &[Symbol] = &[
     ("jump_rejection_for_message", "links", links::symbol),
     ("masked_link_download_ret", "links", links::symbol),
     ("masked_link_download_attachment_ret", "links", links::symbol),
+    ("tray_icon_load", "system", system::symbol),
     ("forum_default_layout", "lists", lists::symbol),
     ("forum_default_sort", "lists", lists::symbol),
+    ("experiment_eval_bool", "system", system::symbol),
     ("modal_open", "modal", modal::symbol),
     ("modal_close", "modal", modal::symbol),
     ("client_mods_false", "data", modal::data_symbol),
@@ -144,7 +165,7 @@ const LAST: &[Symbol] = &[
     ("chat_pane_type_id", "data", modal::data_symbol),
 ];
 
-/// phxpatch's NATIVE_FALLBACKS that are ported: what finds a symbol where its pattern fits nothing.
+/// phxpatch's NATIVE_FALLBACKS: what finds a symbol where its pattern fits nothing.
 const FALLBACKS: &[(&str, Finder)] = &[
     ("composer_plus_clicked", chat::symbol),
     ("dm_row_render", lists::symbol),
@@ -169,6 +190,8 @@ const FALLBACKS: &[(&str, Finder)] = &[
     ("message_notice_new", notices::symbol),
     ("shown_notice_clear", notices::symbol),
     ("shown_notice_dismiss_click", notices::symbol),
+    ("volume_to_slider_position", sounds::symbol),
+    ("rtc_panel_text", system::symbol),
     ("channel_list_item", plugins::symbol),
     ("char_counter_render", plugins::symbol),
     ("dm_order_rebuild", plugins::symbol),
@@ -223,16 +246,10 @@ pub fn check(s: &Scan, name: &str, rva: u64) -> R<()> {
     match name { "paint_image" => picture::check(s, rva), _ => Ok(()) }
 }
 
-/// The NATIVE_FALLBACKS that are not: where their pattern fits nothing, phxpatch may still find them.
-const NOT_PORTED: &[&str] = &[
-    "rtc_panel_text", "volume_to_slider_position",
-];
-
 /// `_native_symbols`: a symbol by its pattern, else by its fallback.
 fn by_pattern(s: &Scan, name: &str) -> R<u64> {
     let why = match patterns::symbol(s, name) { Ok(f) => return Ok(f), Err(e) => e };
     let why = why.msg();
-    if NOT_PORTED.contains(&name) { miss!("{why}; scan: cinder-scan does not have phxpatch's finder yet"); }
     let Some((_, find)) = FALLBACKS.iter().find(|f| f.0 == name) else { miss!("{why}") };
     find(s, name).map_err(|e| match e {
         Miss::Refused(m) => Miss::Refused(format!("{why}; scan: {m}")),
