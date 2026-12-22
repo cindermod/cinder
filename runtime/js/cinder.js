@@ -822,7 +822,7 @@
                 const r = runAs(o, fn, self, info);
                 if (r === true) return true;
                 // Nobody waits for an answer here, so a promise is none.
-                if (isThenable(r)) { r.then(() => { }, () => { }); throw new Error("a block handler must answer at once"); }
+                if (isThenable(r)) { r.then(() => { }, () => { }); throw mistake("a block handler must answer at once"); }
                 if (protects(o)) saw.push(o);
             } catch (e) {
                 report(`${who} http ${key}`, e);
