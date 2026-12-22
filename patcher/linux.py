@@ -1175,6 +1175,16 @@ def is_our_launcher(path):
         return False
 
 
+def own_backup(root, sub):
+    """<root>/backup/<sub>, where the user's own files wait. OSError when it or backup is a link: Cinder makes folders,
+    so what is behind a link is somebody else's, and nothing is written, moved or deleted there."""
+    path = os.path.join(root, "backup")
+    for p in (path, os.path.join(path, sub)):
+        if os.path.islink(p):
+            raise OSError(f"{p} is a link, and Cinder only uses a folder of its own there: put the folder itself in its place")
+    return os.path.join(path, sub)
+
+
 def write_launcher(conf, root):
     launcher = launcher_path(conf)
     os.makedirs(os.path.dirname(launcher), exist_ok=True)
@@ -1187,7 +1197,7 @@ def write_launcher(conf, root):
                            crash_secs=CRASH_SECS, exit_stock=EXIT_STOCK,
                            relaunch=EXIT_RELAUNCH, check_mins=CHECK_EVERY // 60)
     if os.path.lexists(launcher) and not is_our_launcher(launcher):   # a program of the user's with that name
-        log(f"saved your own {launcher} as {keep.keep(launcher, os.path.join(root, 'backup', 'bin'), 'cinder')}")
+        log(f"saved your own {launcher} as {keep.keep(launcher, own_backup(root, 'bin'), 'cinder')}")
     put_file(launcher, body, 0o755)
     return launcher
 
@@ -1215,6 +1225,8 @@ def same_file(a, b):
 
 def give_back(saved, path, what):
     """The user's own file from its backup to where it was. The backup goes only with that."""
+    if not os.path.islink(saved) and not os.path.isfile(saved):   # (Cinder saves files and links)
+        raise OSError(f"its backup {saved} is not a file: look at it, and move it away")
     if os.path.lexists(path):
         if not same_file(saved, path):
             raise OSError(f"something else is {what} now: move it away to get your own back, or delete {saved} to keep it")
@@ -1237,8 +1249,9 @@ def give_back(saved, path, what):
     log(f"restored {path}")
 
 
-def is_ours(path):
-    """A menu entry Cinder wrote. A link is not (Cinder writes files), nor is what cannot be read."""
+def is_ours(path, by_name=True):
+    """A menu entry Cinder wrote. A link is not (Cinder writes files), nor is what cannot be read. by_name: it has
+    one of the names Cinder writes. Another entry that starts some program called cinder is somebody else's."""
     if os.path.islink(path):
         return False
     try:
@@ -1250,12 +1263,15 @@ def is_ours(path):
     if MARK in text or "Comment=Discord with Cinder\n" in text:
         return True
     # Written by an older runtime: Exec is a Cinder launcher.
+    if not by_name:
+        return any(line.startswith(f'Exec="{launcher_path()}" ') for line in text.splitlines())
     return re.search(r'^Exec="?[^"\n]*/cinder"? ', text, re.M) is not None
 
 
 def desktop_id(conf):
-    v = conf.get("desktop_id", DEFAULT_DESKTOP_ID)
-    return "" if v in ("", "none") else v
+    """The desktop id, empty for none. One with a "/" is no file name and counts as none: its entries could be anywhere."""
+    v = str(conf.get("desktop_id", DEFAULT_DESKTOP_ID))
+    return "" if v in ("", "none") or "/" in v or os.sep in v else v
 
 
 def desktop_files(conf):
@@ -1269,18 +1285,16 @@ def remove_desktop(root, names, conf_lost=False):
     which knows the names, is gone or broken; then every one of Cinder's entries counts.
     Returns the entries that could not be put back (their backup stays)."""
     apps = apps_dir()
-    backup = os.path.join(root, "backup", "applications")
     names, left = list(names), []
     if conf_lost and os.path.isdir(apps):
-        names += [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and n not in names and is_ours(os.path.join(apps, n))]
+        names += [n for n in sorted(os.listdir(apps)) if n.endswith(".desktop") and n not in names and is_ours(os.path.join(apps, n), by_name=False)]
     for name in names:
-        path, saved = os.path.join(apps, name), os.path.join(backup, name)
+        path, saved = os.path.join(apps, name), os.path.join(root, "backup", "applications", name)
         try:
             if is_ours(path):
                 os.remove(path)
             if os.path.lexists(saved):   # (a link too, dangling or not: it was the user's)
-                if os.path.isdir(saved) and not os.path.islink(saved):
-                    raise OSError(f"its backup {saved} is a folder")
+                own_backup(root, "applications")
                 give_back(saved, path, "there")
         except OSError as e:
             log(f"could not put back {path}: {e}")   # (is_ours reads a file it cannot open as not ours)
@@ -1298,12 +1312,11 @@ def write_desktop(root, launcher, conf):
     if not names:
         return
     apps = apps_dir()
-    backup = os.path.join(root, "backup", "applications")
     os.makedirs(apps, exist_ok=True)
     for name in names:
         path = os.path.join(apps, name)
         if os.path.lexists(path) and not is_ours(path):
-            keep.keep(path, backup, name)
+            keep.keep(path, own_backup(root, "applications"), name)
     for name in names:
         put_file(os.path.join(apps, name),
                  (URL_HANDLER if "url-handler" in name else DESKTOP).format(launcher=launcher, id=desktop_id(conf)))
@@ -1344,6 +1357,8 @@ def install(a, root):
     old_desktop = desktop_files(conf)
     conf.update({"phoenix": phoenix, "python": python, "dev": bool(a.dev), "installed": int(time.time())})
     if a.desktop_id is not None:
+        if "/" in a.desktop_id:
+            sys.exit(f"cinder: --desktop-id is a name such as {DEFAULT_DESKTOP_ID}, not a path: {a.desktop_id}")
         conf["desktop_id"] = a.desktop_id
     if a.bindir:
         conf["launcher"] = os.path.join(os.path.abspath(os.path.expanduser(a.bindir)), "cinder")
@@ -1422,8 +1437,7 @@ def discord_running(phoenix):
 
 def undo_installer_extras(root):
     """Works through <root>/installer-undo (written by install/install.sh), last line first:
-      remove<TAB>path<TAB>marker     delete path if it is still ours: a file that contains marker, or a
-                                     link whose own text does (a link to a file with the marker is
+      remove<TAB>path<TAB>marker     delete path if it is still ours: a file that contains marker (a link is
                                      not the installer's, which writes files: it stays)
       restore<TAB>backup<TAB>path    move the saved original back. Something else there now (a link
                                      counts, dangling or not), or no backup any more: that fails
@@ -1446,11 +1460,7 @@ def undo_installer_extras(root):
                 raise OSError("not a line the installer writes: look at it yourself, then delete it")
             if parts[0] == "remove" and len(parts) == 3:
                 target, marker = parts[1], parts[2]
-                if os.path.islink(target):
-                    if marker in os.readlink(target):
-                        os.remove(target)
-                        log(f"removed {target}")
-                elif os.path.isfile(target) and marker in open(target, errors="replace").read():
+                if not os.path.islink(target) and os.path.isfile(target) and marker in open(target, errors="replace").read():
                     os.remove(target)
                     log(f"removed {target}")
             elif parts[0] == "restore" and len(parts) == 3:
@@ -1460,6 +1470,7 @@ def undo_installer_extras(root):
                 if not os.path.lexists(backup) and not os.path.lexists(target):
                     raise OSError(f"the backup of {target} is gone ({backup}): put it back yourself")
                 if os.path.lexists(backup):
+                    own_backup(root, "bin")
                     give_back(backup, target, f"at {target}")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
@@ -1485,14 +1496,14 @@ def remove_undo_list(path):
 
 
 def undo_line_ok(root, parts):
-    """The installer writes only these: remove of a file with one of its two marks, restore of something in
-    its own backup folder. A damaged or foreign line must not delete or move anything else."""
+    """The installer writes only these: remove of its `discord` or its menu entry, each with its mark, and restore of
+    the user's own `discord`. A damaged or foreign line must not delete or move anything else."""
     if len(parts) != 3 or not all(os.path.isabs(p) for p in parts[1:2] + (parts[2:] if parts[0] == "restore" else [])):
         return False
     if parts[0] == "remove":
-        return parts[2] in ("cinder-install", "X-Cinder=true")
-    backup = os.path.join(os.path.abspath(root), "backup") + os.sep
-    return parts[0] == "restore" and os.path.abspath(parts[1]).startswith(backup)
+        return (os.path.basename(parts[1]), parts[2]) in (("discord", "cinder-install"), ("dev.inimi.Cinder.desktop", "X-Cinder=true"))
+    return parts[0] == "restore" and os.path.basename(parts[2]) == "discord" and \
+        os.path.abspath(parts[1]) == os.path.join(os.path.abspath(root), "backup", "bin", "discord")
 
 
 def undo_lines(root, path):
@@ -1536,13 +1547,38 @@ DATA_NAMES = ("settings.json", "settings.json.*", "datastore.json", "datastore.j
 DATA_FOLDERS = ("userplugins", "themes")
 
 
+def is_menu_entry(path):
+    """What write_desktop saves: a menu entry, or a link (the user's own could be one, also to nothing)."""
+    if os.path.islink(path):
+        return True
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return any(line.strip() == "[Desktop Entry]" for line in f)
+    except OSError:
+        return False
+
+
 def saved_entries(root):
     """The user's menu entries kept in backup/, whatever linux.json says: after a change of the desktop id
-    one of an older id can still be there. (Those added beside a first one stay there.)"""
+    one of an older id can still be there. Nothing else in there is Cinder's to move. (Those added beside a first
+    one stay there.)"""
     try:
-        return sorted(n for n in os.listdir(os.path.join(root, "backup", "applications")) if keep.is_original(n))
+        folder = own_backup(root, "applications")
+        return sorted(n for n in os.listdir(folder)
+                      if n.endswith(".desktop") and keep.is_original(n) and is_menu_entry(os.path.join(folder, n)))
     except OSError:
         return []
+
+
+def still_in_backup(root):
+    """The files and links left in backup/: Cinder moved and deleted none of them."""
+    top = os.path.join(root, "backup")
+    if os.path.islink(top):
+        return ["backup"]
+    return sorted(os.path.relpath(os.path.join(d, n), root) for d, dirs, files in os.walk(top)
+                  for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))])
 
 
 def shared_folder(root):
@@ -1595,6 +1631,10 @@ def stages(root):
             if os.path.isdir(p) and not os.path.islink(p)]
 
 
+def is_folder(path):
+    return os.path.isdir(path) and not os.path.islink(path)
+
+
 def our_folders(root):
     """app (and the update's copies of it), updates, runtime and venv, each only when it holds what Cinder puts
     there, and what is left of a venv that an earlier uninstall could not delete completely."""
@@ -1608,7 +1648,7 @@ def our_folders(root):
         ({"updates"} if updates else set()) | \
         ({"runtime"} if has("runtime", *RUNTIME_FILES[-4:]) else set()) | \
         ({"venv"} if is_old_scanner_venv(os.path.join(root, "venv")) else set()) | \
-        ({"venv" + REMOVING} if os.path.isdir(os.path.join(root, "venv" + REMOVING)) else set())
+        ({"venv" + REMOVING} if is_folder(os.path.join(root, "venv" + REMOVING)) else set())
 
 
 def our_modules(app):
@@ -1707,12 +1747,9 @@ def remove_parts(root, entries):
     """Copies that keep.py or install.sh's keep_once began and never finished: only under the names those two
     use, for these menu entries and the two commands. Never through a link."""
     for folder, names in ("applications", [n for n in entries if n.endswith(".desktop")]), ("bin", ["cinder", "discord"]):
-        path = os.path.join(root, "backup", folder)
-        if os.path.islink(path) or os.path.islink(os.path.dirname(path)):
-            continue
         for n in names:
-            with contextlib.suppress(OSError):
-                os.remove(os.path.join(path, n + PART))
+            with contextlib.suppress(OSError):   # (behind a link, a folder, or not there)
+                os.remove(os.path.join(own_backup(root, folder), n + PART))
 
 
 def uninstall(root, purge, force):
@@ -1766,6 +1803,7 @@ def uninstall(root, purge, force):
             os.remove(launcher)
             log(f"removed {launcher}")
         if os.path.lexists(own):
+            own_backup(root, "bin")
             give_back(own, launcher, f"at {launcher}")
     except OSError as e:
         log(f"could not remove {launcher} or put your own back there: {e}")
@@ -1779,6 +1817,9 @@ def uninstall(root, purge, force):
     if theirs:
         log(f"left where they are, as they are not Cinder's (in {root}): {', '.join(theirs[:10])}"
             + (f" and {len(theirs) - 10} more" if len(theirs) > 10 else ""))
+    kept = still_in_backup(root)
+    if kept:
+        log(f"still in {root}, as they are yours: {', '.join(kept[:10])}" + (f" and {len(kept) - 10} more" if len(kept) > 10 else ""))
     if left:
         log(f"Cinder is uninstalled, but this could not be removed or put back (in {root}): {', '.join(left)}. "
             "Do that yourself.")

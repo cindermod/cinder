@@ -161,7 +161,7 @@ cleanup() {
    fi
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
-   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || rm -rf "$state_dir/.brotli-venv"
+   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || remove_brotli_venv
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -1214,6 +1214,9 @@ phoenix_stage() { printf '%s/.%s.cinder-new' "$(dirname "$1")" "$(basename "$1")
 # filesystem that must hold the app anyway, not the temp folder (often RAM, tmpfs, and small).
 phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basename "$1")"; }
 
+# cinders_phoenix DIR: a Phoenix this script put there (its marker file), and not a link to one.
+cinders_phoenix() { [ -d "$1" ] && [ ! -L "$1" ] && [ -f "$1/.cinder-phoenix" ] && [ ! -L "$1/.cinder-phoenix" ]; }
+
 # Linux, a real run: a package and an unpack folder a stopped run left next to the Phoenix folder.
 # Stopped between the swap's two renames, the old app is aside (.old) and the new one still in the
 # unpack folder: the old one goes back first, so there is always a Phoenix. Only a .old of Cinder's
@@ -1222,7 +1225,7 @@ phoenix_package() { printf '%s/.%s.cinder-download' "$(dirname "$1")" "$(basenam
 phoenix_leftovers() {
    [ "${os:-}" = linux ] && [ -z "${dry_run:-}" ] || return 0
    pl_t=$(phoenix_home)
-   if [ ! -e "$pl_t" ] && [ -f "$pl_t.old/.cinder-phoenix" ]; then mv "$pl_t.old" "$pl_t"; fi
+   if ! there "$pl_t" && cinders_phoenix "$pl_t.old"; then mv "$pl_t.old" "$pl_t"; fi
    rm -rf "$(phoenix_stage "$pl_t")"
    rm -f "$(phoenix_package "$pl_t")"
 }
@@ -1294,6 +1297,10 @@ needs_brotli_venv() {
 # never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
 # deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none.
 brotli_venv() { printf '%s' "$state_dir/.brotli-venv"; }
+# (a folder of that name that is no venv, or a link, is not from here)
+remove_brotli_venv() {
+   if [ ! -L "$state_dir/.brotli-venv" ] && [ -f "$state_dir/.brotli-venv/pyvenv.cfg" ]; then rm -rf "$state_dir/.brotli-venv"; fi
+}
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
 # brotli pip-installed into it (needs internet).
@@ -1340,7 +1347,7 @@ unpack_phoenix() {
       up_py=$(brotli_python) || { echo "Discord's package could not be unpacked: no brotli, node or Python brotli module"; fail_step; return 1; }
       vlog "unpack $1 with Python's brotli module ($up_py)"
       { "$up_py" -c "$PY_UNBROTLI" <"$1" && : >"$ok"; } | untar_files "$2"
-      [ "$up_py" = python3 ] || rm -rf "$(brotli_venv)"
+      [ "$up_py" = python3 ] || remove_brotli_venv
    else
       echo "unpacking Discord's package needs brotli or node (brew install brotli)"
    fi
@@ -1900,6 +1907,11 @@ patch_source() {
 # Replace: a `discord` command that starts Cinder (an existing one is kept and put back on
 # uninstall). Alongside: a "Cinder" menu entry. Both are listed in installer-undo, which
 # `cinder --uninstall` and --uninstall here work through.
+
+# own_backup: is backup/bin, where the user's own `discord` waits, really in Cinder's folder? This script makes
+# folders: what is behind a link is somebody else's, and nothing is written, moved or deleted there (as linux.py).
+own_backup() { [ ! -L "$state_dir/backup" ] && [ ! -L "$state_dir/backup/bin" ]; }
+
 # keep_once SRC DEST: saves a file before something takes its place, as patcher/keep.py: a backup is written
 # once, read back, and never written over. As DEST, or DEST.kept-1, -2, ... beside it. Fails when it cannot be
 # saved; the caller then changes nothing.
@@ -1938,6 +1950,8 @@ linux_mode() {
          if ours "$cmd" cinder-install; then :
          else
             # (it stays where it is until Cinder's is written over it)
+            if ! own_backup; then
+               echo "$state_dir/backup or the bin in it is a link, so your own $cmd was not saved there and nothing was changed: put the folder itself in its place"; fail_step; return 1; fi
             keep_once "$cmd" "$state_dir/backup/bin/discord" && add_undo "restore	$state_dir/backup/bin/discord	$cmd" || {
                echo "could not save your own $cmd, so nothing was changed: check that $state_dir is writable"; fail_step; return 1; }
          fi
@@ -1987,13 +2001,10 @@ add_undo() {
    grep -qxF "$1" "$state_dir/installer-undo"
 }
 
-# ours PATH MARKER: PATH is the installer's: a file that contains MARKER, or a link whose own text
-# does. A link to a file with the marker is not (the installer writes files, never such a link).
+# ours PATH MARKER: PATH is the installer's: a file that contains MARKER. A link is not (the installer writes
+# files, never links).
 ours() {
-   if [ -L "$1" ]; then
-      case $(readlink "$1" 2>/dev/null) in *"$2"*) return 0 ;; *) return 1 ;; esac
-   fi
-   [ -f "$1" ] && grep -qF -- "$2" "$1" 2>/dev/null
+   [ -f "$1" ] && [ ! -L "$1" ] && grep -qF -- "$2" "$1" 2>/dev/null
 }
 
 # there PATH: something is at PATH, a link too (dangling or not).
@@ -2006,15 +2017,15 @@ undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
 # ours), restore a backup. A line that fails stays in the list (its backup with it: linux.py
 # --uninstall keeps backup/ then); the rest go. In an uninstall (undo_all) that includes a restore
 # whose backup is gone or whose place is taken; an install goes on with what is there.
-# undo_line_ok WHAT A B: the installer writes only these: remove of a file with one of its two marks,
-# restore of something in its own backup folder. A damaged or foreign line touches nothing.
+# undo_line_ok WHAT A B: the installer writes only these: remove of its `discord` or its menu entry, each with
+# its mark, and restore of the user's own `discord`. A damaged or foreign line touches nothing.
 undo_line_ok() {
    case $2 in /*) ;; *) return 1 ;; esac
    case $1 in
-      remove) [ "$3" = cinder-install ] || [ "$3" = "X-Cinder=true" ] ;;
+      remove) case "${2##*/} $3" in "discord cinder-install" | "dev.inimi.Cinder.desktop X-Cinder=true") return 0 ;; *) return 1 ;; esac ;;
       restore)
-         case $3 in /*) ;; *) return 1 ;; esac
-         case $2 in */../* | */..) return 1 ;; "$state_dir/backup/"?*) return 0 ;; *) return 1 ;; esac ;;
+         case $3 in /*/discord | /discord) ;; *) return 1 ;; esac
+         [ "$2" = "$state_dir/backup/bin/discord" ] ;;
       *) return 1 ;;
    esac
 }
@@ -2043,6 +2054,12 @@ undo_extras() {
       ue_rc=0
       if ! undo_line_ok "$what" "$a" "$b"; then
          ue_rc=1; undo_why "a line in $undo is not one the installer writes, so nothing was done for it: look at it, then delete it"
+         what=skip
+      elif [ "$what" = restore ] && there "$a" && ! own_backup; then
+         ue_rc=1; undo_why "$state_dir/backup or the bin in it is a link, and Cinder only uses a folder of its own there: put the folder itself in its place"
+         what=skip
+      elif [ "$what" = restore ] && there "$a" && [ ! -L "$a" ] && [ ! -f "$a" ]; then
+         ue_rc=1; undo_why "$a is not a file, so it is not what Cinder saved: look at it, and move it away"
          what=skip
       fi
       case $what in
@@ -2345,7 +2362,7 @@ mac_uninstall() {
 
 remove_owned_phoenix() {
    if [ "$os" = linux ]; then
-      [ -f "$1/.cinder-phoenix" ] || { echo "$1 has no Cinder marker; left alone"; return 0; }
+      cinders_phoenix "$1" || { echo "$1 has no Cinder marker, or is a link; left alone"; return 0; }
       # (the marker last: without it a second try would not touch the folder)
       act rm -rf "$(phoenix_stage "$1")" "$(phoenix_package "$1")" &&
          act find "$1" -mindepth 1 -maxdepth 1 ! -name .cinder-phoenix -exec rm -rf '{}' + && act rm -rf "$1"
@@ -2365,9 +2382,13 @@ remove_installer_files() {
       # (a folder of that name is not the installer's)
       if [ -f "$state_dir/$f" ] || [ -L "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi
    done
-   act rm -f "$state_dir/backup/bin/discord.part"   # (keep_once, cut short: never a backup)
+   # (keep_once, cut short: never a backup)
+   if own_backup && { [ -f "$state_dir/backup/bin/discord.part" ] || [ -L "$state_dir/backup/bin/discord.part" ]; }; then act rm -f "$state_dir/backup/bin/discord.part"; fi
    # a second try, after the first one removed the app: only empty folders are left
-   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then rmdir "$state_dir/backup/bin" "$state_dir/backup" "$state_dir" 2>/dev/null; fi
+   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then
+      if own_backup; then rmdir "$state_dir/backup/bin" "$state_dir/backup" 2>/dev/null; fi
+      rmdir "$state_dir" 2>/dev/null
+   fi
    return 0
 }
 
