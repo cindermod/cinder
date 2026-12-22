@@ -281,6 +281,8 @@ inline LONG_PTR GetWindowLongPtrW(HWND, int) { return 0; }
 #define VK_SHIFT 0x10
 #define VK_CONTROL 0x11
 #define VK_MENU 0x12
+#define VK_LWIN 0x5B
+#define VK_RWIN 0x5C
 inline short GetKeyState(int) { return 0; }
 inline short GetAsyncKeyState(int) { return 0; }
 
