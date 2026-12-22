@@ -12,6 +12,7 @@ import { allowed, LOCAL, MEDIA, media, SENT, SHOWN, snapshots } from "../changes
 import { makeFilter } from "../gateway.mjs";
 import { answerSome } from "./lib/http.js";
 import { keep, keptOf } from "./lib/kept.js";
+import { marks } from "./lib/marks.js";
 import { stopped, routeOf } from "../routes.mjs";
 
 const LISTS = "lib/ChannelMessages.tsx", STORE = "stores/MessageStore.tsx", RECORDS = "modules/messages/MessageRecordUtils.tsx";
@@ -27,6 +28,8 @@ const CINDER = "1";   // Discord's own number for a bot that exists only in the 
 export default cinder => {
     const pick = makeFilter(list);
     const ours = new Set();    // the ids of the messages made here
+    const shownSo = marks(cinder, "inject-shown", [1, 10, 100]), changedSo = marks(cinder, "inject-changed", [1, 10, 100]);
+    let changes = 0;
     const text = (v, or) => typeof v === "string" ? v : or;
     const store = path => { const e = cinder.find(path); return e && e.default; };
     const method = (o, name) => !!o && typeof o[name] === "function";
@@ -46,13 +49,14 @@ export default cinder => {
     function show({ id, channel_id, content, author }) {
         const messages = store(LISTS).get(channel_id);
         // Discord doesn't add a message to a channel that isn't loaded either.
-        if (!ID.test(id) || !messages || !messages.ready || messages.has(id)) return;
+        if (!ID.test(id) || !messages || !messages.ready || messages.has(id)) return cinder.report("inject-lost");
         const now = store("stores/UserStore.tsx"), me = method(now, "getCurrentUser") && now.getCurrentUser();
         // Only from you, or from a bot that isn't there.
         const own = !!author && !!me && author.id === me.id;
         const name = text(author && author.username, "Cinder");
         const at = store("stores/DimensionStore.tsx");
         protect(id);
+        shownSo(ours.size);
         commit(messages.receiveMessage({
             id, channel_id, type: 0, flags: LOCAL, content: text(content, ""), timestamp: new Date().toISOString(), edited_timestamp: null,
             author: {
@@ -101,10 +105,11 @@ export default cinder => {
     }
 
     // ---- a change to a message that is there ----
-    function update({ id, channel_id, changes }) {
+    function update({ id, channel_id, changes: fields }) {
         const messages = store(LISTS).get(channel_id);
         if (!messages || !messages.has(id)) return;
-        const now = allowed("inject", "MESSAGE_UPDATE", changes);
+        const now = allowed("inject", "MESSAGE_UPDATE", fields);
+        changedSo(++changes);
         commit(messages.update(id, message => changed(message, now)));
     }
     function changed(message, now) {
