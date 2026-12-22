@@ -2,6 +2,7 @@
 //   { t: "text", s, st }    { t: "text", parts, st }    (parts: features/lib/text.js)    { t: "input", id, ph, v, st }    { t: "div", dir, st, c, click, img }
 // st holds numbers of a desktop layout. On a phone nothing is wider than the screen, and Discord's own text
 // styles and colours are used where the numbers mean one of those.
+import { Picture } from "./picture.js";
 import { ui } from "./ui.js";
 
 // cinder.js turns Discord's CSS variables into the colours of its dark theme. Back to what they mean, so
@@ -52,11 +53,10 @@ function Field({ cinder, node, typed }) {
 
 // on: { tapped(id), held(id), typed(id, text) }; panel: the style of a box with a darker background.
 export function Tree({ cinder, node, on, panel }) {
-    const { h, part, RN, Boundary, icon } = ui(cinder);
+    const { h, part, RN, Boundary } = ui(cinder);
     const Text = part("Text"), Pressable = part("PressableOpacity");
     const picture = (uri, { width, height, radius }, key) => h(RN.Image, { key, source: { uri }, resizeMode: "contain", style: { width, height, maxWidth: "100%", borderRadius: radius } });
-    // Discord's icons by name. One that a plugin drew itself (svg) isn't shown.
-    const small = ({ path }, key) => { const Icon = icon(/([A-Za-z0-9]+?)(Icon)?\.svg$/.exec(path || "")?.[1]); return Icon ? h(Icon, { key, size: "sm" }) : null; };
+    const small = (icon, key) => h(Picture, { cinder, icon, key, size: 16 });
     // Text styles go down to the text inside, as in CSS.
     const draw = (n, font, key) => {
         const st = n.st || {};

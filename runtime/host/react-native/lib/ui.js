@@ -5,6 +5,7 @@
 const isReact = e => ["createElement", "cloneElement", "useState", "useEffect", "Component"].every(k => own(e, k));
 const isJsx = e => ["jsx", "jsxs", "Fragment"].every(k => own(e, k));
 const isReactNative = e => ["View", "Pressable", "Image", "AppState", "StyleSheet"].every(k => own(e, k));
+const isSvg = e => ["Svg", "SvgXml", "Path"].every(k => own(e, k));
 const isTracker = e => own(e, "fileFinishedImporting");
 let own;
 
@@ -48,6 +49,8 @@ function create(cinder) {
         get React() { return once("React", () => cinder.library(isReact)); },
         get RN() { return once("RN", () => cinder.library(isReactNative)); },
         part,
+        // What draws the source of an icon. undefined until Discord has loaded the package.
+        get SvgXml() { const svg = cinder.library(isSvg); return svg && cinder.value(svg, "SvgXml"); },
         h: (type, props, ...children) => self.React.createElement(type, props, ...children),
 
         // The component of an icon, by Phoenix's name ("Copy"). undefined when Discord has none of that name.
