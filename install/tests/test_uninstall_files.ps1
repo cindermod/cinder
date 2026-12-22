@@ -103,6 +103,7 @@ try {
         $p = Join-Path "$top\own" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')
     }
     Remove-OwnedPhoenix "$top\own"
+    Check 'and that is said' $script:StayedInPhoenix "$top\own: my films"
     Check 'a downloaded Phoenix goes, what else is in its folder stays' ((Get-ChildItem -LiteralPath "$top\own" -Force | ForEach-Object { $_.Name }) -join ' ') 'my films'
     Run 'ptb' $true
     Check 'purge of PTB' (Left) ''
