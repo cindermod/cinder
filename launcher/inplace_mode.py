@@ -102,14 +102,18 @@ class Build:
     def held(self):
         return int(self.memo.get("undone") or 0) >= REPAIR_LIMIT
 
+    def worked_on(self):
+        """Cinder's own notes say that it worked on this build: what is remembered, the record, or the
+        second copy of it."""
+        return bool(self.memo) or any(os.path.lexists(p) for p in (os.path.join(self.folder, inplace.RECORD_NAME), self.copy) if p)
+
     def untouched(self):
-        """No sign that Cinder ever worked on this build: nothing remembered, no second copy of the
-        record, and no file of Cinder's in the folder."""
-        return not self.memo and not (self.copy and os.path.lexists(self.copy)) and \
-            not any(os.path.lexists(os.path.join(self.folder, n)) for n in (inplace.RECORD_NAME, *inplace.ADDED))
+        """No sign that Cinder ever worked on this build. A file under one of Cinder's names is one
+        too, although it can be another program's."""
+        return not self.worked_on() and not any(os.path.lexists(os.path.join(self.folder, n)) for n in inplace.ADDED)
 
     def maybe_changed(self):
-        """Cinder worked on this build, and its files aren't known to be Discord's own again."""
+        """There are signs of Cinder, and the build's files aren't known to be Discord's own again."""
         return not self.untouched() and not self.known_stock()
 
     # --- a second copy of the unpatch record

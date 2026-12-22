@@ -864,6 +864,41 @@ def test_discord_opens_after_cinders_update_when_that_is_patching_it(w, monkeypa
     assert app == []                            # once
 
 
+@pytest.mark.parametrize("applier", ["just done", "killed later"])
+def test_a_wish_during_an_update_is_never_lost(w, monkeypatch, applier):
+    """The applier is gone, and somebody else's build has the lock (found in the review of #300)."""
+    w.run()
+    monkeypatch.setattr(updater, "load_state", lambda paths: {"state": "applying"})
+    looks = [True, False] if applier == "just done" else [True, True]
+    monkeypatch.setattr(updater, "lock_held", lambda path: looks.pop(0) if looks else False)
+    other = Busy(w, monkeypatch, tries=2 if applier == "just done" else 1)
+    w.run("--", "discord://x")
+    if applier == "just done":          # an ordinary start: it waits for its turn
+        assert w.started[-1] == (exe_of(w), "patched") and len(w.started) == 2 and w.boxes == []
+    else:
+        assert w.started == other.before and "opens when that is done" in w.boxes[-1]
+        other.done()
+        began = []
+        monkeypatch.setattr(cinder, "start_detached", lambda exe, args=(): began.append([exe, *args]))
+        looks[:] = [True, True]                 # the applier's own build: that one leaves it alone
+        assert w.run("--build-only") == 0 and began == [] and cinder.load_state()["open_after"]
+        looks.clear()
+        assert w.run("--build-only") == 0 and began == [cinder.self_command("--", "discord://x")]
+        assert w.run("--build-only") == 0 and len(began) == 1
+    assert "open_after" not in cinder.load_state()
+
+
+def test_another_programs_vpcore_doesnt_keep_anybody_from_a_copy(w, monkeypatch):
+    """Never in place, no checksums to be had: nothing says that Cinder changed anything here."""
+    w.config()
+    w.damage("someone else's vpcore.dll")
+    os.remove(os.path.join(w.source, "installer.db"))
+    w.maps, copies = [], []
+    monkeypatch.setattr(cinder, "run_patcher", lambda *a, **k: copies.append(1) or (False, "no"))
+    w.run()
+    assert copies == [1]
+
+
 def test_the_last_resort_start_is_without_cinder(w, monkeypatch):
     """The launcher itself fails: Discord is offered without Cinder, and that is what starts."""
     w.run()
@@ -902,6 +937,47 @@ def test_in_place_off_and_the_record_lost(w, monkeypatch, lost):
     assert sources == ["stock"] and w.started[-1] == (exe_of(w), "stock")
     lose()
     assert w.run("--unpatch") == 0 and w.kind() == "stock"
+
+
+@pytest.mark.parametrize("how", ["start", "--stock", "launcher failed", "keeps moving"])
+def test_discord_updates_itself_in_the_middle_of_a_start(w, monkeypatch, how):
+    """The old build's folder goes away while Cinder works on it; the new one is there and complete."""
+    w.run()
+    T.write(w.runtime, b"runtime 2")            # there is something to do
+    new, moves = [w.src], []
+
+    def update():
+        if not moves or how == "keeps moving":
+            moves.append(1)
+            old, n = new[0], 101989 + len(moves)
+            new[0] = os.path.join(w.source, f"phoenix-2.0.{n}")
+            for rel, data in T.STOCK.items():
+                T.write(os.path.join(new[0], *rel.split("/")), data)
+            T.write(os.path.join(w.source, "install-state", "phoenix.toml"), f'next = "2.0.{n}"\n'.encode())
+            shutil.rmtree(old)
+    for name in ("prepare", "make_stock"):
+        real = getattr(im.Build, name)
+        monkeypatch.setattr(im.Build, name, lambda b, real=real: (update(), real(b))[1])
+    w.mp.setattr(im.Build.__init__, "__defaults__", (lambda *a, **k: (None, None, ["no map"]),))
+    if how == "launcher failed":
+        monkeypatch.setattr(cinder, "launch", lambda a: 1 / 0)
+    w.run(*(["--stock"] if how == "--stock" else []))
+    said = [b for b in w.boxes if "missing" in b or "Download" in b]
+    if how == "keeps moving":
+        # it gives up looking, and says what it sees: not a launcher error
+        assert 4 <= len(moves) < 9 and w.boxes and not any("launcher error" in b for b in w.boxes)
+    else:
+        assert said == [] and w.started[-1][0] == os.path.join(new[0], "Discord.exe") and len(w.started) == 2
+
+
+def test_the_newest_build_without_its_exe_is_not_passed_over(w):
+    """An antivirus took it, and an older build is still there: that is not Discord updating itself."""
+    shutil.copytree(w.src, os.path.join(w.source, "phoenix-2.0.101000"))
+    w.run()
+    w.damage("exe gone")
+    w.answer = 7
+    w.run()
+    assert "Download it again from Discord?" in w.boxes[0] and len(w.started) == 1
 
 
 def test_a_stock_discord_doesnt_hold_up_a_copy(w, monkeypatch):
