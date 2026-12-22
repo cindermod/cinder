@@ -63,12 +63,13 @@ const isData = v => {
 };
 // One round of questions about a request. Once the time is up, no more is asked and every answer is undefined.
 function round() {
-    const end = Date.now() + LIMIT;
-    let late = false;
+    let late = false, ring;
+    const up = new Promise(r => { ring = r; });
+    setTimeout(() => { late = true; ring(); }, LIMIT);
     async function ask(name, ...args) {
         if (late) return undefined;
         const { cinder } = parts[name];
-        let out = await cinder.ask(Math.max(0, end - Date.now()), name, ...args);
+        let out = await Promise.race([cinder.ask(LIMIT, name, ...args), up]);
         if (out && out.pending !== undefined) out = await cinder.later(out.pending);
         if (out === undefined) { late = true; report("http-late"); }
         return out || undefined;
