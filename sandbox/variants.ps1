@@ -1,3 +1,5 @@
+# Only inside the Windows Sandbox: this deletes folders in the user's profile.
+if ($env:USERNAME -ne 'WDAGUtilityAccount') { "This runs in the Windows Sandbox only (see the .wsb files)."; exit 2 }
 $out = "C:\out"; $app = "$env:USERPROFILE\phx"
 Copy-Item C:\phx $app -Recurse
 foreach ($v in "A_patched","B_nocert","C_section","D_full") {

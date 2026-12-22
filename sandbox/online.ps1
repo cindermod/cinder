@@ -2,6 +2,8 @@
 # C:\script\cinder\* is copied into %LOCALAPPDATA%\Cinder (probes.txt etc.).
 # Restart without a new login: create C:\out\restart.flag on the host -> Discord is
 # stopped, the build is copied again from C:\phx and relaunched (the session survives).
+# Only inside the Windows Sandbox: this deletes folders in the user's profile.
+if ($env:USERNAME -ne 'WDAGUtilityAccount') { "This runs in the Windows Sandbox only (see the .wsb files)."; exit 2 }
 $out = "C:\out"; $app = "$env:USERPROFILE\phx"; $cinder = "$env:LOCALAPPDATA\Cinder"
 function Start-Cinder {
   Get-Process Discord -ErrorAction SilentlyContinue | Stop-Process -Force
