@@ -128,27 +128,39 @@ export function findInDiff(diff, place = file => hasPrivateName(file) ? "a file 
     return found;
 }
 
-// The name and the address of a co-author are meant to be there. What else is in such a line isn't.
+// The name and the address of a co-author are meant to be there. What else is in such a line isn't, also not a second address.
 const ADDRESS = String.raw`[^\s<>@\\/]+@[\w.-]+`;
-const PERSON = new RegExp(String.raw`^((?:co-authored|signed-off)-by:)(?:\s*${ADDRESS}(?=\s|$))?([^<>@]*)(?:<${ADDRESS}>)?`, "i");
+const PERSON = /^((?:co-authored|signed-off)-by:)\s*(.*)$/i, BRACKETS = new RegExp(`<(${ADDRESS})>`), ONLY_ADDRESS = new RegExp(`^${ADDRESS}$`);
+function withoutPerson(line) {
+    const [, start, who] = PERSON.exec(line) ?? [], address = who && BRACKETS.exec(who);
+    if (!who) return line;
+    if (!address) return ONLY_ADDRESS.test(who.trim()) ? start : line;
+    const [first, ...others] = who.slice(0, address.index).trim().split(/\s+/);
+    const name = first.toLowerCase() === address[1].toLowerCase() ? others : [first, ...others];
+    return `${start} ${name.join(" ")} ${who.slice(address.index + address[0].length)}`;
+}
 
 /** The same for a message or a description, and the lines AI tools add there. */
 export const findInText = (text, where) => text.split(/\r?\n/).flatMap(l => [
     ...(isAttribution(l) ? ["a line an AI tool added about itself"] : []),
-    ...findPrivate(l.replace(PERSON, "$1$2 ")),
+    ...findPrivate(withoutPerson(l)),
 ].map(what => ({ what, where })));
 
 /**
- * A message as it is in the editor, without what git itself put there: the diff of "commit -v", and the last block of comments.
- * Other comments are read, also those git would take out: whether it does depends on options a hook can't see.
+ * A message as it is in the editor, without what git itself put there and takes out again. A hook can't see all of git's options, so
+ * only two things are left out, and everything else is read: the block of comments in which git says that it ignores them, and below
+ * a scissors line what is in `diff` too, the lines of the staged change.
  */
-export function withoutGitsPart(text, comment = "#") {
-    const lines = text.split(/\r?\n/), cut = lines.findIndex(l => /^\S+ -{24} >8 -{24}$/.test(l));
-    if (cut >= 0) lines.length = cut;
-    const isComment = l => comment === "auto" ? /^[#;@!$%^&|:]/.test(l) : l.startsWith(comment);
-    while (lines.length && !lines.at(-1).trim()) lines.pop();
-    while (lines.length && isComment(lines.at(-1))) lines.pop();
-    return lines.join("\n");
+export function withoutGitsPart(text, diff = new Set()) {
+    const lines = text.split(/\r?\n/), hint = end => l => { const m = /^(\S+) .*\bwith '(\S+)' will be (ignored|kept)\b/.exec(l); return m?.[1] === m?.[2] && m?.[3] === end; };
+    const scissors = lines.findIndex(l => /^\S+ -{24} >8 -{24}$/.test(l)), said = lines.some(hint("kept")) ? -1 : lines.findLastIndex(hint("ignored"));
+    let from = said, to = said;
+    if (said >= 0) {
+        const sign = lines[said].split(" ")[0];
+        while (from > 0 && lines[from - 1].startsWith(sign)) from--;
+        while (to + 1 < lines.length && lines[to + 1].startsWith(sign)) to++;
+    }
+    return lines.filter((l, i) => !(said >= 0 && i >= from && i <= to) && !(scissors >= 0 && i > scissors && diff.has(l))).join("\n");
 }
 
 // Errors of git and of node name the range, the branch or the folder they were given. Only these sentences are printed.
@@ -163,11 +175,19 @@ function read(file) {
     try { return fs.readFileSync(file, "utf8"); } catch { throw new Stop("can't read the message file"); }
 }
 
-/** What a commit's message will be. git sets GIT_EDITOR to ":" for its hooks when there was no editor: then it added nothing, and it can keep comments. */
+/** The lines of what is staged, as "commit -v" shows them. What they hold is read as a change, or it is in the history already. */
+function stagedLines() {
+    const show = parent => {
+        try { return execFileSync("git", ["diff", "--cached", "--no-color", "--no-ext-diff", ...parent, "--"], { encoding: "utf8", maxBuffer: 1 << 29, stdio: ["ignore", "pipe", "ignore"] }).split(/\r?\n/); }
+        catch { return []; }
+    };
+    return new Set([...show([]), ...show(["HEAD^"])]);          // the second one is for --amend
+}
+
+/** What a commit's message will be. git sets GIT_EDITOR to ":" for its hooks when there was no editor: then it added nothing. */
 function messageOfCommit(file) {
-    const text = read(file), setting = name => { try { return git(["config", "--get", name], "").trim(); } catch { return ""; } };
-    if (process.env.GIT_EDITOR === ":" || /^(verbatim|whitespace)$/.test(setting("commit.cleanup"))) return text;
-    return withoutGitsPart(text, setting("core.commentString") || setting("core.commentChar") || "#");
+    const text = read(file);
+    return process.env.GIT_EDITOR === ":" ? text : withoutGitsPart(text, />8/.test(text) ? stagedLines() : undefined);
 }
 
 /** `--name-status -z`: [{ name, isNew }], in the order git lists them. */

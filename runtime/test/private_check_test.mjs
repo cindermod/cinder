@@ -57,11 +57,16 @@ check("an address in a co-author line is fine", findInText(`${by}Alice <${AT}>`,
 const signed = "Signed-off" + "-by: ";
 check("but what else is in such a line is read", [`${signed}Alice <${AT}> ${WIN}`, `${by}Alice <${AT}> ${ID}`, `${signed}${WIN} <${AT}>`, `${signed}Alice <${WIN}>`, `${signed}Alice <${AT}> ${AT}`].map(l => kinds(findInText(l, "the text"))),
     [["a user's folder"], ["a Discord id"], ["a user's folder"], ["a user's folder"], ["a mail address"]]);
+const other = NAME + "@" + "second-mail.net";
+check("a second address in front is read", [`${signed}${other} <${AT}>`, `${by}${other} Alice <${AT}>`, `${signed}${other} ${AT}`].map(l => kinds(findInText(l, "the text")).includes("a mail address")), [true, true, true]);
+check("a name with a handle", findInText(`${signed}Alice (@alice) <${AT}>\n${by}Alice @alice <${AT}>\n${signed}${AT} Alice <${AT}>`, "the text"), []);
 check("a name that is the address itself", findInText(`${signed}${AT} <${AT}>\n${signed}${AT}`, "the text"), []);
-check("only the last block of comments is git's", withoutGitsPart(`fix: a\n\n# ${WIN}\n\n# Please enter the message.\n#\n`), `fix: a\n\n# ${WIN}\n`);
-check("git's comments at the end aren't read", withoutGitsPart(`fix: a\n\n# Why\ntext\n\n# Please enter the message.\n#\n#\tnew file: ${WIN}\n`), "fix: a\n\n# Why\ntext\n");
-check("another comment sign", [withoutGitsPart(`fix: a\n; ${ID}\n`, ";"), withoutGitsPart(`fix: a\n; ${ID}\n`, "auto")], ["fix: a", "fix: a"]);
-check("the diff of commit -v isn't read", withoutGitsPart(`fix: a\n# ------------------------ >8 ------------------------\n# x\ndiff --git a/x b/x\n-${ID}\n`), "fix: a");
+const HINT = "# Please enter the commit message for your changes. Lines starting\n# with '#' will be ignored, and an empty message aborts the commit.\n#\n";
+check("git's own block isn't read, other comments are", withoutGitsPart(`fix: a\n\n# ${WIN}\n\n${HINT}#\tnew file: ${WIN}\n`), `fix: a\n\n# ${WIN}\n\n`);
+check("comments without git's word that it ignores them are read", [`fix: a\n\n# ${WIN}\n`, `fix: a\n\n${HINT.replace("ignored", "kept")}# ${WIN}\n`, `${HINT}\n${HINT.replace("ignored", "kept")}# ${WIN}\n`].map(t => withoutGitsPart(t) === t), [true, true, true]);
+check("another comment sign", withoutGitsPart(`fix: a\n${HINT.replaceAll("#", ";")}; ${ID}\n`), "fix: a\n");
+const CUT = "# ------------------------ >8 ------------------------\n# Do not modify or remove the line above.\n";
+check("below the scissors only the staged change isn't read", withoutGitsPart(`fix: a\n${HINT}${CUT}-${ID}\n${WIN}\n`, new Set([`-${ID}`])), `fix: a\n${WIN}\n`);
 
 // Diffs.
 const diff = ["diff --git a/a.md b/a.md", "--- a/a.md", "+++ b/a.md", "@@ -1,2 +7,3 @@", " same", `-${WIN}`, "+fine", `+${WIN}`, "\\ No newline at end of file"].join("\n");

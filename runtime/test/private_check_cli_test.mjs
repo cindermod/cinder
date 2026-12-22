@@ -91,7 +91,7 @@ check("the same in a range", [r.places.length, r.places.every(l => l.startsWith(
 // The hook, the errors, and a start through a link.
 newRepo();
 const file = path.join(dir, `${NAME}.txt`);
-fs.writeFileSync(file, `Fix ${ID} for ${AT}\n\n# Please enter the message.\n#\tnew file: ${WIN}\n`);
+fs.writeFileSync(file, `Fix ${ID} for ${AT}\n\n# Lines starting with '#' will be ignored, and an empty message aborts\n#\tnew file: ${WIN}\n`);
 check("--message finds it", run(["--message", file]).code, 1);
 check("--staged --message too, without git's comments", run(["--staged", "--message", file]).places, ["the commit message: a mail address", "the commit message: a Discord id"]);
 check("the title check doesn't show such a title", [run(["--file", file], TITLE).code, run([`Fix ${ID}`], TITLE).code], [1, 1]);
@@ -124,6 +124,29 @@ git("config", "commit.cleanup", "whitespace");
 check("git's own block, when it is kept", hooked("-e", ...title), 1);
 git("config", "commit.cleanup", "strip");
 check("git's own block and diff, when they aren't", hooked("-e", "-v", ...title), 0);
+check("nor in the other ways to clean up", ["default", "strip", "scissors"].map(c => hooked("-e", "-v", ...title, `--cleanup=${c}`)), [0, 0, 0]);
+write("a.txt", `one\n${WIN}\n`); git("add", "-A"); git("commit", "-q", "--no-verify", ...title);
+write("a.txt", "one\n"); git("add", "-A");
+check("a change that takes a detail out, with -v", [hooked("-e", "-v", ...title), hooked("-e", "-v", "--amend", ...title)], [0, 0]);
+
+// What git keeps is compared with what the hook says, for every way to clean up.
+const CUT = "# ------------------------ >8 ------------------------\n", SAYS = "# Do not modify or remove the line above.\n# Everything below it will be ignored.\n";
+const bodies = [`# ${WIN}`, `Text\n\n# Why\n# ${WIN}`, `${CUT}${WIN}`, `${CUT}${SAYS}${WIN}`, `${CUT}${SAYS}# ${WIN}`, `${CUT}${SAYS}diff --git a/x b/x\n-${WIN}`];
+const missed = [];
+let kept = 0;
+for (const [b, body] of bodies.entries()) for (const how of [["-e"], ["-e", "--no-status"], ["-e", "-v"], []]) for (const c of ["default", "strip", "whitespace", "verbatim", "scissors"]) {
+    fs.writeFileSync(file, `test: a step\n\n${body}\n`);
+    const args = [...how, `--cleanup=${c}`, "-F", file], base = git("rev-parse", "HEAD"), code = hooked(...args);
+    if (!code && git("log", "-1", "--format=%B").includes(WIN)) missed.push([b, ...how, c].join(" "));
+    if (code && git("rev-parse", "HEAD") !== base) missed.push(`${b}: refused, but there is a commit`);
+    if (code && spawnSync("git", ["commit", "-q", "--allow-empty", "--no-verify", ...args], { cwd: repo, env: { ...env, GIT_EDITOR: "true" } }).status === 0 && git("log", "-1", "--format=%B").includes(WIN)) kept++;
+}
+check("nothing that git keeps gets past the hook", missed, []);
+check("and git does keep many of them", kept > 40, true);
+const second = NAME + "@" + "second-mail.net";
+check("a second address in a trailer, and a handle", [hooked(...title, "-m", `Signed-off${"-by"}: ${second} <${AT}>`), hooked(...title, "-m", `Signed-off${"-by"}: Alice (@alice) <${AT}>`)], [1, 0]);
+git("commit", "-q", "--no-verify", "--allow-empty", ...title, "-m", `Signed-off${"-by"}: ${second} <${AT}>`);
+check("the same in a range", run(["--range", "HEAD~1..HEAD"]).places.map(l => l.replace(/^commit \w+, /, "")), ["its message: a mail address"]);
 git("commit", "-q", "--no-verify", "--allow-empty", ...title, "-m", `${signed} ${WIN}`);
 check("such a trailer in a range", run(["--range", "HEAD~1..HEAD"]).places.map(l => l.replace(/^commit \w+, /, "")), ["its message: a user's folder"]);
 
