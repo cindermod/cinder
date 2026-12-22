@@ -117,9 +117,17 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     private var reasons: [String: String] = [:]
     func reason(_ feature: String) -> String? { lock.withLock { reasons[feature] } }
 
-    /// Whether a plugin that is on can't work without this feature. Doesn't start the runtime.
+    /// Whether a plugin that is on, and can run in Discord's Phoenix client, needs this feature there.
+    /// Doesn't start the runtime.
     @objc public func needs(_ feature: String) -> Bool {
-        Bundled.info.plugins.contains { $0.needs.contains(feature) && ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault)) }
+        func exists(_ id: String) -> Bool {
+            let name = id.replacingOccurrences(of: ".", with: "_")
+            return ["core", "message.send"].contains(id) || NSClassFromString("CinderSystem_" + name) != nil || NSClassFromString("CinderPhoenix_" + name) != nil
+        }
+        return Bundled.info.plugins.contains {
+            $0.needs.contains(feature) && ($0.required || store.isOn($0.name, byDefault: $0.enabledByDefault))
+                && $0.verdict != "no" && $0.verdict != "ask" && $0.needs.allSatisfy(exists)
+        }
     }
 
     /// Starts the runtime, so the first message doesn't wait for it.
