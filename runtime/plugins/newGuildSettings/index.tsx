@@ -74,7 +74,7 @@ const settings = definePluginSettings({
 
 function updateGuildNotificationSettings(guildId: string, body: Record<string, unknown>) {
     return RestAPI.patch({ url: `/users/@me/guilds/${guildId}/settings`, body })
-        .catch(e => logger.error(`could not update settings of ${guildId}:`, e.message));
+        .catch(e => logger.error("could not update the settings of a server:", e));
 }
 
 // Servers joined just now: Discord sends their flags after the join, and again after the settings
@@ -103,7 +103,7 @@ function showAllChannels(guildId: string) {
     // The other flags are the user's own and go back as they are.
     const flags = UserGuildSettingsStore.getGuildFlags(guildId) & ~GuildSettingsFlags.OPT_IN_CHANNELS_ON;
     RestAPI.patch({ url: "/users/@me/guilds/settings", body: { guilds: { [guildId]: { flags } } } })
-        .catch(e => logger.error(`could not show all channels of ${guildId}:`, e.message));
+        .catch(e => logger.error("could not show all channels of a server:", e));
     return true;
 }
 
