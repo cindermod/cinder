@@ -625,6 +625,9 @@ class Server:
         class Quick(http.server.ThreadingHTTPServer):
             daemon_threads = True
 
+            def handle_error(self, *_):                # a client that hangs up is no error to show
+                pass
+
             def server_bind(self):                     # without http.server's look at the DNS, which can take 20 s
                 socketserver.TCPServer.server_bind(self)
                 self.server_name, self.server_port = self.server_address[:2]
