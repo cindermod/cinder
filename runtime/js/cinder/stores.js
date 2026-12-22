@@ -651,6 +651,9 @@ const handlers = {
     MESSAGE_ACK(d) { if (d?.channel_id && d.message_id) readStates.set(d.channel_id, d.message_id); },
     MESSAGE_UPDATE(d) { if (messages.get(d.channel_id)?.has(d.id)) putMessage(d); },
     MESSAGE_DELETE(d) { const m = messages.get(d.channel_id)?.get(d.id); if (m) m.deleted = true; },
+    MESSAGE_DELETE_BULK(d) {
+        for (const id of Array.isArray(d?.ids) ? d.ids : []) { const m = messages.get(d.channel_id)?.get(id); if (m) m.deleted = true; }
+    },
     MESSAGE_REACTION_ADD(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, 1); },
     MESSAGE_REACTION_REMOVE(d) { changeReaction(d, d.emoji, d.user_id, !!d.burst, -1); },
     // Batched adds (large servers); assumed shape { reactions: [{ emoji, users: [userId], burst }] }.

@@ -86,7 +86,7 @@ export const messageCache = new Map<string, any>();
 const PAUSE = 1500, LONGEST = 5 * 60_000;   // ms
 interface Wanted { key: string, channelId: string, messageId: string, sources: Map<string, any>; }   // sources: the messages with the link
 let queue: Wanted[] = [];
-let asking: string | undefined;             // the key of the request that is under way
+let asking: Wanted | undefined;             // the request that is under way
 let pause = PAUSE, next = 0;                // next: when the next request may go out
 let timer: any, running = false;
 const now = (): number => (globalThis as any).__native.now();   // the clock of Cinder's timers: it never jumps
@@ -128,7 +128,7 @@ async function ask() {
         if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => m.channel_id === chat))) break;
     }
     if (!w) return;
-    asking = w.key;
+    asking = w;
     let message: any = null, failed: any;
     try { message = await fetchMessage(w.channelId, w.messageId); } catch (e) { failed = e; }
     asking = undefined;
@@ -152,9 +152,9 @@ function linkedMessage(channelId: string, messageId: string, source: any) {
     const message = known(key, channelId, messageId);
     if (message || messageCache.has(key)) return message;
     if (current(source).deleted) return null;       // (MessageLogger still shows it, with a preview that is there)
-    const w = queue.find(w => w.key === key);
-    if (w) w.sources.set(source.id, source);
-    else if (asking !== key) queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
+    const w = asking?.key === key ? asking : queue.find(w => w.key === key);
+    if (w) w.sources.set(source.id, source);        // also while it is under way: the first one can be deleted meanwhile
+    else queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
     schedule();
     return null;
 }

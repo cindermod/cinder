@@ -362,6 +362,31 @@ check("sizes: KB, MB, and GB past 1 GB (not 2048.0 MB)",
     await wait(0);
     check("a message that is drawn after it was deleted asks for nothing", asked(), []);
 
+    // A moderator deletes many at once: one event for all.
+    await again();
+    const [waiting, sent] = [msg("430000000000000003", GEN, links[16].content), msg("430000000000000004", GEN, links[17].content)];
+    for (const m of [waiting, sent]) { gw("MESSAGE_CREATE", m); view(m); }
+    await wait(0);
+    gw("MESSAGE_DELETE_BULK", { channel_id: GEN, ids: [waiting.id, sent.id, "1"] });
+    await reply();
+    check("deleted with others: the answer isn't kept", messageCache.size, 0);
+    await wait(1500);
+    check("and the link that waited isn't asked for", asked().length, 1);
+    gw("MESSAGE_DELETE_BULK", { channel_id: GEN });   // never seen, but must not break the store
+
+    // The same link in a message that comes while the request is under way.
+    await again();
+    const first = msg("430000000000000005", GEN, links[18].content), second = msg("430000000000000006", GEN, links[18].content);
+    for (const m of [first, second]) gw("MESSAGE_CREATE", m);
+    view(first);
+    await wait(0);
+    view(second);
+    remove(first);
+    await reply();
+    check("the message that came later has the preview", view(second)?.text.includes("linked"), true);
+    await wait(1500);
+    check("asked for once", asked().length, 1);
+
     // ---- the same link in two chats ----
     await again();
     globalThis.__native.rest = rest;
