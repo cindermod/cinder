@@ -4,11 +4,12 @@ On code made up here: GifPicker::new (an rbp frame reading its 5th argument, the
 `xor r8d, r8d; call load_favorites`), the Favorites tile's handler (`mov byte ptr [rdi + V], 4;
 mov al, 1; mov byte ptr [rdi + V + 1], al; mov r8b, 1; call load_favorites`) and another
 caller, and what it refuses. On the Discord builds, when they are on this machine
-(_ref/phoenix-2.0.<build>, the installed 101989, CINDER_TEST_PHOENIX as test_build_scans.py
+(_ref/phoenix-2.0.<build>, CINDER_TEST_PHOENIX as test_build_scans.py
 reads it, or PHX_EXE_<build>): that it finds the functions
 and view store read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_gif_picker.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -133,7 +134,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x365d0ab, 0x365fd37, 0x48e),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0x3867213, 0x386a787, 0x48e),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x2f2e4f7, 0x2f31a1b, 0x4d7),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0x2f2e4f7, 0x2f31a1b, 0x4d7),
 }
 
 

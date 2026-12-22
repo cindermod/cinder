@@ -6,6 +6,7 @@ touched and no notification is shown.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_crash.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, signal, subprocess, sys, tempfile, time, types, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

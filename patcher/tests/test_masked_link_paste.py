@@ -4,10 +4,11 @@ On code made up here: the paste-a-link hook it looks for among the users of the 
 template (out kept in rsi, the pasted text parsed twice by one function and each result checked for
 None, None written as -1 at [rsi], `mov rax, rsi` before the ret, one caller that nothing calls
 directly), and what it refuses. On the Discord builds, when they are on this machine
-(_ref/phoenix-2.0.<build>, the installed 101989, or PHX_EXE_<build>): that it finds the function read
+(_ref/phoenix-2.0.<build>, or PHX_EXE_<build>): that it finds the function read
 by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_masked_link_paste.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys, warnings
 from types import SimpleNamespace
 
@@ -122,7 +123,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0xaed23c0),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0xe2e4320),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x115e20a0),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0x115e20a0),
 }
 
 

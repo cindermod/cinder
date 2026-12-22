@@ -3,11 +3,12 @@
 On code made up here: the chat pane's handler for a picked GIF (an rbp frame that loads its 5th
 argument, `insert`, tests it, and on 0 jumps to the call of chat_send_gif_link; otherwise it runs
 the composer closure whose call_mut inserts " " and then the link with one function), and what it
-refuses. On the Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, the
-installed 101989, CINDER_TEST_PHOENIX as test_build_scans.py reads it, or PHX_EXE_<build>): that
+refuses. On the Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>,
+CINDER_TEST_PHOENIX as test_build_scans.py reads it, or PHX_EXE_<build>): that
 it finds the handler read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_gif_paste.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -162,7 +163,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x6e14c0e),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0x724cb40),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0x615c592),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0x615c592),
 }
 
 

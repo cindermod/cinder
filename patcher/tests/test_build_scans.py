@@ -14,6 +14,7 @@ separated by os.pathsep (";" on Windows), e.g.
 Builds not named there are skipped. One image is loaded at a time (each is ~300 MB). Run with
 `python -m pytest patcher/tests/test_build_scans.py` or `python patcher/tests/test_build_scans.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import gc, os, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

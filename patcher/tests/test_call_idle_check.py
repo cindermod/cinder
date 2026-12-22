@@ -5,6 +5,7 @@ build could bring.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_call_idle_check.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, sys
 import pytest
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64

@@ -4,6 +4,7 @@ notify-send, in a temp home. Linux only; no request leaves the machine.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_check_deadline.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, os, subprocess, sys, tempfile, time, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

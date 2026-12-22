@@ -4,10 +4,11 @@ On code made up here: the call it looks for in the typing dots' render (props ke
 `call anim; test eax, eax; sete al; and al, [props]`), the driver layout it checks before the
 plugin hands that call a no-animation spec (rbx = spec; None at +0x18 and a zero Duration at +0
 both reach `call drop; xor eax, eax`), and what it refuses. On the Discord builds, when they are on
-this machine (_ref/phoenix-2.0.<build>, the installed 101989, or PHX_EXE_<build>): that it finds the
+this machine (_ref/phoenix-2.0.<build>, or PHX_EXE_<build>): that it finds the
 driver and call site read by hand on each (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_typing_dots.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -114,7 +115,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0x94b5840, 0x933603c),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0xa02ef70, 0x9e84e9c),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0xb1ba820, 0xaac257c),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0xb1ba820, 0xaac257c),
 }
 
 

@@ -3,6 +3,7 @@ touched: HOME, XDG_* and CINDER_DATA_DIR point into a temp folder, and no helper
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_install.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, json, os, shutil, subprocess, sys, tempfile, types
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

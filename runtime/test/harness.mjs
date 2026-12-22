@@ -35,6 +35,7 @@
 // ok(name, pass, extra): passes when pass is truthy; extra is printed when it fails.
 // done(): prints "n/m passed" and exits, 1 if a check failed (or, via fakeNative, an error was logged).
 // tempDir(): a fresh directory, removed when the process exits.
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

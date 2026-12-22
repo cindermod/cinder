@@ -5,6 +5,10 @@ Run with `python -m pytest install/tests` or `python install/tests/test_make_man
 import json, os, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+import testguard  # noqa: E402
+
+testguard.start_alone()   # before the code under test works out its paths
 sys.path.insert(0, os.path.dirname(HERE))
 import make_manifest  # noqa: E402
 

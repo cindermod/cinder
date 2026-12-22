@@ -10,6 +10,7 @@ Checked: both window adjustments, that a branch ends a case's window, and that a
 another function is not taken for the draw. The real builds are covered by test_build_scans.py.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_win_redraw.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

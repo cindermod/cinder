@@ -5,6 +5,7 @@ Whether the real cinder-scan finds the same as the Python finders is scanner/tes
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_linux_scan.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import json, os, sys, tempfile, time, unittest
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))

@@ -2,6 +2,8 @@
 
 Fake assets (shaped like install/tests/make_fixtures.py's), a real run of release.py --dry-run
 --dl-out, and --draft against a fake GitHub on 127.0.0.1. No network, no token needed."""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
 import contextlib, filecmp, hashlib, http.server, io, json, os, re, shutil, struct, subprocess, sys, tarfile
 import tempfile, threading, types, zipfile
 

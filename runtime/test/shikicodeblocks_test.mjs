@@ -4,6 +4,7 @@
 // the background; "Always" Discord's highlighter and stop put Phoenix's back; the background waits
 // for Cinder's themes.
 // Run: node runtime/test/shikicodeblocks_test.mjs (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

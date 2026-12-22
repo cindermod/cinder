@@ -1,0 +1,38 @@
+// keep_in_folder.mjs and test_folder.mjs: a test can change files in its own folder only. The place
+// "outside" is a name next to that folder, so nothing is hurt if the guard ever fails.
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { spawnSync } from "node:child_process";
+import { check, done, ok, R, tempDir } from "./harness.mjs";
+
+const dir = tempDir();
+const root = path.dirname(os.tmpdir());
+for (const name of ["HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "TEMP", "TMP", "TMPDIR"])
+    ok(`${name} is in the tests' folder`, process.env[name].startsWith(root + path.sep), process.env[name]);
+ok("so is the home folder", os.homedir().startsWith(root + path.sep), os.homedir());
+
+// Each change is made by a test of its own, which catches the error as the code under test may.
+const outside = path.join(path.dirname(root), `outside-${path.basename(root)}`);
+const keep = JSON.stringify(new URL("./keep_in_folder.mjs", import.meta.url).href);
+const run = (name, code) => {
+    const file = path.join(dir, `${name}.mjs`);
+    fs.writeFileSync(file, `import ${keep};\nimport fs from "node:fs";\nconst inside = ${JSON.stringify(path.join(dir, "inside"))}, outside = ${JSON.stringify(outside)};\n`
+        + `try { ${code} } catch {}\nconsole.log("went on");\nprocess.exit(0);\n`);
+    fs.writeFileSync(path.join(dir, "inside"), "x");
+    return spawnSync(process.execPath, [...process.execArgv, file], { cwd: R, encoding: "utf8" });
+};
+const CHANGES = {
+    write: "fs.writeFileSync(outside, 'x')", append: "fs.appendFileSync(outside, 'x')", mkdir: "fs.mkdirSync(outside)",
+    rename: "fs.renameSync(inside, outside)", copy: "fs.copyFileSync(inside, outside)", remove: "fs.rmSync(outside, { recursive: true, force: true })",
+    promise: "await fs.promises.writeFile(outside, 'x')",
+};
+for (const [name, code] of Object.entries(CHANGES)) {
+    const r = run(name, code);
+    ok(`${name} outside: refused, and the test fails though it went on`, r.status === 1 && r.stdout.includes("went on") && r.stdout.includes("outside its own folder"),
+        `exit ${r.status}\n${r.stdout}${r.stderr}`);
+}
+check("nothing outside was made", fs.existsSync(outside), false);
+const fine = run("fine", "fs.writeFileSync(inside, 'y'); fs.rmSync(inside); fs.readFileSync(process.execPath)");
+check("the same inside, and reading anywhere: fine", [fine.status, fine.stdout.trim()], [0, "went on"]);
+done();

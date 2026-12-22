@@ -1,6 +1,7 @@
 // Node test: KeepCurrentChannel through the real cinder.js, with the native side faked. Run:
 // node runtime/test/keepCurrentChannel_test.mjs, or all tests: node runtime/test/run_all.mjs
 // (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

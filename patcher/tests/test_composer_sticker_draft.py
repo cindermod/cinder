@@ -4,6 +4,7 @@ test_build_scans.py.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_composer_sticker_draft.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, sys
 import numpy as np
 import pytest

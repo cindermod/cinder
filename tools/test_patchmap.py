@@ -1,4 +1,6 @@
 """Tests for tools/patchmap.py on small made-up files: python -m pytest tools/test_patchmap.py"""
+import testguard
+testguard.start_alone()   # before the code under test works out its paths
 import hashlib
 import json
 import os
@@ -284,13 +286,6 @@ def test_real_public_key():
         assert not pm.check_signature(signed, map_pubkey.PUBLIC_KEY)
 
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-            print(f"ok    {name}")
-
-
 def test_debug_copy():
     """build -o also writes <name>.debug.jsonc: the same data with a comment on every entry."""
     with tempfile.TemporaryDirectory() as d:
@@ -343,3 +338,10 @@ def test_debug_cli_and_notes():
     assert map_notes.edit_note({"kind": "append_section", "name": ".vpload"}).startswith(".vpload: ")
     uses = map_notes.runtime_uses(pm.RUNTIME_DIR, ["menu_ctx_message"])
     assert "core/context_menu.cpp" in uses["menu_ctx_message"]
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print(f"ok    {name}")

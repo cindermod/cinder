@@ -3,6 +3,7 @@
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_channel_list_click.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys, types
 import pytest
 from capstone import Cs, CS_ARCH_X86, CS_MODE_64

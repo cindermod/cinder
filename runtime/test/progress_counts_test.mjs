@@ -3,6 +3,7 @@
 // fails until `node tools/progress-counts.mjs --write` recounts them. Also checks the tool itself on
 // small samples.
 // Run: node runtime/test/progress_counts_test.mjs
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

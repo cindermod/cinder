@@ -5,6 +5,7 @@
 // Cinder's themes when they aren't ready, and adds light once Phoenix's light table is read.
 // The contrast warning follows the theme on screen, as Vencord's.
 // Run: node runtime/test/clienttheme_test.mjs (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

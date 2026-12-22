@@ -4,6 +4,7 @@ Only temp folders and a fake web: nothing is downloaded, started or written to t
 (set_display_version is replaced). Run with
 `python -m pytest launcher/tests` or `python launcher/tests/test_updater.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, hashlib, io, json, os, shutil, sys, tempfile, time, zipfile
 from unittest import mock
 

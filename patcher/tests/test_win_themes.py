@@ -5,6 +5,7 @@ On code made up here in the shape of 2.0.101989's: that they are found, and what
 builds are checked by test_build_scans.py. Run with `python -m pytest patcher/tests` or
 `python patcher/tests/test_win_themes.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import copy, os, sys
 from collections import namedtuple
 

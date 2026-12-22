@@ -4,11 +4,12 @@ runtime/plugins/noServerEmojis/native.cpp).
 On code made up here: the search is emoji_query's one call handed its out Vec (the register kept
 from rcx) and has no other caller; the row drop is what emoji_query's callers truncate with
 (`imul rcx, rax, 0x130` then the call), a small loop over rdx rows stepping 0x130 with one drop
-call. On the Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, the installed
-101989, or PHX_EXE_<build>): that it finds what was read by hand on each, and that 2.0.101321 (whose
+call. On the Discord builds, when they are on this machine (_ref/phoenix-2.0.<build>, or
+PHX_EXE_<build>): that it finds what was read by hand on each, and that 2.0.101321 (whose
 callers never truncate) has no row drop, so the plugin stays off there.
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_emoji_search.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -144,7 +145,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), 0xe4b8b58, None),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), 0xef8f2e0, 0xbbf536a),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"), 0xfbc5341, 0xe872622),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"), 0xfbc5341, 0xe872622),
 }
 
 

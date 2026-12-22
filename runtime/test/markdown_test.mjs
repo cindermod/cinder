@@ -3,6 +3,7 @@
 // its markers go and the words stay; spoilers stay hidden; mentions, channels, roles, emoji,
 // timestamps and links read as Discord shows them.
 // Run: node runtime/test/markdown_test.mjs (needs npm install in runtime/tools).
+import "./keep_in_folder.mjs";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";

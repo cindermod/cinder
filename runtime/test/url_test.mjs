@@ -2,6 +2,7 @@
 // WHATWG URL Standard as browsers do. Every getter is compared, and the href after each setter and
 // searchParams change. Run: node test/url_test.mjs [count]  (count: fuzz cases, default 20000)
 
+import "./keep_in_folder.mjs";
 const WebURL = globalThis.URL, WebParams = globalThis.URLSearchParams;
 const { URL: CURL, URLSearchParams: CParams } = await import("../js/cinder/url.js");
 globalThis.URL = WebURL; globalThis.URLSearchParams = WebParams;

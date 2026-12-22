@@ -6,11 +6,12 @@ started at 0xff with `mov word ptr [rbx + V - 1], 0xff01`, `call load_favorites`
 and cx, the tab copied out to rbx and returned), the Favorites tile's message (`mov al, 1;
 mov byte ptr [r14 + V], al; ...; the query {0, 1, 0}; mov byte ptr [rdx + 0x18], al; mov rcx, r14;
 call load_favorites`)
-and an untracked load, and what it refuses. On 2.0.101989 when it is on this machine (the
-installed one, CINDER_TEST_PHOENIX or PHX_EXE_101989): the functions read by hand; 2.0.101321
+and an untracked load, and what it refuses. On 2.0.101989 when it is on this machine (_ref,
+CINDER_TEST_PHOENIX or PHX_EXE_101989): the functions read by hand; 2.0.101321
 and 2.0.101652 have no GifTab (skipped, saying so, without them).
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_gif_tab.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, struct, sys
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -150,7 +151,7 @@ REF = os.path.join(os.path.dirname(PATCHER), "_ref")
 BUILDS = {
     "101321": (os.path.join(REF, "phoenix-2.0.101321", "Discord.exe"), None),
     "101652": (os.path.join(REF, "phoenix-2.0.101652", "Discord.exe"), None),
-    "101989": (os.path.expandvars(r"%LOCALAPPDATA%/Discord/phoenix-2.0.101989/Discord.exe"),
+    "101989": (os.path.join(REF, "phoenix-2.0.101989", "Discord.exe"),
                {"new": 0x11fe47f1, "view_store": 0x1201811a, "view": 0x480, "load": 0x11fe2fc0}),
 }
 

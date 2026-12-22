@@ -4,6 +4,7 @@ Only temp dirs and fake files; the real patcher is never run (run_patcher is
 replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import hashlib, json, os, sys, time, unittest
 from unittest import mock
 
@@ -702,6 +703,7 @@ def test_launcher_error_offers_discord_without_cinder(tmp_path):
     boxes, started = [], []
     with mock.patch.object(cinder, "CONFIG_PATH", e.config), mock.patch.object(cinder, "STATE_PATH", e.state), \
             mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "use_channel"), \
             mock.patch.object(cinder, "setup_logging", lambda: None), \
             mock.patch.object(cinder, "launch", lambda a: 1 / 0), \
             mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append(text) or cinder.IDYES), \
@@ -1134,27 +1136,6 @@ def test_expand_brotli_bad_args_never_launch(tmp_path):
     assert not os.path.exists(tmp_path / "out")
 
 
-if __name__ == "__main__":  # minimal runner when pytest is not installed
-    import inspect, pathlib, tempfile, traceback
-    failed = skipped = 0
-    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
-    for n, f in tests:
-        with tempfile.TemporaryDirectory() as d:
-            try:
-                f(*([pathlib.Path(d)] if inspect.signature(f).parameters else []))
-                print(f"PASS {n}")
-            except unittest.SkipTest as e:
-                skipped += 1
-                print(f"SKIP {n}: {e}")
-            except Exception:
-                failed += 1
-                print(f"FAIL {n}")
-                traceback.print_exc()
-    print(f"{len(tests) - failed - skipped} passed, {failed} failed, {skipped} skipped")
-    sys.exit(1 if failed else 0)
-
-
-
 # ---------------------------------------------------------------- PTB and canary
 
 def test_check_build_of_a_ptb_install(tmp_path):
@@ -1223,3 +1204,23 @@ def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_pa
             assert (got["version"], got["build"], got["discord"]) == ("0.15.0", "0.15.0+def", "2.0.7")
         if os.path.exists(request):
             os.remove(request)
+
+
+if __name__ == "__main__":  # minimal runner when pytest is not installed
+    import inspect, pathlib, tempfile, traceback
+    failed = skipped = 0
+    tests = [(n, f) for n, f in sorted(globals().items()) if n.startswith("test_") and callable(f)]
+    for n, f in tests:
+        with tempfile.TemporaryDirectory() as d:
+            try:
+                f(*([pathlib.Path(d)] if inspect.signature(f).parameters else []))
+                print(f"PASS {n}")
+            except unittest.SkipTest as e:
+                skipped += 1
+                print(f"SKIP {n}: {e}")
+            except Exception:
+                failed += 1
+                print(f"FAIL {n}")
+                traceback.print_exc()
+    print(f"{len(tests) - failed - skipped} passed, {failed} failed, {skipped} skipped")
+    sys.exit(1 if failed else 0)

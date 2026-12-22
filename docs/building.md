@@ -137,6 +137,16 @@ for t in runtime/test/*.sh; do CINDER_SANITIZE=address,undefined sh "$t" || echo
 A JS test is its fakes and its checks; `runtime/test/harness.mjs` bundles the plugin, boots
 `js/cinder.js` with a fake native side and counts the checks (see `docs/writing-plugins.md`).
 
+The JS and Python tests can change files in a temporary folder of their own only. The home, app data
+and temporary folders they see are in there, and a test that reaches outside fails, also when the code
+it tests caught the error. For Python that is `tools/testguard.py`, started by `conftest.py`
+(`CINDER_KEEP_TEST_DIR=1` keeps the folder to look at); for JS `runtime/test/test_folder.mjs`, with
+Node's permission model. A test file that also runs by itself imports `keep_in_folder` first
+(`testguard` in `tools/` and `install/tests/`), as does a JS test without `harness.mjs`. Programs a test
+starts get the same folders in their environment, but nothing stops them from writing elsewhere.
+The patcher tests that can check a real Discord build look for it in `_ref/` or where
+`PHX_EXE_<build>` says, never at the installed one.
+
 `.github/workflows/ci.yml` runs them in three jobs. Until 2027-01-01 it only runs when started by hand
 (Actions → ci → Run workflow), to save Actions minutes, so run the tests yourself before a PR:
 - **tests**: the JS, Python and installer tests (about a minute);

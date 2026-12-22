@@ -9,6 +9,7 @@ systems each test returns at once.
 
 Run with `python -m pytest patcher/tests` or `python patcher/tests/test_url_handler.py`.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import os, stat, sys, tempfile
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
