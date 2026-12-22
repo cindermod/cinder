@@ -81,6 +81,24 @@ SWAP_IN_USE = 2   # build_from_map: the build is made, but the old one is in use
 SWAP_FAILED = 3   # ... or the new one could not take its place (the old one is put back)
 
 
+def in_use(e):
+    """An OSError that means a file in the folder is open (Discord runs that build): a sharing
+    violation (32), access denied (5) or a lock (33) on Windows, busy elsewhere."""
+    return isinstance(e, PermissionError) or getattr(e, "winerror", None) in (5, 32, 33) or getattr(e, "errno", None) in (16, 26)
+
+
+def clear_partial(tmp):
+    """Remove an unfinished earlier build at tmp. None when it is gone, else why it is still there
+    (a file in it held open): the build stops, as the copy into it would fail."""
+    if not os.path.exists(tmp):
+        return None
+    errors = []
+    shutil.rmtree(tmp, onerror=lambda f, p, ei: errors.append(f"{p}: {ei[1]}"))
+    if not os.path.exists(tmp):
+        return None
+    return errors[0] if errors else "it could not be removed"
+
+
 def swap_in(tmp, dst):
     """Put the finished build tmp in dst's place, the old build moved aside first and deleted after.
     0 when it is in; SWAP_IN_USE when the old build can't move (Discord runs it); SWAP_FAILED when
@@ -88,13 +106,21 @@ def swap_in(tmp, dst):
     tmp is gone either way."""
     old = None
     if os.path.exists(dst):
-        old = f"{dst}.old-{int(time.time())}"
+        # a name of its own: a backup left from an earlier swap in the same second is not "in use"
+        stamp, n = int(time.time()), 0
+        old = f"{dst}.old-{stamp}"
+        while os.path.exists(old):
+            n += 1
+            old = f"{dst}.old-{stamp}-{n}"
         try:
             os.replace(dst, old)
         except OSError as e:
             shutil.rmtree(tmp, ignore_errors=True)
-            print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
-            return SWAP_IN_USE
+            if in_use(e):
+                print(f"[swap] FAILED: {dst} is in use, close Discord first ({e})")
+                return SWAP_IN_USE
+            print(f"[swap] FAILED: the previous build {dst} could not be moved aside ({e})")
+            return SWAP_FAILED
     try:
         os.replace(tmp, dst)
     except OSError as e:
@@ -121,8 +147,10 @@ def build_from_map(m, where, src, dst, name, runtime, step):
     SWAP_FAILED when the map applied but the swap failed (swap_in): a scan would fail the same swap."""
     import mapapply
     tmp = dst + ".partial"
-    if os.path.exists(tmp):
-        shutil.rmtree(tmp, ignore_errors=True)
+    left = clear_partial(tmp)
+    if left:
+        print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}); close Discord first")
+        return SWAP_FAILED
     step(20, "Copying Discord")
     shutil.copytree(src, tmp)
     try:
@@ -328,7 +356,10 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     tmp = dst + ".partial"
     if os.path.exists(tmp):
         step(80, "Removing an unfinished earlier build")
-        shutil.rmtree(tmp, ignore_errors=True)
+        left = clear_partial(tmp)
+        if left:
+            print(f"[swap] FAILED: an unfinished earlier build in {tmp} could not be removed ({left}); close Discord first")
+            return 1
     # A few big files (Discord.exe alone is ~300 MB) are most of the copy: count bytes, not files.
     total = sum(os.path.getsize(os.path.join(r, f)) for r, _, fs in os.walk(src) for f in fs) or 1
     copied = [0]

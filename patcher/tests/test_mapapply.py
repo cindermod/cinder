@@ -5,6 +5,7 @@ import base64
 import hashlib
 import json
 import os
+import shutil
 import sys
 
 import pytest
@@ -323,6 +324,87 @@ def test_a_swap_whose_second_rename_fails_puts_the_old_build_back(tmp_path, monk
     assert "the previous build is back" in said and "scanning" not in said
     assert read(dst / "Discord.exe") == b"the previous build"
     assert sorted(p.name for p in out.iterdir()) == ["maps", f"phoenix-{BUILD}"]   # no .partial, no .old-*
+
+
+def _map_build(tmp_path, monkeypatch):
+    """A map build of BUILD ready to go, a previous build in dst. (source, out, runtime, dst)."""
+    import update
+    source = tmp_path / "Discord"
+    install(str(source / f"phoenix-{BUILD}"))
+    out = tmp_path / "builds"
+    (out / "maps").mkdir(parents=True)
+    m, _ = make_map()
+    (out / "maps" / mapapply.map_name(EXPECT)).write_text(json.dumps(m))
+    runtime = tmp_path / "vpcore.dll"
+    runtime.write_bytes(b"runtime")
+    dst = out / f"phoenix-{BUILD}"
+    dst.mkdir()
+    (dst / "Discord.exe").write_bytes(b"the previous build")
+    monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
+    monkeypatch.delenv("CINDER_MAP_URL", raising=False)
+    monkeypatch.setattr(update, "map_dirs", lambda o: [os.path.join(o, "maps")])
+
+    def no_scan(*a, **k):
+        raise AssertionError("scanned after a failed swap")
+    monkeypatch.setattr(update.phxpatch, "Image", no_scan)
+    return source, out, runtime, dst
+
+
+@pytest.mark.skipif(os.name != "nt", reason="a real Windows sharing violation")
+def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
+    """A file of the previous build held open with Windows' default sharing (as a running Discord
+    holds its exe): the folder can't move, and that is "close Discord first"."""
+    pytest.importorskip("pefile")
+    import msvcrt, ctypes
+    from ctypes import wintypes
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateFileW.restype = wintypes.HANDLE
+    h = k32.CreateFileW(str(dst / "Discord.exe"), 0x80000000, 0x1, None, 3, 0x80, None)   # read, share read only
+    assert h not in (None, wintypes.HANDLE(-1).value)
+    try:
+        rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    finally:
+        k32.CloseHandle(h)
+    said = capsys.readouterr().out
+    assert rc == 1 and "is in use, close Discord first" in said and "scanning" not in said, said
+    assert read(dst / "Discord.exe") == b"the previous build"
+
+
+def test_a_backup_name_taken_in_the_same_second_is_not_in_use(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    monkeypatch.setattr(update.time, "time", lambda: 1700000000.0)
+    (out / f"phoenix-{BUILD}.old-1700000000").mkdir()      # left by an earlier swap this second
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == 0 and "in use" not in said, said
+    assert read(dst / "vpcore.dll") == b"runtime"
+
+
+def test_a_leftover_partial_that_cannot_go_stops_with_why(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    partial = out / f"phoenix-{BUILD}.partial"
+    partial.mkdir()
+    (partial / "Discord.exe").write_bytes(b"held")
+    real = shutil.rmtree
+
+    def held(path, ignore_errors=False, onerror=None, **k):
+        if os.path.normpath(str(path)) == os.path.normpath(str(partial)):
+            if onerror:
+                onerror(os.remove, str(partial / "Discord.exe"), (PermissionError, PermissionError(32, "in use"), None))
+            return
+        return real(path, ignore_errors=ignore_errors, onerror=onerror, **k)
+    monkeypatch.setattr(update.shutil, "rmtree", held)
+    rc = update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    said = capsys.readouterr().out
+    assert rc == 1, said
+    assert "unfinished earlier build" in said and "could not be removed" in said and "scanning" not in said, said
+    assert read(dst / "Discord.exe") == b"the previous build"
 
 
 def test_installer_build_step_refuses_a_bad_map(tmp_path, monkeypatch):
