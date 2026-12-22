@@ -7,7 +7,8 @@
 // Vencord: src/utils/discord.tsx, the parts that make sense on Phoenix.
 import { Clipboard, RestAPI, showToast } from "@webpack/common";
 import { ChannelStore, GuildStore, SelectedChannelStore, SelectedGuildStore } from "cinder/stores";
-import { ModalRoot, ModalSize, openModal } from "@utils/modal";
+import { ConfirmModal } from "@components/ConfirmModal";
+import { hasModalOpen, ModalRoot, ModalSize, openModal } from "@utils/modal";
 
 export const Theme = { Dark: 1, Light: 2 };
 export const getTheme = () => Theme.Dark;
@@ -34,7 +35,33 @@ export const insertTextIntoChatInputBox = text => {
     showToast("Copied to clipboard (paste it into the message box)");
 };
 export const fetchUserProfile = async () => undefined;
-export const confirmAction = async ({ onConfirm }) => onConfirm?.();
+// Vencord: confirmAction. Asks in a window and resolves to the answer; closing the window is a no,
+// but not once onConfirm runs: what it does can't be called back, so the answer is how it ends.
+// Where Cinder can't open a window (macOS for now) the answer is no as well: what a plugin asks
+// about must not happen unasked.
+export function confirmAction({ variant, confirmText, title, cancelText, subtitle, onConfirm, onCancel, onCloseCallback }) {
+    return new Promise((res, rej) => {
+        let confirmed = false;
+        const wrap = (fn, value) => async (...args) => {
+            try {
+                await fn?.(...args);
+                res(value);
+            } catch (e) {
+                rej(e);
+            }
+        };
+        const key = openModal(props => globalThis.__cinder.h(ConfirmModal, {
+            ...props, variant, confirmText, cancelText, title, subtitle,
+            onConfirm: (...args) => { confirmed = true; return wrap(onConfirm, true)(...args); },
+            onCancel: wrap(onCancel, false),
+            onCloseCallback: () => confirmed ? onCloseCallback?.() : wrap(onCloseCallback, false)(),
+        }));
+        if (!hasModalOpen(key)) {
+            showToast("Nothing was done: Cinder can't ask in a window here yet", "failure");
+            res(false);
+        }
+    });
+}
 // Discord's image viewer: the picture, fitted into 800 x 560, with "Open in Browser" under it. A
 // click outside closes it. Returns the modal key.
 export function openImageModal(item) {
