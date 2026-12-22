@@ -1,4 +1,4 @@
-// What the host Cinder runs in can do (docs/host-contract.md), for the few plugins that ask:
+// What the host Cinder runs in can do, for the few plugins that ask:
 //   import { hostHas } from "cinder/host";
 //   if (hostHas("menu.message")) { ... }
 // hostHas(feature): true when the host has it ("yes"), or will once Discord has loaded that part

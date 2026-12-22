@@ -1,6 +1,6 @@
 // Node test: links (js/cinder.js openUrl, for window.open, @utils/misc, Link, Button and
 // @utils/discord). A link to Discord itself opens in the client where the host can (navigate with
-// inClient), everything else in the browser (openUrl). docs/host-contract.md "Links".
+// inClient), everything else in the browser (openUrl).
 // Run: node runtime/test/links_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
