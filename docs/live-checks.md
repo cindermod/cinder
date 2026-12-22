@@ -43,6 +43,19 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## IrcColors
+Windows, 2.0.101989. In the test server, with messages from both test accounts, one with a role colour.
+1. Plugin on: every name above a message has its own colour, the same in every channel and after a
+   restart. A user's colour is the same as with Vencord (same seed).
+2. "Apply colors only to users who don't have a predefined color": the role colour is back, the others keep theirs.
+3. "Apply Color Only In DMs": Discord's colours in the server, the plugin's in a DM.
+4. Another seed: other colours, within a few seconds.
+5. Lightness 10 on the dark theme and 90 on the light theme: the names can still be read.
+6. A name with a gradient role keeps its gradient. Nothing crashes while scrolling a long channel fast.
+7. With ShowMeYourName on as well: its name, in the plugin's colour.
+8. Plugin off: Discord's colours again.
+The log has `header: author name of <id> coloured`.
+
 ## StickerPaste
 Windows, 2.0.101989. In a server or DM only the test accounts read, with a sticker you may use.
 1. Plugin off, message box empty: pick a sticker in the sticker picker. It is sent at once.

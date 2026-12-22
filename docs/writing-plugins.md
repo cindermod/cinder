@@ -522,6 +522,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   open channel's server. Asked while Phoenix draws, so keep it fast; answers are kept 3 seconds.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
+- `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
+  Discord would send it at once. Return `true` to put it in the message box instead, or nothing to
+  keep Discord's choice. Windows only for now (2.0.101989). JS has a 100 ms budget for the answer;
+  without one the sticker is sent, so don't rely on it to keep something from being sent.
 - `onBeforeMessageSend(channelId, msg, options)` / `onBeforeMessageEdit(channelId, messageId, msg)`:
   as in Vencord; change `msg.content`, `options.allowedMentions` (and on Cinder `options.flags`).
   `{ cancel: true }` is not supported yet.
