@@ -8,8 +8,8 @@
  * Cinder port of Vencord's TypingIndicator (Devs.Nuckyz, Devs.fawn, Devs.Sqaaakoi).
  * Phoenix draws the channel list itself, so the indicator goes after the channel's name through
  * Cinder's channelListName hook: up to three avatars and Discord's three typing dots, drawn inside the text
- * (the dots don't move, and there is no tooltip). Where a system can't draw pictures in text there are
- * only the dots. Same rules as Vencord: yourself is never shown; muted
+ * (the dots don't move, and there is no tooltip). Whoever's picture isn't there gets the dots: while it
+ * loads, when it can't be loaded, and where a system can't draw pictures in text. Same rules as Vencord: yourself is never shown; muted
  * channels, the open channel, blocked and ignored users are optional.
  */
 
@@ -73,12 +73,27 @@ const MAX_AVATARS = 60;
 const seen = new Set<string>();
 
 // 32 px as TypingTweaks has it, so the two share a picture. Fitted into the line.
+// "" until the picture can be drawn: until then its place would stay empty.
 function avatar(id: string, guildId: string) {
     if (!seen.has(id) && seen.size >= MAX_AVATARS) return "";
-    const url = UserStore.getUser(id)?.getAvatarURL?.(guildId, 32);
-    const marker = url ? (globalThis as any).__native.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";
-    if (marker) seen.add(id);
-    return marker;
+    const N = (globalThis as any).__native, url = UserStore.getUser(id)?.getAvatarURL?.(guildId, 32);
+    const marker = url ? N.imageMarker?.(url, 32, 32, 16, true) ?? "" : "";   // starts loading it
+    if (!marker) return "";
+    seen.add(id);
+    if (N.imageReady?.(url, 32, 32, 16)) return marker;
+    lookAgain(url);
+    return "";
+}
+
+// Phoenix asks for a name again when it draws, and at most every 250 ms, so a picture that comes sooner would wait for
+// the next change in the list. After 6 seconds it isn't coming.
+const looks = new Map<string, number>();
+let timer: any;
+function lookAgain(url: string) {
+    const n = looks.get(url) ?? 0;
+    if (n >= 20) return;
+    timer ??= setTimeout(() => { timer = undefined; requestRedraw(); }, 300);
+    looks.set(url, n + 1);
 }
 
 function onTypingChange() { requestRedraw(); }
@@ -91,7 +106,7 @@ export default definePlugin({
     settings,
 
     start() { TypingStore.addChangeListener(onTypingChange); },
-    stop() { TypingStore.removeChangeListener(onTypingChange); requestRedraw(); },
+    stop() { TypingStore.removeChangeListener(onTypingChange); clearTimeout(timer); timer = undefined; requestRedraw(); },
 
     channelListName(channel: any, name: string) {
         const channelId = channel.id;
@@ -108,7 +123,7 @@ export default definePlugin({
         if (!ids.length) return;
 
         const mode = settings.store.indicatorMode;
-        const avatars = mode & IndicatorMode.Avatars ? ids.slice(0, 3).map(id => avatar(id, guildId)).join("") : "";
-        return [name, " ", avatars, (mode & IndicatorMode.Dots || !avatars) && <TypingDots />];
+        const avatars = mode & IndicatorMode.Avatars ? ids.slice(0, 3).map(id => avatar(id, guildId)) : [""];
+        return [name, " ", avatars.join(""), (mode & IndicatorMode.Dots || avatars.includes("")) && <TypingDots />];
     },
 });

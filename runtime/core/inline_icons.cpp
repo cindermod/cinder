@@ -805,10 +805,22 @@ std::string fetchable(std::string url) {
 
 }  // namespace
 
+static std::string image_key(const std::string& url, float w, float h, float radius) {
+    return url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+}
+
+bool inline_image_ready(const std::string& url, float w, float h, float radius) {
+    const std::string key = image_key(url, w, h, radius);
+    std::lock_guard<std::mutex> lk(g_mu);
+    int n = g_img_count.load();
+    for (int i = 0; i < n; i++) if (g_imgs[i]->key == key) return g_imgs[i]->state.load() == 1;
+    return false;
+}
+
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text) {
     if (!g_paint_image || url.empty() || url.size() > 4096 || !(w >= 1 && h >= 1 && w <= 4096 && h <= 4096)) return "";
     if (url.compare(0, 8, "https://") != 0 && url.compare(0, 7, "http://") != 0) return "";
-    std::string key = url + '\n' + std::to_string((int)w) + 'x' + std::to_string((int)h) + 'r' + std::to_string((int)radius);
+    std::string key = image_key(url, w, h, radius);
     int slot = -1;
     ImgSlot* fresh = nullptr;
     {
