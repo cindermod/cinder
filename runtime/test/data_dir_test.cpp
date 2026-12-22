@@ -37,12 +37,12 @@ int main() {
     const char* roots[] = {"C:\\", "C:/", "C:\\.", "C:\\a\\..", "\\\\server\\share", "\\\\server\\share\\", "\\\\?\\C:\\", "\\\\?\\C:\\a\\..",
                            "\\\\?\\UNC\\server\\share", "\\\\?\\UNC\\server\\share\\", "\\\\?\\unc\\server\\share\\a\\..", "\\\\?\\UNC\\server",
                            "\\\\.\\C:\\data", "\\\\?\\Volume{1}\\data", "\\\\?\\GLOBALROOT\\Device\\Disk1\\data", "C:", "C:data", "\\", "\\data"};
-    const char* fine[] = {"C:\\data", "C:/Users/a/AppData/Local/Cinder", "\\\\server\\share\\data", "\\\\?\\C:\\data",
+    const char* fine[] = {"C:\\data", "C:/Users/you/AppData/Local/Cinder", "\\\\server\\share\\data", "\\\\?\\C:\\data",
                           "\\\\?\\UNC\\server\\share\\data", "\\\\?\\unc\\server\\share\\data\\"};
 #else
     const fs::path tag = "cinder-data-dir-test-" + std::to_string(getpid());
     const char* roots[] = {"/", "//", "/.", "/a/..", "/../"};
-    const char* fine[] = {"/data", "/home/a/.local/share/cinder", "/data/"};
+    const char* fine[] = {"/data", "/home/you/.local/share/cinder", "/data/"};
 #endif
     // (these are only looked at, no folder is made)
     for (const char* p : roots) check(p, !plat::safe_base(p));
