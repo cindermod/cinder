@@ -2234,7 +2234,49 @@ do_check_update() {
       say "Discord $target is supported by Cinder $release ($cp_status)."
       need_cinder=
       [ "$installed_version" != "$release_build" ] && need_cinder=1
-      if [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
+      if [ -n "$need_cinder" ] && [ -n "$gui" ] && [ "$os" = linux ] && [ -f "$state_dir/app/patcher/linux_update.py" ] &&
+         { [ -z "$offered" ] || [ "$offered" = "$current" ]; }; then
+         # From the launcher: a release install updates itself (patcher/linux_update.py: modes, a
+         # rollback, a release given up after failed installs). Never install here; ask it.
+         # Asked only when this Discord build needs the newer release (as install.ps1 -Gui does);
+         # otherwise the updater's mode decides.
+         # A Discord build the installed Cinder does not support pauses it until that release is in
+         # (linux_update.py lifts the pause), as install.ps1 -Gui does.
+         mine=${installed_version%%[+-]*}
+         if [ -n "$cp_cinder" ] && ! version_ge "$mine" "$cp_cinder"; then
+            pause_for "$target"
+            if grep -Eq '"updates": *"off"' "$state_dir/launcher.json" 2>/dev/null; then
+               say "Discord $target needs Cinder $release, but Cinder updates are off (launcher.json \"updates\"), so Cinder stays paused."
+            else
+               # The request names the release and its exact build: the updater installs only that
+               # one (another build of it, or a newer release, waits to be asked for again). They
+               # come from the unsigned manifest and go into JSON: version characters only.
+               rq_build=${release_build:-$release}
+               case "$release/$rq_build" in
+                  /* | */ | *[!0-9A-Za-z.+/-]* | */*/*) say "The manifest's version is not a version; Cinder stays paused." ;;
+                  *) # The manifest is not signed yet: the updater is asked only after the user's yes
+                     # (as check_run_update asks), unless the user set "updates": "auto".
+                     su_rc=0
+                     grep -Eq '"updates": *"auto"' "$state_dir/launcher.json" 2>/dev/null ||
+                        { ask_update "Update Cinder to $release for Discord $target?"; su_rc=$?; }
+                     if [ "$su_rc" = 0 ]; then
+                        rq="{\"action\": \"install\", \"at\": \"$(date -u +%Y-%m-%dT%H:%M:%SZ)\", \"version\": \"$release\", \"build\": \"$rq_build\"}"
+                        vlog "asking the updater: $rq"
+                        write_file "$state_dir/update-request.json" 644 "$rq"
+                        say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
+                     else
+                        say "Not updated; Cinder stays paused for Discord $target. To update: cinder --update-now"
+                        [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run cinder --update-now to install it."
+                     fi ;;
+               esac
+            fi
+         else
+            say "Cinder $release is out; the launcher's updater installs it (launcher.json \"updates\")."
+            unpause   # (this Cinder supports $target too)
+            conf_set discord_build "$target"
+            repatch
+         fi
+      elif [ -n "$need_cinder" ] || { [ -n "$offered" ] && [ "$offered" != "$current" ]; }; then
          # A pause is lifted by save_record, once the release that supports $target is in: a failed
          # update must not leave the installed Cinder running unpaused on a build it does not support.
          check_run_update
