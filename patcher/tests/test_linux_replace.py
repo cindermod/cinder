@@ -6,7 +6,7 @@ import os as _os, sys as _sys
 _sys.path.insert(0, _os.path.dirname(_os.path.abspath(__file__)))
 import harmless  # noqa: E402
 harmless.linux_code_only()     # before anything else of this file
-import contextlib, io, os, shutil, subprocess, sys, tempfile, unittest
+import contextlib, io, json, os, shutil, subprocess, sys, tempfile, unittest
 from unittest import mock
 
 PATCHER = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -177,8 +177,21 @@ def test_mounts_are_read_from_the_kernels_list():
         os.makedirs(d)
         assert not linux.mounted_in(d) and linux.mounted_in(os.sep)
         line = "36 35 98:0 / " + os.path.join(d, "usb").replace(" ", "\\040") + " rw - ext4 /dev/x rw\n"
-        with mock.patch.object(linux, "open", lambda *a, **k: io.StringIO(line), create=True):
+        with mock.patch.object(linux, "open", lambda *a, **k: io.BytesIO(os.fsencode(line)), create=True):
             assert linux.mounted_in(d) and not linux.mounted_in(os.path.join(home, "with")) and linux.mounted_in(home)
+
+
+def test_mounts_are_seen_in_any_locale():
+    """The kernel's list has bytes. A Latin-1 locale makes other bytes of a path than UTF-8 does."""
+    if not sys.platform.startswith("linux"):
+        raise unittest.SkipTest("/proc")
+    for encoding in ("latin-1", "utf-8"):
+        d = "/nowhere/m\u00fcsic"
+        line = b"36 35 98:0 / " + (d + "/usb").encode(encoding) + b" rw - ext4 /dev/x rw\n"
+        with mock.patch.object(linux, "open", lambda *a, **k: io.BytesIO(line), create=True), \
+                mock.patch.object(linux.os.path, "realpath", lambda p: p), mock.patch.object(linux.os.path, "ismount", lambda p: False), \
+                mock.patch.object(linux.os, "fsencode", lambda p: p.encode(encoding)):
+            assert linux.mounted_in(d) and not linux.mounted_in(d + "x"), encoding
 
 
 def test_a_folder_with_another_disk_in_it_is_not_deleted():
@@ -220,7 +233,7 @@ def test_a_purge_needs_a_proof():
         with mock.patch.object(linux.os, "execvpe", side_effect=AssertionError("started their install.sh")):
             for purge in (False, True):
                 code, said = uninstall(root, purge)
-                assert tree(root) == before and "nothing in it was deleted" in said and bool(code) == purge, (purge, code, said)
+                assert tree(root) == before and "nothing in it was deleted" in said and code == 1, (purge, code, said)
             subprocess.run(["sh", "-c", next(x for x in said.splitlines() if x.startswith("touch -- "))], check=True, timeout=30)   # (it is the user's word now)
             os.environ["CINDER_INSTALLER"] = "1"                                                # (else install.sh does the work)
             code, said = uninstall(root, purge=True)
@@ -229,16 +242,27 @@ def test_a_purge_needs_a_proof():
 
 def test_what_proves_a_folder():
     """linux.py and install.sh agree, or one of them would delete what the other leaves."""
-    ours = ([], ["backup/bin/"], [linux.MARKER], ["linux.json", "themes/a"], ["app/libcinder.so", "x"], ["app.prev/patcher/keep.py", "x"],
-            ["runtime/vp-symbols.json", "x"], ["installer-undo", "x"], ["install.conf=discord_build=1", "x"])
+    good = {"phoenix": "/px", "python": "/py", "cli": "ROOT/app/patcher/linux.py", "runtime": "ROOT/app/libcinder.so"}
+    dev = {**good, "dev": True, "cli": "/src/patcher/linux.py", "runtime": "/src/runtime/out/libcinder.so"}
+
+    def rec(**k):
+        return "linux.json=" + json.dumps({n: v for n, v in {**good, **k}.items() if v is not None}, indent=2)
+    ours = ([], ["backup/bin/"], [linux.MARKER], [rec(), "themes/a"], [rec(**dev)], [rec(**dev, folder="ROOT")],
+            ["app/libcinder.so", "app/VERSION"], ["app/libcinder.so", "app/patcher/"], ["app.prev/patcher/keep.py", "x"], ["app.new/" + linux.MODULE_LIST],
+            ["runtime/vp-symbols.json", "x"], ["installer-undo", "x"], ["install.conf=discord_build=1", "x"], ["linux.json.ab12cd3_.tmp", "x"])
     theirs = (["settings.json"], ["themes/a"], ["app/VERSION"], ["app/patcher/x.py"], ["install.sh", "install.conf=version=1"],
-              ["updates/1.2.3/x"], ["runtime/x"], ["linux.json/x"], ["paused"], ["link@x"], [linux.MARKER + "@x"])
+              ["updates/1.2.3/x"], ["runtime/x"], ["linux.json/x"], ["paused"], ["link@x"], [linux.MARKER + "@x"],
+              ["app/libcinder.so", "x"], ["runtime/libcinder.so"], ["linux.json.my copy.tmp"],
+              ["linux.json"], ["linux.json={}"], ["linux.json=[1]"], ['linux.json={"wm": "sway"}'], ["linux.json=" + "[" * 100000],
+              *([rec(**{k: v})] for k in good for v in (None, "", 1, ["x"])),
+              [rec(cli="/elsewhere/app/patcher/linux.py")], [rec(cli="ROOT/patcher/linux.py")], [rec(dev=1, cli="/src/patcher/linux.py")],
+              [rec(**dev, folder="/elsewhere")], [rec(**dev, folder=1)], [rec(**{**dev, "cli": "/src/x.py"})])
     for names, want in [(n, True) for n in ours] + [(n, False) for n in theirs]:
         with made_up_home() as home:
             root = os.path.join(home, "my data")
             os.mkdir(root)
             for n in names:
-                name, eq, text = n.partition("=")
+                name, eq, text = n.replace("ROOT", root).partition("=")
                 if "@" in name:
                     os.symlink("nowhere", os.path.join(root, name.split("@")[0]))
                 elif name.endswith("/"):
@@ -250,14 +274,25 @@ def test_what_proves_a_folder():
             assert (r.stdout == "yes\n") == want and not r.stderr, (names, r)
 
 
+def test_the_shell_reads_the_folder_a_launcher_is_for():
+    with made_up_home() as home:
+        for name in ("plain", "with space", "it's", "'", "a$(x)`y`\"z\\"):
+            root, path = os.path.join(home, name), os.path.join(home, ".local", "bin", "cinder")
+            write(os.path.join(root, "x"))
+            linux.write_launcher({"python": "p", "cli": "c", "phoenix": "x", "runtime": "r", "launcher": path}, root)
+            assert linux.launcher_folder(path) == root and linux.proof(root) and not linux.proof(home)
+            r = sh(home, 'launcher_folder "$1"; cinders_proof "$2" && echo; cinders_proof "$HOME" || echo no', path, root)
+            assert r.stdout == root + "\nno\n" and not r.stderr, r
+
+
 def test_a_record_with_another_name_is_the_users():
     with made_up_home() as home:
         root = os.path.join(home, "data")
         install(home, root)
-        for n in ("linux.json.my copy.new", "linux.json.ABCDEFGH.new", "linux.json.abcdefghi.new", "linux.json.ab12cd3_.new"):
+        for n in ("linux.json.my copy.tmp", "linux.json.ABCDEFGH.tmp", "linux.json.abcdefghi.tmp", "linux.json.ab12cd3_.tmp"):
             write(os.path.join(root, n))
         assert not uninstall(root, purge=True)[0]
-        assert sorted(os.listdir(root)) == ["linux.json.ABCDEFGH.new", "linux.json.abcdefghi.new", "linux.json.my copy.new"]
+        assert sorted(os.listdir(root)) == ["linux.json.ABCDEFGH.tmp", "linux.json.abcdefghi.tmp", "linux.json.my copy.tmp"]
 
 
 def test_an_uninstall_that_keeps_nothing_leaves_no_proof():

@@ -21,6 +21,8 @@ pkgs_for() {
     else echo ""; fi
 }
 
+if [ "$(id -u)" = 0 ] && [ "${SUDO_USER:-${DOAS_USER:-root}}" != root ]; then say "Run this as yourself, without sudo. Nothing was changed."; exit 1; fi
+
 [ "$(uname -m)" = x86_64 ] || { say "Cinder needs Discord for Linux on x86-64. This computer uses $(uname -m)."; exit 1; }
 
 missing=""

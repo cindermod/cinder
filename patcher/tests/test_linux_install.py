@@ -43,6 +43,16 @@ def write(path, text, mode=None):
     return path
 
 
+INSTALLER = "#!/bin/sh\n# Cinder installer for Linux and macOS\n"   # how install.sh begins: its copy in the data folder is known by that
+
+
+def record(root, **more):
+    """linux.json as every install wrote it."""
+    app = os.path.join(root, "app")
+    return json.dumps({"phoenix": "/px/discord", "python": "/usr/bin/python3", "cli": os.path.join(app, "patcher", "linux.py"),
+                       "runtime": os.path.join(app, "libcinder.so"), **more})
+
+
 def fake_install(h, checkout):
     """linux.install() from a checkout (install-linux.sh next to it) or a release bundle."""
     repo = os.path.join(h.home, "src" if checkout else "bundle")
@@ -128,7 +138,7 @@ def test_checkout_install_takes_over_from_the_one_line_installer():
     """A source install over a script install: the saved install.sh would make the launcher check
     for (and install) a release at the next Discord update, and the pause would keep Cinder off."""
     with temp_home() as h:
-        write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        write(os.path.join(h.root, "install.sh"), INSTALLER)
         write(os.path.join(h.root, "paused"), "2.0.1\n1 2 3\n")
         write(os.path.join(h.root, "install.conf"), "version=0.8.0\nphoenix_owned=/x\n")
         fake_install(h, checkout=True)
@@ -168,6 +178,7 @@ def test_release_install_carries_the_scanner_and_no_venv():
 
 
 def old_venv(root, packages=("numpy", "capstone", "pefile")):
+    write(os.path.join(root, "linux.json"), record(root))
     """<data>/venv as the Python scanner left it."""
     venv = os.path.join(root, "venv")
     write(os.path.join(venv, "pyvenv.cfg"), "home = /usr/bin\n")
@@ -181,6 +192,7 @@ def test_only_the_old_scanners_venv_is_removed():
     """<data>/venv goes only when it is a venv (pyvenv.cfg) with the old scanner's numpy and
     capstone; anything else by that name stays. A removal that fails is not logged as done."""
     with temp_home() as h:
+        write(os.path.join(h.root, "linux.json"), record(h.root))
         mine = write(os.path.join(h.root, "venv", "notes.txt"), "not a venv")
         fake_install(h, checkout=False)
         assert os.path.isfile(mine)
@@ -204,7 +216,7 @@ def test_only_the_old_scanners_venv_is_removed():
 def test_release_install_drops_the_checkout_it_replaced():
     """A script install over a checkout install: `cinder --update` must not git-pull the old checkout."""
     with temp_home() as h:
-        linux.save_conf(h.root, {"source": "/old/checkout", "version": "0.8.0 (dev)"})
+        linux.save_conf(h.root, json.loads(record(h.root, source="/old/checkout", version="0.8.0 (dev)")))
         fake_install(h, checkout=False)
         assert "source" not in linux.load_conf(h.root)
 
@@ -354,7 +366,7 @@ def test_checkout_install_that_fails_keeps_the_one_line_installer():
     """The one-line installer's install.sh and pause go only once the checkout is installed: an
     install that fails before (here: writing the launcher) leaves them as they were."""
     with temp_home() as h:
-        write(os.path.join(h.root, "install.sh"), "#!/bin/sh\n")
+        write(os.path.join(h.root, "install.sh"), INSTALLER)
         write(os.path.join(h.root, "paused"), "2.0.1\n1 2 3\n")
         saved = linux.write_launcher
         def fail(conf, root):
@@ -485,6 +497,7 @@ def test_a_lost_record_is_not_nothing_to_do():
             saved = write(os.path.join(h.root, "backup", "applications", "my.discord.desktop"), "[Desktop Entry]\nName=Mine\n")
             write(os.path.join(apps, "my.discord.desktop"), linux.MARK + "\n")
             write(os.path.join(h.root, "linux.json"), '{"desktop_id": "my.disc')
+            linux.mark(h.root)
             if undo is not None:
                 write(os.path.join(h.root, "installer-undo"), undo)
             with contextlib.redirect_stderr(io.StringIO()):
@@ -559,7 +572,7 @@ def test_the_backup_of_an_older_desktop_id_survives():
     id is still in backup/ and linux.json only knows the new one."""
     for purge in (False, True):
         with temp_home() as h:
-            write(os.path.join(h.root, "linux.json"), json.dumps({"desktop_id": "new.id"}))
+            write(os.path.join(h.root, "linux.json"), record(h.root, desktop_id="new.id"))
             write(os.path.join(linux.apps_dir(), "new.id.desktop"), linux.MARK + "\n")
             personal = write(os.path.join(linux.apps_dir(), "old.id.desktop"), "Name=Newer\n")
             saved = write(os.path.join(h.root, "backup", "applications", "old.id.desktop"), "[Desktop Entry]\nName=Mine\n")
@@ -788,11 +801,146 @@ def test_the_installer_does_not_touch_another_programs_folder():
             assert os.path.isfile(launcher)
 
 
+def everything(top):
+    """{path: content, or where a link leads} of all files, and the modes of the folders."""
+    out = {}
+    for d, dirs, files in os.walk(top):
+        out[d] = os.stat(d).st_mode
+        for p in (os.path.join(d, n) for n in files + [x for x in dirs if os.path.islink(os.path.join(d, x))]):
+            out[p] = os.readlink(p) if os.path.islink(p) else open(p, "rb").read()
+    return out
+
+
+def test_an_uninstall_without_a_proof_changes_nothing_at_all():
+    """Another program's folder with a backup/ like Cinder's: nothing leaves it, and the Cinder elsewhere stays whole."""
+    for purge in (False, True):
+        with temp_home() as h:
+            other = os.path.join(h.home, "dotfiles")
+            for n in ("notes.txt", "settings.json", "linux.json", "backup/bin/discord", "backup/bin/cinder", "backup/applications/foo.desktop",
+                      "backup/applications/" + linux.desktop_files({})[0], "backup/bin/x.part"):
+                write(os.path.join(other, *n.split("/")), "mine")
+            conf = json.loads(record(h.root, python="p"))
+            with contextlib.redirect_stderr(io.StringIO()):
+                linux.write_desktop(h.root, linux.write_launcher(conf, h.root), conf)
+            before = everything(h.home)
+            h.root = other
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                assert linux.uninstall(other, purge=purge, force=True) == 1
+            assert everything(h.home) == before and "nothing else was changed" in err.getvalue() and "touch -- " in err.getvalue()
+
+
+def test_another_program_in_the_default_folder_is_left_alone():
+    """~/.local/share/cinder of a program that isn't this one. The same from a checkout, from a bundle and with install.sh."""
+    if not sys.platform.startswith("linux"):
+        return
+    for mode in (0o700, 0o755):
+        with temp_home() as h:
+            for n, text in (("linux.json", '{"wm": "sway"}'), ("install.conf", "version=3.1\n"), ("install.sh", "#!/bin/sh\n"), ("paused", "x"),
+                            ("install.log", "log"), ("settings.json", '{"plugins": {"blur": {"enabled": true}}}'), ("themes/a.css", "x"),
+                            ("vpcore.log", "x"), ("backup/bin/cinder", "x")):
+                write(os.path.join(h.root, *n.split("/")), text)
+            os.chmod(h.root, mode)
+            before = everything(h.root)
+            for checkout in (False, True):
+                said = refused(fake_install, h, checkout)
+                assert "holds other files" in said and "CINDER_DATA_DIR" in said and everything(h.root) == before, (mode, said)
+            for option in ("--uninstall", "--purge"):
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        assert run_main(option) == 1
+                except SystemExit as e:
+                    assert "holds other files" in str(e.code)
+                assert everything(h.root) == before, (mode, option)
+            for args in (("--yes",), ("--update", "--yes"), ("--uninstall", "--yes"), ("--uninstall", "--purge", "--yes")):
+                rc, said = installer(h, *args)
+                assert rc == 1 and "holds other files" in said and "CINDER_DATA_DIR" in said and everything(h.root) == before, (mode, args, said)
+            os.environ["CINDER_DATA_DIR"] = h.root = os.path.join(h.home, "another")   # the way out
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+
+
+def test_an_older_cinder_in_the_default_folder_is_known_by_its_files():
+    """No marker: installs up to now had none. Each of these alone, as an install or an uninstall that kept the settings left it."""
+    if not sys.platform.startswith("linux"):
+        return
+    settings = json.dumps({"plugins": {"MessageLogger": {"enabled": True, "deleteStyle": "text"}, "NoTrack": {"enabled": True}}})
+    for name, text in (("linux.json", None), ("install.sh", INSTALLER), ("settings.json", settings),
+                       ("vpcore.log", "12:00:00.000 js: ready\n12:00:00.001 vpcore loaded: pid=4711 exe_base=0x1\n")):
+        for mode in (0o700, 0o755):
+            with temp_home() as h:
+                write(os.path.join(h.root, name), text or record(h.root, dev=False, installed=1))
+                write(os.path.join(h.root, "themes", "a.css"), "x")
+                os.chmod(h.root, mode)
+                assert linux.proof(h.root), name
+                os.environ["CINDER_INSTALLER"] = "1"                # (else the uninstall is install.sh's)
+                rc, said = installer(h, "--yes")                    # (it goes on until there is no release)
+                assert "holds other files" not in said and "not yours" not in said, (name, said)
+                with contextlib.redirect_stderr(io.StringIO()):
+                    fake_install(h, checkout=False)
+                    assert linux.uninstall(h.root, purge=True, force=True) == 0
+                assert [n for n in os.listdir(h.root) if n != "install.sh"] == [] if os.path.isdir(h.root) else True, os.listdir(h.root)
+    with temp_home() as h:                                          # the same files in a folder of another name prove nothing
+        for name, text in (("install.sh", INSTALLER), ("settings.json", settings), ("vpcore.log", "vpcore loaded: pid=1\n")):
+            write(os.path.join(h.home, "Downloads", name), text)
+        assert not linux.is_cinders(os.path.join(h.home, "Downloads"))
+
+
+def test_a_purge_of_one_folder_leaves_another_install_whole():
+    """X's launcher and menu entries were taken over by an install into Y."""
+    if not sys.platform.startswith("linux"):
+        return
+    for lost in (False, True):
+        with temp_home() as h:
+            x = h.root
+            with contextlib.redirect_stderr(io.StringIO()):
+                fake_install(h, checkout=False)
+                y = os.path.join(h.home, "it's another")
+                h.root = os.environ["CINDER_DATA_DIR"] = y
+                fake_install(h, checkout=False)
+            for d in (x, y):
+                write(os.path.join(d, "settings.json"), "{}")
+            os.chmod(y, 0o700)
+            if lost:
+                shutil.rmtree(os.path.join(x, "app"))
+                os.remove(os.path.join(x, "linux.json"))
+            before = everything(h.home)
+            code, _ = quiet_uninstall(types.SimpleNamespace(root=x), purge=True)
+            assert f"belongs to the Cinder in {y}" in (code or ""), code
+            assert everything(h.home) == before
+            rc, said = installer(h, "--uninstall", "--purge", "--yes", CINDER_DATA_DIR=x)
+            assert rc == 1 and "belongs to the Cinder in" in said, said
+            assert {k: v for k, v in everything(h.home).items() if "/no release" not in k and k != h.home} == \
+                {k: v for k, v in before.items() if k != h.home}
+            assert quiet_uninstall(types.SimpleNamespace(root=y), purge=True)[0] is None and not os.path.exists(y)
+            assert quiet_uninstall(types.SimpleNamespace(root=x), purge=True)[0] is None and not os.path.exists(x)
+
+
+def test_sudo_is_refused_before_anything_is_written():
+    if not sys.platform.startswith("linux") or os.geteuid() == 0:
+        return
+    from unittest import mock
+    with temp_home() as h:
+        shims = os.path.join(h.home, "shims")
+        write(os.path.join(shims, "id"), "#!/bin/sh\necho 0\n", 0o755)          # root, as far as the script can see
+        write(os.path.join(h.home, ".local", "bin", "discord"), "# cinder-install\n")
+        os.makedirs(os.path.join(h.home, "no release"))
+        before = everything(h.home)
+        for more in ({"SUDO_USER": "alice"}, {"DOAS_USER": "alice"}, {}):          # ({}: a root shell with the user's HOME)
+            for args in (("--yes",), ("--uninstall", "--purge", "--yes"), ("--check-update",)):
+                rc, said = installer(h, *args, PATH=shims + os.pathsep + os.environ["PATH"], **more)
+                assert rc == 1 and "without sudo" in said and everything(h.home) == before, (more, args, said)
+            with mock.patch.object(linux.os, "geteuid", lambda: 0), mock.patch.dict(os.environ, more):
+                for option in ("--install", "--uninstall", "--purge"):
+                    assert "without sudo" in refused(run_main, option) and everything(h.home) == before, (more, option)
+
+
 def test_with_a_lost_record_other_programs_entries_stay():
     """linux.json is broken, so every menu entry is looked at. One that starts some other `cinder` is not Cinder's."""
     with temp_home() as h:
         apps, own = linux.apps_dir(), linux.launcher_path()
         write(os.path.join(h.root, "linux.json"), '{"desktop_id": "my.disc')
+        linux.mark(h.root)
         theirs = [write(os.path.join(apps, n + ".desktop"), f"[Desktop Entry]\nName=Render\n{line}\n") for n, line in (
             ("render", "Exec=/opt/cinder/cinder %U"), ("quoted", 'Exec="/opt/cinder/cinder" %U'), ("longer", f'Exec="{own}-too" %U'))]
         ours = [write(os.path.join(apps, n + ".desktop"), text) for n, text in (
@@ -855,7 +1003,7 @@ def test_a_menu_entry_in_the_way_stops_the_uninstall():
         saved = write(os.path.join(h.root, "backup", "applications", name), "Name=Mine\n")
         path = write(os.path.join(apps, name), "Name=Newer\n")
         write(os.path.join(h.root, "settings.json"), "{}")
-        write(os.path.join(h.root, "linux.json"), "{}")
+        write(os.path.join(h.root, "linux.json"), record(h.root))
         err = io.StringIO()
         try:
             with contextlib.redirect_stderr(err):
@@ -989,7 +1137,7 @@ def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
         px = os.path.join(h.home, ".local", "opt", "cinder-phoenix")
         write(os.path.join(px, ".cinder-phoenix"), "2.0.1\nstable\n")
         write(os.path.join(h.root, "install.conf"), f"version=0.9.0\nphoenix_owned={px}\n")
-        linux.save_conf(h.root, {"source": "/src/cinder"})
+        linux.save_conf(h.root, json.loads(record(h.root, source="/src/cinder")))
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
             assert run_main("--uninstall") == 0
@@ -1142,7 +1290,7 @@ def test_a_linked_data_folder_from_before_becomes_private():
         return
     with temp_home() as h:
         real = linked_folder(h, 0o755)
-        write(os.path.join(real, "linux.json"), "{}")
+        write(os.path.join(real, "linux.json"), record(h.root))
         write(os.path.join(real, "settings.json"), "{}")
         linux.private_root(h.root)
         assert mode_of(real) == 0o700

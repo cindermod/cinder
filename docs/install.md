@@ -350,12 +350,21 @@ On Linux an install or an update replaces Cinder's `app` folder. A file in it th
 isn't Cinder's at all stops the install and stays as it is. Before a folder is deleted whole, the scripts look
 whether another disk is mounted in it. If one is, or if that cannot be found out, the folder stays.
 
-On Linux `--uninstall` and `--purge` delete files in the data folder only when something in it proves that it is
-Cinder's: `linux.json`, `installer-undo`, `install.conf` from an install, an `app` or `runtime` of Cinder's, or
-`.cinder-folder`. An install writes that last one, and an uninstall that keeps the settings leaves it there.
-`cinder --update` starts the `install.sh` in the data folder only with such a proof too. A
-custom folder (`CINDER_DATA_DIR`, or a link in the default place) with other files and no such proof is refused, also
-by an install. Settings kept by an older Cinder have no proof: the message gives the `touch` command that adds it.
+On Linux an install, `--uninstall` and `--purge` touch a data folder with files in it only when something proves that
+it is Cinder's. Without a proof they stop before the first change. That holds for the default folder too, because
+another program can be called cinder. These are proofs:
+- `.cinder-folder`. An install writes it, and an uninstall that keeps the settings leaves it there.
+- `installer-undo`, `install.conf` with `discord_build=`, or an `app` or `runtime` with Cinder's own files.
+- `linux.json` with the fields an install writes, and about this folder. The name alone counts for nothing.
+- a `cinder` command in `~/.local/bin` that is for this folder.
+- only in the default folder, for what an older Cinder left: its `install.sh`, its `vpcore.log`, or its plugins in `settings.json`.
+
+The message gives the `touch` command that adds `.cinder-folder`, for a folder that is Cinder's all the same. The other
+way out is `CINDER_DATA_DIR` with a new or empty folder. `cinder --update` starts the `install.sh` in the data folder
+only with such a proof too.
+
+With two installs in two folders, the `cinder` command and the menu entries belong to the last one. An uninstall of
+the other one stops and says so. `install.sh` and `linux.py` refuse to run with sudo.
 
 On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a

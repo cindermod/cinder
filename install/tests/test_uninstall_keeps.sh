@@ -257,6 +257,13 @@ mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall 
          uninstall "$script"; [ $? = 0 ] && odd_is "$kind" "$cmd"; ok $? "$case: it is back afterwards"
       fi
    done
+   # stopped between Cinder's `cinder` going and the user's own coming back: no launcher and no linux.py any more
+   case="stopped before the user's cinder was back"; home_with end2; rm -rf "$d/app"; printf 'mine\n' >"$d/backup/bin/cinder"
+   uninstall "$script"; [ $? = 0 ] && [ "$(cat "$h/.local/bin/cinder")" = mine ] && [ ! -e "$d" ]; ok $? "$case: it is back, and nothing is left"
+   case="the user's cinder was saved, and there is another one now"; home_with end3; rm -rf "$d/app"; printf 'mine\n' >"$d/backup/bin/cinder"; printf 'newer\n' >"$h/.local/bin/cinder"
+   uninstall "$script"; [ "$(cat "$h/.local/bin/cinder" "$d/backup/bin/cinder" | tr '\n' ' ')" = "newer mine " ]; ok $? "$case: both stay"; says "Your own cinder command is still in"
+   case="a file of the user's in app.kept"; home_with kept; rm -rf "$d/app"; mkdir "$d/app.kept"; echo mine >"$d/app.kept/notes"
+   uninstall "$script"; [ "$(cat "$d/app.kept/notes")" = mine ]; ok $? "$case: it stays"; says "app.kept/notes"
    case="the app deleted by hand"; home_with hand; rm -rf "$d/app"; launcher; echo '{}' >"$d/linux.json"
    mkdir -p "$h/.local/share/applications"; echo 'X-Cinder=true' >"$h/.local/share/applications/com.discord.libdiscord.desktop"
    uninstall "$script"; [ $? != 0 ] && [ -f "$h/.local/bin/cinder" ] && [ -f "$d/linux.json" ] && [ -f "$d/install.sh" ]; ok $? "$case: it says what to do, and nothing goes"
