@@ -903,6 +903,7 @@
   },
   "message text": {
    "holds": "Every message and every edit.",
+   "notYet": "A client looks at texts only in message.send. When that part is left out after a crash, or Discord has renamed what it needs, nothing would hold them.",
    "on": {
     "message.send": ["POST /channels/:id/messages", "PATCH /channels/:id/messages/:id"]
    }

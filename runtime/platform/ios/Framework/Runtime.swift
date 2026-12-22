@@ -111,6 +111,11 @@ import Combine
             "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + (status.notes ?? [])
     }
+    /// What a plugin that hides the names of files has to say while the user's switch for messages is off: they aren't hidden then.
+    func keepsNames(_ plugin: Bundled.Plugin) -> String? {
+        guard !changesMessages, plugin.protects?.contains("file names") == true, host.isOn(plugin.name) else { return nil }
+        return "“Change my messages” is off, so your files are sent with their real names."
+    }
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.

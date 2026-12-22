@@ -71,6 +71,11 @@ export function protects(p) {
     if ((p.onBeforeMessageSend || p.onBeforeMessageEdit) && !words.includes("message text")) wrong("something and changes texts: say \"message text\" too");
     return { words, on };
 }
+// Some words are planned, and the clients can't keep their promise everywhere yet (notYet in contract.json). A plugin that
+// says one never ships. Tests may load it.
+export function mayShip(name, words = []) {
+    for (const word of words) if (contract.protects[word].notYet) throw new Error(`${name}: protects "${word}", which can't be promised yet. ${contract.protects[word].notYet}`);
+}
 // Whether what a plugin protects in messages is only their files, so one without never waits for it.
 const onlyFiles = words => words.includes("file names") && !words.includes("message text");
 
@@ -149,6 +154,7 @@ export async function runtime(only) {
         for (const f of p.requires ?? []) if (!ids.has(f)) wrong(`there is no feature "${f}" to require (docs/host-contract.md, "All features")`);
         const cpp = readdirSync(join(root, "plugins", folder)).some(f => f.endsWith(".cpp"));
         const guard = protects(p);
+        if (!only) mayShip(p.name, guard?.words);
         // A file gets its name in its upload, whatever message.send does.
         const guarding = Object.keys(guard?.on ?? {}).filter(f => f !== "message.send" || !onlyFiles(guard.words));
         const needs = needsOf(p, code[folder], { fields, menus, startsItself, guarding, ...contract }, cpp, phone.host.insteadOfCpp(p.name));

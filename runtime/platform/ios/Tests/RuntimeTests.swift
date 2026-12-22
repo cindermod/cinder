@@ -455,6 +455,20 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(Bundled.info.plugins.first { $0.name == "AnonymiseFileNames" }?.protectsLine, "Protects: file names")
     }
 
+    /// "Change my messages" is off: files go out with their real names, so the plugin's page must not promise anything else.
+    @MainActor func testKeepsNames() throws {
+        let store = try defaults(), runtime = CinderRuntime(defaults: store)
+        let plugin = { (name: String) in Bundled.info.plugins.first { $0.name == name }! }
+        runtime.changesMessages = false
+        XCTAssertNil(runtime.keepsNames(plugin("AnonymiseFileNames")), "off")
+        for name in ["AnonymiseFileNames", "SilentTyping", "TextReplace"] { runtime.setOn(name, true) }
+        XCTAssertEqual(runtime.keepsNames(plugin("AnonymiseFileNames")), "“Change my messages” is off, so your files are sent with their real names.")
+        XCTAssertNil(runtime.keepsNames(plugin("SilentTyping")), "typing is held whatever that switch says")
+        XCTAssertNil(runtime.keepsNames(plugin("TextReplace")))
+        runtime.changesMessages = true
+        XCTAssertNil(runtime.keepsNames(plugin("AnonymiseFileNames")))
+    }
+
     @MainActor func testDrafts() async throws {
         let store = try defaults(), runtime = CinderRuntime(defaults: store)
         XCTAssertFalse(runtime.welcomeSeen)

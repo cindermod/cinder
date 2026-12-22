@@ -74,7 +74,7 @@ A plugin that keeps something private says so in its file with one or more of th
 | Word | What waits |
 | --- | --- |
 | `file names` | An upload, and a message, an edit, a forum post or a command with a file. |
-| `message text` | Every message and every edit. |
+| `message text` | Every message and every edit. Not yet: a plugin that says this isn’t built. |
 | `typing` | The sign that you are typing. |
 | `tracking` | What Discord reports about its use. |
 | `activities` | Games, music and other activities. Your status and your custom status go out. |

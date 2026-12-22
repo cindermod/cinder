@@ -552,8 +552,9 @@ plugin that nothing can start there can't be switched on. Three fields help:
 - `requires: ["message.send"]`: what the plugin makes no sense without. Write it when the plugin has a `start()`:
   that counts as a way to start it, whatever is missing. The names are in `docs/host-contract.md`, "All features".
 - `protects: ["file names"]`: only for a plugin that keeps something private. It runs before the others, and what it
-  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `message text`,
-  `typing`, `tracking` (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build.
+  protects isn't sent without it where the client can hold it back. The words are fixed: `file names`, `typing`, `tracking`
+  (`docs/mobile-plugins.md`). Another word, or one the plugin does nothing for, stops the build. So does `message text`,
+  until phones can hold texts in every case.
 - `choices: { "gifs.tap": "insert" }`: Discord decides one thing differently while the plugin is on, without any code
   for a system. `docs/host-contract.md`, "Choices", has the list. So far only phones read it. (The values of a
   select setting are something else: its `options`, as in Vencord.)

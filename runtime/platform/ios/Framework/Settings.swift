@@ -120,7 +120,8 @@ struct PluginPage: View {
                 VStack(alignment: .leading, spacing: 4) {
                     if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
-                    if holds { Text("It is on, but it can’t work right now. What it protects isn’t sent without asking you.").foregroundStyle(.orange).accessibilityIdentifier("holds") }
+                    if let line = runtime.keepsNames(plugin) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("keepsNames") }
+                    else if holds { Text("It is on, but it can’t work right now. What it protects isn’t sent without asking you.").foregroundStyle(.orange).accessibilityIdentifier("holds") }
                     if let line = plugin.protectsLine { Text(line).accessibilityIdentifier("protects") }
                     if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
                     if available, plugin.keeps == true {

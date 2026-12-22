@@ -179,7 +179,12 @@ function wrap(method) {
         // Now, while it is certain whose request this is.
         let message;
         if (path !== undefined && options.body && `${method} ${routeOf(path)}` === UPLOAD) try { message = takeFiles(options.body, path.split("/")[2]); } catch (e) { report("files"); }
-        try { held = hold(method, options, path); } catch (e) { report("http"); }
+        try { held = hold(method, options, path); } catch (e) {
+            report("http");
+            // Nobody has looked at it. Where a plugin protects something it waits all the same, and through() finds out.
+            const route = `${method} ${routeOf(path)}`;
+            if (any.protectors(route).length) held = { method, given: options, route, asked: path, waits: true };
+        }
         if (held) held.message = message;
         if (held && held.waits) return through(held, original, options, callback, rest);
         // Nobody holds it. The files in it have to be right all the same.

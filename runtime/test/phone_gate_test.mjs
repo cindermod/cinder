@@ -3,7 +3,7 @@
 import { startPhone } from "./phone.mjs";
 import { makeDiscord } from "./phone_discord.mjs";
 import { api, http, PATH, placed, uploader } from "./phone_http.mjs";
-import { protects } from "../host/build.mjs";
+import { mayShip, protects } from "../host/build.mjs";
 import { check, done, ok } from "./harness.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -423,6 +423,27 @@ const state = b => [b.leaks(), b.contents().filter(c => c !== "look")];
     check("one of the fixed words", words("", make()), "fine");
     for (const [what, more] of [["no list", { protects: "file names" }], ["an empty one", { protects: [] }], ["an unknown word", { protects: ["secrets"] }], ["one it does nothing for", { protects: ["file names", "typing"] }], ["changes texts and doesn't say so", { onBeforeMessageSend() { } }]])
         ok(`${what}: never ships`, /^X: protects /.test(words("", make(more))));
+    const ships = words => { try { mayShip("X", words); return "ships"; } catch (e) { return e.message.split(".")[0]; } };
+    check("texts can't be promised yet", [ships(), ships(["file names", "typing", "tracking", "activities"]), ships(["file names", "message text"])], ["ships", "ships", "X: protects \"message text\", which can't be promised yet"]);
+}
+{   // ---- a fault of ours while a request is looked at: it waits, or is stopped ----
+    const odd = () => { throw Error("odd"); }, files = [{ id: "0", filename: MINE, file_size: 1 }];
+    // What can't be read at all, and what can't be read only the first time.
+    const once = value => { let n = 0; return () => n++ ? value : odd(); };
+    for (const [what, get] of [["never", () => odd], ["only the second time", () => once(1)]]) {
+        const b = await begin();
+        check(`typing, read ${what}`, [await b.end(http(b.p).post({ url: "/channels/1/typing", body: Object.defineProperty({}, "x", { enumerable: true, get: get() }) })), b.leaks()], [204, []]);
+        await b.end(http(b.p).post({ url: "/science", body: Object.defineProperty({ events: [{ type: "x" }] }, "x", { enumerable: true, get: get() }) }));
+        check(`tracking, read ${what}`, b.leaks(), []);
+        await b.end(http(b.p).post({ url: "/channels/1/attachments", body: Object.defineProperty({ files }, "x", { enumerable: true, get: get() }) }));
+        check(`the list of files, read ${what}: no name gets out`, b.leaks(), []);
+    }
+    // The fault is in telling a plugin that only watches.
+    const w = await begin(); const post = w.p.discord.r(PATH).HTTP;
+    ok("there is something to send with", typeof post.post === "function");
+    for (const name of NAMES) w.p.setPlugin(name, false);
+    await spin(w.p);
+    check("nothing on: the same request is Discord's own matter", [await w.end(http(w.p).post({ url: "/channels/1/typing", body: Object.defineProperty({}, "x", { enumerable: true, get: once(1) }) })), w.leaks()], [204, ["typing"]]);
 }
 {   // ---- 3. Discord has renamed something ----
     const b = await begin({ upload: { renamed: true } });
