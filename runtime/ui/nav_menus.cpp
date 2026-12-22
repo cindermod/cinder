@@ -27,6 +27,7 @@
 // rebuilt a few times while open, so the plugins' answer is cached for half a second.
 #include "core/symbols.h"
 #include "core/context_menu.h"
+#include "core/menu_items.h"
 #include "ui/tooltip.h"
 #include "json.hpp"
 #include <windows.h>
@@ -123,30 +124,26 @@ std::vector<std::pair<std::string, NavMenuPatch>> g_native;   // native plugins'
 struct Cache { std::string key; ULONGLONG at = 0; std::vector<Item> items; };
 thread_local Cache t_cache;
 
-bool phoenix_action_ready(const nlohmann::json& j);   // below
+bool profile_request_fits();   // below
 
 const std::vector<Item>& items_for(const Ctx& c) {
     std::string key = std::string(c.nav) + ":" + std::to_string(c.a) + ":" + std::to_string(c.b);
     ULONGLONG now = GetTickCount64();
     if (t_cache.key == key && now - t_cache.at < 500) return t_cache.items;
     t_cache = Cache{key, now, {}};
-    std::string res = cinder_js_nav_menu(c.nav, c.a, c.b);
-    nlohmann::json j = nlohmann::json::parse(res, nullptr, false);
-    if (!j.is_array()) j = nlohmann::json::array();
-    for (const auto& it : j) {
-        if (!it.is_object()) continue;
+    // A value of the wrong type reads as missing (core/menu_items.h); a phoenixAction that can't do
+    // anything greys its item out, and the items around it stay as they are.
+    for (MenuJsonItem& m : menu_json_nav_items(cinder_js_nav_menu(c.nav, c.a, c.b))) {
         Item item;
-        item.plugin = it.value("plugin", "");
-        item.id = it.value("id", "");
-        item.label = it.value("label", "");
-        item.icon = it.value("icon", "");
-        item.danger = it.value("danger", false);
-        item.disabled = it.value("disabled", false);
-        if (it.contains("phoenixAction") && it["phoenixAction"].is_object()) {
-            item.phoenix = it["phoenixAction"].dump();
-            if (!phoenix_action_ready(it["phoenixAction"])) item.disabled = true;
-        }
-        if (!item.plugin.empty() && !item.id.empty()) t_cache.items.push_back(std::move(item));
+        item.plugin = std::move(m.plugin);
+        item.id = std::move(m.id);
+        item.label = std::move(m.label);
+        item.icon = std::move(m.icon);
+        item.danger = m.danger;
+        item.disabled = m.disabled;
+        item.phoenix = std::move(m.phoenix);
+        if (!item.phoenix.empty() && !item.disabled && !profile_request_fits()) item.disabled = true;
+        t_cache.items.push_back(std::move(item));
     }
     std::vector<std::pair<std::string, NavMenuPatch>> native;
     { std::lock_guard<std::mutex> lk(g_native_mu); native = g_native; }
@@ -181,13 +178,6 @@ void run_item(const std::string& nav, const std::string& plugin, const std::stri
 // they need the click closure's arguments:
 //   {type: "openUserProfile", userId, guildId?, channelId?}: Phoenix's profile for that user, as the
 //   user menu's "Profile" item opens it (with a server, that server's profile).
-u64 id_of(const nlohmann::json& j, const char* key) {
-    if (!j.contains(key)) return 0;
-    const auto& v = j[key];
-    if (v.is_string()) return _strtoui64(v.get<std::string>().c_str(), nullptr, 10);
-    if (v.is_number_unsigned()) return v.get<u64>();
-    return 0;
-}
 
 // The request the "Profile" item hands over (seen live on 2.0.101321): kind 2 (a user's profile),
 // Option<GuildId>, Option<ChannelId>, the analytics location as a &'static [&str] (the member
@@ -235,18 +225,17 @@ bool profile_request_fits() {
 // Whether a phoenixAction can do something here; its item is greyed out otherwise. A profile needs a server and
 // a channel in it: what Phoenix wants to have in a request without them isn't known for certain.
 bool phoenix_action_ready(const nlohmann::json& j) {
-    if (!j.is_object() || j.value("type", "") != "openUserProfile") return false;
-    return id_of(j, "userId") && id_of(j, "guildId") && id_of(j, "channelId") && profile_request_fits();
+    return menu_phoenix_action_wellformed(j) && profile_request_fits();
 }
 
 void run_phoenix_action(const std::string& plugin, const std::string& json) {
     nlohmann::json j = nlohmann::json::parse(json, nullptr, false);
-    std::string type = j.is_object() ? j.value("type", "") : "";
+    std::string type = menu_json_str(j, "type");
     void* args[3] = {};
     if (!context_menu_click_args(args)) { vp_log("menus: %s: %s outside a click", plugin.c_str(), type.c_str()); return; }
     if (type == "openUserProfile") {
         if (!phoenix_action_ready(j)) return;
-        u64 user = id_of(j, "userId"), guild = id_of(j, "guildId"), channel = id_of(j, "channelId");
+        u64 user = menu_json_id(j, "userId"), guild = menu_json_id(j, "guildId"), channel = menu_json_id(j, "channelId");
         ProfileRequest req{2, 1, guild, 1, channel, kProfileFrom, 1, user, 0, {}, {}};
         vp_log("menus: %s opens the profile of %llu (server %llu)", plugin.c_str(), (unsigned long long)user, (unsigned long long)guild);
         ((void(__fastcall*)(void*, ProfileRequest*, void*, void*))g_fn[PROFILE_OPEN])(args[0], &req, args[1], args[2]);
@@ -523,7 +512,8 @@ void append_b(void* vec, const Ctx& c) {
             vp_log("menus: unexpected server menu record, plugin items in server menus off");
             return;
         }
-        if (it.disabled) {
+        // A phoenixAction isn't run from this menu (Cinder has no click arguments for it here): greyed out.
+        if (it.disabled || !it.phoenix.empty()) {
             // Phoenix's flag (as on its "Mark As Read"); a click on the id finds no action either way.
             if (size_t kd = guild_disabled_offset()) buf[kd] = 1;
         } else {
@@ -647,8 +637,10 @@ void append_chain(uint8_t* menu, const Ctx& c) {
         {
             std::lock_guard<std::mutex> lk(g_chain_mu);
             seq = ++g_chain_next;
-            // A disabled item gets no click (no flag known on these items: it keeps the normal style).
-            g_chain[seq % 256] = it.disabled ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
+            // A disabled item gets no click (no flag known on these items: it keeps the normal style), and so
+            // does one with a phoenixAction, which isn't run from this menu.
+            bool off = it.disabled || !it.phoenix.empty();
+            g_chain[seq % 256] = off ? ChainClick{seq} : ChainClick{seq, c.nav, it.plugin, it.id, it.native};
         }
         u64* rc = ((rc_alloc_t)g_fn[RC_ALLOC])(8, 0x28);
         if (!rc) { vp_log("menus: out of memory, no more plugin items in the emoji menu"); return; }   // the item leaks once

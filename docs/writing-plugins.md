@@ -531,11 +531,18 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   menu (`findGroupChildrenByChildId` finds nothing, so fall back to `children`). Server menu
   items show no icon. Submenus are flattened as in the message menu. Item ids are at most 23 bytes
   (Phoenix keeps them inline); longer ids are cut.
-  In these menus an item may carry `phoenixAction` (Cinder only) instead of doing the work in
-  `action`: Cinder runs it inside the click, where Phoenix's own functions can be called. So far:
-  `{ type: "openUserProfile", userId, guildId, channelId }` opens Phoenix's full profile of that
-  user in that server (as the user menu's "Profile" item does). An item whose `phoenixAction` can't
-  do anything (an id is missing, or this Discord build isn't supported) is greyed out.
+  An item may carry `phoenixAction` (Cinder only) instead of doing the work in `action`: Cinder
+  runs it inside the click, where Phoenix's own functions can be called. So far:
+  `{ type: "openUserProfile", userId, guildId, channelId }` opens Phoenix's full
+  profile of that user in that server (as the user menu's "Profile" item does). It works in
+  `"user-context"`, `"channel-context"`, `"gdm-context"`, `"dev-context"`, `"user-profile-actions"`
+  and menus opened with `ContextMenuApi.openContextMenu`. An item whose `phoenixAction` can't do
+  anything (an unknown `type` or one that isn't a string, an id missing, or this Discord build isn't
+  supported) is greyed out there; the items around it are not affected. The server menu
+  (`"guild-context"`) and the emoji picker's menu (`"expression-picker"`) don't run it: there the
+  item is greyed out in the server menu, and in the emoji menu it looks like any other item but a
+  click does nothing (Cinder knows no disabled style for those items). The message menu doesn't
+  take `phoenixAction`.
 - `gateway: { EVENT_TYPE(d) {...} }` (Cinder only; it replaces most webpack `patches`): runs
   before Phoenix handles a gateway dispatch and gets the raw payload `d` (snake_case, as Discord
   sends it). Return a changed object to change what Phoenix sees, `null` (or `false`) to drop the
