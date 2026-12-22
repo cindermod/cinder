@@ -186,6 +186,18 @@ def test_the_check_is_always_on(trust):
     assert ctx.minimum_version >= ssl.TLSVersion.TLSv1_2
 
 
+@pytest.mark.parametrize("system, ours", [("MINIMUM_SUPPORTED", "TLSv1_2"), ("TLSv1_2", "TLSv1_2"),
+                                          ("TLSv1_3", "TLSv1_3"), ("MAXIMUM_SUPPORTED", "TLSv1_3")])
+def test_tls_is_1_2_or_what_the_system_wants_beyond_that(monkeypatch, system, ours):
+    """Ubuntu's Python leaves MINIMUM_SUPPORTED in its default context. (truststore's takes the same setting:
+    test_the_check_is_always_on, on Windows.)"""
+    made = ssl.create_default_context()
+    made.minimum_version = ssl.TLSVersion[system]
+    monkeypatch.setitem(sys.modules, "truststore", None)
+    monkeypatch.setattr(ssl, "create_default_context", lambda: made)
+    assert net.context() is made and made.minimum_version == ssl.TLSVersion[ours]
+
+
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows' own check")
 def test_windows_is_asked():
     truststore = pytest.importorskip("truststore")

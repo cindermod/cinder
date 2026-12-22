@@ -26,10 +26,12 @@ UNTRUSTED = ("This PC could not make sure that the server is the real one: check
 
 
 def context():
-    """A client context that checks the certificate and the server's name."""
+    """A client context that checks the certificate and the server's name, over TLS 1.2 or newer."""
     ctx = _windows_context() if sys.platform == "win32" else None
     if ctx is None:
         ctx = ssl.create_default_context()
+    if ctx.minimum_version < ssl.TLSVersion.TLSv1_2:      # (MINIMUM_SUPPORTED, "whatever OpenSSL allows", is -2)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
     # as urllib sets up a context of its own
     ctx.set_alpn_protocols(["http/1.1"])
     ctx.post_handshake_auth = True
@@ -40,9 +42,7 @@ def _windows_context():
     """truststore's context, or None where it can't be loaded."""
     try:
         import truststore       # (a frozen Cinder.exe always has it: installer/build.py)
-        ctx = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)     # (checks both unless told otherwise)
-        ctx.minimum_version = ssl.TLSVersion.TLSv1_2
-        return ctx
+        return truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)     # (checks both unless told otherwise)
     except Exception as e:      # noqa: BLE001  (whatever it is: Python's own check takes over)
         why = f"{type(e).__name__}: {e}"
         if why not in _said:
