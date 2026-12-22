@@ -57,7 +57,7 @@ from mapapply import map_name  # noqa: E402
 import mapplatforms  # noqa: E402
 import mappublish  # noqa: E402
 import mapverify  # noqa: E402
-from mapplatforms import NotScannable, unpack_distro  # noqa: E402,F401
+from mapplatforms import NotScannable, ScanToolMissing, unpack_distro  # noqa: E402,F401
 
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
@@ -248,7 +248,8 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
           platforms=dm.PLATFORMS, arches=dm.ARCHES, timer=None, keep_downloads=False):
     """The latest build of every channel, platform and arch the feed has: for each one an adapter
     can scan, download, unpack and make its map unless out has one. A target that can't be scanned
-    is skipped with the reason, and one that fails doesn't stop the others. Returns
+    is skipped with the reason, and one that fails doesn't stop the others. A target that could be
+    scanned if this host had the tools for it (ScanToolMissing) and has no map yet has failed. Returns
     [(name, status or what happened)]. timer: a Timer for the phases (feed, download, unpack, scan,
     map + static gate, total); keep_downloads: keep each .distro in WORK/downloads and reuse it
     next time when its sha256 still matches the feed."""
@@ -262,6 +263,10 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
         name = map_name(expect)
         try:
             plat = mapplatforms.adapter(b["platform"], b["arch"], need_scan=scan is None)
+        except ScanToolMissing as e:
+            have = os.path.isfile(os.path.join(out, name))
+            done.append((name, "has a map already" if have else f"failed: {e}"))
+            continue
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
             continue
@@ -288,6 +293,8 @@ def fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, s
             scratch = tempfile.mkdtemp(prefix="scan-", dir=work)
             _, m = make_map(stock, b["channel"], cinder_min, out, b["platform"], b["arch"], scratch, scan, timer)
             done.append((name, m["status"]))
+        except ScanToolMissing as e:
+            done.append((name, f"failed: {e}"))
         except NotScannable as e:
             done.append((name, f"not scannable: {e}"))
         except Exception as e:                          # one target never fails the whole run

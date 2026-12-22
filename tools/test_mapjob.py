@@ -60,6 +60,38 @@ def test_a_run_builds_signs_and_publishes(tmp_path, monkeypatch):
     assert s["signed"] == ["canary-win-x64-2.0.9.json"] and len(s["published"]) == 2
 
 
+def run_with_a_linux_build(root, monkeypatch, arch):
+    """The job with the real fetch, on a feed with one Linux build and a host without cinder-scan."""
+    import mappipeline as mp
+    import mapplatforms as mpl
+    monkeypatch.setattr(mpl.Linux, "native", lambda self: (None, "no cinder-scan here"))
+    build = {"channel": "stable", "platform": "linux", "arch": arch, "build": "2.0.1", "url": "x", "deltas": []}
+
+    def fetch(out, work, channels, cinder_min, **kw):
+        def download(b, folder):
+            raise AssertionError("nothing to download for a target that can't be scanned")
+        return mp.fetch(out, work, channels, cinder_min, poll=lambda c, p, a: ([build], []), download=download, **kw)
+    return mapjob.run(str(root), "0.39.0", platforms=("linux",), fetch=fetch)
+
+
+def test_a_supported_target_without_its_scanner_fails_the_job(tmp_path, monkeypatch):
+    code, s = run_with_a_linux_build(tmp_path / "job", monkeypatch, "x64")
+    what = s["targets"]["stable-linux-x64-2.0.1.json"]
+    assert code == 1 and what.startswith("failed: linux: needs cinder-scan (no cinder-scan here")
+    assert s["published"] == []
+    # one that has its map needs no scan, so nothing is wrong
+    linux = a_map("2.0.1", "verified-static")
+    linux["discord"]["platform"] = "linux"
+    (tmp_path / "job" / "maps" / "stable-linux-x64-2.0.1.json").write_text(json.dumps(linux))
+    _, s = run_with_a_linux_build(tmp_path / "job", monkeypatch, "x64")
+    assert s["targets"]["stable-linux-x64-2.0.1.json"] == "has a map already"
+
+
+def test_an_unsupported_arch_is_still_only_skipped(tmp_path, monkeypatch):
+    code, s = run_with_a_linux_build(tmp_path / "job", monkeypatch, "arm64")
+    assert code == 0 and s["targets"]["stable-linux-arm64-2.0.1.json"].startswith("not scannable: linux arm64")
+
+
 def test_without_a_key_maps_wait_unsigned(tmp_path, monkeypatch):
     import map_pubkey
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)

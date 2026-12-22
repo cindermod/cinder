@@ -26,6 +26,11 @@ class NotScannable(Exception):
     """The pipeline can't make maps for this platform or arch yet; str(e) says why."""
 
 
+class ScanToolMissing(NotScannable):
+    """The pipeline can make maps for this target, but this host lacks what the scan needs. Unlike the
+    rest of NotScannable it is a fault to repair: `fetch` reports the target as failed."""
+
+
 def unpack_distro(distro, dest, wants=None):
     """Discord's .distro (brotli tar, app under files/) into dest, in Python only (no tar or 7z), on
     any host OS. Only regular files are written (links and devices are skipped), never outside
@@ -102,7 +107,7 @@ class Platform:
 
     def available(self):
         """(ok, why not): whether this host has what the scan needs (Python packages, a native
-        helper). The pipeline skips the platform with the reason when it hasn't."""
+        helper). When it hasn't, the platform's targets fail with the reason."""
         return True, ""
 
     def wants(self, rel):
@@ -226,7 +231,7 @@ class Linux(Platform):
         """cinder-scan's path, or raise NotScannable with why there is none."""
         path, why = self.native()
         if not path:
-            raise NotScannable(f"linux: needs cinder-scan ({why}; build it with cargo in scanner/)")
+            raise ScanToolMissing(f"linux: needs cinder-scan ({why}; build it with cargo in scanner/)")
         return path
 
     def available(self):
@@ -643,7 +648,7 @@ PLATFORMS = {p.name: p for p in (Win(), Linux(), Osx(), Ios(), Android())}
 
 def adapter(platform, arch, need_scan=True):
     """The adapter for a target; raises NotScannable (with the reason) when it can't be scanned,
-    or (need_scan) when this host lacks what its scan needs."""
+    or (need_scan) ScanToolMissing when this host lacks what its scan needs."""
     p = PLATFORMS.get(platform)
     if p is None:
         raise NotScannable(f"{platform}: no adapter for this platform")
@@ -651,5 +656,5 @@ def adapter(platform, arch, need_scan=True):
     if need_scan:
         ok, why = p.available()
         if not ok:
-            raise NotScannable(why)
+            raise ScanToolMissing(why)
     return p

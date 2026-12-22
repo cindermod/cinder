@@ -225,7 +225,7 @@ def test_fetch_skips_unscannable_and_survives_failures():
     assert seen["asked"][1:] == (("win", "linux", "osx"), ("x64", "arm64"))
     assert downloads == [("stable", "win", "x64"), ("stable", "osx", "arm64"), ("ptb", "win", "x64")]   # scannable only
     assert done["stable-win-arm64-2.0.101989.json"].startswith("not scannable: win arm64")
-    assert done["stable-linux-x64-2.0.101989.json"] == "not scannable: linux: needs cinder-scan (no cinder-scan here)"
+    assert done["stable-linux-x64-2.0.101989.json"] == "failed: linux: needs cinder-scan (no cinder-scan here)"
     assert done["stable-osx-x64-2.0.101989.json"].startswith("not scannable: osx x64")
     assert done["stable-osx-arm64-2.0.101989.json"] == "failed: Unpacked: stop here"
     assert done["stable-win-x64-2.0.101989.json"] == "failed: Unpacked: stop here"
