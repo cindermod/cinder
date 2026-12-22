@@ -337,6 +337,111 @@ def test_a_failed_install_puts_the_old_release_back_and_tries_again_later():
     # not offered again for this Discord build
     h.tick(Web(), now=2000 + 3 * LU.RETRY_EVERY + LU.CHECK_EVERY)
     assert h.state()["state"] == "idle" and "rolled back" in h.state()["error"]
+    # and for the same reason as before: its install failed, it never started
+    assert "could not be installed" in h.state()["error"] and "exited with 1" in h.state()["error"]
+    assert "could not start" not in h.state()["error"]
+
+
+def restarted(h, now, version="0.15.0", build=NEW):
+    """What the Updater page's Restart starts once Discord is gone, for the release the page showed."""
+    saved = LU.wait_exit
+    LU.wait_exit = lambda pid, **k: None
+    try:
+        return LU.apply_staged(h.root, h.lx(), run=h.install, now=now, after_pid=12345, tell=lambda *a: None,
+                               restart_for=(version, build) if version else None)
+    finally:
+        LU.wait_exit = saved
+
+
+def failed_once(mode="auto"):
+    h = staged_home() if mode == "auto" else asked_home()
+    h.install_rc = 1
+    assert h.apply(now=2000) == 0 and len(h.runs) == 1 and h.state()["retry_after"] == 2000 + LU.RETRY_EVERY
+    return h
+
+
+def test_restart_tries_a_failed_install_again_without_the_wait():
+    h = failed_once()
+    assert h.apply(now=2010) == 0 and len(h.runs) == 1        # an ordinary start waits
+    assert restarted(h, 2020) == 0 and len(h.runs) == 2       # Restart does not
+    assert h.state()["attempts"]["count"] == 2                # and counts as a try
+    assert h.apply(now=2030) == 0 and len(h.runs) == 2        # the wait starts again after it
+    h.install_rc = 0
+    assert restarted(h, 2040) == LU.EXIT_RELAUNCH and h.read("app", "VERSION").strip() == NEW
+
+
+def test_restart_skips_the_wait_only_for_the_release_it_names():
+    # The page's check and its helper start together: either may get update.lock first.
+    named = (("0.15.0", REPLACEMENT, False), ("0.16.0", "0.16.0+ghi", False), ("0.16.0", NEW, False),
+             (None, None, False), ("0.15.0", NEW, True))
+    for mode in ("auto", "notify"):
+        for version, build, again in named:
+            for first in ("check", "apply"):
+                h, case = failed_once(mode), (mode, build, first)
+                w = Web()
+                U.write_json(h.paths.request, {"action": "restart", **({"version": version, "build": build} if version else {})})
+                if first == "check":
+                    h.tick(w, now=2010)
+                assert restarted(h, 2020, version, build) == 0
+                assert os.path.exists(h.paths.request) == (first == "apply"), case   # (never taken by the helper)
+                h.tick(w, now=2030)
+                tries = 2 if again else 1
+                assert len(h.runs) == tries and h.state()["attempts"]["count"] == tries, case
+                assert h.state()["retry_after"] == (2020 if again else 2000) + LU.RETRY_EVERY, case
+                assert not w.asked and h.read("app", "VERSION").strip() == OLD, case
+
+
+def test_restart_looks_at_the_release_once_it_has_the_lock():
+    h = failed_once()
+
+    def closing(pid, **k):   # while Discord closes, a check finds the release under another build
+        h.tick(Web(build=REPLACEMENT), now=2000 + LU.CHECK_EVERY)
+        U.update_state(h.paths, lambda st: st.update(retry_after=9e9))
+    saved, LU.wait_exit = LU.wait_exit, closing
+    try:
+        LU.apply_staged(h.root, h.lx(), run=h.install, now=2010 + LU.CHECK_EVERY, after_pid=12345,
+                        tell=lambda *a: None, restart_for=("0.15.0", NEW))
+    finally:
+        LU.wait_exit = saved
+    assert staged_build(h) == REPLACEMENT and len(h.runs) == 1
+
+
+def test_restart_is_a_yes_for_the_release_it_names():
+    for first in ("check", "apply"):
+        h = staged_home()                                  # downloaded in mode auto, then set to notify
+        U.write_json(h.paths.config, {"updates": "notify"})
+        assert h.apply(now=2000) == 0 and not h.runs
+        U.write_json(h.paths.request, {"action": "restart", "version": "0.15.0", "build": NEW})
+        if first == "check":
+            h.tick(Web(), now=2010)
+        assert restarted(h, 2020) == LU.EXIT_RELAUNCH and len(h.runs) == 1, first
+        U.write_json(h.paths.config, {"updates": "off"})
+    h = staged_home()
+    U.write_json(h.paths.config, {"updates": "off"})
+    assert restarted(h, 2000) == 0 and not h.runs
+
+
+def test_restart_does_not_get_past_the_last_try():
+    h = staged_home()
+    h.install_rc = 1
+    for k in range(LU.APPLY_TRIES + 3):
+        restarted(h, 2000 + 10 * k)
+    assert len(h.runs) == LU.APPLY_TRIES and h.state()["state"] == "idle" and h.read("app", "VERSION").strip() == OLD
+
+
+def test_the_command_line_hands_over_what_restart_names():
+    got = {}
+    saved = LU.apply_staged, sys.argv, os.environ.get("CINDER_DATA_DIR")
+    LU.apply_staged = lambda root, lx, **k: got.update(k) or 0
+    with tempfile.TemporaryDirectory() as t:
+        os.environ["CINDER_DATA_DIR"] = t
+        try:
+            for more, want in ((["--restart-for", "0.15.0", NEW], ["0.15.0", NEW]), ([], None)):
+                sys.argv = ["linux.py", "--apply-staged", "--after-pid", "12345", *more]
+                assert linux.main() == 0 and got["after_pid"] == 12345 and got["restart_for"] == want, got
+        finally:
+            LU.apply_staged, sys.argv = saved[:2]
+            os.environ.pop("CINDER_DATA_DIR") if saved[2] is None else os.environ.update(CINDER_DATA_DIR=saved[2])
 
 
 def test_an_install_that_puts_in_the_wrong_version_is_rolled_back():

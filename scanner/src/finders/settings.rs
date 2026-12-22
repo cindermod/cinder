@@ -240,6 +240,9 @@ fn search(s: &Scan) -> R<Settings> {
             icons.insert(rip_target(&xs[1]));
         }
     }
+    if icons.is_empty() {
+        icons = inline_icons(s, sidebar, title)?;
+    }
 
     let off = section_page_offset(s)?;
     let dispatch = settings_page_dispatch(s)?;
@@ -295,4 +298,31 @@ fn search(s: &Scan) -> R<Settings> {
         page_off: off, prev_off: prev, category_table: table, jump_table: jump.unwrap_or(0), keep_page: keep[0],
         jump_raised: std::sync::atomic::AtomicBool::new(false),
     })
+}
+
+/// `_lx_inline_icons(img, sidebar, title)`: the icon table where the sidebar reads it itself
+/// (2.0.102033): right after a call of title, `movzx eax, <the page it passed in esi>;
+/// lea rcx, [rip + icons]; movzx r, word ptr [rcx + rax*2]`.
+fn inline_icons(s: &Scan, sidebar: u64, title: u64) -> R<BTreeSet<Option<u64>>> {
+    let (b, e) = s.func_of(sidebar)?;
+    let ins = s.disasm(b, e)?;
+    let want = format!("{title:#x}");
+    let mut found = BTreeSet::new();
+    for k in 0..ins.len().saturating_sub(3) {
+        if ins[k].mnemonic != "call" || ins[k].op_str != want {
+            continue;
+        }
+        let page = ins[k.saturating_sub(4)..k].iter().rev()
+            .find(|y| y.mnemonic == "movzx" && y.op_str.starts_with("esi, byte ptr ["))
+            .and_then(|y| y.op_str.split_once(", ").map(|(_, p)| p.to_string()));
+        let Some(page) = page else { continue };
+        let (a, l, c) = (&ins[k + 1], &ins[k + 2], &ins[k + 3]);
+        if a.mnemonic == "movzx" && a.op_str == format!("eax, {page}") && l.mnemonic == "lea"
+            && l.op_str.starts_with("rcx, [rip") && c.mnemonic == "movzx"
+            && rmatch(r"\w+, word ptr \[rcx \+ rax\*2\]$", &c.op_str).is_some()
+        {
+            found.insert(rip_target(l));
+        }
+    }
+    Ok(found)
 }
