@@ -49,8 +49,19 @@ Plugin.settings.store.format = "png";
 check("a server banner, in the format chosen", await open("user-profile-actions", "View Server Banner", "42", "77"),
     "https://cdn.discordapp.com/guilds/77/users/42/banners/gbb.png?size=1024 800x282");
 
-profile({ message: "Unknown User" }, 404);
+profile({ message: "Internal error" }, 500);
 profile({ user: { id: "42", banner: null } });
 check("banner removed, loaded outside the server: the server's stays", labels("user-profile-actions", "42", "77"),
     ["View Avatar", "View Server Avatar", "View Server Banner"]);
+profile({ message: "Unknown User" }, 404);
+check("the profile can't be seen any more: no banner", labels("user-profile-actions", "42", "77"), ["View Avatar", "View Server Avatar"]);
+
+const ready = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id, username: "me" + id }, relationships: [], private_channels: [], users: [], guilds: [] } }));
+profile({ user: { id: "42", banner: "a_ubb" } });
+ready("1");
+check("reconnected: still there", labels("user-profile-actions", "42").includes("View Banner"), true);
+ready("2");
+check("another account: gone", labels("user-profile-actions", "42").includes("View Banner"), false);
+ready("1");
+check("and back: not kept from before", labels("user-profile-actions", "42").includes("View Banner"), false);
 done();
