@@ -292,6 +292,15 @@ runtime, patcher and settings) is remembered, so the next start does not rescan 
 fail the same way. Files in use, an exception (out of memory, disk full, antivirus locks),
 missing dependencies or an unfinished run leave no record and are simply retried.
 
+**"No Access"** (Windows). Discord's new app shows it to accounts that Discord hasn't let in, and Cinder may
+be what opens it for them. The launcher can't see that. It knows only whether its builds left the access gate
+as Discord has it (`gate_open: false` in all of them): then the new app works for this account without Cinder
+too. Otherwise, with a classic app installed (`app-<ver>`), it asks which of the two to open without Cinder.
+The classic app stays the answer until Cinder runs again, the new app for the Windows session
+(`launcher-state.json` `without`). Without a classic app, every text and window that offers Discord without
+Cinder names discord.com/app. While the classic app that Cinder opened runs, no second app is opened by a
+waiting start, and its links go to it. `--stock` is always the new app.
+
 **A way back.** While Discord falls back, each fallback start says "Discord started without
 Cinder: <why>" once a session (at most once a day), and there is a "Cinder (try again)" entry
 (Windows: Start Menu, `Cinder.exe --retry`) that forgets the failures and crashes and starts with

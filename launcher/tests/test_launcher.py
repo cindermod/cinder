@@ -303,6 +303,7 @@ class Env:
              mock.patch.object(cinder, "start_detached", lambda exe, args=(): self.started.append(exe)), \
              mock.patch.object(cinder, "message_box", lambda text, flags: self.boxes.append(text) or self.answer), \
              mock.patch.object(cinder, "CONFIG_PATH", self.config), \
+             mock.patch.object(cinder, "DISCORD_SOURCE", self.source), \
              mock.patch.object(cinder, "STATE_PATH", self.state):
             a = self.args(*extra)
             rc = cinder.launch(a)
@@ -571,6 +572,163 @@ def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
     e.answer = 7
     e.run()
     assert len(e.patcher_calls) == 1 and len(e.boxes) == 1
+
+
+# ---------------------------------------------------------------- "No Access" without Cinder (#360)
+
+def _classic(e, version="1.0.9273"):
+    d = os.path.join(e.source, f"app-{version}")
+    write(os.path.join(d, "resources", "app.asar"))
+    return write(os.path.join(d, "Discord.exe"), "the classic app")
+
+
+def _asked(e):
+    return [b for b in e.boxes if b.startswith("Which Discord")]
+
+
+def test_the_classic_app_is_the_newest_whole_one(tmp_path):
+    e = Env(tmp_path)
+    with mock.patch.object(cinder, "DISCORD_SOURCE", str(tmp_path / "elsewhere")):
+        a = e.args()
+        assert cinder.classic_exe(a) is None
+        want = _classic(e, "1.0.10001")
+        _classic(e)
+        write(os.path.join(e.source, "app-1.0.10002", "Discord.exe"))         # being installed
+        write(os.path.join(e.source, "app-1.0.x", "resources", "app.asar"))
+        assert cinder.classic_exe(a) == want
+        assert cinder.is_classic(a, want) and cinder.is_stock(a, want)
+        assert not cinder.is_classic(a, os.path.join(e.src_dir, "Discord.exe"))
+        assert not cinder.is_classic(a, str(tmp_path / "other" / "app-1.0.10001" / "Discord.exe"))
+        elsewhere = write(str(tmp_path / "elsewhere" / "app-1.0.10009" / "Discord.exe"))
+        os.makedirs(str(tmp_path / "elsewhere" / "app-1.0.10009" / "resources"))
+        assert cinder.classic_exe(a) == elsewhere           # Cinder's Phoenix can be in a folder of its own
+
+
+def test_what_cinder_knows_about_access(tmp_path):
+    for i, (records, unknown) in enumerate((
+            ([], True), ([{"gate_open": False}], False), ([{"gate_open": True}], True), ([{}], True),
+            ([{"gate_open": False}, {"gate_open": True}], True), ([{"gate_open": False}, {"status": "failed"}], False),
+            ([{"status": "failed"}], True), (["{broken"], True), ([{"gate_open": False}, "[]"], True))):
+        e = Env(tmp_path / str(i))
+        for n, r in enumerate(records):
+            write(os.path.join(e.out, f"phoenix-2.0.{n}", "build.json"), r if isinstance(r, str) else json.dumps({"status": "ok", **r}))
+        assert cinder.access_unknown(e.args()) is unknown, records
+    os.makedirs(os.path.join(e.out, "gate"))
+    assert cinder.access_unknown(e.args())
+
+
+def test_without_cinder_offers_the_classic_app(tmp_path):
+    e = Env(tmp_path)
+    classic = _classic(e)
+    e.patch_result = (False, "boom")
+    e.run()
+    e.run()
+    assert e.started == [classic] * 2 and len(_asked(e)) == 1 and "No Access" in _asked(e)[0]
+    assert e.state_now()["stock_started"]["classic"] is True and not any("discord.com/app" in b for b in e.boxes)
+    e.patch_result = (True, "")
+    e.run("--retry")                                        # Cinder is back: asked again the next time
+    assert e.started[-1] == os.path.join(e.build, "Discord.exe") and "without" not in e.state_now()
+
+
+def test_the_new_app_is_the_answer_for_this_session_only(tmp_path):
+    e = Env(tmp_path)
+    _classic(e)
+    e.configure(paused="2.0.7")
+    e.answer = 7                                            # IDNO: the new app
+    stock = os.path.join(e.src_dir, "Discord.exe")
+    with mock.patch.object(cinder, "session_id", lambda: "monday"):
+        e.run()
+        e.run()
+    assert e.started == [stock] * 2 and len(_asked(e)) == 1
+    with mock.patch.object(cinder, "session_id", lambda: "tuesday"):
+        e.answer = 2                                        # IDCANCEL: neither
+        e.run()
+        assert e.started == [stock] * 2 and len(_asked(e)) == 2
+        e.answer = cinder.IDYES
+        e.run()
+    assert e.started[-1].startswith(os.path.join(e.source, "app-"))
+
+
+def test_no_question_when_the_new_app_works_anyway(tmp_path):
+    e = Env(tmp_path)
+    _classic(e)
+    make_build(os.path.join(e.out, "phoenix-2.0.6"), e.src_dir, e.runtime, gate_open=False)
+    e.configure(paused="2.0.7")
+    e.run()
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")] and not _asked(e) and "No Access" not in e.boxes[0]
+
+
+def test_without_a_classic_app_the_browser_is_named(tmp_path):
+    e = Env(tmp_path)
+    e.patch_result = (False, "boom")
+    e.run()
+    e.run()
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")] * 2 and not _asked(e)
+    assert len(e.boxes) == 2 and all("No Access" in b and "https://discord.com/app" in b for b in e.boxes)
+
+
+def test_stock_asked_for_by_name_is_the_new_app(tmp_path):
+    e = Env(tmp_path)
+    _classic(e)
+    e.run("--stock")
+    assert e.started == [os.path.join(e.src_dir, "Discord.exe")] and e.boxes == []
+
+
+def test_the_button_asks_before_it_wishes(tmp_path):
+    """The wish is carried out by whichever start gets to it, so the app has to be known by then."""
+    e = Env(tmp_path)
+    classic, a = _classic(e), e.args()
+    seen, started = [], []
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "DISCORD_SOURCE", e.source), \
+            mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
+            mock.patch.object(cinder, "message_box", lambda text, flags: seen.append("stock_wish" in e.state_now()) or 2):
+        assert cinder.stock_now(e.src_dir, a) is False and started == []
+        with mock.patch.object(cinder, "message_box", lambda text, flags: seen.append("stock_wish" in e.state_now()) or cinder.IDYES):
+            assert cinder.stock_now(e.src_dir, a) is True and cinder.stock_now(e.src_dir, a) is True
+    assert seen == [False, False] and started == [classic] * 2
+
+
+def test_the_classic_app_counts_as_open_only_when_cinder_opened_it(tmp_path):
+    e = Env(tmp_path)
+    classic, a = _classic(e), e.args()
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "DISCORD_SOURCE", e.source), \
+            mock.patch.object(cinder.updater, "process_paths", lambda: {7: classic}):
+        assert cinder.discord_exe(a) is None and not cinder.opened_meanwhile(a)     # the user's own
+        write(e.state, json.dumps({"stock_started": {"pid": 7, "classic": True}}))
+        assert cinder.discord_exe(a) == classic and cinder.opened_meanwhile(a)
+        started = []
+        with mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append((exe, args))):
+            a.discord_args = ["--url", "--", "discord://-/x"]
+            assert cinder.open_discord(a, os.path.join(e.build, "Discord.exe")) is False
+        assert started == [(classic, ["--url", "--", "discord://-/x"])]             # no second app: it takes the link
+
+
+def test_an_update_going_in_opens_the_classic_app_without_a_question(tmp_path):
+    e = Env(tmp_path)
+    classic, started, boxes = _classic(e), [], []
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "DISCORD_SOURCE", e.source), \
+            mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "Cinder")), \
+            mock.patch.object(cinder.updater, "load_state", lambda p: {"state": next(iter(cinder.updater.UNFINISHED))}), \
+            mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+            mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
+            mock.patch.object(cinder, "message_box", lambda text, flags, timeout=None: boxes.append(text)):
+        assert cinder.installing_now(e.args())
+    assert started == [classic] and len(boxes) == 1 and "installing an update" in boxes[0]
+
+
+def test_links_are_taken_back_from_the_classic_app_cinder_opened(tmp_path):
+    e = Env(tmp_path)
+    classic, a, dirs = _classic(e), e.args(), []
+    a.source = str(tmp_path / "Cinder" / "phoenix")
+    with mock.patch.object(cinder, "STATE_PATH", e.state), mock.patch.object(cinder, "DISCORD_SOURCE", e.source), \
+            mock.patch.object(cinder.updater, "process_paths", lambda: {7: classic}), \
+            mock.patch.object(cinder.updater, "process_born", lambda pid: 5), \
+            mock.patch.object(cinder, "reassert_url_handler", lambda cfg, stock_dirs=(): dirs.append(list(stock_dirs))):
+        write(e.state, json.dumps({"stock_started": {"pid": 7, "born": 5, "classic": True}}))
+        cinder.take_links_back(a, {})
+        write(e.state, json.dumps({}))
+        cinder.take_links_back(a, {})
+    assert dirs == [[a.source, e.source], []]
 
 
 def _built(e):
