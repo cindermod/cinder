@@ -133,13 +133,14 @@ const words = (p, start) => p.reports.filter(r => r.startsWith(start));
     off();
 }
 {   // ---- the switch of a test build ----
-    const plugins = ["previewMessage", "customCommands", "iLoveSpam", "silentTyping"], names = ["PreviewMessage", "CustomCommands", "iLoveSpam", "SilentTyping"];
+    const plugins = ["previewMessage", "validUser", "iLoveSpam", "silentTyping"], names = ["PreviewMessage", "ValidUser", "iLoveSpam", "SilentTyping"];
+    const always = ["PreviewMessage", "SilentTyping"];   // what they answer comes in a note otherwise (phone_answer_test.mjs)
     const on = async (trial, without) => { const chat = makeChat(), p = await start(chat, { plugins, trial, without }); await chat.receive(p, "MESSAGE_CREATE", message()); return { chat, p, runs: names.filter(n => p.status(n).started) }; };
-    check("nothing is tried: as it ships", (await on(undefined, ["gateway.inject", "gateway.rewrite"])).runs, ["SilentTyping"]);
+    check("nothing is tried: as it ships", (await on(undefined, ["gateway.inject", "gateway.rewrite"])).runs, always);
     const { chat, p, runs } = await on({ "gateway.inject": ["PreviewMessage"] }, ["gateway.rewrite"]);
-    check("inject, for one plugin", [runs, p.status("CustomCommands").missing], [["PreviewMessage", "SilentTyping"], ["gateway.inject"]]);
+    check("inject, for one plugin", [runs, p.status("ValidUser").missing], [always, ["gateway.inject"]]);
     const command = async text => { const n = chat.list(p).length; p.C.runCommand(text, CHANNEL); for (let i = 0; i < 4; i++) await chat.rest(p); return chat.list(p).length - n; };
     check("only that one shows messages", [await command("/preview hello"), await command("/silenttype value:true")], [1, 0]);
-    check("rewrite, for one plugin", (await on({ "gateway.rewrite": ["iLoveSpam"] }, ["gateway.inject"])).runs, ["iLoveSpam", "SilentTyping"]);
+    check("rewrite, for one plugin", (await on({ "gateway.rewrite": ["iLoveSpam"] }, ["gateway.inject"])).runs, ["PreviewMessage", "iLoveSpam", "SilentTyping"]);
 }
 done();

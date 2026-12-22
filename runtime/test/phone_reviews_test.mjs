@@ -12,7 +12,7 @@ const listening = metadata => ({ id: "spotify:1", type: 2, name: "Spotify", sync
 
 async function start(plugins, { settings, inject = false, activity, reply, without = [] } = {}) {
     const box = makeBox(), d = makeDiscord(), asked = [], rest = [], system = others();
-    for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait", "image.inline", "gateway.inject"]) delete system[id];
+    for (const id of ["composer.text", "composer.refuse", "commands", "slot.chatbar", "wait", "image.inline", "gateway.inject", "answer"]) delete system[id];
     let p;
     system.fetch = { start(id, method, url, headers, body) {
         asked.push([method, url, headers.Authorization ?? headers.authorization ?? null, body]);
@@ -20,8 +20,8 @@ async function start(plugins, { settings, inject = false, activity, reply, witho
         setImmediate(() => p.host.from(0, "fetch", "done", JSON.stringify([id, status, "", "{}", btoa(JSON.stringify(data))])));
     } };
     system.rest = new Proxy({}, { get: (_, name) => (...a) => { rest.push([name, ...a]); } });
-    // The app leaves gateway.inject out for now (Loader.m).
-    p = await startPhone({ plugins, settings, system, without: [...inject ? [] : ["gateway.inject"], ...without], discord: { ...d.files, ...box.files } });
+    // The app leaves gateway.inject out for now (Loader.m), and this one has no place for a note either.
+    p = await startPhone({ plugins, settings, system, without: [...inject ? [] : ["gateway.inject"], "answer", ...without], discord: { ...d.files, ...box.files } });
     p.next = async () => { for (let i = 0; i < 5; i++) { p.tick(300); await p.settle(); await new Promise(r => setImmediate(r)); } };
     p.C.flux("READY", JSON.stringify({ d: { user: { id: "10", username: "me" }, session_id: "x", private_channels: [{ id: "1", type: 1, recipient_ids: ["20"] }], sessions: activity ? session([activity]) : [] } }));
     p.C.flux("SESSIONS_REPLACE", JSON.stringify({ d: activity ? session([activity]) : [] }));
@@ -100,7 +100,9 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
 }
 {   // ---- what only the user sees, on any host ----
     const { p, d } = await start([]);
-    const { sendBotMessage } = p.shim("@api/Commands");
+    const say = p.shim("@api/Commands").sendBotMessage;
+    // As the answer to a command, one for each.
+    const sendBotMessage = (channel, m) => p.C.asked("T", "/t", channel, () => p.C.runAs("T", say, undefined, channel, m));
     sendBotMessage("1", { content: "It failed:\n```\nbecause\n```" });
     sendBotMessage("1", { content: "a".repeat(300) });
     sendBotMessage("1", { embeds: [{}] });
@@ -114,7 +116,13 @@ const toasts = d => d.log.filter(l => l[0] === "toast").map(l => l[1]);
     long("😀".repeat(200));
     await p.next();
     check("cut between characters, never inside an emoji", [toasts(d), toasts(d).every(t => t.isWellFormed())], [[`${"a".repeat(199)}😀...`, `${"a".repeat(198)}👩...`, "😀".repeat(200)], true]);
+    d.log.length = 0;
+    p.C.paneChannel("2");
+    sendBotMessage("1", { content: "private" });
+    await p.next();
+    check("in another chat by then: only that it is done", toasts(d), ["/t is done"]);
     const y = await start([], { inject: true }), shown = [];
+    y.p.host.state(y.p.discord.session, "gateway.inject", "yes");   // found: before that a message would be lost
     y.p.C.flux = (flux => (type, ...a) => { if (type === "MESSAGE_CREATE") shown.push(JSON.parse(a[0]).d.content); return flux(type, ...a); })(y.p.C.flux);
     y.p.shim("@api/Commands").sendBotMessage("1", { content: "hello" });
     await y.p.next();

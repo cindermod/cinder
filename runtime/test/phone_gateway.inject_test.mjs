@@ -264,10 +264,10 @@ const reply = more => message({ type: 19, message_reference: { type: 0, channel_
     const loader = readFileSync(new URL("../platform/ios/Loader/Loader.m", import.meta.url), "utf8");
     const off = ["gateway.inject", "gateway.rewrite"];
     check("the app leaves both out", [off.every(id => /notReady = .*;/.exec(loader)[0].includes(`@"${id}"`)), /in notReady\) if \(!\[CinderHost.shared.triedFeatures containsObject:feature\]\) \[without addObject:feature\];/.test(loader), /CinderHookReactNative\(without,/.test(loader)], [true, true, true]);
-    const chat = makeChat(), p = await start(chat, { plugins: ["previewMessage", "iLoveSpam", "silentTyping"], without: off, system: others("gateway") });
+    const chat = makeChat(), p = await start(chat, { plugins: ["validUser", "iLoveSpam", "previewMessage", "silentTyping"], without: off, system: others("gateway") });
     check("not there", off.map(p.state), ["no", "no"]);
-    check("off, with the reason; one that only loses something is on", ["PreviewMessage", "iLoveSpam", "SilentTyping"].map(n => { const s = p.status(n); return [s.started, ...s.missing, ...s.without]; }),
-        [[false, "gateway.inject"], [false, "gateway.rewrite"], [true, "gateway.inject"]]);
+    check("off, with the reason; those that only answer the user are on (phone_answer_test.mjs)", ["ValidUser", "iLoveSpam", "PreviewMessage", "SilentTyping"].map(n => { const s = p.status(n); return [s.started, ...s.missing, ...s.without]; }),
+        [[false, "gateway.inject"], [false, "gateway.rewrite"], [true], [true]]);
     const m = message();
     bot(p, { content: "x" });
     chat.socket(p).receiveDispatch(m, "MESSAGE_CREATE");

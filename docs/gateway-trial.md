@@ -60,7 +60,7 @@ The app counts fixed words, in its defaults under `Cinder.iOS.messages`. They ho
 
 ## The first run
 
-1. Build with `--try gateway.inject=PreviewMessage`, start it, and look at the plugin's page: PreviewMessage runs, CustomCommands says “Not available on this platform”.
+1. Build with `--try gateway.inject=PreviewMessage`, start it, and look at the plugin's page: `/preview` shows its message in the chat, the answers of CustomCommands come in a note above the message box, ValidUser says “Not available on this platform”.
 2. Without using it: the same words and the same start time as the build before. `inject-` words must not be there.
 3. `/preview hello` in a direct message with yourself, then in a server: the message is there, says “Only you can see this”, and a second device doesn't have it.
 4. The last line of the table above, one by one.

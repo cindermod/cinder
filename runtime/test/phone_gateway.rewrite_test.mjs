@@ -346,7 +346,8 @@ const video = more => ({ type: "video", url: "https://youtu.be/x", title: "SHOCK
     const { info } = await runtime([...new Set(Object.values(list).flatMap(events => Object.values(events).flatMap(fields => Object.values(fields).flat())))]);
     for (const [kind, events] of Object.entries(list)) for (const [type, fields] of Object.entries(events)) for (const [field, names] of Object.entries(fields)) for (const n of names) {
         const p = info.plugins.find(p => p.folder === n);
-        if (!p || p.leftOut || ![...p.needs.flat(), ...p.also].includes(`gateway.${kind}`)) wrong.push(`${kind} ${type} ${field}: ${n}`);
+        const uses = p && [...p.needs.flat(), ...p.also];   // an answer goes into the chat where that works
+        if (!p || p.leftOut || !uses.includes(`gateway.${kind}`) && !(kind === "inject" && type === "MESSAGE_CREATE" && uses.includes("answer"))) wrong.push(`${kind} ${type} ${field}: ${n}`);
     }
     check("the plugins' files agree", wrong, []);
 }

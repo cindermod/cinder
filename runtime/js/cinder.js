@@ -46,7 +46,7 @@
         "@utils": "Logger clipboard constants discord misc modal react types",
         "@vencord/discord-types": "enums",
         "@webpack": "common",
-        "cinder": "canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
+        "cinder": "answers canvas collate fileTypes host keys markdown rest stores timers ui url welcome",
     }).flatMap(([folder, names]) => names.split(" ").map(n => `${folder && `${folder}/`}${n}.js`)).flatMap(f => [[`js/${f}`, `js/${f}`], [f, `js/${f}`]]));
     const placesOf = stack => (typeof stack === "string" ? stack : "").split("\n").map(l => /^\s*at (?:[^\n]*\()?([^()\n]+?):(\d{1,6})(?::(\d{1,6}))?\)?$/.exec(l)).filter(Boolean);
     // The plugin that is being defined: its file is the first one on the way that isn't one of Cinder's modules.
@@ -109,6 +109,7 @@
         ["activity.hide", "", "Leave activities out of what your account shows"],
         ["activity.own", "", "Show one activity on your profile, made of what you typed in CustomRPC’s settings"],
         ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
+        ["answer", "", "Answer the user’s own command or tap, with something only they see"],
         ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
         ["http.request", "", "Change the body of an API request"],
         ["http.response", "", "Change the answer to an API request before Discord sees it"],
@@ -405,7 +406,43 @@
     // functions to generators driven by .then (esbuild's lowering, tools/plugin_syntax.mjs); user
     // plugins loaded as plain JS keep native await, whose continuations run unowned.
     const promiseThen = Promise.prototype.then;
-    const bindTo = (f, o) => typeof f === "function" ? function (v) { return runAs(o, f, this, v); } : f;
+    const bindTo = (f, o) => {
+        const a = ask;
+        return typeof f === "function" ? function (v) { return withAsk(a, runAs, o, f, this, v); } : f;
+    };
+    // What the user just did with a plugin: a command, or a tap on its button or menu entry. The code that this starts
+    // may answer it (@api/Commands sendBotMessage), also after an await or a setTimeout: it is carried along as the owner
+    // is. Whatever else the plugin does meanwhile, such as hearing of a message, isn't part of it and can't answer.
+    const ANSWERS = 3, ANSWER_TIME = 10_000;   // per tap or command; ms after it, and a command also while it runs
+    let ask = null;
+    const account = () => globalThis.__cinder.accountGeneration?.();
+    function withAsk(a, fn, ...args) {
+        const prev = ask;
+        ask = a;
+        try { return fn(...args); } finally { ask = prev; }
+    }
+    // still(): false once what the user started is gone, such as a command that was removed: then nothing answers it any more.
+    const asked = (o, name, channelId, fn, running = false, still = null) => withAsk(o ? { owner: o, name, channelId, account: account(), left: ANSWERS, running, still, until: N.now() + ANSWER_TIME } : null, fn);
+    // Takes one of the answers. The ask it belongs to, or null: then nothing may be shown.
+    function takeAnswer(channelId) {
+        if (!ask || ask.owner !== owner || ask.left <= 0 || !ask.running && N.now() > ask.until) return null;
+        if (ask.account !== account() || ask.channelId !== undefined && ask.channelId !== String(channelId)) return null;
+        if (ask.still && !ask.still()) return null;
+        ask.left--;
+        return ask;
+    }
+    // Whose a message is: the account of the command or tap it belongs to, else the one that is there now. Gives a function to
+    // call right before something is sent: it throws, and tells the user, when another account is there by then.
+    const sender = () => {
+        const mine = ask ? ask.account : account(), name = ask?.name ?? "A message";
+        return () => {
+            if (mine === account()) return;
+            N.toast?.(`${name} wasn't sent, because you switched the account`, 2);
+            throw Object.assign(new Error("not sent, the account was switched"), { name: "AccountSwitched" });
+        };
+    };
+    // A command is over: from now on its time counts.
+    const askOver = () => { if (ask) { ask.running = false; ask.until = N.now() + ANSWER_TIME; } };
     Promise.prototype.then = function then(onFulfilled, onRejected) {
         const o = owner;
         return o === null ? promiseThen.call(this, onFulfilled, onRejected) : promiseThen.call(this, bindTo(onFulfilled, o), bindTo(onRejected, o));
@@ -413,19 +450,19 @@
 
     // ---- timers (driven by the JS thread's loop via __cinder.tick) --------------------------------
     let timerSeq = 0;
-    const timers = new Map();   // id -> { at, fn, args, every, owner, by }
+    const timers = new Map();   // id -> { at, fn, args, every, owner, by, ask }
     // Plugins in their start() or stop() call (start hooks and stop hooks included).
     const busy = new Set();
     // A plugin that is off sets no timers: code of it that still runs after its stop() (an async
     // start() still waiting, a fetch answer arriving later, a listener it forgot to remove) gets
     // an id that never fires. Only its stop() may set timers then (a last save, a cleanup).
     const isOff = o => o !== null && byName.get(o)?.started === false && !busy.has(o);
-    function addTimer(fn, ms, every, args, o) {
+    function addTimer(fn, ms, every, args, o, a = null) {
         const id = ++timerSeq;
         if (isOff(o)) { console.debug(`[Cinder] plugin ${o} is off: a timer it set after its stop() was not set`); return id; }
         const wait = every ? Math.max(1, +ms || 0) : Math.max(0, +ms || 0);
         // by: the plugin whose code set it (an unowned timer of a shared module it called included)
-        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner });
+        timers.set(id, { at: N.now() + wait, fn, args, every: every ? wait : 0, owner: o ?? null, by: o ?? owner, ask: a });
         N.wake();
         return id;
     }
@@ -441,7 +478,7 @@
                 if (!timers.has(id) || !keep(t) || t.at > now) continue;
                 if (t.every) t.at = now + t.every; else timers.delete(id);
                 const where = t.owner ? `${t.owner} timer` : "timer";
-                try { reportAsync(runAs(t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
+                try { reportAsync(withAsk(t.ask, runAs, t.owner, t.fn, undefined, ...t.args), where); } catch (e) { report(where, e); }
             }
             for (const t of timers.values()) if (keep(t)) { const w = Math.max(0, t.at - N.now()); if (next < 0 || w < next) next = w; }
         } finally { owner = prev; }
@@ -460,8 +497,10 @@
         // (a thenable's then() is its plugin's code: under its owner, so the timers it sets are its)
         const ask = () => v.then(r => { if (!got.done) Object.assign(got, { done: true, ok: true, value: r }); },
             e => { if (!got.done) Object.assign(got, { done: true, error: e }); });
+        // What runs meanwhile isn't part of the command or tap that waits here, so it can't answer it.
+        const runJobs = () => withAsk(null, () => N.runJobs());
         if (of.length === 1 && of[0]) runAs(of[0], ask); else ask();
-        N.runJobs();
+        runJobs();
         if (got.done || waitDepth > 0) return got;
         const mine = new Set(of.filter(Boolean));
         const keep = t => t.owner !== null ? mine.has(t.owner) : mine.has(t.by);
@@ -470,7 +509,7 @@
             const until = Date.now() + ms;
             while (!got.done) {
                 const next = mine.size ? runTimers(keep) : -1;
-                N.runJobs();
+                runJobs();
                 const left = until - Date.now();
                 if (got.done || left <= 0) break;
                 N.waitIO(Math.max(1, Math.min(slice, left, next >= 0 ? Math.ceil(next) || 1 : slice)));
@@ -745,7 +784,7 @@
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
     // unowned ones in __cinder.timers instead.
-    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner);
+    globalThis.setTimeout = (fn, ms = 0, ...args) => addTimer(fn, ms, false, args, owner, ask);
     globalThis.setInterval = (fn, ms = 0, ...args) => addTimer(fn, ms, true, args, owner);
     globalThis.clearTimeout = globalThis.clearInterval = clearTimer;
     globalThis.queueMicrotask = fn => { Promise.resolve().then(fn); };
@@ -1738,10 +1777,12 @@
         return JSON.stringify(out);
     }
 
+    // A tap on something of a plugin, in the chat that is open.
+    const tapped = (o, fn) => asked(o, o, globalThis.__cinder.openChat?.(), fn);
     function menuAction(pluginName, id) {
         const a = actions.get(`${pluginName}\0${id}`);
         if (typeof a?.fn !== "function" || !current(a)) return;   // switched off while the menu was open
-        try { reportAsync(runAs(a.owner, a.fn), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
+        try { reportAsync(tapped(a.owner, () => runAs(a.owner, a.fn)), `${pluginName} menu action ${id}`); } catch (e) { report(`${pluginName} menu action ${id}`, e); }
     }
 
     // Whether a plugin (or shared module) has its own INITIAL_GUILD handler or subscriber.
@@ -2736,6 +2777,7 @@
             return text && tips.length ? `${text}\x1e${tips.join("\n")}` : text;
         },
 
+        tapped, asked, askOver, takeAnswer, sender,
         messageMenu, menuAction, navMenu, openContextMenu, mayHideRow, hidesRows: name => hidden.get(name) ?? [], iconSvg,
         readsMessages: name => readers.has(name), readers: () => plugins.filter(p => readers.has(p.name)).map(p => ({ name: p.name, on: p.started || isEnabled(p) })), contentsWanted, bareMessage, askedFor,
         // Whether a plugin that is on wants to see what is sent ("send") or edited ("edit"). MessageEvents adds its listeners.
@@ -2754,7 +2796,7 @@
         // it set, the plugins it had marked busy (in start() or stop()) and currentPlugin are stale.
         // At an entry from native code nothing runs yet, so none of them applies.
         afterInterrupt() {
-            owner = null;
+            owner = ask = null;
             busy.clear();
             globalThis.__cinder.currentPlugin = undefined;
         },
@@ -2764,7 +2806,7 @@
         tick() {
             // Each call into plugin code sets its owner and puts the previous one back; a call cut
             // off by the time budget (uncatchable) may not have. Nothing runs under an owner here.
-            owner = null;
+            owner = ask = null;
             const next = runTimers(() => true);
             owner = null;
             return next;

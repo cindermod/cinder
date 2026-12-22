@@ -248,7 +248,7 @@ export default definePlugin({
     description: "Allows you to create custom slash commands / tags",
     searchTerms: ["MessageTags"],
     authors: [Devs.Ven, Devs.Luna,],
-    requires: ["commands", "gateway.inject"],   // creating and listing them answers in the chat
+    requires: ["commands", "answer"],   // creating and listing them answers the user
     tags: ["Commands", "Customisation", "Utility"],
     settings,
 

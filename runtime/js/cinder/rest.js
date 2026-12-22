@@ -10,6 +10,8 @@
 const N = globalThis.__native;
 const pending = new Map();
 let seq = 0;
+// Nothing that a command or a tap of one account started changes anything for another (js/cinder.js sender).
+const mine = () => globalThis.__cinder?.sender?.()();
 // The address in an error's message, which often ends in the log: people share that, so without ids and the query.
 // A part stays if it is a word of the route, and never right after one that names somebody's thing (as in core/log_clean.h).
 const NAMES = new Set(["invites", "templates", "gift-codes", "reactions", "vanity-url"]);
@@ -51,6 +53,7 @@ function formOf(opts) {
 }
 
 function send(method, opts) {
+    if (method !== "GET") try { mine(); } catch (e) { return Promise.reject(e); }
     if (typeof opts === "string") opts = { url: opts };
     let url = String(opts.url ?? "");
     if (/^https?:/i.test(url)) url = url.replace(/^https?:\/\/[^/]+\/api(\/v\d+)?/i, "");

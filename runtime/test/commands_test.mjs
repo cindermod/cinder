@@ -4,10 +4,20 @@
 // Run: node runtime/test/commands_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+const posts = [], toasts = [];     // what was sent to a channel for everybody; what the user was told
+let onUpload;   // happens while a file is on its way
 const dialogs = [];   // open dialogs' ids, answered with answer()
-const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
+const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); },
+    toast(text) { toasts.push(text); return true; },
+    rest(id, method, url, body) {
+        if (method === "POST") posts.push([url, JSON.parse(body).content]);
+        const answer = /attachments$/.test(url) ? { attachments: [{ id: "0", upload_url: "https://storage.example/x", upload_filename: "x/petpet.gif" }] } : {};
+        setImmediate(() => { if (answer.attachments) onUpload?.(); globalThis.__cinderRestDone(id, "200", JSON.stringify(answer), ""); });
+        return true;
+    },
+    fetch(id) { setImmediate(() => globalThis.__cinderFetchDone(id, "200", "", "[]", new ArrayBuffer(0))); return true; } },
     { allowErrors: /executing command "hold" \(a text\)$/ });
-const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
+const [{ parseArgs, registerCommand, sendBotMessage, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
 const T = { SUB: 1, STRING: 3, BOOLEAN: 5 };
 const cmd = { name: "x", options: [{ name: "a", type: T.SUB }, { name: "b", type: T.SUB, options: [{ name: "n", type: T.STRING, required: true }] }] };
@@ -37,7 +47,7 @@ check("a bare word only names attachment options", parseArgs(att, "url n"), []);
 const settle = async () => { for (let i = 0; i < 20; i++) await new Promise(r => setImmediate(r)); };
 const answer = name => globalThis.__cinderFileDone(dialogs.shift(), name, "", new Uint8Array([1, 2]).buffer);
 const bot = [];
-FluxDispatcher.subscribe("MESSAGE_CREATE", a => { if (a.message?.flags === 64) bot.push(a.message.content); });
+FluxDispatcher.subscribe("MESSAGE_CREATE", a => { if (a.message?.flags & 64) bot.push(a.message.content); });
 const files = () => UploadAttachmentStore.getUploads("10", 5).map(u => u.filename);
 const gates = [], read = [];
 registerCommand({
@@ -108,5 +118,62 @@ await settle();
 globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
 await settle();
 check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
+
+// ---- a command that is over late: its plugin is off by then, or another account is there ----
+{
+    let end, fail;
+    const late = { name: "late", description: "x", inputType: 1, execute: () => new Promise((resolve, reject) => { end = resolve; fail = reject; }) };
+    const run = async (between, finish) => {
+        registerCommand(late); bot.length = posts.length = 0;
+        C.runCommand("/late", "10"); await settle();
+        await between?.(); finish(); await settle();
+        unregisterCommand("late");
+        return [posts.splice(0), bot.length];
+    };
+    const ready = id => C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id }, guilds: [], private_channels: [] } }));
+    ready("1");
+    const text = () => end({ content: "for everybody" });
+    check("its text is sent", await run(null, text), [[["/channels/10/messages", "for everybody"]], 0]);
+    check("one that is marked as only for the user isn't", await run(null, () => end({ content: "private", flags: 64 })), [[], 0]);
+    for (const [what, more] of [["as it is", {}], ["with flags of its own", { flags: 4 }], ["with no flags", { flags: 0 }], ["with nonsense", { flags: "none" }]])
+        check(`nor what sendBotMessage gave back, ${what}`, await run(null, () => end(sendBotMessage("10", { content: "private", ...more }))), [[], 1]);
+    const changed = sendBotMessage("10", { content: "private" }); changed.flags = 0;
+    check("nor when the plugin takes the mark away", await run(null, () => end(changed)), [[], 0]);
+    check("nor a copy", await run(null, () => end({ ...sendBotMessage("10", { content: "private", flags: 4 }) })), [[], 1]);
+    check("switched off meanwhile: nothing is sent", await run(() => unregisterCommand("late"), text), [[], 0]);
+    check("off and on again: still nothing", await run(() => { unregisterCommand("late"); registerCommand({ ...late }); }, text), [[], 0]);
+    check("nor does it say that it failed", await run(() => unregisterCommand("late"), () => fail(new Error("stopped"))), [[], 0]);
+    check("another account: nothing is sent from it", await run(() => ready("2"), text), [[], 0]);
+
+    // What the plugin sends itself, after an await: a message, a change, a file (/petpet makes its picture first).
+    const [{ sendMessage }, { sendFiles }, { RestAPI }] = await bundle(["@utils/discord", "@api/Upload", "@webpack/common"]);
+    ready("2");   // these modules come with stores of their own, which haven't heard yet who is signed in
+    let go, out;
+    const own = { name: "own", description: "x", inputType: 0, execute: () => new Promise(r => { go = r; }).then(f => f()).then(() => { out = "sent"; }, e => { out = e.name; }) };
+    const late2 = async (send, between, times = 1) => {
+        C.runAs("Own", registerCommand, undefined, own);   // a plugin's: whose code runs is followed over each await
+        posts.length = toasts.length = 0; out = undefined;
+        C.runCommand("/own", "10"); await settle();
+        await between?.(); go(send); await settle();
+        unregisterCommand("own");
+        return [out, posts.length, toasts.length];
+    };
+    let account = 2;
+    const other = () => ready(String(++account));
+    for (const [what, send] of Object.entries({ "a message": () => sendMessage("10", { content: "hi" }), "a request of its own": () => RestAPI.post({ url: "/channels/10/messages", body: { content: "hi" } }) })) {
+        check(`${what}, later: goes`, await late2(send), ["sent", 1, 0]);
+        check(`${what}, later, from another account: doesn't, and the user is told`, await late2(send, other), ["AccountSwitched", 0, 1]);
+    }
+    check("the words of that", toasts, ["/own wasn't sent, because you switched the account"]);
+    check("a file: not even uploaded", await late2(() => sendFiles("10", [{ name: "petpet.gif", data: "GIF" }]), other), ["AccountSwitched", 0, 1]);
+    check("reading does no harm", (await late2(() => RestAPI.get({ url: "/channels/10" }), other))[0], "sent");
+    // The account is switched while the file is on its way.
+    onUpload = other;
+    check("switched during the upload: the message with it isn't sent", [await late2(() => sendFiles("10", [{ name: "petpet.gif", data: "GIF" }])), posts.map(p => p[0])], [["AccountSwitched", 1, 1], ["/channels/10/attachments"]]);
+    onUpload = undefined;
+    posts.length = 0;
+    await sendMessage("10", { content: "by itself" });
+    check("what no command started goes from the account that is there", posts.length, 1);
+}
 
 done();

@@ -244,6 +244,17 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - A change can only be made to a message that is on screen.
 - `ValidUser` and `ValidReply` add a name or a message that Discord doesn't have. As soon as Discord has its own, that one counts.
 
+**Answers only you see** (`answer`)
+- A plugin calls `sendBotMessage` of `@api/Commands` as on desktop. Where `gateway.inject` works for it, the message goes into the chat. Where it doesn’t, the same text comes in a note above the message box, with “Only you can see this”, a button to copy it and one to close it. The plugin can’t tell the difference and does nothing for it.
+- Only the code that the user’s command or tap started may answer it. That is carried along as the owner is (`js/cinder.js`, `takeAnswer`), also over an `await` or a `setTimeout`. What else the plugin does at the same time, such as hearing of a message, isn’t part of it, and neither is an interval. What a plugin says by itself isn’t shown; the log says that once, without the text.
+- One command or tap allows three answers, in the chat and the account it came from: a command while it runs and for 10 seconds after, a tap for 10 seconds.
+- An answer goes away when the user opens another chat or switches the account.
+- If the user is in another chat by the time the answer comes, a note there says only “/petpet is done”, with a way back. The answer waits in its own chat until the user is there, closes that note, or switches the account.
+- Several stand below each other in one list that scrolls, the newest first, at most 20.
+- The text goes to the note and nowhere else: it isn’t sent, saved or logged. When a command fails, the log gets the kind of error and where it was, on desktop too; the reason is only in the answer.
+- It shows what `Parser` makes of the markdown (lists, headings, code, quotes, lines in bold), the title and fields of an embed, and the names of files. Its first five links stand below the text, where they can be tapped. Copy gives the text as the plugin wrote it.
+- The client’s half is asked first (`react-native/answer.js`), then the system’s (`System/answer.swift`), for a client that has no place for it. If neither can show it, its text comes as a toast, cut after 200 characters; when the user is in another chat by then, only that it is done. The system’s goes away after two minutes, because it may not hear that the chat was left.
+
 Discord’s apps keep servers in a cache, so in `READY` most servers come with only what has changed (`data_mode: "partial"`), without channels, roles or a name. The runtime then asks the client for each, one at a time: `complete(id)`, answered with `server(id, frame)`. The frame has the fields of a `GUILD_CREATE` from `gateway.json`, taken from Discord’s own stores after it has worked through `READY`, and reading them must not make a request. If roles, channels or the user’s own membership are missing, the answer is `null` and the runtime asks again. Until a server is complete, the stores don’t know its channels and no permission counts as given.
 
 Desktop differs here today: it passes whole gateway events, with only the token replaced, and it has `gateway.send`.
@@ -371,7 +382,7 @@ export default host => ({
 });
 ```
 
-- `native` has exactly the functions that `contract.json` lists for the feature. Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
+- `native` has exactly the functions that `contract.json` lists for the feature, in `functions` and in `phone` (those that desktop doesn’t have, because it does the same in another way). Only `gatewayWant` and `gatewayUnwant` belong to several features: each of those has them, and answers true if the call was for it.
 - `host.send(name, ...args)` goes to the running client, or to the system side if that has the feature. It returns false when neither can do it, and logs that once per plugin.
 - `from: { clicked(id) { host.cinder("notificationClick", id); } }` takes calls from the other half. `host.cinder(entry, ...args)` calls the runtime. `gaveUp` is taken.
 - `connected()` and `disconnected()` are explained above.
@@ -526,6 +537,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `activity.hide` | Leave activities out of what your account shows. It can only take away: a plugin says yes or no for each of Discord’s own. | - | - | - |
 | `activity.own` | Show one activity on your profile, made of what you typed in CustomRPC’s settings. No other plugin can use it. | - | - | - |
 | `gateway.inject` | Hand Discord an event as if the gateway had sent it: update a message, show a local bot message. | `inject` | - | @webpack/common |
+| `answer` | Answer the user’s own command or tap, with something only they see. Where gateway.inject can’t, in a note above the message box. | - | `answerClosed` `answerCopy` | - |
 | `rest` | Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers. | `rest` | `restDone` | cinder/rest |
 | `http.request` | Change the body of an API request. | - | `http` | - |
 | `http.response` | Change the answer to an API request before Discord sees it. | - | `http` | - |

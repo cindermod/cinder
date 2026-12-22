@@ -55,7 +55,7 @@ export default definePlugin({
     tags: ["Chat", "Utility"],
     authors: [Devs.Aria],
     readsMessages: true,
-    requires: ["gateway.inject"],
+    requires: ["answer"],
 
     chatBarButton: {
         icon: PreviewIcon,

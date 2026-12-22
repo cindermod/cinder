@@ -171,6 +171,7 @@ Size is a guess: S small, M medium, L large. "Android" says whether the same con
 | `activity.hide` | S | stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows. | same |
 | `activity.own` | S | The event LOCAL_ACTIVITY_UPDATE, as Discord takes activities from apps. | same |
 | `gateway.inject` | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. | same |
+| `answer` | S | Next to AppToastContainer, above the message box. | same |
 | `rest` | S | Discord’s HTTP module. | same |
 | `http.request` | M | Discord’s HTTP module. | same |
 | `http.response` | M | Discord’s HTTP module. | same |
