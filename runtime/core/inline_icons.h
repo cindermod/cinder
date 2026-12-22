@@ -18,6 +18,8 @@ std::string inline_icon_marker_tip(const std::string& path, const std::string& s
 // in_text: for Phoenix's own text (an avatar before a name): the marker takes about 1.5em and the
 // image is fitted into it, centred on the line.
 std::string inline_image_marker(const std::string& url, float w, float h, float radius, bool in_text = false);
+// Whether that image is there to be drawn: false while it loads, and when it can't be loaded.
+bool inline_image_ready(const std::string& url, float w, float h, float radius);
 // From the TextLayout paint hook (render.cpp): draws the markers of the text being painted.
 void inline_icons_paint(uint8_t* state, uint8_t pass, void* window, void* app);
 // Discord's styled display names (ui/display_name.cpp) are painted glyph by glyph, not through

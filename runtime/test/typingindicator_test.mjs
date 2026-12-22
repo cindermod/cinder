@@ -3,12 +3,16 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const stored = new Map(), urls = new Map();
-let pictures = true;
+let clock = 1000, pictures = true, redraws = 0;
+const absent = new Set();   // the pictures that aren't there (yet)
+const who = url => /avatars\/(\d+)/.exec(url)?.[1];
 const C = bootCinder({
-    now: () => 1000, pluginEnabled: () => true,
+    now: () => clock, pluginEnabled: () => true,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     iconMarker: () => "[dots]",
-    imageMarker: (url, w, h, radius, inText) => { urls.set(url, [w, h, radius, inText]); return pictures ? `[${/avatars\/(\d+)/.exec(url)[1]}]` : ""; },
+    imageMarker: (url, w, h, radius, inText) => { urls.set(url, [w, h, radius, inText]); return pictures ? `[${who(url)}]` : ""; },
+    imageReady: (url, w, h, radius) => pictures && urls.has(url) && w === 32 && h === 32 && radius === 16 && !absent.has(who(url)),
+    requestRedraw: () => redraws++,
 });
 const { default: Plugin } = await bundle("plugins/typingIndicator");
 C.sync();
@@ -34,6 +38,15 @@ Plugin.settings.store.indicatorMode = 1;
 check("only the dots", name(), "general [dots]");
 Plugin.settings.store.indicatorMode = 2;
 check("only the avatars", name(), "general [2][3][4]");
+for (const id of ["2", "3", "4"]) absent.add(id);
+check("only the avatars, and none is there yet: the dots", name(), "general [dots]");
+const before = redraws;
+absent.delete("3");
+clock += 300; C.tick();
+check("Phoenix is asked to draw again a moment later, once for all of them", redraws - before, 1);
+check("one is there: it and the dots for the others", name(), "general [3][dots]");
+absent.clear();
+check("all are there", name(), "general [2][3][4]");
 pictures = false;
 check("a system that can't draw pictures in text: the dots, never nothing", name(), "general [dots]");
 pictures = true;
@@ -44,5 +57,13 @@ const channel = id => "3" + id.padStart(3, "0");
 const rows = ids.map(id => { typing(id, channel(id)); return C.channelListName(channel(id), "c"); });
 check("60 people get an avatar", rows.filter(r => /\[\d+\]/.test(r)).length, 60);
 check("the others get the dots", [...new Set(rows.slice(60))], ["c [dots]"]);
+Plugin.settings.store.indicatorMode = 2;
+check("only the avatars, for somebody beyond the 60: the dots", C.channelListName(channel("70"), "c"), "c [dots]");
+Plugin.settings.store.indicatorMode = 3;
 check("who has one keeps it", C.channelListName(channel("10"), "c"), "c [10][dots]");
+Plugin.settings.store.indicatorMode = 2;
+absent.add("2"); absent.delete("3");
+const gone = redraws;
+for (let i = 0; i < 60; i++) { if (i % 20 === 0) for (const id of ["2", "3", "4"]) typing(id); name(); clock += 300; C.tick(); }
+check("a picture that never comes: the dots stay, and nothing goes on for ever", [name(), redraws - gone <= 20 + 9], ["general [3][4][dots]", true]);
 done();
