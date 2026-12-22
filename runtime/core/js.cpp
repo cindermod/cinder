@@ -814,11 +814,18 @@ JSValue n_decorations_changed(JSContext*, JSValueConst, int, JSValueConst*) {
     return JS_UNDEFINED;
 }
 
+// Hands a link to the OS from a thread of its own. The shell can take seconds to answer and may send
+// messages to Phoenix's window, whose thread waits for the JS lock when a click or a menu asks plugins:
+// opened under the lock, that is a Discord that stands still.
+void open_link_later(const std::string& url) {
+    plat::start_thread(256 << 10, [url] { cinder_open_url_direct(url); });
+}
+
 JSValue n_open_url(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc < 1) return JS_FALSE;
     std::string url = arg_str(ctx, argv[0]);
     if (!cinder_allowed_link(url)) return JS_FALSE;   // links and the app links in core/link_schemes.h
-    cinder_open_url_direct(url);
+    open_link_later(url);
     return JS_TRUE;
 }
 
@@ -882,7 +889,7 @@ JSValue n_navigate(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string url = "discord://-" + path;
     if (ui_open_deep_link(url)) return JS_TRUE;
     if (argc >= 2 && JS_ToBool(ctx, argv[1]) > 0) return JS_FALSE;
-    cinder_open_url_direct(url);
+    open_link_later(url);
     return JS_TRUE;
 }
 
