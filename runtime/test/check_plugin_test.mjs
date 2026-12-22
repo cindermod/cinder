@@ -67,7 +67,7 @@ const everywhere = ["error", "error", "error", "error", "error", "skipped"];
 const thrown = sends("ThrowsOnSend", 'secret: 1, onBeforeMessageSend(id, m) { if (this.secret === 1 && m.content === "Hello") throw new Error("called"); }');
 check("a send hook that fails", [thrown.diagnostics.map(d => d.code), thrown.profiles.map(p => p.status)], [["send"], everywhere]);
 const wrong = sends("NoFunction", "onBeforeMessageSend: true");
-check("a send hook that is no function", [wrong.diagnostics.map(d => d.code), wrong.profiles.map(p => p.status)], [["send"], everywhere]);
+check("a send hook that is no function", [wrong.diagnostics.map(d => d.code), wrong.profiles.map(p => p.status)], [["start"], everywhere]);   // (it can't be registered)
 check("a send hook that is fine", statuses(report(fixture("FineSend", 'onBeforeMessageSend(id, m) { m.content += "!"; }'))), all);
 
 const fails = report(fixture("Fails", 'start() { if (hostPlatform() === "linux") throw new Error("start failed"); }',
