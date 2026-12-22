@@ -894,6 +894,28 @@ def test_a_failed_download_leaves_the_staged_release_alone():
     assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
 
 
+def test_a_download_that_cannot_be_put_in_place_leaves_the_staged_release_usable():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    rename = U._rename
+
+    def blocked(src, dst, *a, **k):
+        if os.path.basename(src).startswith(".new-"):
+            raise PermissionError("in use")
+        return rename(src, dst, *a, **k)
+    w = Web(build=REPLACEMENT)
+    U._rename = blocked
+    try:
+        LU.stage(h.paths, w.manifest, BASE, w.open)
+    except PermissionError:
+        pass
+    else:
+        raise AssertionError("the rename was not reached")
+    finally:
+        U._rename = rename
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0", NEW)
+
+
 def test_the_next_start_cleans_a_download_cut_short():
     h = Home("auto")
     h.tick(Web(), now=1000)

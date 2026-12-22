@@ -325,16 +325,16 @@ def stage(paths, m, fbase, opener=U.open_url):
     download leaves nothing (updater.new_stage)."""
     version = m["version"]
     files = assets(m)
-    with U.new_stage(paths, version) as dest:
-        receipt = _stage_files(dest, m, files, fbase, opener)
-        # Persist the inventory digest before new_stage publishes the Ready state.
-        U.update_state(paths, lambda st: st.update(stage_sha256=receipt))
+    # (the record's digest goes into update.json together with "staged": until then the one there
+    # belongs to the stage that is still in place)
+    with U.new_stage(paths, version, receipt=True) as dest:
+        _stage_files(dest, m, files, fbase, opener)
     _log(f"Cinder {version} is downloaded and checked; it goes in at the next start of Discord")
     return version
 
 
 def _stage_files(dest, m, files, fbase, opener):
-    """Download, unpack and record the checked payload. Keep the receipt digest in update.json."""
+    """Download, unpack and record the checked payload in staged.json."""
     dl = os.path.join(dest, "files")
     for role in ("bundle", "script"):
         f = files[role]
@@ -356,10 +356,8 @@ def _stage_files(dest, m, files, fbase, opener):
     if payload["install.sh"] != files["script"]["sha256"].lower():
         raise ValueError("staged install.sh: SHA-256 mismatch")
     d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    record = os.path.join(dest, "staged.json")
-    U.write_json(record, {"version": m["version"], "build": build, "payload": payload, "staged": U.now_iso(),
-                          "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
-    return buildinfo.sha256_file(record)
+    U.write_json(os.path.join(dest, "staged.json"), {"version": m["version"], "build": build, "payload": payload,
+                          "staged": U.now_iso(), "discord_builds": sorted(d.get("builds") or {}), "unlisted": d.get("unlisted")})
 
 
 def tick(root, lx, opener=None, now=None, tell=None):
