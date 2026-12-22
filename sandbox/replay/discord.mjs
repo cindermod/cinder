@@ -31,6 +31,8 @@ export function png(size = 64, rgb = [0x58, 0x65, 0xf2]) {
     return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", head), chunk("IDAT", zlib.deflateSync(Buffer.concat(Array(size).fill(row)))), chunk("IEND", Buffer.alloc(0))]);
 }
 
+const UNPACK = { gzip: zlib.gunzipSync, deflate: zlib.inflateSync, br: zlib.brotliDecompressSync, zstd: zlib.zstdDecompressSync };
+
 // Text fields and files of a multipart body.
 function multipart(body, type) {
     const mark = /boundary="?([^";]+)/.exec(type)?.[1];
@@ -46,14 +48,16 @@ function multipart(body, type) {
 }
 
 export class PretendDiscord {
-    constructor({ world = makeWorld(), log = () => { }, onAlarm = () => { } } = {}) {
+    // onRecord(kind, record): each request and gateway message of the client, as soon as it is there
+    constructor({ world = makeWorld(), log = () => { }, onAlarm = () => { }, onRecord = () => { } } = {}) {
         this.world = world;
         this.log = log;
         this.onAlarm = onAlarm;
+        this.onRecord = onRecord;
         this.authority = makeAuthority();
         // Shaped like a login (the client may read the user's id out of it), and no login anywhere.
         this.token = [Buffer.from(world.me.id).toString("base64url"), "madeup", crypto.randomBytes(24).toString("base64url")].join(".");
-        this.requests = [];        // { n, at, host, method, path, query, body, status, unknown }
+        this.requests = [];        // { n, at, host, method, path, query, headers, body, status, unknown }
         this.sent = [];            // what the client sent on the gateway: { at, op, d }
         this.refusedHosts = new Map();   // host -> how often: asked for, not answered
         this.extraHosts = new Map();     // host -> (request) => { status, body }
@@ -115,6 +119,13 @@ export class PretendDiscord {
     answerNext(match, answer) { this.rules.push({ match, answer }); }
     // Requests so far, from the `from`-th on.
     find(match, from = 0) { return this.requests.slice(from).filter(match); }
+    // What reached this server with one of these words anywhere in it: address, headers, body, or a gateway
+    // message. A body that can't be read counts as well: nobody can say what is in it.
+    mentions(words, from = 0, fromSent = 0) {
+        const has = text => words.some(w => text.toLowerCase().includes(w.toLowerCase()));
+        return [...this.requests.slice(from).filter(q => q.packed || has(q.text)).map(q => `${q.method} ${q.path.replace(/\d{15,}/g, ":id")}${q.packed ? " (unreadable)" : ""}`),
+            ...this.sent.slice(fromSent).filter(m => has(JSON.stringify(m.d))).map(m => `gateway op ${m.op}`)];
+    }
     // The first request (from the `from`-th on) that fits, or undefined after `ms`.
     waitFor(match, { ms = 10000, from = 0 } = {}) { return this.waitUntil(() => this.find(match, from)[0], ms); }
     waitUntil(look, ms = 10000) {
@@ -135,18 +146,25 @@ export class PretendDiscord {
     async serve(req, res) {
         const chunks = [];
         try { for await (const c of req) chunks.push(c); } catch { return; }
-        const raw = Buffer.concat(chunks), host = req.socket.replayHost, type = req.headers["content-type"] ?? "";
+        let raw = Buffer.concat(chunks), packed = false;
+        const host = req.socket.replayHost, type = req.headers["content-type"] ?? "", coding = req.headers["content-encoding"];
+        if (coding && raw.length) try { raw = UNPACK[coding](raw); } catch { packed = true; }
         const url = new URL(req.url, `https://${host}`);
         let body = null;
         if (host === UPLOADS) body = { bytes: raw.length };
         else if (type.startsWith("multipart/")) { body = multipart(raw, type); if (body.payload_json) body = { ...JSON.parse(body.payload_json), files: Object.values(body).filter(v => v.filename) }; }
         else if (raw.length) try { body = JSON.parse(raw); } catch { body = { unreadable: raw.length }; }
         const entry = { n: this.requests.length, at: Date.now(), host, method: req.method, path: decodeURIComponent(url.pathname).replace(/^\/api\/v\d+/, ""), query: Object.fromEntries(url.searchParams), body };
-        const login = req.headers.authorization;
+        const { authorization: login, cookie: _, ...headers } = req.headers;
+        entry.headers = headers;
+        // Everything of the request as text, for mentions(); not written to the files of a run.
+        Object.defineProperty(entry, "text", { writable: true, value: `${req.url}\n${decodeURIComponent(url.pathname)}\n${JSON.stringify(headers)}\n${raw.toString()}\n${body && host !== UPLOADS ? JSON.stringify(body) : ""}` });
+        Object.defineProperty(entry, "packed", { value: packed });
         let answer;
-        if (entry.path.startsWith("/auth/")) entry.body = null;   // a typed password is never kept
+        if (entry.path.startsWith("/auth/")) { entry.body = null; entry.text = ""; }   // a typed password is never kept
         if (host === API && login && login !== this.token) {
             entry.body = null;
+            entry.text = "";
             this.alarm("a request came with a login that isn't the made-up one");
             answer = error(401, 0, "401: Unauthorized");
         } else {
@@ -164,6 +182,7 @@ export class PretendDiscord {
         res.writeHead(answer.status, { "Content-Type": Buffer.isBuffer(out) ? "image/png" : "application/json", "Content-Length": data.length, Date: new Date().toUTCString() });
         res.end(data);
         this.requests.push(entry);   // after the answer: a check that waits for it sees a finished request
+        this.onRecord("request", entry);
         this.changed();
         await answer.after?.();
     }
@@ -253,7 +272,9 @@ export class PretendDiscord {
                     if (d?.token !== this.token) { this.alarm("the gateway got a login that isn't the made-up one"); return ws.close(4004); }
                     d.token = "<the made-up login>";
                 }
-                this.sent.push({ at: Date.now(), op, d });
+                const record = { at: Date.now(), op, d };
+                this.sent.push(record);
+                this.onRecord("gateway", record);
                 this.changed();
                 if (op === 2) this.identify(session, d);
                 if (op === 6) raw(null, null, 9, false);   // no resuming: the client asks for everything again

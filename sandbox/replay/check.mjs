@@ -1,7 +1,10 @@
 // What a check script gets: the log, Cinder's own state, the keyboard, and a verdict per step.
 //   PASS / FAIL  decided by the script    LOOK  somebody has to look at a picture or a line
+//   SKIP  this machine can't do it (the step says why); it has not been checked
 import fs from "node:fs";
 
+// The helper plugin's lines in the log (probe.js)
+export const ANSWER = /replay (\d+) ([\da-z.]+)$/;
 export const wait = ms => new Promise(done => setTimeout(done, ms));
 
 // A log file that is written while we read it. It may not be there yet.
@@ -34,15 +37,19 @@ export class Checks {
     }
 
     async step(id, title, run) {
-        const s = { id, title, verdict: "PASS", notes: [], from: this.log.size, request: this.discord.requests.length };
+        const s = { id, title, verdict: "PASS", notes: [], from: this.log.size, request: this.discord.requests.length, sent: this.discord.sent.length };
         const say = (verdict, text) => {
             s.notes.push(`${verdict} ${text}`);
-            if (verdict === "FAIL" || verdict === "LOOK" && s.verdict === "PASS") s.verdict = verdict;
+            const worse = ["PASS", "LOOK", "SKIP", "FAIL"];
+            if (worse.indexOf(verdict) > worse.indexOf(s.verdict)) s.verdict = verdict;
         };
         const t = {
             discord: this.discord, world: this.discord.world, log: this.log, desk: this.desk, ask: (what, more) => this.ask(what, more), from: s.from, request: s.request,
             ok(text, pass, extra = "") { say(pass ? "PASS" : "FAIL", text + (pass || !extra ? "" : `: ${extra}`)); return !!pass; },
             look(text) { say("LOOK", text); },
+            skip(text) { say("SKIP", text); },
+            // None of these words may have reached the server in this step, in whatever request
+            kept: (text, words) => { const out = this.discord.mentions(words, s.request, s.sent); return t.ok(text, !out.length, out.join(", ")); },
             // Requests of this step
             requests: match => this.discord.find(match, s.request),
             waitFor: (match, ms) => this.discord.waitFor(match, { ms, from: s.request }),
@@ -61,9 +68,9 @@ export class Checks {
     async ask(what, more = {}) {
         const n = ++this.asked, from = this.log.size;
         await this.discord.emit("CINDER_REPLAY", { n, what, ...more });
-        const line = await this.log.waitLine(new RegExp(`replay ${n} \\{`), { from, ms: 5000 });
+        const line = await this.log.waitLine(new RegExp(`replay ${n} `), { from, ms: 5000 });
         if (!line) throw new Error(`Cinder's helper plugin didn't answer "${what}"`);
-        const answer = JSON.parse(line.slice(line.indexOf(`replay ${n} `) + `replay ${n} `.length));
+        const answer = JSON.parse(ANSWER.exec(line)[2].split(".").map(c => String.fromCharCode(parseInt(c, 36))).join(""));
         if (answer.error) throw new Error(`the helper plugin on "${what}": ${answer.error}`);
         return answer.value;
     }
@@ -72,6 +79,6 @@ export class Checks {
     summary() {
         const unknown = {};
         for (const r of this.discord.requests) if (r.unknown) { const k = `${r.method} ${r.host}${r.path.replace(/\d{15,}/g, ":id")}`; unknown[k] = (unknown[k] ?? 0) + 1; }
-        return { steps: this.results.map(({ from, request, ...s }) => s), unknown, refusedHosts: Object.fromEntries(this.discord.refusedHosts) };
+        return { steps: this.results.map(({ from, request, sent, ...s }) => s), unknown, refusedHosts: Object.fromEntries(this.discord.refusedHosts) };
     }
 }

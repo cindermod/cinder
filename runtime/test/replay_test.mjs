@@ -9,7 +9,7 @@ import path from "node:path";
 import tls from "node:tls";
 import zlib from "node:zlib";
 import { R, check, done, ok, tempDir } from "./harness.mjs";
-import { whyNotSealed, assertSealed, watchSeal } from "../../sandbox/replay/seal.mjs";
+import { PURPOSE, whyNotFresh, whyNotSealed, assertSealed, watchSeal } from "../../sandbox/replay/seal.mjs";
 import { PretendDiscord } from "../../sandbox/replay/discord.mjs";
 import { makeWorld } from "../../sandbox/replay/world.mjs";
 import { Checks, LogTail, wait } from "../../sandbox/replay/check.mjs";
@@ -120,10 +120,26 @@ class Client {
 
 // ---- the lock
 const loop = [{ address: "127.0.0.1", internal: true }], lan = [{ address: "192.168.1.5", internal: false }];
-const box = { user: "WDAGUtilityAccount", platform: "win32" };
+const box = { user: "WDAGUtilityAccount", platform: "win32", machine: "BOX", marker: null };
+const vm = { ...box, user: "tester", machine: "cinder-test", marker: { purpose: PURPOSE, machine: "CINDER-TEST" } };
 check("lock: a sandbox without a network is fine", whyNotSealed({ ...box, interfaces: { lo: loop } }), "");
 ok("lock: a sandbox with a network is not", whyNotSealed({ ...box, interfaces: { lo: loop, Ethernet: lan } }).includes("Ethernet"));
 ok("lock: a link-local or IPv6 address counts too", whyNotSealed({ ...box, interfaces: { e: [{ address: "fe80::1", internal: false }] } }));
+check("lock: the test VM without a network is fine", whyNotSealed({ ...vm, interfaces: { lo: loop } }), "");
+ok("lock: ... with its cable in it is not", whyNotSealed({ ...vm, interfaces: { lo: loop, Ethernet: lan } }).includes("Ethernet"));
+check("lock: the VM's file on another machine, or another file, is worth nothing", [{ machine: "INIMI-PC" }, { marker: null }, { marker: {} }, { marker: { purpose: PURPOSE } }, { marker: { purpose: "x", machine: "cinder-test" } },
+    { machine: "", marker: { purpose: PURPOSE, machine: "" } }, { platform: "linux" }].map(x => whyNotSealed({ ...vm, interfaces: { lo: loop }, ...x }) !== ""), Array(7).fill(true));
+{
+    const users = tempDir();
+    fs.mkdirSync(path.join(users, "tester", "AppData", "Local", "Discord", "phoenix-1"), { recursive: true });
+    check("lock: Discord installed but never used is fine", whyNotFresh(users), "");
+    for (const d of ["Roaming/discord", "Local/DiscordPhoenix"]) {
+        const dir = path.join(users, "other", "AppData", d);
+        fs.mkdirSync(dir, { recursive: true });
+        ok(`lock: any user's ${d} is not`, whyNotFresh(users).includes(d.split("/")[1]));
+        fs.rmdirSync(dir);
+    }
+}
 ok("lock: another account is not", whyNotSealed({ ...box, user: "somebody", interfaces: { lo: loop } }));
 ok("lock: this machine is not", whyNotSealed());
 let refused = ""; try { assertSealed(); } catch (e) { refused = e.message; }
@@ -142,7 +158,7 @@ const WAYS_OUT = /\bfetch\(|\b(?:https?|net|tls)\.(?:request|get|connect|createC
 check("the server has no way to open a connection", serverFiles.filter(f => WAYS_OUT.test(source(f))), []);
 check("it listens on loopback only", [...source("discord.mjs").matchAll(/\.listen\(([^)]*)\)/g)].map(m => m[1]), ["port, \"127.0.0.1\", done"]);
 {
-    const run = source("guest/run.mjs"), at = run.indexOf("\nassertSealed();"), acts = run.search(/execFileSync\("|mkdirSync\(|writeFileSync\(|new PretendDiscord|new Desk/);
+    const run = source("guest/run.mjs"), at = run.indexOf("\nassertSealed();\nassertFresh();\n"), acts = run.search(/execFileSync\("|mkdirSync\(|writeFileSync\(|new PretendDiscord|new Desk/);
     ok("run.mjs asks the lock before it does anything", at > 0 && at < acts, `${at} ${acts}`);
     ok("the sandbox file has no network", /<Networking>Disable<\/Networking>/.test(source("replay.wsb")));
 }
@@ -150,7 +166,8 @@ check("it listens on loopback only", [...source("discord.mjs").matchAll(/\.liste
 // ---- the server
 let alarms = [];
 const logged = [];
-const discord = new PretendDiscord({ world: makeWorld({ members: 3000 }), log: l => logged.push(l), onAlarm: w => alarms.push(w) });
+const written = [];
+const discord = new PretendDiscord({ world: makeWorld({ members: 3000 }), log: l => logged.push(l), onAlarm: w => alarms.push(w), onRecord: (kind, r) => written.push(JSON.stringify([kind, r])) });
 await discord.listen();
 const { world } = discord, hall = world.channel("lantern-hall"), forge = world.guilds[0];
 check("listens on 127.0.0.1", discord.proxy.address().address, "127.0.0.1");
@@ -175,7 +192,7 @@ for (const compress of ["zstd-stream", "zlib-stream", null]) {
 await discord.waitUntil(() => discord.sessions.size === 0);
 await a.connect("zstd-stream");
 ok("the keys come as t, s, op, d (Cinder reads t at the front)", Object.keys(a.events[1]).join() === "t,s,op,d");
-ok("the made-up login isn't kept with the requests", !JSON.stringify([discord.sent, discord.requests]).includes(a.token));
+ok("the made-up login isn't kept with the requests", written.length > 3 && !JSON.stringify([discord.sent, discord.requests, discord.requests.map(q => q.text), written]).includes(a.token));
 
 const next = t => new Promise(f => { a.seen = e => e.t === t && f(e.d); });
 let coming = next("MESSAGE_CREATE");
@@ -200,6 +217,22 @@ check("a script can choose the next answer, once", [(await a.rest("POST", `/api/
     check("a form with a file is read", discord.requests.at(-1).body, { content: "p", files: [{ filename: "a.png", size: 3 }] });
     check("pictures are pictures", (await a.rest("GET", "https://cdn.discordapp.com/embed/avatars/0.png")).body.subarray(1, 4).toString(), "PNG");
 }
+{
+    const url = `/api/v9/channels/${hall.id}/typing`, from = discord.requests.length, find = () => discord.mentions(["Hidden"], from);
+    check("mentions: nothing yet", find(), []);
+    await a.rest("POST", url, { deep: [{ er: "a hidden word" }] });
+    await a.rest("POST", `${url}?x=%68idden`);
+    await a.rest("POST", url, {}, { "x-name": "HIDDEN" });
+    await a.rest("POST", url, Buffer.from('{"er":"h\\u0069dden"}'));
+    const packed = zlib.gzipSync('{"a":"hidden"}');
+    await a.rest("POST", url, packed, { "content-encoding": "gzip" });
+    check("mentions: in the body, the address, a header, escaped, packed", find().length, 5);
+    await a.rest("POST", url, Buffer.from("not packed at all"), { "content-encoding": "gzip" });
+    check("mentions: a body nobody can read counts", find().at(-1), "POST /channels/:id/typing (unreadable)");
+    a.gateway.say({ op: 3, d: { activities: [{ name: "hidden" }] } });
+    await discord.waitUntil(() => discord.sent.at(-1).op === 3);
+    check("mentions: the gateway too", find().at(-1), "gateway op 3");
+}
 check("an unknown route: 404, and noted for the end of the run", [(await a.rest("GET", "/api/v9/users/@me/something-new")).status, discord.requests.at(-1).unknown], [404, true]);
 
 // ---- a check script, against a client that does right and one that does wrong
@@ -207,6 +240,8 @@ check("an unknown route: 404, and noted for the end of the run", [(await a.rest(
     const dir = tempDir(), file = path.join(dir, "vpcore.log"), log = new LogTail(file);
     fs.writeFileSync(file, "js: plugins started in 5 ms\n");
     const write = l => fs.appendFileSync(file, l + "\n");
+    const coded = s => s.split("").map(c => c.charCodeAt(0).toString(36)).join(".");
+    ok("the helper plugin codes its answers the same way", source("probe.js").includes('.split("").map(c => c.charCodeAt(0).toString(36)).join(".")'));
     let draft = "", open = null, good = true, off = true;
     const post = body => a.rest("POST", `/api/v9/channels/${open}/messages`, body);
     // Stands in for Discord with Cinder: B5Plain, B5Guard and the helper plugin as they should behave (good) or not.
@@ -214,7 +249,7 @@ check("an unknown route: 404, and noted for the end of the run", [(await a.rest(
         if (e.t !== "CINDER_REPLAY") return;
         const { n, what, channel } = e.d;
         if (what === "open") open = channel;
-        write(`12:00:00.000 [ReplayProbe] replay ${n} ${JSON.stringify({ value: what === "channel" ? open : what === "draft" ? draft : true })}`);
+        write(`12:00:00.000 js log: replay ${n} ${coded(JSON.stringify({ value: what === "channel" ? open : what === "draft" ? draft : true }))}`);
     };
     const desk = {
         clear: async () => { draft = ""; }, type: async s => { draft += s; }, shot: async () => "same", settings: async () => { },
@@ -230,8 +265,7 @@ check("an unknown route: 404, and noted for the end of the run", [(await a.rest(
         },
     };
     // Only the two steps this stand-in plays; the others need the real thing.
-    const only = checks => ({ step: (id, ...rest) => ["25", "7"].includes(id) ? checks.step(id, ...rest) : undefined });
-    const judge = async () => { const c = new Checks({ discord, log, desk }); await build5.run(only(c)); return c.results; };
+    const judge = async () => { const c = new Checks({ discord, log, desk }); await build5.run(c, { only: ["25", "7"] }); return c.results; };
     const right = await judge();
     check("the right client: no step fails", right.map(r => [r.id, r.verdict === "FAIL" ? r.notes : "fine"]), [["25", "fine"], ["7", "fine"]]);
     good = false; off = true;
@@ -241,6 +275,7 @@ check("an unknown route: 404, and noted for the end of the run", [(await a.rest(
     const c = new Checks({ discord, log, desk });
     check("a check that looks at nothing fails", await c.step("x", "nothing", async () => { }), "FAIL");
     check("a check that throws fails", await c.step("y", "throws", async () => { throw new Error("no"); }), "FAIL");
+    check("a step that can't be done here is no pass", await c.step("z", "skipped", async t => { t.ok("a", true); t.skip("no launcher"); t.look("b"); }), "SKIP");
     a.seen = null;
     check("the summary names what the server didn't know", c.summary().unknown, { "GET discord.com/users/@me/something-new": 1 });
 }
@@ -252,7 +287,7 @@ other.token = "somebody.elses.login";
 check("REST with another login: refused, alarm", [(await other.rest("POST", `/api/v9/channels/${hall.id}/messages`, { content: "private" })).status, alarms.length], [401, 1]);
 await other.connect(null);
 check("gateway with another login: closed, alarm", [other.closeCode, alarms.length, other.events.some(e => e.t)], [4004, 2, false]);
-ok("nothing of it is kept or logged", !JSON.stringify([discord.requests, discord.sent, logged, alarms]).match(/elses|private"/));
+ok("nothing of it is kept or logged", !JSON.stringify([discord.requests, discord.requests.map(q => q.text), discord.sent, logged, alarms, written]).match(/elses|private"/));
 
 // ---- the kit
 {
@@ -262,9 +297,11 @@ ok("nothing of it is kept or logged", !JSON.stringify([discord.requests, discord
     ok("kit: only from a patched build", why.includes("no build patched with Cinder") && !fs.existsSync(out));
     for (const f of ["Discord.exe", "vpcore.dll", "vp-symbols.json"]) fs.writeFileSync(path.join(app, f), f);
     const node = path.join(dir, "node.exe"); fs.writeFileSync(node, "node");
-    const wsb = fs.readFileSync(makeKit({ app, out, node }), "utf8");
-    ok("kit: the sandbox file names its folders and has no network", wsb.includes(path.join(out, "kit")) && !wsb.includes("@") && wsb.includes("<Networking>Disable</Networking>"));
-    ok("kit: the runner is in it", fs.existsSync(path.join(out, "kit", "replay", "guest", "run.mjs")) && fs.existsSync(path.join(out, "kit", "cinder", "userplugins")));
+    const kit = makeKit({ app, out, node, only: "4, cutoff" }), wsb = fs.readFileSync(path.join(out, "replay.wsb"), "utf8");
+    ok("kit: the sandbox file names its folders and has no network", wsb.includes(kit) && !wsb.includes("@") && wsb.includes("<Networking>Disable</Networking>"));
+    check("kit: all in one folder", ["start.cmd", "node.exe", "app/Discord.exe", "replay/guest/run.mjs", "userplugins/ReplayProbe.js", "userplugins/ReplaySlow.js"].filter(f => !fs.existsSync(path.join(kit, f))), []);
+    check("kit: the chosen steps", JSON.parse(fs.readFileSync(path.join(kit, "run.json"), "utf8")).only, ["4", "cutoff"]);
+    ok("kit: without a build for a machine that has Cinder", !fs.existsSync(path.join(makeKit({ out: path.join(dir, "bare"), node }), "app")));
     why = ""; try { makeKit({ app, out, node }); } catch (e) { why = e.message; }
     ok("kit: never into a folder that is there", why.includes("exists already"));
 }
