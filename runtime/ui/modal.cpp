@@ -507,7 +507,10 @@ void redraw_modal(void* app) {
 // Typing: Phoenix's text input notifies the field's entity on each key, but the views that draw
 // Cinder's fields never observe those entities (Phoenix's own views do), so typed text showed only
 // at the next redraw for some other reason. App::notify is hooked: a notify of one of Cinder's
-// fields also notifies the view that draws it. The hook costs a load when Cinder has no fields.
+// fields also asks for the view that draws it, in the next frame. Not at once: gpui draws a window
+// that is out of date before it handles the next key, so each key of quick typing cost a whole draw
+// that no frame ever showed (18 draws for 2 frames in one log). The hook costs a load when Cinder has
+// no fields.
 int64_t g_force_off = -1;
 RedrawPlan g_redraw;
 std::atomic<uint64_t> g_view{0};   // the settings view's entity id (lo | hi << 32), 0: none yet
@@ -529,6 +532,12 @@ void notify_drawer(void* app) {
     if (g_polling.load(std::memory_order_relaxed)) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
     notify_id(app, g_view.load(std::memory_order_relaxed));
 }
+// The same for a change in the front one only: typing, or a modal's own content. The Plugins page
+// under a plugin's settings is not built again for it.
+void notify_front(void* app) {
+    bool modal = g_polling.load(std::memory_order_relaxed);
+    notify_id(app, modal ? g_ws_id.load(std::memory_order_relaxed) : g_view.load(std::memory_order_relaxed));
+}
 
 // The detour on App::notify (g_notify is the original once hooked).
 void notify_hook(void* app, uint32_t lo, uint32_t hi) {
@@ -540,7 +549,8 @@ void notify_hook(void* app, uint32_t lo, uint32_t hi) {
     for (int i = 0; i < n; i++) {
         if (g_fields[i] != id) continue;
         if (g_frame_diag) g_field_notifies++;
-        notify_drawer(app);
+        if (g_frame_hooked) g_redraw.want_front();
+        else notify_drawer(app);
         return;
     }
 }
@@ -549,8 +559,15 @@ void notify_hook(void* app, uint32_t lo, uint32_t hi) {
 // Cinder modal open and with one, those Cinder asked for one view (a page, a modal, its scroll), and
 // those it asked for the whole window; with render_modal's own time. Logged every 2 s that drew.
 // A view notified from the frame hook is drawn by the next frame, so that frame is the one counted.
-struct FrameDiag { uint32_t n[4] = {}, slow[4] = {}, split_n = 0; double ms[4] = {}, max[4] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
-void frame_diag(int k, double ms) {
+struct FrameDiag { uint32_t n[4] = {}, slow[4] = {}, split_n = 0; double ms[4] = {}, cpu[4] = {}, max[4] = {}, before = 0, after = 0; uint64_t since = 0; } g_fd;
+// cpu: the UI thread's own time in the frame. Much less than the frame's: the machine was busy, or
+// the frame waited (for the GPU, a lock).
+double thread_cpu_ms() {
+    timespec t;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return t.tv_sec * 1e3 + t.tv_nsec / 1e6;
+}
+void frame_diag(int k, double ms, double cpu) {
     if (g_built_this_frame) {   // where a frame that built the modal spent its time
         auto end = std::chrono::steady_clock::now();
         g_fd.before += std::chrono::duration<double, std::milli>(g_build_t0 - g_frame_t0).count();
@@ -559,7 +576,7 @@ void frame_diag(int k, double ms) {
         g_built_this_frame = false;
     }
     if (ms > 1.0) {
-        g_fd.n[k]++; g_fd.ms[k] += ms;
+        g_fd.n[k]++; g_fd.ms[k] += ms; g_fd.cpu[k] += cpu;
         if (ms > g_fd.max[k]) g_fd.max[k] = ms;
         if (ms > 16.0) g_fd.slow[k]++;
     }
@@ -569,8 +586,8 @@ void frame_diag(int k, double ms) {
     static const char* const kind[4] = {"no modal", "modal open", "one view for Cinder", "whole window for Cinder"};
     for (int i = 0; i < 4; i++)
         if (g_fd.n[i])
-            vp_log("diag: frames (%s): %u drawn, avg %.2f ms, max %.2f, %u over 16 ms", kind[i], g_fd.n[i],
-                   g_fd.ms[i] / g_fd.n[i], g_fd.max[i], g_fd.slow[i]);
+            vp_log("diag: frames (%s): %u drawn, avg %.2f ms (cpu %.2f), max %.2f, %u over 16 ms", kind[i], g_fd.n[i],
+                   g_fd.ms[i] / g_fd.n[i], g_fd.cpu[i] / g_fd.n[i], g_fd.max[i], g_fd.slow[i]);
     if (g_build_n)
         vp_log("diag: modal builds: %u (avg %.2f ms, max %.2f); frames with a build: %.2f ms before it, %.2f after",
                g_build_n, g_build_ms / g_build_n, g_build_max, g_fd.split_n ? g_fd.before / g_fd.split_n : 0.0,
@@ -595,6 +612,7 @@ void frame_hook(void* self, void* opts) {
         }
         void* app = g_app.load();
         if (f.page) notify_drawer(app);
+        if (f.front) notify_front(app);
         if (f.pane) notify_id(app, g_pane.load(std::memory_order_relaxed));
         if (f.workspace) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
         if (f.window) kind = 3;
@@ -620,10 +638,12 @@ void frame_hook(void* self, void* opts) {
             if (void* app = g_app.load()) { redraw_modal(app); g_redraw_asked = true; }
     }
     std::chrono::steady_clock::time_point t0;
-    if (g_frame_diag) g_frame_t0 = t0 = std::chrono::steady_clock::now();
+    double cpu0 = 0;
+    if (g_frame_diag) { g_frame_t0 = t0 = std::chrono::steady_clock::now(); cpu0 = thread_cpu_ms(); }
     g_frame_orig(self, opts);
     if (g_frame_diag)
-        frame_diag(kind, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        frame_diag(kind, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(),
+                   thread_cpu_ms() - cpu0);
     // A modal is open: after the frame, whether its scrollbar is still out of date (see
     // native_page_modal_scroll_stale). Checked after, not before: a scroll already makes gpui redraw
     // the modal in that frame, and only what that frame left stale (the first layout's sizes, a
@@ -767,6 +787,12 @@ void modal_redraw_request() {
 void modal_redraw_page() {
     if (!g_frame_hooked) return;
     if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_page();
+    else g_redraw.want_window();
+}
+// The open modal's own content changed; with no modal open, the page's.
+void modal_redraw_front() {
+    if (!g_frame_hooked) return;
+    if (g_notify && g_app.load(std::memory_order_relaxed)) g_redraw.want_front();
     else g_redraw.want_window();
 }
 // Something waits for a render, any one (core/toast.cpp).

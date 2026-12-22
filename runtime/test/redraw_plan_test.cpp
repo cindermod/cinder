@@ -9,14 +9,15 @@
 static int g_checks = 0, g_failed = 0;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-// The next n frames: W whole window (always with the page's view), p page, c chat pane, s Workspace, - none.
+// The next n frames: W whole window (always with the page's view), p page, f front view, c chat pane, s Workspace, - none.
 static std::string frames(RedrawPlan& plan, int n) {
     std::string s;
     for (int i = 0; i < n; i++) {
         if (i) s += ' ';
         RedrawFrame f = plan.next();
-        if (f.window) { CHECK(f.page && !f.pane && !f.workspace); s += 'W'; continue; }
+        if (f.window) { CHECK(f.page && !f.front && !f.pane && !f.workspace); s += 'W'; continue; }
         if (f.page) s += 'p';
+        if (f.front) s += 'f';
         if (f.pane) s += 'c';
         if (f.workspace) s += 's';
         if (!f.any()) s += '-';
@@ -34,6 +35,21 @@ int main() {
     CHECK(frames(plan, 3) == "p - -");
     for (int i = 0; i < 20; i++) plan.want_page();
     CHECK(frames(plan, 3) == "p - -");
+
+    // Quick typing: however many keys came before the frame, one redraw of the front view. The page's
+    // redraw, and the window's, show it too.
+    for (int i = 0; i < 18; i++) plan.want_front();
+    CHECK(frames(plan, 3) == "f - -");
+    plan.want_front();
+    plan.want_page();
+    CHECK(frames(plan, 2) == "p -");
+    plan.want_window();
+    plan.want_front();
+    CHECK(frames(plan, 4) == "f W W -");
+    plan.want_window();
+    CHECK(frames(plan, 1) == "W");
+    plan.want_front();
+    CHECK(frames(plan, 3) == "f W -");
 
     plan.want_pane();
     CHECK(frames(plan, 2) == "c -");

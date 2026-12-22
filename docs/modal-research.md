@@ -217,6 +217,7 @@ presence change made one: in one session 1097 of 4742 frames were forced, and mo
 | Change | Redraw |
 |---|---|
 | Cinder's own page or modal, a modal's or a setting's slot | `App::notify` on the view it is drawn in, one frame |
+| Typing in one of Cinder's fields, a modal's own content | `App::notify` on the front view (the modal's Workspace, not the page under it), one frame |
 | Chat bar buttons | `App::notify` on the chat pane, one frame |
 | A toast (it waits for any render) | `App::notify` on the Workspace, two frames |
 | A plugin or a setting switched on or off | the page or modal in one frame, then the whole window in two |
@@ -241,3 +242,9 @@ asked for: opening a modal still has one slow frame.
 
 A window that is out of view draws about once a second, and there even a one-view frame takes 50 to
 70 ms. Measure with the window in view.
+
+Typing asks through the plan too, never from inside the key's event. gpui draws a window that is out of
+date before it handles the next key, so a notify per key made one whole draw per key: in one log quick
+typing in a modal's field cost 18 draws while 2 frames reached the screen. The frame lines now also show
+the UI thread's CPU time (`cpu`): when a frame took much longer than that, the machine was busy or the
+frame waited, and no change in Cinder would make it faster.

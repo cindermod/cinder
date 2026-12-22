@@ -389,6 +389,7 @@ void modal_capture(void* window, void* app);   // ui/modal.cpp
 #ifdef __linux__
 void modal_redraw_note_pane(void* cx);          // ui/modal.cpp: slot changes redraw the chat bar
 bool modal_redraw_pane();
+void modal_redraw_front();
 #endif
 namespace {
 
@@ -757,6 +758,9 @@ bool user_panels_install(uint8_t* exe) {
 // A slot changed: draws again what shows it. A modal's slot and a plugin setting's component are in
 // Cinder's own view; the chat bar's buttons are in the chat pane. The others are in Phoenix's views.
 static void redraw_slot(const std::string& name) {
+#ifdef __linux__
+    if (name.starts_with("modal:")) { modal_redraw_front(); return; }
+#endif
     if (name.starts_with("modal:") || name.starts_with("setting:")) { native_page_request_page_redraw(); return; }
 #ifdef __linux__
     if (name == "chatbar-buttons" && modal_redraw_pane()) return;
