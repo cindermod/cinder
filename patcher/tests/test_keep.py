@@ -6,7 +6,9 @@ import sys
 
 import pytest
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+import faults  # noqa: E402
 import keep  # noqa: E402
 
 
@@ -76,11 +78,37 @@ def test_one_that_cannot_be_written_or_read_back_leaves_nothing(tmp_path, monkey
         monkeypatch.setattr(keep.os, "fsync", full)
     else:
         real = keep._content
-        monkeypatch.setattr(keep, "_content", lambda p: ("file", b"garbage") if p.endswith("kept-1") else real(p))
+        monkeypatch.setattr(keep, "_content", lambda p: ("file", b"garbage") if p.endswith(keep.PART) else real(p))
     with pytest.raises(OSError):
         keep.keep(src, str(folder), "a")
     monkeypatch.undo()
     assert names(folder) == {"a": b"original"} and open(src, "rb").read() == b"mine"
+
+
+@pytest.mark.parametrize("mode", faults.MODES)
+def test_every_step(tmp_path, mode):
+    """Whatever fails or ends halfway: nothing that looks like a backup is cut short, and the next try works."""
+    steps = faults.count(str(tmp_path), lambda: keep.keep(put(tmp_path / "src", b"original"), str(tmp_path / "count"), "a"))
+    assert len(steps) >= 4, steps
+    for n in range(1, len(steps) + 2):
+        folder = tmp_path / f"{mode}-{n}"
+        with faults.Faults(str(folder), n, mode):
+            try:
+                keep.keep(str(tmp_path / "src"), str(folder), "a")
+            except OSError:
+                pass
+        there = names(folder) if folder.is_dir() else {}
+        assert all(data == b"original" for name, data in there.items() if keep.is_original(name)), (n, there)
+        assert keep.keep(str(tmp_path / "src"), str(folder), "a") == str(folder / "a")
+        assert names(folder) == {"a": b"original"}, n
+
+
+@pytest.mark.skipif(os.name == "nt", reason="modes: posix")
+@pytest.mark.parametrize("mode", [0o600, 0o700, 0o644, 0o755, 0o444])
+def test_the_mode_is_kept(tmp_path, mode):
+    src = put(tmp_path / "src", b"mine")
+    os.chmod(src, mode)
+    assert os.stat(keep.keep(src, str(tmp_path / "backup"), "a")).st_mode & 0o7777 == mode
 
 
 def test_a_source_that_cannot_be_read_is_not_kept(tmp_path):
