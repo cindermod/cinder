@@ -123,7 +123,7 @@ def test_nothing_is_deleted_without_a_name():
     for block in ps.split("foreach ($e in ")[1:]:
         assert re.search(r"if \(-not \(Is-CinderName \$e\.Name \$Cinder(Files|Data)\)\)", re.split("Remove-(?:Item|Tree)", block)[0]), block
     cpp = CPP[CPP.index("std::wstring do_uninstall(bool purge) {"):CPP.index("struct Job {")]
-    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("gone(home")
+    assert cpp.index("give_back()") < cpp.index("RegDelete") < cpp.index("remove_named(home")
     assert 'L"\\\\takeover").c_str())' in cpp and 'remove_tree(home + L"\\\\takeover")' not in cpp
     # the script's exit code, whatever it is, comes before anything that deletes
     assert "script ? L" in cpp[:cpp.index("RegDelete")]
