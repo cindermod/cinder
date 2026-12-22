@@ -554,7 +554,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `text.typing` | The text of the typing indicator. | - | `typingSeveral` `typingDecorate` | - |
 | `color.user` | The colour of a name where Discord doesn’t use the role colour. | - | `userColor` | - |
 | `message.authorColor` | The colour of the author’s name on a message. | - | `userColor` | - |
-| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder/stores |
+| `redraw` | Draw again after something a plugin shows has changed. | `requestRedraw` `decorationsChanged` | - | @api/MemberListDecorators, @api/MessageDecorations, @utils/misc, cinder, cinder/stores |
 | `image.inline` | A small icon or picture inside a line of text. | `iconMarker` `imageMarker` | - | cinder, cinder/ui |
 | `image.decode` | The pixels of a picture, to draw on a canvas. | `decodeImage` | - | cinder/canvas |
 | `files.pick` | Let the user choose a file. | `openFile` | `fileDone` | @api/Upload |
