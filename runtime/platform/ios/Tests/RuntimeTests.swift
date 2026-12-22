@@ -350,11 +350,28 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(find("MessageLogger").hidesLine, "This plugin hides: edit, reply, forward, thread, pin, delete, mark unread, apps, bookmark, reminder")
         XCTAssertNil(find("TextReplace").hidesLine)
         XCTAssertEqual(chosen(runtime.active), ["MessageLogger"], "only what is on by default")
-        XCTAssertFalse(runtime.isAvailable(find("GameActivityToggle")))
-        XCTAssertEqual(runtime.notes(find("GameActivityToggle")), ["Not available on this platform: changing your status and activity"])
+        XCTAssertFalse(runtime.isAvailable(find("SpotifyControls")))
+        XCTAssertEqual(runtime.notes(find("SpotifyControls")).first, "Not available on this platform: sign-in data")
         XCTAssertFalse(runtime.isAvailable(find("AlwaysTrust")))
         XCTAssertEqual(runtime.notes(find("AlwaysTrust")).first, "Not available on this platform: a change inside Discord")   // and what it can do on phones
         XCTAssertEqual(find("SendTimestamps").options.first?.key, "replaceMessageContents")
+    }
+
+    /// In Discord's Phoenix client nothing says on while it does nothing.
+    @MainActor func testWhatPhoenixCantDo() async throws {
+        let store = try defaults(), runtime = CinderRuntime(defaults: store), names = ["SilentTyping", "NoTrack", "IgnoreActivities", "AnonymiseFileNames", "QuickMention"]
+        for name in names { runtime.host.store.set(name, "enabled", true) }
+        let session = runtime.host.connect("phoenix", features: ["message.send", "menu.message"]) { _, _, _ in }
+        for feature in ["message.send", "menu.message"] { runtime.host.state(session, feature, "yes") }
+        runtime.refresh()
+        try await until("status") { runtime.status["SilentTyping"]?.state == "no" }
+        let find = { name in runtime.plugins.first { $0.name == name }! }
+        for name in names { XCTAssertFalse(runtime.isAvailable(find(name)), name) }
+        XCTAssertEqual(runtime.notes(find("SilentTyping")), ["Not on Cinder yet in the new Discord: typing can’t be hidden here"])
+        XCTAssertEqual(runtime.notes(find("NoTrack")), ["Not on Cinder yet in the new Discord: Discord’s tracking can’t be stopped here"])
+        XCTAssertEqual(runtime.notes(find("IgnoreActivities")).first, "Not on Cinder yet in the new Discord: activities can’t be hidden here")
+        XCTAssertTrue(runtime.notes(find("QuickMention")).contains { $0.hasPrefix("Not on Cinder yet in the new Discord: ") })
+        XCTAssertEqual(names.map { runtime.host.holds(find($0)) }, [false, false, false, true, false], "only messages with files wait there")
     }
 
     /// Text Replace's own editor: made from its file, drawn here, and typing into it is saved.
@@ -513,7 +530,7 @@ final class RuntimeTests: XCTestCase {
         host.decide("AnonymiseFileNames", again: false)
         XCTAssertFalse(host.isOn("AnonymiseFileNames"), "switched off, although no crash is the reason")
         store.set(Data("{broken".utf8), forKey: SettingsStore.key)
-        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames", "SilentTyping"])
+        XCTAssertEqual(Set(host.protectors), ["NoTrack", "AnonymiseFileNames", "SilentTyping", "IgnoreActivities", "GameActivityToggle"])
         XCTAssertFalse(host.isOn("TextReplace"), "one that protects nothing stays off")
         host.decide("SilentTyping", again: false)
         XCTAssertFalse(host.isOn("SilentTyping"), "there are settings again")
