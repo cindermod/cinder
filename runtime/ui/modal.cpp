@@ -38,6 +38,7 @@
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                             // ui/ui_inject.cpp
 bool native_page_new_entity(void* out, void* app, void* window);                 // ui/native_page.cpp
+void native_page_read_entity(const void* entity, void* app);                      // ui/native_page.cpp
 bool native_page_build_modal(const std::string& key, void* out, void* window, void* app);   // ui/native_page.cpp
 void native_page_modal_closed(const std::string& key);                           // ui/native_page.cpp
 bool native_page_modal_scroll_stale();                                            // ui/native_page.cpp
@@ -73,6 +74,7 @@ struct Request { bool open; std::string key; std::function<void(const void* ws, 
 std::deque<Request> g_requests;
 struct Open { std::string key; uint8_t entity[0x20]; };
 std::unordered_map<uint64_t, Open> g_open_modals;   // backing entity id -> modal
+RedrawViews g_views;   // the same ids, for redraws (UI thread only: no g_mu inside Phoenix's updates)
 
 // The between-frames hand-off (see the top). wake() asks for the queue to run at the next chance.
 bool handoff_ok();
@@ -234,6 +236,9 @@ void* render_modal(void* out, const ModalHandle* h, void* window, void* app) {
     return r;
 }
 void* render_modal_inner(void* out, const ModalHandle* h, void* window, void* app) {
+#ifndef _WIN32
+    native_page_read_entity(h->entity, app);   // so that notify_views reaches this view
+#endif
     uint64_t id = 0;
     memcpy(&id, h->entity, 8);
     std::string key;
@@ -281,6 +286,7 @@ bool open_now(const std::string& key) {
         std::lock_guard<std::mutex> lk(g_mu);
         g_open_modals[id] = o;
     }
+    g_views.opened(id);
     g_open(ws, &rk, &h, 1, g_opts_vt, app);
     start_poll();
     native_page_request_page_redraw();
@@ -306,6 +312,7 @@ void poll() {
         for (auto it = g_open_modals.begin(); it != g_open_modals.end();) {
             if (entity_alive(it->second.entity)) { ++it; continue; }
             closed.push_back(it->second.key);
+            g_views.closed(it->first);
             it = g_open_modals.erase(it);
         }
         if (g_open_modals.empty()) stop_poll();
@@ -448,7 +455,7 @@ void stop_poll() {
 // something notified it. A setting changed in one of Cinder's callbacks (a switch, a select, the +/-
 // of a number) notifies nothing, so the modal kept its old drawing (the switch flipped in
 // settings.json, not on screen) until the next mouse move changed a hover. Linux notifies the
-// Workspace (notify_drawer); Windows has no App::notify symbol, so App::refresh_windows, as the theme
+// modal's view (notify_drawer); Windows has no App::notify symbol, so App::refresh_windows, as the theme
 // switches use from the same callbacks: every view renders again in the next frame.
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh_win = nullptr;
@@ -482,24 +489,16 @@ std::atomic<uint64_t> g_retry_at{0};
 uint64_t g_next_poll = 0;
 using RefreshFn = void (*)(void* app);
 RefreshFn g_refresh = nullptr;   // gpui App::refresh_windows
-// gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity. A scrolled
-// modal redraws through the Workspace, whose modal layer draws the modal. Such a frame can still take
-// longer than 16 ms (docs/modal-research.md §10), so it is asked for once per change.
+// gpui App::notify(app, entity id lo, hi): redraws the views that rendered the entity, and the views
+// they are in (notify_front: which ones). Such a frame can still take longer than 16 ms
+// (docs/modal-research.md §10), so it is asked for once per change.
 using NotifyFn = void (*)(void* app, uint32_t lo, uint32_t hi);
 NotifyFn g_notify = nullptr;
-void redraw_modal(void* app) {
-    uint32_t id[2] = {0, 0};
-    if (g_notify && g_ws_ok) {
-        std::lock_guard<std::mutex> lk(g_mu);
-        memcpy(id, g_ws, sizeof id);
-    }
-    if (id[0] | id[1]) g_notify(app, id[0], id[1]);
-    else g_refresh(app);
-}
 
 // Redraws on request and while typing (Linux). ui/redraw_plan.h says what each frame redraws:
 // - Cinder's own page or modal (native_page_request_page_redraw): App::notify on the view it is
-//   drawn in, a Cinder modal's Workspace, else the settings view. Phoenix's other views are reused.
+//   drawn in: a Cinder modal's own view and the Workspace around it, else the settings view.
+//   Phoenix's other views are reused.
 // - The chat bar's plugin elements (modal_redraw_pane): the chat pane.
 // - Any draw at all, for what waits for a render (modal_redraw_any, a toast): the Workspace.
 // - Everything (native_page_request_redraw): a forced frame (RequestFrameOptions' force_render,
@@ -526,17 +525,19 @@ void notify_id(void* app, uint64_t id) {
 // UI thread, App not borrowed by Cinder: notifies the view Cinder's content is drawn in. No locks:
 // App::notify runs inside Phoenix's updates. lookup_hook rewrites g_ws (under g_mu) whenever
 // Phoenix resolves a Workspace handle, so the id is read from g_ws_id, never torn.
-void notify_drawer(void* app) {
-    // A Cinder modal is open: its Workspace. The settings page under it too (a plugin's settings
-    // open over the Plugins page).
-    if (g_polling.load(std::memory_order_relaxed)) notify_id(app, g_ws_id.load(std::memory_order_relaxed));
-    notify_id(app, g_view.load(std::memory_order_relaxed));
+void notify_views(void* app, bool front_only) {
+    g_views.each(front_only, g_polling.load(std::memory_order_relaxed), g_ws_id.load(std::memory_order_relaxed),
+                 g_view.load(std::memory_order_relaxed), [app](uint64_t id) { notify_id(app, id); });
 }
-// The same for a change in the front one only: typing, or a modal's own content. The Plugins page
-// under a plugin's settings is not built again for it.
-void notify_front(void* app) {
-    bool modal = g_polling.load(std::memory_order_relaxed);
-    notify_id(app, modal ? g_ws_id.load(std::memory_order_relaxed) : g_view.load(std::memory_order_relaxed));
+// An open Cinder modal and the settings page under it too (a plugin's settings open over the
+// Plugins page).
+void notify_drawer(void* app) { notify_views(app, false); }
+// The same for a change in the front one only: typing, or a modal's own content.
+void notify_front(void* app) { notify_views(app, true); }
+// A scrolled modal's scrollbar.
+void redraw_modal(void* app) {
+    if (g_notify && g_ws_ok) notify_front(app);
+    else g_refresh(app);
 }
 
 // The detour on App::notify (g_notify is the original once hooked).

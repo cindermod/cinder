@@ -291,3 +291,14 @@ embed links.
 4. With a reply and a file in the box: both are still there after "Cancel".
 5. "Don't show again": the plugin's setting is on, and no question comes any more. Switch it back.
 6. A channel where links are shown, a direct message and an emoji of the same server: no question.
+
+## Redraws in Cinder's own windows (Linux)
+
+Linux, 2.0.101989. Don't switch windows during the steps: focusing Discord redraws everything, which
+hides a missing redraw.
+1. Open a plugin's settings from the Plugins page and flip a switch: it moves at once.
+2. Type in a text field there: every letter shows as it is typed, also when nothing in the chat moves.
+3. Close it: the Plugins page under it shows the change.
+4. Move the mouse slowly over the buttons of a Cinder window, then leave it still on one: each button
+   takes its hover colour when the mouse is on it and loses it when the mouse leaves.
+5. Hold a button down: the pressed colour shows while it is held. A copy button says that it copied.
