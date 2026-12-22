@@ -28,6 +28,7 @@
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { ChannelStore } from "@webpack/common";
 
 import { hash as h64 } from "./xxhash64";
 
@@ -82,6 +83,10 @@ const settings = definePluginSettings({
     }
 });
 
+const DM = 1, GROUP_DM = 3;
+/** False for a channel Cinder doesn't know yet: it may be a server's. */
+const isDm = (id?: string) => [DM, GROUP_DM].includes(ChannelStore.getChannel(id!)?.type as number);
+
 const percent = (v: unknown, fallback: number) => {
     const n = Number(v ?? fallback);
     return Number.isFinite(n) ? Math.min(100, Math.max(0, n)) / 100 : fallback / 100;
@@ -100,7 +105,7 @@ function hex(hue: number, s: number, l: number) {
 
 export default definePlugin({
     name: "IrcColors",
-    description: "Makes username colors in chat unique, like in IRC clients",
+    description: "Makes username colors in chat unique, like in IRC clients. On Cinder: the name above a message, on Windows with Discord 2.0.101989.",
     tags: ["Appearance", "Customisation"],
     authors: [Devs.Grzesiek11, Devs.jamesbt365],
     settings,
@@ -108,10 +113,10 @@ export default definePlugin({
     start: redraw,
     stop: redraw,
 
-    userColor(kind: string, { guildId, userId, colored }: { guildId?: string; userId?: string; colored?: boolean; }) {
+    userColor(kind: string, { channelId, userId, colored }: { channelId?: string; userId?: string; colored?: boolean; }) {
         if (kind !== "author" || !userId) return;
         const { lightness, saturation, seed, applyColorOnlyInDms, applyColorOnlyToUsersWithoutColor } = settings.store;
-        if (applyColorOnlyInDms && guildId) return;
+        if (applyColorOnlyInDms && !isDm(channelId)) return;
         if (applyColorOnlyToUsersWithoutColor && colored) return;
         return hex(Number(h64(userId + (seed ?? "")) % 360n), percent(saturation, 100), percent(lightness, 70));
     },

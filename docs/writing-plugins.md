@@ -511,7 +511,8 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   get them bundled from `runtime/tools/node_modules` (add with `npm install` there).
 - `userColor(kind, { guildId, userId, name })` (Cinder only): a name colour where Phoenix uses its
   theme colour. Return `"#rrggbb"` or a number `0xRRGGBB`, or nothing to keep Phoenix's. Kinds:
-  `"author"` (the name above a message, with `guildId` (not in DMs), `userId`, `name` and `colored`:
+  `"author"` (the name above a message, with `channelId`, `guildId` (missing in DMs, and
+  while Cinder doesn't know the channel yet), `userId`, `name` and `colored`:
   whether Discord has a role colour for it; Cinder moves the lightness of your colour until it has
   3:1 contrast with the chat's background; names with a gradient keep it; Windows only for now),
   `"voice"` (names in the voice channel user list, with `guildId`/`userId`; a speaking user keeps

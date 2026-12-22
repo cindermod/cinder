@@ -20,7 +20,7 @@ check("xxhash64: a", hash("a").toString(16), "d24ec4f1a98c6e5b");
 check("xxhash64: abc", hash("abc").toString(16), "44bc2cf5ad770999");
 check("xxhash64: 39 bytes", hash("Nobody inspects the spammish repetition").toString(16), "fbcea83c8a378bf1");
 
-const msg = (author, guild) => JSON.stringify({ id: "5", channel_id: "20", guild_id: guild, author: author && { id: author } });
+const msg = (author, guild, channel = "20") => JSON.stringify({ id: "5", channel_id: channel, guild_id: guild, author: author && { id: author } });
 const ask = (author = "123456789012345678", guild = "10", colored = "") => C.authorColor(msg(author, guild), "alice", colored);
 const rgb = s => [16, 8, 0].map(n => Number(s) >> n & 255);
 
@@ -59,7 +59,12 @@ check("only users without a colour", [ask(undefined, "10", "1"), ask()], ["", on
 S.applyColorOnlyToUsersWithoutColor = false;
 check("else a role colour is replaced", ask(undefined, "10", "1"), one);
 S.applyColorOnlyInDms = true;
-check("only in DMs", [ask(), ask(undefined, null)], ["", one]);
+const at = (channel, guild) => C.authorColor(msg("123456789012345678", guild, channel), "alice", "");
+check("only in DMs: not in a server", at("20", "10"), "");
+check("only in DMs: not while the channel isn't known", ["20", "30", "31"].map(c => at(c)), ["", "", ""]);
+C.flux("READY", JSON.stringify({ op: 0, t: "READY", d: { user: { id: "1", username: "me" }, guilds: [{ id: "10", name: "S", channels: [{ id: "20", type: 0, name: "text" }] }],
+    private_channels: [{ id: "30", type: 1, recipients: [{ id: "2", username: "a" }] }, { id: "31", type: 3, recipients: [] }] } }));
+check("only in DMs: a DM and a group", [at("30"), at("31"), at("20")], [one, one, ""]);
 S.applyColorOnlyInDms = false;
 
 check("an author not known yet", ask(null), "\x01");

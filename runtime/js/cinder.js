@@ -1488,12 +1488,12 @@
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
         // Returns the colour as a decimal 0xRRGGBB, or "" to keep Phoenix's.
-        // colored (only for "author"): Phoenix has a role colour for the name.
-        userColor(kind, guildId, userId, name, colored) {
+        // channelId and colored (Phoenix has a role colour for the name) only for "author".
+        userColor(kind, guildId, userId, name, colored, channelId) {
             for (const p of plugins) {
                 if (!p.started || typeof p.userColor !== "function") continue;
                 try {
-                    const c = runAs(p.name, p.userColor, p, kind, { guildId: guildId || undefined, userId: userId || undefined, name, colored });
+                    const c = runAs(p.name, p.userColor, p, kind, { guildId: guildId || undefined, userId: userId || undefined, name, colored, channelId });
                     const n = typeof c === "number" ? c : typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : -1;
                     if (n > 0 && n <= 0xffffff) return String(n);
                 } catch (e) { report(`${p.name} userColor`, e); }
@@ -1600,7 +1600,7 @@
             let raw = JSON.parse(messageJson);
             if (raw.author === undefined) raw = globalThis.__cinder.findMessage?.(raw.id) ?? raw;
             if (!raw?.author?.id) { globalThis.__cinder.wantMessage?.(raw?.id); return "\x01"; }
-            return this.userColor("author", raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id), raw.author.id, name, colored === "1");
+            return this.userColor("author", raw.guild_id ?? globalThis.__cinder.channelGuild?.(raw.channel_id), raw.author.id, name, colored === "1", raw.channel_id);
         },
 
         // ForceOwnerCrown: the guild's owner id, "" when the guild isn't known.
