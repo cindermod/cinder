@@ -123,7 +123,7 @@ def sha256_file(path):
 
 def patcher_hash(root=HERE, names=PATCHER_FILES):
     """One hash over the patcher sources (these names in root): a changed patcher means builds are
-    stale. linux.py hashes every module of root with it, for its own cache."""
+    stale. linux.py hashes only the modules of its app with it (app_modules), for its own cache."""
     h = hashlib.sha256()
     for name in names:
         h.update(name.encode() + b"\0")
