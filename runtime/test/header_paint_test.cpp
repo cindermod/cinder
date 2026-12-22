@@ -150,6 +150,8 @@ int main() {
     const Hsl colors[] = {kHeader, kViolet, kChat};
     for (const Hsl& c : colors) {
         reset();
+        check(!message("Admins", kHeader), "gray chat stays unchanged");
+        check(!span("Admins", kHeader) && !ui("Admins", kHeader, 900, 100, false), "nor a gray part of a message, or a gray text at no known place");
         header(c);
         check(header(c), "a header is coloured once it was painted with its count");
         check(g_themes_told == 1, "and the theme is searched once");
@@ -157,6 +159,8 @@ int main() {
         check(!message("Admins", kChat), "a message in any colour stays as it is, also the headers' own");
         check(header(c), "and the headers go on");
         header_color::theme_changed();
+        check(!message("Admins", kHeader), "gray chat stays unchanged");
+        check(!span("Admins", kHeader) && !ui("Admins", kHeader, 900, 100, false), "nor a gray part of a message, or a gray text at no known place");
         check(!message("Admins", kChat), "a message after a change of theme, before a header was seen");
         check(ui("Admins", c, 900, 100) == (&c == &colors[0]), "a header's colour from before is forgotten, only the greys count");
         header_color::learn(header_color::rgba_of(kChat.c));   // ui/themes.cpp: the new theme's headers have this one

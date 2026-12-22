@@ -9,7 +9,7 @@
 // Discord paints a header as two texts of one colour, "Admins" and " — 3", side by side. Such a pair says what colour
 // headers have on screen, whatever the theme (class Row). The words alone don't: anybody can write them in a message.
 // ui/themes.cpp then looks up which of the theme's colours that is and tells the new value with every change of theme.
-// Until a header was seen in such a colour, any quiet grey counts. A change of theme forgets all of it: the old theme's
+// Until a header was seen in such a colour, any text in a quiet grey that has a place counts. A change of theme forgets all of it: the old theme's
 // headers can have the colour of the new one's messages.
 #include <cmath>
 #include <cstring>
@@ -65,10 +65,11 @@ inline bool known(const float* c) {
 }
 
 // Whether a role's name in this colour is a header. After a yes, and once the text is known to be such a name: confirm().
-// placed: the text has a place (below). The known colour is that of a header found by its place, so a text without one
-// (a message) is none, whatever its colour.
-inline bool is(const float* c, bool placed = true) {
-    if (known(c)) return placed;
+// placed: the text has a place (below). Every header has one, so a text without one (a message) is none, whatever its
+// colour and whatever is known yet.
+inline bool is(const float* c, bool placed) {
+    if (!placed) return false;
+    if (known(c)) return true;
     if (g_seen.load(std::memory_order_relaxed)) return false;
     // Greys, but not the nearly white or black of plain text. A theme can tint them: #8989aa was seen, saturation 0.163.
     // Saturation says little for very light and dark colours, so more of it counts only in the middle.

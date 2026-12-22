@@ -21,7 +21,7 @@ static Hsl hsl(uint32_t rgb) {
     }
     return {{h / 6, s, l}};
 }
-static bool is(uint32_t rgb) { return header_color::is(hsl(rgb).c); }
+static bool is(uint32_t rgb) { return header_color::is(hsl(rgb).c, true); }
 static bool count(const std::string& s) { return header_color::count(s.data(), s.size()); }
 static void reset() { header_color::theme_changed(); }
 static header_color::Row g_row;
@@ -32,7 +32,7 @@ static bool paint(const std::string& s, uint32_t rgb, float x, float y) {
 // A header is painted: its name, then its count.
 static bool header(uint32_t rgb) {
     Hsl c = hsl(rgb);
-    bool yes = header_color::is(c.c);
+    bool yes = header_color::is(c.c, true);
     if (yes) header_color::confirm(c.c);
     paint("Admins", rgb, 900, 100);
     paint(" \xE2\x80\x94 3", rgb, 948, 100);
