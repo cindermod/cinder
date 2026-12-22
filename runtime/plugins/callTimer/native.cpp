@@ -1,3 +1,6 @@
+// Copyright (c) 2026 Cinder contributors
+// SPDX-License-Identifier: GPL-3.0-or-later
+
 // CallTimer: how long you have been in the call, after the voice panel's "Voice Connected" line, as
 // Vencord's ("30d 23:00:42" or "30d 23h 00m 42s").
 //
