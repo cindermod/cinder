@@ -27,6 +27,23 @@ import updater  # noqa: E402
 BUILD = "phoenix-2.0.101989"
 
 
+def database(w, build=(2, 0, 101989), **files):
+    files = files or {rel: T.sha(b) for rel, b in T.STOCK.items()}
+    how = {rel: {"Bsdiff": {"src_hash": {"Sha256": "0" * 64}, "delta_hash": {"Sha256": "1" * 64}, "hash": {"Sha256": h}}}
+           for rel, h in files.items()}
+    how["old.dll"] = {"Existing": {"Sha256": T.sha(b"old")}}
+    how["gone.dll"] = {"Deleted": {}}
+    T.write(os.path.join(w.src, "old.dll"), b"old")
+    if os.path.exists(os.path.join(w.source, "installer.db")):
+        os.remove(os.path.join(w.source, "installer.db"))
+    db = sqlite3.connect(os.path.join(w.source, "installer.db"))
+    db.execute("CREATE TABLE IF NOT EXISTS key_values (key TEXT PRIMARY KEY, value TEXT)")
+    db.execute("INSERT OR REPLACE INTO key_values VALUES (?, ?)", ("host/phoenix/stable/win/x64", json.dumps(
+        [{"host_version": {"version": list(build)}, "distro_manifest": {"files": how}}])))
+    db.commit()
+    db.close()
+
+
 class World:
     """A Discord folder with one stock build, a Cinder home, and a launcher that starts nothing."""
 
@@ -39,7 +56,8 @@ class World:
         T.write(self.runtime, b"runtime 1")
         self.config(in_place=True)
         self.maps, self.asked = [T.MAP], 0
-        self.retry = []
+        self.retry, self.with_cinder, self.mp = [], [], mp
+        self.serve()
         self.started, self.boxes, self.answer, self.procs = [], [], cinder.IDYES, {}
         # main() works out every path from LOCAL (use_channel): without this it is the real user's
         mp.setattr(cinder, "LOCAL", str(tmp))
@@ -48,7 +66,7 @@ class World:
                         "DEFAULT_OUT": self.out, "PROGRESS_PATH": self.path("progress.txt"), "LNK_NAME": "Cinder",
                         "DETAIL_PATH": self.path("detail.txt"), "RECORD_PATH": self.path("install.json"),
                         "DISCORD_SOURCE": self.source,
-                        "start_detached": lambda exe, args=(): self.started.append((exe, self.kind()))  or None,
+                        "start_detached": self.start,
                         "with_progress": lambda title, text, fn: fn(), "setup_logging": lambda: None,
                         "retry_shortcut": lambda on: self.retry.append(on),
                         "message_box": lambda text, flags, timeout=None: self.boxes.append(text) or self.answer}.items():
@@ -56,7 +74,49 @@ class World:
         mp.setattr(updater, "process_paths", lambda: self.procs)
         mp.setattr(mapapply, "default_pubkey", lambda: T.PUB)
         mp.setattr(inplace.os, "fsync", lambda fd: None)
-        mp.setattr(im.prepare, "__defaults__", (self.find_map,))
+        mp.setattr(mapapply, "find_map", self.find_map)
+        mp.setattr(im.Build.__init__, "__defaults__", (self.find_map,))
+        mp.setattr(cinder.time, "sleep", lambda s: self.slept.append(s))
+        self.slept = []
+        database(self)
+
+    def start(self, exe, args=()):
+        """What Windows would do: no process without the exe; else note what is really starting."""
+        if not os.path.exists(exe):
+            raise FileNotFoundError(exe)
+        self.started.append((exe, self.kind()))
+        self.with_cinder.append(os.path.exists(os.path.join(self.src, "vpcore.dll")) and T.read(exe) != T.STOCK["Discord.exe"])
+
+    def serve(self, files=None, latest="2.0.101989"):
+        """Discord's server for Build.fetch (None: offline). Returns the addresses asked for."""
+        urls = []
+        if files is None:
+            def opener(req, timeout):
+                raise OSError("no network")
+        else:
+            opener, urls = discord_server(files, latest)
+        self.mp.setattr(im.Build.fetch, "__defaults__", (opener,))
+        return urls
+
+    def damage(self, how):
+        dll, rec = os.path.join(self.src, T.DLL), os.path.join(self.src, inplace.RECORD_NAME)
+        if how == "a dll changed":
+            T.write(dll, b"damaged")
+        elif how == "record unreadable":
+            T.write(rec, b"garbage")
+        elif how == "record gone":
+            os.remove(rec)
+        elif how == "record and runtime gone":
+            os.remove(rec)
+            os.remove(os.path.join(self.src, "vpcore.dll"))
+        elif how == "record with wrong bytes":
+            T.change_record(self.src, lambda r: r["files"][T.DLL]["edits"][0].update(stock="00"))
+        elif how == "record edited":
+            T.change_record(self.src, lambda r: r["files"][T.DLL].update(stock_sha256=T.sha(b"evil"), cut=0, edits=[], stock_tail="ZXZpbA=="))
+        elif how == "exe gone":
+            os.remove(os.path.join(self.src, "Discord.exe"))
+        elif how == "someone else's vpcore.dll":
+            T.write(os.path.join(self.src, "vpcore.dll"), b"someone else's")
 
     def path(self, name):
         return os.path.join(self.home, name)
@@ -68,13 +128,15 @@ class World:
         for rel, data in T.STOCK.items():
             T.write(os.path.join(self.src, *rel.split("/")), data)
 
-    def find_map(self, expect, dirs, hosted, cache_dir):
+    def find_map(self, expect, dirs, hosted=False, cache_dir=None):
         self.asked += 1
-        assert expect == T.EXPECT and hosted
+        assert expect == T.EXPECT
         return (self.maps[0], "a map", []) if self.maps else (None, None, ["no map"])
 
     def kind(self):
         """What the Discord files are right now."""
+        if not os.path.exists(os.path.join(self.src, "Discord.exe")):
+            return "no exe"
         t = {rel: T.read(os.path.join(self.src, *rel.split("/"))) for rel in T.STOCK}
         if t == T.STOCK:
             left = [n for n in ("vpcore.dll", "vp-symbols.json", inplace.RECORD_NAME) if os.path.exists(os.path.join(self.src, n))]
@@ -166,7 +228,8 @@ def test_a_running_discord_is_never_touched(w):
     w.procs = {1: exe_of(w)}
     assert w.run() == 0
     assert w.started == [(exe_of(w), "stock")]          # it only hands its link over
-    assert w.run("--build-only") == 1 and w.run("--unpatch") == 3
+    assert w.run("--build-only") == updater.EXIT_BUSY == 3 and w.run("--unpatch") == 3
+    assert cinder.load_config()["in_place"] is True     # refused: it stays an in-place install
     assert w.kind() == "stock" and w.asked == 0
     w.procs = {}
     w.run()
@@ -180,7 +243,7 @@ def test_an_older_discord_still_open_keeps_the_new_build_stock(w):
     old = os.path.join(w.source, "phoenix-2.0.101652", "Discord.exe")
     T.write(old, b"old")
     w.procs = {1: old}
-    assert w.run("--build-only") == 1 and w.run() == 0 and w.kind() == "stock"
+    assert w.run("--build-only") == 3 and w.run() == 0 and w.kind() == "stock"
     w.procs = {1: os.path.join(w.source, "app-1.0.9275", "Discord.exe")}       # the Electron app: no matter
     assert w.run("--build-only") == 0 and w.kind() == "patched"
 
@@ -249,21 +312,6 @@ def test_a_newer_map_for_the_same_build_replaces_the_old_patch(w):
 
 # --- Discord's own checksums and package
 
-def database(w, build=(2, 0, 101989), **files):
-    files = files or {rel: T.sha(b) for rel, b in T.STOCK.items()}
-    how = {rel: {"Bsdiff": {"src_hash": {"Sha256": "0" * 64}, "delta_hash": {"Sha256": "1" * 64}, "hash": {"Sha256": h}}}
-           for rel, h in files.items()}
-    how["old.dll"] = {"Existing": {"Sha256": T.sha(b"old")}}
-    how["gone.dll"] = {"Deleted": {}}
-    T.write(os.path.join(w.src, "old.dll"), b"old")
-    db = sqlite3.connect(os.path.join(w.source, "installer.db"))
-    db.execute("CREATE TABLE IF NOT EXISTS key_values (key TEXT PRIMARY KEY, value TEXT)")
-    db.execute("INSERT OR REPLACE INTO key_values VALUES (?, ?)", ("host/phoenix/stable/win/x64", json.dumps(
-        [{"host_version": {"version": list(build)}, "distro_manifest": {"files": how}}])))
-    db.commit()
-    db.close()
-
-
 def discord_server(files, latest="2.0.101989"):
     brotli = pytest.importorskip("brotli")
     buf = io.BytesIO()
@@ -285,49 +333,77 @@ def discord_server(files, latest="2.0.101989"):
 
 
 def test_stock_hashes_come_from_discords_database(w):
-    assert im.stock_hashes(w.source, "stable", "2.0.101989") == {}
-    database(w)
     assert im.stock_hashes(w.source, "stable", "2.0.101989") == {**{r: T.sha(b) for r, b in T.STOCK.items()}, "old.dll": T.sha(b"old")}
     assert im.stock_hashes(w.source, "stable", "2.0.1") == {} and im.stock_hashes(w.source, "ptb", "2.0.101989") == {}
     T.write(os.path.join(w.source, "installer.db"), b"not a database at all")
     assert im.stock_hashes(w.source, "stable", "2.0.101989") == {}
 
 
-@pytest.mark.parametrize("latest", ["2.0.101989", "2.0.102500"])
-@pytest.mark.parametrize("damage", ["file", "record", "no record"])
-def test_unpatch_fetches_what_it_cannot_undo(w, monkeypatch, damage, latest):
-    database(w)
-    w.run()
-    if damage == "file":
-        T.write(os.path.join(w.src, T.DLL), b"damaged")
-    elif damage == "record":
-        T.write(os.path.join(w.src, inplace.RECORD_NAME), b"garbage")
-    else:
-        os.remove(os.path.join(w.src, inplace.RECORD_NAME))
-    opener, urls = discord_server(T.STOCK, latest)
-    monkeypatch.setattr(im.put_stock_files, "__defaults__", (opener,))
-    rc = w.run("--unpatch")
-    assert rc == 0 and w.kind() == "stock"
-    assert urls[-1].endswith("/2.0.101989/full.distro")
+DAMAGES = ["a dll changed", "record unreadable", "record gone", "record and runtime gone", "record with wrong bytes", "record edited", "exe gone"]
 
 
-@pytest.mark.parametrize("wrong", ["other bytes", "missing", "cut short", "offline"])
-def test_a_wrong_package_changes_nothing(w, monkeypatch, wrong):
-    database(w)
+@pytest.mark.parametrize("damage", DAMAGES)
+def test_unpatch_says_done_only_for_a_stock_discord(w, damage):
+    """0 means: every file has Discord's own checksum. What can't be undone is fetched, else it's 1."""
+    icon = os.path.join(w.src, "old.dll")
     w.run()
-    T.write(os.path.join(w.src, T.DLL), b"damaged")
-    before = T.tree(w.src)
+    w.damage(damage)
+    assert w.run("--unpatch") == 1 and w.kind() != "stock"          # offline
+    assert T.read(icon) == b"old"
+    urls = w.serve(T.STOCK, latest="2.0.102500")
+    assert w.run("--unpatch") == 0
+    # a record Cinder can't read stays, like any file it isn't sure about
+    assert w.kind() == ("stock with ['cinder-unpatch.json']" if damage == "record unreadable" else "stock")
+    assert urls[-1].endswith("/2.0.101989/full.distro") and T.read(icon) == b"old"
+
+
+def test_unpatch_without_any_checksums_claims_nothing(w):
+    w.run()
+    os.remove(os.path.join(w.source, "installer.db"))
+    w.maps = []
+    assert w.run("--unpatch") == 1
+
+
+def test_unpatch_leaves_a_build_alone_that_cinder_never_touched(w, monkeypatch):
+    monkeypatch.setattr(im, "stock_hashes", lambda *a: pytest.fail("looked at it"))
+    assert w.run("--unpatch") == 0
+
+
+def test_unpatch_is_for_good(w):
+    """The watcher and the next start must not patch again (#300 review)."""
+    w.run()
+    assert w.run("--unpatch") == 0 and not cinder.load_config().get("in_place")
+    copies = []
+    with mock.patch.object(cinder, "run_patcher", lambda *a, **k: copies.append(1) or (False, "no")):
+        w.run("--build-only")
+        w.run()
+    assert w.kind() == "stock" and len(copies) == 2
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    assert not cinder.in_place_on(w.source) and cinder.needs_build(a, cinder.load_config(), BUILD) == "not built yet"
+
+
+def test_turning_in_place_off_by_hand_undoes_the_patch_before_a_copy_is_made(w):
+    w.run()
+    w.config()
+    seen = []
+    with mock.patch.object(cinder, "run_patcher", lambda *a, **k: seen.append(w.kind()) or (False, "no")):
+        w.run()
+    assert seen == ["stock"]
+
+
+@pytest.mark.parametrize("wrong", ["other bytes", "missing", "cut short"])
+def test_a_wrong_package_changes_nothing(w, wrong):
+    w.run()
+    w.damage("a dll changed")
     files = {**T.STOCK, T.DLL: b"evil"} if wrong == "other bytes" else {r: b for r, b in T.STOCK.items() if r != T.DLL}
-    opener, _ = discord_server(files)
-    good, _ = discord_server(T.STOCK)
-
-    def opened(req, timeout):
-        if wrong == "offline":
-            raise OSError("no network")
-        if wrong == "cut short" and "manifests" not in req.full_url:
-            return io.BytesIO(good(req, timeout).read()[:200])
-        return opener(req, timeout)
-    done, why = im.put_stock_files(w.src, w.source, "stable", opened)
+    w.serve(files)
+    if wrong == "cut short":
+        good, _ = discord_server(T.STOCK)
+        w.mp.setattr(im.Build.fetch, "__defaults__", (lambda req, timeout: good(req, timeout) if "manifests" in req.full_url
+                                                      else io.BytesIO(good(req, timeout).read()[:200]),))
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    before = T.tree(w.src)
+    done, why = cinder.in_place_build(w.src, a).fetch()
     assert not done and why
     assert T.tree(w.src) == before
 
@@ -339,19 +415,162 @@ def test_a_strange_address_is_refused():
         im.package_url("stable", "2.0.1", opener)
 
 
-def test_damaged_files_are_fetched_only_after_a_yes(w, monkeypatch):
-    database(w)
+@pytest.mark.parametrize("damage", [d for d in DAMAGES if d != "record with wrong bytes"])     # that shows when undoing
+def test_damaged_files_are_fetched_only_after_a_yes(w, damage):
     w.run()
-    T.write(os.path.join(w.src, T.DLL), b"damaged")
-    opener, urls = discord_server(T.STOCK)
-    monkeypatch.setattr(cinder, "in_place_fetch", lambda src, a: im.put_stock_files(src, w.source, "stable", opener))
+    w.damage(damage)
+    urls = w.serve(T.STOCK)
     w.answer = 7        # No
     w.run()
-    assert not urls and "neither Discord's own nor Cinder's" in w.boxes[0]
-    assert T.read(exe_of(w)) == T.STOCK["Discord.exe"]         # nothing loads Cinder
+    assert not urls and "aren't Discord's own any more" in w.boxes[0]
+    if damage == "exe gone":
+        assert len(w.started) == 1 and "missing" in w.boxes[1]
+    else:
+        assert not w.with_cinder[-1]
     w.answer = cinder.IDYES
     w.run()
-    assert urls and w.started[-1] == (exe_of(w), "patched")
+    assert urls and w.started[-1] == (exe_of(w), "patched") and w.with_cinder[-1]
+
+
+def test_another_programs_file_blocks_cinder_only_until_the_user_says_so(w):
+    w.run()
+    w.damage("someone else's vpcore.dll")
+    w.answer = 7
+    w.run()
+    assert "vpcore.dll" in w.boxes[0] and "Rename" in w.boxes[0] and not w.with_cinder[-1]
+    assert T.read(os.path.join(w.src, "vpcore.dll")) == b"someone else's"
+    w.answer = cinder.IDYES
+    w.run()
+    assert w.with_cinder[-1] and w.kind() == "patched"
+    kept = [n for n in os.listdir(w.src) if n.startswith("vpcore.dll.not-cinder-")]
+    assert len(kept) == 1 and T.read(os.path.join(w.src, kept[0])) == b"someone else's"
+
+
+# --- what the user is told is what starts
+
+def says_without(text):
+    return text.startswith("Discord started without Cinder")
+
+
+@pytest.mark.parametrize("trouble", ["none", "full disk", "helper in use", *DAMAGES[:-1], "someone else's vpcore.dll", "no checksums"])
+def test_the_message_always_matches_what_started(w, monkeypatch, trouble):
+    """Cinder is paused for this build, so Discord should start without it. Offline, so nothing can
+    be fetched: whatever is wrong, the message must be true."""
+    w.run()
+    w.config(in_place=True, paused="2.0.101989")
+    if trouble == "full disk":
+        monkeypatch.setattr(inplace.shutil, "disk_usage", lambda p: __import__("shutil")._ntuple_diskusage(1, 1, 0))
+    elif trouble == "helper in use":
+        real = inplace._need_unlocked
+
+        def need(paths):
+            if any(p.endswith("clips.exe") for p in list(paths)):
+                raise inplace.InUse("clips.exe is in use")
+            return real(paths)
+        monkeypatch.setattr(inplace, "_need_unlocked", need)
+        clock = iter(range(0, 10 ** 6, 3))
+        monkeypatch.setattr(cinder.time, "monotonic", lambda: next(clock))
+    elif trouble == "no checksums":
+        os.remove(os.path.join(w.source, "installer.db"))
+        w.maps = []
+    elif trouble != "none":
+        w.damage(trouble)
+    w.run()
+    assert len(w.started) == 2 and len(w.boxes) == 1
+    assert says_without(w.boxes[0]) == (not w.with_cinder[-1])
+    stock = w.kind().startswith("stock")
+    assert ("still changed" in w.boxes[0]) == (says_without(w.boxes[0]) and not stock), (w.kind(), w.boxes[0])
+
+
+def test_a_helper_that_ends_a_moment_later_is_waited_for(w, monkeypatch):
+    w.run()
+    left, real = [3], inplace._need_unlocked
+
+    def need(paths):
+        if left[0]:
+            left[0] -= 1
+            raise inplace.InUse("clips.exe is in use")
+        return real(paths)
+    monkeypatch.setattr(inplace, "_need_unlocked", need)
+    w.run("--stock")
+    assert w.started[-1] == (exe_of(w), "stock") and len(w.slept) == 3
+
+
+@pytest.mark.parametrize("vpcore", ["ours", "stuck", "open"])
+def test_a_start_while_cinder_updates_itself(w, monkeypatch, vpcore):
+    """app\\ is being swapped: Discord starts at once, really without Cinder, or it isn't claimed."""
+    w.run()
+    monkeypatch.setattr(updater, "load_state", lambda paths: {"state": "applying"})
+    monkeypatch.setattr(updater, "lock_held", lambda path: True)
+    if vpcore == "stuck":
+        w.damage("someone else's vpcore.dll")
+    elif vpcore == "open":
+        w.procs = {1: exe_of(w)}
+    w.run()
+    assert len(w.started) == 2 and ("without Cinder" in w.boxes[0]) == (vpcore == "ours") == (not w.with_cinder[-1])
+    monkeypatch.undo()
+
+
+# --- crashes at start
+
+def crash_twice(w, choose_stock=True):
+    key = cinder.in_place_crash_key(w.src, T.sha(T.read(w.runtime)))
+    cinder.update_state(lambda st: st["crashes"].__setitem__(key, {"count": 2, **({"stock": True} if choose_stock else {})}))
+
+
+def test_without_cinder_after_crashes_holds(w, monkeypatch):
+    """The user's choice: no start and no round of the watcher patches it again."""
+    w.run()
+    crash_twice(w)
+    monkeypatch.setattr(inplace, "patch", lambda *a, **k: pytest.fail("patched again"))
+    w.run()
+    assert w.started[-1] == (exe_of(w), "stock")
+    assert w.run("--build-only") == 0 and w.kind() == "stock"
+    a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    assert cinder.needs_build(a, cinder.load_config(), BUILD) is None       # the watcher has nothing to do
+    w.run()
+    assert w.started[-1] == (exe_of(w), "stock")
+
+
+def test_the_crash_question_comes_before_any_patching(w, monkeypatch):
+    crash_twice(w, choose_stock=False)
+    monkeypatch.setattr(inplace, "patch", lambda *a, **k: pytest.fail("patched before asking"))
+    w.run()
+    assert "closed 2 times" in w.boxes[0] and w.started == [(exe_of(w), "stock")]
+
+
+def test_try_again_after_crashes_patches(w):
+    w.run()
+    crash_twice(w)
+    w.run()
+    w.run("--retry")
+    assert w.started[-1] == (exe_of(w), "patched")
+
+
+# --- one file changed behind Cinder's back, a shared Discord
+
+def test_one_stock_dll_put_back_is_noticed(w):
+    """Same size, and the time Discord's package gives it."""
+    dll = os.path.join(w.src, T.DLL)
+    old = 1_700_000_000_000_000_000
+    os.utime(dll, ns=(old, old))
+    w.run()
+    T.write(dll, T.STOCK[T.DLL])
+    os.utime(dll, ns=(old, old))
+    w.run()
+    assert w.started[-1] == (exe_of(w), "patched") and w.state()["undone"] == 1
+
+
+def test_a_discord_outside_this_users_folder_is_never_patched_in_place(w, tmp_path, monkeypatch):
+    """launcher.json's source can name a folder that other Windows users start Discord from too."""
+    monkeypatch.setattr(cinder, "LOCAL", str(tmp_path / "Cinder" / "elsewhere"))
+    copies = []
+    cinder.use_channel("stable")
+    T.write(cinder.CONFIG_PATH, json.dumps({"in_place": True}).encode())
+    with mock.patch.object(cinder, "run_patcher", lambda *a, **k: copies.append(1) or (False, "no")), \
+            mock.patch.object(cinder, "confirm_start", lambda started, a: None):
+        cinder.main(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    assert copies == [1] and w.kind() == "stock"
 
 
 # --- the watcher and Cinder's own updates
@@ -410,3 +629,17 @@ def test_an_update_of_cinder_waits_for_a_discord_patched_in_place(tmp_path):
     procs = {5: str(tmp_path / "Discord" / BUILD / "Discord.exe")}
     assert updater.busy(paths, procs) == []
     assert updater.busy(paths, procs, discord_dirs=[str(tmp_path / "Discord")])
+
+
+def test_a_cinder_update_is_not_rolled_back_because_discord_is_open(tmp_path, monkeypatch):
+    """--build-only answers EXIT_BUSY when Discord was started meanwhile: the release stays in."""
+    paths = updater.Paths(str(tmp_path / "Cinder"))
+    monkeypatch.setattr(updater, "staged", lambda p, v: {"build": v})
+    monkeypatch.setattr(updater, "installed_build", lambda p: "1.0.0")
+    monkeypatch.setattr(updater, "recover", lambda p: None)
+    monkeypatch.setattr(updater, "swap_in", lambda p, v: None)
+    monkeypatch.setattr(updater, "unpause", lambda p, s: None)
+    monkeypatch.setattr(updater, "set_installed", lambda p, v: None)
+    monkeypatch.setattr(updater, "roll_back", lambda p: pytest.fail("rolled back"))
+    rc, _ = updater._apply(paths, "1.1.0", lambda cmd: updater.EXIT_BUSY, {}, "2.0.101989")
+    assert rc == 0 and updater.load_state(paths)["last"]["result"] == "ok"

@@ -41,6 +41,7 @@ RETRY_EVERY = 1800   # after a failed check or download, or a failed install (tr
 APPLY_TRIES = 3      # installs of one release (hand-offs, transient patch failures) before it is given up
 BUILD_TIMEOUT = 1800   # the new release's --build-only (a patch is minutes, never half an hour)
 EXIT_REPORTED = 2    # --build-only: the patcher itself reported these inputs as failed (cinder.py)
+EXIT_BUSY = 3        # --build-only, Discord patched in place: Discord is open; the watcher patches it later
 OS_ARCH = ("windows", "x86_64")
 MODES = ("notify", "auto", "off")   # the first is the default
 USER_AGENT = "cinder-updater"
@@ -1032,7 +1033,9 @@ def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
         rc = -1
     last = {"version": version, "from": old, "at": now_iso(), "discord": discord_build}
     final = True
-    if rc == 0:
+    if rc == EXIT_BUSY:
+        _log("Discord is open: Cinder %s is in, and patches Discord once it closes", version)
+    if rc in (0, EXIT_BUSY):
         set_installed(paths, s.get("build") or version)
         with contextlib.suppress(OSError):
             shutil.copyfile(os.path.join(paths.stage(version), "install.ps1"), paths.script)
@@ -1079,7 +1082,7 @@ def _apply(paths, version, run, procs, discord_build, discord_dirs=()):
     save_state(paths, st)
     if final:
         shutil.rmtree(paths.stage(version), ignore_errors=True)
-    return (0 if rc == 0 else 1), False
+    return (0 if rc in (0, EXIT_BUSY) else 1), False
 
 
 def already_back(paths, a):
