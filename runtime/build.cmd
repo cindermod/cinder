@@ -23,8 +23,21 @@ if /i "%TARGET%"=="arm64" goto target_ok
 echo usage: build.cmd [x64^|arm64^|x64-detours]
 exit /b 2
 :target_ok
+rem CINDER_MSVC_ARM64: an ARM64 MSVC folder outside Visual Studio (bin\Hostx64\arm64, lib\arm64, of
+rem the same MSVC version as the installed x64 tools), used with vcvars64's headers and SDK.
+if /i "%MACHINE%"=="ARM64" if defined CINDER_MSVC_ARM64 if /i not "%PROCESSOR_ARCHITECTURE%"=="ARM64" goto own_arm64
 if not exist "%VC%\Auxiliary\Build\%VCV%" goto no_tools
 call "%VC%\Auxiliary\Build\%VCV%" >nul 2>&1
+goto tools_set
+:own_arm64
+if not exist "%CINDER_MSVC_ARM64%\bin\Hostx64\arm64\cl.exe" (echo CINDER_MSVC_ARM64=%CINDER_MSVC_ARM64% has no bin\Hostx64\arm64\cl.exe & exit /b 1)
+if not exist "%VC%\Auxiliary\Build\vcvars64.bat" goto no_tools
+call "%VC%\Auxiliary\Build\vcvars64.bat" >nul 2>&1
+set "PATH=%CINDER_MSVC_ARM64%\bin\Hostx64\arm64;%PATH%"
+set "LIB=%CINDER_MSVC_ARM64%\lib\arm64;%WindowsSdkDir%Lib\%WindowsSDKLibVersion%ucrt\arm64;%WindowsSdkDir%Lib\%WindowsSDKLibVersion%um\arm64"
+set "LIBPATH=%CINDER_MSVC_ARM64%\lib\arm64"
+set "VCToolsInstallDir=%CINDER_MSVC_ARM64%\"
+:tools_set
 where cl >nul 2>&1 || goto no_tools
 cl 2>&1 | findstr /i /c:" for %MACHINE%" >nul
 if errorlevel 1 goto no_tools
