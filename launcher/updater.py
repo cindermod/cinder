@@ -389,7 +389,7 @@ def _state_file(paths):
     except FileNotFoundError:
         return None
     except OSError as e:
-        raise StateUnreadable(e.errno, f"could not read update.json ({e.strerror or type(e).__name__})") from e
+        raise StateUnreadable(f"could not read update.json ({e.strerror or type(e).__name__})") from e
     except ValueError:
         return {}
     return v if isinstance(v, dict) else {}
