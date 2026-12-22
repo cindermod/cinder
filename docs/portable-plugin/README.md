@@ -74,9 +74,17 @@ For an ordinary plugin, when a requirement fails or all recognized entry points 
 
 Keep the common case synchronous. A host that answers later gives the request chain **4.5 seconds**. A host that waits inside a request can wait up to **5 seconds** per awaited handler. Hosts with neither facility skip asynchronous answers. A late reply cannot retroactively edit a sent message.
 
-At the deadline, completed changes survive. An unfinished ordinary handler loses its own changes. If a protective handler fails or times out, a host with cancellation support can stop the send. On a host without cancellation, Cinder can log the failure and the message can still go out.
+At the deadline, completed changes survive. An unfinished ordinary handler loses its own changes. If a handler of a plugin that protects something fails or runs out of time, the message is stopped as if it had been cancelled.
 
-Ask `hostHas("message.cancel")` from `cinder/host` before you promise that `{ cancel: true }` keeps a message from being sent. Without it, a send hook that cancels stops the listeners after it, and the message goes out as it was typed. On Windows the hook runs at Enter and the text stays in the box. A cancel that comes later is refused at Discord, and the message shows as failed. See [`onBeforeMessageSend`](../writing-plugins.md) and the [cancellation tests](../../runtime/test/cancel_test.mjs).
+**What `{ cancel: true }` does** depends on when the hook runs:
+
+| When | Where | What happens |
+|---|---|---|
+| At Enter | hosts with `hostHas("message.cancel")` (from `cinder/host`), Windows for now | the text stays in the message box, and no request is made |
+| When the request goes out | a host that lists its features (a phone) | the request isn't sent |
+| When the request goes out | the desktop | the message or edit is replaced by `{}`, which Discord refuses. The message shows as failed, and nothing of it is posted |
+
+So a missing `message.cancel` only means that this host can't promise to hold a message at Enter. The hook still runs on the request, and a cancel there still counts. See [`onBeforeMessageSend`](../writing-plugins.md) and the [cancellation tests](../../runtime/test/cancel_test.mjs).
 
 ## 4. Check the behavior without a client
 
