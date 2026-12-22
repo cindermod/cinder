@@ -12,6 +12,7 @@ export function isObject(o) { return typeof o === "object" && o !== null && !Arr
 export function isNonNullish(v) { return v != null; }
 export function pluralise(amount, singular, plural = singular + "s") { return amount === 1 ? `${amount} ${singular}` : `${amount} ${plural}`; }
 export function classes(...c) { return c.filter(Boolean).join(" "); }
-export function openUrl(url) { globalThis.__native.openUrl(String(url)); }
+// A Discord link stays in the client where the host can do that (js/cinder.js openUrl).
+export function openUrl(url) { globalThis.__cinder.openUrl(url); }
 // Cinder: asks Phoenix to redraw its windows, so hooks like channelListName are asked again.
 export function requestRedraw() { globalThis.__native.requestRedraw?.(); }
