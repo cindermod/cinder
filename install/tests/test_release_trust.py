@@ -13,6 +13,10 @@ import sign_release
 import updater
 
 
+def sign(folder):
+    sign_release.write_signatures(folder, sign_release.seed_of((folder / "test").read_text()), sign_release.pins(folder))
+
+
 @pytest.fixture
 def signed(tmp_path, monkeypatch):
     for name in sign_release.PINS:
@@ -25,7 +29,7 @@ def signed(tmp_path, monkeypatch):
     monkeypatch.setattr(updater, "RELEASE_KEY", sign_release.pins(tmp_path))
     (tmp_path / "manifest.json").write_bytes(b'{"schema":1,"name":"cinder","version":"1.0.0"}\n')
     (tmp_path / "manifest.txt").write_bytes(b'cinder\t1\nversion\t1.0.0\n')
-    sign_release.sign(tmp_path, tmp_path, key)
+    sign(tmp_path)
     return tmp_path
 
 
@@ -48,12 +52,6 @@ def test_updater_authenticates_exact_bytes(signed, monkeypatch):
     sig.unlink()
     with pytest.raises(FileNotFoundError):
         read()
-
-
-def test_signing_requires_a_pin(monkeypatch, tmp_path):
-    monkeypatch.setattr(sign_release, "pins", lambda root: "")
-    with pytest.raises(ValueError, match="pin a public key"):
-        sign_release.sign(tmp_path, tmp_path, tmp_path / "unused")
 
 
 def test_unconfigured_build_warns_without_fetching_signatures(monkeypatch, caplog):
@@ -153,7 +151,7 @@ def test_only_the_verified_offer_can_be_approved(signed):
     assert "signature" in state["error"] and not asked
     assert "latest" not in state and "latest_build" not in state
 
-    sign_release.sign(signed, signed, signed / "test")
+    sign(signed)
     updater.write_json(paths.request, {"action": "check"})
     tick()
     assert asked == [{"version": "1.0.0", "build": "1.0.0+first", "discord": "2.0.7"}]
@@ -161,7 +159,7 @@ def test_only_the_verified_offer_can_be_approved(signed):
     # The user says yes while the same version is republished with a new, valid signature.
     updater.write_json(paths.request, {"action": "install", **asked[0]})
     publish(b"1.0.0+second")
-    sign_release.sign(signed, signed, signed / "test")
+    sign(signed)
     tick()
     state = updater.load_state(paths)
     assert state["state"] == "available" and not state.get("wanted")

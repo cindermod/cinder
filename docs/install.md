@@ -621,7 +621,7 @@ the draft and the `/dl` upload are published by hand.
      already published under a version are never replaced: a repair gets a new version.
    - Upload the `/dl` tree: `rsync -av ../rel/dl/ <server>:<folder behind https://cinder.inimi.dev/dl>/`
      (the scripts at the root, files under `<version>/`; without `--delete` older version folders stay,
-     which is harmless). HTTPS only; the files are not signed and are checked by SHA-256 only.
+     which is harmless). HTTPS only. The folder has to be signed first (docs/updater.md, "Signing a release").
    - Check it is live: `curl -fsSL https://cinder.inimi.dev/dl/manifest.txt | head -n 3` shows the new
      version, and a one-line install on a test machine goes through.
 
