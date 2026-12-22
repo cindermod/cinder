@@ -224,6 +224,7 @@ DESCRIPTIONS = {
     "tray_icon_load": "the tray icon",
     "jump_rejection_for_message": "the unblock-to-jump check",
     "experiment_eval_bool": "the experiment check",
+    "idle_timer_poll": "the idle timer",
     "loading_tip_text": "the connecting screen's tip",
     "asset_embedded_get": "the built-in icons and animations",
     # Navigation menus
@@ -260,6 +261,7 @@ DESCRIPTIONS = {
     # Channel list
     "channel_list_label": "the channel list names",
     "channel_list_item": "the channel list rows",
+    "channel_list_click": "clicks on channels",
     # Opened spoilers
     "spoiler_is_open": "opened spoilers",
     # Native plugins
@@ -362,6 +364,7 @@ GROUPS = [
     ("lists", ("member_row_", "dm_", "channel_list_", "pending_", "message_requests_", "forum_")),
     ("profiles", ("profile_", "user_profile_", "role_")),
     ("voice", ("ringtone_", "voice_", "rtc_", "volume_", "spotify_", "sound_")),
+    ("status", ("idle_",)),
 ]
 OTHER = "helpers"
 

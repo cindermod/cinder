@@ -219,7 +219,8 @@ void __fastcall row_press(void* data, uint8_t* ev, uint8_t phase, void* hitbox, 
     bool ctrl = (GetKeyState(VK_CONTROL) & 0x8000) != 0;
     if (phase != kPhaseBubble || (p.clicks < 2 && !back && !(ctrl && g_ctrl_clicks))) return;
     json keys = {{"backspace", back}, {"shift", (GetKeyState(VK_SHIFT) & 0x8000) != 0},
-                 {"ctrl", ctrl}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0}};
+                 {"ctrl", ctrl}, {"alt", (GetKeyState(VK_MENU) & 0x8000) != 0},
+                 {"meta", ((GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) & 0x8000) != 0}};   // JS's metaKey
     uint64_t id = (uint64_t)(uintptr_t)data;
     std::string res = cinder_js_message_click(id, (int)p.clicks, keys.dump());
     if (res.empty()) return;
