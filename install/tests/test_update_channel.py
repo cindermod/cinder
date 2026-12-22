@@ -37,7 +37,7 @@ def url(channel, version):
     return f"https://{channel}.dl2.discordapp.net/distro/phoenix/{channel}/linux/x64/{version}/full.distro"
 
 
-def build(tmp_path, action="update", os_="linux", pin="2.0.200", latest=None, unlisted="try", tail="do_install", **given):
+def build(tmp_path, stopped=False, action="update", os_="linux", pin="2.0.200", latest=None, unlisted="try", tail="do_install", **given):
     """What the script would download ("" for nothing), and the channels it asked Discord about."""
     key = "linux-x86_64" if os_ == "linux" else "macos-arm64"
     (tmp_path / "man").write_text("".join("\t".join(row) + "\n" for row in (
@@ -54,7 +54,7 @@ def build(tmp_path, action="update", os_="linux", pin="2.0.200", latest=None, un
     (tmp_path / "run.sh").write_text("\n".join(lines[:-1]) + STUBS + "\n".join(f"{k}='{v}'" for k, v in values.items())
                                      + "\nhead_size() { echo 5; }\nunbrotli_cmd() { :; }\nowned_default=$(pwd)/none\n" + tail + "\n", newline="\n")
     r = subprocess.run(["sh", "run.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=60)
-    assert r.stderr == "", r.stdout + r.stderr
+    assert (r.returncode, r.stderr) == (1 if stopped else 0, ""), r.stdout + r.stderr
     asked = tmp_path / "asked"
     return r.stdout.strip(), asked.read_text().split() if asked.exists() else []
 
@@ -84,6 +84,20 @@ def test_a_ptb_or_canary_user_is_not_moved_to_the_tested_stable_build(tmp_path, 
 
 def test_the_channel_of_the_last_install_counts_when_the_app_is_gone(tmp_path):
     assert build(tmp_path, latest=NEWER, phx="", phx_owned="", phx_version="", phx_channel="", prev_channel="canary") == ("2.0.400 canary", ["canary"])
+
+
+GONE = {"phx": "", "phx_owned": "", "phx_version": "", "phx_channel": "", "prev_channel": "canary"}
+
+
+@pytest.mark.parametrize("action", ["update", "repair", "install"])
+def test_a_canary_app_that_is_gone_never_becomes_another_channel(tmp_path, action):
+    # also when Cinder itself is up to date
+    new = {"action": action, "latest": NEWER, "installed_version": "0.9.0+new"} | GONE
+    assert build(tmp_path, **new)[0] == "2.0.400 canary"
+    out = build(tmp_path, stopped=True, unlisted="pause", **new)[0]
+    assert "The Discord Canary app that Cinder downloaded is gone" in out and "Nothing was changed." in out
+    assert "--channel canary" in out and "--channel stable" in out
+    assert build(tmp_path, unlisted="pause", **(new | {"channel": "stable"}))[0] == "2.0.200 pinned"
 
 
 @pytest.mark.parametrize("had,asked_for,want", [("stable", "canary", "2.0.400 canary"), ("canary", "canary", "2.0.400 canary"),

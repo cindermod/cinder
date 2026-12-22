@@ -1539,7 +1539,8 @@ do_install() {
    [ "$action" = update ] && [ -n "$installed_version" ] && [ -z "$other_install" ] &&
       [ "$installed_version" = "$release_build" ] && same_cinder=1
    # (with --channel the user asks for a Discord build too: looked for first)
-   if [ -n "$same_cinder" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! pinned_newer; }; then
+   # (with no Discord app there, there is something to do: choose_phoenix)
+   if [ -n "$same_cinder" ] && [ -n "$phx" ] && [ -z "$channel" ] && { [ -z "$phx_owned" ] || ! pinned_newer; }; then
       section "Up to date"
       say "  Cinder $release_build is installed${phx_owned:+ and Phoenix $phx_version is the tested build}."
       return 0
@@ -1682,10 +1683,13 @@ choose_phoenix() {
    while IFS='|' read -r label _; do set -- "$@" "Download $label"; done <"$offers"
    if [ -n "$phx" ]; then set -- "$@" "Keep Phoenix $phx_version"; else set -- "$@" "Cancel (install Phoenix yourself, then run this again)"; fi
    keep=$#
-   if [ "$action" = update ]; then
+   # The PTB or Canary app Cinder downloaded is gone: only that channel again, never another one unasked.
+   cp_own=$(own_channel) cp_gone=
+   [ -z "$phx" ] && [ -z "$channel" ] && [ "$cp_own" != stable ] && { [ -z "$verbose" ] || [ -z "$tty_in" ]; } && cp_gone=1
+   if [ "$action" = update ] || [ -n "$cp_gone" ]; then
       # --update: the newest build of the user's own channel that this release supports, and never older
       # than what is installed.
-      pick=$(awk -F'|' -v own="$(own_channel)" -v cur="${phx_version:-0}" -v keep="$keep" '
+      pick=$(awk -F'|' -v own="$cp_own" -v cur="${phx_version:-0}" -v keep="$keep" '
          function ge(a, b,   x, y, n, m, i) { n = split(a, x, "."); m = split(b, y, ".")
             for (i = 1; i <= (n > m ? n : m); i++) { if (x[i] + 0 != y[i] + 0) return x[i] + 0 > y[i] + 0 }
             return 1 }
@@ -1699,6 +1703,10 @@ choose_phoenix() {
    fi
    if [ "$pick" = "$keep" ]; then
       [ -n "$phx" ] && return 0
+      if [ -n "$cp_gone" ]; then
+         case $cp_own in ptb) cp_name=PTB ;; *) cp_name=Canary ;; esac
+         die "The Discord $cp_name app that Cinder downloaded is gone, and Cinder $release does not support a current $cp_name build yet. Nothing was changed. To install $cp_name again, run this installer with --channel $cp_own and choose its build. To use the stable app instead, run it with --channel stable."
+      fi
       die "no Phoenix to install Cinder for"
    fi
    line=$(sed -n "${pick}p" "$offers")
