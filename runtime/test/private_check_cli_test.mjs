@@ -1,0 +1,113 @@
+// tools/private-check.mjs as people start it: every commit of a range, file names, merges, the hook, errors. Nothing it finds may be in its output.
+import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { check, done, tempDir } from "./harness.mjs";
+
+const TOOLS = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../tools");
+const CHECK = path.join(TOOLS, "private-check.mjs"), TITLE = path.join(TOOLS, "commit-title.mjs");
+
+// All made up, and put together here, so that this file holds nothing the check would find.
+const NAME = "marthavale", ID = ["48271905", "3364817293"].join(""), AT = NAME + "@" + "mail-provider.net";
+const IP = ["192", "168", "7", "20"].join("."), WIN = `C:\\${"Us" + "ers"}\\${NAME}\\AppData`;
+const token = (start, n) => start + "aB3dE6gH9k".repeat(8).slice(0, n);
+
+// Each case has a new repository in a temporary folder. git can't reach one outside it, and none of the user's settings count.
+const dir = tempDir(), config = path.join(dir, "gitconfig");
+fs.writeFileSync(config, "[user]\n\tname = Alice\n\temail = alice@example.com\n[core]\n\tautocrlf = false\n[init]\n\tdefaultBranch = main\n[commit]\n\tgpgSign = false\n");
+const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^GIT_/i.test(k))), GIT_CONFIG_GLOBAL: config, GIT_CONFIG_NOSYSTEM: "1", GIT_CEILING_DIRECTORIES: dir };
+let repo = dir, repos = 0;
+const start = (cmd, args, cwd = repo) => spawnSync(cmd, args, { cwd, env, encoding: "utf8" });
+const git = (...args) => { const r = start("git", args); if (r.status) throw new Error(`git ${args[0]}: ${r.stderr}`); return r.stdout.trim(); };
+const write = (name, text) => { const f = path.join(repo, name); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, text); };
+const commit = (message = "test: a step") => { git("add", "-A"); git("commit", "-q", "--allow-empty", "-m", message); return git("rev-parse", "--short=10", "HEAD"); };
+function newRepo() {
+    repo = path.join(dir, `repo${++repos}`);
+    fs.mkdirSync(repo);
+    git("init", "-q");
+    write("a.txt", "one\ntwo\nthree\n");
+    write("old.txt", `kept ${ID}\n${"line\n".repeat(20)}`);
+    commit();
+    git("tag", "base");
+}
+
+// Every value this test uses, and pieces of them: none may be in any output.
+const SECRET = [NAME, "martha", ID, ID.slice(0, 4), AT, "mail-provider", IP, IP.slice(0, 8), "aB3d", "01abc", path.basename(dir)];
+let leaks = 0, runs = 0;
+function run(args, script = CHECK, cwd = repo) {
+    const r = start(process.execPath, [script, ...args], cwd), text = r.stdout + r.stderr;
+    runs++;
+    if (SECRET.some(s => text.toLowerCase().includes(s.toLowerCase()))) { leaks++; console.log("a detail is in the output of", args[0]); }
+    return { code: r.status, text, places: text.split("\n").filter(l => l.startsWith("  ")).map(l => l.trim()) };
+}
+
+newRepo();
+check("nothing to find", [run(["--range", "base..HEAD"]).code, run(["--staged"]).code], [0, 0]);
+
+// Each kind, in a file and in a message.
+const samples = [WIN, AT, `${ID}.`, `${IP}.`, token("gh" + "p_", 36), token("mf" + "a.", 40), ["-----BEGIN PGP", "PRIVATE", "KEY BLOCK-----"].join(" "),
+    "https://discord.com/api/v10/web" + `hooks/1/${token("", 40)}`, "https://claude" + ".ai/chat/01abc"];
+const credit = "Gene" + "rated by GitHub Copilot";
+write("s.txt", samples.join("\n") + "\n");
+let sha = commit(`test: a\n\n${[...samples, credit].join("\n")}`), r = run(["--range", "base..HEAD"]);
+check("each kind in a file, with its line", [r.code, samples.map((_, i) => r.places.some(p => p.startsWith(`commit ${sha}, s.txt, line ${i + 1}: `)))], [1, samples.map(() => true)]);
+check("and in its message", r.places.filter(p => p.startsWith(`commit ${sha}, its message: `)).length, samples.length + 1);
+
+newRepo();
+write("a.txt", `one\n${WIN}\n`); sha = commit();
+write("a.txt", "one\n"); commit();
+check("a detail that a later commit removes", run(["--range", "base..HEAD"]).places, [`commit ${sha}, a.txt, line 2: a user's folder`]);
+check("also with three dots", run(["--range", "base...HEAD"]).code, 1);
+
+newRepo();
+write("b.txt", "x\n"); write(`pic-${ID}.png`, Buffer.from([137, 80, 0, 1])); write(`${ID}/empty.txt`, ""); write(`z ${ID} é.txt`, `${IP}\n`);
+git("mv", "old.txt", `kept_${ID}.txt`);
+git("add", "-A");
+const names = places => places.map(l => l.replace(/^commit \w+, /, "")).filter(l => l.startsWith("the name of"));
+r = run(["--staged"]);
+check("names of pictures, of empty and of renamed files", names(r.places).length, 4);
+const listed = git("diff", "--cached", "--name-only", "-z").split("\0");
+check("the number leads to the file", names(r.places).every(l => listed[Number(/file (\d+) in/.exec(l)[1]) - 1].includes(ID)), true);
+check("a find inside such a file", r.places.filter(l => /^file \d+ in ".*", line 1: a private address$/.test(l)).length, 1);
+commit(); r = run(["--range", "base..HEAD"]);
+check("the same in a commit", [names(r.places).length, r.places.filter(l => /, line 1: a private address$/.test(l)).length], [4, 1]);
+check("a renamed file's old lines aren't new", r.places.some(l => /, line \d+: a Discord id/.test(l)), false);
+
+// A merge: the other branch has a detail already.
+newRepo();
+git("checkout", "-q", "-b", "theirs"); write("theirs.txt", `${ID}\n`); write("a.txt", `one\ntwo\nthree\n${WIN}\n`); commit();
+git("checkout", "-q", "-b", "work", "base"); write("mine.txt", "x\n"); commit();
+git("merge", "-q", "--no-commit", "--no-ff", "theirs");
+r = run(["--staged"]);
+check("a merge isn't stopped by what is there already", [r.code, r.places], [0, []]);
+write("a.txt", `one\ntwo\nthree\n${WIN}\n${IP}\n`); write(`new-${ID}.txt`, "");
+git("add", "-A");
+check("but by what the merge adds itself", run(["--staged"]).places.map(l => l.replace(/ in ".*"/, "")), ["the name of file 2: a Discord id", "a.txt, line 5: a private address"]);
+git("commit", "-q", "-m", "chore: merge"); sha = git("rev-parse", "--short=10", "HEAD");
+r = run(["--range", "theirs..HEAD"]);
+check("the same in a range", [r.places.length, r.places.every(l => l.startsWith(`commit ${sha}, `))], [2, true]);
+
+// The hook, the errors, and a start through a link.
+newRepo();
+const file = path.join(dir, `${NAME}.txt`);
+fs.writeFileSync(file, `Fix ${ID} for ${AT}\n\n# Please enter the message.\n#\tnew file: ${WIN}\n`);
+check("--message finds it", run(["--message", file]).code, 1);
+check("--staged --message too, without git's comments", run(["--staged", "--message", file]).places, ["the commit message: a mail address", "the commit message: a Discord id"]);
+check("the title check doesn't show such a title", [run(["--file", file], TITLE).code, run([`Fix ${ID}`], TITLE).code], [1, 1]);
+commit(`Fix ${ID}`);
+check("nor in a range", run(["--range", "base..HEAD"], TITLE).code, 1);
+check("the private check comes first in the hook", /private-check[\s\S]*&&[\s\S]*commit-title/.test(fs.readFileSync(path.join(TOOLS, "../.githooks/commit-msg"), "utf8").replace(/^#.*$/gm, "")), true);
+const missing = path.join(dir, "gone", NAME), wrong = [["--range", `${NAME}..HEAD`], ["--range", `--${NAME}`], ["--message", missing], ["--staged", "--message", missing], [`--${NAME}`], ["--range"]];
+check("errors have a sentence of their own", wrong.map(a => run(a)).map(e => [e.code, e.text.trim().split("\n").length]), wrong.map(() => [2, 1]));
+check("also those of the title check", [run(["--range", `${NAME}..HEAD`], TITLE).code, run(["--file", missing], TITLE).code], [2, 2]);
+check("outside a repository", run(["--staged"], CHECK, dir).code, 2);
+const link = path.join(dir, "link");
+let linked = true;
+try { fs.symlinkSync(TOOLS, link, "junction"); } catch { linked = false; }
+if (linked) {
+    check("started through a link", run(["--message", file], path.join(link, "private-check.mjs")).code, 1);
+    fs.unlinkSync(link);   // only the link: the temporary folder is removed at the end
+}
+check("no part of a detail is in any output", [leaks, runs > 20], [0, true]);
+done();
