@@ -798,7 +798,7 @@ if [ "$want" != "$(cat "$rt/stamp" 2>/dev/null)" ] || [ ! -f "$rt/libcinder.so" 
    case $? in
       0) ;;
       {relocated}) exec "$0" "$@" ;;   # Phoenix moved: this script was rewritten for it
-      *) notify-send -a Cinder "Cinder could not start" "Trying to open Discord without Cinder. Run cinder --status in a terminal for details." 2>/dev/null
+      *) notify-send -a Cinder "Cinder could not start" "Starting Discord without it. Details: cinder --status" 2>/dev/null
          [ -x "$bin" ] && exec "$bin" "$@"
          exit 1 ;;
    esac
