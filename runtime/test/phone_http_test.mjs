@@ -4,6 +4,8 @@ import { api, http, isOpen, PATH, SECRET, watch } from "./phone_http.mjs";
 import { check, done, ok } from "./harness.mjs";
 import * as routes from "../host/routes.mjs";
 
+// A part of the phone that others build, and that does nothing here.
+const ANY = new Proxy({}, { get: () => () => { } });
 const FEATURES = ["http.block", "http.url", "http.request", "http.response"];
 // A plugin starts when the phone has all it needs; system: {...} stands in for what others build.
 const start = async (server, options = {}) => {
@@ -56,7 +58,7 @@ const message = (id, author, extra) => ({ id: String(id), channel_id: "1", conte
 }
 {   // ---- http.request: RelationshipNotifier only watches ----
     const server = api();
-    const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: {}, navigate: {} } });
+    const p = await start(server, { plugins: ["relationshipNotifier"], system: { toast: ANY, navigate: ANY } });
     const options = { url: "/users/@me/guilds/30", body: { lurking: false }, headers: { Authorization: "SECRET" }, reason: "x" };
     await http(p).del(options);
     ok("Discord's own request goes out as it was", server.sent[0].options === options);
