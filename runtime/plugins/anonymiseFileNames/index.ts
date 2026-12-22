@@ -14,17 +14,13 @@
 import { definePluginSettings } from "@api/Settings";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
+import { endingOf } from "cinder/fileTypes";
 
 const enum Methods {
     Random,
     Consistent,
     Timestamp,
 }
-
-// A file's ending: 1 to 5 letters or digits, or one of a few longer ones (any case), with ".tar" in
-// front kept whole. Anything else after the last dot is part of the name ("Contract v1.2 Anna
-// Svensson"), and a name whose only dot is its first character (".anna") has no ending.
-const extMatcher = /(\.tar)?\.([a-z0-9]{1,5}|torrent|sqlite3?|gradle|config|unitypackage|mcaddon|mcworld|mcpack)$/i;
 
 const settings = definePluginSettings({
     anonymiseByDefault: {
@@ -166,8 +162,7 @@ function either(here: (s: Slot) => boolean, a: any, up: string) {
 
 function anonymise(fileName: string) {
     const spoiler = spoilerOf(fileName), originalFileName = unmarked(fileName);
-    const found = extMatcher.exec(originalFileName);
-    const ext = found?.index ? found[0] : "";   // ".name" is all name
+    const ext = endingOf(originalFileName);   // only what says which kind of file it is
 
     const newFilename = (() => {
         switch (settings.store.method) {
@@ -196,6 +191,13 @@ export default definePlugin({
     // Runs before slow plugins (Translate), and a message is never sent without it where the host
     // can stop it (js/cinder.js "answers that come later").
     protects: "file names",
+    // What it has to protect in a body (js/cinder.js light()): a request without a file name it
+    // would change is never held back for it, failing or cut off (a message without files, an
+    // upload with the setting off).
+    httpGuards: {
+        "POST /channels/:id/attachments": body => !!settings.store.anonymiseByDefault && Array.isArray(body?.files) && body.files.some(f => typeof f?.filename === "string"),
+        "POST /channels/:id/messages": body => Array.isArray(body?.attachments) && body.attachments.some(a => a?.filename),
+    },
 
     httpRequest: {
         "POST /channels/:id/attachments"(body, { path }) {

@@ -534,6 +534,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   `req` is `{ method, path, route, status, askedPath }`; for a GET, `path` ends with its query
   (`/gifs/search?q=cat&media_format=mp4&locale=en-US`), which Cinder reads from where Phoenix
   keeps it. Return a new body to replace it. Phoenix waits for the handler, so no I/O in it.
+- `httpGuards: { "POST /channels/:id/messages"(body, req) { return body.attachments?.length > 0; } }`
+  (Cinder only, for a plugin with `protects`): whether a request body has anything for it to
+  protect. Return `false` and the request isn't held back for it when its handler fails, runs out
+  of time or the plugin isn't running; anything else (or no guard) counts as something to protect.
 - `httpBlock: { "POST /channels/:id/typing"(req) { return true; } }` (Cinder only): return
   `true` to stop a request before it is sent. It never completes (as if the network hung), so
   block only requests nothing waits on (typing, telemetry). `req` is `{ method, path, route }`.

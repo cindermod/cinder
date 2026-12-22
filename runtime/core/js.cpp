@@ -34,6 +34,7 @@ bool modal_request_close(const std::string& key);   // ui/modal.cpp
 void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
+#include "core/http_guard.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
 // The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
@@ -282,7 +283,11 @@ std::string call_cinder(const char* fn, std::initializer_list<std::string> args,
         log_exception(fn);
         if (threw) *threw = true;
     } else if (!JS_IsUndefined(r) && !JS_IsNull(r)) {
-        if (const char* s = JS_ToCString(g_ctx, r)) { out = s; JS_FreeCString(g_ctx, s); }
+        // (its whole length: a NUL inside doesn't cut it short; one that can't be read counts as
+        // failed, not as an empty answer: cinder_js_http then sends its fallback)
+        size_t n = 0;
+        if (const char* s = JS_ToCStringLen(g_ctx, &n, r)) { out.assign(s, n); JS_FreeCString(g_ctx, s); }
+        else { log_exception(fn); if (threw) *threw = true; }
     }
     for (JSValue& v : argv) JS_FreeValue(g_ctx, v);
     JS_FreeValue(g_ctx, r); JS_FreeValue(g_ctx, f); JS_FreeValue(g_ctx, cinder); JS_FreeValue(g_ctx, global);
@@ -332,6 +337,22 @@ JSValue n_log(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     std::string level = argc > 0 ? arg_str(ctx, argv[0]) : "log";
     std::string text = argc > 1 ? arg_str(ctx, argv[1]) : "";
     vp_log("js %s: %s", level.c_str(), text.c_str());
+    return JS_UNDEFINED;
+}
+// __native.httpFallback(body): see cinder_js_http. Outside one, nothing. Per thread (JS runs on the
+// thread that holds the JS lock): each request's call has its own.
+thread_local std::string* g_http_fallback = nullptr;
+JSValue n_http_fallback(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    if (g_http_fallback && argc > 0) *g_http_fallback = arg_str(ctx, argv[0]);
+    return JS_UNDEFINED;
+}
+// __native.httpGuarded(json): the request routes a protecting plugin is on for (js/cinder.js
+// noteGuarded; core/http_guard.h). Set from JS and read in cinder_js_http, both with the JS lock held.
+std::unordered_map<std::string, std::string> g_http_guarded;
+JSValue n_http_guarded(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    bool ok = false;
+    auto next = http_guard_parse(argc > 0 ? arg_str(ctx, argv[0]) : std::string(), &ok);
+    if (ok) g_http_guarded = std::move(next);   // (unreadable: kept as it was)
     return JS_UNDEFINED;
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
@@ -941,7 +962,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
@@ -1367,7 +1388,7 @@ bool cinder_js_init(const std::filesystem::path& user_dir) {
     JsScope js(10000);
 
     // Core modules that must run even if no plugin imports them (the stores listen to the gateway).
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\"; import \"cinder/fallbackNames\";";
     if (!eval_entry("js/boot.js", boot)) vp_log("js: stores failed to load");
 
     int loaded = 0, failed = 0;
@@ -1763,7 +1784,22 @@ std::string cinder_js_http(const std::string& key, const std::string& path, int 
                            const std::string& asked) {
     if (!cinder_js_wants(key)) return {};
     JsScope js(150);   // runs on Phoenix's HTTP task: keep it short
-    return call_cinder("http", {key, path, std::to_string(status), body, asked});
+    // Cut off by its time budget, or failed in cinder.js: what cinder.js said holds by then
+    // (__native.httpFallback: refused while a protecting plugin is due, else what those left),
+    // never the body as it came once a protecting plugin changed it. Under the JS lock.
+    std::string fallback = http_guard_default(g_http_guarded, key, body);   // (until cinder.js says one)
+    std::string* outer = g_http_fallback;
+    g_http_fallback = &fallback;
+    bool threw = false;
+    std::string out = call_cinder("http", {key, path, std::to_string(status), body, asked}, &threw);
+    g_http_fallback = outer;
+    if (threw && !fallback.empty()) {
+        vp_log("http %s: cut off or failed; sent as the protecting plugins left it (or refused)", key.c_str());
+        // (a refused message says why, from the JS thread, once this call is through)
+        if (fallback == "{}") post([key] { call_cinder("httpCutOff", {key}); });
+        return fallback;
+    }
+    return out;
 }
 
 // Outgoing gateway command (op) to the main gateway: new frame text, or "" to send it as is.
