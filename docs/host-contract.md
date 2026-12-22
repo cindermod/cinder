@@ -186,7 +186,7 @@ A call to a missing function does nothing, returns the "didn't work" value of th
 - A custom status is never asked about and never hidden.
 - Each change of the settings has a number, and so has each answer. The newest settings win: an answer with an older number is thrown away, and an activity that went and came back is asked about again.
 - Discord connects before Cinder is ready. While a plugin that hides activities is on in the saved settings, no activity goes out until it has been asked, only the status and the custom status.
-- In doubt nothing more is shown, for a user who hides something. After 5 seconds without a good answer, what has none goes out as Discord has it, with a line in Cinder's log. What a plugin has hidden stays hidden.
+- Without a good answer an activity isn't shown, for as long as it takes. After 5 seconds the plugin's page says "Cinder isn't answering, activities are held back", and Cinder's log has a line. The user's way out is switching the plugin off. The client looks at the saved settings for that itself, so it works also when the runtime doesn't answer.
 - If such a plugin is off after a crash, activities stay out until the user decides about it, whatever other plugins say.
 
 **Requests on phones** (`http.*`, `rest`)

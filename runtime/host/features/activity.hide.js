@@ -6,14 +6,14 @@
 // To the client:   wanted(on, number)   whether any plugin hides something, and the number of the settings this is about.
 //                                       Always said once, and again whenever a setting changes while one does
 // From the client: hides([{ type, application_id, name }, ...])   -> { number, hides: [true, false, ...] or null } in the same order
-//                  late()               no good answer came for 5 seconds, so Discord's own list went out
+//                  late(true or false)  no good answer for 5 seconds, so activities are held back; or there is one again
 //
 // Each change of the settings, and each plugin that starts or stops, makes the number one higher. It begins with the
 // time, so that it is also higher after the runtime was started again.
 export default host => {
     const C = () => globalThis.__cinder;
     const plugins = () => (C()?.plugins ?? []).filter(p => p.started && typeof p.hidesActivity === "function");
-    let number = Date.now(), about, sent;
+    let number = Date.now(), about, sent, slow = false;
     function now() {
         const on = plugins(), text = JSON.stringify([globalThis.__native.settingsGen(), on.map(p => p.name)]);
         if (text !== about) { about = text; number++; }
@@ -30,9 +30,14 @@ export default host => {
     return {
         connected: tell,
         again: tell,
-        disconnected() { sent = undefined; },
+        disconnected() { sent = undefined; slow = false; },
+        // For the plugin's page.
+        notes: name => slow && plugins().some(p => p.name === name) ? ["Cinder isn't answering, activities are held back"] : [],
         from: {
-            late() { host.log("warn", "Cinder didn't answer for 5 seconds, so your activities were shown as Discord has them"); },
+            late(on) {
+                slow = on === true;
+                if (slow) host.log("warn", "no answer about activities for 5 seconds, so they are held back");
+            },
             hides(list) {
                 const on = now();
                 // Nobody to ask: they are starting or stopping. wanted() follows.

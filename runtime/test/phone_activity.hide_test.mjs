@@ -140,9 +140,21 @@ const names = l => l.map(a => a.name);
     x.set(news);
     check("no answer: still nothing goes out, also nothing new", x.wire.every(w => w.join() === "Custom Status"), true);
     p.discord.fire(4999);
-    check("not before 5 seconds", names(x.sent.activities), ["Custom Status"]);
+    check("5 seconds aren't over", p.reports.includes("activity-late"), false);
+    for (let i = 0; i < 10; i++) p.discord.fire(5000);
+    check("nor after them, for as long as it takes, and it is counted once", [names(x.sent.activities), p.reports.filter(w => w === "activity-late").length], [["Custom Status"], 1]);
+    p.setPlugin("IgnoreActivities", false);
     p.discord.fire(5000);
-    check("then Discord's own, the very same, and it is counted", [x.sent.activities === news, p.reports.includes("activity-late")], [true, true]);
+    check("the way out works without the runtime: the plugin is switched off", x.sent.activities === news, true);
+    p.setPlugin("IgnoreActivities", true);
+    x.set([STATUS, WATCH, GAME]);
+    check("switched on again, still without the runtime: held back again", names(x.sent.activities), ["Custom Status"]);
+    p.setPlugin("IgnoreActivities", false);
+    for (let i = 0; i < 2; i++) p.discord.fire(5000);
+    check("and off", names(x.sent.activities), ["Custom Status", "Film", "Chess"]);
+    const sofar = x.wire.length;
+    for (let i = 0; i < 3; i++) p.discord.fire(5000);
+    check("and then it is over", x.wire.length, sofar);
 
     let say;
     ({ p, x } = await early(["ignoreActivities"], {}, { bridge: { ...dead.bridge, receive: f => { say = f; } } }));
@@ -156,11 +168,12 @@ const names = l => l.map(a => a.name);
     p.discord.fire(5000);
     await p.next();
     check("a line in Cinder's log, without what it is", p.log.filter(l => /5 seconds/.test(l)).map(l => [l.startsWith("warn"), /Chess|Spotify/.test(l)]), [[true, false]]);
+    check("the plugin's page says it, and no other one", [p.status("IgnoreActivities").notes.at(-1), p.status("IgnoreActivities").notes.length], ["Cinder isn't answering, activities are held back", 2]);
     waiting.f("activity.hide", "wanted", "[true]");
     globalThis.__link.send = (session, id, name, args) => { waiting.f(id, name, args); };
     p.discord.fire(500);
     await p.next();
-    check("whatever comes later still counts: no hidden game without an answer that says so", x.wire.at(-1), ["Custom Status", "Chess", "Spotify"]);
+    check("without an answer nothing goes out, also now", x.wire.at(-1), ["Custom Status"]);
 
     ({ p, x } = await early(["ignoreActivities"], { IgnoreActivities: { ignorePlaying: true } }, { crashed: ["IgnoreActivities"] }));
     p.discord.fire(5000);
@@ -195,9 +208,8 @@ const names = l => l.map(a => a.name);
         x.set(list);
         await p.next();
         const before = names(x.sent.activities);
-        p.discord.fire(5000);
-        await p.next();
-        check(`${what} from the runtime: not shown, and after 5 seconds Discord's own, unchanged`, [before, x.sent.activities === list, p.reports.includes("activity-late")], [["Custom Status"], true, true]);
+        for (let i = 0; i < 4; i++) { p.discord.fire(5000); await p.next(); }
+        check(`${what} from the runtime: not shown, for as long as it takes`, [before, names(x.sent.activities), p.reports.includes("activity-late")], [["Custom Status"], ["Custom Status"], true]);
     }
     {
         const { p, x } = await start(["gameActivityToggle"], { GameActivityToggle: { showCurrentGame: false } }), { from } = p.host;
@@ -205,12 +217,11 @@ const names = l => l.map(a => a.name);
         x.set([STATUS, GAME, WATCH]);
         await p.next();
         for (let i = 0; i < 4; i++) { p.discord.fire(5000); await p.next(); }
-        check("no answer about a film: it is shown after 5 seconds, the hidden game never", x.wire.at(-1), ["Custom Status", "Film"]);
-        check("one line about it, not one every 5 seconds", p.log.filter(l => /5 seconds/.test(l)).length, 1);
+        check("no answer about a film: it is held back, and so is the hidden game", x.wire.at(-1), ["Custom Status"]);
+        check("one line about it, not one every 5 seconds, and one on its page", [p.log.filter(l => /5 seconds/.test(l)).length, p.status("GameActivityToggle").notes.at(-1)], [1, "Cinder isn't answering, activities are held back"]);
         p.host.from = from;
-        p.discord.fire(5000);
-        await p.next();
-        check("answers again: the same, and nothing is left of it", [x.wire.at(-1), x.sent.activities.length], [["Custom Status", "Film"], 2]);
+        for (let i = 0; i < 2; i++) { p.discord.fire(5000); await p.next(); }
+        check("answers again: the film is shown, and the line is gone", [x.wire.at(-1), p.status("GameActivityToggle").notes.length], [["Custom Status", "Film"], 1]);
     }
 }
 {   // ---- the newest settings win, whatever comes when (#337, the reviewer's three cases) ----
@@ -279,7 +290,8 @@ const names = l => l.map(a => a.name);
 }
 {   // ---- at random: settings, plugins and activities change while messages are on their way ----
     // What the runtime says arrives late and in any order, and an answer sometimes never. Every list that goes out is
-    // checked: what is new in it must be allowed by settings that arrived and are no older than the newest ones announced.
+    // checked: what is new in it must be allowed by settings that arrived and are no older than the newest ones
+    // announced, or both plugins are off.
     const SEEDS = Number(process.env.SEEDS ?? 12), STEPS = 150, wrong = [];
     let lists = 0, kept = 0;
     for (let seed = 1; seed <= SEEDS && !wrong.length; seed++) {
@@ -307,7 +319,7 @@ const names = l => l.map(a => a.name);
                 const i = all.indexOf(a);
                 if (i <= at) wrong.push([seed, "not Discord's own, in its order", a.name]);
                 at = i;
-                if (!before.some(b => b.name === a.name && b.type === a.type) && !sets.some(set => may(a, set))) wrong.push([seed, "shown although it is hidden", a.name, sets]);
+                if (!before.some(b => b.name === a.name && b.type === a.type) && !(sets.some(set => may(a, set)) || !now.toggle && !now.ignore)) wrong.push([seed, "shown although it is hidden", a.name, sets]);
             }
             if (activities.length < all.length) kept++;
             before = activities;
@@ -323,7 +335,7 @@ const names = l => l.map(a => a.name);
             else if (what < 6) x.set([STATUS, ["Chess", "Go", "Pong"].filter(() => random(3) === 0).map(name => ({ type: 0, name })), random(2) ? [{ type: 2, name: "Spotify" }] : []].flat());
             else if (what < 9 && way.length) await arrive(random(way.length));
             else if (what === 9) { const i = way.findIndex(m => m[2] === ":asked"); if (i >= 0) way.splice(i, 1); }
-            else if (what === 10) p.discord.fire(500);
+            else if (what === 10) p.discord.fire(random(4) ? 500 : 5000);
             else { p.tick(100); await p.settle(); }
         }
         // Everything arrives, and nothing changes any more.
