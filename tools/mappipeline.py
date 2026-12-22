@@ -196,8 +196,10 @@ def write_index(out):
         if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
             continue
         maps.append(mappublish.index_entry(fn, m, path))
-    with open(os.path.join(out, INDEX), "w", encoding="utf-8", newline="\n") as f:
+    path = os.path.join(out, INDEX)
+    with open(path + ".part", "w", encoding="utf-8", newline="\n") as f:
         f.write(json.dumps({"format": 1, "maps": maps}, indent=1) + "\n")
+    os.replace(path + ".part", path)
     return maps
 
 

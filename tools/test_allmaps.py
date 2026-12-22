@@ -46,7 +46,7 @@ class World:
     """A run's stand-ins: scan(t) gives the worker's answer for a target."""
 
     def __init__(self, tmp_path, monkeypatch, builds, scan=None, hosted=None, down=()):
-        self.root, self.feed, self.scans, self.log = str(tmp_path / "root"), Feed(builds, down), [], []
+        self.path, self.root, self.feed, self.scans, self.log = tmp_path / "root", str(tmp_path / "root"), Feed(builds, down), [], []
         self.scan, self.hosted, self.finders = scan or (lambda t: {"found": a_map(t)}), hosted or {}, "finders 1"
         for p in am.mapplatforms.PLATFORMS.values():
             monkeypatch.setattr(type(p), "finders", lambda _p: self.finders)
@@ -143,7 +143,7 @@ def test_a_failure_stops_nothing_and_is_not_repeated_until_the_finders_change(tm
     assert code == 1 and w.scans == [] and "not tried again" in r["targets"][1]["why"]
     w.scan, w.finders = (lambda t: {"found": a_map(t)}), "finders 2"
     code, r = w.run(*only)
-    assert code == 0 and w.maps("experimental") == [] and len(w.maps()) == 3
+    assert code == 0 and len(w.maps()) == 3
 
 
 def test_what_can_pass_by_itself_is_tried_again(tmp_path, monkeypatch):
@@ -207,31 +207,94 @@ def test_make_runs_the_worker_and_cleans_up(tmp_path):
         os.makedirs(spec["out"])
         path = os.path.join(spec["out"], "m.json")
         json.dump(a_map(t), open(path, "w"))
-        json.dump({"map": path, "phases": {"scan": 2}}, open(spec["answer"], "w"))
+        json.dump({"map": path, "phases": {"scan": 2}}, open(os.path.join(spec["job"], "answer.json"), "w"))
         return 0, 123
     a = am.make(t, root, args, download, works)
     assert a["found"]["discord"]["build"] == "2.0.9" and a["peak_mb"] == 123 and a["phases"]["scan"] == 2
-    assert "longer than 1 minutes" in am.make(t, root, args, download, lambda *x: (None, 5))["error"]
-    assert "exit code 9" in am.make(t, root, args, download, lambda *x: (9, 5))["error"]
+    assert os.listdir(root.downloads) == []                    # not needed any more
+    a = am.make(t, root, args, download, lambda *x: (None, 5))
+    assert "longer than 1 minutes" in a["error"] and a["again"]
+    assert os.listdir(root.downloads) == ["stable-win-x64-2.0.9.distro"]        # the next run wants it
+
+    def dies(cmd, log, timeout):
+        spec = json.load(open(cmd[-1]))
+        os.makedirs(spec["stock"])
+        open(os.path.join(spec["stock"], "Discord.exe"), "wb").close()
+        log.write(b"half a sentence")
+        return 9, 5
+    assert "exit code 9" in am.make(t, root, args, download, dies)["error"]
+    assert open(os.path.join(root.logs, "stable-win-x64-2.0.9.log")).read() == "half a sentence"
 
     def cut(b, folder):
         raise ConnectionError("cut off")
     a = am.make(t, root, args, cut, works)
     assert a["again"] and "cut off" in a["error"]
-    assert os.listdir(root.work) == ["downloads"]
-    # a download that was cut off stays while its build is wanted
-    for fn in ("stable-win-x64-2.0.9.distro.part", "stable-win-x64-2.0.8.distro", "stable-win-x64-2.0.8.distro.part"):
-        open(os.path.join(root.downloads, fn), "wb").close()
-    os.makedirs(os.path.join(root.work, "left-over"))
-    root.clean({"stable-win-x64-2.0.9"}, False)
-    assert os.listdir(root.work) == ["downloads"]
-    assert sorted(os.listdir(root.downloads)) == ["stable-win-x64-2.0.9.distro", "stable-win-x64-2.0.9.distro.part"]
+    assert sorted(os.listdir(root.work)) == ["downloads", "made.json"]
+    # a file with our download's name that isn't ours costs this target, not the file
+    root.clean()
+    theirs = os.path.join(root.downloads, "stable-win-x64-2.0.9.distro.part")
+    open(theirs, "w").close()
+    assert "didn't make it" in am.make(t, root, args, download, works)["error"] and os.path.exists(theirs)
+
+
+def test_foreign_files_survive_whole_runs(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
+    only = ("--channels", "stable", "--platforms", "win", "--arches", "x64")
+    w.run(*only)
+    name, theirs = "stable-win-x64-2.0.9.json", {}
+    for rel in ("notes.txt", "maps/mine.json", "maps/sub/x.txt", "work/unrelated/notes.txt", "work/downloads/readme.txt",
+                "logs/old.log", "replaced/keep.txt", "experimental/" + name, "experimental/x.txt"):
+        path = w.path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"somebody's {rel}")
+        theirs[path] = path.read_text()
+    w.finders, w.scan = "finders 2", lambda t: {"found": a_map(t, CORE)}
+    w.run(*only)
+    assert w.read(name)["symbols"] == CORE and len(w.maps("replaced")) == 2
+    assert {p: p.read_text() for p in theirs} == theirs
+    # something that isn't a map, where the map goes: a copy of it stays
+    (w.path / "maps" / name).write_text("not a map")
+    w.run(*only)
+    assert w.read(name)["symbols"] == CORE
+    assert "not a map" in [(w.path / "replaced" / n).read_text() for n in w.maps("replaced")]
+
+
+def test_a_failed_write_leaves_the_old_map(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
+    only = ("--channels", "stable", "--platforms", "win", "--arches", "x64")
+    w.run(*only)
+    path = w.path / "maps" / "stable-win-x64-2.0.9.json"
+    before = path.read_bytes()
+    w.finders, w.scan, real = "finders 2", lambda t: {"found": a_map(t, CORE)}, os.replace
+
+    def broken(src, dst):
+        if os.path.dirname(dst) == str(path.parent):
+            raise OSError("disk full")
+        return real(src, dst)
+    monkeypatch.setattr(os, "replace", broken)
+    code, r = w.run(*only)
+    assert code == 1 and r["targets"][0]["result"] == "failed" and "disk full" in r["targets"][0]["why"]
+    assert path.read_bytes() == before and [n for n in w.maps() if n.startswith(".new")] == []
+    monkeypatch.setattr(os, "replace", real)
+    assert w.run(*only)[0] == 0 and path.read_bytes() != before          # and the next run tries again
+
+
+def test_check_writes_nothing(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
+    w.run("check", "--channels", "stable")
+    assert not w.path.exists()
+    (tmp_path / "root").mkdir()
+    (tmp_path / "root" / "x.txt").write_text("x")
+    for cmd in ("check", "run"):
+        with pytest.raises(am.NotOurs):
+            w.run(cmd) if cmd == "check" else w.run()
+    assert os.listdir(tmp_path / "root") == ["x.txt"]
 
 
 def test_worker_answers_for_a_scan_that_fails(tmp_path, monkeypatch):
-    spec = {"platform": "win", "arch": "x64", "name": "n", "distro": str(tmp_path / "d"), "stock": str(tmp_path / "s"),
-            "keep": True, "channel": "stable", "cinder_min": "1", "out": str(tmp_path / "o"),
-            "scratch": str(tmp_path / "scan"), "answer": str(tmp_path / "answer.json")}
+    spec = {"platform": "win", "arch": "x64", "name": "n", "distro": str(tmp_path / "d"), "stock": str(tmp_path / "stock"),
+            "channel": "stable", "cinder_min": "1", "out": str(tmp_path / "out"), "scratch": str(tmp_path / "scan"),
+            "job": str(tmp_path)}
     (tmp_path / "spec.json").write_text(json.dumps(spec))
     win = type(am.mapplatforms.PLATFORMS["win"])
     monkeypatch.setattr(win, "available", lambda self: (True, ""))
@@ -246,6 +309,7 @@ def test_worker_answers_for_a_scan_that_fails(tmp_path, monkeypatch):
     assert am.main(["_worker", str(tmp_path / "spec.json")]) == 0
     a = json.loads((tmp_path / "answer.json").read_text())
     assert a["reasons"] == [["symbol:x", "expected 1, found 2"]] and a["again"] is False
+    assert sorted(json.loads((tmp_path / "made.json").read_text())["files"]) == ["answer.json", "scan/phoenix-2.0.9/build.json", "spec.json"]
 
     def full(*a, **kw):
         raise OSError("disk full")
@@ -264,9 +328,12 @@ def test_a_second_look_sees_each_target_before_its_map_is_put_away(tmp_path, mon
 
 
 def test_the_root_and_the_lock(tmp_path, monkeypatch, capsys):
-    with pytest.raises(ValueError):
+    with pytest.raises(am.NotOurs):
         am.Root(os.path.join(am.mapplatforms.REPO, "maps"))
     assert am.main(["--root", os.path.join(am.mapplatforms.REPO, "maps")]) == 4
+    (tmp_path / "theirs").mkdir()
+    (tmp_path / "theirs" / "x.txt").write_text("x")
+    assert am.main(["--root", str(tmp_path / "theirs")]) == 4 and os.listdir(tmp_path / "theirs") == ["x.txt"]
     monkeypatch.setattr(am, "run", lambda args: (0, {}))
     root = tmp_path / "r"
     assert am.main(["--root", str(root)]) == 0 and not (root / "job.lock").exists()

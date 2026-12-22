@@ -44,17 +44,22 @@ Phones aren't in the table yet. They need another kind of check.
 
 ## Where everything is
 
-In one folder, `cinder-maps` in your home folder, or `--root DIR`. It can't be inside the repository.
+In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 
 | | |
 | --- | --- |
 | `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json` |
 | `experimental/` | maps that failed the static check |
-| `replaced/` | maps that a newer one took the place of |
+| `replaced/` | a copy of every map that a newer one took the place of |
 | `report.md`, `report.json` | the last run |
 | `logs/` | the last scan of each build |
 | `work/` | downloads and scans; emptied as it goes |
 | `state.json` | which finders each build was scanned with, and what it cost |
+
+**It never touches other files.** The folder must be new or empty. The tool puts a marker (`.cinder-maps.json`) in it, and stops with a sentence when a folder has something in it and no marker. Your home folder, a drive's root, the repository, system folders, and Discord's and Cinder's folders are always refused.
+- It deletes only downloads and scan files that it wrote down when it made them (`work/made.json`), and only while they are unchanged. Anything else stays, also in `work/`, and also after a crash.
+- It doesn't follow links or junctions.
+- A new map is written completely before it replaces one.
 
 **The maps are unsigned.** Inimi signs all of them at once, with one password:
 
