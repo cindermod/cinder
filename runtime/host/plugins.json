@@ -56,6 +56,9 @@
   "protects": {
    "name": "AnonymiseFileNames",
    "what": "file names",
+   "words": [
+    "file names"
+   ],
    "message.send": [
     "POST /channels/:id/messages"
    ],
@@ -389,6 +392,9 @@
   "protects": {
    "name": "GameActivityToggle",
    "what": "what you are doing",
+   "words": [
+    "what you are doing"
+   ],
    "activity.hide": [
     "activities"
    ]
@@ -455,6 +461,9 @@
   "protects": {
    "name": "IgnoreActivities",
    "what": "what you are doing",
+   "words": [
+    "what you are doing"
+   ],
    "activity.hide": [
     "activities"
    ]
@@ -700,7 +709,10 @@
   "android": "same",
   "protects": {
    "name": "NoTrack",
-   "what": "your activity from Discord's analytics",
+   "what": "tracking",
+   "words": [
+    "tracking"
+   ],
    "http.block": [
     "POST /science"
    ],
@@ -1072,7 +1084,10 @@
   "android": "same",
   "protects": {
    "name": "SilentTyping",
-   "what": "that you are typing",
+   "what": "typing",
+   "words": [
+    "typing"
+   ],
    "http.block": [
     "POST /channels/:id/typing"
    ]
@@ -1315,6 +1330,7 @@
    "gateway.events"
   ],
   "also": [
+   "redraw",
    "notify"
   ],
   "android": "same"
