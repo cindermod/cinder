@@ -96,6 +96,7 @@ function ask(guildId: string) {
             title="Pause invites"
             subtitle={`Pause all invites to "${name}"? Nobody can join with an invite until they are turned on again in Discord's own server settings.`}
             confirmText="Pause Invites"
+            cancelWhileConfirming   // disableInvites asks Discord first, and stops when the question is gone
             onConfirm={() => disableInvites(q)}
         />
     ), { modalKey: q.key, onCloseCallback: () => drop(q) });
