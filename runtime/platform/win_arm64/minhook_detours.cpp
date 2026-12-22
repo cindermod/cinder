@@ -115,18 +115,27 @@ bool executable(void* p) {
 }
 
 // Every other thread of the process, opened for Detours to suspend and fix up during a commit.
-std::vector<HANDLE> other_threads() {
+// At most kMaxThreads: a process with more fails the hook (too_many) instead of stopping them all,
+// since every hook stops every thread and its cost grows with their number.
+constexpr size_t kMaxThreads = 4096;
+std::vector<HANDLE> other_threads(bool* too_many) {
     std::vector<HANDLE> out;
+    *too_many = false;
     HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
     if (snap == INVALID_HANDLE_VALUE) return out;
     THREADENTRY32 te{sizeof te};
     DWORD pid = GetCurrentProcessId(), me = GetCurrentThreadId();
     for (BOOL ok = Thread32First(snap, &te); ok; ok = Thread32Next(snap, &te)) {
         if (te.th32OwnerProcessID != pid || te.th32ThreadID == me) continue;
+        if (out.size() == kMaxThreads) { *too_many = true; break; }
         HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_SET_CONTEXT, FALSE, te.th32ThreadID);
         if (h) out.push_back(h);
     }
     CloseHandle(snap);
+    if (*too_many) {
+        for (HANDLE h : out) CloseHandle(h);
+        out.clear();
+    }
     return out;
 }
 
@@ -160,7 +169,9 @@ MH_STATUS transact(Hook& h, bool attach) {
     constexpr int kTries = 3;
     LONG err = NO_ERROR;
     for (int attempt = 0; attempt < kTries; attempt++) {
-        std::vector<HANDLE> threads = other_threads();
+        bool too_many = false;
+        std::vector<HANDLE> threads = other_threads(&too_many);
+        if (too_many) return MH_ERROR_MEMORY_ALLOC;   // nothing stopped or changed; the caller logs it
         std::vector<HANDLE> held;
         held.reserve(threads.size());
         HANDLE heap = GetProcessHeap();
