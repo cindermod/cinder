@@ -416,7 +416,7 @@ def setup_logging(path=None):
     os.makedirs(os.path.dirname(path), exist_ok=True)
     log.setLevel(logging.INFO)
     h = logging.handlers.RotatingFileHandler(path, maxBytes=1_000_000, backupCount=1, encoding="utf-8")
-    h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+    h.setFormatter(buildinfo.LogFormatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(h)
     if sys.stderr is not None:  # None under pythonw
         log.addHandler(logging.StreamHandler(sys.stderr))

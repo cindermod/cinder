@@ -4,7 +4,7 @@ Only temp dirs and fake files; the real patcher is never run (run_patcher is
 replaced). Run with `python -m pytest launcher/tests` or, without pytest,
 `python launcher/tests/test_launcher.py`.
 """
-import hashlib, json, os, sys, time, unittest
+import hashlib, io, json, os, sys, time, unittest
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -1096,6 +1096,38 @@ def test_expand_brotli_bad_args_never_launch(tmp_path):
     launch.assert_not_called()
     logs.assert_not_called()
     assert not os.path.exists(tmp_path / "out")
+
+
+def test_the_log_has_no_user_name_link_or_id(tmp_path):
+    """launcher.log is shared when somebody asks for help (buildinfo.clean_log)."""
+    import logging
+    for text, want in ((r"starting C:\Users\SECRET\AppData\Local\Cinder\app\Discord.exe", r"starting C:\Users\~\AppData\Local\Cinder\app\Discord.exe"),
+                       (r"No such file: 'c:\\users\\SECRET NAME (1)\\x'", r"No such file: 'c:\\users\\~\\x'"),
+                       ("C:/Users/SECRET NAME/x", "C:/Users/~/x"),
+                       ("run: /home/SECRET/.local/bin/cinder in /Users/SECRET now", "run: /home/~/.local/bin/cinder in /Users/~ now"),
+                       ("Discord.exe --url -- discord://-/invite/SECRET", "Discord.exe --url -- discord://..."),
+                       ("user 80351110224678912", "user :id"),
+                       ("https://github.com/cindermod/cinder/releases 2.0.101321 1734567890.12345678901234567 sha256 0f3a",) * 2):
+        assert buildinfo.clean_log(text) == want
+    path = str(tmp_path / "launcher.log")
+    before = list(cinder.log.handlers)
+    try:
+        cinder.setup_logging(path)
+        try:
+            open("/home/SECRET/nothing/here")
+        except OSError:
+            cinder.log.error("failed: %s", cinder.traceback.format_exc())
+        cinder.log.info("building %s", r"C:\Users\SECRET\x")
+    finally:
+        for h in [h for h in cinder.log.handlers if h not in before]:
+            cinder.log.removeHandler(h)
+            if isinstance(h, logging.FileHandler):
+                h.close()
+    text = open(path, encoding="utf-8").read()
+    assert "SECRET" not in text and "/home/~/nothing/here" in text and r"C:\Users\~\x" in text
+    out = io.StringIO()
+    print("cinder: missing /home/SECRET/x", file=buildinfo.CleanStream(out))
+    assert out.getvalue() == "cinder: missing /home/~/x\n"
 
 
 if __name__ == "__main__":  # minimal runner when pytest is not installed

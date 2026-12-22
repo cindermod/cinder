@@ -180,6 +180,9 @@ function Log-Keep-Path {
     return Join-Path $script:CinderHome 'install.log'
 }
 
+# A line of the log without the user's name in its paths: people share it when they ask for help.
+function Clean-Log([string]$Text) { return $Text -replace '(?i)(\\Users\\+)[^\\/:"<>|]+', '$1~' }
+
 function Keep-Log([string]$Result) {
     if (-not $script:LogPath -or -not (Test-Path -LiteralPath $script:LogPath)) { return }
     $keep = Log-Keep-Path
@@ -190,7 +193,7 @@ function Keep-Log([string]$Result) {
             if (-not (Test-Path -LiteralPath $script:CinderHome)) { New-Item -ItemType Directory -Force -Path $script:CinderHome | Out-Null }
             if ((Test-Path -LiteralPath $keep) -and (Get-Item -LiteralPath $keep).Length -gt 1MB) { Move-Item -LiteralPath $keep "$keep.1" -Force }
             $head = "===== $(Get-Date -Format s)  install.ps1 $($script:RunArgs)  ($Result)"
-            Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8)) -Encoding UTF8
+            Add-Content -LiteralPath $keep -Value (@('', $head) + @(Get-Content -LiteralPath $script:LogPath -Encoding UTF8) | ForEach-Object { Clean-Log $_ }) -Encoding UTF8
         }
         if ($Result -ne 'ok') { W "  log: $keep" 'DarkGray' }
     } catch { }

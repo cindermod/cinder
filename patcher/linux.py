@@ -1396,6 +1396,8 @@ def main():
     if a.update:
         return update(root)
 
+    if sys.stderr and not sys.stderr.isatty():   # it goes into launcher.log (write_launcher)
+        sys.stderr = buildinfo.CleanStream(sys.stderr)
     conf = load_conf(root)
     phoenix, how = choose_phoenix(a.phoenix, root)
     runtime = a.runtime or conf.get("runtime") or default_runtime()

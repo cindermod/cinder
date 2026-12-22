@@ -176,6 +176,9 @@ kill_tree() {
    return 0
 }
 
+# The log on stdin without the user's name in its paths: people share it when they ask for help.
+clean_log() { sed -e 's#/home/[^/: ]*#/home/~#g' -e 's#/Users/[^/: ]*#/Users/~#g'; }
+
 # Every run's log goes on the end of install.log in the state folder, under a header line
 # (install.log.1 holds the older runs once it passes 1 MB). A finished uninstall took install.log
 # away with the rest and adds nothing. A dry run keeps only its own log, in the temp folder.
@@ -191,7 +194,7 @@ keep_run_log() {
    kept=$state_dir/install.log
    if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ]; then mv -f "$kept" "$kept.1"; fi
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
-   { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } >>"$kept" 2>/dev/null
+   { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log >>"$kept" 2>/dev/null
    return 0
 }
 

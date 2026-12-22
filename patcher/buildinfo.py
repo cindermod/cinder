@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import hashlib, json, os, re, sys
+import hashlib, json, logging, os, re, sys
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
@@ -21,6 +21,41 @@ DEFAULT_RUNTIME = (os.path.join(os.path.dirname(sys.executable), "vpcore.dll") i
 # installer/build.py bundles exactly these (as data, for this hash) into Cinder.exe.
 PATCHER_FILES = ("phxpatch.py", "update.py", "native_patterns.py", "fields.py", "native_fields.py", "cinder_symbols.py",
                  "anchor_rules.py", "native_anchors.py")
+
+# What never goes into a log, because people share it when they ask for help: the user's name in a path, what a
+# discord:// link opens, and ids. The same for the runtime's log: runtime/core/log_clean.h.
+_PRIVATE = [(re.compile(p), r) for p, r in (
+    (r'(?i)(\\users\\+)[^\\/:"<>|\r\n]+', r"\1~"),
+    (r'(:/Users/)[^\\/:"<>|\r\n]+', r"\1~"),   # C:/Users/John Smith; no spaces on a Mac or Linux
+    (r'(/Users/|/home/)[^\\/:"<>|\s]+', r"\1~"),
+    (r"""(discord://)[^\s"'<>)]+""", r"\1..."),
+    (r"(?<![\d.])[1-9]\d{15,}", ":id"),
+)]
+
+
+def clean_log(text):
+    for pattern, to in _PRIVATE:
+        text = pattern.sub(to, text)
+    return text
+
+
+class LogFormatter(logging.Formatter):
+    def format(self, record):
+        return clean_log(super().format(record))   # with the traceback
+
+
+class CleanStream:
+    """A stream whose text goes into a log (linux.py's stderr when the launcher runs it)."""
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        self._stream.write(clean_log(text))
+        return len(text)
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
 
 _VERSION_RE = re.compile(r"phoenix-(\d+)\.(\d+)\.(\d+)")
 
