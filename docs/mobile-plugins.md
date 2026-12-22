@@ -20,8 +20,8 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | | Plugins |
 | --- | --- |
 | Works from the same file as on desktop | 61 |
-| Works, with a part of its own for phones | 17 |
-| Waits for something | 21 |
+| Works, with a part of its own for phones | 18 |
+| Waits for something | 20 |
 | Left out on purpose | 5 |
 | Makes no sense on a phone, or can’t be there | 15 |
 
@@ -36,7 +36,6 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 | HideMedia | `gateway.rewrite` `gateway.inject` |
 | iLoveSpam | `gateway.rewrite` |
 | MessageClickActions | `gateway.inject` |
-| MessageLogger | `gateway.rewrite` `hook.deletedLook` its own C++ (entries, guardOutgoing, toggleHighlight, clearHistory, historyIds, remember, ownDelete) |
 | NoBlockedMessages | `gateway.rewrite` |
 | NoMaskedUrlPaste | `hook.pasteLink` |
 | OnePingPerDM | `gateway.rewrite` |
@@ -71,31 +70,31 @@ What Discord’s React Native client on iOS has now, counted from the files in t
 
 | Host function | Needed by | Better with | Size | Where in the React Native client |
 | --- | --- | --- | --- | --- |
-| `gateway.events` | 56 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
-| `menu.message` | 24 | 0 | M | LongPressMessageActionSheet: long press on a message. |
+| `gateway.events` | 55 | 0 | M | modules/gateway: where the socket hands over a decoded dispatch. |
+| `menu.message` | 23 | 1 | M | LongPressMessageActionSheet: long press on a message. |
 | `rest` | 22 | 0 | S | Discord’s HTTP module. |
 | `toast` | 19 | 0 | S | design/components/Toast/toastUtils.shared.tsx: showToast({ text, variant }). |
 | `choices` | 16 | 0 | S | No hook of its own: lib/choices.js keeps the values, and each hook.* that has a choice reads them. |
-| `http.response` | 12 | 0 | M | Discord’s HTTP module. |
-| `modal` | 10 | 3 | M | No hook. A sheet of our own, drawn as settings.component is. |
+| `http.response` | 11 | 0 | M | Discord’s HTTP module. |
 | `gateway.inject` | 10 | 1 | M | lib/ChannelMessages: Discord’s list of messages, without its dispatcher, which would also save the message and mark it as read. |
+| `modal` | 9 | 4 | M | No hook. A sheet of our own, drawn as settings.component is. |
 | `clipboard` | 9 | 1 | S | No hook. The system clipboard, or utils/ClipboardUtils. |
 | `fetch` | 9 | 0 | S | No hook. The system’s HTTP client. |
-| `gateway.rewrite` | 8 | 0 | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. |
-| `menu.user` | 7 | 1 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `message.send` | 7 | 1 | S | In place: MessageActionCreators.sendMessage and editMessage. |
+| `gateway.rewrite` | 7 | 0 | S | The same place as gateway.events, before the hand-over. Which events and fields: runtime/host/changes.json. |
 | `navigate` | 7 | 0 | S | modules/routing/router_utils.transitionTo, showUserProfileActionSheet, and SelectedChannelStore for the open channel. |
+| `menu.user` | 6 | 2 | M | UserProfileOverflowMenu (the “...” of a profile), and ChannelLongPressActionSheet for a private chat. |
 | `settings.component` | 6 | 1 | M | No hook. The element tree drawn in Cinder’s own screen. |
-| `http.request` | 5 | 0 | M | Discord’s HTTP module. |
 | `slot.chatbar` | 4 | 3 | M | ChatInputActions, right of Discord’s own buttons, with Discord’s ChatInputActionButton. |
 | `commands` | 4 | 1 | M | ApplicationCommandBuiltIns.getBuiltInCommands: among Discord’s own commands. Typed ones: ChatInputSendUtils. |
-| `menu.channel` | 4 | 1 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `menu.guild` | 4 | 1 | S | GuildActionSheetActions, the groups of GuildActionSheet. |
+| `http.request` | 4 | 0 | M | Discord’s HTTP module. |
 | `links` | 4 | 0 | S | Discord’s own links: its router and its in-app browser, never the system. Others: the system, or modules/links/handleURL. |
 | `text.messageHeader` | 4 | 0 | M | modules/messages/native/renderer/MessageWithContent.tsx, generateMessageRowData: a row is a native view that gets data. The time is a text there, so only text can follow it. Drawn again the way modules/messages/native/hooks/useRelativeTimestampUpdates.tsx does. |
+| `menu.channel` | 3 | 2 | S | ChannelLongPressActionSheet, ThreadLongPressActionSheet, LongPressForumPostActionSheet. |
 | `composer.text` | 3 | 1 | S | useChatInputRefs: the object with which Discord itself reads and changes the box. |
 | `redraw` | 3 | 0 | S | Nothing. The runtime’s half does it alone. |
-| `slot.message` | 2 | 2 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
+| `slot.message` | 2 | 1 | L | modules/messages/native/renderer/MessageWithContent.tsx (rows, as below). Text becomes part of the message's own, a box with a background an embed. Pictures, links and taps on text work; text fields and buttons with a look of their own don't. |
 | `activity.hide` | 2 | 0 | S | stores/SelfPresenceStore.tsx: what is sent, and what your own profile shows. |
 | `files.pick` | 2 | 0 | S | Nothing. The system’s file and photo picker; the messages are in features/files.pick.js. |
 | `http.block` | 2 | 0 | S | Discord’s HTTP module. |
@@ -220,7 +219,7 @@ Their work is done in C++ on desktop, inside one Discord view. The phone client 
 | FavoriteEmojiFirst | AutocompleteUtils, queryEmojiResults: the emoji list while typing “:” | `choices` | Same as on desktop. | same |
 | GifPaste | The GIF picker: the page it opens on, and what a tap on a GIF does | `choices` | Same as on desktop. Only in chats. | same |
 | ImageLink | MarkupParsers: keep the link of a picture | `choices` | Same as on desktop. | same |
-| MessageLogger | How a deleted message looks in its row (colour) | `gateway.rewrite` `http.request` `http.response` `menu.message` `menu.channel` `menu.user` `modal` `gateway.events` | Same as on desktop. | same |
+| MessageLogger | Dispatcher.addInterceptor and ChannelMessages: deleted messages stay in the chat. MessageWithContent: their look, and old versions of edited ones | - | Discord’s side keeps, marks and draws the messages itself, only in memory. No message text goes to the plugins, except the history a tap on “(edited)” opens. | same |
 | NoMaskedUrlPaste | What pasting a link over selected text does | - | Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off. | same |
 | NoPendingCount | MessageRequestsButton and FriendsScreen: how many requests there are | `choices` | Message requests: the number on their button. Friend requests: the line “3 incoming, 1 outgoing”; phones have no badge for them. | same |
 | NoServerEmojis | AutocompleteUtils, queryEmojiResults: the emoji list while typing “:” | `choices` | Same as on desktop. | same |
@@ -291,7 +290,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | FavoriteEmojiFirst | Sorts the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.first`. |
 | GifPaste | Passes “insert” instead of “send” when a GIF is picked. | Yes, as a value: the choice `gifs.tap`. |
 | ImageLink | Answers no to “hide the text that is only this picture’s link”. | Yes, as a value: the choice `messages.imageLink`. |
-| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | Mostly. Everything but the colour can be JavaScript over gateway.rewrite. Its own PR: 1145 lines. |
+| MessageLogger | Keeps messages, turns deletes into marked edits, stores the history, colours the marks. | No. On phones the same work is JavaScript on Discord’s side, so that message texts stay there. |
 | NoMaskedUrlPaste | Answers “not a link” when pasting over a selection. | No. Inside Discord’s editor. |
 | NoPendingCount | Answers 0 for the number of friend requests and takes message requests out of the total. | Yes, as a value: the choice `requests.friendCount`. |
 | NoServerEmojis | Filters the rows of the emoji list while typing. | Yes, as a value: the choice `emojis.shown`. The core would need to know which server an emoji is from, as the C++ is told now. |

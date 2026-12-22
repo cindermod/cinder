@@ -108,6 +108,68 @@ const names = l => l.map(a => a.name);
     await p.set("GameActivityToggle", "showCurrentGame", true);
     check("one of them off", x.wire.at(-1), ["Custom Status", "Chess"]);
 }
+{   // ---- the start: Discord connects before Cinder has said anything ----
+    const early = async (plugins, settings, more = {}) => {
+        const x = makePresence(), system = others(), started = [];
+        delete system["gateway.send"];
+        const p = await startPhone({ plugins, settings, system, ...more, discord: { ...makeDiscord().files, ...x.files,
+            "modules/gateway/LocalPresenceStateManager.tsx": r => { r(STORE); x.connect(); started.push(names(x.store.getActivities())); return {}; } } });
+        p.next = async () => { for (let i = 0; i < 4; i++) { p.tick(100); await p.settle(); } };
+        await p.next();
+        return { p, x, started };
+    };
+    let { p, x, started } = await early(["ignoreActivities"], { IgnoreActivities: { ignorePlaying: true } });
+    check("only the status and the custom status go out, then what isn't hidden", x.wire, [["Custom Status"], ["Custom Status", "Spotify"]]);
+    check("your profile shows the same", [started[0], names(x.store.getActivities())], [["Custom Status"], ["Custom Status", "Spotify"]]);
+    check("the status itself is untouched", [x.sent.status, x.sent.since, x.sent.afk], ["online", 0, false]);
+    const heard = x.changes;
+    p.discord.fire(5000);
+    await p.next();
+    check("ready in time: nothing comes of the 5 seconds", [x.wire.length, x.changes, bad(p)], [2, heard, [[], [], []]]);
+
+    ({ p, x } = await early(["gameActivityToggle"], {}));
+    check("one that is on but hides nothing: the same, then everything", x.wire, [["Custom Status"], ["Custom Status", "Chess", "Spotify"]]);
+    ({ p, x } = await early(["textReplace"], {}));
+    check("neither is on: Discord's own from the first moment, once", [x.wire, x.sent.activities === x.local], [[["Custom Status", "Chess", "Spotify"]], true]);
+
+    // Nothing comes from the runtime.
+    const dead = { bridge: { connect: () => 1, state() { }, from() { }, post() { } } };
+    ({ p, x } = await early(["ignoreActivities"], { IgnoreActivities: { ignorePlaying: true } }, dead));
+    const news = [STATUS, WATCH];
+    x.set(news);
+    check("no answer: still nothing goes out, also nothing new", x.wire.every(w => w.join() === "Custom Status"), true);
+    p.discord.fire(4999);
+    check("not before 5 seconds", names(x.sent.activities), ["Custom Status"]);
+    p.discord.fire(5000);
+    check("then Discord's own, the very same, and it is counted", [x.sent.activities === news, p.reports.includes("activity-late")], [true, true]);
+
+    let say;
+    ({ p, x } = await early(["ignoreActivities"], {}, { bridge: { ...dead.bridge, receive: f => { say = f; } } }));
+    say("activity.hide", "wanted", "[false]");
+    await p.next();
+    check("a plugin that is on but hasn't started yet: still nothing goes out", names(x.sent.activities), ["Custom Status"]);
+
+    // Slow, and then there after all.
+    const waiting = [];
+    ({ p, x } = await early(["ignoreActivities"], { IgnoreActivities: { ignorePlaying: true } }, { bridge: { receive: f => { waiting.f = f; } } }));
+    p.discord.fire(5000);
+    await p.next();
+    check("a line in Cinder's log, without what it is", p.log.filter(l => /5 seconds/.test(l)).map(l => [l.startsWith("warn"), /Chess|Spotify/.test(l)]), [[true, false]]);
+    waiting.f("activity.hide", "wanted", "[true]");
+    globalThis.__link.send = (session, id, name, args) => { waiting.f(id, name, args); };
+    p.discord.fire(500);
+    await p.next();
+    check("whatever comes later still counts: no hidden game without an answer that says so", x.wire.at(-1), ["Custom Status", "Chess", "Spotify"]);
+
+    ({ p, x } = await early(["ignoreActivities"], { IgnoreActivities: { ignorePlaying: true } }, { crashed: ["IgnoreActivities"] }));
+    p.discord.fire(5000);
+    await p.next();
+    check("switched off by a crash: the user never did, so nothing goes out", [p.status("IgnoreActivities").started, x.wire], [false, [["Custom Status"]]]);
+    check("and nobody says that Cinder was too slow", [p.reports.includes("activity-late"), p.log.some(l => /5 seconds/.test(l))], [false, false]);
+    p.setPlugin("IgnoreActivities", false);
+    p.discord.fire(5000);
+    check("until the user switches it off", x.wire.at(-1), ["Custom Status", "Chess", "Spotify"]);
+}
 {   // ---- the host takes away and nothing else, whatever comes back ----
     const { p, x } = await start(["gameActivityToggle"], { GameActivityToggle: { showCurrentGame: false } });
     const own = p.C.plugins.find(q => q.name === "GameActivityToggle"), { hidesActivity } = own;
