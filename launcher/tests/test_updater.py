@@ -925,6 +925,44 @@ def test_repause_leaves_missing_damaged_or_edited_config_alone():
         assert updater.read_json(paths.config) == {"source": "changed", "paused": "2.0.7"}
 
 
+def test_without_a_recovery_record_nothing_is_swapped():
+    """update.json cannot be written (all saves, only the first, only the second), or does not read back."""
+    for which in ("all", "first", "second", "not read back"):
+        h, _ = _staged_home()
+        before = h.state()
+        real, applying, builds, swaps = updater.write_json, [], [], []
+
+        def write(path, value):
+            if path == h.paths.state and "applying" in value:
+                applying.append(value["applying"]["swapped"])
+                if which == "all" or (which == "first" and not value["applying"]["swapped"]) or \
+                        (which == "second" and value["applying"]["swapped"]):
+                    raise OSError(28, "No space left on device")
+                if which == "not read back":
+                    return None
+            elif path == h.paths.state and which == "all":
+                raise OSError(28, "No space left on device")
+            return real(path, value)
+        swap = updater.swap_in
+        with mock.patch.object(updater, "write_json", write), \
+                mock.patch.object(updater, "swap_in", lambda *a, **k: swaps.append(1) or swap(*a, **k)):
+            rc = updater.apply_update(h.paths, "0.15.0", run=lambda c: builds.append(c) or 0, start=h.start, procs={})
+        assert rc == 1 and builds == [] and applying, which
+        assert h.read("app", "Cinder.exe") == b"MZ Cinder old", which
+        assert h.started == [(os.path.join(h.paths.app, "Cinder.exe"), ["--watch"])], which
+        if which == "second":
+            assert swaps == [1] and h.state()["state"] == "staged"
+        else:
+            assert swaps == [] and not os.path.exists(h.paths.prev) and h.state() == before, which
+
+
+def test_a_try_that_cannot_be_counted_is_not_started():
+    h, w = _staged_home()
+    with mock.patch.object(updater, "save_state", lambda paths, st: False):
+        assert h.tick(w, now=h.state()["checked_at"] + 1) is None
+    assert h.started == []
+
+
 def test_a_config_with_a_byte_order_mark_is_unpaused_too():
     h, _ = _staged_home()
     with open(h.paths.config, "w", encoding="utf-8-sig") as f:
@@ -961,7 +999,7 @@ def test_failed_pause_record_stops_before_build():
     h, _ = _staged_home()
     cfg = {"paused": "phoenix-2.0.7"}
     updater.write_json(h.paths.config, cfg)
-    save = updater.save_state
+    save = updater.save_state   # (record_saved goes through it)
     builds = []
 
     def fail_record(paths, st):
