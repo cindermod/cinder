@@ -13,6 +13,7 @@ script=$here/../install.sh
 export CINDER_BASE_URL="$out/release" CINDER_FIXTURES="$out/fixtures" CINDER_TEST_SCAN="$out/scan-detail.txt"
 fail=0
 total=$(head -n 1 "$out/scan-detail.txt" | cut -f2)   # how many functions the fixtures' scan declares
+log_out=$(printf '%s\n' "$out" | sed -e 's!/home/[^/]*!/home/~!g' -e 's!/Users/[^/]*!/Users/~!g')   # as the installer's log has it. private-check: ok, a pattern
 first3=$(head -n 1 "$out/scan-detail.txt" | cut -f3 | awk -F', ' '{ print $1 ", " $2 ", " $3 }')   # its first groups, as the headline lists them
 
 # macOS /bin/sh can keep VAR=value after a function returns. Isolate each override
@@ -27,14 +28,26 @@ with_env() {
    ) || fail=$((fail + 1))
 }
 
-run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...
+# data_of HOME: every folder and file in Cinder's data folder there, the files with their checksum.
+data_of() {
+   for do_d in "$out/$1/.local/share/cinder" "$out/$1/Library/Application Support/Cinder"; do
+      [ -d "$do_d" ] && (cd "$do_d" && { find . ! -type f; find . -type f -exec cksum {} +; } | LC_ALL=C sort)
+   done
+   return 0
+}
+
+run() {   # NAME OS ARCH HOME EXPECTED_EXIT ARGS...: a dry run, which leaves the data folder as it was
    name=$1 os=$2 arch=$3 home=$4 want=$5
    shift 5
+   data_of "$home" >"$out/$name.data-before"
    CINDER_TEST_OS=$os CINDER_TEST_ARCH=$arch CINDER_TEST_HOME="$out/$home" \
       sh "$script" --dry-run "$@" >"$out/$name.sh.txt" 2>&1
    rc=$?
    if [ "$rc" = "$want" ]; then printf 'ok    %-26s exit %s\n' "$name" "$rc"
    else printf 'FAIL  %-26s exit %s (want %s), see %s\n' "$name" "$rc" "$want" "$out/$name.sh.txt"; fail=$((fail + 1)); fi
+   data_of "$home" >"$out/$name.data-after"
+   if cmp -s "$out/$name.data-before" "$out/$name.data-after"; then rm -f "$out/$name.data-before" "$out/$name.data-after"
+   else printf 'FAIL  %-26s changed the data folder: diff %s\n' "$name" "$out/$name.data-before $out/$name.data-after"; fail=$((fail + 1)); fi
 }
 
 run linux-no-phoenix      linux x86_64  home-linux-empty      0 --yes
@@ -78,6 +91,7 @@ has linux-no-phoenix "Cinder works with this version of Discord"
 lacks linux-no-phoenix "optional missing"
 lacks linux-no-phoenix "at 0x"
 has linux-no-phoenix "Discord shows \"No Access\" after you log in"
+has linux-no-phoenix "can put your account at risk"
 lacks linux-no-phoenix "DiscordPhoenixPatcher"
 has linux-no-phoenix "Open Discord from your app menu, as always."
 has linux-no-phoenix "Log in once in Discord's new app"
@@ -122,7 +136,7 @@ lrun() {
 # switch must not leave it behind), and the last install's extras go only once linux.py succeeded.
 lrun linux-repair-log     linux x86_64  home-linux-installed  0 --repair --yes
 has linux-repair-log "--desktop-id com.discord.libdiscord"
-before linux-repair-log "linux.py --install" "would run: rm -f $out/home-linux-installed/.local/bin/discord"
+before linux-repair-log "linux.py --install" "would run: rm -f $log_out/home-linux-installed/.local/bin/discord"
 lrun linux-repair-along   linux x86_64  home-linux-installed  0 --repair --yes --mode alongside
 has linux-repair-along "--desktop-id none"
 
@@ -172,13 +186,38 @@ has linux-paused-check "is supported by Cinder 0.9.0"
 # The update asks first (the release manifest is not signed yet); a dry run says so and goes on.
 has linux-paused-check "would ask: Update Cinder to 0.9.0 for Discord 2.0.20261218000000? (dry run: taking yes)"
 before linux-paused-check "would ask: Update Cinder" "Updating Cinder"
-before linux-paused-check "would save" "would run: rm -f $out/home-linux-paused/.local/share/cinder/paused"
+before linux-paused-check "would save" "would run: rm -f $log_out/home-linux-paused/.local/share/cinder/paused"
+# A release install that updates itself (app/patcher/linux_update.py): from the launcher (--gui)
+# install.sh never installs; the launcher's updater does (docs/updater.md, Linux). This Cinder
+# (0.8.1) supports the build (the release says 0.8.0 or newer): the pause goes, nothing is asked.
+for su in home-linux-paused-su home-linux-paused-su-old; do
+   rm -rf "$out/$su" && cp -R "$out/home-linux-paused" "$out/$su"
+   mkdir -p "$out/$su/.local/share/cinder/app/patcher" && printf '' >"$out/$su/.local/share/cinder/app/patcher/linux_update.py"
+done
+lrun linux-selfupdate-gui linux x86_64 home-linux-paused-su 0 --check-update --gui --verbose
+has linux-selfupdate-gui "the launcher's updater installs it"
+lacks linux-selfupdate-gui "Updating Cinder"
+has linux-selfupdate-gui "would run: rm -f $log_out/home-linux-paused-su/.local/share/cinder/paused"
+lacks linux-selfupdate-gui "update-request.json"
+# A Cinder older than the build needs (0.7.0 < 0.8.0): paused for it, and the updater is asked.
+sed 's/^version=.*/version=0.7.0+old/' "$out/home-linux-paused-su-old/.local/share/cinder/install.conf" >"$out/su.conf" &&
+   mv "$out/su.conf" "$out/home-linux-paused-su-old/.local/share/cinder/install.conf"
+lrun linux-selfupdate-old linux x86_64 home-linux-paused-su-old 0 --check-update --gui --verbose
+has linux-selfupdate-old "paused until the launcher's updater installs it"
+has linux-selfupdate-old "would write $log_out/home-linux-paused-su-old/.local/share/cinder/update-request.json"
+# for that release and exactly its build (the updater installs no other one with this request)
+has linux-selfupdate-old '"action": "install", "at": '
+has linux-selfupdate-old '"version": "0.9.0", "build": "0.9.0+fake"}'
+# asked first (the manifest is not signed yet; a dry run takes yes)
+has linux-selfupdate-old "would ask: Update Cinder to 0.9.0 for Discord"
+before linux-selfupdate-old "would ask: Update Cinder to 0.9.0" "asking the updater:"
+lacks linux-selfupdate-old "Updating Cinder"
 # The pause is the `paused` file alone (the launcher reads it at every start); install.conf no longer
 # carries a copy, and the line older scripts wrote is not what tells (home-linux-paused-file has none).
 lrun linux-paused-file    linux x86_64  home-linux-paused-file 0 --check-update --verbose
 has linux-paused-file "paused for     Discord 2.0.20261218000000"
-has linux-paused-file "would run: rm -f $out/home-linux-paused-file/.local/share/cinder/paused"
-before linux-paused-file "would save" "would run: rm -f $out/home-linux-paused-file/.local/share/cinder/paused"
+has linux-paused-file "would run: rm -f $log_out/home-linux-paused-file/.local/share/cinder/paused"
+before linux-paused-file "would save" "would run: rm -f $log_out/home-linux-paused-file/.local/share/cinder/paused"
 for pf_run in linux-paused-check linux-paused-file; do
    if grep "would set in" "$out/$pf_run.sh.txt" | grep -q " paused "; then
       printf 'FAIL  %-26s writes paused into install.conf\n' "$pf_run"; fail=$((fail + 1))
