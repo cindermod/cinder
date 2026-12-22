@@ -374,6 +374,32 @@ def run_main(*argv):
         sys.argv, os.execvpe = saved_argv, saved_exec
 
 
+def test_status_and_doctor_run_to_the_end():
+    """Nothing else runs `cinder --doctor` here: a name left over from the Python scanner's packages
+    made it end in a NameError on every install."""
+    def printed(option):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            assert run_main(option) == 0
+        return out.getvalue()
+
+    running = linux.discord_running
+    linux.discord_running = lambda phoenix: False   # it reads /proc, which macOS and Windows lack
+    try:
+        for checkout in (True, False):
+            with temp_home() as h:
+                fake_install(h, checkout)
+                assert h.root in printed("--status")
+                out = printed("--doctor")
+                assert "ok    the scanner: " in out and f"ok    Discord (Phoenix): {h.home}" in out, out
+        with temp_home() as h:   # nothing installed: it says what is missing
+            linux.REPO = os.path.join(h.home, "nowhere")
+            out = printed("--doctor")
+            assert "MISS  the scanner: cinder-scan (reinstall Cinder)" in out and "MISS  Discord (Phoenix)" in out, out
+    finally:
+        linux.discord_running = running
+
+
 def test_uninstall_hands_off_to_the_one_line_installer():
     """`cinder --uninstall` of a script install is install.sh --uninstall: it alone knows the Phoenix
     it downloaded (install.conf), which linux.py's own uninstall would leave behind with no record."""
@@ -402,12 +428,6 @@ def test_uninstall_of_a_checkout_names_the_phoenix_it_leaves():
             assert run_main("--uninstall") == 0
         assert px in err.getvalue() and os.path.isdir(px)
 
-if __name__ == "__main__":
-    for name, fn in list(globals().items()):
-        if name.startswith("test_"):
-            fn()
-            print("ok", name)
-
 
 def test_private_directory_and_settings():
     if os.name != "posix":
@@ -428,3 +448,10 @@ def test_private_directory_and_settings():
         else:
             raise AssertionError("accepted a shared override")
         assert os.stat(custom).st_mode & 0o777 == 0o755
+
+
+if __name__ == "__main__":
+    for name, fn in list(globals().items()):
+        if name.startswith("test_"):
+            fn()
+            print("ok", name)

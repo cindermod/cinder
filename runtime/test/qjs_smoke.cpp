@@ -152,7 +152,7 @@ int main(int argc, char** argv) {
     JS_FreeValue(ctx, r);
 
     // Same boot modules as core/js.cpp.
-    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\";";
+    const char* boot = "import \"cinder/collate\"; import \"cinder/url\"; import \"cinder/stores\"; import \"cinder/ui\"; import \"@api/MessageEvents\"; import \"@api/MessageAccessories\"; import \"@api/ChatButtons\"; import \"cinder/welcome\";";
     std::string e = eval_module(ctx, "js/boot.js", boot);
     if (!e.empty()) { printf("FAIL js/boot.js: %s\n", e.c_str()); failed++; }
 

@@ -425,7 +425,9 @@ def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
         d = paths.stage("0.15.0")
         os.makedirs(os.path.join(d, "app"))
         open(os.path.join(d, "app", "Cinder.exe"), "w").close()
-        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0"})
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0+old"})
+        assert cinder.idle(0.3, step=0.1) is None                # another build than update.json's: not that stage
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0"})
         assert cinder.idle(10, step=0.1) == "restart"
         cinder.updater.write_json(paths.request, {"action": "check"})
         assert cinder.idle(10, step=0.1) == "request"
@@ -735,6 +737,14 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
 def test_watch_builds_a_new_discord_build_in_a_child(tmp_path):
     calls = _watch(tmp_path, [0], 1)
     assert len(calls) == 1 and "--build-only" in calls[0]
+
+
+def test_watch_looks_for_a_refreshed_map_only_when_the_build_is_current(tmp_path):
+    seen = []
+    with mock.patch.object(cinder, "refresh_map", lambda a, name: seen.append(name)):
+        assert len(_watch(tmp_path, [0], 1)) == 1 and seen == []               # a build to make: nothing else
+        with mock.patch.object(cinder, "check_build", lambda *a, **k: None):
+            assert _watch(tmp_path, [], 2) == [] and len(seen) == 2 and seen[0].startswith("phoenix-")
 
 
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
@@ -1154,3 +1164,26 @@ def test_use_channel_moves_the_launcher_files():
         cinder.use_channel("stable")
     assert cinder.CINDER_HOME == os.path.join(cinder.LOCAL, "Cinder") and cinder.LNK_NAME == "Cinder"
     assert cinder.DISCORD_SOURCE == buildinfo.DEFAULT_SOURCE
+
+
+def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_path):
+    # updater.tick's ask() while Cinder is paused: a window on its own thread; Yes is an "install"
+    # request naming the release and Discord build shown, No writes nothing (the release manifest
+    # is not signed yet).
+    home = str(tmp_path / "home")
+    os.makedirs(home)
+    request = os.path.join(home, "update-request.json")
+    for answer, want in ((cinder.IDYES, "install"), (7, None)):   # 7: IDNO
+        boxes = []
+        with mock.patch.object(cinder, "CINDER_HOME", home), \
+                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append((text, flags)) or answer), \
+                mock.patch.object(cinder.threading, "Thread", lambda target, **k: mock.Mock(start=target)):
+            cinder.ask_paused_update({"version": "0.15.0", "build": "0.15.0+def", "discord": "2.0.7"})
+        assert len(boxes) == 1 and "0.15.0 (build 0.15.0+def)" in boxes[0][0] and "2.0.7" in boxes[0][0]
+        assert boxes[0][1] & cinder.MB_YESNO and boxes[0][1] & cinder.MB_DEFBUTTON2   # No is the default
+        got = json.load(open(request)) if os.path.exists(request) else {}
+        assert got.get("action") == want
+        if want:   # the yes names what was shown: tick counts it only for that release and build
+            assert (got["version"], got["build"], got["discord"]) == ("0.15.0", "0.15.0+def", "2.0.7")
+        if os.path.exists(request):
+            os.remove(request)
