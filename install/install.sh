@@ -2668,8 +2668,9 @@ remove_owned_phoenix() {
 remove_installer_files() {
    # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras,
    # with this script and install.conf, which the next try needs)
+   # (the ones with .new and .tmp: written beside a file and renamed over it, left when that was cut short)
    # (this script last: a second try starts from it)
-   for f in paused install.log progress-detail.txt install.conf install.sh; do
+   for f in paused install.log progress-detail.txt install.conf.new install.conf.tmp install.sh.tmp installer-undo.new install.conf install.sh; do
       case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
       # (a folder of that name is not the installer's)
       if [ -f "$state_dir/$f" ] || [ -L "$state_dir/$f" ]; then act rm -f "$state_dir/$f" || { fail_step; return 1; }; fi

@@ -1,11 +1,13 @@
 """Check the actual Next.js output, including page anchors and repository links."""
 from html.parser import HTMLParser
+import json
 from urllib.parse import urlsplit, unquote
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 OUTPUT = HERE / 'out'
+DISCORD = json.loads((HERE / 'components/links.json').read_text(encoding='utf-8'))['discord']
 
 
 class PreviewCheck(HTMLParser):
@@ -59,9 +61,14 @@ def check_preview():
         if not {system, system + '-primary', system + '-other'} <= pages['install.html'].ids:
             raise ValueError(f'Missing installer options for {system}')
     for name, page in pages.items():
+        # The header and the footer each have one.
+        if page.links.count(('a', 'href', DISCORD)) < 2:
+            raise ValueError(f'{name}: missing Discord link')
         for tag, attr, link in page.links:
             target = urlsplit(link)
             if tag == 'a' and attr == 'href':
+                if link == DISCORD:
+                    continue
                 if name == 'admin.html' and link == '/api/auth/login':
                     continue
                 if target.scheme == 'mailto' and target.path == 'security@inimi.dev':

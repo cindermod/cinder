@@ -1,6 +1,8 @@
 'use client';
 import { useSite } from './Site';
 import { usePathname } from 'next/navigation';
+import DiscordIcon from './DiscordIcon';
+import links from './links.json';
 
 export default function Navigation() {
   const { hiddenNav, hiddenPages } = useSite();
@@ -49,6 +51,10 @@ export default function Navigation() {
             About
           </a>
         )}
+        <a className="discord-link" href={links.discord}>
+          <DiscordIcon />
+          <span>Discord</span>
+        </a>
         {!hidden.has('install') && (
           <a className="install-link" href="/install" aria-current={current('/install')}>
             Install

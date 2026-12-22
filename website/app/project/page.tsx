@@ -1,5 +1,6 @@
 import { SiteText } from '../../components/Site';
 import Enhancements from '../../components/Enhancements';
+import links from '../../components/links.json';
 import content from '../../generated/content.json';
 
 export const metadata = { title: 'About Cinder' };
@@ -144,10 +145,10 @@ export default function About() {
             You can{' '}
             <a href="https://github.com/cindermod/cinder">browse the source</a> or{' '}
             <a href="https://github.com/cindermod/cinder/issues/new">report a non-security bug</a> on
-            GitHub.
+            GitHub. For questions and ideas, <a href={links.discord}>join our Discord server</a>.
           </p>
           <p id="safety">
-            Keep security issues private. <a href="/security#report">Contact the security team</a> to
+            Keep security issues private and out of the Discord server. <a href="/security#report">Contact the security team</a> to
             report a vulnerability.
           </p>
         </section>

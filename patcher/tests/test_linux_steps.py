@@ -3,6 +3,7 @@
 After each failure all of the user's own files still exist whole, at their place or in backup/, with their modes;
 "uninstalled" is only said when that is so; and the next uninstall finishes. Temp folders only.
 """
+import keep_in_folder  # noqa: F401  (first: the code under test works out its paths when imported)
 import contextlib, io, os, re, stat, sys
 from unittest import mock
 
@@ -18,7 +19,7 @@ def own_files():
     return {**OWN, **{f".local/share/applications/{n}": (f"[Desktop Entry]\nName=mine {n}\n", 0o600) for n in linux.desktop_files({})}}
 
 
-def setup(h):
+def users_files(h):
     for path, (text, mode) in own_files().items():
         t.write(os.path.join(h.home, path), text, mode)
 
@@ -125,12 +126,12 @@ def test_every_step_of_an_install():
     def scenario(h):
         with contextlib.redirect_stderr(io.StringIO()):
             install(h)
-    every_step(setup, scenario, after)
+    every_step(users_files, scenario, after)
 
 
 def test_every_step_of_an_uninstall():
     def before(h):
-        setup(h)
+        users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
             install(h)
 
@@ -181,7 +182,7 @@ def test_a_name_from_mktemp_is_known_too():
     ours = ["runtime/say.aB3xYz", ".log.aB3xYz", *(f".{n}.aB3xYz" for n in beside)]
     theirs = [".log.my notes", ".log.aB3xYz.txt", "runtime/say.hello"]
     with t.temp_home() as h:
-        setup(h)
+        users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
             install(h)
         for name in ours + theirs:
@@ -210,7 +211,7 @@ def test_only_names_that_are_exactly_cinders_are_deleted():
               "launcher.log.mine", "install.log.mine")
     for purge in (False, True):
         with t.temp_home() as h:
-            setup(h)
+            users_files(h)
             with contextlib.redirect_stderr(io.StringIO()):
                 install(h)
             for name in ours + data + theirs:
@@ -249,7 +250,7 @@ EMPTY = ("app/empty", "app/patcher/empty", "app.old/unrelated/deep", "app.failed
 def test_an_empty_folder_of_the_users_stays():
     """Also in a folder that has one of Cinder's names and nothing of Cinder's in it."""
     with t.temp_home() as h:
-        setup(h)
+        users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
             install(h)
         for name in EMPTY:
@@ -268,7 +269,7 @@ def test_the_last_report_survives_what_it_cannot_read():
     real = os.scandir
     for error, said_so in ((PermissionError(13, "Permission denied"), True), (FileNotFoundError(2, "No such file"), False)):
         with t.temp_home() as h:
-            setup(h)
+            users_files(h)
             with contextlib.redirect_stderr(io.StringIO()):
                 install(h)
             private = os.path.dirname(t.write(os.path.join(h.root, "runtime", "private", "a.txt"), "theirs", 0o644))
@@ -288,7 +289,7 @@ def test_the_last_report_survives_what_it_cannot_read():
 def test_a_file_of_the_users_in_app_or_runtime_stays():
     """In its place, under the folder's own name, whatever step fails; and the log names it."""
     def before(h):
-        setup(h)
+        users_files(h)
         with contextlib.redirect_stderr(io.StringIO()):
             install(h)
         for name in THEIRS:

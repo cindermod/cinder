@@ -179,8 +179,8 @@ export default function Security() {
               <p>
                 Email <a href="mailto:security@inimi.dev?subject=%5BCINDER%5D%20">security@inimi.dev</a>.
                 Start the subject with <code>[CINDER]</code> so the team can find it. Keep details out of
-                public issues. When private reporting is available on GitHub, you can also use Security →
-                Report a vulnerability.
+                public issues and the Discord server. You can also report it privately on GitHub: open the
+                repository’s Security tab and choose Report a vulnerability.
               </p>
               <ul>
                 <li>Describe the problem, its impact and how to reproduce it.</li>
