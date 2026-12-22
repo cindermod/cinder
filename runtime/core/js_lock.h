@@ -246,6 +246,13 @@ unsigned js_feed_ahead(JsLock& lock, JsQueue& q, Run&& run, uint32_t budget_ms =
 // waits near that long. 10 s covers a slow machine's whole startup (Cinder's hooks, then every
 // plugin's start, each with a budget of 3 s), and a plugin that hangs costs at most this once.
 constexpr uint32_t kReadyStartupWaitMs = 10000;
+// The dispatches that carry what is there at sign-in, once per connection: they wait for the plugins'
+// startup. Since 2.0.101989 the server that is open at start comes as INITIAL_GUILD, ahead of a READY
+// without it: rewritten before ShowHiddenChannels had started, it kept its hidden channels out until
+// the next start. Both come on the same task, one after the other. When the first gives up on the
+// startup, the second doesn't wait for it again (JsStartup::give_up), so together they stay far below
+// the heartbeat's 41 s.
+inline bool js_carries_session(const std::string& type) { return type == "READY" || type == "INITIAL_GUILD"; }
 // After that, the lock between two plugins: at most one plugin's start (its 3 s budget), and a bit.
 constexpr uint32_t kReadyLateLockMs = 3500;
 constexpr uint32_t kGatewayReadyBudgetMs = 2000;    // READY's run budget (JsScope)
