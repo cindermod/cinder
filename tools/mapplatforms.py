@@ -15,7 +15,6 @@ import os
 import shutil
 import struct
 import sys
-import tarfile
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PATCHER = os.path.join(REPO, "patcher")
@@ -27,38 +26,124 @@ class NotScannable(Exception):
     """The pipeline can't make maps for this platform or arch yet; str(e) says why."""
 
 
-class _Unbrotli:
-    """A brotli file read as what is inside it, for tarfile's stream mode: the tar (up to 1 GB) is
-    never written to disk, which takes longer than unpacking it."""
+# What a package may unpack to. The largest of Discord's is 1.0 GB from 0.36, with a file of 0.6 GB.
+MAX_UNPACKED = 4 << 30
+MAX_RATIO = 20                   # times its own size
+MAX_FILE = 2 << 30
+MAX_FILES = 100_000
+MAX_NAME = 1 << 12
 
-    def __init__(self, f):
+
+class _Limit:
+    """Counts what comes out of a package of `packed` bytes, and stops it when it is too much. Its
+    headers can say anything, so only what really comes counts."""
+
+    def __init__(self, packed):
+        self.most = self.left = min(MAX_UNPACKED, max(16 << 20, MAX_RATIO * packed))
+        self.files = 0
+
+    def took(self, data):
+        self.left -= len(data)
+        if self.left < 0:
+            raise ValueError(f"the package unpacks to more than {self.most >> 20} MB: refused")
+        return data
+
+    def file(self, size):
+        self.files += 1
+        if self.files > MAX_FILES:
+            raise ValueError(f"the package has more than {MAX_FILES} files: refused")
+        if not 0 <= size <= MAX_FILE:
+            raise ValueError(f"the package has a file of {size} bytes: refused")
+
+
+class _Unbrotli:
+    """A brotli file read as what is inside it, about a megabyte at a time: the tar (up to 1 GB) is
+    never written to disk, which takes longer than unpacking it, nor held in memory."""
+
+    def __init__(self, f, limit):
         import brotli
-        self.f, self.d, self.have = f, brotli.Decompressor(), bytearray()
+        self.f, self.d, self.have, self.limit = f, brotli.Decompressor(), bytearray(), limit
+        if not hasattr(self.d, "can_accept_more_data"):
+            raise RuntimeError("the Python package brotli is too old to unpack safely: 1.2 or newer is needed")
 
     def read(self, n):
         while len(self.have) < n and not self.d.is_finished():
-            chunk = self.f.read(1 << 18)
-            if not chunk:
+            chunk = self.f.read(1 << 18) if self.d.can_accept_more_data() else b""
+            got = self.limit.took(self.d.process(chunk, output_buffer_limit=1 << 20))
+            if not chunk and not got and not self.d.is_finished():      # after the last chunk there is still more to come out
                 raise ValueError("the package ends in the middle")
-            self.have += self.d.process(chunk)
+            self.have += got
         out = bytes(self.have[:n])
         del self.have[:n]
         return out
+
+
+class _Part:
+    """The next `size` bytes of src, as a file."""
+
+    def __init__(self, src, size):
+        self.src, self.left = src, size
+
+    def read(self, n):
+        n = min(n, self.left)
+        got = self.src.read(n)
+        if len(got) < n:
+            raise ValueError("the package ends in the middle")
+        self.left -= n
+        return got
+
+
+def _tar(src, limit):
+    """(name, whether it is a regular file, its content) of each entry of the tar src. Its own small
+    reader: Python's keeps whatever a header asks for in memory. Discord's packages have files and GNU
+    long names; links, folders and devices are passed over, and any other kind of entry is refused."""
+    long_name = None
+    while any(head := src.read(512)):
+        if len(head) < 512:
+            raise ValueError("the package ends in the middle")
+        try:
+            size, checksum = int(head[124:136].strip(b" \0") or b"0", 8), int(head[148:156].strip(b" \0"), 8)
+        except ValueError:
+            raise ValueError("the package has a broken tar header") from None
+        if checksum != sum(head) - sum(head[148:156]) + 8 * 32:
+            raise ValueError("the package has a broken tar header")
+        kind = head[156:157]
+        limit.file(size)
+        body = _Part(src, size)
+        if kind in b"LK":
+            if size > MAX_NAME:
+                raise ValueError(f"the package has a name of {size} bytes: refused")
+            text = body.read(size)
+            if kind == b"L":
+                long_name = text
+        elif kind in b"\x00" b"0123456":
+            name, prefix = head[:100], head[345:500] if head[257:263] == b"ustar\0" else b""
+            name, prefix = (x.split(b"\0")[0] for x in (long_name or name, prefix))
+            long_name = None
+            yield (prefix + b"/" if prefix else b"").decode("utf-8", "surrogateescape") + \
+                name.decode("utf-8", "surrogateescape"), kind in b"\x00" b"0", body
+        else:
+            raise ValueError(f"the package has a tar entry of a kind Discord's don't have ({kind!r}): refused")
+        while body.left:
+            body.read(1 << 20)
+        src.read(-size % 512)
 
 
 def unpack_distro(distro, dest, wants=None, keep=None):
     """Discord's .distro (brotli tar, app under files/) into dest, in Python only (no tar or 7z), on
     any host OS. Only regular files are written (links and devices are skipped), never outside
     dest, and with wants(rel) only the files it accepts (rel: the path under files/, "/"-separated).
-    Returns dest. keep (ownfolder.Unpacked): dest must be new, and the files stay open in keep, so
-    their space can be given back later."""
+    A package that unpacks to too much is refused as soon as it does (_Limit). Returns dest. keep
+    (ownfolder.Unpacked): dest must be new, and the files stay open in keep, so their space can be
+    given back later."""
     tmp = _begin(dest, keep)
-    with open(distro, "rb") as src, tarfile.open(fileobj=_Unbrotli(src), mode="r|", bufsize=1 << 20) as t:
-        for mem in t:
-            name = mem.name.replace("\\", "/")
+    with open(distro, "rb") as src:
+        limit = _Limit(os.fstat(src.fileno()).st_size)
+        for name, regular, body in _tar(_Unbrotli(src, limit), limit):
+            name = name.replace("\\", "/")
             while name.startswith("./"):
                 name = name[2:]
-            if not name.startswith("files/") or not mem.isfile():
+            if not name.startswith("files/") or not regular:
                 continue
             rel = name[len("files/"):]
             parts = rel.split("/")
@@ -66,8 +151,7 @@ def unpack_distro(distro, dest, wants=None, keep=None):
                 continue
             if wants and not wants(rel):
                 continue
-            with t.extractfile(mem) as fin:
-                _write(os.path.join(tmp, *parts), fin, keep)
+            _write(os.path.join(tmp, *parts), body, keep)
     return _finish(tmp, dest, keep)
 
 
@@ -99,13 +183,26 @@ def _finish(tmp, dest, keep):
     return dest
 
 
+class _Counted:
+    """The file src, with what is read from it counted in limit."""
+
+    def __init__(self, src, limit):
+        self.src, self.limit = src, limit
+
+    def read(self, n):
+        return self.limit.took(self.src.read(n))
+
+
 def unpack_zip(archive, dest, wants, keep=None):
     """The files wants(rel) accepts from a zip (an IPA or APK) into dest, in Python only: regular
-    files only, never outside dest. Returns dest. keep: as for unpack_distro."""
+    files only, never outside dest, and not more than _Limit allows. Returns dest. keep: as for
+    unpack_distro."""
     import zipfile
     tmp = _begin(dest, keep)
+    limit = _Limit(os.path.getsize(archive))
     with zipfile.ZipFile(archive) as z:
         for zi in z.infolist():
+            limit.file(zi.file_size)
             rel = zi.filename.replace("\\", "/")
             parts = rel.split("/")
             mode = (zi.external_attr >> 16) & 0o170000
@@ -113,8 +210,10 @@ def unpack_zip(archive, dest, wants, keep=None):
                 continue
             if not rel or ".." in parts or "" in parts or ":" in rel or not wants(rel):
                 continue
+            if zi.compress_type not in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED):    # the ones read a bit at a time
+                raise ValueError(f"{rel}: packed in a way apps aren't: refused")
             with z.open(zi) as fin:
-                _write(os.path.join(tmp, *parts), fin, keep)
+                _write(os.path.join(tmp, *parts), _Counted(fin, limit), keep)
     return _finish(tmp, dest, keep)
 
 

@@ -13,6 +13,11 @@ are listed in "skipped". With --state, the file is updated after the run. With -
 build's full.distro is downloaded to DIR/<channel>-<platform>-<arch>-<build>.distro and checked
 against package_sha256 (a mismatch deletes the file and fails the run).
 
+What a manifest says is checked before anybody uses it (check): the build number, the sha256, a
+sensible size, and an address of Discord's package servers. Every request and every redirect goes to
+those servers over https, or to none. A manifest longer than 1 MB is refused, and so is a package
+that goes on after its size.
+
 Pure stdlib. Part of the prebuilt patch-map pipeline (docs/patch-maps.md, issue #173).
 """
 import argparse
@@ -20,6 +25,7 @@ import hashlib
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -30,6 +36,33 @@ CHANNELS = ("stable", "ptb", "canary")
 PLATFORMS = ("win", "linux", "osx")
 ARCHES = ("x64", "arm64")
 USER_AGENT = "cinder-manifest-poller"
+FEED_HOST = r"updates\.discord\.com"
+PACKAGE_HOST = r"[a-z0-9-]+\.dl2\.discordapp\.net"    # stable., ptb., canary.: not media.discordapp.net, which has users' files
+MAX_MANIFEST = 1 << 20           # bytes; one is about 600
+MAX_PACKAGE = 1 << 30            # bytes; the largest is about 360 MB
+
+
+class Refused(ValueError):
+    """Discord's feed or a server sent something this tool doesn't use; str(e) says what."""
+
+
+def allowed(url, host):
+    """Whether url is a plain https address on a host the pattern `host` fits."""
+    return isinstance(url, str) and re.fullmatch(rf"https://{host}(?::443)?/[!-\[\]-~]*", url) is not None
+
+
+def check(build):
+    """The build record as it is, or Refused. It becomes file names and requests: nothing in it is
+    believed before this."""
+    if not re.fullmatch(r"[0-9]{1,9}(?:\.[0-9]{1,9}){1,3}", str(build["build"])):
+        raise Refused(f"a strange build number: {str(build['build'])[:60]!r}")
+    if not allowed(build["url"], PACKAGE_HOST):
+        raise Refused(f"not an address of Discord's package servers: {str(build['url'])[:200]!r}")
+    if not re.fullmatch(r"[0-9a-fA-F]{64}", str(build["package_sha256"])):
+        raise Refused("a package without a sha256")
+    if type(build["size"]) is not int or not 0 < build["size"] <= MAX_PACKAGE:
+        raise Refused(f"a strange package size: {str(build['size'])[:60]}")
+    return build
 
 
 def version_of(host_version):
@@ -40,21 +73,21 @@ def version_of(host_version):
 
 
 def parse_manifest(channel, platform, arch, manifest):
-    """One build record from a manifest document."""
+    """One build record from a manifest document. Raises Refused when check does."""
     full = manifest["full"]
     deltas = []
     for d in manifest.get("deltas") or []:
         url = d.get("url", "")
         frm = url.rsplit("/from/", 1)[1] if "/from/" in url else None
         deltas.append({"from": frm, "package_sha256": d.get("package_sha256"), "size": d.get("package_size"), "url": url})
-    return {
+    return check({
         "channel": channel, "platform": platform, "arch": arch,
         "build": version_of(full["host_version"]),
         "package_sha256": full["package_sha256"],
         "size": full.get("package_size"),
         "url": full["url"],
         "deltas": deltas,
-    }
+    })
 
 
 def key_of(build):
@@ -63,10 +96,35 @@ def key_of(build):
     return f"{build['channel']}/{build['platform']}/{build['arch']}/{build['build']}/{build['package_sha256']}"
 
 
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """Follows a redirect only to where the request itself could have gone."""
+
+    def __init__(self, host):
+        self.host = host
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        if not allowed(newurl, self.host):
+            raise Refused(f"{req.full_url} redirects to {newurl[:200]!r}, which isn't Discord's: not followed")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _ask(req, host, timeout):
+    if not allowed(req.full_url, host):
+        raise Refused(f"not an address of Discord's: {req.full_url[:200]!r}")
+    return urllib.request.build_opener(_Redirects(host)).open(req, timeout=timeout)
+
+
 def fetch_json(url, timeout=30):
+    """One of Discord's manifests."""
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
-        return json.load(r)
+    with _ask(req, FEED_HOST, timeout) as r:
+        text = r.read(MAX_MANIFEST + 1)
+    if len(text) > MAX_MANIFEST:
+        raise Refused("a manifest of more than 1 MB")
+    try:
+        return json.loads(text)
+    except RecursionError:
+        raise Refused("a manifest nested too deep") from None
 
 
 def poll(channels=CHANNELS, platforms=PLATFORMS, arches=ARCHES, fetch=fetch_json):
@@ -80,7 +138,7 @@ def poll(channels=CHANNELS, platforms=PLATFORMS, arches=ARCHES, fetch=fetch_json
                     builds.append(parse_manifest(channel, platform, arch, fetch(url)))
                 except urllib.error.HTTPError as e:
                     skipped.append({"channel": channel, "platform": platform, "arch": arch, "http": e.code})
-                except (KeyError, TypeError, ValueError) as e:
+                except (KeyError, TypeError, ValueError, AttributeError) as e:
                     skipped.append({"channel": channel, "platform": platform, "arch": arch, "error": f"bad manifest: {e}"})
     return builds, skipped
 
@@ -111,7 +169,7 @@ def mark_new(builds, state):
 
 
 def _open(req):
-    return urllib.request.urlopen(req, timeout=60)        # a silent connection ends, and is resumed
+    return _ask(req, PACKAGE_HOST, 60)                    # a silent connection ends, and is resumed
 
 
 def _hash_into(h, path):
@@ -132,12 +190,13 @@ def download(build, out_dir, opener=_open, tries=4, wait=time.sleep):
 
     What is there already in <name>.distro.part (a download that was cut off, now or in an earlier
     run) is continued with a Range request. A lost connection is tried again, `tries` times in all.
-    A file that doesn't have the manifest's sha256 is deleted: a continued one is then fetched once
-    more from the start (it may have begun with another package of the same build number), a whole
-    one raises ValueError."""
+    A file that doesn't have the manifest's sha256 is deleted, and so is one that goes on after the
+    manifest's size: a continued one is then fetched once more from the start (it may have begun with
+    another package of the same build number), a whole one raises ValueError."""
     os.makedirs(out_dir, exist_ok=True)
     path = os.path.join(out_dir, f"{build['channel']}-{build['platform']}-{build['arch']}-{build['build']}.distro")
     part, size, want = path + ".part", build.get("size"), build["package_sha256"].lower()
+    most = min(size or MAX_PACKAGE, MAX_PACKAGE)
     left = tries
     while True:
         h = hashlib.sha256()
@@ -150,7 +209,7 @@ def download(build, out_dir, opener=_open, tries=4, wait=time.sleep):
                     if have and getattr(r, "status", None) != 206:       # the server sent it all again
                         h, have, continued = hashlib.sha256(), 0, False
                     with open(part, "ab" if have else "wb") as f:
-                        while chunk := r.read(1 << 20):
+                        while have <= most and (chunk := r.read(min(1 << 20, most + 1 - have))):
                             h.update(chunk)
                             f.write(chunk)
                             have += len(chunk)
@@ -166,10 +225,12 @@ def download(build, out_dir, opener=_open, tries=4, wait=time.sleep):
                     raise
                 wait(5 * (tries - left))
                 continue
-        if h.hexdigest() == want:
+        if have <= most and h.hexdigest() == want:
             os.replace(part, path)
             return path
         os.remove(part)
+        if have > most and not continued:
+            raise Refused(f"{build['url']}: longer than the {most} bytes it should have")
         if not continued:
             raise ValueError(f"{build['url']}: sha256 {h.hexdigest()}, the manifest says {build['package_sha256']}")
 

@@ -99,7 +99,7 @@ def test_fetch_unpacks_and_builds():
     with tempfile.TemporaryDirectory() as d:
         src = stock_folder(os.path.join(d, "src"))
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as t:
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
             for rel in ("Discord.exe", "modules/clips/clips.exe"):
                 t.add(os.path.join(src, rel), arcname="files/" + rel)
             t.add(os.path.join(src, "Discord.exe"), arcname="not-the-app.bin")
@@ -258,7 +258,7 @@ def test_win_unpack_in_python_only():
         info.type, info.linkname, info.size = kind, link, (len(data) if kind == tarfile.REGTYPE else 0)
         t.addfile(info, io.BytesIO(data) if kind == tarfile.REGTYPE else None)
 
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         add(t, "files/Discord.exe", b"exe")
         add(t, "./files/modules/discord_clips-0/discord_clips/discord_clips.exe", b"clips")
         add(t, "files/resources/app.pak", b"not needed")
@@ -457,7 +457,7 @@ def test_win_unpack_keeps_the_ptb_and_canary_exe():
     brotli = pytest.importorskip("brotli")
     import mapplatforms as mpl
     buf = io.BytesIO()
-    with tarfile.open(fileobj=buf, mode="w") as t:
+    with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
         for name, data in (("files/DiscordCanary.exe", b"exe"), ("files/discord-packaging.json",
                            b'{"runtime_executable": "DiscordCanary.exe"}'), ("files/DiscordHookHelper.exe", b"no")):
             info = tarfile.TarInfo(name)
@@ -479,7 +479,7 @@ def test_fetch_times_each_phase_and_reuses_kept_downloads():
     with tempfile.TemporaryDirectory() as d:
         src = stock_folder(os.path.join(d, "src"))
         buf = io.BytesIO()
-        with tarfile.open(fileobj=buf, mode="w") as t:
+        with tarfile.open(fileobj=buf, mode="w", format=tarfile.GNU_FORMAT) as t:
             t.add(os.path.join(src, "Discord.exe"), arcname="files/Discord.exe")
         packed = brotli.compress(buf.getvalue())
         build = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.101989",

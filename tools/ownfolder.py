@@ -60,6 +60,27 @@ def really_in(path, folder):
     return not is_link(path) and os.path.normcase(os.path.realpath(path)) == here and _within(here, os.path.normcase(folder))
 
 
+def hide(value, root):
+    """value (text, or lists and dicts with text) for a file that gets passed on: "<root>" for the
+    tool's folder, "<cinder>" for this repo and "~" for the home folder, which has the user's name in
+    it. Also where the text has other slashes, or doubled ones."""
+    if isinstance(value, dict):
+        return {k: hide(v, root) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [hide(v, root) for v in value]
+    if not isinstance(value, str):
+        return value
+    home = os.path.expanduser("~")
+    for name, path in (("<root>", root), ("<cinder>", REPO), ("~", home)):
+        for p in dict.fromkeys((os.path.abspath(path), os.path.realpath(path))):
+            parts = [x for x in re.split(r"[\\/]+", p) if x]
+            if parts and parts != [os.path.splitdrive(p)[0]]:       # never for "/" or "C:\\"
+                lead = r"[\\/]+" if p[0] in "\\/" else ""
+                whole = lead + r"[\\/]+".join(map(re.escape, parts)) + r"(?![\w.-]*\w)"
+                value = re.sub(whole, lambda m, name=name: name, value, flags=re.I if WINDOWS else 0)
+    return value
+
+
 def read_json(path):
     """The JSON object in path, or {}."""
     try:
