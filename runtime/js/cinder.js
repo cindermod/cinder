@@ -108,6 +108,10 @@
     //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
     //   and has every plugin's C++.
     let hostInfo = null, listedStates = null, featureState = {};
+    function deepFreeze(v) {
+        if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+        return v;
+    }
     function readHost() {
         let text, info = null;
         try { text = realFn("hostInfo") ? N.hostInfo() : undefined; } catch (e) { report("hostInfo", e); }
@@ -115,8 +119,10 @@
             try { info = JSON.parse(text); } catch (e) { report("hostInfo: not JSON", e); }
             if (!info || typeof info !== "object" || Array.isArray(info)) info = null;
         }
-        hostInfo = info;
-        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? info.features : null;
+        // Frozen all the way down, and the states are a copy of their own: what cinder/host
+        // hostInfo() hands a plugin can't change what Cinder believes the host can do.
+        hostInfo = info && deepFreeze(info);
+        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
         featureState = {};
         for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
     }
@@ -1318,7 +1324,7 @@
     const labelOf = p => (typeof p.label === "object" ? trimText(textOf(p.label)) : String(p.label ?? "")) || String(p.id);
     // What only a phone's menus show: the item's own label, its submenus, its tick, and whether a tap
     // does anything. Phoenix's flat menus get the joined label and nothing of this.
-    const rowOf = it => !N.hostInfo ? undefined : {
+    const rowOf = it => !hostFull() ? undefined : {
         text: it.$label, path: it.$path,
         type: it.$type === "MenuCheckboxItem" ? "check" : it.$type === "MenuRadioItem" ? "radio" : undefined,
         checked: it.$type === "MenuCheckboxItem" || it.$type === "MenuRadioItem" ? !!it.checked : undefined,
@@ -1572,7 +1578,10 @@
         let body = text, json = false;
         try { body = JSON.parse(text); json = true; } catch { }
         const info = { method: route.slice(0, route.indexOf(" ")), path, route: route.slice(route.indexOf(" ") + 1), status: +status, askedPath: asked || path };
-        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null };
+        const job = { key, fns, info, body, json, changed: false, i: 0, resumed: false, wait: null, over: false };
+        // For a handler that works on after it returned (MessageEvents): true once the host has its
+        // answer (the time ran out), so it starts nothing more.
+        info.isAnswered = () => job.over;
         const out = runHttp(job);
         return out === LATER || queued ? later(job, out) : out;
     }
@@ -1580,6 +1589,7 @@
     // Runs job.fns from job.i. Returns the answer, or LATER with job.wait the promise of handler job.i.
     function runHttp(job) {
         for (; job.i < job.fns.length; job.i++) {
+            if (job.over) return "";
             const [who, fn, self, o] = job.fns[job.i];
             if (job.resumed && o && !byName.get(o)?.started) continue;
             let r;
@@ -1614,8 +1624,8 @@
         }
         if (r === CANCEL) {
             if (hostFull()) return "CANCEL";
-            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request; sent without that handler's change`);
-            return undefined;
+            console.warn(`[${who}] http ${job.key}: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes`);
+            return "";
         }
         if (r !== undefined) { job.body = r; job.changed = true; }
         return undefined;
@@ -1642,7 +1652,7 @@
         laterQueues.get(q).push(entry);
         const finish = answer => {
             if (entry.done) return;
-            entry.done = true;
+            entry.done = job.over = true;
             entry.answer = answer;
             timerApi.clear(entry.timer);
             flushLater(q);
@@ -1844,10 +1854,10 @@
         // keeps it. path is the URL that was sent; askedPath the one Phoenix built (asked, from
         // core/http.cpp: set when an httpUrl handler replaced it), else the same as path.
         // A handler that returns CANCEL (__cinder.CANCEL; MessageEvents' { cancel: true }) stops a
-        // request: the answer is "CANCEL", and the handlers after it aren't asked. That is final
-        // (docs/host-contract.md "Cancelling"), so it is only answered to a host that can stop a
-        // request (host.full()). The desktop core can't (core/http.cpp only replaces the body):
-        // there that handler leaves the body as it is, the others go on, and it is logged.
+        // request: the handlers after it aren't asked (docs/host-contract.md "Cancelling"), and to a
+        // host that can stop a request (host.full()) the answer is "CANCEL". The desktop core can't
+        // (core/http.cpp only replaces the body): there the answer is "", the request exactly as it
+        // came, without any handler's changes (never half changed), and that is logged.
         // A handler may also return a promise (an answer from the network): see httpBody.
         http(key, path, status, text, asked) {
             if (key.startsWith("block:")) return blocked(key, path) ? "BLOCK" : "";

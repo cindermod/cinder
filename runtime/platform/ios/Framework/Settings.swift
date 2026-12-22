@@ -20,13 +20,17 @@ public struct CinderSettings: View {
                     Toggle("Change my messages", isOn: $runtime.changesMessages)
                         .accessibilityIdentifier("changesMessages")
                     if let notice {
-                        Label(notice.title, systemImage: "exclamationmark.triangle")
-                            .foregroundStyle(.orange)
+                        // Being ready is no problem, so it doesn't look like one.
+                        Label(notice.title, systemImage: runtime.messages == .ready && runtime.changesMessages ? "checkmark.circle" : "exclamationmark.triangle")
+                            .foregroundStyle(runtime.messages == .ready && runtime.changesMessages ? Color.secondary : .orange)
                             .accessibilityIdentifier("messagesNotice")
                     }
                 } footer: {
                     Text(notice?.detail ?? "Plugins change new messages before they are sent. Text Replace and Send Timestamps don’t change a message you edit later. All of it happens on this phone.")
                 }
+            }
+            if search.isEmpty {
+                Section { LabeledContent("Running plugins", value: String(runtime.active.count)).accessibilityIdentifier("running") }
             }
             section("Plugins", found.filter(runtime.isAvailable))
             section("Not available on this platform", found.filter { !runtime.isAvailable($0) })

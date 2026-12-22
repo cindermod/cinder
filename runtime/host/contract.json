@@ -824,5 +824,12 @@
  "itself": {
   "hostInfo": "What the host is and what it can do.",
   "httpDone": "An answer of __cinder.http that comes later. Desktop doesn’t have it: it waits."
- }
+ },
+ "closed": [
+  {
+   "id": "signin",
+   "name": "sign-in data",
+   "what": "Addresses of Discord’s API that sign in, list logins or give a token, also another service’s. On phones they stay closed to plugins (runtime/host/routes.mjs)."
+  }
+ ]
 }

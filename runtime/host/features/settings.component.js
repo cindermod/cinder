@@ -3,6 +3,8 @@
 // uiSet(slot, tree): the element tree of one place, as JSON text ("" when it is empty). The feature that
 // has the place takes it: each slot.* and modal has slot(name, tree), which returns true for its own.
 // Here: "setting:<plugin>:<key>". docs/host-contract.md has the format of a tree.
+import { readable } from "./lib/text.js";
+
 export default host => ({
     native: {
         uiSet: (slot, tree) => host.slot(String(slot), String(tree ?? "")),
@@ -10,7 +12,7 @@ export default host => ({
     },
     slot(name, tree) {
         if (!name.startsWith("setting:")) return false;
-        host.send("set", name, tree);
+        host.send("set", name, tree && JSON.stringify(readable(JSON.parse(tree))));
         return true;
     },
     from: {

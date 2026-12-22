@@ -98,6 +98,7 @@
  "betterSessions": {
   "verdict": "as-is",
   "needs": [
+   "signin",
    "http.response",
    "rest",
    "toast",
@@ -108,7 +109,7 @@
    "notify"
   ],
   "android": "same",
-  "phone": "Checks only while Discord is open: a phone stops the timers of an app in the background."
+  "phone": "Not available: it reads the list of the account’s logins."
  },
  "betterUploadButton": {
   "verdict": "no",
@@ -837,6 +838,7 @@
  "reviewDB": {
   "verdict": "as-is",
   "needs": [
+   "signin",
    "menu.user",
    "menu.guild",
    "modal",
@@ -851,6 +853,7 @@
    "notice",
    "notify"
   ],
+  "phone": "Not available for now: it signs in to ReviewDB with the Discord account.",
   "android": "same"
  },
  "roleColorEverywhere": {
@@ -1008,6 +1011,7 @@
  "spotifyControls": {
   "verdict": "as-is",
   "needs": [
+   "signin",
    "slot.account",
    "rest",
    "menu.element",
@@ -1017,7 +1021,7 @@
    "links",
    "gateway.events"
   ],
-  "phone": "No account panel. The You tab. Updates only while Discord is open.",
+  "phone": "Not available for now: it needs a sign-in token for Spotify.",
   "android": "same"
  },
  "spotifyCrack": {
@@ -1032,11 +1036,13 @@
  "spotifyShareCommands": {
   "verdict": "as-is",
   "needs": [
+   "signin",
    "commands",
    "rest",
    "gateway.inject",
    "gateway.events"
   ],
+  "phone": "Not available for now: it needs a sign-in token for Spotify.",
   "android": "same"
  },
  "textReplace": {
