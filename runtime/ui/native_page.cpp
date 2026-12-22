@@ -84,6 +84,7 @@ extern int cinder_import_vencord(const std::string& text);   // core/import_venc
 std::shared_ptr<const nlohmann::json> ui_inject_slot(const std::string& name);   // ui/ui_inject.cpp
 void ui_inject_add_press(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
 void ui_inject_add_hover(uint8_t* div, uint64_t id);                              // ui/ui_inject.cpp
+bool click_actions_hovered(uint64_t id);                                          // ui/click_actions.cpp
 
 // core/links.cpp (Windows), platform/linux/os.cpp, platform/mac/unported_mac.cpp: the browser,
 // without plugins in between.
@@ -101,6 +102,7 @@ void modal_refresh_from_event(void* app);   // ui/modal.cpp
 #ifdef __linux__
 // ui/modal.cpp: redraws on request and while typing (see its notify_hook).
 void modal_redraw_request();
+void modal_redraw_page();
 void modal_redraw_note_view(void* cx);
 void modal_redraw_watch_field(const void* entity);
 #define WATCH_FIELD(e) modal_redraw_watch_field(e)
@@ -288,12 +290,17 @@ nlohmann::json option_value(const PluginDef& p, const PluginOption& o) {
 
 // After a change made in one of Cinder's switch, click or select callbacks (UI thread, app: the
 // callback's App): redraws the page, and on Windows an open modal too (ui/modal.cpp,
-// modal_refresh_from_event: the modal's view is cached and the change does not notify it).
+// modal_refresh_from_event: the modal's view is cached and the change does not notify it). What the
+// change turned on or off may show anywhere, so the whole window follows; on Linux the page or modal
+// goes first, by itself, so the switch does not wait for that.
 void redraw_after_change(void* app) {
 #ifdef _WIN32
     modal_refresh_from_event(app);
 #else
     (void)app;
+#endif
+#ifdef __linux__
+    native_page_request_page_redraw();
 #endif
     native_page_request_redraw();
 }
@@ -343,7 +350,7 @@ std::atomic<bool> g_backup_busy{false};
 void set_backup_status(const std::string& s) {
     { std::lock_guard<std::mutex> lk(g_backup_mu); g_backup_status = s; }
     vp_log("backup: %s", s.c_str());
-    native_page_request_redraw();
+    native_page_request_page_redraw();
 }
 
 std::string read_file(const std::wstring& path, bool* ok) {
@@ -2195,7 +2202,7 @@ void logs_modal(DivBuf& root) {
             float y = -v[2];
             memcpy(off + 0x1c, &y, 4);
         }
-        native_page_request_redraw();
+        native_page_request_page_redraw();
     }
 }
 
@@ -3145,7 +3152,7 @@ void cinder_notif_log_add(const std::string& json, int limit) {
         while (g_notifs.size() > max) g_notifs.pop_back();
         notif_save_locked();
     }
-    native_page_request_redraw();
+    native_page_request_page_redraw();
 }
 // The log as Vencord's getNotificationLog returns it (newest first).
 std::string cinder_notif_log_json() {
@@ -3167,7 +3174,7 @@ bool native_page_hover(uint64_t id, bool on) {
     int cur = g_link_hover.load();
     if (on) g_link_hover = i;
     else if (cur == i) g_link_hover = -1;
-    if (g_link_hover.load() != cur) native_page_request_redraw();
+    if (g_link_hover.load() != cur) native_page_request_page_redraw();
     return true;
 }
 
@@ -3256,13 +3263,20 @@ static BOOL CALLBACK redraw_one(HWND h, LPARAM) {
 #ifndef __APPLE__   // macOS: platform/mac/native_page_mac.cpp
 void native_page_request_redraw() {
 #ifdef __linux__
-    modal_redraw_request();   // forced frames and a notify of the view Cinder draws in
+    modal_redraw_request();   // forced frames, and a notify of the view Cinder draws in
 #else
     if (!g_redraw_ready.load(std::memory_order_acquire) || !g_token_off) return;
     EnumWindows(redraw_one, 0);
 #endif
 }
 #endif
+void native_page_request_page_redraw() {
+#ifdef __linux__
+    modal_redraw_page();
+#else
+    native_page_request_redraw();
+#endif
+}
 
 // ------------------------------------------------------------------ element trees
 // Plugin elements in Phoenix's UI (ui/ui_inject.cpp): a description made by js/cinder/ui.js,
@@ -3401,6 +3415,11 @@ void build_tree(DivBuf& out, const nlohmann::json& n, int depth, void (*click)(u
             if (S) S[0x27d] = 5;   // kCursor: pointer
         }
         if (hv) ui_inject_add_hover(out.b, id);
+#ifndef __APPLE__   // its click_actions.cpp is platform/mac/ui_inject_mac.cpp, which has none
+        // "hbg": the background while the mouse is over it (ui/hover_colors.h).
+        if (auto h = n.find("hbg"); h != n.end() && h->is_number() && click_actions_hovered(id))
+            tree_style(out, nlohmann::json{{"bg", *h}});
+#endif
     }
 }
 
@@ -3492,7 +3511,7 @@ void native_page_set_option_state(const std::string& plugin, const std::vector<s
         if (next.hidden == cur.hidden && next.disabled == cur.disabled) return;
         cur = std::move(next);
     }
-    native_page_request_redraw();
+    native_page_request_page_redraw();
 }
 
 // Test drivers (platform/mac/debug_mac.mm), so a test needs no clicks on the page: the Plugins
