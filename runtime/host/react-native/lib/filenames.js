@@ -1,52 +1,77 @@
-// Proof that a file goes out under the name the plugins gave it. Discord may set a name again after them (it did,
-// while uploading: AnonymiseFileNames ran, and the message still had the real name), so the names are compared once
-// more in the request itself, the last place before Discord sends it.
-const LIMIT = 100;
-const files = [];   // { file: Discord's upload, channel, was, now: undefined when the plugins left the name alone }
+// The names of files, from the upload to the message.
+//
+// Discord names a file three times: in its own object, when it asks for a place to upload it, and in the request that
+// sends it. It may set the first again after the plugins (it does, while uploading), and not every way of sending a file
+// goes through the plugins. What counts is what they made of the name in the upload. The place that Discord gives for it
+// comes back in every request that uses the file, so there each file gets exactly that name, whatever is sent.
+const LIMIT = 300;
+const places = new Map();   // the place of an upload -> the name it was uploaded under
 
-const base = name => { const dot = name.lastIndexOf("."); return dot > 0 ? name.slice(0, dot) : name; };
-const plain = name => base(name).toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const ending = name => { const m = /\.[A-Za-z0-9]{1,8}$/.exec(name); return m ? m[0] : ""; };
 
-// What a plugin named a file stays, whatever Discord sets later. Only the ending follows, when Discord converts a
-// picture or a video.
+// What a plugin named a file stays in Discord's own object, so the user sees it. Only the ending follows, when Discord
+// converts a picture or a video.
 export function rename(file, name) {
-    const device = file.filename;
+    const device = file.filename, base = name.slice(0, name.length - ending(name).length);
     let now = name;
     Object.defineProperty(file, "filename", {
         configurable: true, enumerable: true, get: () => now,
-        set(next) {
-            const ending = typeof next === "string" && next !== device && /\.[A-Za-z0-9]{1,8}$/.exec(next);
-            if (ending) now = base(name) + ending[0];
-        },
+        set(next) { if (typeof next === "string" && next !== device && ending(next)) now = base + ending(next); },
     });
 }
 
-// A file that has been through the plugins. was: its name before.
-export function named(channel, file, was, now) {
-    const at = files.findIndex(f => f.file === file);
-    // Sent again after an error: it has the plugins' name already, and its own is still to be kept back.
-    if (at >= 0) { const [old] = files.splice(at, 1); if (old.now !== undefined && was === now) { was = old.was; } }
-    files.push({ file, channel, was, now: was === now ? undefined : now });
-    if (files.length > LIMIT) files.shift();
+// An upload as it went out, and Discord's answer to it.
+export function uploaded(body, answer) {
+    const files = body && body.files, given = answer && answer.attachments;
+    if (!Array.isArray(files) || !Array.isArray(given)) return;
+    given.forEach((place, i) => {
+        if (!place || typeof place.upload_filename !== "string") return;
+        const file = files.find(f => f && place.id !== undefined && String(f.id) === String(place.id)) || files[i];
+        if (!file || typeof file.filename !== "string") return;
+        places.set(place.upload_filename, file.filename);
+        if (places.size > LIMIT) places.delete(places.keys().next().value);
+    });
 }
 
-// Where the files are in a request that sends a message.
-const PLACES = { "POST /channels/:id/messages": b => b.attachments, "POST /channels/:id/threads": b => b.message && b.message.attachments };
-export const sendsFiles = route => Object.prototype.hasOwnProperty.call(PLACES, route);
+const isObject = v => !!v && typeof v === "object";
+// A form, as React Native sends them: a list of parts, and a file in it is { uri, name, type }.
+const formFiles = body => Array.isArray(body._parts) && body._parts.some(p => Array.isArray(p) && isObject(p[1]) && p[1].uri !== undefined);
+// Ids of what is at Discord already. A file that is new has a small number instead.
+const isOld = a => /^\d{15,}$/.test(String(a.id));
 
-// Whether every file in the request has the name it should have. body: undefined when it can't be read.
-export function proven(route, channel, body) {
-    if (!body) return !files.some(f => f.channel === channel && f.now !== undefined);
-    const sent = PLACES[route](body);
-    if (!Array.isArray(sent)) return true;
-    return sent.every(a => {
-        // Not a new file: one that is in a message already.
-        if (!a || a.uploaded_filename === undefined) return true;
-        const f = files.find(f => f.file.uploadedFilename === a.uploaded_filename);
-        if (!f) return false;   // nobody asked the plugins about it
-        if (f.now === undefined) return true;
-        // The place it was uploaded to ends with the name it was uploaded under.
-        const place = plain(String(a.uploaded_filename).split("/").pop()), was = plain(f.was);
-        return typeof a.filename === "string" && base(a.filename) === base(f.now) && (!was || was === plain(f.now) || place !== was);
-    });
+// A request before it leaves: { body, files } with the right name for every file, or { unknown: true } when one of them
+// never had a name from the plugins. body stays the same object when nothing is wrong.
+export function settle(body) {
+    if (typeof body === "string") {
+        let data;
+        try { data = JSON.parse(body); } catch (e) { return { body, files: 0 }; }
+        const out = isObject(data) ? settle(data) : { files: 0, body: data };
+        return out.unknown ? out : { files: out.files, body: out.body === data ? body : JSON.stringify(out.body) };
+    }
+    if (!isObject(body)) return { body, files: 0 };
+    if (formFiles(body)) return { unknown: true };
+    let files = 0, unknown = false;
+    const look = (v, list, depth) => {
+        if (!isObject(v) || depth > 8) return v;
+        if (Array.isArray(v)) {
+            let copy = v;
+            v.forEach((x, i) => { const y = look(x, list, depth + 1); if (y !== x) { if (copy === v) copy = v.slice(); copy[i] = y; } });
+            return copy;
+        }
+        const isNew = typeof v.uploaded_filename === "string" || list && typeof v.filename === "string" && !isOld(v);
+        if (isNew) {
+            files++;
+            const name = places.get(v.uploaded_filename);
+            if (name === undefined) { unknown = true; return v; }
+            return v.filename === name ? v : Object.assign({}, v, { filename: name });
+        }
+        let copy = v;
+        for (const k of Object.keys(v)) {
+            const y = look(v[k], k === "attachments", depth + 1);
+            if (y !== v[k]) { if (copy === v) copy = Object.assign({}, v); copy[k] = y; }
+        }
+        return copy;
+    };
+    const out = look(body, false, 0);
+    return unknown ? { unknown: true } : { body: out, files };
 }
