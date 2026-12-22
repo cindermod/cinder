@@ -17,10 +17,12 @@
 #include <string>
 #include "MinHook.h"
 #include "core/symbols.h"
+#include "core/enter_guard.h"
 
 #include "core/log.h"
-bool cinder_js_run_command(const std::string& text, uint64_t channel_id);   // core/js.cpp
+int cinder_js_run_command(const std::string& text, uint64_t channel_id);    // core/js.cpp: 0 not one, 1 ran, 2 keep the text
 bool cinder_js_has_command(const std::string& text);                       // core/js.cpp
+bool cinder_js_too_long_command(const std::string& start);                 // core/js.cpp
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id);  // core/js.cpp
 int cinder_js_pre_send(const std::string& text, uint64_t channel_id);      // core/js.cpp: 0 send, 1 cancelled, 2 held
 void cinder_set_composer_at_enter(bool on);                                // core/js.cpp
@@ -54,15 +56,16 @@ void* keep(void* out) {
 void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const char* text, size_t len) {
     std::string all;
     bool have = out && text && channel && len > 0 && len <= 4000 && read_text(text, len, &all);
+    std::string start;
+    if (out && text && channel && len > 4000 && read_text(text, 400, &start) && cinder_js_too_long_command(start)) return keep(out);
     if (have && cinder_js_refuse_send(all, channel)) {
         static std::atomic<int> refused{0};
         if (refused.fetch_add(1) < 10) vp_log("composer: refused by a plugin (%zu bytes), kept in the box", len);
         return keep(out);
     }
     // Only "/..." of a sane length is ours to look at as a command.
-    size_t i = 0;
-    while (text && i < len && i < 16 && (text[i] == ' ' || text[i] == '\n' || text[i] == '\t')) i++;
-    bool slash = have && i < len && text[i] == '/';
+    size_t i = have ? enter_start(all) : 0;
+    bool slash = have && i < all.size() && all[i] == '/';
     int kept = have && !slash ? cinder_js_pre_send(all, channel) : 0;
     if (kept) {
         static std::atomic<int> logged_kept{0};
@@ -72,11 +75,10 @@ void* __fastcall classify_hook(void* out, void* client, uint64_t channel, const 
         return keep(out);
     }
     if (!slash) return g_orig(out, client, channel, text, len);
-    std::string s;
-    if (!read_text(text, len, &s)) return g_orig(out, client, channel, text, len);
-    bool ran = cinder_js_run_command(s, channel);
+    int ran = cinder_js_run_command(all, channel);
     static std::atomic<int> logged{0};
-    if (logged.fetch_add(1) < 10) vp_log("composer: \"/...\" (%zu bytes) -> %s", len, ran ? "Cinder command" : "Phoenix");
+    if (logged.fetch_add(1) < 10) vp_log("composer: \"/...\" (%zu bytes) -> %s", len, ran == 1 ? "Cinder command" : ran ? "Cinder command, not run: kept in the box" : "Phoenix");
+    if (ran == 2) return keep(out);
     if (!ran) return g_orig(out, client, channel, text, len);
     memset(out, 0, kOutcomeSize);
     *(uint64_t*)out = kOutcomeNothing;
@@ -97,11 +99,11 @@ bool __fastcall autocomplete_hook(void* handle, void* window, void* app) {
     std::string d;
     bool live = ui_inject_box_text(handle, app, &d);
     if (!live) d = ui_inject_draft();
-    size_t i = d.find_first_not_of(" \t\r\n");
+    size_t i = enter_start(d);
     static std::atomic<int> seen{0};
-    if (i != std::string::npos && d[i] == '/' && seen.fetch_add(1) < 5)
+    if (i < d.size() && d[i] == '/' && seen.fetch_add(1) < 5)
         vp_log("composer: Enter with the command picker open, %zu bytes from the %s", d.size(), live ? "box" : "last chat bar");
-    if (i != std::string::npos && d[i] == '/' && cinder_js_has_command(d)) {
+    if (i < d.size() && d[i] == '/' && cinder_js_has_command(d)) {
         static std::atomic<int> logged{0};
         if (logged.fetch_add(1) < 5) vp_log("composer: Cinder command, Phoenix's command picker skipped");
         return false;

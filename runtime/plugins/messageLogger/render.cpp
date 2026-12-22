@@ -23,6 +23,7 @@
 #include <cstdio>
 #include "plugins/messageLogger/render.h"
 #include "core/prehook.h"
+#include "core/js.h"
 #include "core/inline_icons.h"
 #include "core/settings.h"
 #include "MinHook.h"
@@ -269,6 +270,7 @@ void on_text_paint_inner(uintptr_t ctx, uintptr_t state, uintptr_t entry_rsp) {
         for (size_t i = 0; i < n; i++) recolor_line(lines + i * kLineSize);
     } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) {
         if (InterlockedIncrement(&g_faults) <= 3) vp_log("render: fault reading a text layout (ignored)");
+        cinder_js_after_fault();   // (a plugin may have been asked for a colour: else its lock stays taken)
     }
 }
 

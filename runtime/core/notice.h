@@ -9,7 +9,9 @@ bool notice_available();
 // Shows a notice (replacing Cinder's current one). button "" = only Phoenix's Dismiss (close)
 // button. colour: Phoenix's notice colours (0 default, 1 neutral, 2 brand, 3 warning, 4 danger,
 // 5 info, 6 streamer mode, 7 custom, 8 spotify, 9 playstation, 10-12 premium tiers). Any thread.
-void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour);
+// keep: it stays until the user dismisses it. When something else takes its place (an account switch,
+// a notice of Discord's), it is shown again once the bar is free.
+void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool keep = false);
 // Hides Cinder's notice with this id (0: whichever is shown). Any thread.
 void notice_clear(uint64_t id);
 // Called on the UI thread: what is "button" (the notice's button), "close" (Dismiss) or "gone".

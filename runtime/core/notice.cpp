@@ -59,7 +59,7 @@ Click g_dismiss_orig = nullptr;
 uint8_t* g_exe = nullptr;
 bool g_ok = false;
 
-struct Op { bool show; uint64_t id; std::string text, button; int colour; };
+struct Op { bool show; uint64_t id; std::string text, button; int colour; bool keep = false; };
 std::mutex g_mu;
 std::deque<Op> g_ops;
 std::atomic<bool> g_pending{false};
@@ -69,6 +69,8 @@ uint64_t g_cur = 0;            // id of Cinder's notice in the slot (0: none / n
 uint64_t g_cur_a = 0, g_cur_b = 0;   // the scope it was set in
 std::string g_cur_button;      // its second button's label ("" = none)
 int g_cur_colour = 4;
+Op g_keep{};                   // a notice that stays until it is dismissed (id 0: none)
+uint64_t g_kept_at = 0;        // when it was last put back
 thread_local bool t_busy = false;
 thread_local uint64_t t_rendering = 0;
 NoticeListener g_listener;
@@ -81,6 +83,12 @@ uint64_t ours(const uint8_t* opt) {
     if (!is_some(n->text.cap) || !is_some(n->key.cap) || !n->key.ptr || n->key.len < 8 || n->key.len > 40) return 0;
     if (memcmp(n->key.ptr, "cinder:", 7) != 0) return 0;
     return strtoull(std::string((const char*)n->key.ptr + 7, n->key.len - 7).c_str(), nullptr, 10);
+}
+
+// Whether a slot value read by the renderer holds no notice.
+bool empty(const void* opt) {
+    SEH_TRY { return !is_some(((const ShownNotice*)opt)->text.cap); } SEH_EXCEPT(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    return false;
 }
 
 RString phoenix_string(const std::string& s) {
@@ -105,8 +113,12 @@ void run_ops(uint64_t a, uint64_t b, void* app) {
             g_cur_b = b;
             g_cur_button = op.button;
             g_cur_colour = op.colour;
+            if (op.keep) g_keep = op;
             vp_log("notice: shown #%llu", (unsigned long long)op.id);
+        } else if (op.id && op.id == g_keep.id && op.id != g_cur) {
+            g_keep = {};
         } else if (g_cur && (op.id == 0 || op.id == g_cur)) {
+            if (g_cur == g_keep.id) g_keep = {};
             uint64_t sel[3] = {1, a, b};
             g_clear(sel, 0, app);
             vp_log("notice: cleared #%llu", (unsigned long long)g_cur);
@@ -130,7 +142,15 @@ uint64_t hook_get(void* out, uint64_t a, uint64_t b, void* app) {
         g_cur = 0;
         if (g_listener) g_listener(gone, "gone");
     }
-    if ((uint8_t*)_ReturnAddress() == g_render_ret) t_rendering = id;
+    if ((uint8_t*)_ReturnAddress() == g_render_ret) {
+        t_rendering = id;
+        // The bar is being drawn and is free: the notice that stays comes back. Not more than once a
+        // second, in case it doesn't take.
+        if (g_keep.id && !g_cur && !t_busy && empty(out) && GetTickCount64() - g_kept_at > 1000) {
+            g_kept_at = GetTickCount64();
+            notice_show(g_keep.id, g_keep.text, g_keep.button, g_keep.colour, true);
+        }
+    }
     return r;
 }
 
@@ -162,6 +182,7 @@ void hook_dismiss(void* self, void* event, void* window, void* app) {
     uint64_t id = g_cur;
     uint64_t sel[3] = {1, ((uint64_t*)self)[0], ((uint64_t*)self)[1]};
     g_cur = 0;
+    if (id == g_keep.id) g_keep = {};
     g_clear(sel, 0, app);
     vp_log("notice: #%llu closed", (unsigned long long)id);
     if (g_listener) g_listener(id, "close");
@@ -203,10 +224,10 @@ bool notice_available() { return g_ok; }
 
 void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
-void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour) {
+void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool keep) {
     if (!g_ok || !id) return;
     std::lock_guard<std::mutex> lk(g_mu);
-    g_ops.push_back({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour});
+    g_ops.push_back({true, id, text.substr(0, 2000), button.substr(0, 100), colour < 0 || colour > 12 ? 0 : colour, keep});
     g_pending = true;
     native_page_request_redraw();   // the next frame's notice lookup shows it
 }

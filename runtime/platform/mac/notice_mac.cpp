@@ -203,7 +203,7 @@ bool notice_available() { return g_ok; }
 
 void notice_set_listener(NoticeListener l) { g_listener = std::move(l); }
 
-void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour) {
+void notice_show(uint64_t id, const std::string& text, const std::string& button, int colour, bool /*keep: not on macOS yet*/) {
     if (!g_ok || !id) return;
     {
         std::lock_guard<std::mutex> lk(g_mu);

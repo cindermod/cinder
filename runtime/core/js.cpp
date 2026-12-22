@@ -35,6 +35,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #include "core/fetch.h"
 #include "core/http_url.h"
 #include "core/http_guard.h"
+#include "core/enter_guard.h"
 #include "core/link_schemes.h"
 #include "quickjs.h"
 // The QuickJS commit this build compiled (tools/qjs_stamp.py header, from the build scripts).
@@ -368,6 +369,24 @@ JSValue n_http_guarded(JSContext* ctx, JSValueConst, int argc, JSValueConst* arg
         g_messages_guarded = http_guards_messages(g_http_guarded);
     }
     return JS_UNDEFINED;
+}
+// __native.commandNames(json): the names of Cinder's commands (@api/Commands). A text that starts one is
+// never sent as a message, also when JavaScript can't run it: Enter asks here then, without the JS lock.
+std::mutex g_command_names_mu;
+std::vector<std::string> g_command_names;
+JSValue n_command_names(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
+    json j = json::parse(argc > 0 ? arg_str(ctx, argv[0]) : std::string(), nullptr, false);
+    if (!j.is_array()) return JS_UNDEFINED;
+    std::vector<std::string> next;
+    for (const json& n : j)
+        if (n.is_string()) next.push_back(n.get<std::string>());
+    std::lock_guard<std::mutex> lk(g_command_names_mu);
+    g_command_names.swap(next);
+    return JS_UNDEFINED;
+}
+bool names_command(const std::string& text) {
+    std::lock_guard<std::mutex> lk(g_command_names_mu);
+    return enter_names_command(g_command_names, text);
 }
 // Settles promises now (a synchronous hook awaiting a plugin's async listener that does no I/O).
 JSValue n_run_jobs(JSContext*, JSValueConst, int, JSValueConst*) { run_jobs(false); return JS_UNDEFINED; }
@@ -989,7 +1008,7 @@ void install_native() {
         {"log", n_log, 2}, {"now", n_now, 0}, {"pointerInside", n_pointer_inside, 0}, {"contextMenuOpen", n_context_menu_open, 1}, {"wake", n_wake, 0},
         {"settingGet", n_setting_get, 2}, {"pluginSettings", n_plugin_settings, 1}, {"settingSet", n_setting_set, 3}, {"pluginEnabled", n_plugin_enabled, 2},
         {"inject", n_inject, 1}, {"copy", n_copy, 1}, {"openUrl", n_open_url, 1}, {"navigate", n_navigate, 2}, {"messageClicksOn", n_message_clicks_on, 0}, {"dropKeyCommands", n_drop_key_commands, 0}, {"requestRedraw", n_request_redraw, 0}, {"decorationsChanged", n_decorations_changed, 0}, {"decodeImage", n_decode_image, 1}, {"fluxWant", n_flux_want, 1}, {"gatewayWant", n_gateway_want, 1}, {"fluxUnwant", n_flux_unwant, 1}, {"gatewayUnwant", n_gateway_unwant, 1},
-        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
+        {"dataLoad", n_data_load, 0}, {"dataSave", n_data_save, 1}, {"notify", n_notify, 3}, {"fetch", n_fetch, 6}, {"rest", n_rest, 5}, {"runJobs", n_run_jobs, 0}, {"waitIO", n_wait_io, 1}, {"httpFallback", n_http_fallback, 1}, {"httpGuarded", n_http_guarded, 1}, {"commandNames", n_command_names, 1}, {"keyPressedWithin", n_key_pressed_within, 2}, {"keyWant", n_key_want, 3}, {"openFile", n_open_file, 2},
         {"nativeHelpers", n_native_helpers, 1}, {"nativeCall", n_native_call, 3}, {"toast", n_toast, 2}, {"themeTokens", n_theme_tokens, 0}, {"themePluginColors", n_theme_plugin_colors, 2}, {"iconMarker", n_icon_marker, 5}, {"imageMarker", n_image_marker, 5}, {"imageReady", n_image_ready, 4}, {"appFocused", n_app_focused, 0}, {"notifLogAdd", n_notif_log_add, 2}, {"notifLogGet", n_notif_log_get, 0}, {"noticeShow", n_notice_show, 4}, {"noticeClear", n_notice_clear, 1}, {"uiSet", n_ui_set, 2}, {"optionState", n_option_state, 2}, {"draftText", n_draft_text, 0}, {"appendDraftText", n_append_draft_text, 1}, {"replaceDraftText", n_replace_draft_text, 2}, {"modalOpen", n_modal_open, 1}, {"modalClose", n_modal_close, 1},
         {"messageTopSlot", n_message_top_slot, 0},
         {"channelListRows", n_channel_list_rows, 0},
@@ -1305,8 +1324,9 @@ void dev_reload() {
 // Discord's notice bar, where it stays until it is dismissed. Said again for each message kept back.
 void say_js_stopped() {
     std::string text = "Cinder's plugins stopped after an error. Restart Discord to turn them on again.";
-    if (g_messages_guarded) text += " Until then your messages aren't sent, because a plugin that checks them can't run.";
-    if (notice_available()) return notice_show(UINT64_MAX, text, "", 3);
+    text += g_messages_guarded ? " Until then your messages aren't sent, because a plugin that checks them can't run."
+                               : " Until then Cinder's commands don't work.";
+    if (notice_available()) return notice_show(UINT64_MAX, text, "", 3, true);
     static std::atomic<bool> said{false};
     if (!said.exchange(true)) cinder_notify("Cinder", text, [] {});
 }
@@ -1327,10 +1347,12 @@ void js_thread() {
             jsq().wake = false;
         }
         js_run_queued(g_mu, jsq(), [](const auto& job) { JsScope js(5000); job(); });
-        if (g_mu.dead()) {   // refuse later jobs, and drop what is left, on this thread: the one that
-            js_queue_close(jsq());   // faulted may have held the queue's own lock
+        if (g_mu.dead()) {
             vp_log("js: stopped after a fault, plugins are off until Discord is restarted");
             say_js_stopped();
+            // Refuse later jobs, and drop what is left. Last, and on this thread: the one that faulted
+            // may have held the queue's own lock, and then this waits for good.
+            js_queue_close(jsq());
             return;
         }
         unsigned gen = cinder_settings_generation();
@@ -1571,44 +1593,63 @@ bool cinder_js_channel_click(uint64_t channel_id, int clicks) {
     return call_cinder("channelClick", {std::to_string(channel_id), std::to_string(clicks)}) == "true";
 }
 
-// Text sent from Phoenix's message box that starts with "/", from the UI thread (ui/composer.cpp).
-// True when a Cinder command took it (the text must then not be sent).
-bool cinder_js_run_command(const std::string& text, uint64_t channel_id) {
-    if (!g_ctx) return false;
-    JsScope js(250);
-    return call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true";
+// The JS lock for what Enter asks, waited for at most EnterWait::kLimitMs in all, as Phoenix's UI thread
+// stands still meanwhile. True: taken, the caller lets it go. False: no answer can be had, as JavaScript
+// is busy or stopped after a fault; then enter_no_answer.
+static bool enter_lock() {
+    static thread_local EnterWait wait;
+    uint64_t t0 = plat::now_ms();
+    bool got = g_mu.lock_for(wait.left(t0));
+    wait.waited(t0, plat::now_ms());
+    if (got && g_mu.dead()) {
+        g_mu.unlock();
+        got = false;
+    }
+    return got;
+}
+// Whether text then stays in the box (the user is told): when a protecting plugin would check it, or it
+// starts a command of Cinder's, which would be posted for everybody to read.
+static bool enter_no_answer(const std::string& text) {
+    bool command = names_command(text);
+    if (!command && !g_messages_guarded) return false;
+    vp_log("js: no answer at Enter, the %s stays in the box", command ? "command" : "message");
+    if (g_mu.dead()) say_js_stopped();
+    else toast_show(command ? "Cinder is busy, so the command wasn't run. Try again."
+                            : "Not sent: a plugin that checks your messages took too long. Try again.", 2);
+    return true;
 }
 
-// The JS lock for Enter, waited for at most kEnterWaitMs. 0: taken, the caller lets it go. Else no
-// answer can be had: 1: keep the message in the box (the user has been told), -1: send it.
-constexpr uint32_t kEnterWaitMs = 2000;
-static int enter_unanswered() {
-    // Phoenix asks twice at one Enter (refuseSend, then the pre-send listeners): one wait for both.
-    static thread_local uint64_t gave_up = 0;
-    bool again = gave_up && plat::now_ms() - gave_up < 200;
-    if (g_mu.lock_for(again ? 1 : kEnterWaitMs)) {
-        gave_up = 0;
-        if (!g_mu.dead()) return 0;
-        g_mu.unlock();
-        if (!g_messages_guarded) return -1;
-        say_js_stopped();
-        return 1;
-    }
-    gave_up = plat::now_ms();
-    if (!g_messages_guarded) return -1;
-    vp_log("js: busy for %u ms at Enter, the message stays in the box", kEnterWaitMs);
-    toast_show("Not sent: a plugin that checks your messages took too long. Try again.", 2);
-    return 1;
+// The start of a text too long to be looked at otherwise (ui/composer.cpp): true when it starts a command
+// of Cinder's. It stays in the box, as it would be posted.
+bool cinder_js_too_long_command(const std::string& start) {
+    if (!g_ctx || !names_command(start)) return false;
+    toast_show("The command wasn't run: its text is too long.", 2);
+    return true;
+}
+
+// Text sent from Phoenix's message box that starts with "/", from the UI thread (ui/composer.cpp).
+// 0: not a command of Cinder's; 1: one took it (the text must then not be sent); 2: it is one, but it
+// didn't start (JavaScript busy, stopped, or the call failed): the text stays in the box.
+int cinder_js_run_command(const std::string& text, uint64_t channel_id) {
+    if (!g_ctx) return 0;
+    if (!enter_lock()) return enter_no_answer(text) ? 2 : 0;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
+    JsScope js(250);
+    if (call_cinder("runCommand", {text, std::to_string(channel_id)}) == "true") return 1;
+    if (!names_command(text)) return 0;
+    toast_show("The command couldn't be started. Try again.", 2);
+    return 2;
 }
 
 // Text sent from Phoenix's message box, any text, from the UI thread (ui/composer.cpp), before
 // commands: true when a plugin's refuseSend kept it from being sent.
 //
 // When JavaScript gives no answer, a message a protecting plugin would check stays in the box, and the
-// user is told: after a fault, or while JS stays busy for kEnterWaitMs. Without such a plugin it is sent.
+// user is told: after a fault, or while JS stays busy (enter_lock). So does a command of Cinder's.
+// Anything else is sent.
 bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return false;
-    if (int held = enter_unanswered()) return held > 0;
+    if (!enter_lock()) return enter_no_answer(text);
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(100);
     return call_cinder("refuseSend", {text, std::to_string(channel_id)}) == "true";
@@ -1623,7 +1664,7 @@ bool cinder_js_refuse_send(const std::string& text, uint64_t channel_id) {
 // while a protecting listener is still checking (preSend's "HOLD").
 int cinder_js_pre_send(const std::string& text, uint64_t channel_id) {
     if (!g_ctx) return 0;
-    if (int held = enter_unanswered()) return held > 0;
+    if (!enter_lock()) return enter_no_answer(text) ? 1 : 0;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     bool threw = false;
     {
@@ -1646,16 +1687,24 @@ void cinder_set_composer_at_enter(bool on) { g_composer_at_enter.store(on); }
 // (ui/composer_sticker.cpp): true when a plugin's stickerToDraft wants it in the message box.
 bool cinder_js_sticker_to_draft(uint64_t channel_id) {
     if (!g_ctx) return false;
+    // (no answer: into the box, where the user still decides; sent, it could not be taken back)
+    if (!enter_lock()) return true;
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(100);
-    return call_cinder("stickerToDraft", {std::to_string(channel_id)}) == "true";
+    bool threw = false;
+    std::string r = call_cinder("stickerToDraft", {std::to_string(channel_id)}, &threw);
+    return threw || r == "true";
 }
 
 // Whether the message box text names a Cinder command (ui/composer.cpp, before Phoenix's command
 // picker takes the Enter). From the UI thread; waits for JS as runCommand does.
 bool cinder_js_has_command(const std::string& text) {
     if (!g_ctx) return false;
+    // (no answer: by the names kept here; the submit that follows keeps the text in the box)
+    if (!enter_lock()) return names_command(text);
+    std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
     JsScope js(100);
-    return call_cinder("hasCommand", {text}) == "true";
+    return call_cinder("hasCommand", {text}) == "true" || names_command(text);
 }
 
 // A name colour for a user (ui/role_colors.cpp), from Phoenix's UI thread while it builds a view:

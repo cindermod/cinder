@@ -5,7 +5,8 @@
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
 const dialogs = [];   // open dialogs' ids, answered with answer()
-const C = bootCinder({ now: () => 1000, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
+let names = null;   // what the core was told (__native.commandNames)
+const C = bootCinder({ now: () => 1000, commandNames: t => { names = JSON.parse(t); }, pluginEnabled: () => true, openFile: id => { dialogs.push(id); } },
     { allowErrors: /executing command "hold" \(a text\)$/ });
 const [{ parseArgs, registerCommand, unregisterCommand }, { UploadAttachmentStore, UploadManager, FluxDispatcher }] = await bundle(["@api/Commands", "@webpack/common"]);
 
@@ -108,5 +109,16 @@ await settle();
 globalThis.__cinderFileDone(dialogs.shift(), "", "", undefined);
 await settle();
 check("dialog cancelled: the command does not run", [ran, files()], [1, []]);
+
+// The core keeps the names, so that a command isn't posted as a message when JavaScript can't run it.
+check("the core knows every command", names, [...C.commands.keys()]);
+registerCommand({ name: "told", description: "x", execute() { } });
+check("also a new one", names.includes("told"), true);
+unregisterCommand("told");
+check("and no longer once it is gone", [names.includes("told"), names.length], [false, C.commands.size]);
+for (const p of C.pluginHooks) p.start?.({ name: "Told", commands: [{ name: "by plugin", description: "x", execute() { } }] });
+check("a plugin's, when it starts", names.includes("by plugin"), true);
+for (const p of C.pluginHooks) p.stop?.({ name: "Told", commands: [{ name: "by plugin" }] });
+check("and stops", names.includes("by plugin"), false);
 
 done();

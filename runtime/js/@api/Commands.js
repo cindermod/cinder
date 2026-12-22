@@ -39,15 +39,25 @@ export function generateId() {
     return `-${SnowflakeUtils.fromTimestamp(Date.now())}`;
 }
 
+// The core keeps the names too (__native.commandNames): a text that starts one of these commands must not be
+// posted as a message when JavaScript can't run it any more.
+function tellNames() {
+    const N = globalThis.__native;
+    if (typeof N?.commandNames === "function") N.commandNames(JSON.stringify([...commands.keys()]));
+}
+
 export function registerCommand(command, plugin) {
     if (!command?.name || typeof command.execute !== "function") throw new Error("registerCommand: name and execute required");
     if (commands.has(command.name)) throw new Error(`Command '${command.name}' already exists.`);
     // execute() runs under the owner that registered it (js/cinder.js "owners").
     commands.set(command.name, { command, plugin, owner: C.currentOwner() });
+    tellNames();
 }
 
 export function unregisterCommand(name) {
-    return commands.delete(name);
+    const had = commands.delete(name);
+    if (had) tellNames();
+    return had;
 }
 
 // Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel.
@@ -136,7 +146,7 @@ export function parseArgs(cmd, rest) {
 // Plugins' `commands`: registered while the plugin runs.
 C.pluginHooks.add({
     start(p) { for (const c of p.commands ?? []) try { registerCommand(c, p.name); } catch (e) { console.error(`[Commands] ${p.name}:`, e); } },
-    stop(p) { for (const c of p.commands ?? []) if (commands.get(c.name)?.plugin === p.name) commands.delete(c.name); },
+    stop(p) { for (const c of p.commands ?? []) if (commands.get(c.name)?.plugin === p.name) unregisterCommand(c.name); },
 });
 
 // Runs "/name ..." typed in `channelId` if it is a Cinder command: true when handled (the typed
