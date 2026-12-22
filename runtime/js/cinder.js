@@ -996,18 +996,31 @@
     let startSeq = 0;
     // The number of name's current start: 0 while it is off; -1 for what no plugin owns (the core).
     const startOf = name => { if (!name) return -1; const p = byName.get(name); return !p ? -1 : p.started ? p.cinderRun : 0; };
+    // The ids of Cinder's notices: whole numbers from 1 (what noticeShow and noticeClear take, core/notice_id.h), from one
+    // counter for the core's own and the Notices API's (js/@api/Notices.js), so no two notices have one.
+    let noticeSeq = 0;
+    const noticeId = () => ++noticeSeq;
     // A protecting plugin that is on but not running: a notice that stays until it is switched off
-    // (and the line on its page, hostNotes). Others only log it, as before.
+    // (and the line on its page, hostNotes). Others only log it, as before. Without the bar (noticeShow
+    // says false) there is only that line. cinderDownNotice: the id of its notice that is shown, 0 for none.
     function downNotice(p, why) {
         if (!protects(p.name)) return;
         p.cinderDown = why;
-        try { if (realFn("noticeShow")) N.noticeShow(`cinder-down-${p.name}`, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). Switch it off and on to try again.`, "", 4); } catch { }
+        try {
+            if (realFn("noticeShow")) {
+                if (p.cinderDownNotice && realFn("noticeClear")) N.noticeClear(p.cinderDownNotice);   // (the reason it says changed)
+                const id = noticeId();
+                p.cinderDownNotice = N.noticeShow(id, `${p.name} ${why}, so Cinder holds back what it would check (${protects(p.name)}). Switch it off and on to try again.`, "", 4) ? id : 0;
+            }
+        } catch { }
         noteGuarded();
     }
     function downCleared(p) {
         if (!p.cinderDown) return;
         p.cinderDown = "";
-        try { if (realFn("noticeClear")) N.noticeClear(`cinder-down-${p.name}`); } catch { }
+        const id = p.cinderDownNotice;
+        p.cinderDownNotice = 0;
+        try { if (id && realFn("noticeClear")) N.noticeClear(id); } catch { }
     }
     // afterInterrupt: p's start was cut off. Its clean-up and the second try run from the next turn,
     // with p still marked starting and in busy, so a cut in them is noticed the same way (and one in
@@ -2324,7 +2337,7 @@
         refreshHidden, addContextMenuPatch, removeContextMenuPatch, fluxListeners, messageClickListeners, gatewayInterceptors, httpInterceptors, pluginHooks, GatewayOpcodes, sendKey, report, isEnabled,
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
-        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
+        runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi, noticeId,
         // What the host is and can do (see "the host" above; cinder/host for plugins).
         host, openUrl, primaryIsCmd, CANCEL,
         // Plugins that protect something (definePlugin({ protects })), for MessageEvents: what one
