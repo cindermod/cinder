@@ -6,6 +6,8 @@
 #include <windows.h>
 #include "core/seh.h"
 #include "core/log.h"
+#include "core/asset_overrides.h"
+#include "core/loading_quotes.h"
 #ifdef _WIN32
 #include <shlobj.h>
 #include <intrin.h>
@@ -362,6 +364,34 @@ static void load_map_early() {
 }
 #endif
 
+// Set when early_hooks (Windows) already loaded the map / started MinHook.
+[[maybe_unused]] static bool g_map_loaded = false;
+static bool g_mh_ready = false;
+#ifdef _WIN32
+
+static bool read_map(const std::wstring& path, std::string* json) {
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    char buf[4096]; size_t n;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json->append(buf, n);
+    fclose(f);
+    return true;
+}
+
+// Before the plugins start: the symbol map, MinHook, and the hooks that must be in before
+// Phoenix's first frames (the connecting screen's tips). What it cannot do, vp_main does later.
+static void early_hooks(HMODULE self, uint8_t* exe) {
+    std::string json;
+    if (!read_map(module_dir(self) + L"/vp-symbols.json", &json)) return;
+    cinder_symbols_load(std::move(json), exe);
+    g_map_loaded = true;
+    if (MH_Initialize() != MH_OK) return;
+    g_mh_ready = true;
+    loading_quotes_install();
+    asset_overrides_install();   // before the first frame draws Phoenix's icons
+}
+#endif
+
 static DWORD WINAPI vp_main(LPVOID self) {
 #ifdef _WIN32
     wchar_t* local = nullptr;
@@ -375,7 +405,18 @@ static DWORD WINAPI vp_main(LPVOID self) {
     uint8_t* exe = (uint8_t*)GetModuleHandleW(nullptr);
     // Phoenix is single-instance: a second Discord.exe (some menu actions and links start one)
     // hands its arguments to the running client and exits. Only the first process gets Cinder.
-    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, L"Local\\CinderCore");
+    // Per app: PTB (DiscordPTB.exe) and canary run beside stable, each with its own Cinder.
+    std::wstring core_name = L"Local\\CinderCore";
+    {
+        wchar_t path[MAX_PATH];
+        DWORD n = GetModuleFileNameW(nullptr, path, MAX_PATH);
+        std::wstring base = (n && n < MAX_PATH) ? std::wstring(path, n) : std::wstring();
+        size_t slash = base.find_last_of(L"\\/");
+        if (slash != std::wstring::npos) base = base.substr(slash + 1);
+        if (_wcsicmp(base.c_str(), L"DiscordPTB.exe") == 0) core_name += L"-ptb";
+        else if (_wcsicmp(base.c_str(), L"DiscordCanary.exe") == 0) core_name += L"-canary";
+    }
+    HANDLE core_mutex = CreateMutexW(nullptr, FALSE, core_name.c_str());
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
         vp_log("vpcore: second Discord.exe (pid=%lu, cmd=%ls), staying inactive", GetCurrentProcessId(), GetCommandLineW());
         // Only the active process keeps the name alive: a helper that outlives it (after "Relaunch
@@ -403,6 +444,11 @@ static DWORD WINAPI vp_main(LPVOID self) {
         const std::filesystem::path dir(g_dir);
         cinder_settings_init(dir / "settings.json");
         msglog_open(dir / "msglog.jsonl");
+#ifdef _WIN32
+        // The connecting screen shows its first tip while the plugins below still start: its hook
+        // goes in first, with the quotes saved last time (core/loading_quotes.cpp).
+        early_hooks((HMODULE)self, exe);
+#endif
         if (!cinder_js_init(dir / "userplugins")) vp_log("js: runtime failed to start, JS plugins off");
         { extern void cinder_import_vencord_file(const std::filesystem::path&); cinder_import_vencord_file(g_dir); }
     }
@@ -418,16 +464,14 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // reporter is off (as on Windows and macOS).
     if (!g_crash_off) { vp_log("cinder: hooks off (crash reports could not be turned off)"); return 0; }
 #else
-    std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
-    FILE* f = _wfopen(map.c_str(), L"rb");
-    if (!f) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
-    std::string json; char buf[4096]; size_t n;
-    while ((n = fread(buf, 1, sizeof buf, f)) > 0) json.append(buf, n);
-    fclose(f);
-
-    cinder_symbols_load(std::move(json), exe);
+    if (!g_map_loaded) {
+        std::wstring map = module_dir((HMODULE)self) + L"/vp-symbols.json";
+        std::string json;
+        if (!read_map(map, &json)) { vp_log("no symbol map at %ls", map.c_str()); return 0; }
+        cinder_symbols_load(std::move(json), exe);
+    }
 #endif
-    if (MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
+    if (!g_mh_ready && MH_Initialize() != MH_OK) { vp_log("MH_Initialize failed"); return 0; }
     vp_log("vpcore: Phoenix %s%s", *cinder_build() ? cinder_build() : "(unknown version)",
            cinder_is_baseline() ? "" : ", not the build Cinder's offsets were checked on: only checked parts start");
     // Parts whose offsets are found per build (cinder_field, or learned at run time) start on every
@@ -486,8 +530,8 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // both builds (2.0.101652 even drops it inline with those offsets). Links hook Win32 only.
     gateway_out_install();
     { extern void links_install(); links_install(); }   // Linux: keeps discord:// links on the launcher
-    // Themes: theme_resolve, theme_rebuild_derived, app_refresh_windows and theme_builtin's
-    // ThemeDef indexing (0xc28 bytes, table +0x60) are the same on both builds.
+    // Themes: the patcher takes the functions from what ManaTheme's setters call, and where a
+    // ThemeDef has its id (theme_def_id); its table is at +0x60 on every build so far.
     { extern bool themes_init(uint8_t*); themes_init(exe); }
     // Toasts (after themes: both hook theme_current, and themes checks its bytes first):
     // toast_show(target, app, &SmolStr, kind) and theme_current(app) are the same code on
@@ -509,9 +553,13 @@ static DWORD WINAPI vp_main(LPVOID self) {
     // Channel list names: the text row builder takes 7 arguments on both builds; its item's
     // name and id offsets are read per build (fields channel_item_name/channel_item_id).
     { extern bool channel_list_install(); channel_list_install(); }
+    // Clicks on channel rows: only on the builds it lists itself.
+    { extern bool channel_click_install(); channel_click_install(); }
     // Slash commands: submit_classify is the same 0x71-byte function on both builds (out, client,
     // channel, text, len) and its send-path caller handles the outcome the same way.
     { extern bool composer_install(); composer_install(); }
+    // A picked sticker, sent or put in the message box: only on the builds it lists itself.
+    { extern bool composer_sticker_install(); composer_sticker_install(); }
     // Notices: shown_notice get/set/clear and String::clone are unchanged on 2.0.101652, and
     // MessageNotice keeps its layout (second button +0x58, handler +0x70/+0x78, colour +0x90).
     // The renderer's get return address is a per-build symbol.

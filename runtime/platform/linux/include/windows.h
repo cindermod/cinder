@@ -280,6 +280,8 @@ inline LONG_PTR GetWindowLongPtrW(HWND, int) { return 0; }
 #define VK_SHIFT 0x10
 #define VK_CONTROL 0x11
 #define VK_MENU 0x12
+#define VK_LWIN 0x5B
+#define VK_RWIN 0x5C
 inline short GetKeyState(int) { return 0; }
 inline short GetAsyncKeyState(int) { return 0; }
 
@@ -287,3 +289,6 @@ inline short GetAsyncKeyState(int) { return 0; }
 // Base address and mapped size of Phoenix's executable (the PIE the runtime was preloaded into).
 uint8_t* cinder_exe_lo();
 uint8_t* cinder_exe_hi();
+// Whether [p, p + n) lies inside one readable segment of it (PT_LOAD: the gaps between segments are
+// not mapped).
+bool cinder_exe_readable(const void* p, size_t n);

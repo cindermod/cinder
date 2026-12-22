@@ -2,6 +2,7 @@
 name = "cinder-scan"
 version = "0.1.0"
 edition = "2021"
+rust-version = "1.85"   # indexmap (serde_json preserve_order) needs it
 description = "Finds Cinder's functions in a Linux Phoenix build (Rust port of patcher/phxpatch.py's Linux scan)"
 license = "GPL-3.0-or-later"
 publish = false

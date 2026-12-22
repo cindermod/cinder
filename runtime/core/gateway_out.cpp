@@ -15,6 +15,7 @@
 #include "core/js.h"
 #include "core/symbols.h"
 #include "core/log.h"
+void* cinder_bytes_drop_checked(const uint64_t* b);   // core/http.cpp
 
 namespace {
 using BufferFrame = void* (__fastcall*)(void* out, void* self, void* stream, uint64_t* frame);
@@ -53,11 +54,19 @@ void* call(BufferFrame orig, void* out, void* self, void* stream, uint64_t* fram
 
     std::string res = cinder_js_gateway_send(op, ptr, len);
     if (res.empty()) return orig(out, self, stream, frame);
+    // The old payload is dropped through its own vtable: only one in Phoenix's image is called, so
+    // a frame layout that moved on some build leaves the frame as it is instead of jumping astray.
+    BytesDrop drop = (BytesDrop)cinder_bytes_drop_checked(frame);
+    if (!drop) {
+        static std::atomic<int> logged{0};
+        if (logged.fetch_add(1) < 3) vp_log("gateway out: op %d not rewritten, its payload's Bytes vtable is not in Phoenix's image", op);
+        return orig(out, self, stream, frame);
+    }
 
     uint8_t* buf = (uint8_t*)HeapAlloc(GetProcessHeap(), 0, res.size());
     if (!buf) return orig(out, self, stream, frame);
     memcpy(buf, res.data(), res.size());
-    ((BytesDrop)((void**)frame[0])[4])((void*)frame[3], ptr, len);   // drop the old payload
+    drop((void*)frame[3], ptr, len);   // drop the old payload
     frame[0] = (uint64_t)g_static_vtable;
     frame[1] = (uint64_t)buf;
     frame[2] = res.size();

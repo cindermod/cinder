@@ -24,9 +24,13 @@ void cinder_set_key_listener(void (*fn)(int vk, int mods, bool repeat));
 // A link Phoenix is about to open: "" to open it, "CANCEL" to not, or another URL to open instead.
 std::string cinder_js_open_link(const std::string& url);
 // REST body for JS http handlers (key "req:..." or "res:..."): replacement body, or "" to keep it.
-std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body);
+std::string cinder_js_http(const std::string& key, const std::string& path, int status, const std::string& body,
+                           const std::string& asked = std::string());
 // Outgoing gateway command (main gateway only): replacement frame text, or "" to keep it.
 std::string cinder_js_gateway_send(int op, const uint8_t* frame, size_t len);
 // Gives JS gateway interceptors (plugin `gateway` handlers) a dispatch before Phoenix sees it.
 // Returns the replacement frame, or "" to leave it unchanged.
 std::string cinder_js_gateway_rewrite(const std::string& type, const uint8_t* frame, size_t len);
+// CINDER_DIAG: rewrites that waited for the JS lock and the longest wait (other events, READY) since
+// the last call, and how many gave up (the frame went on unchanged) since start.
+void cinder_js_gateway_wait_stats(unsigned* waits, double* max_ms, double* ready_max_ms, unsigned* skipped);

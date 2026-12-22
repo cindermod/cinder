@@ -2,9 +2,11 @@
 //
 // Phoenix (2.0.101321) orders the DM list by a key per channel, made by dm_sort_key(out: &mut Key,
 // state, channel) 0xc604810: { +0 u64 last activity (ms), +8 u64, +0x10 u8 flag, +0x18 channel
-// id }, compared flag, activity, +8, id, all descending. A pinned channel gets flag 1, so it sorts
-// above the others; with the custom order its activity is replaced by u64::MAX - its place, so
-// the pins keep the order the user gave them.
+// id }, compared flag, activity, +8, id, all descending. A pinned channel keeps its flag (1 is
+// Phoenix's own pin on 2.0.101989, whose list sizes its pinned section by Phoenix's pins: a channel
+// given flag 1 there was drawn over the native pin's row, live in 0.35.7) and gets an activity above
+// every real one: the top bit set over its last activity, or with the custom order u64::MAX - its
+// place, so the pins keep the order the user gave them. They sit right under Phoenix's own pins.
 //
 // The order is kept by dm_order_update(out, order, state, change) 0xaac8790, run while Phoenix
 // handles an event; it rebuilds the order fully (dm_order_rebuild(order, state) 0xaac9bb0, true
@@ -14,7 +16,7 @@
 //
 // The key's flag and channel id and the update's "changed" byte come from fields.py (dm_key_flag,
 // dm_key_channel, dm_update_changed; the same on 2.0.101652, where dm_sort_key is 0xdae0310 and
-// dm_order_rebuild 0xb98c850).
+// dm_order_rebuild 0xb98c850, and on 2.0.101989: update 0xbe12da0, rebuild 0xbe13ef0, key 0xccf9fc0).
 #include <windows.h>
 #include <atomic>
 #include <cstdint>
@@ -74,10 +76,9 @@ void* __fastcall key_hook(uint8_t* out, void* state, void* channel) {
     u64 id = *(u64*)(out + g_channel);
     long long i = pin_index(id);
     if (i >= 0) {
-        *(uint8_t*)(out + g_flag) = 1;
         bool custom;
         { std::lock_guard<std::mutex> lk(g_mu); custom = g_custom; }
-        if (custom) *(u64*)out = ~0ull - (u64)i;
+        *(u64*)out = custom ? ~0ull - (u64)i : *(u64*)out | (1ull << 63);
     }
     return r;
 }

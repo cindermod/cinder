@@ -26,13 +26,22 @@ let me = undefined;
 let mySessionId = null;   // this client's gateway session (READY), as AuthenticationStore.getSessionId()
 let readStatesPartial = true;    // until a full READY read_state arrives, missing entries mean "unknown"
 let selectedChannelId = undefined, selectedGuildId = undefined;
+const guildOf = new Map();   // channel id -> guild id, for channels not in `channels` (see C.channelGuild)
+
+// Goes up when a name already known changes or goes away (a user's or channel's renamed, a role
+// renamed or deleted, a guild or channel deleted): cinder/markdown.js drops its cached text then.
+let namesVersion = 0;
+C.namesVersion = () => namesVersion;
+const userName = u => `${u.username}\0${u.global_name ?? u.globalName ?? ""}`;
 
 // ---- records (raw Discord objects plus the camelCase fields Discord's client records have) ----
 function putUser(u) {
     if (!u?.id) return undefined;
     const prev = users.get(u.id) ?? {};
+    const before = prev.id ? userName(prev) : null;
     const user = Object.assign(prev, u);
     user.globalName = user.global_name ?? user.globalName ?? null;
+    if (before !== null && before !== userName(user)) namesVersion++;
     user.avatarDecorationData = user.avatar_decoration_data ?? user.avatarDecorationData;
     user.tag = user.discriminator && user.discriminator !== "0" ? `${user.username}#${user.discriminator}` : user.username;
     user.isBot ??= () => !!user.bot;
@@ -46,7 +55,9 @@ function putUser(u) {
 
 function putChannel(c, guildId) {
     if (!c?.id) return undefined;
-    const ch = Object.assign(channels.get(c.id) ?? {}, c);
+    const old = channels.get(c.id);
+    if (old?.name !== undefined && c.name !== undefined && c.name !== old.name) namesVersion++;
+    const ch = Object.assign(old ?? {}, c);
     if (guildId && !ch.guild_id) ch.guild_id = guildId;
     ch.guildId = ch.guild_id;
     ch.isDM ??= () => ch.type === 1;
@@ -143,20 +154,30 @@ function putVoiceState(v, guildId) {
     });
 }
 
-function putGuild(g) {
+// The loops over a big payload (READY, a big server's GUILD_CREATE) yield every STEP records:
+// core/js.cpp hands such an event over a few ms at a time (cinder.js fluxSteps), and between two
+// steps other threads may run JS. A handler that yields is a generator (storeSteps).
+const STEP = 256;
+
+function* putGuildSteps(g) {
     if (!g?.id) return;
     const props = g.properties ?? {};
+    const oldRoles = guilds.get(g.id)?.roles;
     const guild = Object.assign(guilds.get(g.id) ?? {}, props, g);
     delete guild.channels; delete guild.members; delete guild.threads; delete guild.presences; delete guild.voice_states;
     guild.ownerId = guild.owner_id;
-    if (g.roles || !guild.roles) guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
+    if (g.roles || !guild.roles) {
+        guild.roles = Object.fromEntries((g.roles ?? []).map(r => [r.id, withRoleColor(r)]));
+        if (oldRoles && Object.entries(oldRoles).some(([id, r]) => guild.roles[id]?.name !== r?.name)) namesVersion++;   // renamed or gone
+    }
     guild.getRole ??= id => guild.roles[id];
     guild.isOwner ??= u => guild.owner_id === (u?.id ?? u);
     guilds.set(g.id, guild);
-    for (const c of g.channels ?? []) putChannel(c, g.id);
-    for (const t of g.threads ?? []) putChannel(t, g.id);
-    for (const m of g.members ?? []) putMember(g.id, m);
-    for (const p of g.presences ?? []) putPresence(p);
+    let k = 0;
+    for (const c of g.channels ?? []) { putChannel(c, g.id); if (++k % STEP === 0) yield; }
+    for (const t of g.threads ?? []) { putChannel(t, g.id); if (++k % STEP === 0) yield; }
+    for (const m of g.members ?? []) { putMember(g.id, m); if (++k % STEP === 0) yield; }
+    for (const p of g.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     if (Array.isArray(g.voice_states)) {
         voiceStates.delete(g.id);
         for (const v of g.voice_states) putVoiceState(v, g.id);
@@ -283,23 +304,29 @@ function putSessions(list) {
 // once per track, with the connection's access token, cached by id.
 const spotifyTracks = new Map();   // track id -> Web API track, or the time a lookup started/failed
 let spotifyToken = null;
-async function spotifyAccessToken(force) {
+// For the account of generation `gen`: null if another is in when an answer lands.
+async function spotifyAccessToken(force, gen) {
     if (spotifyToken && !force) return spotifyToken;
     const { body: list } = await RestAPI.get({ url: "/users/@me/connections" });
+    if (gen !== accountGen) return null;
     const c = (list ?? []).find(x => x.type === "spotify" && !x.revoked);
     if (!c) return spotifyToken = null;
     const { body } = await RestAPI.get({ url: `/users/@me/connections/spotify/${c.id}/access-token` });
+    if (gen !== accountGen) return null;
     return spotifyToken = body?.access_token ?? null;
 }
 async function lookupSpotifyTrack(id) {
     const have = spotifyTracks.get(id);
     if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
     spotifyTracks.set(id, Date.now());
+    // One lookup is for one account: after a switch it stops (no new token, no retry with another's).
+    const gen = accountGen;
     try {
         for (const force of [false, true]) {
-            const token = await spotifyAccessToken(force);
+            const token = await spotifyAccessToken(force, gen);
             if (!token) return;
             const res = await fetch(`https://api.spotify.com/v1/tracks/${encodeURIComponent(id)}`, { headers: { Authorization: `Bearer ${token}` } });
+            if (gen !== accountGen) return;
             if (res.status === 401 && !force) continue;
             if (res.ok) spotifyTracks.set(id, await res.json());
             return;
@@ -366,8 +393,8 @@ function typingEarlyOn(on) {
     if (on && !typingEarly) {
         // The store's own interceptors, even when a plugin's addChangeListener adds them.
         typingEarly = [
-            addGatewayInterceptor("TYPING_START", C.unowned(d => { handlers.TYPING_START(d); })),
-            addGatewayInterceptor("MESSAGE_CREATE", C.unowned(d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); })),
+            watchGatewayDispatch("TYPING_START", C.unowned(d => { handlers.TYPING_START(d); })),
+            watchGatewayDispatch("MESSAGE_CREATE", C.unowned(d => { if (d?.author?.id) stopTyping(d.channel_id, d.author.id); })),
         ];
     } else if (!on && typingEarly) {
         for (const off of typingEarly) off();
@@ -420,7 +447,7 @@ export const UserGuildSettingsStore = {
 // Read through Phoenix's own REST client the first time someone asks, and again when the gateway
 // says the frecency settings changed. Entries are custom emoji ids or unicode emoji.
 let favoriteEmojis = null;   // string[] once loaded
-let favoritesLoading = false;
+let favoritesLoading = -1;    // the account generation whose request is on its way, -1: none
 let favoritesSeq = 0;        // bumped by every list the gateway gives: a request started before it is stale
 let favoritesRetryAt = 0;    // after a failed request, the next one waits until then (callers draw often)
 const favoriteListeners = new Set();
@@ -462,19 +489,21 @@ function setFavorites(list) {
     favoriteEmojis = list;
     for (const fn of favoriteListeners) try { C.callOwned(fn); } catch (e) { C.report("EmojiStore listener", e); }
 }
+// One request per account at a time: after a switch the new account asks for its own, and the old
+// one's answer (or failure) changes nothing.
 function loadFavorites() {
-    if (favoritesLoading) return;
-    favoritesLoading = true;
+    if (favoritesLoading === accountGen) return;
+    const gen = favoritesLoading = accountGen;
     const seq = favoritesSeq;
+    const done = () => { if (favoritesLoading === gen) favoritesLoading = -1; return gen === accountGen; };
     RestAPI.get({ url: "/users/@me/settings-proto/2" }).then(r => {
-        favoritesLoading = false;
-        if (seq !== favoritesSeq) return;   // the gateway gave a newer list meanwhile
+        if (!done() || seq !== favoritesSeq) return;   // another account now, or the gateway gave a newer list
         setFavorites(r.body?.settings ? favoritesFromProto(r.body.settings) ?? [] : []);
-    }, () => { favoritesLoading = false; favoritesRetryAt = N.now() + 60_000; });
+    }, () => { if (done() && seq === favoritesSeq) favoritesRetryAt = N.now() + 60_000; });
 }
 function favorites() {
     // Callers may be on Phoenix's UI thread (native plugins): start the request from the JS thread.
-    if (favoriteEmojis === null && !favoritesLoading && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
+    if (favoriteEmojis === null && favoritesLoading !== accountGen && N.now() >= favoritesRetryAt) setTimeout(loadFavorites, 0);
     return favoriteEmojis ?? [];
 }
 
@@ -497,50 +526,69 @@ const handlers = {
         if (isNew) typingChanged();
     },
 
-    READY(d) {
+    // In steps (STEP): 12 MB for an account in 99 servers. Between two of them other JS may find
+    // this READY's users in the stores and its guilds not yet.
+    *READY(d) {
+        const switched = !!d.user?.id && switchAccount(String(d.user.id));
         me = putUser(d.user);
         mySessionId = d.session_id ?? null;
+        if (switched) accountSwitched();
         for (const e of d.user_guild_settings?.entries ?? d.user_guild_settings ?? []) putGuildSettings(e);
         putSessions(d.sessions);
-        for (const u of d.users ?? []) putUser(u);
-        for (const g of d.guilds ?? []) putGuild(g);
-        for (const c of d.private_channels ?? []) putChannel(c);
+        let k = 0;
+        for (const u of d.users ?? []) { putUser(u); if (++k % STEP === 0) yield; }
+        for (const g of d.guilds ?? []) { yield* putGuildSteps(g); yield; }
+        for (const c of d.private_channels ?? []) { putChannel(c); if (++k % STEP === 0) yield; }
         for (const r of d.relationships ?? []) {
             if (r.user) putUser(r.user);
             relationships.set(r.user_id ?? r.id ?? r.user?.id, r.type);
             if (r.user_ignored) ignored.add(r.user_id ?? r.id ?? r.user?.id);
             if (r.nickname) nicknames.set(r.user_id ?? r.id ?? r.user?.id, r.nickname);
+            if (++k % STEP === 0) yield;
         }
         // Channel read states only (other types, e.g. guild events, are keyed by guild id).
         readStatesPartial = !!d.read_state?.partial;
-        for (const e of d.read_state?.entries ?? d.read_state ?? [])
+        for (const e of d.read_state?.entries ?? d.read_state ?? []) {
             if (e?.id && e.last_message_id && !e.read_state_type) readStates.set(e.id, String(e.last_message_id));
-        for (const list of d.merged_members ?? []) for (const m of list ?? []) {
-            const g = d.guilds?.[d.merged_members.indexOf(list)];
+            if (++k % STEP === 0) yield;
+        }
+        const merged = d.merged_members ?? [];
+        for (let i = 0; i < merged.length; i++) for (const m of merged[i] ?? []) {
+            const g = d.guilds?.[i];
             if (g) putMember(g.id, { ...m, user: users.get(m.user_id) ?? { id: m.user_id } });
+            if (++k % STEP === 0) yield;
         }
         N.log("info", `stores: READY as ${me?.username}: ${users.size} users, ${guilds.size} guilds, ${channels.size} channels, ${relationships.size} relationships`);
     },
-    READY_SUPPLEMENTAL(d) {
-        for (const p of d.merged_presences?.friends ?? []) putPresence(p);
-        for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) putPresence(p);
+    *READY_SUPPLEMENTAL(d) {
+        let k = 0;
+        for (const p of d.merged_presences?.friends ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
+        for (const list of d.merged_presences?.guilds ?? []) for (const p of list ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     // Discord can send the guild being viewed as INITIAL_GUILD ahead of a stripped READY.
-    GUILD_CREATE: putGuild, GUILD_UPDATE: putGuild, INITIAL_GUILD: putGuild,
+    GUILD_CREATE: putGuildSteps, GUILD_UPDATE: putGuildSteps, INITIAL_GUILD: putGuildSteps,
     GUILD_EMOJIS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.emojis = d.emojis ?? []; },
     GUILD_STICKERS_UPDATE(d) { const g = guilds.get(d.guild_id); if (g) g.stickers = d.stickers ?? []; },
-    GUILD_DELETE(d) { if (!d.unavailable) { guilds.delete(d.id); voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
+    GUILD_DELETE(d) { if (!d.unavailable) { if (guilds.delete(d.id)) namesVersion++; voiceStates.delete(d.id); onlineCounts.delete(d.id); } },
     CHANNEL_CREATE: c => putChannel(c), CHANNEL_UPDATE: c => putChannel(c), THREAD_CREATE: c => putChannel(c), THREAD_UPDATE: c => putChannel(c),
-    CHANNEL_DELETE(d) { channels.delete(d.id); }, THREAD_DELETE(d) { channels.delete(d.id); },
+    CHANNEL_DELETE(d) { if (channels.delete(d.id)) namesVersion++; }, THREAD_DELETE(d) { if (channels.delete(d.id)) namesVersion++; },
     GUILD_MEMBER_ADD(d) {
         putMember(d.guild_id, d);
         const g = guilds.get(d.guild_id);
         if (g && typeof g.member_count === "number") g.member_count++;
     },
     GUILD_MEMBER_UPDATE(d) { putMember(d.guild_id, d); },
+    // A guild's active threads, sent when its channel list is opened (threads made before READY
+    // that READY didn't list).
+    THREAD_LIST_SYNC(d) { for (const t of d?.threads ?? []) putChannel(t, d.guild_id); },
     GUILD_ROLE_CREATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
-    GUILD_ROLE_UPDATE(d) { const g = guilds.get(d.guild_id); if (g && d.role) (g.roles ??= {})[d.role.id] = withRoleColor(d.role); },
-    GUILD_ROLE_DELETE(d) { delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
+    GUILD_ROLE_UPDATE(d) {
+        const g = guilds.get(d.guild_id);
+        if (!g || !d.role) return;
+        if (g.roles?.[d.role.id] && g.roles[d.role.id].name !== d.role.name) namesVersion++;
+        (g.roles ??= {})[d.role.id] = withRoleColor(d.role);
+    },
+    GUILD_ROLE_DELETE(d) { if (guilds.get(d.guild_id)?.roles?.[d.role_id]) namesVersion++; delete guilds.get(d.guild_id)?.roles?.[d.role_id]; },
     GUILD_MEMBER_REMOVE(d) {
         members.get(d.guild_id)?.delete(d.user?.id);
         const g = guilds.get(d.guild_id);
@@ -573,7 +621,11 @@ const handlers = {
             trackMyVoice(uid, null);
         }
     },
-    GUILD_MEMBERS_CHUNK(d) { for (const m of d.members ?? []) putMember(d.guild_id, m); for (const p of d.presences ?? []) putPresence(p); },
+    *GUILD_MEMBERS_CHUNK(d) {
+        let k = 0;
+        for (const m of d.members ?? []) { putMember(d.guild_id, m); if (++k % STEP === 0) yield; }
+        for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
+    },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
@@ -582,6 +634,11 @@ const handlers = {
     RELATIONSHIP_REMOVE(d) { const id = d.id ?? d.user?.id; relationships.delete(id); ignored.delete(id); },
     MESSAGE_CREATE(d) {
         putMessage(d);
+        // A channel the stores don't have (a thread opened since READY): its guild, from the gateway.
+        if (d?.channel_id && d.guild_id && !channels.get(d.channel_id)?.guild_id && !guildOf.has(d.channel_id)) {
+            if (guildOf.size >= 10000) guildOf.clear();
+            guildOf.set(d.channel_id, d.guild_id);
+        }
         if (d?.author?.id) stopTyping(d.channel_id, d.author.id);
         if (d?.channel_id && d.id && !((d.flags ?? 0) & 64)) {   // ephemeral (local bot) messages never count as the last message
             const prev = lastMessageIds.get(d.channel_id);
@@ -605,11 +662,22 @@ const handlers = {
     MESSAGE_REACTION_REMOVE_EMOJI(d) { editReactions(d, list => list.filter(r => !sameEmoji(r.emoji, d.emoji))); },
 };
 
-// Raw gateway payloads, before Flux shaping (called by __cinder.flux).
-C.storeFeed = (type, d) => {
+// Raw gateway payloads, before Flux shaping (called by __cinder.flux). storeSteps feeds one: a
+// handler that is a generator (READY) is returned as its steps, for the caller to run (cinder.js
+// fluxSteps); any other has run when it returns. storeFeed runs it all at once.
+function* storeGuarded(type, it) {
+    try { yield* it; } catch (e) { C.report(`store ${type}`, e); }
+}
+C.storeSteps = (type, d) => {
     const h = handlers[type];
-    if (!h) return;
-    try { h(d); } catch (e) { C.report(`store ${type}`, e); }
+    if (!h) return undefined;
+    let r;
+    try { r = h(d); } catch (e) { C.report(`store ${type}`, e); return undefined; }
+    return r && typeof r.next === "function" ? storeGuarded(type, r) : undefined;
+};
+C.storeFeed = (type, d) => {
+    const steps = C.storeSteps(type, d);
+    if (steps) for (const _ of steps) { }
 };
 for (const t of Object.keys(handlers)) N.fluxWant(t);
 
@@ -648,7 +716,7 @@ C.voiceChannelOf = uid => VoiceStateStore.getVoiceStateForUser(uid)?.channelId;
 C.myVoiceElapsed = () => myVoice.since ? N.now() - myVoice.since : -1;
 // FavoriteEmojiFirst (native) sorts the first popup too: have the list ready once logged in.
 setTimeout(function preloadFavorites() {
-    if (favoriteEmojis !== null || favoritesLoading) return;
+    if (favoriteEmojis !== null || favoritesLoading === accountGen) return;
     if (!me) return void setTimeout(preloadFavorites, 5000);
     if (N.pluginEnabled("FavoriteEmojiFirst", false)) loadFavorites();
 }, 5000);
@@ -680,6 +748,8 @@ export const ChannelStore = {
     getDMChannelFromUserId: uid => [...channels.values()].find(c => c.type === 1 && c.recipients?.includes(uid)),
     getSortedPrivateChannels: () => [...channels.values()].filter(c => c.type === 1 || c.type === 3),
     getMutableGuildChannelsForGuild: gid => Object.fromEntries([...channels.values()].filter(c => c.guild_id === gid).map(c => [c.id, c])),
+    // Every server channel (Discord's getMutableGuildChannels): one pass, for a scan of all servers.
+    getMutableGuildChannels: () => Object.fromEntries([...channels.values()].filter(c => c.guild_id).map(c => [c.id, c])),
 };
 
 export const GuildStore = {
@@ -981,6 +1051,37 @@ export const DraftStore = {
     getName: () => "DraftStore",
 };
 C.draftChanged = () => { DraftStore.emitChange?.(); C.uiSchedule?.(); };
+// Vencord's UploadAttachmentStore and UploadManager, for the files of commands' ATTACHMENT options
+// (DraftType.SlashCommand): Phoenix's message box cannot take a file for a Cinder command, so
+// @api/Commands asks for it with the system Open dialog when the command runs and keeps it here
+// until the command is done, as Discord clears them. An upload is { id, filename, mimeType, isImage,
+// isVideo, spoiler, description, item: { file, platform } }, its file a File.
+const uploads = new Map();   // "channelId:draftType" -> Map(option name -> upload)
+const uploadKey = (channelId, draftType) => `${channelId}:${draftType ?? DraftType.ChannelMessage}`;
+export const UploadAttachmentStore = {
+    ...listeners(),
+    getUpload: (channelId, name, draftType) => uploads.get(uploadKey(channelId, draftType))?.get(name),
+    getUploads: (channelId, draftType) => [...(uploads.get(uploadKey(channelId, draftType))?.values() ?? [])],
+    getFirstUpload: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType)[0] ?? null,
+    hasAdditionalUploads: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length > 1,
+    getUploadCount: (channelId, draftType) => UploadAttachmentStore.getUploads(channelId, draftType).length,
+    getName: () => "UploadAttachmentStore",
+};
+export const UploadManager = {
+    clearAll(channelId, draftType) {
+        if (uploads.delete(uploadKey(channelId, draftType))) UploadAttachmentStore.emitChange?.();
+    },
+    remove(channelId, name, draftType) {
+        if (uploads.get(uploadKey(channelId, draftType))?.delete(name)) UploadAttachmentStore.emitChange?.();
+    },
+};
+// Cinder: @api/Commands adds the file it asked for.
+export function addUpload(channelId, name, draftType, upload) {
+    const k = uploadKey(channelId, draftType);
+    if (!uploads.has(k)) uploads.set(k, new Map());
+    uploads.get(k).set(name, upload);
+    UploadAttachmentStore.emitChange?.();
+}
 // The voice channel this client is in: this account's voice state from this session (another
 // client of the account, say the phone, can be in voice too); any session before READY says which.
 function myVoiceChannelId() {
@@ -995,8 +1096,11 @@ export const SelectedChannelStore = { ...listeners(), getChannelId: () => select
 export const getSessionId = () => mySessionId ?? undefined;
 export const SelectedGuildStore = { ...listeners(), getGuildId: currentGuildId, getLastSelectedGuildId: currentGuildId };
 
-// The server a channel belongs to (messages loaded over REST carry no guild_id).
-C.channelGuild = id => channels.get(id)?.guild_id;
+// The server a channel belongs to (messages loaded over REST carry no guild_id). For a channel the
+// stores don't have, the guild a gateway message in it named, or, for the open channel, the guild
+// the selection found (from Phoenix's guild traffic).
+C.channelGuild = id => channels.get(id)?.guild_id ?? guildOf.get(id) ?? (id && id === selectedChannelId && !channels.has(id) ? selectedGuildId : undefined);
+C.selectedChannel = () => selectedChannelId ?? null;
 C.channelById = id => channels.get(id);
 
 // ShowAllMessageButtons: the hover bar's extra button kinds (Phoenix's numbering, see
@@ -1066,7 +1170,7 @@ C.findMessage = id => {
 // (guilds without channels or roles, no private channels, only the read states that changed).
 // Plugins expect full stores like on web Discord: ask for everything, as a client without a cache
 // would (read_state_version 0 and highest_last_message_id "0", as Discord's client sends then).
-import { addGatewayInterceptor, addGatewaySendInterceptor } from "@api/Gateway";
+import { addGatewaySendInterceptor, watchGatewayDispatch } from "@api/Gateway";
 import { RestAPI } from "cinder/rest";
 addGatewaySendInterceptor("IDENTIFY", d => {
     const cs = d?.client_state;
@@ -1080,6 +1184,66 @@ import { addHttpInterceptor } from "@api/Http";
 addHttpInterceptor("response", "GET /channels/:id/messages", (body, { status }) => {
     if (status === 200 && Array.isArray(body)) for (const m of body) putMessage(m);
 });
+// Vencord's UserAffinitiesStore: the people you talk to most, from Discord's
+// GET /users/@me/affinities/v2/users ({ user_affinities: [{ other_user_id, is_friend, dm_rank,
+// communication_rank, ... }] }). Cinder fills it only through UserAffinitiesStore.fetch() (one
+// request, through Phoenix's client, when a plugin asks): an answer to Phoenix's own request can't be
+// told apart from one asked before an account switch. Each request belongs to the account
+// generation it was sent in (accountGeneration(), below); an answer for an older one is dropped.
+const userAffinities = new Map();   // other user id -> affinity (Vencord's camelCase fields)
+let affinitiesFetched = 0;          // when the last answer came (ms), 0: never
+let affinitiesLoading = null;       // { gen, promise }: this account's request on its way
+const AFFINITY_FIELDS = ["user_segment", "other_user_segment", "is_friend", "dm_probability", "dm_rank", "vc_probability", "vc_rank",
+    "server_message_probability", "server_message_rank", "communication_probability", "communication_rank"];
+const camelOf = k => k.replace(/_(\w)/g, (_, c) => c.toUpperCase());
+function putAffinities(body) {
+    if (!Array.isArray(body?.user_affinities)) return false;
+    userAffinities.clear();
+    for (const a of body.user_affinities) {
+        if (!a?.other_user_id) continue;
+        const one = { otherUserId: String(a.other_user_id) };
+        for (const k of AFFINITY_FIELDS) if (a[k] !== undefined) one[camelOf(k)] = a[k];
+        userAffinities.set(one.otherUserId, one);
+    }
+    affinitiesFetched = Date.now();
+    UserAffinitiesStore.emitChange();
+    return true;
+}
+// On an account switch (switchAccount): the old account's answer and request are forgotten.
+function resetAffinities() {
+    userAffinities.clear();
+    affinitiesFetched = 0;
+    affinitiesLoading = null;
+}
+// Higher first; a user without an affinity after everyone with one.
+const byAffinity = field => (a, b) => (userAffinities.get(b)?.[field] ?? -1) - (userAffinities.get(a)?.[field] ?? -1);
+const AFFINITIES_FRESH_MS = 60 * 60 * 1000;
+export const UserAffinitiesStore = {
+    ...listeners(),
+    getState: () => ({ lastFetched: affinitiesFetched, userAffinities: [...userAffinities.values()] }),
+    getUserAffinities: () => [...userAffinities.values()],
+    getUserAffinitiesMap: () => new Map(userAffinities),
+    getUserAffinity: id => userAffinities.get(String(id)),
+    isFetching: () => !!affinitiesLoading,
+    // Not fetched in the last hour, and not on its way.
+    shouldFetch: () => !affinitiesLoading && Date.now() - affinitiesFetched > AFFINITIES_FRESH_MS,
+    compare: (a, b) => byAffinity("communicationProbability")(a, b),
+    compareByDmProbability: (a, b) => byAffinity("dmProbability")(a, b),
+    // Cinder: ask Discord (unless an answer is fresh, or this account's request is on its way).
+    // Resolves to whether the store holds this account's answer now; a failed request is reported to
+    // the caller's catch. An answer that lands after an account switch is dropped (resolves false).
+    fetch(force = false) {
+        if (affinitiesLoading) return affinitiesLoading.promise;   // this account's: a switch forgets the old one
+        if (!force && !UserAffinitiesStore.shouldFetch()) return Promise.resolve(affinitiesFetched > 0);
+        const mine = { gen: accountGen };
+        mine.promise = RestAPI.get({ url: "/users/@me/affinities/v2/users" })
+            .then(r => mine.gen === accountGen && putAffinities(r.body))
+            .finally(() => { if (affinitiesLoading === mine) affinitiesLoading = null; });
+        affinitiesLoading = mine;
+        return mine.promise;
+    },
+};
+
 // Search results, kept apart from the channels' history (they are not part of it) for the message
 // menu items plugins add to a result's menu (FullSearchContext): { messages: [[message], ...] }.
 const searchResults = new Map();   // id -> message, the last 500
@@ -1122,10 +1286,65 @@ C.wantMessage = id => {
     if (!ch || !/^\d+$/.test(String(id))) return;
     if (Date.now() - (fetchedAt.get(ch) ?? 0) < 30000) return;
     if (wanted) return;
+    // For the account in now: a switch drops the timer (another may start for the new account) and
+    // an answer that lands after one.
+    const gen = accountGen;
     wanted = setTimeout(() => {
+        if (gen !== accountGen) return;
         wanted = null;
         fetchedAt.set(ch, Date.now());
         RestAPI.get({ url: `/channels/${ch}/messages`, query: { around: String(id), limit: 50 } })
-            .then(r => { if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m); N.requestRedraw?.(); }, () => { });
+            .then(r => {
+                if (gen !== accountGen) return;
+                if (Array.isArray(r?.body)) for (const m of r.body) putMessage(m);
+                N.requestRedraw?.();
+            }, () => { });
     }, 300);
 };
+
+// ---- account switches ----------------------------------------------------------------------------
+// A READY for another account than the last one: everything known only through the old account is
+// dropped before the new READY fills the stores (guilds, channels, members, relationships, messages,
+// read states, settings, ...). Users stay (a user's object is the same whoever asks) and so does what
+// is not about an account. accountGeneration() goes up on each switch: work started for one account
+// (a request, a lookup) can check it when it completes and drop what is no longer for the account
+// in. A READY of the same account (a reconnect) changes nothing here.
+// Not covered: an answer to one of Phoenix's own requests made before the switch and arriving after it
+// (message history, search) still goes into the stores, as the HTTP hook can't tell which request an
+// answer is for. Code that must not mix accounts asks for itself and checks accountGeneration().
+let accountId = null;
+let accountGen = 0;
+export const accountGeneration = () => accountGen;
+C.accountGeneration = accountGeneration;
+// Clears the old account's state; whether it switched. accountSwitched() tells the listeners once
+// READY has set the new identity (UserStore.getCurrentUser(), the session).
+let switchedFrom = null;
+function switchAccount(id) {
+    if (accountId === null || accountId === id) { accountId = id; return false; }
+    switchedFrom = accountId;
+    accountId = id;
+    accountGen++;
+    for (const m of [guilds, channels, members, relationships, ignored, nicknames, presences, messages, readStates, lastMessageIds,
+        sessions, voiceStates, onlineCounts, guildOf, guildSettings, typing, uploads, searchResults, fetchedAt]) m.clear();
+    readStatesPartial = true;
+    mySessionId = null;
+    selectedChannelId = selectedGuildId = undefined;
+    paneKnown = false;
+    spotifyActivity = null;
+    spotifyToken = null;
+    favoriteEmojis = null;
+    favoritesRetryAt = 0;
+    myVoice = { channelId: null, since: 0 };
+    wanted = null;   // its timer sees the generation changed and does nothing
+    resetAffinities();
+    namesVersion++;
+    return true;
+}
+function accountSwitched() {
+    N.log("info", `stores: account switched (${switchedFrom} -> ${accountId}), per-account stores cleared`);
+    for (const store of [ChannelStore, GuildStore, GuildMemberStore, GuildMemberCountStore, GuildRoleStore, VoiceStateStore, RelationshipStore,
+        PresenceStore, SessionsStore, MessageStore, ReadStateStore, UploadAttachmentStore, SelectedChannelStore, SelectedGuildStore, UserAffinitiesStore])
+        store.emitChange?.();
+    typingChanged();
+    for (const fn of [...favoriteListeners]) try { C.callOwned(fn); } catch (e) { console.error(e); }
+}

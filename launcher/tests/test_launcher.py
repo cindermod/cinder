@@ -215,6 +215,42 @@ def test_prune_keeps_newest_two(tmp_path):
     assert got == ["phoenix-2.0.1", "phoenix-2.0.10.partial", "phoenix-2.0.2", "phoenix-2.0.9.old-123"]
 
 
+def test_prune_removes_backups_under_both_names(tmp_path):
+    """update.py's swap_in names a backup .old-<time>, or .old-<time>-<n> when that is taken. Both
+    are leftovers the cleanup removes, or a full copy of Discord stays behind for good."""
+    out = str(tmp_path)
+    write(os.path.join(out, "phoenix-2.0.9", "build.json"), "{}")
+    for name in ("phoenix-2.0.9.old-1700000000", "phoenix-2.0.9.old-1700000000-1", "phoenix-2.0.9.old-1700000000-12"):
+        write(os.path.join(out, name, "build.json"), "{}")
+    os.makedirs(os.path.join(out, "phoenix-2.0.9.old-x"))          # not a name update.py makes: left alone
+    cinder.prune(out, keep=2, protect=())
+    assert sorted(os.listdir(out)) == ["phoenix-2.0.9", "phoenix-2.0.9.old-x"]
+
+
+def test_a_backup_swap_in_could_not_delete_is_cleaned_up(tmp_path):
+    """The real swap: .old-<time> taken, the new backup can't be deleted (a file in it held), and the
+    launcher's cleanup removes it."""
+    try:
+        import pefile  # noqa: F401  (update.py imports the scanner)
+        import update
+    except ImportError as e:
+        raise unittest.SkipTest(f"patcher not importable: {e}")
+    out = tmp_path / "builds"
+    dst = out / "phoenix-2.0.9"
+    write(os.path.join(dst, "build.json"), "{}")
+    os.makedirs(out / "phoenix-2.0.9.old-1700000000")               # taken by an earlier swap
+    tmp = out / "phoenix-2.0.9.partial"
+    write(os.path.join(tmp, "build.json"), "{}")
+    real = update.shutil.rmtree
+    held = lambda p, *a, **k: None if ".old-" in str(p) else real(p, *a, **k)   # the backup stays
+    with mock.patch.object(update.time, "time", lambda: 1700000000.0), mock.patch.object(update.shutil, "rmtree", held):
+        assert update.swap_in(str(tmp), str(dst)) == 0
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9", "phoenix-2.0.9.old-1700000000",
+                                                      "phoenix-2.0.9.old-1700000000-1"]
+    cinder.prune(str(out), keep=2, protect=())
+    assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9"]
+
+
 def test_prune_never_removes_protected(tmp_path):
     out = str(tmp_path)
     for v in ("2.0.1", "2.0.2", "2.0.3"):
@@ -360,8 +396,77 @@ def test_launch_app_access_only_with_flag(tmp_path):
 def test_launch_build_only_failure_is_silent(tmp_path):
     e = Env(tmp_path)
     e.patch_result = (False, "boom")
-    assert e.run("--build-only") == 1
+    assert e.run("--build-only") == 2      # the patcher's own record: the self-update gives the release up
     assert e.started == [] and e.boxes == []
+    (tmp_path / "2").mkdir()
+    e = Env(tmp_path / "2")
+    e.patch_record = False
+    e.patch_result = (False, "MemoryError")
+    assert e.run("--build-only") == 1      # anything else: worth another try
+
+
+def test_a_launcher_during_an_install_starts_stock_and_says_so(tmp_path):
+    e = Env(tmp_path)
+    started, boxes = [], []
+    a = e.args()
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "applying"}), \
+         mock.patch.object(cinder, "start_detached", lambda exe, args=(): started.append(exe)), \
+         mock.patch.object(cinder, "message_box", lambda text, flags, timeout=None: boxes.append((text, timeout))):
+        assert cinder.installing_now(a)
+    assert started == [os.path.join(e.src_dir, "Discord.exe")] and "installing an update" in boxes[0][0]
+    assert boxes[0][1]                                         # closes by itself: it runs from app\
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: False):
+        assert not cinder.installing_now(a)                      # nobody installing: a normal start
+    with mock.patch.object(cinder.updater, "lock_held", lambda p: True), \
+         mock.patch.object(cinder.updater, "load_state", lambda p: {"state": "idle"}):
+        assert not cinder.installing_now(a)                      # a lock without an install under way
+
+
+def test_watch_on_a_restart_runs_only_the_update_round(tmp_path):
+    src_dir, runtime, build = _setup(tmp_path)
+    rounds, wakes, full = [], ["restart"], []
+
+    def fake_idle(_):
+        if not wakes:
+            raise _Stop
+        return wakes.pop(0)
+    a = cinder.parse_args(["--watch", "--source", os.path.dirname(src_dir), "--out", os.path.dirname(build),
+                           "--runtime", runtime])
+    with mock.patch.object(cinder, "CINDER_HOME", str(tmp_path / "home")), \
+            mock.patch.object(cinder, "CONFIG_PATH", str(tmp_path / "launcher.json")), \
+            mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
+            mock.patch.object(cinder.buildinfo, "FROZEN", True), \
+            mock.patch.object(cinder.updater, "clean_stages", lambda p: None), \
+            mock.patch.object(cinder, "idle", fake_idle), \
+            mock.patch.object(cinder, "update_round", lambda a, cfg, name: rounds.append(name)), \
+            mock.patch.object(cinder, "reassert_url_handler", lambda *x, **k: full.append(1)), \
+            mock.patch.object(cinder, "retake_shortcuts", lambda *x, **k: None), \
+            mock.patch.object(cinder.subprocess, "call", lambda *x, **k: 0):
+        try:
+            cinder.watch(a)
+        except _Stop:
+            pass
+    assert rounds == ["phoenix-2.0.7", "phoenix-2.0.7"] and full == [1]   # a full round, then the update round only
+
+
+def test_idle_wakes_for_a_request_and_for_a_staged_restart_only(tmp_path):
+    home = str(tmp_path / "home")
+    paths = cinder.updater.Paths(home)
+    with mock.patch.object(cinder, "CINDER_HOME", home), mock.patch.object(cinder.time, "sleep", lambda s: None):
+        cinder.updater.write_json(paths.state, {"state": "idle", "restart": True})
+        assert cinder.idle(0.3, step=0.1) is None                # a stale restart flag does not spin
+        cinder.updater.write_json(paths.state, {"state": "staged", "restart": True, "latest": "0.15.0"})
+        assert cinder.idle(0.3, step=0.1) is None                # the stage is gone: no busy wake-ups
+        d = paths.stage("0.15.0")
+        os.makedirs(os.path.join(d, "app"))
+        open(os.path.join(d, "app", "Cinder.exe"), "w").close()
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0+old"})
+        assert cinder.idle(0.3, step=0.1) is None                # another build than update.json's: not that stage
+        cinder.updater.write_json(os.path.join(d, "staged.json"), {"version": "0.15.0", "build": "0.15.0"})
+        assert cinder.idle(10, step=0.1) == "restart"
+        cinder.updater.write_json(paths.request, {"action": "check"})
+        assert cinder.idle(10, step=0.1) == "request"
 
 
 def test_launch_no_install(tmp_path):
@@ -461,7 +566,7 @@ def test_failed_build_after_yes_starts_stock_without_asking_again(tmp_path):
 def test_build_only_failure_is_remembered_for_the_next_start(tmp_path):
     e = Env(tmp_path)
     e.patch_result = (False, "boom")
-    assert e.run("--build-only") == 1      # the watcher's child
+    assert e.run("--build-only") == 2      # the watcher's child
     e.answer = 7
     e.run()
     assert len(e.patcher_calls) == 1 and len(e.boxes) == 1
@@ -657,7 +762,7 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
             mock.patch.object(cinder, "CONFIG_PATH", config), \
             mock.patch.object(cinder, "STATE_PATH", str(tmp_path / "launcher-state.json")), \
             mock.patch.object(cinder.subprocess, "call", fake_call), \
-            mock.patch.object(cinder.time, "sleep", fake_sleep):
+            mock.patch.object(cinder, "idle", fake_sleep):
         try:
             cinder.watch(a)
         except _Stop:
@@ -668,6 +773,14 @@ def _watch(tmp_path, rcs, rounds, cfg=None):
 def test_watch_builds_a_new_discord_build_in_a_child(tmp_path):
     calls = _watch(tmp_path, [0], 1)
     assert len(calls) == 1 and "--build-only" in calls[0]
+
+
+def test_watch_looks_for_a_refreshed_map_only_when_the_build_is_current(tmp_path):
+    seen = []
+    with mock.patch.object(cinder, "refresh_map", lambda a, name: seen.append(name)):
+        assert len(_watch(tmp_path, [0], 1)) == 1 and seen == []               # a build to make: nothing else
+        with mock.patch.object(cinder, "check_build", lambda *a, **k: None):
+            assert _watch(tmp_path, [], 2) == [] and len(seen) == 2 and seen[0].startswith("phoenix-")
 
 
 def test_watch_does_not_retry_a_failed_build_until_something_changes(tmp_path):
@@ -820,6 +933,163 @@ def test_url_handler_taken_back_from_stock_discord_cinder_started():
     assert done == [] and reg["shell\\open\\command"] == ptb            # Discord PTB's own stays
 
 
+# ---------------------------------------------------------------- Discord.lnk (Replace mode)
+
+def _lnks(tmp_path, n=2):
+    """A Replace install's record with n taken-over shortcuts; each .lnk is a small fake file whose
+    content stands for its target (read back by a fake reader)."""
+    cinder._LNK_RETRY.clear()
+    rec = {"mode": "Replace", "takeover": [{"kind": "protocol"}]}
+    exe = str(tmp_path / "Cinder" / "app" / "Cinder.exe")
+    for i in range(n):
+        path = write(str(tmp_path / f"menu{i}" / "Discord.lnk"), exe)
+        rec["takeover"].append({"kind": "shortcut", "path": path, "backup": str(tmp_path / "Cinder" / "takeover" / f"shortcut-{i + 1}.lnk")})
+    return rec, exe
+
+
+class FakeLnk:
+    def __init__(self):
+        self.reads, self.writes = [], []
+
+    def read(self, path):
+        self.reads.append(path)
+        return {"target": open(path).read(), "args": "", "icon": r"C:\Users\u\AppData\Local\Discord\app.ico,0"}
+
+    def write(self, path, target, workdir, icon):
+        self.writes.append((path, target, workdir, icon))
+        with open(path, "w") as f:
+            f.write(target)
+
+
+STOCK = r"C:\Users\u\AppData\Local\Discord"
+
+
+def _retake(tmp_path, rec, exe, fake):
+    return cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
+                                   state_path=str(tmp_path / "launcher-state.json"))
+
+
+def test_shortcut_discord_rewrote_is_taken_back(tmp_path):
+    rec, exe = _lnks(tmp_path)
+    fake = FakeLnk()
+    assert _retake(tmp_path, rec, exe, fake) == []              # first look: both point at Cinder
+    path = rec["takeover"][1]["path"]
+    write(path, STOCK + r"\Update.exe")                          # Discord's updater wrote it again
+    assert _retake(tmp_path, rec, exe, fake) == [path]
+    assert open(path).read() == exe and fake.writes[0][3].startswith(STOCK)    # Discord's icon kept
+    assert open(rec["takeover"][1]["backup"]).read() == STOCK + r"\Update.exe"   # uninstall puts it back
+    fake.reads.clear()
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]      # Cinder's file read once, recorded
+    fake.reads.clear()
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == []          # unchanged files: not read
+
+
+def test_shortcut_the_user_changed_is_left_alone(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    path = rec["takeover"][1]["path"]
+    write(path, r"C:\Games\Other.exe")
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.writes == []
+    assert open(path).read() == r"C:\Games\Other.exe"
+
+
+def test_shortcuts_left_alone_in_alongside_mode_and_when_missing(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    write(rec["takeover"][1]["path"], STOCK + r"\Update.exe")
+    assert _retake(tmp_path, dict(rec, mode="Alongside"), exe, fake) == [] and fake.reads == []
+    os.remove(rec["takeover"][1]["path"])
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.writes == []
+
+
+def test_shortcut_stock_prefix_must_be_a_folder(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    write(rec["takeover"][1]["path"], STOCK + r"PTB\Update.exe")   # Discord PTB is not stock Discord
+    assert _retake(tmp_path, rec, exe, fake) == []
+
+
+def test_shortcut_that_cannot_be_read_is_looked_at_again(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    path = rec["takeover"][1]["path"]
+    write(path, STOCK + r"\Update.exe")
+    real = fake.read
+    fake.read = lambda p: None                                    # locked / PowerShell failed
+    assert _retake(tmp_path, rec, exe, fake) == []
+    fake.read = real
+    assert cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write, now=time.time() + 300,
+                                   state_path=str(tmp_path / "launcher-state.json")) == [path]   # not remembered as seen
+
+
+def test_shortcut_without_a_target_is_not_seen_and_backs_off(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    path = rec["takeover"][1]["path"]
+    write(path, "")                                               # half-written / broken: no target
+    assert _retake(tmp_path, rec, exe, fake) == [] and fake.reads == [path]
+    fake.reads.clear()
+    with mock.patch.object(cinder.time, "time", lambda: 10 ** 9):
+        cinder.retake_shortcuts(rec, exe, [STOCK], read=fake.read, write=fake.write,
+                                state_path=str(tmp_path / "launcher-state.json"))
+    assert fake.reads == []                                       # the same file waits
+    write(path, STOCK + r"\Update.exe")                          # the file changed: tried at once
+    assert _retake(tmp_path, rec, exe, fake) == [path]
+
+
+def test_shortcut_that_cannot_be_written_backs_off(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    path = rec["takeover"][1]["path"]
+    write(path, STOCK + r"\Update.exe")
+    reads = []
+
+    def read(p):
+        reads.append(p)
+        return {"target": open(p).read(), "args": "", "icon": ""}
+
+    def fail(*a):
+        raise OSError("read-only")
+    st = str(tmp_path / "launcher-state.json")
+    for t in (1000, 1060, 1100, 1300, 1400):
+        cinder.retake_shortcuts(rec, exe, [STOCK], read=read, write=fail, state_path=st, now=t)
+    assert len(reads) == 2                                       # at 1000 and 1300 (after 120 s), then not before 1540
+    assert "shortcuts" not in cinder.load_state(st) or path not in cinder.load_state(st)["shortcuts"]
+
+
+def test_read_lnk_takes_failures_as_unreadable(tmp_path):
+    def run(stdout, rc=0):
+        def fake(cmd, **kw):
+            assert kw["encoding"] == "utf-8" and cmd[-1].startswith("[Console]::OutputEncoding")
+            return cinder.subprocess.CompletedProcess(cmd, rc, stdout, "")
+        with mock.patch.object(cinder.subprocess, "run", fake):
+            return cinder._read_lnk(str(tmp_path / "x.lnk"))
+    ok = json.dumps({"target": "C:\\Users\\Jöran\\x.exe", "args": "", "icon": ""})
+    assert run(ok)["target"] == "C:\\Users\\Jöran\\x.exe"
+    assert run(ok, rc=1) is None
+    assert run('{"target":"","args":"","icon":""}') is None
+    assert run("") is None and run("garbage") is None
+
+
+def test_read_lnk_keeps_a_non_ascii_target(tmp_path):
+    if os.name != "nt":
+        return
+    target = str(tmp_path / "Jöran Åström" / "Discord.exe")
+    lnk = str(tmp_path / "Discord.lnk")
+    cinder._write_lnk(lnk, target, os.path.dirname(target), "")
+    info = cinder._read_lnk(lnk)
+    assert info and info["target"] == target, info
+
+
+def test_shortcut_state_is_written_only_when_it_changed(tmp_path):
+    rec, exe = _lnks(tmp_path, 1)
+    fake = FakeLnk()
+    _retake(tmp_path, rec, exe, fake)
+    calls = []
+    with mock.patch.object(cinder, "update_state", lambda fn, path=None: calls.append(path)):
+        _retake(tmp_path, rec, exe, fake)
+    assert calls == []
+
+
 # ---------------------------------------------------------------- --expand-brotli (install.ps1 on PS 5.1)
 
 def _brotli():
@@ -883,3 +1153,73 @@ if __name__ == "__main__":  # minimal runner when pytest is not installed
     print(f"{len(tests) - failed - skipped} passed, {failed} failed, {skipped} skipped")
     sys.exit(1 if failed else 0)
 
+
+
+# ---------------------------------------------------------------- PTB and canary
+
+def test_check_build_of_a_ptb_install(tmp_path):
+    src_dir = str(tmp_path / "DiscordPTB" / "phoenix-2.0.101966")
+    write(os.path.join(src_dir, "DiscordPTB.exe"), "ptb exe")
+    write(os.path.join(src_dir, "DiscordHookHelper.exe"), "helper")
+    runtime = write(str(tmp_path / "runtime" / "vpcore.dll"), "runtime v1")
+    build = str(tmp_path / "builds" / "phoenix-2.0.101966")
+    info = {"version": "phoenix-2.0.101966", "status": "ok", "runtime": True, "app_access": False,
+            "sources": {"DiscordPTB.exe": sha(b"ptb exe")}, "runtime_sha256": sha(b"runtime v1"),
+            "patcher_sha256": PHASH}
+    write(os.path.join(build, "build.json"), json.dumps(info))
+    for f in ("DiscordPTB.exe", "vpcore.dll", "vp-symbols.json"):
+        write(os.path.join(build, f), "patched")
+    assert buildinfo.pick_version(os.path.dirname(src_dir)) == "phoenix-2.0.101966"
+    assert check(build, src_dir, runtime) is None
+    assert cinder.app_exe_path(build) == os.path.join(build, "DiscordPTB.exe")
+    write(os.path.join(src_dir, "DiscordPTB.exe"), "ptb exe 2")
+    assert check(build, src_dir, runtime) == "official DiscordPTB.exe changed"
+
+
+def test_channel_from_args_and_install_folder():
+    local = cinder.LOCAL
+    assert cinder.channel_from(["--channel", "PTB"]) == "ptb"
+    assert cinder.channel_from(["--channel=canary", "--watch"]) == "canary"
+    assert cinder.channel_from(["--", "--channel", "ptb"]) == "stable"         # Discord's arguments
+    assert cinder.channel_from([], os.path.join(local, "Cinder", "ptb", "app", "Cinder.exe")) == "ptb"
+    assert cinder.channel_from([], os.path.join(local, "Cinder", "canary", "updates", "1.0", "Cinder.exe")) == "canary"
+    assert cinder.channel_from([], os.path.join(local, "Cinder", "app", "Cinder.exe")) == "stable"
+    assert cinder.channel_from([], os.path.join(local, "Other", "ptb", "Cinder.exe")) == "stable"
+
+
+def test_use_channel_moves_the_launcher_files():
+    try:
+        cinder.use_channel("ptb")
+        home = os.path.join(cinder.LOCAL, "Cinder", "ptb")
+        assert cinder.CINDER_HOME == home and cinder.DEFAULT_OUT == os.path.join(home, "builds")
+        assert {os.path.dirname(p) for p in (cinder.LOG_PATH, cinder.CONFIG_PATH, cinder.STATE_PATH,
+                                             cinder.RECORD_PATH, cinder.PROGRESS_PATH, cinder.DETAIL_PATH)} == {home}
+        assert cinder.DISCORD_SOURCE.endswith("DiscordPTB") and cinder.LNK_NAME == "Cinder PTB"
+        assert "--channel" in cinder.self_command("--build-only") or buildinfo.FROZEN
+    finally:
+        cinder.use_channel("stable")
+    assert cinder.CINDER_HOME == os.path.join(cinder.LOCAL, "Cinder") and cinder.LNK_NAME == "Cinder"
+    assert cinder.DISCORD_SOURCE == buildinfo.DEFAULT_SOURCE
+
+
+def test_the_paused_update_question_writes_an_install_request_only_on_yes(tmp_path):
+    # updater.tick's ask() while Cinder is paused: a window on its own thread; Yes is an "install"
+    # request naming the release and Discord build shown, No writes nothing (the release manifest
+    # is not signed yet).
+    home = str(tmp_path / "home")
+    os.makedirs(home)
+    request = os.path.join(home, "update-request.json")
+    for answer, want in ((cinder.IDYES, "install"), (7, None)):   # 7: IDNO
+        boxes = []
+        with mock.patch.object(cinder, "CINDER_HOME", home), \
+                mock.patch.object(cinder, "message_box", lambda text, flags: boxes.append((text, flags)) or answer), \
+                mock.patch.object(cinder.threading, "Thread", lambda target, **k: mock.Mock(start=target)):
+            cinder.ask_paused_update({"version": "0.15.0", "build": "0.15.0+def", "discord": "2.0.7"})
+        assert len(boxes) == 1 and "0.15.0 (build 0.15.0+def)" in boxes[0][0] and "2.0.7" in boxes[0][0]
+        assert boxes[0][1] & cinder.MB_YESNO and boxes[0][1] & cinder.MB_DEFBUTTON2   # No is the default
+        got = json.load(open(request)) if os.path.exists(request) else {}
+        assert got.get("action") == want
+        if want:   # the yes names what was shown: tick counts it only for that release and build
+            assert (got["version"], got["build"], got["discord"]) == ("0.15.0", "0.15.0+def", "2.0.7")
+        if os.path.exists(request):
+            os.remove(request)

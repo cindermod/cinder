@@ -37,11 +37,18 @@ $runs = [ordered]@{
     # -Channel: that channel's build, also with -Yes; -Repair with no Phoenix says it downloads one
     'win-channel'      = @('-Yes', '-Channel', 'ptb', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
     'win-repair-empty' = @('-Repair', '-TestHome', (Join-Path $Fixtures 'home-windows-empty'))
+    # a patch map named in CINDER_MAP_URL: the log says it is used if it verifies, else the scan
+    'win-map'          = @('-Yes', '-TestHome', (Join-Path $Fixtures 'home-windows'))
+    # killed between Put-App's two renames: app\ is missing, the old Cinder is app.old; it goes back
+    # (for real, inside a copy: CINDER_TEST_LNK) before the installed version is read
+    'win-swap-cut'     = @('-Update', '-TestHome', (Join-Path $Out 'home-windows-swapcut'))
 }
 $shellName = Split-Path -Leaf $Shell
 $runEnv = @{ 'win-web' = @{ CINDER_TEST_WEB = '1' }; 'win-lnk' = @{ CINDER_TEST_LNK = '1' }
     'win-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }; 'win-cu-no-decoder' = @{ CINDER_TEST_NO_DECODER = '1' }
     'win-required' = @{ CINDER_TEST_SCAN = (Join-Path $Fixtures 'scan-detail-required.txt') }
+    'win-map' = @{ CINDER_MAP_URL = (Join-Path $Fixtures 'fixtures\patch-map.json') }
+    'win-swap-cut' = @{ CINDER_TEST_LNK = '1' }
     'win-live' = @{ CINDER_TEST_SLOW = '1'; CINDER_TEST_SCREEN_MID = (Join-Path $Out "win-live.$shellName.mid.txt") } }
 # win-lnk's home: home-windows with its Discord shortcuts pointing at the copy's Discord
 $lnkHome = Join-Path $Out 'home-windows-lnk'
@@ -80,6 +87,11 @@ foreach ($j in 'install.json', 'launcher.json') {
     foreach ($from in $froms) { $t = $t.Replace($from, $to) }
     [IO.File]::WriteAllText($f, $t.Replace('2.0.101652', '2.0.101321'))
 }
+# win-swap-cut's home: home-windows-installed with its app\ moved aside as app.old
+$cutHome = Join-Path $Out 'home-windows-swapcut'
+Remove-Item -LiteralPath $cutHome -Recurse -Force -ErrorAction SilentlyContinue
+Copy-Item -LiteralPath (Join-Path $Fixtures 'home-windows-installed') $cutHome -Recurse
+Rename-Item -LiteralPath (Join-Path $cutHome 'AppData\Local\Cinder\app') 'app.old'
 $fail = 0
 foreach ($name in $runs.Keys) {
     $screen = Join-Path $Out "$name.$shellName.screen.txt"
@@ -149,6 +161,7 @@ Lacks 'win-gate' @("can't change that", 'get past', "Download Discord's new app"
 Lacks 'win-repair-keep' @("Download Discord's new app", 'Good to know', 'Cinder will')
 Has 'win-update-old' @("Download Discord's new app from Discord", "Set up Discord's new app")
 Lacks 'win-update' @("Download Discord's new app")
+Has 'win-no-phoenix' @('Dry run: this downloads Cinder (', ") and Discord's app (", 'into a temporary folder,')
 Has 'win-repair-empty' @("Cinder will download Discord's new desktop app from Discord (", "Download Discord's new app from Discord")
 Has 'win-channel' @("Download Discord's new app from Discord")
 foreach ($name in 'win-replace', 'win-no-phoenix', 'win-alongside') {
@@ -186,12 +199,14 @@ $logWant = [ordered]@{
     'win-repair-mode' = @("restore discord:// to $stock", 'remove the discord:// icon')
     'win-update'      = @("restore discord:// to $stock", 'set HKCU:\Software\Classes\discord\shell\open\command to', '"url_handler":')
     'win-replace'     = @('"url_handler":', '"protocol_before":')
+    'win-map'         = @("would build with the patch map at $(Join-Path $Fixtures 'fixtures\patch-map.json') if it is signed and matches this Discord build, else with the local scan (experimental)")
     'win-no-decoder'  = @('with cinder', 'Cinder.exe --expand-brotli: ', 'would: create ')
     'win-cu-no-decoder' = @('with cinder', 'Cinder.exe --expand-brotli: ', 'verified ', 'cinder-windows-x86_64.zip')
     # -Update moves Cinder's own Phoenix to the pinned build, not to a newer supported one (2.0.101680)
     'win-update-old'  = @('Phoenix build: Phoenix 2.0.101652 ')
     'win-channel'     = @('Phoenix build: Latest ptb: Phoenix 2.0.101700 ')
     'win-no-phoenix'  = @('Phoenix build: Phoenix 2.0.101652 ')
+    'win-swap-cut'    = @('a swap was cut short', '+ move ', 'Cinder           0.8.1+old')
 }
 foreach ($name in 'win-update-old', 'win-no-phoenix') {
     $log = Join-Path $Out "$name.$shellName.log"

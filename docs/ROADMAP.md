@@ -51,10 +51,17 @@ Milestones overlap; within each, items are in priority order.
    It runs every locator for that OS, checks struct layouts, prints one report, and exits non-zero
    on a required miss. It also has `strings`, `refs`, `callers` and `dis` subcommands. Sunbird's
    `sigscan check` is the model.
-   *Status:* the Linux scan is in Rust now, as `cinder-scan` (#113: 9× faster, 3.4× less
-   memory, output byte-identical to the Python scan; #117 uses it in the launcher; #125 made it
-   multithreaded: the release binary 5.5 s → 1.34 s on 4 threads, per #125). That binary is the
-   natural home for `check`. The 54 one-off `tools/q*.py` are gone (#110).
+   *Status:* `cinder-scan check <binary>` (Linux, Rust) and `patcher/check.py <binary>` (Windows
+   and macOS, from the Python finders) print the same report, text or JSON: every symbol by
+   `cinder_symbols` group, required or optional, every field, `N of M required found, K optional
+   missing`, exit 1 on a required miss; `--baseline` lists what moved, appeared or vanished since
+   an earlier map. `cinder-scan strings | refs | callers | dis` replace the 54 one-off
+   `tools/q*.py` (gone since #110). `tools/fetch_phoenix.py` fetches a build `compat.json` pins.
+   Workflow and schema: docs/discord-updates.md, "Checking a build". Run on Linux 2.0.101989 and
+   2.0.101686 (17 of 17 required), Windows 2.0.101989 (22 of 22 required, 70 optional missing) and
+   macOS 2.0.101652 (4 of 4 required, 9 optional missing). The Linux scan itself is the Rust
+   `cinder-scan` (#113: 9× faster, 3.4× less memory, output byte-identical to the Python scan;
+   #125 multithreaded: 1.34 s on 4 threads); the launcher uses it since #117.
 2. **Reference builds**: a manifest of supported builds per OS, with their hashes and Discord's
    public URLs, so anyone can fetch one and run `check`. `install/compat.json` already holds the
    pins (all three OSes now have one). Each Phoenix port is "green" only when `check` passes for

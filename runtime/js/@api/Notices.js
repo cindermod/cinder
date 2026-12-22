@@ -8,7 +8,8 @@
 // it is shown in Phoenix's own notice bar (core/notice.cpp): the message's text, the notice's
 // button (buttonText, runs callback) and Phoenix's Dismiss button as the close button. One notice
 // at a time, the rest wait in noticesQueue, as in Vencord. Without the bar (another Discord build)
-// a notice becomes a Windows notification; clicking it runs the callback.
+// a notice becomes a Windows notification; clicking it runs the callback, or the notice's own
+// onNotificationClick (Cinder's: a click anywhere on a notification is not the same as its button).
 import { showNotification } from "@api/Notifications";
 
 const C = globalThis.__cinder;
@@ -39,20 +40,29 @@ export async function popNotice() {
     if (!currentNotice) nextNotice();
 }
 
+// Let the sender record delivery only when this notice reaches the front.
+function delivered(n) {
+    if (typeof n.onShown !== "function") return;
+    try { C.runAs(n.cinderOwner, n.onShown, n); } catch (e) { C.report("notice", e); }
+}
+
 export function nextNotice() {
     currentNotice = noticesQueue.shift();
     if (!currentNotice) return;
     const n = currentNotice;
     const shown = N.noticeShow?.(n.cinderId, text(n.message), n.buttonText ?? "", COLOUR_INDEX[n.color] ?? 0);
-    if (shown) return;
+    if (shown) return delivered(n);
     // No notice bar on this build: a Windows notification instead.
     showNotification({
         title: "Cinder",
         body: text(n.message) + (n.buttonText ? ` (click: ${n.buttonText})` : ""),
-        onClick: () => C.runAs(n.cinderOwner, n.callback, n, { event: undefined }),
+        onClick: () => (typeof n.onNotificationClick === "function"
+            ? C.runAs(n.cinderOwner, n.onNotificationClick, n)
+            : C.runAs(n.cinderOwner, n.callback, n, { event: undefined })),
     });
     currentNotice = undefined;
-    nextNotice();
+    delivered(n);
+    if (!currentNotice) nextNotice();
 }
 
 C.noticeEvent = (id, what) => {

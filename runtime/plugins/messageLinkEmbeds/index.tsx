@@ -19,14 +19,15 @@
 // Cinder: Vencord draws the linked message with Discord's own Embed and ChannelMessage components;
 // Phoenix has neither for plugins, so the preview is a message accessory drawn as an embed-like
 // card: where the message is ("Server - #channel" / "Direct Message - @name"), its author, time,
-// text (mentions and custom emoji shown by name, no other markdown) and images. Messages not in
+// text (Discord's markdown through Cinder's Parser: blocks drawn, inline styles as words), images and a line per other
+// file. Vencord's automod embeds setting picks a smaller card (same rule for "prefer"). Messages not in
 // Cinder's store are fetched one at a time (the history around them, as Vencord does) and kept.
 
 import { definePluginSettings } from "@api/Settings";
 import { fetchMessage } from "@api/Upload";
 import { Devs } from "@utils/constants";
 import definePlugin, { OptionType } from "@utils/types";
-import { Button, ChannelStore, GuildStore, MessageStore, PermissionsBits, PermissionStore, UserStore } from "@webpack/common";
+import { Button, ChannelStore, GuildStore, MessageStore, Parser, PermissionsBits, PermissionStore, SelectedChannelStore, UserStore } from "@webpack/common";
 
 const messageLinkRegex = /(?<!<)https?:\/\/(?:\w+\.)?discord(?:app)?\.com\/channels\/(?:\d{17,20}|@me)\/(\d{17,20})\/(\d{17,20})/g;
 const tenorRegex = /^https:\/\/(?:www\.)?tenor\.com\//;
@@ -37,6 +38,15 @@ const settings = definePluginSettings({
     messageBackgroundColor: {
         description: "Background color for messages in rich embeds",
         type: OptionType.BOOLEAN,
+    },
+    automodEmbeds: {
+        description: "Use automod embeds instead of rich embeds (smaller but less info)",
+        type: OptionType.SELECT,
+        options: [
+            { label: "Always use automod embeds", value: "always" },
+            { label: "Prefer automod embeds, but use rich embeds if some content can't be shown", value: "prefer" },
+            { label: "Never use automod embeds", value: "never", default: true },
+        ],
     },
     listMode: {
         description: "Whether to use ID list as blacklist or whitelist",
@@ -64,11 +74,22 @@ const settings = definePluginSettings({
     },
 });
 
-// "channelId:messageId" -> the linked message once known; null while fetching or when it could not
-// be fetched (not retried until the cache is cleared, as in Vencord).
+// "channelId:messageId" -> the linked message, or null when Discord doesn't give it out (not asked for again
+// until the cache is cleared, as in Vencord).
 export const messageCache = new Map<string, any>();
-const queue: [string, string][] = [];
-let fetching = false;
+
+// Cinder prepares the previews of the newest 80 messages of the open chat at once, not only of those on
+// screen. So the messages are asked for one at a time with a pause in between, the newest first, and only
+// while a chat with a link to them is open. When Discord says to slow down, or doesn't answer, the pause
+// grows. Switching the plugin off and on changes nothing about that: a request that is under way still
+// counts, and so does the time Discord asked for.
+const PAUSE = 1500, LONGEST = 5 * 60_000;   // ms
+interface Wanted { key: string, channelId: string, messageId: string, sources: Map<string, any>; }   // sources: the messages with the link
+let queue: Wanted[] = [];
+let asking: string | undefined;             // the key of the request that is under way
+let pause = PAUSE, next = 0;                // next: when the next request may go out
+let timer: any, running = false;
+const now = (): number => (globalThis as any).__native.now();   // the clock of Cinder's timers: it never jumps
 
 const redraw = () => (globalThis as any).__cinder.uiSchedule?.();
 
@@ -78,34 +99,58 @@ function remember(key: string, message: any) {
     while (messageCache.size > LIMIT) messageCache.delete(messageCache.keys().next().value!);
 }
 
-async function drain() {
-    if (fetching) return;
-    fetching = true;
-    try {
-        while (queue.length) {
-            const [channelId, messageId] = queue.shift()!;
-            const key = `${channelId}:${messageId}`;
-            let msg = null;
-            try { msg = await fetchMessage(channelId, messageId); } catch { }
-            remember(key, msg);
-            if (msg) redraw();
-        }
-    } finally {
-        fetching = false;
-    }
+// Whether one of its messages still wants it: the settings, the permissions or the message may have changed.
+const links = (w: Wanted, sources = [...w.sources.values()]) =>
+    sources.some(m => linksIn(MessageStore.getMessage(m.channel_id, m.id) ?? m).some(l => l.channelId === w.channelId && l.messageId === w.messageId));
+
+// What is known without asking: a preview that is there, or the message itself, which Discord sent meanwhile.
+function known(key: string, channelId: string, messageId: string) {
+    const stored = !messageCache.get(key) && MessageStore.getMessage(channelId, messageId);
+    if (stored) remember(key, stored);
+    return messageCache.get(key);
 }
 
-function linkedMessage(channelId: string, messageId: string) {
-    const key = `${channelId}:${messageId}`;
-    if (messageCache.has(key)) return messageCache.get(key);
-    const stored = MessageStore.getMessage(channelId, messageId);
-    if (stored) {
-        remember(key, stored);
-        return stored;
+function schedule() {
+    if (asking || timer !== undefined || !queue.length) return;
+    timer = setTimeout(() => { timer = undefined; ask(); }, Math.max(0, next - now()));
+}
+
+async function ask() {
+    // In a chat that the user has left, its links are wanted again when it is next open.
+    const chat = SelectedChannelStore.getChannelId();
+    let w: Wanted | undefined;
+    while ((w = queue.shift())) {
+        if (known(w.key, w.channelId, w.messageId)) { redraw(); continue; }
+        if (!messageCache.has(w.key) && links(w, [...w.sources.values()].filter(m => m.channel_id === chat))) break;
     }
-    messageCache.set(key, null);
-    queue.unshift([channelId, messageId]);   // newest first, as Vencord's queue
-    drain();
+    if (!w) return;
+    asking = w.key;
+    let message: any = null, failed: any;
+    try { message = await fetchMessage(w.channelId, w.messageId); } catch (e) { failed = e; }
+    asking = undefined;
+    // A rate limit, an error of Discord's own or no answer at all (0) say nothing about the message.
+    // Everything else, like 404, is an answer.
+    const again = failed?.status === 0 || failed?.status === 429 || failed?.status >= 500;
+    pause = again ? Math.min(pause * 2, LONGEST) : PAUSE;
+    next = now() + Math.max(pause, (again && failed.body?.retry_after || 0) * 1000);
+    if (!running) return;   // switched off meanwhile
+    if (again) queue.push(w);
+    else if (known(w.key, w.channelId, w.messageId)) redraw();
+    else if (links(w)) {
+        remember(w.key, message);
+        if (message) redraw();
+    }
+    schedule();
+}
+
+function linkedMessage(channelId: string, messageId: string, source: any) {
+    const key = `${channelId}:${messageId}`;
+    const message = known(key, channelId, messageId);
+    if (message || messageCache.has(key)) return message;
+    const w = queue.find(w => w.key === key);
+    if (w) w.sources.set(source.id, source);
+    else if (asking !== key) queue.unshift({ key, channelId, messageId, sources: new Map([[source.id, source]]) });
+    schedule();
     return null;
 }
 
@@ -142,35 +187,29 @@ function where(channel: any): [string, string | undefined] {
     return [`Server - #${channel.name ?? "unknown"}`, guild?.icon ? `${CDN}/icons/${guild.id}/${guild.icon}.png?size=32` : undefined];
 }
 
-// Mentions and custom emoji by name, as Discord shows them; other markdown stays as typed.
-export function plainText(content: string, guildId?: string) {
-    return content
-        .replace(/<@!?(\d+)>/g, (m, id) => {
-            const u = UserStore.getUser(id);
-            return u ? `@${u.globalName ?? u.username}` : m;
-        })
-        .replace(/<@&(\d+)>/g, (m, id) => {
-            const role = guildId && GuildStore.getRole?.(guildId, id);
-            return role ? `@${role.name}` : m;
-        })
-        .replace(/<#(\d+)>/g, (m, id) => {
-            const c = ChannelStore.getChannel(id);
-            return c?.name ? `#${c.name}` : m;
-        })
-        .replace(/<a?(:\w+:)\d+>/g, "$1")
-        .replace(/<t:(-?\d+)(?::\w)?>/g, (_, s) => new Date(+s * 1000).toLocaleString());
-}
+// The words of a message as one line of text (mentions, emoji, timestamps as Discord shows them).
+export const plainText = (content: string, guildId?: string) => Parser.inlineText(content, { guildId });
 
-function images(message: any) {
-    const out: { url: string, width: number, height: number; }[] = [];
+// Discord covers a picture that is marked as a spoiler (a flag, or its name's start), and one from a link in
+// ||hidden text||. So does the preview, until it is clicked. (Hidden text itself is "[spoiler]" already.)
+const IS_SPOILER = 8;
+const hiddenLink = (message: any, url?: string) => !!url
+    && (String(message.content ?? "").match(/\|\|[\s\S]+?\|\|/g) ?? []).some(hidden => hidden.includes(url));
+const shown = new Set<string>();            // the covered pictures that were clicked
+
+export function images(message: any) {
+    const out: { url: string, width: number, height: number, spoiler: boolean; }[] = [];
     for (const a of message.attachments ?? [])
-        if (a.content_type?.startsWith("image/")) out.push({ url: a.proxy_url ?? a.url, width: a.width, height: a.height });
+        if (a.content_type?.startsWith("image/")) out.push({
+            url: a.proxy_url ?? a.url, width: a.width, height: a.height,
+            spoiler: ((a.flags ?? 0) & IS_SPOILER) !== 0 || String(a.filename ?? "").startsWith("SPOILER_"),
+        });
     for (const e of message.embeds ?? []) {
         if (e.type === "image" && (e.image ?? e.thumbnail)) {
             const i = e.image ?? e.thumbnail;
-            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height });
+            out.push({ url: i.proxy_url ?? i.url, width: i.width, height: i.height, spoiler: hiddenLink(message, e.url) || hiddenLink(message, i.url) });
         } else if (e.url && e.type === "gifv" && !tenorRegex.test(e.url) && e.thumbnail) {
-            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height });
+            out.push({ url: e.thumbnail.proxy_url ?? e.thumbnail.url, width: e.thumbnail.width, height: e.thumbnail.height, spoiler: hiddenLink(message, e.url) });
         }
     }
     return out;
@@ -186,6 +225,23 @@ function fit(width: number, height: number) {
     return { width: Math.round(width / (height / h)), height: h };
 }
 
+function Picture({ url, width, height, spoiler }: { url: string, width: number, height: number, spoiler: boolean; }) {
+    const size = fit(width, height);
+    if (!spoiler || shown.has(url)) return <img src={url} {...size} style={{ borderRadius: 4 }} />;
+    // The address isn't even loaded before the click.
+    return (
+        <div
+            onClick={() => { if (shown.size > LIMIT) shown.clear(); shown.add(url); redraw(); }}
+            style={{
+                ...size, display: "flex", alignItems: "center", justifyContent: "center", borderRadius: 4,
+                background: "var(--background-modifier-accent)", color: "var(--text-muted)", fontSize: 13, cursor: "pointer",
+            }}
+        >
+            Spoiler, click to show
+        </div>
+    );
+}
+
 function noContent(attachments: number, embeds: number) {
     const s = (n: number, what: string) => `${n} ${what}${n !== 1 ? "s" : ""}`;
     if (!attachments && !embeds) return "";
@@ -194,13 +250,67 @@ function noContent(attachments: number, embeds: number) {
     return `[no content, ${s(attachments, "attachment")} and ${s(embeds, "embed")}]`;
 }
 
-function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
+// As Vencord: what the small (automod) embed can't show, so "prefer" falls back to the rich one.
+export function requiresRichEmbed(message: any) {
+    if (message.components?.length) return true;
+    if ((message.attachments ?? []).some((a: any) => !a.content_type?.startsWith("image/"))) return true;
+    if ((message.embeds ?? []).some((e: any) => e.type !== "image" && (e.type !== "gifv" || tenorRegex.test(e.url ?? "")))) return true;
+    return false;
+}
+
+export const useAutomod = (message: any, mode = settings.store.automodEmbeds) =>
+    mode === "always" || (mode === "prefer" && !requiresRichEmbed(message));
+
+// Files that aren't images: a line each, as Discord's message view lists them.
+export function fileLines(message: any): string[] {
+    const size = (n: number) => !(n >= 0) ? "" : n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : n < 1073741824 ? `${(n / 1048576).toFixed(1)} MB` : `${(n / 1073741824).toFixed(1)} GB`;
+    return (message.attachments ?? [])
+        .filter((a: any) => !a.content_type?.startsWith("image/"))
+        .map((a: any) => `\u{1F4CE} ${a.filename || String(a.url ?? "").split("?")[0].split("/").pop() || "file"}${a.size >= 0 ? ` (${size(a.size)})` : ""}`);
+}
+
+// The automod embed's look: smaller, the place and author on one line each, a bar on the left.
+function AutomodMessage({ message, channel }: { message: any, channel: any; }) {
     const [label, icon] = where(channel);
     const author = UserStore.getUser(message.author?.id) ?? message.author;
     const pics = images(message);
     const text = message.content
-        ? plainText(message.content, channel.guild_id)
+        ? Parser.parse(message.content, false, { guildId: channel.guild_id })
         : (message.attachments?.length ?? 0) <= pics.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
+    const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
+    return (
+        // (Cinder's UI draws no borders and has no maxWidth: the bar is a 4 px child, stretched.)
+        <div style={{
+            display: "flex", flexDirection: "row", alignItems: "stretch", marginTop: 4, borderRadius: 4, width: 400,
+            background: "var(--background-secondary)",
+        }}>
+            <div className="vc-mle-automod-bar" style={{ width: 4, background: "var(--background-modifier-accent)", borderRadius: 4 }} />
+            <div style={{ display: "flex", flexDirection: "column", gap: 4, padding: 8 }}>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 12, color: "var(--text-muted)" }}>
+                {icon && <img src={icon} width={14} height={14} style={{ borderRadius: "50%" }} />}
+                <span>{label}</span>
+            </div>
+            <div style={{ display: "flex", alignItems: "center", gap: 4, fontSize: 13 }}>
+                <img src={avatarOf(author)} width={16} height={16} style={{ borderRadius: "50%" }} />
+                <span style={{ fontWeight: 600 }}>{author?.globalName ?? author?.username ?? "Unknown"}</span>
+                {time && <span style={{ fontSize: 11, color: "var(--text-muted)" }}>{time}</span>}
+            </div>
+            {text && <div style={{ fontSize: 13 }}>{text}</div>}
+            {pics.map(p => <Picture {...p} />)}
+            </div>
+        </div>
+    );
+}
+
+function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
+    const [label, icon] = where(channel);
+    const author = UserStore.getUser(message.author?.id) ?? message.author;
+    const pics = images(message);
+    const files = fileLines(message);
+    // No text: the placeholder only when nothing below shows what the message has (the files are listed).
+    const text = message.content
+        ? Parser.parse(message.content, false, { guildId: channel.guild_id })
+        : (message.attachments?.length ?? 0) <= pics.length || files.length ? "" : noContent(message.attachments?.length ?? 0, message.embeds?.length ?? 0);
     const time = message.timestamp ? new Date(message.timestamp).toLocaleString() : "";
     return (
         <div style={{
@@ -216,8 +326,9 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
                 <span style={{ fontWeight: 600 }}>{author?.globalName ?? author?.username ?? "Unknown"}</span>
                 {time && <span style={{ fontSize: 12, color: "var(--text-muted)" }}>{time}</span>}
             </div>
-            {text && <span>{text}</span>}
-            {pics.map(p => <img src={p.url} {...fit(p.width, p.height)} style={{ borderRadius: 4 }} />)}
+            {text && <div>{text}</div>}
+            {pics.map(p => <Picture {...p} />)}
+            {files.map(f => <span style={{ fontSize: 13, color: "var(--text-muted)" }}>{f}</span>)}
         </div>
     );
 }
@@ -225,8 +336,10 @@ function LinkedMessage({ message, channel }: { message: any, channel: any; }) {
 function Accessory({ message }: { message: any; }) {
     const cards = [] as any[];
     for (const { channelId, messageId, channel } of linksIn(message)) {
-        const linked = linkedMessage(channelId, messageId);
-        if (linked) cards.push(<LinkedMessage message={linked} channel={channel} />);
+        const linked = linkedMessage(channelId, messageId, message);
+        if (linked) cards.push(useAutomod(linked)
+            ? <AutomodMessage message={linked} channel={channel} />
+            : <LinkedMessage message={linked} channel={channel} />);
     }
     return cards.length ? <div style={{ display: "flex", flexDirection: "column", gap: 4 }}>{cards}</div> : null;
 }
@@ -239,7 +352,15 @@ export default definePlugin({
 
     renderMessageAccessory: props => props.isMessageSnapshot ? null : <Accessory message={props.message} />,
 
+    start() {
+        running = true;
+    },
+
     stop() {
-        queue.length = 0;
+        shown.clear();
+        running = false;
+        queue = [];
+        clearTimeout(timer);
+        timer = undefined;
     },
 });
