@@ -10,6 +10,9 @@ The rule everything below follows: **when Cinder cannot run, Discord still start
 Cinder, and the user is told why and when Cinder will try again.** A failure is never silent and
 never a dead shortcut.
 
+See [Startup recovery on Windows and Linux](startup-recovery.md) for what happens when the log,
+network or settings file is unavailable, including what the user sees and how to recover.
+
 ## Where things stand (20 December 2026)
 
 What works on main:
