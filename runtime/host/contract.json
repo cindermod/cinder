@@ -910,7 +910,7 @@
     "http.request": ["POST /science", "POST /metrics/v2"]
    }
   },
-  "what you are doing": {
+  "activities": {
    "holds": "Games, music and other activities. Your status and your custom status go out.",
    "on": {
     "activity.hide": ["activities"]

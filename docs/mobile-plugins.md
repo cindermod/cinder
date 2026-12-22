@@ -23,7 +23,7 @@ While such a plugin is on and can’t do its work, exactly this waits for the us
 | message text | Every message and every edit. | - |
 | typing | The sign that you are typing. | SilentTyping |
 | tracking | What Discord reports about its use. | NoTrack |
-| what you are doing | Games, music and other activities. Your status and your custom status go out. | GameActivityToggle, IgnoreActivities |
+| activities | Games, music and other activities. Your status and your custom status go out. | GameActivityToggle, IgnoreActivities |
 
 ## Today
 

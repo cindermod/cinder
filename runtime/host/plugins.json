@@ -391,9 +391,9 @@
   "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own.",
   "protects": {
    "name": "GameActivityToggle",
-   "what": "what you are doing",
+   "what": "activities",
    "words": [
-    "what you are doing"
+    "activities"
    ],
    "activity.hide": [
     "activities"
@@ -460,9 +460,9 @@
   "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own.",
   "protects": {
    "name": "IgnoreActivities",
-   "what": "what you are doing",
+   "what": "activities",
    "words": [
-    "what you are doing"
+    "activities"
    ],
    "activity.hide": [
     "activities"
