@@ -150,6 +150,8 @@ if Phoenix changes it.
 | `cinder --doctor --share` | Print a report for a bug report, without paths or raw logs. |
 | `cinder --rescan` | Repeat the automatic scan. |
 | `cinder --update` | Update the checkout and reinstall, or run the updater for a release install. |
+| `cinder --update-now` | Release install: download the newest Cinder now. It goes in the next time Discord starts. |
+| `cinder --updates auto`, `notify` or `off` | Release install: install new releases without asking, say them once (the default), or neither. |
 | `cinder --uninstall` | Remove Cinder and keep settings, themes and user plugins. Add `--purge` to remove those too. |
 | `cinder --retry` | Clear remembered startup failures and try again. |
 
@@ -164,6 +166,9 @@ same build, or two crashes within 90 seconds of startup, can keep Cinder off unt
 an update or `cinder --retry`. Check `cinder --status` and `launcher.log`. If Phoenix
 reports “This build has expired” in `~/.local/state/discord-phoenix/logs/discord-desktop.log`,
 update Phoenix first. The next launch checks the new build.
+
+A release install looks for a new Cinder in the background every 6 hours. A downloaded one goes in
+before Discord starts. The old one is kept, and put back if the install fails ([details](updater.md#linux)).
 
 Data and `vpcore.log` live under `CINDER_DATA_DIR`, normally `~/.local/share/cinder`.
 Set `CINDER_DIAG=1` for event counts and timing. The Linux compatibility layer in
