@@ -1982,14 +1982,16 @@ function Do-Uninstall {
 # it, or one that Cinder gives a build (patcher/update.py): phoenix-2.0.9.photos is a folder of the user's.
 function Remove-OwnedPhoenix([string]$Folder) {
     if (Is-Link $Folder) { $script:StayedInPhoenix = "$Folder (it is a link)"; return }
-    # (the marker last: without it a second try would leave the folder alone)
+    # (the marker last, and only when nothing else is left: a second try, and the uninstall of CinderInstaller.exe that goes on
+    # after this one, know by it that this isn't a folder of Cinder's to delete as a whole)
     foreach ($e in @(Get-ChildItem -LiteralPath $Folder -Force | Sort-Object { $_.Name -eq '.cinder-phoenix' })) {
+        if ($e.Name -eq '.cinder-phoenix' -and -not $DryRun -and @(Get-ChildItem -LiteralPath $Folder -Force).Count -gt 1) { continue }
         if ($e.Name -notmatch '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' -and $e.Name -notin 'install-state', '.cinder-phoenix') { continue }
         if ((Is-Link $e.FullName) -or $e.PSIsContainer -eq ($e.Name -eq '.cinder-phoenix')) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }
     }
     Remove-EmptyFolder $Folder
-    if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name } | Sort-Object) -join ', ') }
+    if (-not $DryRun -and (Test-Path -LiteralPath $Folder)) { $script:StayedInPhoenix = "${Folder}: " + ((Get-ChildItem -LiteralPath $Folder -Force | ForEach-Object { $_.Name } | Where-Object { $_ -ne '.cinder-phoenix' } | Sort-Object) -join ', ') }
 }
 
 # -Dir can be any folder, also one deep in Cinder's own. So before a folder of Cinder's goes as a whole: is a copy of
@@ -1998,6 +2000,11 @@ function Remove-OwnedPhoenix([string]$Folder) {
 # the path is written. At worst a folder too many stays.
 function Is-Phoenix([string]$Folder) {
     foreach ($f in '.cinder-phoenix', 'install-state\phoenix.toml') { if (Test-Path -LiteralPath (Join-Path $Folder $f) -PathType Leaf) { return $true } }
+    # (without its marker and state, by a build in it: Cinder's own are only in builds)
+    try {
+        if ($Folder.TrimEnd('\') -ne (Join-Path $script:CinderHome 'builds') -and
+            @([IO.Directory]::GetDirectories($Folder) | Where-Object { (Split-Path -Leaf $_) -match '\Aphoenix-[0-9]+\.[0-9]+\.[0-9]+(\.partial|\.old-[0-9]{10}(-[0-9]+)?)?\z' }).Count) { return $true }
+    } catch { }
     $times = { param($d) "$([IO.Directory]::GetCreationTimeUtc($d).Ticks) $([IO.Directory]::GetLastWriteTimeUtc($d).Ticks)" }
     $mine = & $times $Folder
     foreach ($p in $script:Record['phoenix_owned'], $script:PhxOwned, $script:Phx) {
