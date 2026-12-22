@@ -54,6 +54,221 @@
         console.error(`${where}:`, e);
     }
 
+    // ---- the host: what it is and what it can do (docs/host-contract.md) -----------------------
+    // Each feature with its __native functions and what it does (runtime/host/contract.json: its
+    // "functions", and its "what" up to the first full stop), for the lines on a plugin's settings
+    // page ("Not available on this platform: keyboard shortcuts"). test/host_test.mjs checks this
+    // list against core/js.cpp, and against contract.json where that file is.
+    const FEATURES = Object.fromEntries([
+        ["core", "log now wake settingGet settingSet pluginSettings pluginEnabled settingsGen optionState dataLoad dataSave dataKeepBad nativeHelpers nativeCall", "Log, clock, timers, settings, plugin data, the list of plugins"],
+        ["wait", "runJobs waitIO", "Hold a request until a plugin’s async code has an answer"],
+        ["settings.open", "", "A way into Cinder’s settings from Discord’s own"],
+        ["settings.pages", "", "A list of the plugins and a page for each, made from describe()"],
+        ["settings.component", "uiSet pointerInside", "A plugin’s own component on its settings page: an element tree in the slot setting:<plugin>:<key>"],
+        ["fetch", "fetch", "The plugin’s own web requests"],
+        ["gateway.events", "fluxWant fluxUnwant", "Copies of what the gateway sends, for flux handlers and for all of Cinder’s stores"],
+        ["gateway.rewrite", "gatewayWant gatewayUnwant", "Change or drop a gateway event before Discord handles it"],
+        ["gateway.send", "", "Change what Discord sends to the gateway (presence, voice state)"],
+        ["gateway.inject", "inject", "Hand Discord an event as if the gateway had sent it: update a message, show a local bot message"],
+        ["rest", "rest", "Requests to Discord’s API through Discord’s own client, so with its session, rate limits and headers"],
+        ["http.request", "", "Change the body of an API request"],
+        ["http.response", "", "Change the answer to an API request before Discord sees it"],
+        ["http.block", "", "Don’t send an API request"],
+        ["http.url", "", "Change the address and query of an API GET request"],
+        ["message.send", "", "Run the send and edit listeners on a message the user typed, once"],
+        ["clipboard", "copy", "Copy text"],
+        ["links", "openUrl", "Open a web link"],
+        ["navigate", "navigate", "Go to a channel, a message or a profile"],
+        ["links.hook", "", "See, change or stop a link Discord is about to open"],
+        ["toast", "toast", "A short message on screen"],
+        ["notice", "noticeShow noticeClear", "The bar across the top, with a button"],
+        ["notify", "notify appFocused notifLogAdd notifLogGet", "A system notification while the app is open, and the notification log"],
+        ["menu.message", "", "Entries in the menu of a message"],
+        ["menu.user", "", "Entries in the menu of a user"],
+        ["menu.channel", "", "Entries in the menu of a channel, thread or group"],
+        ["menu.guild", "", "Entries in the menu of a server"],
+        ["menu.role", "", "Entries in the menu of a role (Vencord’s dev-context)"],
+        ["menu.expression", "", "Entries in the menu of an emoji or sticker"],
+        ["menu.element", "contextMenuOpen", "A menu that a plugin’s own element opens"],
+        ["modal", "modalOpen modalClose", "A plugin’s own window: an element tree, text fields, pictures"],
+        ["commands", "", "Slash commands: run them when sent, and list them while typing"],
+        ["composer.text", "draftText appendDraftText replaceDraftText", "Read, add to and replace the text in the message box"],
+        ["composer.refuse", "", "Keep a typed message from being sent"],
+        ["composer.stickerToDraft", "", "Put a sticker picked in the sticker picker into the message box instead of sending it"],
+        ["slot.chatbar", "", "Buttons next to the message box"],
+        ["slot.message", "messageTopSlot", "Elements under a message, or above its text"],
+        ["slot.serverList", "", "Elements in the server list"],
+        ["slot.account", "", "Elements above the account panel"],
+        ["slot.settingsFooter", "", "Text under Discord’s settings list"],
+        ["message.click", "messageClicksOn", "A click on a message with its keys and count, and the reply and edit it can start"],
+        ["channel.click", "", "A click on a channel in a server’s channel list, which a plugin can take over"],
+        ["text.messageHeader", "", "Text and icons after the time of a message"],
+        ["text.authorName", "", "The author’s name on a message"],
+        ["text.memberRow", "", "Text after a name in the member list, and the owner’s crown"],
+        ["text.dmRow", "", "Text after a name in the list of private chats"],
+        ["text.channelRow", "channelListRows", "The name of a channel in a server’s list"],
+        ["text.typing", "", "The text of the typing indicator"],
+        ["color.user", "", "The colour of a name where Discord doesn’t use the role colour"],
+        ["message.authorColor", "", "The colour of the author’s name on a message"],
+        ["redraw", "requestRedraw decorationsChanged", "Draw again after something a plugin shows has changed"],
+        ["image.inline", "iconMarker imageMarker", "A small icon or picture inside a line of text"],
+        ["image.decode", "decodeImage", "The pixels of a picture, to draw on a canvas"],
+        ["files.pick", "openFile", "Let the user choose a file"],
+        ["speech", "", "Speak a text aloud"],
+        ["theme", "themeTokens themePluginColors", "Read and change the client’s colours"],
+        ["assets", "assetOverrides assetOverridesPlatform", "Replace pictures of Discord’s own"],
+        ["loading.quotes", "loadingQuotes loadingQuotesPlatform", "The sentences on the loading screen"],
+        ["keys", "keyPressedWithin keyWant dropKeyCommands", "Keyboard shortcuts"],
+        ["voice.elapsed", "", "How long this account has been in its call, for the native timer"],
+        ["native.lists", "", "Lists that C++ plugins ask the runtime for while Discord draws"],
+        ["updater", "updateInfo updateRequest updateSetMode updateQuit", "Cinder’s own updates through its launcher"],
+    ].map(([id, fns, what]) => [id, { functions: fns ? fns.split(" ") : [], what }]));
+    const STATES = new Set(["yes", "starting", "no", "missing"]);
+    const PLATFORMS = new Set(["windows", "macos", "linux", "ios", "android"]);
+    // The words before the feature on a settings page and in the log, per state.
+    const STATE_WORDS = { no: "Not available on this platform", missing: "Doesn't work with this version of Discord" };
+    // A hook of a plugin's own ("hook.linkTrust": AlwaysTrust's) is a feature without functions.
+    const featureWords = f => {
+        if (f.startsWith("hook.")) return `its own change inside Discord (${f.slice(5)})`;
+        const w = FEATURES[f]?.what ?? f;
+        return w[0].toLowerCase() + w.slice(1);
+    };
+
+    // The functions the host really has. Missing ones get a stand-in below, so this is read once,
+    // before them (and again on hostChanged, ignoring the stand-ins).
+    const standIns = new WeakSet();
+    const realFn = name => typeof N[name] === "function" && !standIns.has(N[name]);
+    // __native.hostInfo(), parsed: null for a host without it (an old desktop core) or with an answer
+    // that is not a JSON object. host.state(feature): "yes", "starting", "no" or "missing".
+    // - with hostInfo().features (a phone host): what it says; a feature not in it is "no";
+    // - without hostInfo, or a hostInfo without "features" (the desktop core, core/js.cpp): "yes"
+    //   when all of the feature's functions are there, else "no". A feature without functions of its
+    //   own (menus, slots, text, http.*, hook.*) is there: the desktop core calls its entry points,
+    //   and has every plugin's C++.
+    let hostInfo = null, listedStates = null, featureState = {};
+    function deepFreeze(v) {
+        if (v && typeof v === "object" && !Object.isFrozen(v)) { Object.freeze(v); for (const k of Object.keys(v)) deepFreeze(v[k]); }
+        return v;
+    }
+    function readHost() {
+        let text, info = null;
+        try { text = realFn("hostInfo") ? N.hostInfo() : undefined; } catch (e) { report("hostInfo", e); }
+        if (typeof text === "string" && text) {
+            try { info = JSON.parse(text); } catch (e) { report("hostInfo: not JSON", e); }
+            if (!info || typeof info !== "object" || Array.isArray(info)) info = null;
+        }
+        // Frozen all the way down, and the states are a copy of their own: what cinder/host
+        // hostInfo() hands a plugin can't change what Cinder believes the host can do.
+        hostInfo = info && deepFreeze(info);
+        listedStates = info && info.features && typeof info.features === "object" && !Array.isArray(info.features) ? Object.freeze({ ...info.features }) : null;
+        featureState = {};
+        for (const [f, { functions }] of Object.entries(FEATURES)) featureState[f] = functions.every(realFn) ? "yes" : "no";
+    }
+    readHost();
+    const hostState = f => listedStates ? (STATES.has(listedStates[f]) ? listedStates[f] : "no") : featureState[f] ?? "yes";
+    // "starting" counts: Discord hasn't loaded that part yet, and nothing is said about it.
+    const hostHas = f => { const s = hostState(f); return s === "yes" || s === "starting"; };
+    // A host that lists its features has all of docs/host-contract.md, the answers to __cinder.http
+    // included: CANCEL, and {"pending": n} with __native.httpDone. The desktop core waits for async
+    // answers inside a request instead (runJobs, waitIO) and can't stop a request (core/http.cpp).
+    const hostFull = () => !!listedStates;
+    // windows, macos, linux, ios or android. A host without hostInfo is a desktop core from before
+    // it, which ran on Windows only.
+    const hostPlatform = () => PLATFORMS.has(hostInfo?.platform) ? hostInfo.platform : hostInfo ? "unknown" : "windows";
+
+    // A __native function the host doesn't have: calling it does nothing and returns what that
+    // function answers when it doesn't work (false, or NOTHING's: the same as runtime/host/kernel.mjs
+    // on the runtime/ios-plugins branch), logs once per plugin which feature is missing, and adds that
+    // feature to the plugin's lines on its settings page. Never throws. ABSENT stay missing: the shims
+    // look whether they are there and have their own way without them.
+    const NOTHING = { draftText: "", themeTokens: "", iconMarker: "", imageMarker: "", nativeHelpers: "[]", channelListRows: 0,
+        themePluginColors: -1, updateInfo: undefined, decodeImage: null, settingGet: undefined };
+    const ABSENT = new Set(["notifLogAdd", "notifLogGet", "dataKeepBad"]);
+    const missingTold = new Set();
+    function standIn(feature, name) {
+        const fn = function () {
+            const who = owner ?? null;
+            const p = who ? byName.get(who) : null;
+            if (p) (p.cinderMissing ??= new Set()).add(feature);
+            const key = `${who}|${feature}`;
+            if (!missingTold.has(key)) {
+                missingTold.add(key);
+                console.warn(`[${who ?? "Cinder"}] ${STATE_WORDS[hostState(feature) === "missing" ? "missing" : "no"]}: ${featureWords(feature)} (__native.${name})`);
+            }
+            return name in NOTHING ? NOTHING[name] : false;
+        };
+        standIns.add(fn);
+        return fn;
+    }
+    function addStandIns() {
+        for (const [f, { functions }] of Object.entries(FEATURES)) {
+            for (const name of functions) {
+                if (typeof N[name] === "function" || ABSENT.has(name)) continue;
+                try { N[name] = standIn(f, name); } catch (e) { report(`__native.${name}: no stand-in`, e); }
+            }
+        }
+    }
+    addStandIns();
+
+    // What a plugin's fields need (docs/host-contract.md "What a plugin needs"): each field is
+    // something that starts it. Its own start() needs only core, which every host has. What it
+    // imports is found by the plugin build (runtime/host/plugins.json for the built-in plugins); a
+    // plugin can name more in requires: ["speech", "hook.linkTrust"].
+    const MENU_FEATURES = {
+        "message": "menu.message", "message-actions": "menu.message",
+        "user-context": "menu.user", "user-profile-actions": "menu.user", "stream-context": "menu.user",
+        "channel-context": "menu.channel", "gdm-context": "menu.channel", "thread-context": "menu.channel",
+        "guild-context": "menu.guild", "dev-context": "menu.role", "expression-picker": "menu.expression",
+    };
+    const FIELD_FEATURES = {
+        flux: "gateway.events", gateway: "gateway.rewrite", gatewaySend: "gateway.send",
+        httpRequest: "http.request", httpResponse: "http.response", httpBlock: "http.block", httpUrl: "http.url",
+        onBeforeMessageSend: "message.send", onBeforeMessageEdit: "message.send",
+        chatBarButton: "slot.chatbar", renderMessageAccessory: "slot.message", renderMessageDecoration: "text.messageHeader",
+        renderMemberListDecorator: "text.memberRow", messageAuthorName: "text.authorName", channelListName: "text.channelRow",
+        userColor: ["color.user", "message.authorColor"], typingSeveralText: "text.typing", typingDecorate: "text.typing", refuseSend: "composer.refuse",
+        onOpenLink: "links.hook", onMessageClick: "message.click", onKeyDown: "keys", keybinds: "keys", commands: "commands",
+        // Hooks that only some hosts have: a plugin whose only way in is one of them is "not
+        // available" where the host says no (ui/composer_sticker.cpp, ui/channel_click.cpp and the
+        // author colour of ui/message_header.cpp on the desktop core).
+        stickerToDraft: "composer.stickerToDraft", onChannelClick: "channel.click",
+    };
+    function entryFeatures(p) {
+        const out = new Set();
+        for (const [field, f] of Object.entries(FIELD_FEATURES)) {
+            const v = p[field];
+            // a field with several features (userColor: lists, and message authors) needs one of them
+            if (v != null && v !== false && !(typeof v === "object" && !Object.keys(v).length)) for (const one of [].concat(f)) out.add(one);
+        }
+        for (const id of Object.keys(p.contextMenus ?? {})) if (MENU_FEATURES[id]) out.add(MENU_FEATURES[id]);
+        return out;
+    }
+    const requiredFeatures = p => Array.isArray(p.requires) ? p.requires.filter(f => typeof f === "string") : [];
+    // Whether the plugin can be switched on here (case 3 of "What a plugin needs" is no): what it
+    // requires is there (its own hook too), and something can start it. The saved setting is left as
+    // it is, so it is on again on a host that has it.
+    function hostUsable(p) {
+        if (requiredFeatures(p).some(f => !hostHas(f))) return false;
+        if (typeof p.start === "function") return true;
+        const entries = [...entryFeatures(p)];
+        return !entries.length || entries.some(hostHas);
+    }
+    // The lines for the plugin's settings page: one per missing feature, "no" first. Empty when
+    // nothing is missing (always on a desktop core).
+    function hostNotes(p) {
+        const all = new Set([...requiredFeatures(p), ...entryFeatures(p), ...(p.cinderMissing ?? [])]);
+        const lines = [];
+        for (const state of ["no", "missing"]) {
+            for (const f of all) if (hostState(f) === state) lines.push(`${STATE_WORDS[state]}: ${featureWords(f)}`);
+        }
+        return lines;
+    }
+    const host = {
+        info: () => hostInfo, platform: hostPlatform, state: hostState, has: hostHas, full: hostFull,
+        features: () => Object.keys(FEATURES), functions: f => FEATURES[f]?.functions.slice() ?? [], words: featureWords,
+        usable: hostUsable, notes: hostNotes,
+    };
+
     // ---- VencordNative.pluginHelpers ---------------------------------------------------------
     // A plugin's native side: the helpers its native.cpp registers (NativeHelper in
     // core/plugins.h), as Vencord exposes a plugin's native.ts exports. Calls are synchronous and
@@ -371,9 +586,24 @@
         f.resolve(new Response(body, { status: Number(status), headers, url: f.url }));
     };
 
-    // window.open: links open in the default browser; app links (spotify:, steam://, ... as in
-    // core/link_schemes.h) in their app. Anything else is refused.
-    globalThis.open = (url) => { N.openUrl(String(url)); return null; };
+    // Opening a link, for window.open, @utils/misc openUrl, Link, Button and @utils/discord.
+    // A link to Discord itself (https://discord.com/channels/..., /users/<id>; ptb. and canary. too)
+    // stays in the client that runs, where the host can open it there: __native.navigate(path, true)
+    // (docs/host-contract.md "Links"; on a phone the system could open another Discord app). Where it
+    // can't (true not returned; macOS has no in-client navigation yet), and for every other link,
+    // __native.openUrl: the default browser, or the app of an app link (spotify:, steam://, ... as in
+    // core/link_schemes.h). Anything else is refused. True when opened.
+    // A desktop core (!hostFull()) opens channels and messages only (core/js.cpp
+    // navigate_path_ok), so a profile isn't asked of it: it opens in the browser, as before.
+    const DISCORD_LINK = /^https?:\/\/(?:(?:ptb|canary)\.)?discord(?:app)?\.com(\/(?:channels|users)\/[^?#]*)(?:[?#].*)?$/i;
+    function openUrl(url) {
+        const text = String(url);
+        const path = DISCORD_LINK.exec(text)?.[1].replace(/\/+$/, "");
+        const inClient = path && (path.startsWith("/channels/") || hostFull());
+        if (inClient && hostHas("navigate") && N.navigate(path, true) === true) return true;
+        return N.openUrl(text) === true;
+    }
+    globalThis.open = (url) => { openUrl(url); return null; };
     // Vencord plugins call window.open, window.setTimeout and the like.
     globalThis.window ??= globalThis;
     // The global timers belong to the plugin running (see owners above); shared modules use the
@@ -614,7 +844,8 @@
     // APIs that act on plugin fields when a plugin starts/stops (like Vencord's PluginManager does
     // for onBeforeMessageSend etc.): { start(p), stop(p) }.
     const pluginHooks = new Set();
-    const isEnabled = p => p.required || N.pluginEnabled(p.name, !!p.enabledByDefault);
+    // Off where the host can't run it (host.usable), whatever its saved setting says.
+    const isEnabled = p => p.required || (N.pluginEnabled(p.name, !!p.enabledByDefault) && hostUsable(p));
 
     // A promise a plugin hook returned: its rejection is reported under the plugin's name.
     const reportAsync = (r, where) => { if (r && typeof r.catch === "function") r.catch(e => report(where, e)); };
@@ -672,6 +903,9 @@
     // for the document keydown listeners Vencord plugins add. Phoenix has no DOM to listen on, so a
     // plugin names its combos up front; core/links.cpp swallows them in Phoenix's window (Vencord's
     // preventDefault) and onKeyDown gets a KeyboardEvent-like object. Windows only for now.
+    // Modifiers: ctrl, shift, alt, meta (Cmd on macOS, the Windows key on Windows), and primary: the
+    // platform's main shortcut key, Cmd on macOS and Ctrl elsewhere (cinder/keys primaryKey(e) for
+    // the event). mods bits: 1 ctrl, 2 shift, 4 alt, 8 meta.
     const VK_NAMES = { 8: "Backspace", 9: "Tab", 13: "Enter", 27: "Escape", 32: " ", 33: "PageUp", 34: "PageDown", 35: "End", 36: "Home",
         37: "ArrowLeft", 38: "ArrowUp", 39: "ArrowRight", 40: "ArrowDown", 45: "Insert", 46: "Delete" };
     const NAME_VK = { space: 32, esc: 27 };
@@ -684,12 +918,17 @@
         if (/^[a-z0-9]$/.test(k)) return k.toUpperCase().charCodeAt(0);
         return -1;
     }
+    // The one place that says which key "primary" is: the keybinds below, cinder/keys primaryKey(e)
+    // and its name PRIMARY_KEY all ask this, so what a setting says and what works can't differ.
+    const primaryIsCmd = () => hostPlatform() === "macos";
     function keybindCombos(p) {
         const out = [];
         for (const b of Array.isArray(p.keybinds) ? p.keybinds : []) {
             const vk = keyVk(b?.key);
             if (vk < 0) { report(`${p.name} keybinds`, mistake(`unknown key ${JSON.stringify(b?.key)}`)); continue; }
-            out.push([vk, (b.ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0)]);
+            const mac = primaryIsCmd();
+            const ctrl = b.ctrl || (b.primary && !mac), meta = b.meta || (b.primary && mac);
+            out.push([vk, (ctrl ? 1 : 0) | (b.shift ? 2 : 0) | (b.alt ? 4 : 0) | (meta ? 8 : 0)]);
         }
         return out;
     }
@@ -744,7 +983,7 @@
                 const before = cmds.length;
                 const e = {
                     type: "keydown", key, code, keyCode: vk, which: vk,
-                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: false,
+                    ctrlKey: !!(mods & 1), shiftKey: !!(mods & 2), altKey: !!(mods & 4), metaKey: !!(mods & 8),
                     repeat: repeat === true || repeat === "1", defaultPrevented: true, preventDefault() {}, stopPropagation() {},
                 };
                 try {
@@ -1355,6 +1594,16 @@
         // Owners (see "owners" above), for the shared modules: a registry claim()s a callback when
         // it is added and runs it with callOwned(); unowned() marks a shared module's own function.
         runAs, claim, unowned, ownerOf, callOwned, currentOwner: () => owner, timers: timerApi,
+        // What the host is and can do (see "the host" above; cinder/host for plugins).
+        host, openUrl, primaryIsCmd,
+        // The host's answer to hostInfo() changed (a part of Discord loaded, or was not found): read
+        // it again, give functions that are gone a stand-in, and start or stop the plugins whose
+        // switch that changed.
+        hostChanged() {
+            readHost();
+            addStandIns();
+            globalThis.__cinder.sync();
+        },
 
         // A plugin option was changed on the native settings page (ui/native_page.cpp): run its
         // onChange as Vencord does for every change, then update which options hidden() hides.
@@ -1366,10 +1615,17 @@
             refreshHidden(s);
         },
 
-        // Metadata for the native plugin registry and settings page.
+        // Metadata for the native plugin registry and settings page. Where the host lacks something
+        // a plugin uses, also notes (its settings page shows them, one line each) and, when it can't
+        // run here at all, unusable: true (its switch is off and can't be used). Neither is there
+        // when nothing is missing.
         describe() {
             for (const p of plugins) refreshHidden(p.settings);
             return JSON.stringify(plugins.map(p => ({
+                ...(() => {
+                    const notes = hostNotes(p);
+                    return { ...(notes.length ? { notes } : {}), ...(hostUsable(p) ? {} : { unusable: true }) };
+                })(),
                 name: p.name,
                 description: p.description ?? "",
                 authors: (p.authors ?? []).map(a => typeof a === "string" ? a : a?.name ?? "?"),
@@ -1582,7 +1838,7 @@
             const k = JSON.parse(keys || "{}");
             let prevented = false;
             const event = {
-                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: false,
+                detail: Number(clicks), button: 0, shiftKey: !!k.shift, ctrlKey: !!k.ctrl, altKey: !!k.alt, metaKey: !!k.meta,
                 cinderKeys: { backspace: !!k.backspace },
                 preventDefault() { prevented = true; }, stopPropagation() { },
             };
