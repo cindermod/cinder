@@ -40,6 +40,11 @@ def default_path():
     return os.path.join(os.path.expanduser("~"), ".config", "cinder", "map-signing", "key")
 
 
+def note_path():
+    """A key stored elsewhere (--key-store) leaves a note here that this user has one: mapjob.py looks for it."""
+    return default_path() + ".elsewhere"
+
+
 def seed_from_password(password):
     """The signing seed: the key of the password, as mappipeline.sign_file derives it."""
     return hashlib.sha256(password.encode("utf-8")).digest()
@@ -115,7 +120,7 @@ def _check_folder(folder):
                             "choose a private folder (nothing was stored)")
 
 
-def _write_private(path, data):
+def write_private(path, data):
     """Write data to path as a 0600 file. A missing folder is made as a new dedicated one (0700, the
     folders above it as usual); an existing one, including the current folder for a bare file name,
     is only checked (_check_folder)."""
@@ -140,18 +145,21 @@ def _write_private(path, data):
 
 def store(seed, path=None, pubkey=None, dpapi=None):
     """Store the seed protected at path (default_path()) after checking it gives the expected key.
-    dpapi: None (on Windows), True or False. Returns the path."""
+    dpapi: None (on Windows), True or False. Returns the path. At another place than default_path() it
+    leaves a note (note_path) that says where, never the key."""
     if public_key(seed) != _expected(pubkey):
         raise KeyStoreError("that password doesn't give the key in patcher/map_pubkey.py: nothing was stored")
     path = path or default_path()
     use_dpapi = (os.name == "nt") if dpapi is None else dpapi
     data = dpapi_protect(seed) if use_dpapi else base64.b64encode(seed) + b"\n"
-    _write_private(path, data)
+    if os.path.realpath(path) != os.path.realpath(default_path()):
+        write_private(note_path(), f"This user has Cinder's map signing key, at {os.path.abspath(path)}\n".encode())
+    write_private(path, data)
     return path
 
 
-def _check_private(path):
-    """Refuse a key file other users could read or replace (POSIX only)."""
+def check_private(path):
+    """Refuse a key file, or another one only this user may write, that other users could read or replace (POSIX only)."""
     if os.name == "nt":
         return
     st = os.stat(path)
@@ -177,7 +185,7 @@ def load(path=None, pubkey=None, dpapi=None, env=None):
         use_dpapi = (os.name == "nt") if dpapi is None else dpapi
         if not os.path.isfile(path):
             raise KeyStoreError(f"no stored signing key at {path}: Inimi runs `mappipeline.py key-setup` once")
-        _check_private(path)
+        check_private(path)
     with open(path, "rb") as f:
         data = f.read()
     if use_dpapi:
