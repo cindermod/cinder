@@ -8883,7 +8883,7 @@ def _linux_themes(img):
       theme_resolve          the common callee that calls a palette.rs function
       theme_rebuild_derived  two calls before the redraw (after set_global)
       app_refresh_windows    the redraw's only callee with a single caller
-      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, 0xc28` without the +0x60
+      theme_builtin          builtin(id) -> &ThemeDef: `imul r, r, <its size>` without the +0x60
       theme_tokens_json      the built-in theme file (same as Windows)"""
     cache = img.__dict__.setdefault("_linux_themes", {})
     if "_error" in cache:
@@ -8926,16 +8926,44 @@ def _linux_themes(img):
             fe = _lx_fn(img, t)
             if not fe or fe[1] - fe[0] > 0x40:
                 continue
-            ops = [x.op_str for x in img.disasm(*fe)]
-            if any(re.match(r"^r\w+, r\w+, 0xc28$", o) for o in ops) and not any(o.endswith(", 0x60") for o in ops):
-                builtin.append(t)
+            size = _lx_theme_def_size(img.disasm(*fe))
+            if size:
+                builtin.append((t, size))
+        builtin, size = _one(builtin, "theme_builtin")
         cache.update({"theme_current": current, "theme_resolve": resolve, "theme_rebuild_derived": rebuild,
-                      "app_refresh_windows": refresh, "theme_builtin": _one(builtin, "theme_builtin"),
-                      "theme_tokens_json": _theme_tokens_json(img)})
+                      "app_refresh_windows": refresh, "theme_builtin": builtin,
+                      "theme_tokens_json": _theme_tokens_json(img), "_def_size": size})
         return cache
     except PatchError as e:
         cache["_error"] = str(e)
         raise
+
+
+def _lx_theme_def_size(ins):
+    """The size of a ThemeDef in theme_builtin: `imul r, r, SIZE` without the +0x60 of the function that
+    gives the colour table. 0xc28, and 0xc58 with 12 more colours. None in another function."""
+    import re
+    if any(x.op_str.endswith(", 0x60") for x in ins):
+        return None
+    m = next((re.match(r"^r\w+, r\w+, (0x[0-9a-f]+)$", x.op_str) for x in ins if x.mnemonic == "imul"), None)
+    return int(m[1], 16) if m and 0x800 <= int(m[1], 16) < 0x4000 else None
+
+
+def _lx_theme_def_id(img):
+    """Where a ThemeDef has its built-in id (dark, light, ..). It is behind the colour table, so it moves
+    with every colour Discord adds (0xc24, then 0xc54 with 12 more). Both functions that get a theme read
+    it, once each."""
+    t = _linux_themes(img)
+    return _lx_def_id([_lx_body(img, t[n]) for n in ("theme_resolve", "theme_rebuild_derived")], t["_def_size"])
+
+
+def _lx_def_id(functions, size):
+    import re
+    at = set()
+    for ins in functions:
+        found = [re.match(r"^e\w+, byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", x.op_str) for x in ins if x.mnemonic == "movzx"]
+        at.add(_one({int(m[1], 16) for m in found if m and size - 0x10 <= int(m[1], 16) < size}, "theme_def_id"))
+    return _one(at, "theme_def_id (the functions agree)")
 
 
 def _lx_location_funcs(img, path):
@@ -9491,7 +9519,7 @@ def _lx_paint_svg(img):
     """gpui Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) on Linux, the
     8 arguments of the Windows one: Discord's gpui added a 9th, an Option (None: dword +8 = -1) that
     this wrapper passes as None. The callee is the function svg.rs calls with the window's scale
-    factor read from rdi (`[rdi + 0x4xxx]`) and the option checked (`cmp dword [r + 8], -1`); the
+    factor read from rdi (`[rdi + 0x43d4]`; 0x57d4 on canary 2.0.102113) and the option checked (`cmp dword [r + 8], -1`); the
     wrapper is its small caller that stores that -1."""
     import re, collections
     calls = collections.Counter()
@@ -9507,7 +9535,7 @@ def _lx_paint_svg(img):
         except PatchError:
             continue
         ins = img.disasm(b, e)
-        if (any(re.search(r"\[rdi \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
+        if (any(re.search(r"\[rdi \+ 0x[4-7][0-9a-f]{3}\]", x.op_str) for x in ins[:40]) and
                 any(x.mnemonic == "cmp" and re.match(r"^dword ptr \[\w+ \+ 8\], -1$", x.op_str) for x in ins)):
             inner.add(b)
     inner = _one(inner, "paint_svg (9 arguments)")
@@ -9664,7 +9692,8 @@ def _lx_scroll_handle(img):
     bounds (+0x50) and max_offset (+0x60) of a handle it gives its own scrolling box."""
     import re
     offs = set()
-    for f in _lx_scan(img, rb"\xc6[\x40-\x47]\x6a\x00", max_into=0x100):
+    # `[r + 0x6a]`; r12, which canary 2.0.102113 uses, takes one byte more (0x24)
+    for f in _lx_scan(img, rb"\xc6(?:[\x40-\x43\x45-\x47]|\x44\x24)\x6a\x00", max_into=0x100):
         loads = {}
         bounds = clear = None
         for x in _lx_body(img, f, 0x100):
@@ -9706,7 +9735,8 @@ def linux_fields(img):
     for fn in (lambda: _linux_settings(img)["fields"], lambda: _linux_native(img)["fields"],
                lambda: _lx_element_id(img), lambda: _lx_viewport(img),
                lambda: _lx_scroll_handle(img), lambda: _lx_rail_items(img),
-               lambda: _lx_footer_text(img)["fields"], lambda: _lx_listener_fields(img),
+               lambda: _lx_footer_text(img)["fields"], lambda: {"theme_def_id": _lx_theme_def_id(img)},
+               lambda: _lx_listener_fields(img),
                lambda: _lx_request_frame_force(img),
                lambda: {"text_run_size": _lx_text_align(img)[1]},
                lambda: {"rest_future_size": _rest_future(img)["size"]}):

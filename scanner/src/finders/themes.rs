@@ -1,6 +1,7 @@
 //! Ports `_linux_themes` (phxpatch.py): themes (LINUX_THEME_NAMES). Anchor: ManaTheme's setters,
 //! the large functions with a panic Location in mana-gpui's theme.rs; see the Python docstring.
-use super::util::{one, rmatch, Miss, Scan, DESKTOP, R};
+use super::util::{one, parse_int, rmatch, Fields, Miss, Scan, DESKTOP, R};
+use crate::dis::Ins;
 use crate::miss;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -12,6 +13,36 @@ pub struct Themes {
     pub app_refresh_windows: u64,
     pub theme_builtin: u64,
     pub theme_tokens_json: u64,
+    def_size: i64,
+}
+
+/// `{"theme_def_id": _lx_theme_def_id(img)}`: where a ThemeDef has its built-in id (dark, light, ..).
+/// It is behind the colour table, so it moves with every colour Discord adds (0xc24, then 0xc54 with
+/// 12 more). Both functions that get a theme read it, once each.
+pub fn fields(s: &Scan) -> R<Fields> {
+    let t = find(s)?;
+    let read = [s.lx_body(t.theme_resolve, None)?, s.lx_body(t.theme_rebuild_derived, None)?];
+    Ok(vec![("theme_def_id".into(), def_id(&read, t.def_size)?)])
+}
+
+fn def_id(functions: &[Vec<Ins>], size: i64) -> R<i64> {
+    let mut at = BTreeSet::new();
+    for ins in functions {
+        let here: BTreeSet<i64> = ins.iter().filter(|x| x.mnemonic == "movzx")
+            .filter_map(|x| rmatch(r"^e\w+, byte ptr \[r\w+ \+ (0x[0-9a-f]+)\]$", &x.op_str).and_then(|m| parse_int(&m[1])))
+            .filter(|&o| size - 0x10 <= o && o < size).collect();
+        at.insert(one(here, "theme_def_id")?);
+    }
+    one(at, "theme_def_id (the functions agree)")
+}
+
+/// The size of a ThemeDef in theme_builtin: `imul r, r, SIZE` without the +0x60 of the function that
+/// gives the colour table. 0xc28, and 0xc58 with 12 more colours.
+fn def_size(ins: &[Ins]) -> Option<i64> {
+    if ins.iter().any(|x| x.op_str.ends_with(", 0x60")) { return None; }
+    ins.iter().find(|x| x.mnemonic == "imul")
+        .and_then(|x| rmatch(r"^r\w+, r\w+, (0x[0-9a-f]+)$", &x.op_str).and_then(|m| parse_int(&m[1])))
+        .filter(|n| (0x800..0x4000).contains(n))
 }
 
 pub fn symbol(s: &Scan, name: &str) -> R<u64> {
@@ -134,14 +165,9 @@ fn search(s: &Scan) -> R<Themes> {
     for &t in &common {
         let Some(fe) = s.lx_fn(t) else { continue };
         if fe.1 - fe.0 > 0x40 { continue; }
-        let ins = s.disasm(fe.0, fe.1)?;
-        if ins.iter().any(|x| rmatch(r"^r\w+, r\w+, 0xc28$", &x.op_str).is_some())
-            && !ins.iter().any(|x| x.op_str.ends_with(", 0x60"))
-        {
-            builtin.push(t);
-        }
+        if let Some(size) = def_size(&s.disasm(fe.0, fe.1)?) { builtin.push((t, size)); }
     }
-    let theme_builtin = one(builtin, "theme_builtin")?;
+    let (theme_builtin, def_size) = one(builtin, "theme_builtin")?;
     Ok(Themes {
         theme_current: current,
         theme_resolve: resolve,
@@ -149,12 +175,35 @@ fn search(s: &Scan) -> R<Themes> {
         app_refresh_windows: refresh,
         theme_builtin,
         theme_tokens_json: theme_tokens_json(s)?,
+        def_size,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn code(lines: &str) -> Vec<Ins> {
+        lines.lines().map(|l| {
+            let (mnemonic, op_str) = l.trim().split_once(' ').unwrap();
+            Ins { address: 0, size: 4, mnemonic: mnemonic.into(), op_str: op_str.into() }
+        }).collect()
+    }
+
+    // The same cases as in patcher/tests/test_lx_canary_102113.py.
+    #[test]
+    fn the_size_of_a_theme_and_its_id() {
+        assert_eq!(def_size(&code("movzx eax, bl\nimul rcx, rax, 0xc28\nadd rax, rcx")), Some(0xc28));
+        assert_eq!(def_size(&code("movzx eax, bl\nimul rcx, rax, 0xc58\nadd rax, rcx")), Some(0xc58));
+        assert_eq!(def_size(&code("imul rcx, rax, 0xc58\nadd rax, 0x60")), None);   // the colour table's
+        assert_eq!(def_size(&code("imul rcx, rax, 0x18")), None);
+        let (a, b) = (code("mov eax, dword ptr [rax + 0xc54]\nmovzx edx, byte ptr [rax + 0xc54]\nmovzx edx, byte ptr [rax + 0x20]"),
+                      code("movzx eax, byte ptr [r15 + 0xc54]"));
+        assert_eq!(def_id(&[a.clone(), b], 0xc58), Ok(0xc54));
+        assert!(def_id(&[a.clone(), code("movzx eax, byte ptr [r15 + 0xc55]")], 0xc58).is_err());   // they don't agree
+        assert!(def_id(&[a.clone(), code("movzx eax, bl")], 0xc58).is_err());
+        assert!(def_id(&[a], 0xc28).is_err());                                                      // not in the theme
+    }
 
     #[test]
     fn every_setter_must_give_the_same_rebuild() {

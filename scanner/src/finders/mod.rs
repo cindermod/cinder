@@ -127,6 +127,7 @@ pub const FIELDS: &[(fn(&Scan) -> R<Fields>, Option<&str>)] = &[
     (misc::scroll_handle, None),                    // _lx_scroll_handle
     (misc::rail_items, None),                       // _lx_rail_items
     (footer::fields, Some("footer")),         // _lx_footer_text(img)["fields"]
+    (themes::fields, Some("themes")),         // {"theme_def_id": _lx_theme_def_id(img)}
     (misc::listener_fields, None),                  // _lx_listener_fields
     (misc::request_frame_force, None),              // _lx_request_frame_force
     (text::text_run_size, Some("text")),      // {"text_run_size": _lx_text_align(img)[1]}

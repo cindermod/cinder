@@ -201,7 +201,8 @@ fn paint_svg(s: &Scan) -> R<u64> {
         if n < 2 { continue; }
         let Ok((b, e)) = s.func_of(t) else { continue };
         let ins = s.disasm(b, e)?;
-        if ins.iter().take(40).any(|x| rsearch(r"\[rdi \+ 0x4[0-9a-f]{3}\]", &x.op_str).is_some())
+        // the scale factor: 0x43d4 on stable 2.0.101989, 0x57d4 on canary 2.0.102113
+        if ins.iter().take(40).any(|x| rsearch(r"\[rdi \+ 0x[4-7][0-9a-f]{3}\]", &x.op_str).is_some())
             && ins.iter().any(|x| x.mnemonic == "cmp" && rmatch(r"^dword ptr \[\w+ \+ 8\], -1$", &x.op_str).is_some())
         {
             inner.insert(b);
