@@ -8,7 +8,7 @@ NOTES = {
     'BetterSearch': 'Accepts extra search filters typed by hand. No autocomplete for those filters.',
     'BlurNSFW': 'Makes attachments in age-restricted channels click-to-reveal. Hover reveal is unavailable.',
     'CallTimer': 'Shows call duration in the voice panel. The member hover card has no timer.',
-    'CustomIdle': 'Can prevent automatic idle status. Custom timeouts are unavailable.',
+    'CustomIdle': 'Can prevent automatic idle status. Custom times work on supported Windows builds only. Still needs a live check.',
     'CustomRPC': 'Displays a custom activity starting with the next presence update.',
     'ExpressionManager': 'Copies emoji and stickers through a dialog. Some sticker actions are missing.',
     'FakeProfileThemes': 'Shows profile colours. There is no editor yet.',

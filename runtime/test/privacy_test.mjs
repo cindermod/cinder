@@ -27,7 +27,7 @@ const C = bootCinder({
     toast: (m) => { toasts.push(String(m)); return true; },
     pluginEnabled: name => enabled.get(name) ?? false,
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
-}, { without: ["runJobs", "waitIO"], allowErrors: /listener failed|http req:|boom/ });
+}, { without: ["runJobs", "waitIO"], allowErrors: /listener failed|Listener encountered|http (req|block):|boom/ });
 check("a host that answers later", [C.host.has("wait"), C.host.full()], [false, true]);
 
 const gates = {};
@@ -430,13 +430,15 @@ const timeout = () => { now += 4500; C.tick(); };
     const slots = (ch, files) => { const r = parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files }))); return (r === "(original)" ? files : r.files).map(f => f.filename); };
     const answer = (ch, list) => C.http(RES, `/channels/${ch}/attachments`, 200, JSON.stringify({ attachments: list }));
     const send = (ch, atts, nonce = String(nonces++)) => (parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { nonce, attachments: atts })))?.attachments ?? []).map(a => a.filename);
-    // file endings: 1 to 5 letters or digits or a known longer one, ".tar.*" whole; the rest is name
+    // file endings: only known ones (fileTypes_test.mjs); the rest is name
     {
-        const names = ["Contract v1.2 Anna Svensson", "backup.tar.gz", ".anna", "photo.JPEG", "db.sqlite3", "notes.longending", "plain"];
+        const names = ["Contract v1.2 Anna Svensson", "backup.tar.gz", ".anna", "photo.JPEG", "db.sqlite3", "notes.longending", "plain", ".note", "Arztbrief 03.12.24"];
         const got = slots(90, names.map((filename, i) => ({ id: String(i), filename })));
         const ending = f => f.replace(/^[0-9bdfhjkmnpqrstvwxz]+/, "");
-        check("endings: only real ones stay (no '.2 Anna Svensson', no '.anna')", got.map(ending), ["", ".tar.gz", "", ".JPEG", ".sqlite3", "", ""]);
-        check("... and nothing of the names is left", got.some(f => /Anna|Svensson|anna|Contract|longending|backup|notes/.test(f)), false);
+        check("endings: only real ones stay (no '.2 Anna Svensson', no '.anna')", got.map(ending), ["", ".tar.gz", "", ".JPEG", ".sqlite3", "", "", "", ""]);
+        check("... and nothing of the names is left", got.some(f => /Anna|Svensson|anna|Contract|longending|backup|notes|note|Arztbrief|12/.test(f)), false);
+        const [dot] = slots(93, [{ id: "0", filename: "SPOILER_.note" }]);
+        check("... a marked dotfile: the mark stays, the name goes", [dot.startsWith("SPOILER_"), /note/.test(dot)], [true, false]);
     }
     // spoilers: Discord marks them by the file name's prefix "SPOILER_", in the upload and in the
     // message; a made-up name keeps it, in both, on every try, and the message's own name decides
