@@ -10,7 +10,8 @@
  *
  * Same settings. On Phoenix so far: names in the voice channel user list and user mentions in chat
  * and the message box take the member's top role colour, member list role headers their role's (Cinder's userColor hook; speaking keeps
- * Phoenix's highlight; the mention background stays Phoenix's). Phoenix already
+ * Phoenix's highlight; the mention background stays Phoenix's). A mention of a role stays as it is,
+ * as in Vencord, which only changes mentions of people. Phoenix already
  * colours message authors, the reply bar and member list names itself. The other places are
  * marked "(not on Cinder yet)". Gradient role colours show their primary colour.
  */
@@ -22,70 +23,71 @@ import definePlugin, { makeRange, OptionType } from "@utils/types";
 import { ChannelStore, GuildMemberStore, GuildStore, SelectedGuildStore, UserStore } from "@webpack/common";
 
 // Cinder: Phoenix paints a mention as the text "@Name", so mentions are matched by the name it
-// shows (server nickname, else display name, else username) among the open server's members.
+// shows (server nickname, else display name, else username) among the open server's members, and a
+// member list group header ("Name — N") by the name of a hoisted role.
 // Painting only looks a name up: it has a few ms, and a big server has tens of thousands of members.
-// The list is made outside of it, a slice at a time, and the one before stays until it is complete.
-const SLICE_MS = 2, PAUSE_MS = 10, FRESH_MS = 5000;
-let mentionGuild: string | undefined, mentionNames = new Map<string, string>();
+// The lists are made outside of it, a slice at a time, and the ones before stay until they are complete.
+// (slices by number: Date.now moves in steps of up to 16 ms on Windows)
+const SLICE = 200, PAUSE_MS = 10, FRESH_MS = 5000;
+type Names = { guildId: string, colors: Map<string, string | number>; };
+let mentions: Names | undefined, headers: Names | undefined;
 let listing: string | undefined, nextList = 0, timer: ReturnType<typeof setTimeout> | undefined;
 
-function listMentions(guildId: string) {
-    const names = new Map<string, string>();
-    let ids: string[] | undefined, at = 0, spent = 0;   // ids: not before the first slice, there can be 50,000
+function listHeaders(guildId: string) {
+    const colors: Names["colors"] = new Map();
+    const roles = GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {};
+    for (const role of Object.values<any>(roles))
+        if (role.hoist && role.color && !colors.has(role.name)) colors.set(role.name, role.color);
+    const first = headers?.guildId !== guildId;
+    headers = { guildId, colors };
+    if (first && colors.size) requestRedraw();
+}
+function listNames(guildId: string) {
+    const colors: Names["colors"] = new Map();
+    let ids: string[] | undefined, at = 0;   // ids: not before the second slice, there can be 50,000
     listing = guildId;
     const slice = () => {
-        const start = Date.now();
-        ids ??= GuildMemberStore.getMemberIds(guildId) as string[];
-        while (at < ids.length && Date.now() - start < SLICE_MS)
-            for (const end = Math.min(at + 50, ids.length); at < end; at++) {
+        if (!ids) {
+            listHeaders(guildId);
+            ids = GuildMemberStore.getMemberIds(guildId) as string[];
+        } else
+            for (const end = Math.min(at + SLICE, ids.length); at < end; at++) {
                 const member = GuildMemberStore.getMember(guildId, ids[at]);
                 const color = member?.colorString || member?.colorStrings?.primaryColor;
                 if (!color) continue;
                 const user = UserStore.getUser(ids[at]);
                 const shown = member.nick || user?.globalName || user?.username;
-                if (shown && !names.has(shown)) names.set(shown, color);
+                if (shown && !colors.has(shown)) colors.set(shown, color);
             }
-        spent += Date.now() - start;
         if (at < ids.length) {
             timer = setTimeout(slice, PAUSE_MS);
             return;
         }
-        const first = mentionGuild !== guildId;
-        mentionGuild = guildId; mentionNames = names;
+        const first = mentions?.guildId !== guildId;
+        mentions = { guildId, colors };
         listing = timer = undefined;
-        nextList = Date.now() + Math.max(FRESH_MS, spent * 50);   // 2% of the time at most
-        // Names painted before this was ready are remembered without a colour for 3 s (role_colors.cpp).
-        if (first && names.size) timer = setTimeout(() => { timer = undefined; requestRedraw(); }, 3100);
+        nextList = Date.now() + Math.max(FRESH_MS, ids.length / 2);   // a member takes about 10 µs: 2% of the time
+        if (first && colors.size) requestRedraw();
     };
     timer = setTimeout(slice, 0);
 }
-function forgetMentions() {
+function forgetNames() {
     clearTimeout(timer);
-    listing = timer = mentionGuild = undefined;
-    mentionNames = new Map(); nextList = 0;
+    listing = timer = mentions = headers = undefined;
+    nextList = 0;
 }
-function mentionColor(name: string) {
+// The colour from one of the lists; null while there is none for the open server.
+function colorOf(which: "mention" | "roleHeader", name: string) {
     const guildId = SelectedGuildStore.getGuildId();
     if (!guildId) return undefined;
-    // The list of a server that isn't open anymore: not finished, it would take the place of this one's.
+    // The lists of a server that isn't open anymore: not finished, they would take the place of this one's.
     if (listing && listing !== guildId) {
         clearTimeout(timer);
         listing = timer = undefined;
     }
-    if (listing !== guildId && (guildId !== mentionGuild || Date.now() >= nextList)) {
-        clearTimeout(timer);
-        listMentions(guildId);
-    }
-    return guildId === mentionGuild ? mentionNames.get(name) : undefined;
-}
-
-// Member list group headers ("Name — N"): a hoisted role of the open server with that name.
-function roleHeaderColor(name: string) {
-    const guildId = SelectedGuildStore.getGuildId();
-    if (!guildId) return undefined;
-    const roles = GuildStore.getRoles?.(guildId) ?? GuildStore.getGuild(guildId)?.roles ?? {};
-    for (const role of Object.values<any>(roles))
-        if (role.hoist && role.name === name && role.color) return role.color;
+    if (listing !== guildId && (guildId !== mentions?.guildId || guildId !== headers?.guildId || Date.now() >= nextList)) listNames(guildId);
+    const names = which === "mention" ? mentions : headers;
+    return names?.guildId === guildId ? names.colors.get(name) : null;
 }
 
 const settings = definePluginSettings({
@@ -135,7 +137,7 @@ export default definePlugin({
     authors: [Devs.KingFish, Devs.lewisakura, Devs.AutumnVN, Devs.Kyuuhachi, Devs.jamesbt365],
     description: "Adds the top role color anywhere possible",
     settings,
-    stop: forgetMentions,
+    stop: forgetNames,
 
     getMember(userId: string, channelOrGuildId: string) {
         const guildId = ChannelStore.getChannel(channelOrGuildId)?.guild_id ?? GuildStore.getGuild(channelOrGuildId)?.id;
@@ -152,7 +154,7 @@ export default definePlugin({
     // Cinder: names Phoenix draws in its theme colour.
     userColor(kind: string, { guildId, userId, name }: { guildId: string, userId: string, name?: string; }) {
         if (kind === "voice" && settings.store.voiceUsers) return this.getColorInt(userId, guildId) || undefined;
-        if (kind === "mention" && settings.store.chatMentions && name) return mentionColor(name);
-        if (kind === "roleHeader" && settings.store.memberList && name) return roleHeaderColor(name);
+        if (kind === "mention" && settings.store.chatMentions && name) return colorOf(kind, name);
+        if (kind === "roleHeader" && settings.store.memberList && name) return colorOf(kind, name);
     },
 });

@@ -44,6 +44,7 @@ void modal_set_closed_listener(void (*fn)(const std::string& key));
 #define CINDER_QJS_COMMIT "unknown"
 #endif
 #include "core/platform.h"
+#include "core/js_budget.h"
 #include "core/js_lock.h"
 #include "core/updater_native.h"
 #include "core/flux_slices.h"
@@ -99,7 +100,7 @@ JsLock& g_mu = *new JsLock;
 // The plugins' startup sync, which READY's rewrite waits for (core/js_lock.h). Never freed either.
 JsStartup& g_startup = *new JsStartup;
 std::filesystem::path g_user_dir;
-std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this tick count (0: no limit)
+std::atomic<uint64_t> g_deadline{0};   // interrupt JS after this time of js_clock_ms (0: no limit)
 
 // The JS thread's jobs (core/js_lock.h). Never freed: a detached thread still waits on the
 // condition variable when the process exits, and on Linux exit() runs static destructors; destroying
@@ -223,24 +224,38 @@ void reset_if_interrupted() {
     if (g_interrupted && g_ctx && !js_on_stack()) after_interrupt();
 }
 
+// While Discord paints: a call does its lookup and nothing that other JS left behind. Promise jobs stay for the JS
+// thread, and no garbage is collected, which goes through everything there is (a big server's members).
+enum class JsWork { all, paint };
+
 // Enter/leave QuickJS from the current thread with a time budget.
 struct JsScope {
     std::lock_guard<JsLock> lk{g_mu};
     uint64_t saved;
-    explicit JsScope(uint32_t budget_ms) {
+    const bool paint;
+    size_t gc_at = 0;
+    explicit JsScope(uint32_t budget_ms, JsWork work = JsWork::all) : paint(work == JsWork::paint) {
         JS_UpdateStackTop(g_rt);
+        if (paint) { gc_at = JS_GetGCThreshold(g_rt); JS_SetGCThreshold(g_rt, SIZE_MAX); }
         saved = g_deadline;
-        g_deadline = plat::now_ms() + budget_ms;
+        g_deadline = js_clock_ms() + budget_ms;
         reset_if_interrupted();
     }
     ~JsScope() {
         if (g_interrupted) {   // (with a budget of its own: this scope's has run out)
             uint64_t d = g_deadline;
-            g_deadline = plat::now_ms() + 50;
+            g_deadline = js_clock_ms() + 50;
             reset_if_interrupted();
             g_deadline = d;
         }
-        run_jobs();
+        if (!paint) run_jobs();
+        else {
+            JS_SetGCThreshold(g_rt, gc_at);
+            if (JS_IsJobPending(g_rt)) {
+                { std::lock_guard<std::mutex> q(jsq().mu); jsq().wake = true; }
+                jsq().cv.notify_one();
+            }
+        }
         g_deadline = saved;
     }
 };
@@ -252,16 +267,16 @@ struct JsScope {
 // away, and QuickJS's stack limit is this thread's again (the other thread's JsScope moved it).
 bool js_yield_between() {
     if (!g_mu.waiting() || js_on_stack()) return false;
-    uint64_t t0 = plat::now_ms();
+    uint64_t t0 = js_clock_ms();
     if (!g_mu.yield_held()) return false;
     JS_UpdateStackTop(g_rt);
-    if (g_deadline) g_deadline = g_deadline + (plat::now_ms() - t0);
+    if (g_deadline) g_deadline = g_deadline + (js_clock_ms() - t0);
     return true;
 }
 
 int interrupt_handler(JSRuntime*, void*) {
     uint64_t d = g_deadline;
-    if (!d || plat::now_ms() <= d) return 0;
+    if (!d || js_clock_ms() <= d) return 0;
     g_interrupted = true;
     return 1;
 }
@@ -344,7 +359,7 @@ JSValue n_wait_io(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) {
     if (argc > 0) JS_ToInt32(ctx, &ms, argv[0]);
     if (ms < 0) ms = 0;
     if (ms > 1000) ms = 1000;
-    uint64_t want = plat::now_ms() + ms + 100;
+    uint64_t want = js_clock_ms() + ms + 100;
     if (g_deadline < want) g_deadline = want;
     std::deque<JsJob> work;
     {
@@ -1495,13 +1510,15 @@ bool cinder_js_has_command(const std::string& text) {
 }
 
 // A name colour for a user (ui/role_colors.cpp), from Phoenix's UI thread while it builds a view:
-// plugins' userColor(kind, { guildId, userId }). False when JS is busy (never waits). rgb is
+// plugins' userColor(kind, { guildId, userId }). False when JS is busy (never waits) or a plugin
+// doesn't know the colour yet: ask again at the next frame. rgb is
 // 0xRRGGBB, or -1 for "keep Phoenix's colour".
 bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32_t* rgb) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(10);
+    JsScope js(10, JsWork::paint);
     std::string r = call_cinder("userColor", {kind, std::to_string(guild), std::to_string(user)});
+    if (r == "?") return false;
     *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;
 }
@@ -1511,8 +1528,9 @@ bool cinder_js_user_color(const char* kind, uint64_t guild, uint64_t user, int32
 bool cinder_js_name_color(const char* kind, const std::string& name, int32_t* rgb) {
     if (!g_ctx || !g_mu.try_lock()) return false;
     std::lock_guard<JsLock> lk(g_mu, std::adopt_lock);
-    JsScope js(10);
+    JsScope js(10, JsWork::paint);
     std::string r = call_cinder("userColor", {kind, "", "", name});
+    if (r == "?") return false;
     *rgb = r.empty() ? -1 : (int32_t)strtol(r.c_str(), nullptr, 10);
     return true;
 }

@@ -109,7 +109,7 @@ bool hook_at(uint8_t* exe, const char* sym, void* detour, void** orig) {
 // The colour for a name Phoenix paints as text (plugins' userColor(kind, { name })): "mention" for a
 // "@Name" mention, "roleHeader" for a member list group header. 0xRRGGBB or -1. Called from the text
 // paint hook (plugins/messageLogger/render.cpp), so answers are cached 3 s, and longer while JS is
-// busy: a name must not lose its colour for one frame.
+// busy or the plugin has no list yet: a name must not lose its colour for one frame.
 int32_t role_colors_name(const char* kind, const char* name, size_t n) {
     std::string key = std::string(kind) + ":" + std::string(name, n);
     ULONGLONG now = GetTickCount64();

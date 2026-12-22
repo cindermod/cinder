@@ -6,6 +6,7 @@
 (() => {
     const N = globalThis.__native;
     const plugins = [];          // definePlugin() results, in load order
+    let colorPlugins = [];       // those with a userColor: asked for every name Discord paints
     const byName = new Map();
 
     // ---- console / logging -------------------------------------------------------------------
@@ -709,6 +710,7 @@
             plugins[plugins.indexOf(old)] = p;
         } else plugins.push(p);
         byName.set(p.name, p);
+        colorPlugins = plugins.filter(x => typeof x.userColor === "function");
         reloading?.push(p.name);
         return p;
     }
@@ -1743,17 +1745,20 @@
         // A name colour Phoenix would draw in its theme colour (voice user list, ...): the first
         // started plugin's userColor(kind, { guildId, userId, name }) answer, "#rrggbb" or a number.
         // "mention" (a "@Name" in chat or the message box) gives only the name Phoenix shows.
-        // Returns the colour as a decimal 0xRRGGBB, or "" to keep Phoenix's.
+        // null: not known yet, ask again. Discord paints meanwhile, so a plugin only looks the answer up.
+        // Returns the colour as a decimal 0xRRGGBB, "" to keep Phoenix's, or "?" for not known yet.
         userColor(kind, guildId, userId, name) {
-            for (const p of plugins) {
-                if (!p.started || typeof p.userColor !== "function") continue;
+            let unknown = false;
+            for (const p of colorPlugins) {
+                if (!p.started) continue;
                 try {
                     const c = runAs(p.name, p.userColor, p, kind, { guildId: guildId || undefined, userId: userId || undefined, name });
                     const n = typeof c === "number" ? c : typeof c === "string" && /^#[0-9a-f]{6}$/i.test(c) ? parseInt(c.slice(1), 16) : -1;
                     if (n > 0 && n <= 0xffffff) return String(n);
+                    if (c === null) unknown = true;
                 } catch (e) { report(`${p.name} userColor`, e); }
             }
-            return "";
+            return unknown ? "?" : "";
         },
 
         // "/name ..." sent from the message box: true when a Cinder command ran (see @api/Commands,

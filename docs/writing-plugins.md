@@ -647,7 +647,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   Phoenix's highlight). Where Phoenix only paints text, you get the `name` it shows and match it
   yourself: `"mention"` (a user mention's "@Name" in chat and the message box), `"roleHeader"`
   (a member list group header's name) and `"typing"` (a name in "X is typing..."), all in the
-  open channel's server. Asked while Phoenix draws, so keep it fast; answers are kept 3 seconds.
+  open channel's server. A mention of a role looks the same to you as one of a person. Asked while
+  Phoenix draws, so only look the answer up (it has 10 ms, other work of yours included); make lists
+  in a timer. Answers are kept 3 seconds. Return `null` while you don't know yet: you are asked again
+  at the next frame, and `requestRedraw()` brings one.
   `GuildMemberStore.getMember(...).colorString` / `colorRoleId` / `colorStrings` and roles'
   `colorString` are there as in Vencord.
 - `stickerToDraft(channelId)` (Cinder only): asked when you pick a sticker in the sticker picker and
