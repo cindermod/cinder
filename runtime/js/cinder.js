@@ -307,7 +307,7 @@
         if (p.cinderDown) lines.push(`Not running: it ${p.cinderDown}. What it protects is held back until it is switched off and on`);
         // (what a message check doesn't reach, anywhere: MessageEvents "forum posts and slash commands")
         if (p.protects && p.onBeforeMessageSend)
-            lines.push("Not checked: a forum post's title, a command's suggestions while it is typed, and bots' forms");
+            lines.push("Not checked: a forum post's title and embeds, a command's suggestions while it is typed, and bots' forms");
         return lines;
     }
     const host = {
@@ -1894,9 +1894,16 @@
     const LISTENS = { "POST /channels/:id/messages": "onBeforeMessageSend", "PATCH /channels/:id/messages/:id": "onBeforeMessageEdit",
         "POST /channels/:id/threads": "onBeforeMessageSend", "POST /interactions": "onBeforeMessageSend" };
     const handles = (p, route, field) => !!(p[field]?.[route] || (field === "httpRequest" && typeof p[LISTENS[route]] === "function"));
+    // (a listener's route counts only for a body its checks look at: MessageEvents' cinderChecks; a
+    // button, a bot's form or a thread without a message isn't held back for it)
+    const listenerChecks = (route, body) => {
+        const fns = [...(httpInterceptors.get("req:" + route) ?? [])].filter(fn => typeof fn?.cinderChecks === "function");
+        return !fns.length || fns.some(fn => { try { return fn.cinderChecks(body); } catch { return true; } });
+    };
     function down(route, field, body, info) {
         for (const p of plugins)
-            if (!p.started && protects(p.name) && handles(p, route, field) && isEnabled(p)
+            if (!p.started && protects(p.name) && isEnabled(p)
+                && (p[field]?.[route] || (field === "httpRequest" && typeof p[LISTENS[route]] === "function" && listenerChecks(route, body)))
                 && !(field === "httpRequest" && light(p, route, body, info))) return p.name;
         return null;
     }

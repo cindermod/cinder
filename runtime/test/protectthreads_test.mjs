@@ -124,8 +124,25 @@ check("a button (type 3) and a bot's form (type 5): not checked", [
 ], ["", ""]);
 check("... nobody asked, nothing owed", [pt.seen.length, toasts.length, warned(/refused|switched off and on/)], [0, 0, false]);
 reset();
-check("a command Cinder can't read: goes out, logged once", [C.http(COMMAND, "/interactions", 0, ""), C.http(COMMAND, "/interactions", 0, ""),
-    logs.filter(([l, t]) => l === "warn" && /can't read/.test(t)).length], ["", "", 1]);
+check("a command whose body the core can't see (a stream): goes out (it can't be held), logged once", [C.http(COMMAND, "/interactions", 0, ""), C.http(COMMAND, "/interactions", 0, ""),
+    logs.filter(([l, t]) => l === "warn" && /can't see went out unchecked/.test(t)).length], ["", "", 1]);
+reset();
+{
+    const odd = (body, raw) => C.http(COMMAND, "/interactions", 0, raw ?? JSON.stringify(body));
+    const cmd = options => ({ type: 2, channel_id: "7", data: { name: "tag", options } });
+    check("a command in a shape Cinder doesn't know: held while a protecting plugin is on (an option without a type, a text that isn't text, not JSON, payload_json)", [
+        odd(cmd([{ name: "text", value: "my secret" }])), odd(cmd([{ type: "3", name: "text", value: "my secret" }])),
+        odd(cmd([{ type: 3, name: "text", value: 7 }])), odd(null, "--x\r\nmy secret"), odd({ payload_json: "{}" })], ["{}", "{}", "{}", "{}", "{}"]);
+    const lines = logs.filter(([l, t]) => l === "warn" && /shape Cinder doesn't know/.test(t)).map(([, t]) => t);
+    check("... logged once per kind, with the kind only, never what was typed", [lines.some(t => /an option without a known type/.test(t)), lines.some(t => /my secret|--x/.test(t))], [true, false]);
+    check("... with a note", toasts[0], "Command not sent: Guard (protects secrets) couldn't check it (a shape Cinder doesn't know). Try again.");
+    reset();
+    check("a forum post with its text beside the message, not in it: held", C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", content: "my secret" })), "{}");
+    check("... a thread with only a name (no message): left alone", C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "t", type: 11 })), "");
+    reset();
+    check("a forum post whose body the core can't see (a stream): goes out (it can't be held), logged once", [C.http(THREAD, "/channels/5/threads", 0, ""),
+        C.http(THREAD, "/channels/5/threads", 0, ""), logs.filter(([l, t]) => l === "warn" && /forum post whose body Cinder can't see/.test(t)).length], ["", "", 1]);
+}
 
 reset();
 check("a command without files: props.hasAttachments is false", [command([text("t", "pic")]), pt.seen[0].files], ["", false]);
@@ -157,6 +174,13 @@ reset();
 off.delete("Broken"); C.syncOne("Broken");
 check("a protecting plugin whose start failed: a forum post and a command are held back",
     [post("hello"), command([text("a", "hello")]), toasts.length > 0], ["{}", "{}", true]);
+reset();
+check("... but not what it doesn't check: a button, a form, suggestions, a thread without a message",
+    [C.http(COMMAND, "/interactions", 0, JSON.stringify({ type: 3, data: { custom_id: "x", component_type: 2 } })),
+        C.http(COMMAND, "/interactions", 0, JSON.stringify({ type: 5, data: { custom_id: "m", components: [] } })),
+        C.http(COMMAND, "/interactions", 0, JSON.stringify({ type: 4, data: { name: "tag", options: [{ type: 3, name: "t", value: "x", focused: true }] } })),
+        C.http(THREAD, "/channels/5/threads", 0, JSON.stringify({ name: "x", type: 11 })), toasts],
+    ["", "", "", "", []]);
 off.add("Broken"); C.syncOne("Broken");
 check("... switched off: they go (checked by the plugins that are running)", [out(post("hello")).message?.content, command([text("a", "hello")])], ["hello", ""]);
 

@@ -709,8 +709,10 @@ its `component` is drawn there (after the other settings) with Vencord's props (
   what was typed into the option and `options.command` (`{ name, option }`) saying which. They are
   checked, never changed: the text is the bot's, and a changed one can break the command, so a
   listener that changes it stops the command, as a cancel or a failure does ("Command not sent:
-  ..."). Not checked: a forum post's title and tags, what goes to a bot while a command is typed
-  (its suggestions), and bots' forms.
+  ..."). A post or a command in a shape Cinder doesn't know (an option without a type, a command
+  inside `payload_json`, a post's text beside its message) is held while a protecting plugin is on,
+  and the log says which kind of shape, never what is in it. Not checked: a forum post's title,
+  tags and embeds, what goes to a bot while a command is typed (its suggestions), and bots' forms.
   `"@silent "` in front of a message: listeners never see it, at Enter or on the request; the text
   comes without it and `options.flags` has `1 << 12` (Discord's silent flag). A listener that puts
   `"@silent "` in front of `msg.content` makes the message silent, as in Vencord.

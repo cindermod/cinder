@@ -613,9 +613,47 @@ const inThread = h => (body, info) => {
 // enterSend, on the post's message, first.)
 const enterThread = inThread(enterSend);
 enterThread.cinderFirst = true;
-const guardThread = inThread(onSend(guarding, THREAD_KEY));
+// A body in a shape Cinder doesn't know, which might carry a post's text where the listeners don't see
+// it: the kind of the problem, or "". (Never the content: only the kind is logged.)
+const POST_FIELDS = ["content", "attachments", "sticker_ids", "embeds", "message_reference"];
+function threadOdd(body) {
+    if (body === "" || body == null) return "";   // (a body the core can't see: a stream)
+    if (typeof body !== "object") return "not plain JSON";
+    if (threadMessage(body)) return "";
+    if (body.message !== undefined && body.message !== null) return "its message isn't an object";
+    if (POST_FIELDS.some(k => body[k] !== undefined)) return "a message's fields beside it, not in it";
+    return "";
+}
+const postInThread = inThread(onSend(guarding, THREAD_KEY));
+const guardThread = (body, info) => {
+    if (body === "") return hold(THREAD_KEY, "a forum post", "", body);
+    const odd = threadOdd(body);
+    return odd ? hold(THREAD_KEY, "a forum post", odd, body) : postInThread(body, info);
+};
 guardThread.cinderProtects = () => firstGuard(sendListeners);
-guardThread.cinderGuards = body => threadMessage(body) ? guardsOf(sendListeners) : [];
+guardThread.cinderGuards = body => threadMessage(body) || threadOdd(body) ? guardsOf(sendListeners) : [];
+// (whether a send listener has something to check in it: js/cinder.js down(), a protecting plugin
+// that is on but not running holds back only these)
+guardThread.cinderChecks = body => !!(threadMessage(body) || threadOdd(body));
+
+// A post or a command that may hold what a protecting listener checks, in a shape Cinder can't read:
+// held (stopped, or refused on the desktop) while a protecting listener is on, never sent unchecked.
+// Logged once per kind of problem, with the kind only.
+const oddTold = new Set();
+// An empty body is one the core can't see (sent as a stream): it can't be held there either, so it
+// is only logged.
+function hold(key, what, kind, body) {
+    const o = firstGuard(sendListeners);
+    if (!o) return undefined;
+    const unseen = body === "";
+    if (!oddTold.has(`${key} ${unseen ? "unseen" : kind}`)) {
+        oddTold.add(`${key} ${unseen ? "unseen" : kind}`);
+        console.warn(unseen ? `[MessageEvents] ${what} whose body Cinder can't see went out unchecked`
+            : `[MessageEvents] ${what} in a shape Cinder doesn't know (${kind}): held, as protecting plugins are on`);
+    }
+    if (unseen) return undefined;
+    return C.protectFailed(o, key, "couldn't check it (a shape Cinder doesn't know)") ? C.CANCEL : undefined;
+}
 
 // A slash command: POST /interactions of type 2. Each text option (type 3, in subcommands too) goes
 // through the protecting listeners as a message's text would: messageObj.content is what was typed
@@ -623,30 +661,42 @@ guardThread.cinderGuards = body => threadMessage(body) ? guardsOf(sendListeners)
 // text is the bot's command's, and a changed one can break it, so a listener that changes it stops
 // the command (its plugin is named), as a cancel, a failure or a timeout does. Not checked: what goes
 // to the bot while a command is typed (its suggestions, type 4), a bot's forms (type 5), and a
-// command Cinder can't read (not plain JSON: logged once).
+// command Cinder can't read: held while a protecting listener is on (hold(), logged once per kind).
 const COMMAND_KEY = "req:POST /interactions";
-function commandTexts(body) {
-    const out = [];
-    if (!body || typeof body !== "object" || body.type !== 2 || !body.data || typeof body.data !== "object") return out;
+const OPTION_TYPES = new Set([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]);
+// { texts, odd }: a type 2 command's text options, and the kind of a shape Cinder doesn't know ("").
+// Other types (a button, a form, suggestions while typing) have neither.
+function commandParts(body) {
+    const texts = [];
+    if (body === "" || body == null) return { texts, odd: "" };   // (a body the core can't see: a stream)
+    if (typeof body !== "object") return { texts, odd: "not plain JSON" };
+    if (typeof body.payload_json === "string") return { texts, odd: "a command inside payload_json" };
+    if (body.type !== 2) return { texts, odd: "" };
+    if (!body.data || typeof body.data !== "object") return { texts, odd: "no data" };
+    let odd = "";
     const walk = (opts, name, depth) => {
-        if (!Array.isArray(opts) || depth > 3) return;
+        if (opts === undefined) return;
+        if (!Array.isArray(opts)) { odd ||= "options that aren't a list"; return; }
+        if (depth > 3) { odd ||= "subcommands deeper than Discord allows"; return; }
         for (const o of opts) {
-            if (!o || typeof o !== "object") continue;
+            if (!o || typeof o !== "object") { odd ||= "an option that isn't an object"; continue; }
+            if (!OPTION_TYPES.has(o.type)) { odd ||= "an option without a known type"; continue; }
             if (o.type === 1 || o.type === 2) walk(o.options, `${name} ${o.name ?? ""}`, depth + 1);
-            else if (o.type === 3 && typeof o.value === "string") out.push({ name, option: String(o.name ?? ""), value: o.value });
+            else if (o.type === 3) {
+                if (typeof o.value === "string") texts.push({ name, option: String(o.name ?? ""), value: o.value });
+                else odd ||= "a text option whose value isn't text";
+            }
         }
     };
     walk(body.data.options, String(body.data.name ?? ""), 0);
-    return out;
+    return { texts, odd };
 }
-let unreadTold = false;
+const commandTexts = body => commandParts(body).texts;
 function guardCommand(body, info) {
     if (![...sendListeners].some(guarding)) return;
-    if (typeof body !== "object" || !body) {
-        if (!unreadTold) { unreadTold = true; console.warn("[MessageEvents] a slash command Cinder can't read (not plain JSON) went out unchecked"); }
-        return;
-    }
-    const texts = commandTexts(body);
+    if (body === "") return hold(COMMAND_KEY, "a slash command", "", body);
+    const { texts, odd } = commandParts(body);
+    if (odd) return hold(COMMAND_KEY, "a slash command", odd, body);
     if (!texts.length) return;
     const { isAnswered, running, guardsLeft, finished, cancelledBy } = info;
     const channelId = String(body.channel_id ?? ""), channel = ChannelStore.getChannel(channelId);
@@ -678,7 +728,10 @@ function guardCommand(body, info) {
     });
 }
 guardCommand.cinderProtects = () => firstGuard(sendListeners);
-guardCommand.cinderGuards = body => commandTexts(body).length ? guardsOf(sendListeners) : [];
+guardCommand.cinderGuards = body => { const c = commandParts(body); return c.texts.length || c.odd ? guardsOf(sendListeners) : []; };
+guardCommand.cinderChecks = body => { const c = commandParts(body); return !!(c.texts.length || c.odd); };
+guardSend.cinderChecks = body => !!body && typeof body === "object";
+guardEdit.cinderChecks = body => !!body && typeof body === "object" && typeof body.content === "string";
 addHttpInterceptor("request", "POST /channels/:id/messages", enterSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", guardSend);
 addHttpInterceptor("request", "POST /channels/:id/messages", onSend(ordinary));
