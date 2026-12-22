@@ -2,6 +2,7 @@
 // in, and that pausing invites asks first. Run: node test/servermenu_test.mjs (needs tools/npm install).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+let hold = false; const held = [];   // hold: Discord answers when the test says so
 let serverMenus = true, modals = true, now = 1000;
 const requests = [], notes = [], slots = new Map(), opened = [];
 const C = bootCinder({
@@ -9,10 +10,11 @@ const C = bootCinder({
     uiSet: (slot, json) => { if (json) slots.set(slot, JSON.parse(json)); else slots.delete(slot); },
     notify: (...a) => { notes.push(a.join(" ")); return true; },
     modalOpen: key => { if (modals) opened.push(key); return modals; },
-    modalClose: key => { C.modalClosed(key); return true; },
+    modalClose: key => { setImmediate(() => C.modalClosed(key)); return true; },   // a moment later, as Discord does
     rest: (id, method, url, body) => {
         requests.push([method, url, body && JSON.parse(body)]);
-        setImmediate(() => globalThis.__cinderRestDone(id, 200, JSON.stringify(method === "GET" ? { id: "50", features: ["COMMUNITY"] } : {}), ""));
+        const done = () => globalThis.__cinderRestDone(id, 200, JSON.stringify(method === "GET" ? { id: "50", features: ["COMMUNITY"] } : {}), "");
+        if (hold && url.startsWith("/guilds")) held.push(done); else setImmediate(done);
         return true;
     },
 });
@@ -41,16 +43,54 @@ check("choosing it asks, and does nothing yet", [opened.length, requests.filter(
 check("the question names the server", text(slots.get(slot)).includes('Pause all invites to "Forge"?'), true);
 choose(menu("50")[0]);
 await settle();
-check("chosen again: still one question", opened.length, 1);
+check("chosen again: still one question", [opened.length, slots.has(slot)], [1, true]);
 C.uiClick(button(slots.get(slot), "Cancel").click, 0);
 await settle();
 check("Cancel: nothing is sent, and it is closed", [requests.filter(r => r[1].startsWith("/guilds")), slots.has(slot)], [[], false]);
+const last = () => `modal:${opened.at(-1)}`, press = label => C.uiClick(button(slots.get(last()), label).click, 0);
 choose(menu("50")[0]);
 await settle();
-C.uiClick(button(slots.get(slot), "Pause Invites").click, 0);
+press("Pause Invites");
 await settle(); await settle();
 check("yes: the current list of features, and the new one", requests.filter(r => r[1].startsWith("/guilds")), [["GET", "/guilds/50", ""], ["PATCH", "/guilds/50", { features: ["COMMUNITY", "INVITES_DISABLED"] }]]);
-check("the question is gone", slots.has(slot), false);
+check("the question is gone", slots.has(last()), false);
+
+// ---- the answer to a question that no longer counts ----
+hold = true;
+const patches = () => requests.filter(r => r[0] === "PATCH").length;
+for (const [name, does] of [
+    ["Cancel", () => press("Cancel")],
+    ["the window is closed", () => C.modalClosed(opened.at(-1))],
+    ["the plugin is switched off", () => { Plugin.stop(); Plugin.start?.(); }],
+    ["the question is asked for another server", () => choose(menu("70")[0])],
+    ["the permission is gone", () => C.flux("GUILD_ROLE_UPDATE", JSON.stringify({ op: 0, t: "GUILD_ROLE_UPDATE", d: { guild_id: "50", role: { id: "50", permissions: "1024" } } }))],
+]) {
+    requests.length = notes.length = 0;
+    choose(menu("50")[0]);
+    await settle();
+    press("Pause Invites");
+    await settle();
+    const asked = held.length;
+    does();
+    held.shift()();
+    await settle(); await settle();
+    check(`yes, and then ${name}: nothing is changed, and nothing is said`, [asked, patches(), notes], [1, 0, []]);
+}
+C.flux("GUILD_ROLE_UPDATE", JSON.stringify({ op: 0, t: "GUILD_ROLE_UPDATE", d: { guild_id: "50", role: { id: "50", permissions: String(1n << 28n | 1024n) } } }));
+requests.length = 0;
+choose(menu("50")[0]);
+await settle();
+press("Pause Invites"); await settle(); press("Cancel"); await settle();
+choose(menu("50")[0]);
+await settle();
+press("Pause Invites"); await settle();
+held.shift()(); await settle();
+check("asked twice for one server: the first yes changes nothing", patches(), 0);
+held.shift()(); await settle(); await settle();
+hold = false;
+while (held.length) held.shift()();
+await settle();
+check("the second does, once", patches(), 1);
 
 // ---- as on macOS: no server menus, no windows ----
 serverMenus = modals = false;
@@ -86,4 +126,21 @@ Plugin.start?.();
 now += 5000;
 await pick();
 check("off and on: it starts over", [sent().length, said("Forge")], [1, 5]);
+modals = true;                      // a window can be opened after all, and is cancelled
+now += 5000;
+await pick();
+press("Cancel");
+await settle();
+modals = false;
+now += 5000;
+await pick();
+check("a window in between: the first choice before it doesn't count", [sent().length, said("Forge")], [1, 6]);
+hold = true;
+now += 5000;
+await pick();
+now += 5000;
+await pick("70");
+held.shift()(); hold = false;
+await settle(); await settle();
+check("chosen twice, and then for another server before Discord answers: nothing is changed", sent().length, 1);
 done();
