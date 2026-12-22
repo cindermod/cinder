@@ -21,7 +21,7 @@ Last updated: 2026-12-19
 
 ## Summary
 
-✅ 78 · 🧩 9 · ⚠️ 43 · 🚧 0 · ⌛ 8 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 4
+✅ 78 · 🧩 9 · ⚠️ 44 · 🚧 0 · ⌛ 8 · ❌ 18 · 🏠 6 · 🚫 30 · ➖ 3
 
 196 plugins: all 188 that Vencord lists (its `_api` and `_core` ones included), plus 8 from Inimi's list that are not in current Vencord. 105 rows have a ⭐ (the 105 in `priority-plugins.txt`; ExpressionCloner is ExpressionManager's row).
 
@@ -216,7 +216,7 @@ A ❌ marked "Triage:" comes from the triage of 2026-12-14, which called UI-only
 | VesktopPatches | 🚫 |  | Contains patches for Vesktop | Vesktop only |
 | ViewIcons | ⚠️ |  | Makes avatars and banners in user profiles clickable, adds View Icon/Banner/Avatar Decoration entries in the user, server and group channel context menu. | Menu items open icons; not checked live. Phoenix opens the avatar itself in the full profile (its own image viewer, checked live on 2.0.101989); banner click and popout avatar click not ported (Triage 2026-12-19: both are built inline in the profile renders, with no click target to hook) |
 | ViewRaw | ✅ | ⭐ | Copy and view the raw content/data of any message, channel or guild | Modal from server, channel, user, role and message menus |
-| VoiceChatDoubleClick | ➖ |  | Join voice chats via double click instead of single click | Not started; needs double-click on channel list rows |
+| VoiceChatDoubleClick | ⚠️ |  | Join voice chats via double click instead of single click | Voice and stage channels in the channel list: a second click within 500 ms joins, one is enough for the channel you're in, and the keyboard and screen readers join at once. Invites to voice channels still join by themselves (Vencord stops that too). Windows only (2.0.101989). Not checked live yet |
 | VoiceDownload | ✅ | ⭐ | Adds a download to voice messages. (Opens a new browser tab) | Ported |
 | VoiceMessages | ✅ | ⭐ | Allows you to send voice messages like on mobile. To do so, right click the upload button and click Send Voice Message | /voicemessage sends an Ogg file. Phoenix records voice messages itself ("Record Voice Message" in the + menu), so Cinder adds no recorder; the waveform estimate for speech-mode audio is kept on purpose |
 | VolumeBooster | ⚠️ | ⭐ | Allows you to set the user and stream volume above the default maximum | Above 200% for the session. Across restarts as Vencord: synced as 200, kept here and put back when it comes back unchanged (not checked live; docs/triage/volume-booster.md) |

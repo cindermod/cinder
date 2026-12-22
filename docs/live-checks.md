@@ -37,6 +37,19 @@ Phoenix's command picker does not list these: type them in full and send.
    colours either. Their server profile in a server where they set one: the same.
 3. Your own profile, if you have a theme: unchanged.
 
+## VoiceChatDoubleClick
+Windows, 2.0.101989. In the test server, with a voice, a stage and a text channel; nobody else in them.
+1. Plugin off: one click on the voice channel joins. Leave it again.
+2. Plugin on: one click does nothing, also after waiting a second and clicking once more. Two quick
+   clicks join. The same for the stage channel.
+3. While in that voice channel: one click opens its view, as with the plugin off.
+4. One click on a text channel opens it, two quick ones do nothing special.
+5. One click on voice channel A, then at once one on B: neither joins.
+6. Keyboard: move the focus to the voice channel (Tab, arrows) and press Enter: it joins at once. With
+   Narrator, its own click (Caps Lock + Enter) joins at once too.
+7. The row's buttons (chat, invite, settings) work with one click.
+The log has `channel click: hook MH_OK` at startup and `channel click: prevented by a plugin (click 1)`.
+
 ## NotificationVolume
 Windows, 2.0.101989. Needs the alt, for a call. Same system volume throughout.
 1. Plugin on at 100: a message notification, the mute sound, the alt's incoming call ring and the

@@ -176,7 +176,7 @@ All default-enabled plugins except CrashHandler are web/browser-only builds; non
 | QuickMention (`quickMention`) | Mention button on messages | C | 3 | COMPOSER, MENU | Message MENU "Mention" exists, but inserting into the chat input needs COMPOSER. |
 | StreamerModeOnStream (`streamerModeOnStream`) | Enable streamer mode when you go live | C | 3 | ACTION, GW_OUT | Detect own stream via outgoing op 18 (GW_OUT); toggling streamer mode needs ACTION/PHX_SETTINGS. |
 | UnsuppressEmbeds (`unsuppressEmbeds`) | Unsuppress embeds on messages | C | 3 | REST_CALL, MENU | Message MENU + PATCH message flags. |
-| VoiceChatDoubleClick (`vcDoubleClick`) | Join voice channels by double click | C | 3 | INPUT | Click handling on channel list. |
+| VoiceChatDoubleClick (`vcDoubleClick`) | Join voice channels by double click | C | 3 | INPUT | Click handling on channel list. **Partial (ui/channel_click.cpp, 2.0.101989):** a click on a channel row runs `0x3c14e66` (window, app, row, event); plugins' `onChannelClick` can prevent it. The invite part is not done. |
 | AddAttachments (`addAttachments`) | Add new attachments while editing a message | C | 2 | REST_CALL, MENU, NATIVE | Needs plugin-originated authenticated upload + PATCH message; NATIVE file-open dialog; trigger via message MENU instead of composer button. |
 | BetterRoleContext (`betterRoleContext`) | Role right-click: copy colour, edit role, view icon | C | 2 | MENU_EXT, NATIVE | Needs a role context menu (only message/user/channel/guild planned). |
 | BiggerStreamPreview (`biggerStreamPreview`) | View stream preview image enlarged | C | 2 | MENU_EXT, MENU, REST_CALL, NATIVE | Needs stream context menu (or user MENU) plus preview URL (GET /streams/:key/preview); open in browser instead of modal. |
