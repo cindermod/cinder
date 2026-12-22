@@ -5,6 +5,8 @@
 // runtime/test/customrpc_test.mjs (needs npm install in runtime/tools).
 import { bootCinder, bundle, check, done } from "./harness.mjs";
 
+const nodeTimeout = setTimeout;   // cinder.js puts its own timers in its place
+
 const stored = new Map();
 const gets = [], slots = new Map();
 let remote = null;      // the proto GET settings-proto/1 answers with (null: no settings in the answer)
@@ -91,7 +93,7 @@ check("kept in the plugin's settings for the next launch", settings.store.activi
 // ---- the form: the preview stands below the fields, so typing never moves them
 settings.store.profiles = [{ id: "p", label: "Mine", type: 0, appName: "My game", details: "Level 3" }];
 C.settingsExpanded("CustomRPC", true);
-await new Promise(r => setTimeout(r, 600));
+for (let i = 0; i < 12; i++) { await new Promise(r => nodeTimeout(r, 50)); C.tick(); }
 const form = [...slots].filter(([k]) => k.startsWith("setting:CustomRPC")).map(([, tree]) => tree).join();
 const lastField = form.indexOf("End Timestamp"), preview = form.indexOf('"s":"My game"');
 check("the preview is drawn, and below the last field", [lastField > 0, preview > lastField], [true, true]);
