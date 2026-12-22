@@ -21,4 +21,7 @@ export default definePlugin({
     description: "Adds a character counter to the chat input",
     authors: [Devs.thororen, Devs.creations],
     tags: ["Utility"],
+
+    // For hosts that ask for it as a value: phones (docs/host-contract.md, "Choices"). On desktop native.cpp does it.
+    choices: { "composer.counter": "always" },
 });

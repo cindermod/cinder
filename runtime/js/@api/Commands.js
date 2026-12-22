@@ -51,10 +51,12 @@ export function unregisterCommand(name) {
 }
 
 // Shows a message only you see (from "Cinder", like Discord's Clyde), in the channel.
+let lastId = 0n;   // two in one millisecond are still two messages
 export function sendBotMessage(channelId, message) {
-    const now = Date.now();
+    const now = Date.now(), id = BigInt(SnowflakeUtils.fromTimestamp(now));
+    lastId = id > lastId ? id : lastId + 1n;
     const msg = {
-        id: SnowflakeUtils.fromTimestamp(now), channel_id: channelId, type: 0, flags: 64,
+        id: String(lastId), channel_id: channelId, type: 0, flags: 64,
         author: { id: "1", username: "Cinder", global_name: "Cinder", discriminator: "0000", avatar: null, bot: true },
         content: "", embeds: [], attachments: [], mentions: [], mention_roles: [], pinned: false, tts: false,
         timestamp: new Date(now).toISOString(), edited_timestamp: null,
