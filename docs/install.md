@@ -272,7 +272,8 @@ after a brotli decoder:
   `brotli` module, python3's own or pip-installed into a venv (internet; removed afterwards). The
   venv is `<data>/.brotli-venv`, not in the temp folder: on a `/tmp` mounted `noexec` its C extension
   would not load. Only that case needs `python3-venv`, and the Linux preflight asks for it only then,
-  also before `--check-update` downloads a Discord update.
+  also before `--check-update` downloads a Discord update. A dry run fetches no module: it says that
+  a real run would, and leaves Discord's package packed.
   A bare macOS has none of them: `brew install brotli`.
 - Windows: .NET BrotliStream (PowerShell 7), else pwsh, `brotli` or node, else the release's own
   `Cinder.exe --expand-brotli IN OUT` (the pip `brotli` module, frozen in). A stock Windows has only
@@ -540,8 +541,8 @@ pwsh -File install/tests/test_swap_recovery.ps1                                 
 
 `irm | iex` takes no flags; for a dry run that way set `CINDER_DRY_RUN=1` (and `CINDER_TEST_HOME`).
 
-`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, and
-logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
+`--dry-run` downloads (from the fixtures) and verifies for real and unpacks into a temp folder, which
+it says with the size before it starts, and logs every change it would make. `CINDER_TEST_OS`, `CINDER_TEST_ARCH`, `CINDER_TEST_HOME` / `-TestHome`,
 `CINDER_TEST_TTY`, `CINDER_TEST_SLOW`, `CINDER_TEST_SCREEN`, `CINDER_TEST_SCREEN_MID` and
 `CINDER_TEST_SCAN` (a scan's records to replay in the scan step: `OUT/scan-detail.txt`) and
 `CINDER_TEST_WAIT` (seconds of a macOS permission wait in the macOS install step),
