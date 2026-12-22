@@ -165,6 +165,7 @@ final class RuntimeTests: XCTestCase {
     func testAStuckThreadLetsEverybodyGoOn() {
         let thread = EngineThread(name: "test"), free = DispatchSemaphore(value: 0)
         thread.async { free.wait() }
+        Thread.sleep(forTimeInterval: 0.05)   // so that it has begun, also on a busy Mac
         var start = Date()
         XCTAssertNil(thread.sync(timeout: 0.3) { 1 }, "too long")
         XCTAssertGreaterThan(Date().timeIntervalSince(start), 0.29)
@@ -280,7 +281,7 @@ final class RuntimeTests: XCTestCase {
         XCTAssertFalse(runtime.isAvailable(find("FakeNitro")), "known before the runtime runs")
         runtime.refresh()
         try await until("status") { !runtime.status.isEmpty }
-        XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform"])
+        XCTAssertEqual(runtime.notes(find("FakeNitro")), ["Not available on this platform. Stands in for paid features."])
         XCTAssertEqual(find("MessageLogger").hidesLine, "This plugin hides: edit, reply, forward, thread, pin, delete, mark unread, apps, bookmark, reminder")
         XCTAssertNil(find("TextReplace").hidesLine)
         XCTAssertEqual(chosen(runtime.active), ["MessageLogger"], "only what is on by default")
