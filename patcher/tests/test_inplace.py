@@ -1091,11 +1091,12 @@ def test_a_held_file_during_every_operation(app, monkeypatch, op, how):
                 copy = read(os.path.join(app, inplace.RECORD_NAME))
                 write(os.path.join(app, inplace.RECORD_NAME), b"garbage")
                 use = lambda: (inplace.recover_record(app, copy), inplace.restore(app, HASHES))
+        before, refused = tree(app), False
         with held(path, how):
             try:
                 use()
             except inplace.InPlaceError as e:
-                told += 1
+                told, refused = told + 1, True
                 text = str(e)
                 assert os.path.basename(rel) in text and "WinError" not in text, (rel, text)
                 assert ("read-only" in text) == (how == "read-only"), (rel, text)
@@ -1105,6 +1106,9 @@ def test_a_held_file_during_every_operation(app, monkeypatch, op, how):
         for r in STOCK:
             assert t[r] in (STOCK[r], patched(r)), (rel, r)
         assert t["app.ico"] == b"icon"
+        if refused and op != "recover the record":      # (two steps: the first may have been done)
+            # found out before the first change; only what a cut run left unfinished may be gone
+            assert t == {k: v for k, v in before.items() if not k.endswith(inplace.TMP_SUFFIX)}, rel
         use()
         t = tree(app)
         assert {k: v for k, v in t.items() if k != inplace.RECORD_NAME and ".damaged-" not in k} == end, rel
