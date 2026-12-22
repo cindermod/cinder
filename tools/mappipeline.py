@@ -197,7 +197,7 @@ def index_of(out, new=None):
                     m = json.load(f)
         except (OSError, ValueError):
             continue
-        if not mappublish.is_map(fn, m):          # a live attestation or other JSON lying there
+        if not mappublish.is_map(fn, m) or not mapverify.ai_ok(m)[0]:     # other JSON lying there, or no approval
             continue
         maps.append(mappublish.index_entry(fn, m, path, hashlib.sha256(new[fn].encode()).hexdigest() if fn in new else None))
     return maps, json.dumps({"format": 1, "maps": maps}, indent=1) + "\n"
@@ -365,6 +365,9 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None):
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
+    ok, why = mapverify.ai_ok(m)
+    if not ok:
+        raise PermissionError(f"{path}: {why}: nothing was written")
     m = {**m, "signature": None}
     sig = ed25519.sign(seed, pm.signing_bytes(m))
     signed = {**m, "signature": pm.SIG_PREFIX + base64.b64encode(sig).decode()}

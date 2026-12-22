@@ -136,6 +136,21 @@ def live_ok(m):
     return True, f"live launch passed ({live.get('when')}, {live.get('by')})"
 
 
+def ai_ok(m):
+    """(ok, why) for a map that went through allmaps.py --ai: only one an AI approved, exactly as it is
+    now (its content_sha256), may be signed, published or listed. A map without checks.ai was made
+    without that mode."""
+    ai = (m.get("checks") or {}).get("ai")
+    if ai is None:
+        return True, "made without --ai"
+    if not isinstance(ai, dict) or ai.get("answer") != "approved":
+        return False, {"waiting": "it waits for an AI's approval (allmaps.py --ai)", "rejected": "an AI rejected it"}.get(
+            ai.get("answer") if isinstance(ai, dict) else None, "its checks.ai is no approval")
+    if ai.get("content") != content_sha256(m):
+        return False, "it was changed after the AI approved it"
+    return True, f"approved by {ai.get('by')}"
+
+
 def promote_file(path, att_path, out=None):
     """promote() the map at path with the attestation at att_path and write it as
     <out or the map's folder>/<name>.json (unsigned), then that folder's index.json. A signed map

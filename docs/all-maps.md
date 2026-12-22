@@ -42,6 +42,10 @@ A target starts to work by itself when `tools/mapplatforms.py` gets an adapter f
 
 Phones aren't in the table yet. They need another kind of check.
 
+## With an AI
+
+`python tools/allmaps.py --ai` waits for an AI, which then has to approve every map and can mend what the finders missed: [ai-maps.md](ai-maps.md).
+
 ## Where everything is
 
 In one folder, `cinder-maps` in your home folder, or `--root DIR`.
@@ -50,6 +54,8 @@ In one folder, `cinder-maps` in your home folder, or `--root DIR`.
 | --- | --- |
 | `maps/` | the maps, their readable `.debug.jsonc` copies, `index.json` |
 | `experimental/` | maps that failed the static check |
+| `waiting/`, `rejected/`, `finder-patches/` | with `--ai`: maps no AI has answered yet, maps it said no to, and its changes to the finders |
+| `excerpts/` | a little code around each symbol, to compare the next build with |
 | `replaced/` | the maps that newer ones took the place of |
 | `report.md`, `report.json` | the last run |
 | `logs/` | the last scan of each build |
@@ -91,6 +97,7 @@ Nothing in `allmaps.py` signs, publishes or knows a key. It never touches the Di
 | 1 | one or more don't; the report says which and why |
 | 3 | another run is going on in that folder |
 | 4 | the run itself stopped with an error |
+| 5 | with `--ai`: the AI left or never came; what is open waits for the next run |
 
 A build that failed isn't scanned again until its finders change, because the answer would be the same. The exit code stays 1. What can pass by itself (no network, no memory, a full disk) is tried again in the next run.
 

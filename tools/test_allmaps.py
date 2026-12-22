@@ -239,7 +239,7 @@ def test_make_unpacks_runs_the_worker_and_gives_the_space_back(tmp_path):
     a = am.make(t, root, run, args, download, works)            # goes on from a copy, in a folder of its own
     assert a["found"]["discord"]["build"] == "2.0.9" and a["peak_mb"] == 123 and a["phases"]["scan"] == 2 and asked == [0, 500]
     exe = os.path.join(run, "stable-win-x64-2.0.9", "stock", "Discord", "phoenix-2.0.9", "Discord.exe")
-    assert os.path.getsize(exe) == 0 and os.path.getsize(os.path.join(run, "stable-win-x64-2.0.9", "copy")) == 5000
+    assert os.path.getsize(exe) == 0 and os.path.getsize(os.path.join(run, "stable-win-x64-2.0.9-scan", "copy")) == 5000
     # the next run uses the package that is there, and says why a worker gave no answer
     for code, says in ((None, "longer than 1 minutes"), (9, "exit code 9")):
         def dies(cmd, log, timeout):
@@ -378,14 +378,6 @@ def test_worker_answers_for_a_scan_that_fails(tmp_path, monkeypatch):
     (tmp_path / "scan" / "phoenix-2.0.9" / "build.json").unlink()
     am.main(["_worker", spec_path])
     assert json.loads((tmp_path / "answer.json").read_text())["again"] is True
-
-
-def test_a_second_look_sees_each_target_before_its_map_is_put_away(tmp_path, monkeypatch):
-    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"})
-    seen = []
-    w.run("--channels", "stable", "--platforms", "win", "--arches", "x64",
-          look_at=lambda t, answer: seen.append((t["result"], answer["found"]["discord"]["build"], w.maps())))
-    assert seen == [("made", "2.0.9", [])]
 
 
 def test_the_root_and_the_lock(tmp_path, monkeypatch, capsys):

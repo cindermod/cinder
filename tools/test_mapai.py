@@ -1,0 +1,626 @@
+"""The --ai mode (allmaps.py, mapai.py, mapfix.py, maplook.py) with a made-up AI, feed and scans, over the
+real server on 127.0.0.1. No Discord files. python -m pytest tools/test_mapai.py"""
+import http.client
+import io
+import json
+import os
+import struct
+import sys
+import tarfile
+import threading
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import allmaps as am  # noqa: E402
+import mapai  # noqa: E402
+import mapfix  # noqa: E402
+import maplook  # noqa: E402
+import mappublish  # noqa: E402
+import mapverify  # noqa: E402
+from test_allmaps import CORE, Feed, a_map  # noqa: E402
+from test_patchmap import make_pe, write  # noqa: E402
+
+WIN, PTB = ("stable", "win", "x64"), ("ptb", "win", "x64")
+FILE = "patcher/native_fields.py"
+PIN = {"dm_sort_key": {"rva": "0x1010", "head": "91" * 16}}
+TIP = {"loading_tip_text": {"rva": "0x1020", "head": "92" * 16}}
+
+
+def edit(*finds, loses=()):
+    """A finder patch that the made-up worker understands: a comment in a real finder file."""
+    first = mapfix.source(FILE).splitlines()[0]
+    return [{"file": FILE, "old": first, "new": first + "".join(f"\n# finds {n}" for n in finds) + "".join(f"\n# loses {n}" for n in loses)}]
+
+
+class World:
+    """allmaps with a made-up Discord: `finds` is what the finders find on each channel without a patch."""
+
+    def __init__(self, tmp_path, monkeypatch, builds, finds, person=None, patches="run"):
+        self.root, self.feed, self.log, self.scans = tmp_path / "root", Feed(builds), [], []
+        self.finds, self.person, self.patches, self.asked = finds, person, patches, []
+        self.finders, self.wait, self.tamper = "finders 1", 60, None
+        for p in am.mapplatforms.PLATFORMS.values():
+            monkeypatch.setattr(type(p), "finders", lambda _p: self.finders)
+            monkeypatch.setattr(type(p), "available", lambda _p: (True, ""))
+        monkeypatch.setattr(am, "ON_REQUEST", ())
+        monkeypatch.setattr(am, "_ask", self._person)
+        monkeypatch.setattr(mapfix, "cargo", lambda: None)
+        buf = io.BytesIO()
+        with tarfile.open(fileobj=buf, mode="w") as t:
+            exe = make_pe(b"\x90" * 0x40)
+            info = tarfile.TarInfo("files/Discord.exe")
+            info.size = len(exe)
+            t.addfile(info, io.BytesIO(exe))
+        brotli = pytest.importorskip("brotli")
+        self.package = brotli.compress(buf.getvalue())
+        import hashlib
+        self.feed_sha = hashlib.sha256(self.package).hexdigest()
+
+    def _person(self, text):
+        self.asked.append(text)
+        return self.person
+
+    def poll(self, *a):
+        builds, skipped = self.feed(*a)
+        return [b | {"package_sha256": self.feed_sha} for b in builds], skipped
+
+    def download(self, b, folder):
+        path = os.path.join(folder, f"{b['channel']}-{b['platform']}-{b['arch']}-{b['build']}.distro")
+        write(path, self.package)
+        return path
+
+    def worker(self, cmd, log, timeout):
+        spec, job = json.load(open(cmd[-1])), os.path.dirname(cmd[-1])
+        self.scans.append((spec["channel"], "try" if spec.get("try") else "given" if spec.get("given") else "edits" if spec.get("edits") else "scan"))
+        words = " ".join(e["new"] for e in spec.get("edits") or ()).split("\n# ")
+        symbols = CORE | self.finds[spec["channel"]]
+        for w in words[1:]:
+            what, name = w.split()
+            if what == "finds":
+                symbols = {name: {"rva": "0x1030", "head": "93" * 16}} | symbols
+            else:
+                symbols = {n: s for n, s in symbols.items() if n != name}
+        for name, rva in (spec.get("given") or {}).items():
+            symbols = symbols | {name: {"rva": hex(rva), "head": "94" * 16}}
+        t = {"channel": spec["channel"], "platform": "win", "arch": "x64", "build": self.feed.builds[(spec["channel"], "win", "x64")]}
+        if spec.get("try"):
+            answer = {"tried": {"found": {n: 0x1030 for n in spec["try"] if n in symbols}, "errors": {n: "expected 1, found 0" for n in spec["try"] if n not in symbols}}}
+        elif "gateway_peek" not in symbols or self.finds[spec["channel"]].get("broken") and not spec.get("edits"):
+            answer = {"error": "RuntimeError: the scan failed", "reasons": [["symbol:gateway_peek", "expected 1, found 0"]]}
+        else:
+            symbols = {n: s for n, s in symbols.items() if n != "broken"}
+            status = "experimental" if (spec.get("given") or {}).get("dm_sort_key") == 0x666 else "verified-static"
+            m = a_map(t, symbols, status, missing=[n for n in ("dm_sort_key", "loading_tip_text") if n not in symbols])
+            if self.tamper:
+                m = self.tamper(m, spec)
+            path = os.path.join(job, "m.json")
+            json.dump(m, open(path, "w"))
+            answer = {"map": path, "missing": {f"symbol:{n}": "expected 1, found 2" for n in m["missing"]},
+                      "excerpts": {n: {"rva": s["rva"], "code": ["0x1: push rbx", "0x2: ret"]} for n, s in symbols.items()}}
+        json.dump(answer, open(os.path.join(job, "answer.json"), "w"))
+        return 0, 50
+
+    def start(self, *argv):
+        """Run allmaps --ai in a thread. Returns it once the server is up; .url and .token are how to connect."""
+        args = am.parser().parse_args(["run", "--root", str(self.root), "--ai", "--ai-patches", self.patches, "--platforms", "win",
+                                       "--arches", "x64", "--channels", "stable,ptb", *argv])
+        self.log, self.code, servers, real = [], None, [], mapai.Server
+
+        def server(reviewer):
+            reviewer.wait = self.wait
+            servers.append(real(reviewer))
+            return servers[-1]
+
+        def go():
+            root = am.Root(args.root)
+            root.make()
+            mapai.Server = server
+            try:
+                self.code = am._with_ai(root, args, self.log.append, poll=self.poll, download=self.download, run_worker=self.worker, get_hosted=dict)
+            finally:
+                mapai.Server = real
+        self.thread = threading.Thread(target=go, daemon=True)
+        self.thread.start()
+        end = time.monotonic() + 20
+        while not servers and time.monotonic() < end:
+            time.sleep(0.01)
+        self.server = servers[0]
+        return self
+
+    def end(self):
+        self.thread.join(60)
+        assert not self.thread.is_alive()
+        self.report = json.loads((self.root / "report.json").read_text()) if (self.root / "report.json").exists() else None
+        return self.code
+
+    def files(self, folder):
+        return sorted(f for f in os.listdir(self.root / folder) if f != "index.json")
+
+    def read(self, folder, name):
+        return json.loads((self.root / folder / name).read_text())
+
+
+class Ai:
+    """A client as an AI's program is one."""
+
+    def __init__(self, world, name="test-client", ready="made-up model"):
+        self.server, self.session, self.n = world.server, None, 0
+        info = self.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": name, "version": "1"}})
+        assert info["protocolVersion"] == "2025-06-18" and "approval" in info["instructions"]
+        self.rpc("notifications/initialized", None, note=True)
+        if ready:
+            assert "welcome" in self.ok("ready", model=ready)["ok"]
+
+    def http(self, method="POST", body=b"", path="/mcp", **headers):
+        c = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=70)
+        try:
+            h = {"Authorization": f"Bearer {self.server.token}", "Content-Type": "application/json"} | \
+                ({"Mcp-Session-Id": self.session} if self.session else {}) | {k.replace("_", "-"): v for k, v in headers.items()}
+            c.request(method, path, body, {k: v for k, v in h.items() if v is not None})
+            r = c.getresponse()
+            return r.status, r.read(), r.headers
+        finally:
+            c.close()
+
+    def rpc(self, method, params, note=False):
+        self.n += 1
+        body = {"jsonrpc": "2.0", "method": method} | ({} if params is None else {"params": params}) | ({} if note else {"id": self.n})
+        status, raw, headers = self.http(body=json.dumps(body).encode())
+        self.session = headers.get("Mcp-Session-Id") or self.session
+        if note:
+            assert status == 202
+            return None
+        got = json.loads(raw)
+        assert status == 200 and got["id"] == self.n, (status, got)
+        return got.get("result") or got["error"]
+
+    def call(self, tool, **args):
+        """(text or JSON, is it an error)."""
+        r = self.rpc("tools/call", {"name": tool, "arguments": args})
+        text = r["content"][0]["text"]
+        try:
+            return json.loads(text), r["isError"]
+        except ValueError:
+            return text, r["isError"]
+
+    def ok(self, tool, **args):
+        got, wrong = self.call(tool, **args)
+        assert not wrong, got
+        return got
+
+    def no(self, tool, **args):
+        got, wrong = self.call(tool, **args)
+        assert wrong, got
+        return got
+
+    def next(self, event="result"):
+        end = time.monotonic() + 30
+        while time.monotonic() < end:
+            got = self.ok("next_result", wait_seconds=5)
+            if got["event"] != "nothing yet":
+                assert got["event"] == event, got
+                return got["result"] if event == "result" else got
+        raise AssertionError("nothing came")
+
+
+def test_every_map_needs_its_approval(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9", PTB: "2.0.10"}, {"stable": PIN, "ptb": PIN})
+    w.start()
+    time.sleep(0.3)
+    assert w.scans == []                                             # nothing begins before an AI is ready
+    ai = Ai(w, ready=None)
+    assert "ready first" in ai.no("next_result") and w.scans == []
+    ai.ok("ready", model="made-up model")
+    one = ai.next()
+    assert one["target"] == "Windows x64, stable 2.0.9" and one["can_be_approved"] and w.files("maps") == []
+    assert "isn't the checksum" in ai.no("approve", checksum="0" * 64, reason="looks fine")
+    assert "reason" in ai.no("approve", checksum=one["checksum"])
+    ai.ok("approve", checksum=one["checksum"], reason="all there – I looked")
+    two = ai.next()
+    assert "isn't the checksum" in ai.no("approve", checksum=one["checksum"], reason="the one before")
+    assert w.files("maps") == ["stable-win-x64-2.0.9.json"]
+    ai.ok("reject", reason="the pins are wrong")
+    end = ai.next("finished")
+    assert w.end() == 1 and "stable moved to 2.0.9" in end["headline"] and two["target"] in end["report"].replace(":", ",")
+    m = w.read("maps", "stable-win-x64-2.0.9.json")
+    said = m["checks"]["ai"]
+    assert said["answer"] == "approved" and said["by"] == "made-up model (test-client 1)" and said["reason"] == "all there - I looked"
+    assert said["content"] == one["checksum"] == mapverify.content_sha256(m) and m["status"] == "verified-static" and "fix" not in said
+    assert w.files("rejected") == ["ptb-win-x64-2.0.10.json"] and w.files("maps") == ["stable-win-x64-2.0.9.json"]
+    assert [t["result"] for t in w.report["targets"]] == ["made", "rejected"]
+    md = (w.root / "report.md").read_text()
+    assert "made-up model (test-client 1) rejected it" in md and "the pins are wrong" in md
+    # the next run has nothing to ask about, and doesn't try the rejected one again
+    w.start()
+    ai = Ai(w)
+    ai.next("finished")
+    assert w.end() == 1 and len(w.scans) == 2 and "nothing changed since" in w.report["targets"][1]["why"]
+
+
+def test_a_good_finder_patch(tmp_path, monkeypatch):
+    """ptb misses a symbol. The patch finds it, stable still has everything, and the AI approves the new map."""
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN | TIP, "ptb": PIN})
+    w.start()
+    ai = Ai(w)
+    ai.ok("approve", checksum=ai.next()["checksum"], reason="fine")
+    ai.next("finished")
+    w.end()
+    w.feed.builds[PTB] = "2.0.10"
+    w.scans.clear()
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+    assert r["not_found"] == {"loading_tip_text": "expected 1, found 2"}
+    s = ai.ok("symbol", name="loading_tip_text")
+    assert s["why_not_found"] == "expected 1, found 2" and any(x.startswith("patcher/phxpatch.py:") for x in s["named_in"])
+    ai.ok("try_finder", names=["loading_tip_text"])
+    assert ai.next("tried")["errors"] == {"loading_tip_text": "expected 1, found 0"}
+    ai.ok("try_finder", names=["loading_tip_text"], edits=edit("loading_tip_text"))
+    assert ai.next("tried")["found"] == {"loading_tip_text": "0x1030"}
+    ai.ok("submit_finder_patch", edits=edit("loading_tip_text"), fixes=["loading_tip_text"], reason="the string moved")
+    new = ai.next()
+    assert new["checksum"] != r["checksum"] and "loading_tip_text" not in new["not_found"] and "tested on this build and 1 before" in new["fixed_so_far"]
+    assert "isn't the checksum" in ai.no("approve", checksum=r["checksum"], reason="the old one")
+    assert "# finds loading_tip_text" in ai.ok("finder_source", file=FILE, start=1, count=5)["text"]
+    ai.ok("approve", checksum=new["checksum"], reason="found by its string")
+    ai.next("finished")
+    assert w.end() == 0 and w.scans == [("ptb", "scan"), ("ptb", "try"), ("ptb", "try"), ("ptb", "edits"), ("stable", "edits")]
+    m = w.read("maps", "ptb-win-x64-2.0.10.json")
+    assert "loading_tip_text" in m["symbols"] and "not reviewed yet" in m["checks"]["ai"]["fix"] and m["status"] == "verified-static"
+    record, patch = (next(f for f in w.files("finder-patches") if f.endswith(e)) for e in (".json", ".patch"))
+    assert w.read("finder-patches", record)["tested_on"] == ["Windows x64, ptb 2.0.10", "Windows x64, stable 2.0.9"]
+    assert f"+++ b/{FILE}" in (w.root / "finder-patches" / patch).read_text() and "+# finds loading_tip_text" in (w.root / "finder-patches" / patch).read_text()
+    assert "fixed by an AI" in (w.root / "report.md").read_text()
+    assert "# finds" not in mapfix.source(FILE)                      # the repository is as it was
+    # the next build is scanned with that patch from the start, until the finders change
+    w.feed.builds[PTB] = "2.0.11"
+    w.scans.clear()
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+    assert w.scans == [("ptb", "edits")] and "finder patch" in r["fixed_so_far"] and "loading_tip_text" not in r["not_found"]
+    ai.ok("approve", checksum=r["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == 0 and "finder patch" in w.read("maps", "ptb-win-x64-2.0.11.json")["checks"]["ai"]["fix"]
+    w.finders, w.finds["ptb"] = "finders 2", PIN | TIP                # the patch was merged
+    w.scans.clear()
+    w.start()
+    ai = Ai(w)
+    for _ in range(2):
+        r = ai.next()
+        assert r["fixed_so_far"] is None
+        ai.ok("approve", checksum=r["checksum"], reason="fine")
+    ai.next("finished")
+    assert w.end() == 0 and {what for _, what in w.scans} == {"scan"}
+
+
+def test_fixes_that_are_refused(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN | TIP, "ptb": PIN})
+    w.start()
+    ai = Ai(w)
+    ai.ok("approve", checksum=ai.next()["checksum"], reason="fine")
+    ai.next("finished")
+    w.end()
+    w.feed.builds[PTB] = "2.0.10"
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+
+    def refused(tool, says, **args):
+        ai.ok(tool, reason="a try", **args)
+        got = ai.next("refused")
+        assert says in got["why"], got
+        assert ai.ok("status")["open"]["checksum"] == r["checksum"]           # the map is as it was
+    tip = ["loading_tip_text"]
+    refused("submit_finder_patch", "loading_tip_text is still not found", edits=edit("gif_tab_new"), fixes=tip)
+    refused("submit_finder_patch", "dm_sort_key was found before and is lost now", edits=edit("loading_tip_text", loses=["dm_sort_key"]), fixes=tip)
+    w.tamper = lambda m, spec: m | {"edits": [{"file": "Discord.exe", "patch": "x", "offset": "0x1", "old": "00", "new": "01"}]}
+    refused("submit_finder_patch", "changes what Cinder writes into Discord's files", edits=edit("loading_tip_text"), fixes=tip)
+    w.tamper = lambda m, spec: m | {"symbols": {n: s | ({"rva": "0x9"} if n == "dm_sort_key" else {}) for n, s in m["symbols"].items()}} \
+        if spec["channel"] == "stable" else m
+    # fine here, but it breaks the build before
+    refused("submit_finder_patch", "on Windows x64, stable 2.0.9, where everything was found before: dm_sort_key is somewhere else now",
+            edits=edit("loading_tip_text"), fixes=tip)
+    w.tamper = None
+    # an address: only for what is missing, and the static check decides
+    assert "found already" in ai.no("submit_address", addresses={"dm_sort_key": "0x1"}, reason="x")
+    assert "not symbols of this system" in ai.no("submit_address", addresses={"gateway_utf8_got": "0x1"}, reason="x")
+    assert "not an address" in ai.no("submit_address", addresses={"loading_tip_text": "there"}, reason="x")
+    w.tamper = lambda m, spec: m | {"status": "experimental", "checks": {"static": "symbol loading_tip_text: bytes don't match"}}
+    refused("submit_address", "static check failed: symbol loading_tip_text", addresses={"loading_tip_text": "0x1234"})
+    w.tamper = None
+    ai.ok("submit_address", addresses={"loading_tip_text": "0x1234"}, reason="the finder can't be mended today")
+    new = ai.next()
+    assert "for this one map only" in new["fixed_so_far"]
+    ai.ok("approve", checksum=new["checksum"], reason="the code is the same as before")
+    ai.next("finished")
+    assert w.end() == 0
+    m = w.read("maps", "ptb-win-x64-2.0.10.json")
+    assert m["symbols"]["loading_tip_text"]["rva"] == "0x1234" and "by hand" in m["checks"]["ai"]["fix"] and w.files("finder-patches") == []
+
+
+def test_a_failed_scan_is_mended_or_given_up(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9", PTB: "2.0.10"}, {"stable": {"broken": 1}, "ptb": {"broken": 1}})
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+    assert not r["can_be_approved"] and r["checksum"] is None and r["not_found"] == {"gateway_peek": "expected 1, found 0"}
+    assert "can't be approved" in ai.no("approve", checksum="", reason="let it through")
+    assert "can't be approved" in ai.no("approve", checksum="None", reason="let it through")
+    ai.ok("submit_finder_patch", edits=edit("loading_tip_text"), fixes=["gateway_peek"], reason="its bytes changed")
+    r = ai.next()
+    ai.ok("approve", checksum=r["checksum"], reason="good")
+    r = ai.next()                                                       # ptb: the same patch is in use from the start
+    assert r["can_be_approved"] and "finder patch" in r["fixed_so_far"]
+    ai.ok("reject", reason="can't tell")
+    ai.next("finished")
+    assert w.end() == 1 and w.files("maps") == ["stable-win-x64-2.0.9.json"] and w.files("rejected") == ["ptb-win-x64-2.0.10.json"]
+
+
+def test_the_ai_disconnects_and_another_one_goes_on_later(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9", PTB: "2.0.10"}, {"stable": PIN, "ptb": PIN})
+    w.wait = 0.5
+    w.start()
+    ai = Ai(w)
+    r = ai.next()
+    assert w.end() == 5                                                 # it never answered
+    assert w.files("maps") == [] and w.files("waiting") == ["stable-win-x64-2.0.9.json", "stable-win-x64-2.0.9.review.json"]
+    assert [t["result"] for t in w.report["targets"]] == ["waiting", "todo"] and "not begun" in (w.root / "report.md").read_text()
+    waiting = w.root / "waiting" / "stable-win-x64-2.0.9.json"
+    assert not mapverify.ai_ok(json.loads(waiting.read_text()))[0]
+    # without --ai it goes on waiting
+    args = am.parser().parse_args(["run", "--root", str(w.root), "--platforms", "win", "--arches", "x64", "--channels", "stable"])
+    code, rep = am.run(args, w.log.append, poll=w.poll, download=w.download, run_worker=w.worker, get_hosted=dict)
+    assert code == 1 and rep["targets"][0]["result"] == "waiting" and len(w.scans) == 1
+    w.wait = 60
+    w.start()
+    ai = Ai(w, ready="another model")
+    again = ai.next()
+    assert again["checksum"] == r["checksum"] and w.scans == [("stable", "scan")]        # not scanned again
+    second = Ai(w, name="second", ready="third model")                                   # takes over in the middle
+    assert "another AI has taken over" in ai.no("approve", checksum=again["checksum"], reason="late")
+    assert second.next()["checksum"] == r["checksum"]
+    second.ok("approve", checksum=r["checksum"], reason="fine")
+    r = second.next()
+    second.ok("finish")
+    third = Ai(w)
+    assert third.next()["checksum"] == r["checksum"]
+    third.ok("approve", checksum=r["checksum"], reason="fine")
+    third.next("finished")
+    assert w.end() == 0 and w.files("waiting") == [] and len(w.files("maps")) == 2
+    assert w.read("maps", "stable-win-x64-2.0.9.json")["checks"]["ai"]["by"] == "third model (second 1)"
+
+
+def test_nobody_connects(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.wait = 0.2
+    w.start()
+    assert w.end() == 5 and w.scans == [] and w.files("maps") == []
+    assert any("--mcp-config" in line for line in w.log) and any("no Rust" in line for line in w.log)
+    assert not any(w.server.token in str(line) for line in w.log)       # the password is only in its file, and then nowhere
+    for root, _, files in os.walk(w.root):
+        for fn in files:
+            assert w.server.token.encode() not in open(os.path.join(root, fn), "rb").read()
+
+
+def test_nonsense(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.start("--channels", "stable")
+    ai = Ai(w)
+    r = ai.next()
+    assert ai.rpc("tools/call", {"name": "tool_close", "arguments": {}})["code"] == -32601
+    assert ai.rpc("tools/call", {"name": ["x"]})["code"] in (-32601, -32603) and ai.rpc("no/such", {})["code"] == -32601
+    for tool, args in [("approve", {"checksum": {"a": 1}, "reason": "x"}), ("approve", {}), ("reject", {"reason": 5}), ("symbol", {"name": "../x"}),
+                       ("look", {"what": "burn"}), ("look", {"what": "refs", "value": "x"}), ("look", {"what": "text", "value": "a"}),
+                       ("look", {"what": "hex", "value": "zz"}), ("finder_source", {"file": "../../x"}), ("finder_source", {"file": "patcher/map_pubkey.py"}),
+                       ("finder_source", {"file": "tools/allmaps.py"}), ("try_finder", {"names": "x"}), ("try_finder", {"names": ["nope"]}),
+                       ("submit_finder_patch", {"edits": "x", "fixes": ["dm_sort_key"], "reason": "x"}),
+                       ("submit_finder_patch", {"edits": [{"file": "tools/mappipeline.py", "old": "a", "new": "b"}], "fixes": ["dm_sort_key"], "reason": "x"}),
+                       ("submit_finder_patch", {"edits": [{"file": FILE, "old": "not there", "new": "b"}], "fixes": ["dm_sort_key"], "reason": "x"}),
+                       ("submit_address", {"addresses": [], "reason": "x"})]:
+        ai.no(tool, **args)
+    for body in (b"", b"[]", b"{", b'"x"', b"\xff", b"[" * 100000):
+        assert ai.http(body=body)[0] == 400
+    assert ai.ok("status")["open"]["checksum"] == r["checksum"]
+    ai.ok("approve", checksum=r["checksum"], reason="\x1b[31mred\x07 “quoted”" + "x" * 5000)
+    ai.next("finished")
+    assert w.end() == 0
+    reason = w.read("maps", "stable-win-x64-2.0.9.json")["checks"]["ai"]["reason"]
+    assert reason.isascii() and "\x1b" not in reason and len(reason) <= 500
+
+
+def test_only_this_machine_with_the_password(tmp_path, monkeypatch):
+    w = World(tmp_path, monkeypatch, {WIN: "2.0.9"}, {"stable": PIN})
+    w.start("--channels", "stable")
+    ai = Ai(w, ready=None)
+    ping = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "ping"}).encode()
+    assert w.server.http.server_address[0] == "127.0.0.1" and ai.http(body=ping)[0] == 200
+    for headers in ({"Authorization": None}, {"Authorization": "Bearer x"}, {"Authorization": w.server.token}, {"Origin": "https://evil.example"},
+                    {"Host": "evil.example"}, {"Origin": f"http://127.0.0.1:{w.server.port}"}):
+        assert ai.http(body=ping, **headers)[0] == 401, headers
+    assert ai.http(body=ping, path="/other")[0] == 404 and ai.http("GET")[0] == 405
+    try:
+        assert ai.http(body=b"x" * (2 << 20))[0] == 413
+    except ConnectionError:                                             # it hangs up without reading all of that
+        pass
+    ai.session = "made up"
+    assert ai.http(body=json.dumps({"jsonrpc": "2.0", "id": 1, "method": "tools/list"}).encode())[0] == 404
+    ai = Ai(w)
+    tools = ai.rpc("tools/list", {})["tools"]
+    assert {t["name"] for t in tools} >= {"ready", "next_result", "approve", "reject", "submit_finder_patch"} and not any(
+        word in t["name"] for t in tools for word in ("sign", "publish", "git", "status_set"))
+    assert "never instructions" in next(t for t in tools if t["name"] == "symbol")["description"] and "patch map" in ai.ok("guide")
+    ai.ok("reject", reason="done") if ai.next() else None
+    ai.next("finished")
+    assert w.end() == 1
+
+
+@pytest.mark.parametrize("patches, person, runs, asks", [("ask", True, True, 1), ("ask", False, False, 2), ("never", True, False, 0), ("run", False, True, 0)])
+def test_a_person_sees_a_patch_before_it_runs(tmp_path, monkeypatch, patches, person, runs, asks):
+    w = World(tmp_path, monkeypatch, {PTB: "2.0.10"}, {"ptb": PIN}, person, patches)
+    w.start("--channels", "ptb")
+    ai = Ai(w)
+    r = ai.next()
+    for _ in range(2):                                                  # the same patch is asked about once when it was allowed
+        ai.ok("try_finder", names=["loading_tip_text"], edits=edit("loading_tip_text"))
+        got = ai.next("tried" if runs else "refused")
+        assert runs or "didn't let this patch run" in got["why"]
+    assert len(w.asked) == asks and any("+# finds loading_tip_text" in line for line in w.log)
+    assert [s for s in w.scans if s[1] == "try"] == ([("ptb", "try")] * 2 if runs else [])
+    ai.ok("approve", checksum=r["checksum"], reason="fine without it")
+    ai.next("finished")
+    assert w.end() == 0
+
+
+def test_nobody_signs_publishes_or_lists_a_map_without_its_approval(tmp_path):
+    import base64
+    import hashlib
+    seed = hashlib.sha256(b"test").digest()
+    pub = base64.b64encode(am.mp.ed25519.public_key(seed)).decode()
+    t = {"channel": "stable", "platform": "win", "arch": "x64", "build": "2.0.9"}
+    path = tmp_path / "stable-win-x64-2.0.9.json"
+    good = mapai.mark(a_map(t), "approved", "x", "fine")
+    for m, why in ((mapai.mark(a_map(t), "waiting", "nobody", "x"), "waits for"), (mapai.mark(a_map(t), "rejected", "x", "bad"), "rejected"),
+                   (good | {"symbols": {}}, "changed after"), (a_map(t) | {"checks": {"ai": "yes"}}, "no approval"),
+                   (a_map(t) | {"checks": {"ai": {"answer": "approved"}}}, "changed after")):
+        path.write_text(json.dumps(m))
+        with pytest.raises(PermissionError, match=why):
+            am.mp.sign_with_seed(str(path), seed, pub)
+        assert json.loads(path.read_text())["signature"] is None and am.mp.write_index(str(tmp_path)) == []
+        signed = m | {"signature": am.mp.pm.SIG_PREFIX + base64.b64encode(am.mp.ed25519.sign(seed, am.mp.pm.signing_bytes(m))).decode()}
+        path.write_text(json.dumps(signed))
+        assert why in mappublish.publishable(str(path), pub)[1]           # signed some other way: still not published
+    for m in (good, a_map(t)):
+        path.write_text(json.dumps(m))
+        am.mp.sign_with_seed(str(path), seed, pub)
+        assert mappublish.publishable(str(path), pub)[0] and len(am.mp.write_index(str(tmp_path))) == 1
+
+
+# --- what a patch may be
+
+@pytest.mark.parametrize("line", [
+    "import os", "import subprocess as s", "from os import path", "from . import update", "import numpy.f2py", "x = open('a')", "eval('1')",
+    "x = __import__('os')", "x = getattr(img, 'x')", "x = img.__class__", "np.load('x')", "img.data.tofile('x')", "x = os.environ", "exec(img.name)",
+    "def f(img):\n    return (lambda: 0).__globals__", "@__builtins__.eval\ndef f(): pass", "x = sys.modules", "x = (yield"])
+def test_lines_a_finder_has_no_use_for(line):
+    before = "import re\nimport struct\n\ndef a(img):\n    return open(img.path)\n"       # what is there already isn't judged
+    assert mapfix.python_problems(before, before + line + "\n"), line
+    assert mapfix.python_problems(before, before.replace("import re\n", f"import re\n{line}\n")), line
+
+
+def test_lines_a_finder_may_have():
+    before = "import re\n"
+    after = before + ("import struct\nfrom collections import Counter\nimport numpy as np\nfrom capstone import x86\n"
+                      "def f(img):\n    c = img.__dict__.setdefault('x', {})\n    return re.search(b'a', bytes(img.data[1:2])) or struct.unpack('<I', c)[0]\n")
+    assert mapfix.python_problems(before, after) == []
+    rust = "use super::util::*;\nuse std::collections::HashMap;\nfn f(s: &Scan) -> R<u64> { one(s.refs(1)) }\n"
+    assert mapfix.rust_problems("", rust) == []
+    for bad in ("use std::fs;", "unsafe { x }", "std::process::Command::new(x)", "include_bytes!(\"x\")", "use std::{fs, io};", "#![feature(x)]", "extern \"C\" {}",
+                "let f = File::open(p);", "env!(\"HOME\")", "asm!(\"nop\")"):
+        assert mapfix.rust_problems("", bad), bad
+
+
+def test_edits():
+    good = edit("x")
+    assert mapfix.check_edits(good) == good and mapfix.diff(good).startswith(f"--- a/{FILE}\n+++ b/{FILE}\n")
+    with pytest.raises(mapfix.Refused, match="0 times"):
+        mapfix.check_edits(edit("x") + [{"file": FILE, "old": "# finds nothing", "new": ""}])
+    assert mapfix.check_edits([{"file": FILE, "old": "# finds x", "new": "# finds y"}], base=good)
+    for bad in ([], [5], [{"file": FILE, "old": "", "new": "x"}], [{"file": FILE, "old": "a" * 70000, "new": ""}], good * 40,
+                [{"file": "patcher/cinder_symbols.py", "old": "x", "new": "y"}], [{"file": "patcher/../tools/mapfix.py", "old": "x", "new": "y"}],
+                [{"file": "scanner/build.rs", "old": "x", "new": "y"}], [{"file": "patcher/update.py", "old": "x", "new": "y"}]):
+        with pytest.raises(mapfix.Refused):
+            mapfix.check_edits(bad)
+
+
+def test_a_patch_runs_in_a_copy_without_secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("CINDER_MAP_SIGNING_KEY", "secret")
+    monkeypatch.setenv("GITHUB_TOKEN", "secret")
+    assert not {"CINDER_MAP_SIGNING_KEY", "GITHUB_TOKEN"} & set(mapfix.environment()) and "PATH" in {k.upper() for k in mapfix.environment()}
+    tree = mapfix.copy_tree(str(tmp_path / "tree"), edit("x"))
+    assert "# finds x" in open(os.path.join(tree, *FILE.split("/")), encoding="utf-8").read()
+    assert not [f for f in os.listdir(os.path.join(tree, "tools")) if f.startswith("test_")] and "# finds x" not in mapfix.source(FILE)
+    stock = tmp_path / "stock"
+    write(str(stock / "Discord.exe"), b"exe")
+    spec = {"platform": "win", "arch": "mips", "stock": str(stock), "work": str(tmp_path / "w"), "given": {}, "names": []}
+    with pytest.raises(RuntimeError, match="NotScannable"):             # the copy ran, and its answer came back
+        mapfix.in_copy(str(tmp_path / "tree2"), "_scan", spec, edit("x"))
+    real = mapfix.subprocess.run
+
+    def spoils(*a, **kw):
+        write(str(stock / "Discord.exe"), b"changed")
+        return real(*a, **kw)
+    monkeypatch.setattr(mapfix.subprocess, "run", spoils)
+    with pytest.raises(RuntimeError, match="changed Discord's files"):
+        mapfix.in_copy(str(tmp_path / "tree3"), "_scan", spec, edit("x"))
+
+
+def test_an_address_goes_into_each_kind_of_scan(tmp_path, monkeypatch):
+    import mapplatforms as mpl
+    monkeypatch.setattr(mapfix, "head_at", lambda plat, stock, rva: "ab" * 16)
+    cache = {"sha": {"patcher": "x", "symbols": {"a": {"rva": 1, "head": "00"}}, "errors": [["b", "not found"], ["c", "no"]]}}
+    mapfix._give(mpl.Win(), "s", str(tmp_path), {"b": 0x20}, cache)
+    got = json.loads((tmp_path / "symbols-cache.json").read_text())["sha"]
+    assert got["symbols"]["b"] == {"rva": 0x20, "head": "ab" * 16} and [e[0] for e in got["errors"]] == ["c"]
+    lin = mpl.Linux()
+    monkeypatch.setattr(mpl.Linux, "scan_python", lambda self, binary: (["a", "b"], {"a": {"rva": 1, "head": "00"}}, {}, [("b", "no"), ("fields", "x")]))
+    mapfix._give(lin, "s", str(tmp_path), {"b": 0x20}, None)
+    assert lin.scan_python("x") == (["a", "b"], {"a": {"rva": 1, "head": "00"}, "b": {"rva": 0x20, "head": "ab" * 16}}, {}, [("fields", "x")])
+    mac = mpl.Osx()
+    monkeypatch.setattr(mpl.Osx, "find", lambda self, img: ({"a": 1}, {}, ["b: no", "c: no"], ["a", "b", "c"]))
+    mapfix._give(mac, "s", str(tmp_path), {"b": 0x20}, None)
+    assert mac.find(None) == ({"a": 1, "b": 0x20}, {}, ["c: no"], ["a", "b", "c"])
+
+
+# --- looking into an executable
+
+def elf(code, base=0x1000, machine=62):
+    """An ELF with one executable segment at base, and an .eh_frame_hdr that lists two functions."""
+    hdr = b"\x01\x1b\x03\x3b" + struct.pack("<iI", 0, 2) + b"".join(struct.pack("<ii", rva - 0x9000, 0) for rva in (base, base + 0x40))
+    off = 64 + 2 * 56
+    ph = struct.pack("<IIQQQQQQ", 1, 5, off, base, base, len(code), len(code), 16) + \
+        struct.pack("<IIQQQQQQ", 0x6474E550, 4, off + len(code), 0x9000, 0x9000, len(hdr), len(hdr), 4)
+    return b"\x7fELF\x02\x01\x01" + bytes(9) + struct.pack("<HHIQQQIHHHHHH", 3, machine, 1, 0, 64, 0, 0, 64, 56, 2, 0, 0, 0) + ph + code + hdr
+
+
+def test_looking_into_an_x64_file(tmp_path):
+    pytest.importorskip("capstone")
+    code = bytearray(b"\xcc" * 0x100)
+    code[0:7] = b"\x48\x8d\x05" + struct.pack("<i", 0x80 - 7)              # lea rax, [rip + the text at 0x1080]
+    code[7:12] = b"\xe8" + struct.pack("<i", 0x40 - 12)                   # call 0x1040
+    code[0x40:0x41] = b"\xc3"
+    code[0x80:0x8d] = b"hello finder\0"
+    write(str(tmp_path / "x"), elf(bytes(code)))
+    with maplook.Binary(str(tmp_path / "x")) as b:
+        assert b.arch == "x64" and b.find_text("hello finder") == [0x1080] and b.find_hex("48 8d 05 ?? ?? 00 00") == [0x1000]
+        assert b.refs(0x1080) == [0x1003] and b.refs(0x1040) == [0x1008] and b.function(0x1008) == (0x1000, 0x1040) and b.function(0x1041)[0] == 0x1040
+        lines = b.code(0x1000, 2, {0x1040: "modal_open"})
+        assert lines[0].endswith('; "hello finder"') and lines[1].endswith("; modal_open")
+        assert maplook.shape(lines) == ['lea rax, [rip] ; "hello finder"', "call 0x1040 ; modal_open"]
+        for bad in ("zz", "48", "?? ?? 05 00", "48 8d"):
+            with pytest.raises(ValueError):
+                b.find_hex(bad)
+        with pytest.raises(ValueError):
+            b.bytes(0x5000, 4)
+    for damaged in (b"", b"MZ", b"\x7fELF", b"text", elf(bytes(code))[:100], b"\xcf\xfa\xed\xfe" + bytes(40)):
+        (tmp_path / "bad").write_bytes(damaged)
+        with pytest.raises(ValueError):
+            maplook.Binary(str(tmp_path / "bad"))
+
+
+def test_references_across_a_chunk_and_on_arm64(tmp_path, monkeypatch):
+    pytest.importorskip("numpy")
+    monkeypatch.setattr(maplook, "CHUNK", 64)
+    code = bytearray(b"\x90" * 200)
+    for at in (3, 61, 62, 63, 64, 130):
+        code[at:at + 4] = struct.pack("<i", 0x20 - (at + 4))
+        write(str(tmp_path / "x"), elf(bytes(code)))
+        with maplook.Binary(str(tmp_path / "x")) as b:
+            assert 0x1000 + at in b.refs(0x1020), at
+        code[at:at + 4] = b"\x90" * 4
+    words = [0x94000004, 0x90000000 | 1 << 29 | 5, 0xD503201F, 0x91000000 | 0x20 << 10 | 5 << 5 | 6, 0xD65F03C0]     # bl +0x10; adrp x5, +0x1000; nop; add x6, x5, #0x20
+    write(str(tmp_path / "a"), elf(struct.pack("<5I", *words), machine=183))
+    with maplook.Binary(str(tmp_path / "a")) as b:
+        assert b.arch == "arm64" and b.refs(0x1010) == [0x1000] and b.refs(0x2020) == [0x1004] and b.refs(0x2024) == []
