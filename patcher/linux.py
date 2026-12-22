@@ -1252,6 +1252,11 @@ def status(root):
                 pass
         else:
             print("  scan       not yet for this Discord build (happens at the next start)")
+    try:   # the check before the last start that needed one (install.sh do_check_update)
+        with open(os.path.join(root, "runtime", "check-failed"), errors="replace") as f:
+            print(f"  check      {f.readline().strip()[:200]}")
+    except OSError:
+        pass
     so = conf.get("runtime", "")
     why = runtime_load_problem(so) if os.path.isfile(so) else None
     if why:
