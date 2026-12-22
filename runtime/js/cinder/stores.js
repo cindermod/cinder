@@ -220,23 +220,31 @@ function fileItems(byId, guild, before, now) {
 
 // A presence changed: tell PresenceStore's listeners and have decorators drawn again (Vencord
 // re-renders through useStateFromStores; Phoenix rows only ask again when drawn, so PlatformIndicators
-// would otherwise wait for a hover or click). At most once per 300 ms.
+// would otherwise wait for a hover or click). At most once per 300 ms, and drawing again only while a
+// plugin decorates rows: with many servers somebody's presence changes all the time.
 let presenceTimer = 0;
+// A presence isn't as it was last told: they also come with servers and member lists, which tell nobody.
+let presencesStale = false;
 function presencesChanged() {
+    presencesStale = false;
     if (presenceTimer) return;
     presenceTimer = setTimeout(() => {
         presenceTimer = 0;
         PresenceStore.emitChange();
         SessionsStore.emitChange();
-        N.decorationsChanged?.();
+        if (C.decorates()) N.decorationsChanged?.();
     }, 300);
 }
 
 function putPresence(p) {
     const uid = p?.user?.id ?? p?.user_id;
     if (!uid) return;
+    const names = namesVersion;
     if (p.user?.username) putUser(p.user);
-    presences.set(uid, { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} });
+    if (names !== namesVersion) presencesStale = true;
+    const old = presences.get(uid), now = { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} };
+    presences.set(uid, now);
+    if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
 }
 
 function putMessage(m) {
@@ -683,7 +691,8 @@ const handlers = {
         for (const p of d.presences ?? []) { putPresence(p); if (++k % STEP === 0) yield; }
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
-    PRESENCE_UPDATE(d) { putPresence(d); presencesChanged(); },
+    // Discord sends one per server you share with the user: the same news several times.
+    PRESENCE_UPDATE(d) { putPresence(d); if (presencesStale) presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
