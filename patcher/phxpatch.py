@@ -6987,8 +6987,8 @@ def sym_click_hitbox_is_hovered(img):
 
 def sym_paint_svg(img):
     """Window::paint_svg(window, &bounds, path, svg, len, &transform, &color, cx) -> Result: the
-    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x4xxx]`). 2.0.101989's
-    gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
+    callee of elements/svg.rs that reads the window's scale factor (`[rcx + 0x43b4]` on
+    2.0.101989, 0x57b4 from canary 2.0.102086 on). 2.0.101989's gpui gave it a 9th argument, an Option passed by reference before the colour (None: dword +8 =
     -1, `cmp dword [r + 8], -1`); there the 8-argument wrapper that passes None is taken (the
     small caller that stores the -1), so the runtime's call is the same on every build."""
     import re, collections
@@ -7005,7 +7005,7 @@ def sym_paint_svg(img):
         if b != t:
             continue
         ins = img.disasm(b, e)
-        if any(re.search(r"\[rcx \+ 0x4[0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
+        if any(re.search(r"\[rcx \+ 0x[4-7][0-9a-f]{3}\]", x.op_str) for x in ins[:40]):
             inner.add(b)
     inner = _one(inner, "paint_svg")
     ins = img.disasm(*img.func_of(inner))

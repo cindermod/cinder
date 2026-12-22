@@ -570,7 +570,7 @@ fn paint_svg(s: &Scan) -> R<u64> {
     let mut inner = BTreeSet::new();
     for t in callees {
         let Some((b, e)) = s.lx_fn(t).filter(|r| r.0 == t) else { continue };
-        if s.disasm(b, e)?.iter().take(40).any(|x| rsearch(r"\[rcx \+ 0x4[0-9a-f]{3}\]", &x.op_str).is_some()) { inner.insert(b); }
+        if s.disasm(b, e)?.iter().take(40).any(|x| rsearch(r"\[rcx \+ 0x[4-7][0-9a-f]{3}\]", &x.op_str).is_some()) { inner.insert(b); }
     }
     let inner = one(inner, "paint_svg")?;
     if !has(&s.lx_body(inner, None)?, "cmp", |o| rmatch(r"dword ptr \[\w+ \+ 8\], -1$", o).is_some()) { return Ok(inner); }
