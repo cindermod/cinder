@@ -611,7 +611,7 @@ def test_a_lost_record_is_not_nothing_to_do(tmp_path, monkeypatch):
 
 
 def test_a_lost_record_with_only_the_login_item_left(tmp_path, monkeypatch):
-    # The reviewer's case: the links are Discord's again, a backup and a login item pointing at Cinder remain
+    # The links are Discord's again, a backup and a login item pointing at Cinder remain
     for how in ("missing", "cut off", "off already"):
         for backup in (True, False):
             m = Mac(tmp_path / f"{how} {backup}", monkeypatch)
