@@ -27,6 +27,7 @@ import { ChannelStore, Menu, PermissionsBits, PermissionStore } from "@webpack/c
 export default definePlugin({
     name: "QuickMention",
     description: "Adds a quick mention button to the message actions bar",
+    requires: ["composer.text"],
     authors: [Devs.kemo],
 
     contextMenus: {

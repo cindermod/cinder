@@ -168,6 +168,7 @@ async function showReactors(msg: any, emoji: ReactionEmoji, type: number, guildI
 export default definePlugin({
     name: "WhoReacted",
     description: "Renders the avatars of users who reacted to a message",
+    requires: ["rest"],
     tags: ["Reactions", "Chat", "Appearance"],
     authors: [Devs.Ven, Devs.KannaDev, Devs.newwares, Devs.paige, Devs.BioTomateDE],
     settings,

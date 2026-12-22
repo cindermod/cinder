@@ -62,6 +62,7 @@ async function chooseAttachment(channelId: string, messageId: string) {
 export default definePlugin({
     name: "AddAttachments",
     description: "Allows you to add new attachments while editing messages",
+    requires: ["rest"],
     authors: [Devs.Lumap],
 
     contextMenus: {

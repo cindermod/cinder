@@ -95,8 +95,14 @@ static NSDictionary *message(NSString *id, NSString *text) {
     event(@"MESSAGE_CREATE", @{@"id": @"7", @"channel_id": @"22"});
     XCTAssertNil([seen message:@"5"], @"only the last chats");
     XCTAssertNotNil([seen message:@"6"]);
+    // Phoenix loads the open chat before its first READY.
+    for (int i = 0; i < 2; i++) event(@"READY", @{@"user": @{@"id": @"1"}});
+    XCTAssertNotNil([seen message:@"6"], @"the same account");
+    event(@"READY", @{@"user": @{@"id": @"2"}});
+    XCTAssertNil([seen message:@"6"], @"another account");
+    event(@"MESSAGE_CREATE", @{@"id": @"8", @"channel_id": @"22"});
     event(@"READY", @{});
-    XCTAssertNil([seen message:@"6"], @"it can be another account");
+    XCTAssertNil([seen message:@"8"], @"nobody knows whose it is");
 }
 
 - (void)testIsEmptyWhenNobodyNeedsIt {

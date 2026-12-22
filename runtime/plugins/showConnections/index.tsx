@@ -123,6 +123,7 @@ async function loadConnections(userId: string) {
 export default definePlugin({
     name: "ShowConnections",
     description: "Show connected accounts in user popouts and the DM sidebar",
+    requires: ["http.response"],
     tags: ["Friends", "Appearance"],
     authors: [Devs.TheKodeToad],
     settings,

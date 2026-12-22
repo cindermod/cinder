@@ -184,6 +184,11 @@ public final class CinderHost: NSObject, @unchecked Sendable {
     /// The user's switch. A loader reads it at launch and leaves the hook out when it is off.
     @objc public var changesMessages: Bool { store.changesMessages }
 
+    /// Whether Discord's Phoenix client runs. It has fewer of Cinder's parts, and holds back only messages.
+    var isPhoenix: Bool { lock.withLock { clients.max { $0.key < $1.key }?.value.name == "phoenix" } }
+    /// Whether what a plugin protects waits when it can't work here. Only then may its switch say on.
+    func holds(_ plugin: Bundled.Plugin) -> Bool { plugin.protects != nil && isOn(plugin) && (!isPhoenix || plugin.protectsMessages) }
+
     /// Why a feature that this client has doesn't work yet, in a sentence for the settings. nil: nothing to say.
     @objc(explain:why:) public func explain(_ feature: String, _ why: String?) {
         lock.withLock { reasons[feature] = why }

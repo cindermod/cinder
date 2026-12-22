@@ -104,11 +104,16 @@ import Combine
         guard let status = status[plugin.name] else { return [] }
         if status.state == "never" { return ["Not available on this platform. " + (plugin.leftOut ?? "")] }
         let crashed = Set(host.crashes.offFeatures), gone = status.missing + status.without
+        let phoenix = host.isPhoenix, notYet = "Not on Cinder yet in the new Discord: "
+        // One that protects something says what it can't do here, not which part is missing.
+        if phoenix, status.state == "no", !plugin.protectsMessages, let what = plugin.protects?.first.flatMap({ Self.cant[$0] }) { return [notYet + what] + (status.notes ?? []) }
         return gone.map { id in
+            if phoenix, !crashed.contains(id), host.reason(id) == nil { return notYet + (Bundled.info.names[id] ?? "a change inside Discord") }
             if crashed.contains(id) { return "Off after a crash: " + (Bundled.info.names[id] ?? "a change inside Discord") }
             return host.reason(id) ?? "Not available on this platform: " + (Bundled.info.names[id] ?? "a change inside Discord")
         } + plugin.uses.filter { !gone.contains($0) }.compactMap(host.reason) + (status.notes ?? [])
     }
+    private static let cant = ["typing": "typing can’t be hidden here", "tracking": "Discord’s tracking can’t be stopped here", "activities": "activities can’t be hidden here"]
     func isAvailable(_ plugin: Bundled.Plugin) -> Bool { status[plugin.name].map { $0.state == "yes" } ?? (plugin.leftOut == nil) }
 
     /// How many plugins run.

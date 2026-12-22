@@ -108,7 +108,7 @@ struct PluginPage: View {
 
     private var available: Bool { runtime.isAvailable(plugin) }
     /// On, but it can't work here. What it protects is held back all the same, so the switch must say so and work.
-    private var holds: Bool { !available && plugin.protects != nil && runtime.host.isOn(plugin.name) }
+    private var holds: Bool { !available && runtime.host.holds(plugin) }
 
     var body: some View {
         Form {

@@ -43,6 +43,7 @@ function openAccountPanelContextMenu(event: any) {
 export default definePlugin({
     name: "AccountPanelServerProfile",
     description: "Right click your account panel in the bottom left to view your profile in the current server",
+    requires: ["menu.element"],
     tags: ["Appearance", "Servers"],
     authors: [Devs.Nuckyz, Devs.relitrix],
 

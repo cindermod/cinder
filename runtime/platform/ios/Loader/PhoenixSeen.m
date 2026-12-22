@@ -17,6 +17,7 @@ static const NSTimeInterval kAskAgain = 5;
     NSMutableOrderedSet<NSString *> *_order;  // of chats
     NSTimeInterval _asked;
     BOOL _off;
+    NSString *_user;  // whose messages these are
 }
 
 + (CinderSeen *)shared {
@@ -38,6 +39,7 @@ static const NSTimeInterval kAskAgain = 5;
 
 - (void)clear {
     @synchronized (self) {
+        _user = nil;
         _messages = [NSMutableDictionary new];
         _inChat = [NSMutableDictionary new];
         _order = [NSMutableOrderedSet new];
@@ -101,11 +103,22 @@ static const NSTimeInterval kAskAgain = 5;
 }
 
 - (void)event:(NSString *)type frame:(NSString *)frame {
-    if ([type isEqual:@"READY"]) return [self clear];
-    if (self.isOff) return;
+    BOOL ready = [type isEqual:@"READY"];
+    if (self.isOff && !ready) return;
     id whole = [NSJSONSerialization JSONObjectWithData:[frame dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     NSDictionary *message = [whole isKindOfClass:NSDictionary.class] ? whole[@"d"] : nil;
-    if (![message isKindOfClass:NSDictionary.class]) return;
+    if (![message isKindOfClass:NSDictionary.class]) message = nil;
+    if (ready) {
+        // Phoenix loads the open chat before its READY, so only another account's empties this.
+        NSDictionary *user = [message[@"user"] isKindOfClass:NSDictionary.class] ? message[@"user"] : nil;
+        NSString *now = [user[@"id"] isKindOfClass:NSString.class] ? user[@"id"] : nil;
+        @synchronized (self) {
+            if (!now || (_user && ![_user isEqual:now])) [self clear];
+            _user = now;
+        }
+        return;
+    }
+    if (!message) return;
     NSString *id = message[@"id"];
     @synchronized (self) {
         if ([type isEqual:@"MESSAGE_DELETE_BULK"] && [message[@"ids"] isKindOfClass:NSArray.class]) for (NSString *one in message[@"ids"]) [self drop:one];

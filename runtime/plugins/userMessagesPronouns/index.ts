@@ -39,6 +39,7 @@ export default definePlugin({
     name: "UserMessagesPronouns",
     authors: [Devs.Tyman, Devs.TheKodeToad, Devs.Ven, Devs.Elvyra],
     description: "Adds pronouns to chat user messages",
+    requires: ["text.messageHeader"],
     tags: ["Chat", "Appearance"],
     settings,
 
