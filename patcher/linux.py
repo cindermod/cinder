@@ -236,8 +236,8 @@ def choose_phoenix(arg, root):
         return exe, "the installer's download"
     found = find_phoenix()
     if not found:
-        sys.exit("cinder: no Phoenix install found (looked in ~/Applications, ~/.local/share, ~/.local/opt, ~/opt, "
-                 "/opt, ~/Downloads and ~). Pass --phoenix PATH to your Phoenix folder.")
+        sys.exit("cinder: Could not find Discord's new desktop app (Phoenix). Checked ~/Applications, ~/.local/share, ~/.local/opt, ~/opt, "
+                 "/opt, ~/Downloads and ~. Use --phoenix PATH to select your Phoenix folder.")
     if len(found) > 1:
         log("several Phoenix installs found, using the newest (pass --phoenix to choose):")
         for f in found:
@@ -668,8 +668,8 @@ def symbol_map(phoenix, cache_path, rescan=False):
     scanner = require_scanner()
     import cinder_symbols   # plain data: which symbols the runtime can do without
     log(f"scanning {phoenix} (once per Discord update)...")
-    notify("Cinder is getting ready", "Discord was updated: Cinder is adapting to the new version. "
-           "This takes a few seconds, once per update.")
+    notify("Cinder is getting ready", "Cinder is checking your version of Discord. "
+           "This usually takes a few seconds and runs once per update.")
     t0 = time.time()
     m, errors, names = run_scanner(scanner, phoenix, exe_sha, report)
     optional = {n for n in names if cinder_symbols.is_declared(n) and n not in cinder_symbols.required("l")}
@@ -1323,12 +1323,14 @@ def install(a, root):
     log(f"installed Cinder {conf['version']}: {launcher}"
         + (f", the Discord menu entry and discord:// links ({desktop_id(conf)})" if desktop_files(conf) else
            " (menu entries left alone: --desktop-id none)"))
+    command = "cinder"
     if os.path.dirname(launcher) not in os.environ.get("PATH", "").split(":"):
-        log(f"note: {os.path.dirname(launcher)} is not on PATH (the menu entry works regardless)")
+        command = shlex.quote(launcher)
+        log(f"The directory {os.path.dirname(launcher)} is not on PATH. Add it to run cinder by name in a terminal.")
     # Scan now, so the first start is instant.
     rc = subprocess.call([python, conf["cli"], "--scan-only"], env=dict(os.environ, CINDER_DATA_DIR=root))
     if rc == 0:
-        log("ready: start Discord from the menu, or run `cinder`. `cinder --doctor` checks optional helpers.")
+        log(f"Cinder is ready. Run `{command}` or use the Discord menu entry if enabled. `{command} --doctor` checks optional tools.")
     return rc
 
 

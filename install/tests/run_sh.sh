@@ -295,6 +295,41 @@ with_env CINDER_TEST_NO_DECODER=1 run linux-no-decoder linux x86_64 home-linux-e
 has linux-no-decoder "with Python's brotli module"
 has linux-no-decoder "Set up Discord's new app"
 lacks linux-no-decoder "could not be unpacked"
+# ...and without the module too: a real run fetches it, a dry run only says so and goes on.
+with_env CINDER_TEST_NO_DECODER=1 CINDER_TEST_PY_BROTLI=0 run linux-no-brotli linux x86_64 home-linux-empty 0 --yes --verbose
+has linux-no-brotli "would fetch the brotli module from PyPI into a temporary folder"
+has linux-no-brotli "Set up Discord's new app"
+lacks linux-no-brotli "setting up a Python venv"
+# ...also when python3 has the module at first and no longer later: a venv that is there is a real
+# install's, and a dry run neither runs nor deletes it.
+np_real=$(command -v python3)
+for np_n in 1 2 3; do
+   np_home=$out/home-linux-venv-$np_n np_bin=$out/npbin-$np_n
+   np_venv=$np_home/.local/share/cinder/.brotli-venv
+   mkdir -p "$np_venv/bin" "$np_bin"
+   echo 0 >"$np_bin/probes"
+   printf '#!/bin/sh\necho used >>"%s/marker"\n' "$np_venv" >"$np_venv/bin/python"
+   printf '#!/bin/sh\nif [ "$*" = "-c import brotli" ]; then\n   n=$(($(cat "%s/probes") + 1))\n   echo $n >"%s/probes"\n   [ $n -le %s ]; exit\nfi\nexec "%s" "$@"\n' \
+      "$np_bin" "$np_bin" "$np_n" "$np_real" >"$np_bin/python3"
+   chmod +x "$np_venv/bin/python" "$np_bin/python3"
+   echo untouched >"$np_venv/marker"
+   np_want=0; [ "$np_n" = 3 ] && np_want=1      # gone right before the unpacking: that step fails
+   with_env CINDER_TEST_NO_DECODER=1 PATH="$(cd "$np_bin" && pwd):$PATH" \
+      run linux-brotli-gone-$np_n linux x86_64 home-linux-venv-$np_n $np_want --yes --verbose
+   lacks linux-brotli-gone-$np_n "setting up a Python venv"
+   if [ "$(cat "$np_venv/marker" 2>/dev/null)" = untouched ]; then echo "ok    linux-brotli-gone-$np_n     the venv is untouched"
+   else echo "FAIL  linux-brotli-gone-$np_n     the venv was used or deleted"; fail=$((fail + 1)); fi
+done
+
+# A dry run downloads for real: it says what, and how much, before it starts.
+has linux-no-phoenix "Dry run: this downloads Cinder ("
+has linux-no-phoenix ") and Discord's app ("
+has linux-no-phoenix "into a temporary folder,"
+has linux-alongside "Dry run: this downloads Cinder ("
+lacks linux-alongside "and Discord's app ("
+has macos-no-phoenix ") and Discord's app ("
+has linux-update "Dry run: this downloads Cinder ("
+lacks linux-uninstall "Dry run: this downloads"
 
 # tar failing while it unpacks Discord's package (a full disk): the step fails, even though the
 # decoder finished. A stand-in tar fails only on the package's extract (--strip-components), after

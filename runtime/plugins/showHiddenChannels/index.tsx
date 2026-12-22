@@ -98,10 +98,18 @@ const big = (v: any) => { try { return BigInt(v ?? 0); } catch { return 0n; } };
 const now = () => globalThis.__native?.now?.() ?? Date.now();
 const clone = (o: any) => JSON.parse(JSON.stringify(o));
 
-function canView(channel: any, guild: { id: string; ownerId?: string; roles: Record<string, any>; }, me: string, myRoles: string[]) {
-    if (guild.ownerId === me) return true;
+// serverPerms: your permissions in the server before a channel's overwrites, worked out for its first
+// channel and kept for the others (each pass makes its own guild object, for one user's roles).
+type Info = { id: string; ownerId?: string; roles: Record<string, any>; serverPerms?: bigint; };
+function serverPerms(guild: Info, myRoles: string[]) {
     let perms = big(guild.roles[guild.id]?.permissions);
     for (const r of myRoles) perms |= big(guild.roles[r]?.permissions);
+    return perms;
+}
+
+function canView(channel: any, guild: Info, me: string, myRoles: string[]) {
+    if (guild.ownerId === me) return true;
+    let perms = guild.serverPerms ??= serverPerms(guild, myRoles);
     if (perms & ADMINISTRATOR) return true;
     const ows: any[] = channel.permission_overwrites ?? [];
     const everyone = ows.find(o => o.id === guild.id);
@@ -190,8 +198,7 @@ function guildInfo(g: any) {
 function revealGuild(g: any, me: string, myRoles: string[]) {
     if (!g?.channels) return false;
     const info = guildInfo(g);
-    const states: any[] = g.voice_states ?? [];
-    const hasUsers = (id: string) => states.some(v => v.channel_id === id);
+    const hasUsers = occupied(() => (g.voice_states ?? []).map((v: any) => v?.channel_id));
     let any = false;
     for (const c of g.channels) any = reveal(c, info, me, myRoles, hasUsers) || any;
     return any;
@@ -199,14 +206,13 @@ function revealGuild(g: any, me: string, myRoles: string[]) {
 
 const rolesFromStore = (guildId: string, me: string) => GuildMemberStore.getMember(guildId, me)?.roles ?? [];
 
-// Which of a guild's channels have someone connected, from the stores.
-function storeHasUsers(guildId: string) {
+// Whether someone is connected to a channel. The channels of everyone in voice are only listed when
+// the filter asks, and once.
+function occupied(list: () => string[]) {
     let ids: Set<string> | undefined;
-    return (id: string) => {
-        ids ??= new Set(Object.values(VoiceStateStore.getVoiceStates(guildId)).map((v: any) => v?.channelId).filter(Boolean));
-        return ids.has(id);
-    };
+    return (id: string) => (ids ??= new Set(list())).has(id);
 }
+const storeHasUsers = (guildId: string) => occupied(() => Object.values(VoiceStateStore.getVoiceStates(guildId)).map((v: any) => v?.channelId));
 
 // A channel record from Cinder's ChannelStore as Discord sends it (no helpers, no Cinder fields).
 function rawChannel(ch: any) {
@@ -501,25 +507,6 @@ export function openLockScreen(channelId: string) {
 const channelOf = (path: string) => /\/channels\/(\d+)/.exec(path ?? "")?.[1];
 const inHidden = (path: string) => { const id = channelOf(path); return !!id && hidden.has(id); };
 
-// Debugging what Phoenix is given (once per kind of frame per session): the first hidden channel of
-// a guild as Discord sent it and as it goes on, the guild's @everyone role and your own member.
-const dumped = new Set<string>();
-function dumpOnce(kind: string, g: any, sent?: any[]) {
-    if (!g || dumped.has(kind)) return;
-    const after = (g.channels ?? []).find((c: any) => hidden.has(c.id));
-    if (!after) return;
-    dumped.add(kind);
-    const before = sent?.find((c: any) => c.id === after.id) ?? hidden.get(after.id);
-    const roles = g.roles ?? g.properties?.roles ?? [];
-    const everyone = Array.isArray(roles) ? roles.find((r: any) => r.id === g.id) : roles[g.id];
-    const me = settings.store.lastUser;
-    const member = (g.members ?? []).find((m: any) => m.user?.id === me);
-    console.info(`ShowHiddenChannels: ${kind} ${g.id}: guild keys ${Object.keys(g).join(",")}; @everyone ${JSON.stringify(everyone ?? null)}; ` +
-        `member ${JSON.stringify(member ? { roles: member.roles, flags: member.flags } : null)}`);
-    console.info(`ShowHiddenChannels: ${kind} channel as sent ${JSON.stringify(before)}`);
-    console.info(`ShowHiddenChannels: ${kind} channel as passed on ${JSON.stringify(after)}`);
-}
-
 // Guilds that came before READY: unchanged (early), or revealed as the account of the last login
 // (guessed: guild id -> that account's id).
 const early = new Set<string>();
@@ -572,20 +559,19 @@ export default definePlugin({
             pending.clear();
             scan++;
             let any = false;
-            const perGuild: [string, string, number, number][] = [];   // id, name, hidden text channels, all hidden
+            const perGuild: [number, number][] = [];   // hidden text channels, all hidden
             (d.guilds ?? []).forEach((g: any, i: number) => {
                 const self = (d.merged_members?.[i] ?? []).find((m: any) => (m.user_id ?? m.user?.id) === me);
                 const before = hidden.size;
                 any = revealGuild(g, me, self?.roles ?? rolesFromStore(g.id, me)) || any;
                 const n = hidden.size - before;
                 const text = (g.channels ?? []).filter((c: any) => c?.type === 0 && hidden.has(c.id)).length;
-                if (n) perGuild.push([g.id, g.name ?? g.properties?.name ?? "?", text, n]);
+                if (n) perGuild.push([text, n]);
             });
             if (any) {
                 console.info(`ShowHiddenChannels: ${hidden.size} hidden channel(s) shown`);
-                perGuild.sort((a, b) => b[2] - a[2]);
-                console.info(`ShowHiddenChannels: by guild (id name: text/all) ${perGuild.slice(0, 12).map(([id, name, t, n]) => `${id} ${name}: ${t}/${n}`).join(", ")}`);
-                dumpOnce("READY", perGuild.length ? (d.guilds ?? []).find((g: any) => g.id === perGuild[0][0]) : undefined);
+                perGuild.sort((a, b) => b[0] - a[0]);
+                console.info(`ShowHiddenChannels: by server (text/all) ${perGuild.slice(0, 12).map(([t, n]) => `${t}/${n}`).join(", ")}`);
             }
             // A guild that came before READY (2.0.101989 sends the one being viewed as INITIAL_GUILD
             // first, and READY without its channels) went to Phoenix as it was: who you are wasn't
@@ -655,11 +641,9 @@ export default definePlugin({
         for (const [id, c] of [...hidden]) if (c?.guild_id === d.id) hidden.delete(id);
         unqueue((_, p) => p.guild === d.id);
         const before = hidden.size;
-        const sent = clone(d.channels ?? []);
         if (!revealGuild(d, me!, self?.roles ?? rolesFromStore(d.id, me!))) return;
         if (!current) guessed.set(d.id, me!);
-        dumpOnce(current ? "GUILD_CREATE" : "INITIAL_GUILD (before READY)", d, sent);
-        console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in ${d.id}`);
+        console.info(`ShowHiddenChannels: ${hidden.size - before} hidden channel(s) shown in a server`);
         return d;
     },
 
@@ -669,9 +653,7 @@ export default definePlugin({
         const g = d?.guild_id && GuildStore.getGuild(d.guild_id);
         if (!me || !g) return;
         const info = { id: g.id, ownerId: g.owner_id, roles: g.roles ?? {} };
-        const states = VoiceStateStore.getVoiceStates(g.id);
-        const hasUsers = (id: string) => Object.values(states).some((v: any) => v?.channelId === id);
-        return reveal(d, info, me, rolesFromStore(g.id, me), hasUsers) ? d : undefined;
+        return reveal(d, info, me, rolesFromStore(g.id, me), storeHasUsers(g.id)) ? d : undefined;
     },
 
     // Vencord shows the lock screen in place of the chat, with no message box; Phoenix keeps its box,
