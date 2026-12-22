@@ -14,8 +14,9 @@
  *
  * Vencord also shows "In voice for <time>" in the card you get when hovering over someone in a voice
  * channel. Cinder can't draw in Phoenix's card, so the line is in the user's right-click menu,
- * greyed out, with the time as it was when the menu opened. For people who were in voice before
- * Discord started, it is there only if Discord says when they joined.
+ * greyed out, with the time as it was when the menu opened. For people whose join this client didn't
+ * see (they were there before Discord started or connected again), it is there only if Discord says
+ * when they joined.
  */
 
 import { definePluginSettings } from "@api/Settings";
@@ -63,7 +64,7 @@ export default definePlugin({
             if (!settings.store.showInHoverCard || !user) return;
             const connectedAt = VoiceStateStore.getVoiceStateForUser(user.id)?.connectedAt;
             if (!connectedAt) return;
-            const time = formatDuration(Date.now() - connectedAt * 1000, settings.store.format === "human");
+            const time = formatDuration(Math.round(Date.now() - connectedAt * 1000), settings.store.format === "human");
             children.push(Menu.MenuItem({ id: "vc-call-timer", label: `In voice for ${time}`, icon: "Clock", disabled: true }));
         }
     }
