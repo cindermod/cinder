@@ -1,0 +1,126 @@
+// Node test: the desktop core's Enter (@api/MessageEvents preSend) against random orders of events,
+// with a fixed seed (a failure can be run again). Listeners answer at once, within the short wait at
+// Enter, later (in the background) or never; they fail or cancel; plugins are switched off and on
+// at random; the time runs out; Enter is pressed again. When Enter lets the message go, its request
+// follows (the listeners that didn't run at Enter run there, answering at once). The rule:
+// - what goes out: each protecting plugin that was on at the first Enter and is on now has its
+//   change in it (or is logged as failed on the request, where the core can't stop it); every
+//   change comes from a start of its plugin that was current when it finished, and none twice;
+// - kept in the box (CANCEL) only for a protecting plugin that is on and still at work or failed,
+//   or a listener that cancelled; a not-sent toast names only a protecting plugin that is on.
+// Run: node runtime/test/enterorder_test.mjs [runs] [seed] (needs npm install in runtime/tools).
+import { BOOT_IMPORTS, bootCinder, bundle, check, done } from "./harness.mjs";
+
+const RUNS = +(process.argv[2] ?? 3000), SEED = +(process.argv[3] ?? 304);
+const SEND = "req:POST /channels/:id/messages";
+const settled = async (n = 4) => { for (let i = 0; i < n; i++) await new Promise(r => setImmediate(r)); };
+let seed = SEED >>> 0;
+const rnd = () => { seed = (seed + 0x6D2B79F5) >>> 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32; };
+const pick = list => list[Math.floor(rnd() * list.length)];
+
+const ALL = ["GA", "GB", "OL", "OS"], GUARDS = new Set(["GA", "GB"]);
+const MARK = { GA: "A", GB: "B", OL: "o", OS: "s" };
+const enabled = new Map(), toasts = [], warns = [];
+let now = 1000, badToast = null;
+const on = n => enabled.get(n) === true;
+const C = bootCinder({
+    now: () => now, pluginEnabled: n => on(n),
+    log: (l, t) => { if (l === "warn") warns.push(String(t)); },
+    hostInfo: () => JSON.stringify({ contract: 1, platform: "windows", client: "phoenix", arch: "x64" }),
+    composerAtEnter: () => true,
+    toast: m => {
+        toasts.push(String(m));
+        const n = /Not sent: (\w+)/.exec(String(m))?.[1];
+        if (n && !(GUARDS.has(n) && on(n))) badToast ??= `a not-sent toast names ${n}, which is off or protects nothing`;
+        return true;
+    },
+}, { allowErrors: /Listener encountered|listener failed|boom/ });
+
+// G.phase: "enter" (preSend) or "request"; at Enter a call may answer later, on the request at once.
+const G = { starts: {}, legit: {}, cancelled: false, phase: "enter", pending: [] };
+globalThis.eo = G;
+const ends = (name, st, cancel) => {
+    const live = G.starts[name] === st && on(name);
+    if (live && !cancel) (G.legit[name] ??= new Set()).add(st);
+    if (live && cancel) G.cancelled = true;
+};
+G.call = (name, st, apply) => {
+    const r = rnd(), cancel = rnd() < 0.06;
+    if (r < 0.08) throw new Error("boom");
+    if (G.phase === "request" || r < 0.4) { ends(name, st, cancel); return apply(cancel); }
+    if (r < 0.55) return { then(ok) { ends(name, st, cancel); ok(apply(cancel)); } };   // within the wait at Enter
+    const p = new Promise((ok, no) => G.pending.push({ name, st, cancel, done: false,
+        ok() { ends(name, st, this.cancel); ok(apply(this.cancel)); }, no }));
+    p.catch(() => { });   // (a call whose answer is dropped: no unhandled rejection in Node)
+    return p;
+};
+await bundle({ ts: `
+    import definePlugin from "@utils/types";
+    const G = globalThis.eo;
+    const make = (name, mark, protects) => definePlugin({ name, description: "d", authors: [], protects,
+        start() { G.starts[name] = (G.starts[name] ?? 0) + 1; },
+        onBeforeMessageSend(_, m) { const st = G.starts[name]; return G.call(name, st, cancel => { if (cancel) return { cancel: true }; m.content += " " + mark + st; }); } });
+    export const GA = make("GA", "A", "it");
+    export const GB = make("GB", "B", "more");
+    export const OL = make("OL", "o");
+    export const OS = make("OS", "s");
+` }, { imports: BOOT_IMPORTS });
+const set = (n, v) => { enabled.set(n, v); C.syncOne(n); };
+const marks = (content, n) => [...content.matchAll(new RegExp(` ${MARK[n]}(\\d+)`, "g"))].map(m => +m[1]);
+
+let failures = 0, sent = 0, kept = 0;
+const fail = (what, log) => { if (failures++ < 5) check(`${what}\n    events: ${log.join(", ")}`, false, true); };
+for (let run = 0; run < RUNS; run++) {
+    for (const n of ALL) set(n, false);
+    const atStart = ALL.filter(() => rnd() < 0.65);
+    for (const n of atStart) set(n, true);
+    G.legit = {}; G.pending.length = 0; toasts.length = 0; warns.length = 0; badToast = null;
+    const ch = String(run);   // a channel of its own each run: no run left over from the last
+    const text = "m";
+    const log = [`on: ${atStart.join("+") || "none"}`];
+    const enter = () => {
+        G.phase = "enter"; G.cancelled = false;
+        const before = toasts.length;
+        const out = C.preSend(text, ch);
+        log.push(`Enter: ${out || "sent"}`);
+        if (out === "CANCEL") {
+            kept++;
+            const named = toasts.slice(before).some(t => /Not sent/.test(t));
+            const working = G.pending.some(p => !p.done && GUARDS.has(p.name) && on(p.name) && G.starts[p.name] === p.st);
+            if (!named && !working && !G.cancelled) fail("kept in the box, though no protecting plugin that is on is at work or failed, and nothing cancelled", log);
+            return false;
+        }
+        // let go: its request follows
+        G.phase = "request"; G.cancelled = false; warns.length = 0;
+        const a = C.http(SEND, `/channels/${ch}/messages`, 0, JSON.stringify({ content: text, nonce: "1" }));
+        if (a === "CANCEL") { fail("the request was cancelled on a core that can't cancel", log); return true; }
+        sent++;
+        const content = a === "" ? text : JSON.parse(a).content;
+        log.push(`sent: ${content}`);
+        for (const n of ALL) {
+            const ms = marks(content, n);
+            if (ms.length > 1) fail(`${n}'s change went out ${ms.length} times (${content})`, log);
+            for (const st of ms) if (!G.legit[n]?.has(st)) fail(`${n}'s change from start ${st} went out, which wasn't current when it finished (${content})`, log);
+        }
+        for (const n of atStart.filter(n => GUARDS.has(n) && on(n)))
+            if (!marks(content, n).length && !warns.some(w => w.startsWith(`[${n}]`)) && !G.cancelled)
+                fail(`sent without ${n}, which is on, and nothing logged (${content})`, log);
+        return true;
+    };
+    let over = enter();
+    for (let step = 0; step < 16 && !over; step++) {
+        const r = rnd();
+        const open = G.pending.filter(p => !p.done);
+        if (r < 0.3 && open.length) { const p = pick(open); p.done = true; p.ok(); log.push(`${p.name}@${p.st} ${p.cancel ? "cancels" : "finishes"}`); }
+        else if (r < 0.4 && open.length) { const p = pick(open); p.done = true; p.no(new Error("boom")); log.push(`${p.name}@${p.st} fails`); }
+        else if (r < 0.65) { const n = pick(ALL); set(n, !on(n)); log.push(`${n} ${on(n) ? "on" : "off"}`); }
+        else if (r < 0.8) { now += 2000; C.tick(); log.push("+2 s"); }
+        else { await settled(); over = enter(); continue; }
+        await settled();
+    }
+    if (badToast) fail(badToast, log);
+    for (const p of G.pending) if (!p.done) { p.done = true; p.no(new Error("boom")); }
+    now += 20000; C.tick(); await settled();
+}
+check(`${RUNS} random orders of events at Enter (seed ${SEED}): the rule holds (${sent} sent, ${kept} times kept in the box)`, failures, 0);
+done();

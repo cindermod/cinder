@@ -323,7 +323,7 @@ function step(run, i, atEnter) {
         }
         if (run.wanted) break;   // on the request, with the reply and the attachments
         if (r && typeof r.then === "function") {
-            if (!guard) break;   // ordinary, answers later: it and the rest on the request
+            if (!guard) { Promise.resolve(r).catch(() => { }); break; }   // ordinary, answers later: it and the rest on the request (this call's answer is dropped)
             const got = atEnter ? settleFor(r, ENTER_WAIT_MS) : { done: false };
             if (!got.done) { later(run, i, r, c, o, st); return "WAIT"; }
             if (!liveAt(l, st)) { if (onceAt(run, i)) i--; continue; }   // switched off while it worked (on again: once more)
@@ -358,16 +358,23 @@ function later(run, i, r, c, o, st) {
     waiting.set(run.channelId, run);
     let over = false;
     const l = run.list[i];
-    // The rest of the run, from j, in the background.
-    const goOn = j => {
+    // The rest of the run, from j, in the background (quiet: for an Enter that sends it at once).
+    const goOn = (j, quiet) => {
+        run.pending = null;
         const out = step(run, j, false);
         if (out === "WAIT") return;
         if (out === "CANCEL") { drop(run); return; }
         run.state = "ready";
         run.at = nowMs();
-        toast("Checked: press Enter to send", "success");
+        if (!quiet) toast("Checked: press Enter to send", "success");
     };
-    const left = () => goOn(onceAt(run, i) ? i : i + 1);
+    const left = quiet => goOn(onceAt(run, i) ? i : i + 1, quiet);
+    // For an Enter meanwhile (preSend): switched off while it works, it no longer holds the message;
+    // the run goes on at once, without it.
+    run.pending = {
+        live: () => liveAt(l, st),
+        skip: () => { if (over) return; over = true; clearTimeout(timer); left(true); },
+    };
     const timer = setTimeout(() => {
         if (over) return;
         over = true;
@@ -397,6 +404,7 @@ function preSend(text, channelId) {
     const w = waiting.get(channelId);
     if (w) {
         if (w.typed.trim() === text.trim()) {
+            if (w.state === "pending" && w.pending && !w.pending.live()) w.pending.skip();   // never held for one that is off
             if (w.state === "pending") return "CANCEL";   // still at work: one waiting send per channel
             waiting.delete(channelId);
             // through: this Enter sends it, unless a listener that ran was switched off (or off and

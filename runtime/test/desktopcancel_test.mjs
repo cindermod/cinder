@@ -194,6 +194,15 @@ for (const [how, end] of [["fails", g => g.no(new Error("boom"))], ["finishes", 
     check("... B switched off, the time runs out: no not-sent toast, Enter asked for", [toasts.some(t => /GuardB|Not sent/.test(t)), toasts.some(t => /press Enter/.test(t))], [false, true]);
     check("... Enter again: sent with A's change, nothing of B's", [C.preSend("secret waitb", "4"), rest("secret waitb", undefined, "4").content], ["", "***** waitb"]);
     off.delete("GuardB"); C.syncOne("GuardB");
+    // B switched off, Enter again before its answer or the time limit: it no longer holds the message
+    reset();
+    check("B answers later: kept in the box", C.preSend("secret waitb now", "4"), "CANCEL");
+    off.add("GuardB"); C.syncOne("GuardB");
+    check("... B switched off, Enter again at once: sent, with A's change only", [C.preSend("secret waitb now", "4"), rest("secret waitb now", undefined, "4").content], ["", "***** waitb now"]);
+    check("... no toast (nothing to press Enter for, nothing failed)", toasts, []);
+    gates.b.ok(); await settled();
+    check("... B's late answer changes nothing", toasts, []);
+    off.delete("GuardB"); C.syncOne("GuardB");
     reset();
     C.preSend("secret waitb more", "4");
     const old = gates.b;
