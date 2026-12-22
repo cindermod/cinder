@@ -77,8 +77,8 @@ static void each(UIView *root, BOOL (^visit)(UIView *)) {
 - (void)place {
     UIScrollView *scroll = _scroll;
     if (!scroll || !_rows || _tries > kMostTries) return;
-    CGFloat end = 0;
-    for (UIView *view in scroll.subviews) if (view != _rows && !view.hidden && view.frame.size.width > kSide * 2) end = MAX(end, CGRectGetMaxY(view.frame));
+    // Not from the views in it: UIKit's scroll bars are among them and move along.
+    CGFloat end = scroll.contentSize.height;
     CGFloat width = scroll.bounds.size.width - kSide * 2;
     if (end <= 0 || width <= 0) return;
     CGFloat height = [_rows systemLayoutSizeFittingSize:CGSizeMake(width, 0) withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel].height;

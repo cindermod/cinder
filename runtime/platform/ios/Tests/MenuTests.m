@@ -215,7 +215,8 @@ static UIView *named(NSString *name, CGRect frame, UIView *in) {
     XCTAssertTrue(CGRectEqualToRect(rows.frame, CGRectMake(16, 990, 370, 112)), @"%@", NSStringFromCGRect(rows.frame));
     XCTAssertEqual(scroll.contentInset.bottom, 136);
     XCTAssertEqualObjects(sheet.accessibilityElements.lastObject, entry, @"VoiceOver finds it");
-    scroll.subviews[0].frame = CGRectMake(0, 28, 402, 700);
+    named(nil, CGRectMake(0, 3000, 402, 3), scroll);  // like a scroll bar
+    scroll.contentSize = CGSizeMake(402, 728);
     [scroll setNeedsLayout];
     [scroll layoutIfNeeded];
     XCTAssertEqual(rows.frame.origin.y, 728, @"follows Discord's");
