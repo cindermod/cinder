@@ -376,7 +376,7 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written")
     m = {**m, "signature": None}
-    why = None if unchecked else mapshape.why_not(os.path.basename(path), m, statuses or SIGNABLE)
+    why = None if unchecked else mapshape.why_not(os.path.basename(path), m, statuses or SIGNABLE, ai=True)
     if why:
         raise PermissionError(f"{path}: {why}: nothing was written")
     sig = ed25519.sign(seed, pm.signing_bytes(m))
