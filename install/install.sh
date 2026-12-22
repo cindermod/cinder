@@ -727,7 +727,7 @@ progress_bar() {
 
 # ===================================================================== system
 
-# CINDER_DATA_DIR as the folder everything is written to and deleted from: a full path, and neither the
+# Cinder's data folder, which everything is written to and deleted from: a full path, and neither the
 # root, the home folder nor one above it (linux.py's unsafe_base says the same).
 check_state_dir() {
    while :; do case $state_dir in ?*/) state_dir=${state_dir%/} ;; *) break ;; esac; done
@@ -740,12 +740,14 @@ check_state_dir() {
    sd_was=$state_dir
    if [ -n "$sd_bad" ]; then
       state_dir=   # (no install.log there either)
-      die "CINDER_DATA_DIR has to be the full path of a folder of its own, not '$sd_was'"
+      die "Cinder's data folder (CINDER_DATA_DIR) has to be the full path of a folder of its own, not '$sd_was'"
    fi
-   # (as linux.py's private_root, which comes too late: by then this script has written there)
-   if [ -e "$state_dir" ] && ! private_dir "$state_dir"; then
+   # (as linux.py's private_root, which comes too late: by then this script has written there. The
+   # default folder may be a link to an empty folder or to Cinder's: linux.py makes that private.)
+   if [ -e "$state_dir" ] && ! private_dir "$state_dir" && { [ -n "${CINDER_DATA_DIR:-}" ] ||
+         { [ ! -f "$state_dir/linux.json" ] && [ -n "$(ls -A "$state_dir" 2>/dev/null)" ]; }; }; then
       state_dir=
-      die "Others can open the folder CINDER_DATA_DIR names, or it is not yours: $sd_was. Nothing was changed. If only Cinder uses it, allow only yourself in it (mode 700). Otherwise choose another folder."
+      die "Others can open Cinder's data folder (CINDER_DATA_DIR), or it is not yours: $sd_was. Nothing was changed. If only Cinder uses it, allow only yourself in it (mode 700). Otherwise choose another folder."
    fi
 }
 
@@ -766,7 +768,7 @@ detect_system() {
       [ -n "${CINDER_TEST_HOME:-}" ] && data_home=$home/.local/share
       state_dir=${CINDER_DATA_DIR:-$data_home/cinder}
       [ -n "${CINDER_TEST_HOME:-}" ] && state_dir=$data_home/cinder
-      [ -n "${CINDER_DATA_DIR:-}" ] && [ -z "${CINDER_TEST_HOME:-}" ] && check_state_dir
+      [ -z "${CINDER_TEST_HOME:-}" ] && { [ -n "${CINDER_DATA_DIR:-}" ] || [ -L "$state_dir" ]; } && check_state_dir
       owned_default=$home/.local/opt/cinder-phoenix
       bindir=$home/.local/bin
    else
