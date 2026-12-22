@@ -125,12 +125,18 @@ def clear_partial(tmp):
 
 
 def swap_in(tmp, dst):
-    """Put the finished build tmp in dst's place, the old build moved aside first and deleted after.
-    0 when it is in; SWAP_IN_USE when the old build can't move (Discord runs it); SWAP_FAILED when
+    """Put the finished build tmp in dst's place, the old build moved aside first and deleted after (or
+    left for the launcher's clean-up while something runs from it).
+    0 when it is in; SWAP_IN_USE when the old build can't move or something runs from it (Discord); SWAP_FAILED when
     the new one can't take its place: then the old build is put back, so dst is not left missing.
     tmp is gone either way."""
     old = None
     if os.path.exists(dst):
+        running = buildinfo.running_from(dst)     # (Windows would move it all the same, and we delete it then)
+        if running:
+            shutil.rmtree(tmp, ignore_errors=True)
+            print(f"[swap] FAILED: the previous build {dst} could not be moved aside, {running} runs from it: close Discord first")
+            return SWAP_IN_USE
         # a name of its own: a backup left from an earlier swap in the same second is not "in use"
         stamp, n = int(time.time()), 0
         old = f"{dst}.old-{stamp}"
@@ -161,7 +167,11 @@ def swap_in(tmp, dst):
                   f"not be put back ({e2}): it is in {old}; close Discord and start Cinder again")
         return SWAP_FAILED
     if old:
-        shutil.rmtree(old, ignore_errors=True)
+        running = buildinfo.running_from(old, unsure=True)     # started just before the move
+        if running:
+            print(f"[swap] {running} may still run from the previous build: {old} is deleted another time")
+        else:
+            shutil.rmtree(old, ignore_errors=True)
     return 0
 
 
@@ -433,8 +443,7 @@ def build(source=DEFAULT_SOURCE, out=DEFAULT_OUT, version=None, force=False,
     step(97, "Saving the build details")
     json.dump(info, open(os.path.join(tmp, "build.json"), "w"), indent=2)
     step(98, "Switching to the new build")
-    # Swap in the new build. Move the old one aside first: if it is running
-    # (files locked) the move fails and the old build stays intact.
+    # Swap in the new build. The old one is moved aside first: while it runs it stays where it is.
     if swap_in(tmp, dst):
         return 1
     for e in info["edits"]:

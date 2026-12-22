@@ -2,16 +2,19 @@
 the installer's build step (update.build) taking a map. Made-up files and a made-up key; no
 network, no real Discord."""
 import base64
+import contextlib
 import hashlib
 import json
 import os
 import shutil
+import subprocess
 import sys
 
 import pytest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
+import buildinfo  # noqa: E402
 import cinder_symbols  # noqa: E402
 import ed25519  # noqa: E402
 import mapapply  # noqa: E402
@@ -376,6 +379,67 @@ def test_a_real_sharing_violation_is_in_use(tmp_path, monkeypatch, capsys):
     said = capsys.readouterr().out
     assert rc == 1 and "could not be moved aside" in said and "close" in said and "scanning" not in said, said
     assert read(dst / "Discord.exe") == b"the previous build"
+
+
+@contextlib.contextmanager
+def program(folder):
+    """A real program that runs from folder and has nothing open in it: started somewhere else."""
+    if sys.platform != "win32":
+        pytest.skip("Windows moves and deletes files under a running program")
+    exe = os.path.join(folder, "Helper.exe")
+    shutil.copyfile(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe"), exe)
+    p = subprocess.Popen([exe, "/q", "/k", "echo here"], cwd=os.environ["SystemRoot"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, creationflags=0x08000000)
+    try:
+        assert b"here" in p.stdout.readline()
+        yield p
+    finally:
+        p.kill()
+        p.communicate()
+
+
+def test_a_build_a_program_runs_from_stays_where_it_is(tmp_path, monkeypatch, capsys):
+    """Windows would move its folder: nothing in it is open, and it isn't the program's directory."""
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    build = lambda: update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime))
+    with program(dst):
+        assert build() == 1
+        said = capsys.readouterr().out
+        assert "Helper.exe runs from it: close Discord first" in said and "scanning" not in said, said
+        assert read(dst / "Discord.exe") == b"the previous build"
+        assert sorted(p.name for p in out.iterdir() if p.name != "maps") == [f"phoenix-{BUILD}"]
+    assert build() == 0
+    assert read(dst / "vpcore.dll") == b"runtime" and not (dst / "Helper.exe").exists()
+
+
+def test_a_program_started_right_before_the_move_keeps_its_files(tmp_path, monkeypatch, capsys):
+    pytest.importorskip("pefile")
+    import update
+    source, out, runtime, dst = _map_build(tmp_path, monkeypatch)
+    real = update.buildinfo.running_from
+    monkeypatch.setattr(update.buildinfo, "running_from", lambda d, unsure=False: real(d, unsure) if ".old-" in d else None)
+    with program(dst):
+        assert update.build(source=str(source), out=str(out), version=BUILD, force=True, runtime=str(runtime)) == 0
+    old = [p for p in out.iterdir() if ".old-" in p.name]
+    assert read(dst / "vpcore.dll") == b"runtime" and "is deleted another time" in capsys.readouterr().out
+    assert len(old) == 1 and read(old[0] / "Discord.exe") == b"the previous build"
+
+
+def test_a_read_only_exe_is_only_taken_for_running_before_a_delete(tmp_path):
+    if sys.platform != "win32":
+        pytest.skip("Windows")
+    exe = tmp_path / "modules" / "Helper.EXE"
+    exe.parent.mkdir()
+    exe.write_bytes(b"x")
+    assert buildinfo.running_from(str(tmp_path)) is None and buildinfo.running_from(str(tmp_path), unsure=True) is None
+    exe.chmod(0o444)
+    try:
+        assert buildinfo.running_from(str(tmp_path)) is None and buildinfo.running_from(str(tmp_path), unsure=True) == "Helper.EXE"
+    finally:
+        exe.chmod(0o666)
+    assert buildinfo.running_from(str(tmp_path / "gone")) is None
 
 
 def test_a_backup_name_taken_in_the_same_second_is_not_in_use(tmp_path, monkeypatch, capsys):

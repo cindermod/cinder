@@ -251,6 +251,25 @@ def test_a_backup_swap_in_could_not_delete_is_cleaned_up(tmp_path):
     assert sorted(p.name for p in out.iterdir()) == ["phoenix-2.0.9"]
 
 
+def test_prune_leaves_a_build_alone_while_a_program_runs_from_it(tmp_path):
+    windows_only("it deletes files under a running program")
+    out = str(tmp_path)
+    old = write(os.path.join(out, "phoenix-2.0.9.old-1700000000", "build.json"), "{}")
+    exe = os.path.join(os.path.dirname(old), "Helper.exe")
+    cinder.shutil.copyfile(os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe"), exe)
+    p = cinder.subprocess.Popen([exe, "/q", "/k", "echo here"], cwd=os.environ["SystemRoot"], stdin=cinder.subprocess.PIPE,
+                                stdout=cinder.subprocess.PIPE, creationflags=0x08000000)
+    try:
+        assert b"here" in p.stdout.readline()
+        cinder.prune(out, keep=2, protect=())
+        assert os.path.isfile(old)
+    finally:
+        p.kill()
+        p.communicate()
+    cinder.prune(out, keep=2, protect=())
+    assert os.listdir(out) == []
+
+
 def test_prune_never_removes_protected(tmp_path):
     out = str(tmp_path)
     for v in ("2.0.1", "2.0.2", "2.0.3"):

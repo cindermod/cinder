@@ -552,6 +552,10 @@ def with_progress(title, text, fn):
 
 def prune(out, keep, protect):
     for path in builds_to_prune(out, keep, protect):
+        running = buildinfo.running_from(path, unsure=True)
+        if running:
+            log.info("%s may still run from %s: removed another time", running, path)
+            continue
         log.info("removing old build %s", path)
         shutil.rmtree(path, ignore_errors=True)
 

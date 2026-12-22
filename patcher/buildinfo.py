@@ -3,7 +3,7 @@
 - which official Phoenix version is current (folder layout of %LOCALAPPDATA%\\Discord)
 - hashes recorded in build.json so a build can be checked for staleness
 """
-import hashlib, json, os, re, sys
+import hashlib, json, os, re, sys, time
 
 # Frozen (the installed Cinder.exe, built by installer/build.py): the patcher sources ship as data
 # under <bundle>/patcher (for patcher_hash) and vpcore.dll sits next to Cinder.exe.
@@ -110,6 +110,35 @@ def pick_version(source):
     if c and folder_name(c) in names:
         return folder_name(c)
     return vs[-1][1]
+
+
+def running_from(folder, unsure=False):
+    """The name of a program that runs from folder (Windows), or None. Windows lets such a folder be moved,
+    and most of it be deleted, when nothing in it is open and the program was started in another directory.
+    Asked of the exes and not of the process list: that goes on naming a moved program's old place. Windows
+    refuses to open a running exe for writing (32, a sharing violation), wherever it is now.
+    An exe that can't be opened for another reason (5: read-only, no right to) may be running or not:
+    unsure=True counts it, for a caller that is about to delete."""
+    if os.name != "nt":
+        return None     # (elsewhere a running program keeps its files when they are moved or deleted)
+    import _winapi
+    for root, _, files in os.walk(folder):
+        for f in files:
+            if not f.lower().endswith(".exe"):
+                continue
+            for _ in range(10):     # a virus scanner that looks at it lets go of it soon
+                try:
+                    _winapi.CloseHandle(_winapi.CreateFile(os.path.join(root, f), _winapi.GENERIC_WRITE, 3, 0,
+                                                           _winapi.OPEN_EXISTING, 0, 0))     # 3: shared
+                    held = False
+                except OSError as e:
+                    held = e.winerror in (32, 33) or unsure and e.winerror not in (2, 3)    # (2, 3: gone)
+                if not held:
+                    break
+                time.sleep(0.1)
+            else:
+                return f
+    return None
 
 
 def sha256_file(path):
