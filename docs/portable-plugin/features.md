@@ -101,6 +101,6 @@ The contract calls out these platform differences. They carry no guarantee of im
 
 Run `node docs/portable-plugin/features.mjs` at the repository root to regenerate this file.
 Add `--check` to validate it without writing. If the checkout lacks `runtime/host/contract.json`,
-the check covers only the ordered feature IDs in [the runtime](../../runtime/js/cinder.js).
+the check covers only the ordered feature IDs and desktop function requirements in [the runtime](../../runtime/js/cinder.js).
 Pass `--contract PATH` for the full check or regeneration with a separate contract.
 `--contract -` reads JSON from standard input.
