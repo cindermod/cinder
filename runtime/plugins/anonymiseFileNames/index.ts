@@ -62,11 +62,13 @@ const settings = definePluginSettings({
 // upload slot did. Per channel and per file: uploads waiting in other channels keep theirs.
 const renamed = new Map<string, string>();
 // The names made here. A phone changes the message first and uploads afterwards, with the new name: that one stays.
+// Without the ending, which can be another one after a conversion.
 const made = new Set<string>();
+const plain = (name: string) => name.replace(/\.[^.]*$/, "");
 const channelOf = (path: string) => String(path ?? "").split("/")[2] ?? "";
 
 function anonymise(channelId: string, originalFileName: string) {
-    if (typeof originalFileName !== "string" || made.has(originalFileName)) return originalFileName;
+    if (typeof originalFileName !== "string" || made.has(plain(originalFileName))) return originalFileName;
     const key = `${channelId}/${originalFileName}`;
     // Named in its upload slot already: the message names it the same way, also when the setting
     // was switched off in between (the uploaded file already went out under that name).
@@ -92,7 +94,7 @@ function anonymise(channelId: string, originalFileName: string) {
         }
     })() ?? originalFileName;
 
-    if (newFilename !== originalFileName) made.add(newFilename);
+    if (newFilename !== originalFileName) made.add(plain(newFilename));
     if (made.size > 200) made.delete(made.values().next().value!);
     renamed.set(key, newFilename);
     if (renamed.size > 200) renamed.delete(renamed.keys().next().value);
