@@ -93,7 +93,7 @@ python tools/allmaps.py clean --older-than 7d --yes       # for a timer
 
 It deletes the folders of runs and packages whole, with everything in them, so don't keep files of your own in there. It only takes folders that carry the tool's marker with their own random name.
 
-**The maps are unsigned.** Inimi signs all of them at once, with one password:
+**The maps are unsigned.** The maintainer signs all of them at once, with one password:
 
 ```
 python tools/mappipeline.py sign --all <root>/maps

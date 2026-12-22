@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { findPrivate, isAttribution } from "./private-check.mjs";
 
 // The Conventional Commits types (as in @commitlint/config-conventional), plus Cinder's "plugin".
 // Older commits used "plugins"; tools/version.py still counts those, but new titles use "plugin".
@@ -87,10 +88,20 @@ export function checkTitle(title, known = null) {
 
 function report(label, title, known) {
     const { problems, warnings } = checkTitle(title, known);
+    // The problems name words of the title, so neither is shown when tools/private-check.mjs finds something in it.
+    if (findPrivate(title).length || isAttribution(title)) {
+        if (problems.length) process.stderr.write(`${label}: doesn't match the style. It isn't shown, because it holds something that doesn't belong here (tools/private-check.mjs)\n`);
+        return !problems.length;
+    }
     for (const w of warnings) process.stderr.write(`warning: ${label}: ${w}\n`);
     if (!problems.length) return true;
     process.stderr.write(`${label}: "${title}"\n${problems.map(p => `  - ${p}\n`).join("")}`);
     return false;
+}
+
+function stop(problem) {
+    process.stderr.write(`commit-title: ${problem}.\n`);
+    process.exit(2);
 }
 
 const HELP = `Commit titles: "type(scope): subject" (Conventional Commits).
@@ -106,11 +117,14 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const known = pluginNames();
     let ok = true;
     if (args[0] === "--file") {
-        const text = fs.readFileSync(args[1], "utf8");
+        let text;
+        try { text = fs.readFileSync(args[1], "utf8"); } catch { stop("can't read the message file"); }
         const title = text.split(/\r?\n/).find(l => l.trim() && !l.startsWith("#")) ?? "";
         ok = report("commit title", title.trimEnd(), known);
     } else if (args[0] === "--range") {
-        const out = execFileSync("git", ["log", "--format=%H %s", args[1]], { encoding: "utf8" });
+        // Errors of git and node name the range or the folder, so only a sentence of our own is printed.
+        let out;
+        try { out = execFileSync("git", ["log", "--no-show-signature", "--format=%H %s", args[1], "--"], { encoding: "utf8", maxBuffer: 1 << 29, stdio: ["ignore", "pipe", "ignore"] }); } catch { stop("git can't read this range"); }
         for (const line of out.split("\n").filter(Boolean)) {
             const sha = line.slice(0, 40), title = line.slice(41);
             ok = report(`commit ${sha.slice(0, 7)}`, title, known) && ok;

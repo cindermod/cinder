@@ -20,7 +20,8 @@ unavailable state. Keep real Discord credentials out of local builds.
 Names and roles come from the runtime credits. The four local Discord portraits
 came from the project team. The landscape, wordmark and flame are original SVGs.
 All assets are local. About links to the team’s profiles and Developers links
-to the source and docs. External links contact a third party only when followed.
+to the source and docs. The Discord invite is in the header, the footer and on a few
+pages; its address is in `components/links.json`. External links contact a third party only when followed.
 Install suggests a desktop using local browser information. An explicit platform
 link wins. Method selection works with native radio buttons even without scripts.
 The home page inlines lookout.svg so night.css can animate its layers together.

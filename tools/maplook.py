@@ -12,6 +12,7 @@ and need about 2 GB.
 """
 import argparse
 import bisect
+import json
 import mmap
 import re
 import struct
@@ -243,7 +244,7 @@ class Binary:
         except ValueError:
             return ""
         m = re.match(rb"[\x20-\x7e]{5,}", raw)
-        return ' ; "' + m.group().decode("ascii") + '"' if m else ""
+        return " ; " + json.dumps(m.group().decode("ascii")) if m else ""      # a quote in it can't end it
 
     def start_of_instruction(self, rva):
         """The address where the instruction that rva is in begins, read from the start of its function;

@@ -32,9 +32,8 @@ attest / promote: the live launch gate (tools/mapverify.py). The live check reco
 build made from a verified-static map as an attestation; promote checks it against the map and
 writes the map as "verified" (unsigned, before signing).
 
-sign: Inimi's step. Asks for the map signing
-password without echo; the key stays in memory. Nothing is written
-unless the key is the one in patcher/map_pubkey.py.
+sign: done by hand. Asks for the map signing password without echo; the key stays in memory. Nothing is
+written unless the key is the one in patcher/map_pubkey.py.
 
 Pure Python on any OS. The win scan needs patcher/requirements-scan.txt, the linux scan cinder-scan
 or the same packages, fetch needs brotli. Windows x64 and Linux x64 builds can be scanned, and the
@@ -69,7 +68,6 @@ import ownfolder  # noqa: E402
 CHANNEL_DIRS = {"stable": "Discord", "ptb": "DiscordPTB", "canary": "DiscordCanary"}
 INDEX = "index.json"
 WORK_LOCK = "work.lock"          # in a work folder: whoever writes there holds it (ownfolder.Lock)
-KEY_ITEM = "map signing key"
 
 
 # --- timing
@@ -111,13 +109,6 @@ def peak_ram_mb():
         return round(psutil.Process().memory_info().peak_wset / (1 << 20))
     except (ImportError, AttributeError):
         return None
-
-
-# --- scan
-
-def run_scan(stock, work):
-    """Windows' scan (mapplatforms.Win.scan), kept for callers of the old name."""
-    return mapplatforms.PLATFORMS["win"].scan(stock, work)
 
 
 # --- the static gate
@@ -335,7 +326,7 @@ def _fetch(out, work, channels, cinder_min, poll=dm.poll, download=dm.download, 
     return done
 
 
-# --- sign (Inimi's step)
+# --- sign (by hand)
 
 SIGNABLE = ("verified-static", "verified", "supported")   # what sign --all and a stored key sign
 
@@ -350,13 +341,15 @@ def sign_file(path, password, pubkey=None, unchecked=False):
         del seed
 
 
-def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
+def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False, ai="any"):
     """Sign the map at path with the 32-byte seed; writes it only when the seed gives the expected
     key and the new signature verifies. statuses: only maps with one of these statuses are signed
     (PermissionError otherwise). Any map must look like one Cinder's tools make (mapshape.why_not),
     unless unchecked is set: that is for one map a person has looked at (`sign MAP --unchecked`), and
     signs any status when statuses is None. Either way a verified or supported map is signed only with
-    a passing live launch in checks.live (mapverify.live_ok), else PermissionError."""
+    a passing live launch in checks.live (mapverify.live_ok), else PermissionError.
+    ai: which maps that went through allmaps.py --ai are signed, if approved: "any" (a person signs this
+    one map), "unfixed" (only where the AI added nothing itself) or "none" (nobody is there)."""
     if pubkey is None:
         from map_pubkey import PUBLIC_KEY as pubkey
     import base64
@@ -374,6 +367,10 @@ def sign_with_seed(path, seed, pubkey=None, statuses=None, unchecked=False):
         raise PermissionError(f"{path}: {why}: nothing was written (promote it from a passing live "
                               f"attestation first, or keep it verified-static)")
     ok, why = mapverify.ai_ok(m)
+    said = (m.get("checks") or {}).get("ai")
+    if ok and said is not None and (ai == "none" or ai == "unfixed" and "fix" in said):
+        ok, why = False, (f"an AI's own work is in it ({str(said['fix'])[:300]}). Look at that" if "fix" in said else
+                          "an AI approved it, not a person. Look at it") + ", then sign it by itself with the password: sign MAP"
     if not ok:
         raise PermissionError(f"{path}: {why}: nothing was written")
     m = {**m, "signature": None}
@@ -468,9 +465,10 @@ def skipped(what):
     return what.startswith(SKIPPED)
 
 
-def sign_all(folder, seed, pubkey=None):
+def sign_all(folder, seed, pubkey=None, ai="unfixed"):
     """Sign every unsigned map in folder whose status is in SIGNABLE (never an experimental one) and that
-    looks like a map Cinder's tools make (mapshape).
+    looks like a map Cinder's tools make (mapshape). ai: as for sign_with_seed; one with an AI's own work
+    in it is never signed among others, so that a person sees it.
     Returns [(path, "signed" or why not)]."""
     done = []
     for path, status in unsigned_maps(folder):
@@ -478,7 +476,7 @@ def sign_all(folder, seed, pubkey=None):
             done.append((path, f"{SKIPPED}{status!r} (only {', '.join(SIGNABLE)} are)"))
             continue
         try:
-            sign_with_seed(path, seed, pubkey, SIGNABLE)
+            sign_with_seed(path, seed, pubkey, SIGNABLE, ai=ai)
             done.append((path, "signed"))
         except (PermissionError, RuntimeError, OSError, ValueError, TypeError, AttributeError) as e:
             done.append((path, f"not signed: {e}"))      # only this one: the others still get signed
@@ -618,7 +616,7 @@ def main(argv=None):
         return 0
     if a.cmd == "key-setup":
         import mapkey
-        password = getpass.getpass(f"The map signing password: ")
+        password = getpass.getpass("The map signing password: ")
         try:
             path = mapkey.store(mapkey.seed_from_password(password), a.key_store or None)
         except mapkey.KeyStoreError as e:
@@ -641,17 +639,17 @@ def main(argv=None):
                 print(e, file=sys.stderr)
                 return 2
         else:
-            password = getpass.getpass(f"The map signing password: ")
+            password = getpass.getpass("The map signing password: ")
             seed = hashlib.sha256(password.encode("utf-8")).digest()
             del password
         try:
             if a.all:
-                results = sign_all(a.all, seed)
+                results = sign_all(a.all, seed, ai="unfixed" if a.key_store is None else "none")
                 for path, what in results:
                     print(mapshape.shown(f"{path}: {what}"))
                 return 0 if all(w == "signed" or skipped(w) for _, w in results) else 1
             sign_with_seed(a.map, seed, statuses=SIGNABLE if a.key_store is not None else None,
-                           unchecked=a.unchecked)
+                           unchecked=a.unchecked, ai="any" if a.key_store is None else "none")
         except PermissionError as e:
             print(mapshape.shown(e), file=sys.stderr)
             return 1
