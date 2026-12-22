@@ -184,7 +184,7 @@ function wrap(method) {
             report("http");
             // Nobody has looked at it. Where a plugin protects something it waits all the same, and through() finds out.
             const route = `${method} ${routeOf(path)}`;
-            if (any.protectors(route).length) held = { method, given: options, route, asked: path, waits: true };
+            if (any.protectors(route).length) held = { method, given: typeof options === "string" ? { url: options } : options, route, asked: path, waits: true };
         }
         if (held) held.message = message;
         if (held && held.waits) return through(held, original, options, callback, rest);
