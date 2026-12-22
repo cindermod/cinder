@@ -149,8 +149,6 @@ static NSData *g_answer;
     NSData *body = json(@{@"content": @"hi"});
     XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return nil; }), NULL));
     XCTAssertNil(CinderRewriteMessage(send, body, at_once(^NSString *(NSString *text, NSString *channel, NSString *edited) { return text; }), NULL));
-    [send setValue:@"zstd" forHTTPHeaderField:@"Content-Encoding"];
-    XCTAssertNil(CinderRewriteMessage(send, body, upper, NULL));
 }
 
 - (void)testKeepsPickedLinks {

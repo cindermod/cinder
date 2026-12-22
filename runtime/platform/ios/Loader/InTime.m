@@ -23,9 +23,9 @@ CinderTransform CinderInTime(CinderTransform transform, NSTimeInterval seconds, 
                 if (answered) return;
                 answered = YES;
             }
-            // Half of a character has no UTF-8, so no request could hold it.
+            // Half of a character has no UTF-8, so no request could hold it. Only making the JSON tells for sure.
             BOOL good = outcome == CinderOutcomeSame || outcome == CinderOutcomeStopped
-                || (outcome == CinderOutcomeChanged && [changed isKindOfClass:NSString.class] && [changed canBeConvertedToEncoding:NSUTF8StringEncoding]);
+                || (outcome == CinderOutcomeChanged && [changed isKindOfClass:NSString.class] && [NSJSONSerialization dataWithJSONObject:@[changed] options:0 error:nil]);
             if (!good) outcome = fault() ? CinderOutcomeNone : CinderOutcomeSame;
             done(outcome, outcome == CinderOutcomeChanged ? changed : nil);
         };

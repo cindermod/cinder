@@ -361,7 +361,8 @@ static int g_changed;
         BOOL (^goesOut)(void) = ^BOOL {
             BOOL cancelled = NO;
             @try {
-                XCTAssertNil(CinderRewriteMessage(request, body, inTime, &cancelled), @"never changed");
+                NSData *changed = CinderRewriteMessage(request, body, inTime, &cancelled);
+                XCTAssertNil(changed, @"never changed");
                 XCTAssertFalse(cancelled);
                 return YES;
             } @catch (NSException *) { return NO; }   // CinderHookRequests asks the user then
