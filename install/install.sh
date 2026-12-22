@@ -165,7 +165,7 @@ cleanup() {
    fi
    # A Phoenix download or unpack the run stopped in the middle of (get_phoenix)
    [ -n "${pick_version:-}" ] && phoenix_leftovers
-   [ -n "${dry_run:-}" ] || [ -z "${state_dir:-}" ] || remove_brotli_venv
+   remove_brotli_venv
    if [ -n "${work:-}" ] && [ -d "$work" ]; then
       keep_run_log "$cleanup_rc"
       rm -rf "$work"
@@ -254,20 +254,39 @@ keep_run_log() {
    fi
    [ -n "${state_dir:-}" ] || return 0
    [ "$1" = 0 ] && [ "${action:-}" = uninstall ] && return 0
-   mkdir -p "$state_dir" 2>/dev/null || return 0
+   keeps_log || return 0
+   (umask 077 && mkdir -p "$state_dir") 2>/dev/null || return 0
    restart_old_logs "$state_dir"
    kept=$state_dir/install.log
    if ! [ -O "$state_dir" ] || ! plain_log "$kept" || [ "$(log_start "$kept")" = foreign ]; then
       printf '  This run is not logged: %s is not a log of Cinder. Move away what is there.\n' "$kept" >&2
       return 0
    fi
-   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ] && plain_log "$kept.1" && [ "$(log_start "$kept.1")" != foreign ]; then mv -f "$kept" "$kept.1"; fi
+   if [ -f "$kept" ] && [ "$(wc -c <"$kept")" -gt 1048576 ] && plain_log "$kept.1" && [ "$(log_start "$kept.1")" != foreign ]; then
+      chmod 600 "$kept" 2>/dev/null   # (put_log makes the new one private)
+      mv -f "$kept" "$kept.1"
+   fi
    if [ "$1" = 0 ]; then kept_how=ok; else kept_how=failed; fi
    {
       if [ -s "$kept" ]; then cat "$kept"; else first_line; fi
       { printf '\n===== %s  install.sh %s  (%s)\n' "$(date '+%Y-%m-%dT%H:%M:%S')" "${run_args:-}" "$kept_how"; cat "$log"; } | clean_log
    } 2>/dev/null | put_log "$kept"
    return 0
+}
+
+# private_dir DIR: the user's own, a link to it included, and open to nobody else (Linux).
+private_dir() {
+   pd_me=$(id -u)
+   case "$(stat -c '%u' -- "$1" 2>/dev/null) $(stat -Lc '%u:%a' -- "$1" 2>/dev/null)" in "$pd_me $pd_me":*00) return 0 ;; esac
+   return 1
+}
+
+# May install.log go into the state folder? Not where others can read it or keep files of their own.
+# (The default folder is Cinder's own; linux.py makes it private.)
+keeps_log() {
+   [ -n "${state_dir:-}" ] || return 1
+   [ "${os:-}" = linux ] || return 0
+   if [ -L "$state_dir" ] || [ -n "${CINDER_DATA_DIR:-}" ]; then [ ! -e "$state_dir" ] || private_dir "$state_dir"; fi
 }
 
 say() { printf '%s\n' "$*"; }
@@ -280,8 +299,8 @@ die() {
    die_log=
    if [ -n "${log:-}" ] && [ -s "$log" ]; then
       if [ -n "${dry_run:-}" ]; then die_log=${CINDER_TEST_LOG:-${TMPDIR:-/tmp}/cinder-install-dry-run.log}
-      else die_log=${state_dir:-?}/install.log; fi
-      printf '  log: %s\n' "$die_log" >&2
+      elif keeps_log; then die_log=$state_dir/install.log; fi
+      [ -z "$die_log" ] || printf '  log: %s\n' "$die_log" >&2
    fi
    if [ -n "${win:-}" ]; then
       win_close
@@ -790,6 +809,30 @@ progress_bar() {
 
 # ===================================================================== system
 
+# Cinder's data folder, which everything is written to and deleted from: a full path, and neither the
+# root, the home folder nor one above it (linux.py's unsafe_base says the same).
+check_state_dir() {
+   while :; do case $state_dir in ?*/ | ?*/.) state_dir=${state_dir%?} ;; *) break ;; esac; done
+   sd_real=$(cd "$state_dir" 2>/dev/null && pwd -P) || sd_real=$state_dir
+   sd_home=$(cd "$home" 2>/dev/null && pwd -P) || sd_home=$home
+   sd_bad=
+   case $state_dir in /*) ;; *) sd_bad=1 ;; esac
+   case $sd_real in / | //) sd_bad=1 ;; esac
+   case "${sd_home%/}/" in "$sd_real"/*) sd_bad=1 ;; esac
+   sd_was=$state_dir
+   if [ -n "$sd_bad" ]; then
+      state_dir=   # (no install.log there either)
+      die "Cinder's data folder (CINDER_DATA_DIR) has to be the full path of a folder of its own, not '$sd_was'"
+   fi
+   # (as linux.py's private_root, which comes too late: by then this script has written there. The
+   # default folder may be a link to an empty folder or to Cinder's: linux.py makes that private.)
+   if [ -e "$state_dir" ] && ! private_dir "$state_dir" && { [ -n "${CINDER_DATA_DIR:-}" ] ||
+         { [ ! -f "$state_dir/linux.json" ] && [ -n "$(ls -A "$state_dir" 2>/dev/null)" ]; }; }; then
+      state_dir=
+      die "Others can open Cinder's data folder (CINDER_DATA_DIR), or it is not yours: $sd_was. Nothing was changed. If only Cinder uses it, allow only yourself in it (mode 700). Otherwise choose another folder."
+   fi
+}
+
 detect_system() {
    os=${CINDER_TEST_OS:-}
    if [ -z "$os" ]; then
@@ -807,6 +850,7 @@ detect_system() {
       [ -n "${CINDER_TEST_HOME:-}" ] && data_home=$home/.local/share
       state_dir=${CINDER_DATA_DIR:-$data_home/cinder}
       [ -n "${CINDER_TEST_HOME:-}" ] && state_dir=$data_home/cinder
+      [ -z "${CINDER_TEST_HOME:-}" ] && { [ -n "${CINDER_DATA_DIR:-}" ] || [ -L "$state_dir" ]; } && check_state_dir
       owned_default=$home/.local/opt/cinder-phoenix
       bindir=$home/.local/bin
    else
@@ -874,7 +918,7 @@ pause_for() {
    pf_b=
    [ "$os" = linux ] && [ -n "$phx" ] && pf_b=$(stat -Lc '%s %Y %i' "$phx" 2>/dev/null)
    if [ -n "$dry_run" ]; then vlog "would write $state_dir/paused: $1"
-   else mkdir -p "$state_dir" && printf '%s\n%s\n' "$1" "$pf_b" >"$state_dir/paused"; fi
+   else (umask 077 && mkdir -p "$state_dir") && printf '%s\n%s\n' "$1" "$pf_b" >"$state_dir/paused"; fi
    conf_set discord_build "$1"
    paused_build=$1
 }
@@ -892,7 +936,7 @@ conf_get() {
 # conf_set KEY VALUE ... : rewrites install.conf with these keys changed (dry run: only says so).
 conf_set() {
    if [ -n "$dry_run" ]; then vlog "would set in $conf: $*"; return 0; fi
-   mkdir -p "$state_dir"
+   (umask 077 && mkdir -p "$state_dir")
    # (without the `paused=` line older scripts kept: the pause is the paused file, see read_paused)
    grep -v '^paused=' "$conf" >"$conf.new" 2>/dev/null || : >"$conf.new"
    while [ $# -ge 2 ]; do
@@ -1460,16 +1504,29 @@ needs_brotli_venv() {
 }
 
 # brotli_venv: where brotli_python's venv goes. Not the temp folder: on a /tmp mounted noexec the
-# brotli module (a C extension) cannot load from it. A hidden folder in Cinder's data folder instead,
-# never <data>/venv (only ever the old scanner's, which linux.py --install removes); unpack_phoenix
-# deletes it once Discord's package is unpacked, cleanup when the run stops. A dry run makes none
-# (brotli_python), and never gets the name of the one in the data folder, which is a real install's.
+# brotli module (a C extension) cannot load from it. A new folder with a random name for every run,
+# beside the folder Discord's app goes into, where programs have to run anyway. Its name is noted in
+# the run's own temp folder (the steps are other processes): unpack_phoenix deletes it once Discord's
+# package is unpacked, cleanup when the run stops, and neither deletes anything that is not noted
+# there. A dry run makes none (brotli_python); asked all the same, it names one in the temp folder.
 brotli_venv() {
-   if [ -n "$dry_run" ]; then printf '%s' "$work/brotli-venv"; else printf '%s' "$state_dir/.brotli-venv"; fi
+   [ -z "$dry_run" ] || { printf '%s' "$work/brotli-venv"; return 0; }
+   remove_brotli_venv
+   bv_in=$(dirname "$(phoenix_home)")
+   mkdir -p "$bv_in" && bv_in=$(cd "$bv_in" && pwd) && bv_new=$(mktemp -d "$bv_in/.cinder-brotli.XXXXXX") || return 1
+   printf '%s\n' "$bv_new" >"$work/brotli-venv.made" || { rmdir "$bv_new"; return 1; }
+   printf '%s' "$bv_new"
 }
-# (a folder of that name that is no venv, or a link, is not from here)
+
 remove_brotli_venv() {
-   if [ ! -L "$state_dir/.brotli-venv" ] && [ -f "$state_dir/.brotli-venv/pyvenv.cfg" ]; then rm -rf "$state_dir/.brotli-venv"; fi
+   # What an older installer left in the data folder (a folder of that name that is no venv, or a link, is not from there).
+   if [ -z "${dry_run:-}" ] && [ -n "${state_dir:-}" ] && [ ! -L "$state_dir" ] && [ ! -L "$state_dir/.brotli-venv" ] &&
+      [ -f "$state_dir/.brotli-venv/pyvenv.cfg" ]; then rm -rf "$state_dir/.brotli-venv"; fi
+   [ -n "${work:-}" ] && [ -f "$work/brotli-venv.made" ] || return 0
+   rv_made=$(cat "$work/brotli-venv.made")
+   case $rv_made in /*/.cinder-brotli.??????) ;; *) return 0 ;; esac
+   [ -L "$rv_made" ] || rm -rf "$rv_made"
+   rm -f "$work/brotli-venv.made"
 }
 
 # brotli_python: prints a Python that can import brotli: python3, else a venv (brotli_venv) with
@@ -1478,16 +1535,12 @@ brotli_python() {
    py_has_brotli && { printf '%s' python3; return 0; }
    # (whatever an earlier look at python3 said: a dry run neither makes, uses nor deletes a venv)
    [ -z "$dry_run" ] || { echo "a dry run sets up no Python venv for brotli" >&2; return 1; }
-   bp_venv=$(brotli_venv)
+   bp_venv=$(brotli_venv) || { echo "could not make a folder for a Python venv" >&2; return 1; }
    bp_py=$bp_venv/bin/python
-   if [ ! -x "$bp_py" ]; then
-      echo "setting up a Python venv in $bp_venv for brotli" >&2
-      python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
-   fi
-   if ! "$bp_py" -c 'import brotli' 2>/dev/null; then
-      "$bp_py" -m pip install --quiet --disable-pip-version-check brotli >&2 ||
-         { echo "pip install brotli into $bp_venv failed (needs internet once)" >&2; return 1; }
-   fi
+   echo "setting up a Python venv in $bp_venv for brotli" >&2
+   python3 -m venv "$bp_venv" >&2 || { echo "could not create a Python venv in $bp_venv" >&2; return 1; }
+   "$bp_py" -m pip install --quiet --disable-pip-version-check brotli >&2 ||
+      { echo "pip install brotli into $bp_venv failed (needs internet once)" >&2; return 1; }
    printf '%s' "$bp_py"
 }
 
@@ -2229,7 +2282,7 @@ write_file() {
 
 add_undo() {
    if [ -n "$dry_run" ]; then vlog "would note in installer-undo: $1"; return 0; fi
-   mkdir -p "$state_dir"
+   (umask 077 && mkdir -p "$state_dir")
    grep -qxF "$1" "$state_dir/installer-undo" 2>/dev/null && return 0
    # (a last line that was cut off gets its end, so this one is a line of its own)
    if [ -s "$state_dir/installer-undo" ] && [ -n "$(tail -c 1 "$state_dir/installer-undo")" ]; then echo >>"$state_dir/installer-undo"; fi
@@ -2399,7 +2452,7 @@ mac_install() {
 save_record() {
    if [ -n "$dry_run" ]; then vlog "would save $work/install.sh.new as $state_dir/install.sh"
    else
-      mkdir -p "$state_dir"
+      (umask 077 && mkdir -p "$state_dir")
       cp "$work/install.sh.new" "$state_dir/install.sh.tmp" && mv "$state_dir/install.sh.tmp" "$state_dir/install.sh"
    fi
    b=$(discord_build_now)
@@ -2488,6 +2541,9 @@ do_uninstall() {
    [ -n "$installed_version" ] || [ -f "$bindir/cinder" ] 2>/dev/null || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
+   # (linux.py refuses this too; here before the first step has changed anything)
+   [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
+      die "$(tilde "$state_dir") is a link, and --purge does not delete through a link. Nothing was removed. Uninstall without --purge, then look into the folder it leads to: it can hold other files too. Remove only what you know is Cinder's, and the link."
    remove_owned=
    if [ -n "$prev_owned" ] && [ -z "$keep_phoenix" ]; then
       # Asked, Remove is the default. Without a terminal to ask on (--yes, `cinder --uninstall` from a

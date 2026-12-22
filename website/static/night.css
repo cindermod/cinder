@@ -125,6 +125,9 @@ summary { color: var(--peach); cursor: pointer; padding: 12px 0; width: fit-cont
 .meta { display:flex; flex-wrap:wrap; gap: 6px 20px; justify-content:space-between; color:var(--sub); margin: 32px 0 12px; font-size:.91rem }
 .entries li { display:grid; gap:26px; grid-template-columns: 1.3fr 1fr; border-top:1px solid var(--line); padding: 24px 0 }
 .entries h2 { font-size:1.16rem; letter-spacing:-.02em; margin-bottom:7px }
+.entries .by { margin-top:8px; font-size:.88rem; line-height:1.5 }
+.entries .by a { color:inherit; text-decoration-color:#7f84b4 }
+.entries .by a:hover { color:var(--peach) }
 .entries dl { display:grid; grid-template-columns:repeat(3,1fr); font-size:.89rem; gap: 12px }
 dt { color:var(--sub); margin-bottom:6px }
 dd { color: #d3d4ed }
@@ -469,6 +472,7 @@ nav .install-link:hover { background:#ffd094 }
 .authors summary::marker,.authors summary:hover { color:var(--peach) }
 .authors summary span { color:var(--sub); font-size:.85rem }
 .authors a { display:flex; width:fit-content; padding-left:14px }
+.authors .author-link { color:var(--text) }
 .entries li:target { background:#232447; outline:6px solid #232447; border-radius:6px; scroll-margin:32px }
 .dependencies { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:24px; margin-bottom:24px }
 .dependencies div { padding-top:14px; border-top:1px solid var(--line) }
