@@ -147,6 +147,37 @@ SHIM
    uninstall "$script"; [ $? = 0 ] && [ "$(cd "$d" && find . ! -type d ! -name install.log)" = ./app/notes.txt ] && [ "$(cat "$d/app/notes.txt")" = mine ]; ok $? "$case: only that file stays, in its place"
    says "Cinder did not put it there: app/notes.txt"
 
+   # linux.py is gone already: `cinder` is only started when it is the one Cinder wrote, for this folder. Each
+   # made-up program writes down how it was called.
+   program() { printf '#!/bin/sh\n%s\necho "$*" >>"%s"\n' "$1" "$h/calls" >"$h/.local/bin/cinder"; chmod 755 "$h/.local/bin/cinder"; cp "$h/.local/bin/cinder" "$tmp/program"; }
+   for how in --uninstall --purge; do
+      for whose in user linked other-folder no-folder ours quoted; do
+         case="$whose \`cinder\`, $how"; home_with "prog-$whose$how"
+         [ "$whose" != quoted ] || { mv "$h" "$tmp/it's $how"; h="$tmp/it's $how" d=$h/.local/share/cinder cmd=$h/.local/bin/discord bak=$d/backup/bin/discord; rm "$d/installer-undo"; }
+         rm "$d/app/patcher/linux.py"; mkdir -p "$tmp/another"
+         mark='# Written by `linux.py --install`; `cinder --help`.' calls=''
+         case $whose in
+            user) program "# a render tool" ;;
+            linked) program "$mark
+data=$d"; mv "$h/.local/bin/cinder" "$h/tool"; ln -s "$h/tool" "$h/.local/bin/cinder" ;;
+            other-folder) program "$mark
+data=$tmp/another" ;;
+            no-folder) program "$mark" ;;
+            ours) program "$mark
+data=$d"; calls=$how ;;
+            quoted) program "$mark
+data=$(printf '%s' "$d" | sed "s/'/'\"'\"'/g; s/^/'/; s/\$/'/")"; calls=$how ;;
+         esac
+         if [ "$how" = --purge ]; then
+            env -u CINDER_DATA_DIR -u XDG_DATA_HOME HOME="$h" CINDER_TEST_HOME="$h" sh "$script" --uninstall --purge --yes >"$tmp/out" 2>&1
+         else uninstall "$script"; fi
+         rc=$?
+         [ "$rc" = 0 ] && [ "$(cat "$h/calls" 2>/dev/null)" = "$calls" ] && cmp -s "$h/.local/bin/cinder" "$tmp/program"
+         ok $? "$case: $([ -n "$calls" ] && echo "called once with $calls" || echo "not called, and still there")"
+         [ ! -e "$d/install.sh" ] && [ "$(sed -n 2p "$cmd")" = "# the user's own" ]; ok $? "$case: the rest is done"
+      done
+   done
+
    case="folders with the names of files"; home_with names; mkdir "$d/install.log" "$d/paused"; echo mine >"$d/install.log/child"; echo mine >"$d/paused/child"
    rm -rf "$d/app"; uninstall "$script"; [ $? = 0 ] && [ "$(cat "$d/install.log/child" "$d/paused/child")" = "mine
 mine" ] && [ ! -e "$d/install.sh" ]; ok $? "$case: they stay, and the uninstall finishes"
