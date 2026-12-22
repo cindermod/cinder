@@ -85,6 +85,7 @@ fn copies_are_one_function_and_others_are_not() {
 #[test]
 fn where_a_pattern_may_match() {
     let mut b = Build::new(ARENA);
+    b.func(&[0xc3]);   // a build without a function table is refused
     let mut code = vec![0x90; 5];
     code.extend(bytes("entity_handle_clone"));
     let at = b.leaf(&code);
