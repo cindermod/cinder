@@ -11,6 +11,7 @@
 #include <iterator>
 #include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include "json.hpp"
 
@@ -129,30 +130,30 @@ inline Plugin collect(const std::string& folder, const std::string& key, const R
     return p;
 }
 
-// ---- user_plugins.json: { "format": 1, "plugins": { "<key>": { "sha256", "allowed", "fresh", "about": [...] } } }
+// ---- user-plugins.json: { "format": 1, "plugins": { "<key>": { "sha256", "allowed", ... } } }
 //   allowed  the user's answer for these files
-//   fresh    allowed, but not run yet: its plugins are switched on when it first runs
+//   fresh    allowed by an answer, but not run yet: its plugins are switched on when it first runs
+//   before   it was in the folder before Cinder began to ask, and has not run since: what switches
+//            itself on is switched on once, so nothing that ran until now stops
 //   about    the plugins it defined when it last ran (cinder.js describe()), so a plugin that is off
 //            has its place on the Plugins page without its code being loaded
+//   big      it has more files than Cinder looks at, and the user has been told
 enum class Load {
     Run,       // allowed, and on or not known yet
     Off,       // allowed, and off: not loaded
     Ask,       // new or changed: asked about now
     Waiting,   // refused, or changed while it is off: asked about when it is switched on
+    Blocked,   // the first record could not be written, or the folder not be read: nothing runs
 };
 
 struct Record {
     nlohmann::json plugins = nlohmann::json::object();
-    // There was no file yet: the first start with this Cinder. What is in the folder then has been
-    // running all along, so it counts as allowed.
-    bool first = false;
 };
 
-inline Record parse(bool exists, const std::string& text) {
+inline Record parse(const std::string& text) {
     Record r;
-    r.first = !exists;
     nlohmann::json j = nlohmann::json::parse(text, nullptr, false);
-    if (exists && j.is_object() && j.contains("plugins") && j["plugins"].is_object()) r.plugins = j["plugins"];
+    if (j.is_object() && j.contains("plugins") && j["plugins"].is_object()) r.plugins = j["plugins"];
     return r;
 }
 
@@ -166,6 +167,9 @@ inline std::string text_of(const nlohmann::json& e, const char* key) {
 inline bool flag_of(const nlohmann::json& e, const char* key) {
     return e.is_object() && e.contains(key) && e[key].is_boolean() && e[key].get<bool>();
 }
+inline nlohmann::json entry_of(const Record& r, const std::string& key) {
+    return r.plugins.contains(key) ? r.plugins[key] : nlohmann::json();
+}
 // The plugins this file defined when it last ran.
 inline std::vector<std::string> names_of(const nlohmann::json& e) {
     std::vector<std::string> out;
@@ -174,15 +178,13 @@ inline std::vector<std::string> names_of(const nlohmann::json& e) {
     return out;
 }
 
-// What to do with a plugin at start. entry: its part of the record (null when it has none).
-// on(name): whether the user has that plugin switched on.
+// What to do with a plugin at start. on(name): whether the user has that plugin switched on.
 inline Load decide(const Record& r, const Plugin& p, const std::function<bool(const std::string&)>& on) {
-    if (r.first) return Load::Run;
-    const nlohmann::json none;
-    const nlohmann::json& e = r.plugins.contains(p.key) ? r.plugins[p.key] : none;
+    const nlohmann::json e = entry_of(r, p.key);
+    if (p.hash.empty()) return flag_of(e, "big") ? Load::Waiting : Load::Ask;
     std::vector<std::string> names = names_of(e);
     bool any_on = std::any_of(names.begin(), names.end(), on);
-    bool same = !p.hash.empty() && text_of(e, "sha256") == p.hash;
+    bool same = text_of(e, "sha256") == p.hash;
     if (same && flag_of(e, "allowed")) return names.empty() || flag_of(e, "fresh") || any_on ? Load::Run : Load::Off;
     if (same) return Load::Waiting;
     return !names.empty() && !any_on ? Load::Waiting : Load::Ask;
@@ -195,11 +197,12 @@ inline void answer(Record& r, const std::string& key, const std::string& hash, b
     e["sha256"] = hash;
     e["allowed"] = yes;
     e["fresh"] = yes;
+    e.erase("before");
 }
 
 // It ran: what it defined, for the next start.
 inline void ran(Record& r, const Plugin& p, nlohmann::json about) {
-    r.plugins[p.key] = {{"sha256", p.hash}, {"allowed", true}, {"fresh", false}, {"about", std::move(about)}};
+    r.plugins[p.key] = {{"sha256", p.hash}, {"allowed", true}, {"about", std::move(about)}};
 }
 
 // A file that is gone is forgotten: one that turns up in its place later is new.
@@ -207,5 +210,82 @@ inline void forget_missing(Record& r, const std::vector<std::string>& keys) {
     for (auto it = r.plugins.begin(); it != r.plugins.end();)
         it = std::find(keys.begin(), keys.end(), it.key()) == keys.end() ? r.plugins.erase(it) : std::next(it);
 }
+
+// settings.json keeps a note that Cinder has begun to ask (plugins.Cinder.asksUserPlugins). A record that
+// is missing although the note is there was lost, and allows nothing. A settings.json that is there
+// but can't be read may have the note.
+inline constexpr const char* kNote = "asksUserPlugins";
+inline bool noted(bool exists, const std::string& settings) {
+    if (!exists) return false;
+    nlohmann::json j = nlohmann::json::parse(settings, nullptr, false);
+    if (!j.is_object()) return true;
+    if (!j.contains("plugins") || !j["plugins"].is_object()) return false;
+    const auto& p = j["plugins"];
+    return p.contains("Cinder") && p["Cinder"].is_object() && p["Cinder"].contains(kNote);
+}
+
+// What a start finds on the disk, and how it writes.
+struct Disk {
+    std::string folder;
+    bool listed = true;                // false: the folder is there, but could not be read (to its end)
+    std::vector<std::string> keys;
+    bool record_exists = false;        // also when it can't be read: then record is ""
+    std::string record;
+    bool noted = false;
+    bool ask = true;                   // false: Cinder's own JavaScript is being worked on (CINDER_JS_DIR)
+    Reader read;
+    std::function<bool(const std::string&)> write_record;
+    std::function<void()> write_note;
+};
+
+struct Start {
+    Record record;
+    std::vector<std::pair<Plugin, Load>> plugins;
+    bool keep = false;       // the record may be written again after the plugins ran
+    const char* problem = "";   // why nothing runs: "write" or "read"
+};
+
+// Before any user plugin runs. Only when the record and the note are both missing is this the first start
+// with a Cinder that asks: what is in the folder has been running all along, so it counts as allowed.
+// That is written down before any of it runs. A first start that can't write it stays the first.
+inline Start begin(const Disk& d, const std::function<bool(const std::string&)>& on) {
+    Start s;
+    s.record = parse(d.record);
+    for (const std::string& key : d.keys) {
+        Plugin p = collect(d.folder, key, d.read);
+        if (p.files.count(p.entry)) s.plugins.push_back({std::move(p), Load::Waiting});
+    }
+    bool first = !d.record_exists && !d.noted;
+    if (first)
+        for (const auto& [p, what] : s.plugins)
+            if (!p.hash.empty()) s.record.plugins[p.key] = {{"sha256", p.hash}, {"allowed", true}, {"before", true}};
+    if (first && d.ask) {
+        s.problem = !d.listed ? "read" : d.write_record(dump(s.record)) ? "" : "write";
+        if (*s.problem) {
+            s.record = {};
+            for (auto& [p, what] : s.plugins) what = Load::Blocked;
+            return s;
+        }
+    }
+    if (d.ask && !d.noted) d.write_note();
+    for (auto& [p, what] : s.plugins) {
+        what = decide(s.record, p, on);
+        if (what == Load::Ask && !d.ask && !p.hash.empty()) what = Load::Run;
+    }
+    if (d.listed) forget_missing(s.record, d.keys);
+    // A damaged record stays as it is until there is an answer to write: maybe it can be read next time.
+    s.keep = d.ask && (!d.record_exists || nlohmann::json::parse(d.record, nullptr, false).is_object());
+    return s;
+}
+
+// When a plugin that doesn't run is asked about: at the start, and each time the user switches it on.
+struct Question {
+    bool open = false;
+    int count = 0;     // how often it was asked: the window shows each one once
+    bool on = false;   // the switch, when it was last looked at
+    void ask() { open = true; count++; }
+    // The switch now. True when the user has just switched it on.
+    bool looked(bool now) { bool was = std::exchange(on, now); return now && !was; }
+};
 
 }  // namespace userplugins

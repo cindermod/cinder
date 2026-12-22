@@ -6,7 +6,7 @@ import { BOOT_IMPORTS, bootCinder, bundle, check, done, ok } from "./harness.mjs
 
 const settings = new Map([["Cinder.welcomeSeen", "true"]]);
 let clock = 1000;
-async function session(questions, { modal = true, bar = true } = {}) {
+async function session(questions, { modal = true, bar = true, saves = true } = {}) {
     const slots = new Map(), dialogs = [], notices = [], notifications = [], answers = [], toasts = [];
     const C = bootCinder({
         now: () => clock,
@@ -21,26 +21,27 @@ async function session(questions, { modal = true, bar = true } = {}) {
         toast: text => { toasts.push(text); return true; },
         userPluginQuestions: () => JSON.stringify(questions),
         userPluginAnswer: (key, sha, yes) => {
+            if (!questions.some(q => q.key === key)) return false;   // as core/js.cpp: no such question any more
             answers.push([key, sha, yes]);
             questions = questions.filter(q => q.key !== key);
-            return true;
+            return saves;
         },
     });
     await bundle("@api/Notices", { imports: BOOT_IMPORTS });
     const ready = () => C.flux("READY", JSON.stringify({ d: { user: { id: "123", username: "test" } } }));
     const tree = () => JSON.parse(slots.get("modal:cinder-user-plugin") || "null");
     const wait = async ms => { clock += ms; C.tick(); await new Promise(setImmediate); };
-    return { C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions, q]; C.userPluginsChanged(); } };
+    return { C, dialogs, notices, notifications, answers, toasts, ready, tree, wait, ask: q => { questions = [...questions.filter(x => x.key !== q.key), q]; C.userPluginsChanged(); } };
 }
 const nodes = t => t ? [t, ...(t.c ?? []).flatMap(nodes)] : [];
 const text = t => nodes(t).map(x => x.s ?? "").join(" ");
-const click = (s, label) => {
+const click = (s, label, times = 1) => {
     const button = nodes(s.tree()).find(x => x.click && text(x).trim() === label);
     ok("button: " + label, !!button);
-    if (button) s.C.uiClick(button.click, 0);
+    if (button) for (let i = 0; i < times; i++) s.C.uiClick(button.click, 0);
 };
-const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", changed: false };
-const changed = { key: "bar/index.js", sha256: "22", file: "bar", name: "BarPlugin", changed: true };
+const fresh = { key: "foo.js", sha256: "11", file: "foo.js", name: "foo.js", changed: false, count: 1, problem: "" };
+const changed = { key: "bar/index.js", sha256: "22", file: "bar", name: "BarPlugin", changed: true, count: 1, problem: "" };
 
 // ---- the question
 let s = await session([fresh, changed]);
@@ -65,9 +66,32 @@ s.ready();
 globalThis.__native.modalClose("cinder-user-plugin");
 await s.wait(500);
 s.ready();
-check("closed without an answer: nothing saved, not asked twice in a session", [s.answers, s.dialogs.length], [[], 1]);
+check("closed without an answer: nothing saved, not asked again by itself", [s.answers, s.dialogs.length], [[], 1]);
+s.ask({ ...fresh, count: 2 });
+check("... but when it is switched on", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [2, true]);
+click(s, "Keep it off");
+await s.wait(500);
+s.ask({ ...fresh, count: 3 });
+check("refused and switched on: asked again", [s.dialogs.length, text(s.tree()).includes("Run foo.js?")], [3, true]);
+click(s, "Allow", 2);
+check("a double click on Allow is one yes, and no error", [s.answers.at(-1), s.answers.length, s.toasts.filter(x => x.includes("could not")).length], [["foo.js", "11", true], 2, 0]);
+await s.wait(500);
 s.ask(changed);
-check("one switched on later is asked about", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [2, true]);
+check("one switched on later is asked about", [s.dialogs.length, text(s.tree()).includes("BarPlugin")], [4, true]);
+
+s = await session([fresh], { saves: false });
+s.ready();
+click(s, "Allow");
+ok("an answer that can't be saved: says that it stays off", s.toasts.at(-1)?.includes("stays off"), JSON.stringify(s.toasts));
+
+// ---- why nothing runs
+s = await session([{ ...fresh, key: "", sha256: "", name: "", count: 0, problem: "write" }]);
+s.ready(); s.ready();
+check("the record can't be written: a notice with the reason, no question", [s.dialogs, s.notices.length, s.notices[0]?.message.includes("disk is full")], [[], 1, true]);
+s = await session([{ ...fresh, sha256: "", problem: "big" }, changed]);
+s.ready();
+await s.wait(500);
+check("too big: says so, and goes on with the next one", [s.notices[0]?.message.includes("foo.js is too big"), s.dialogs.length], [true, 1]);
 
 s = await session([]);
 s.ready();

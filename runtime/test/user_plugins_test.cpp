@@ -54,11 +54,10 @@ int main() {
     std::set<std::string> enabled;
     auto on = [&](const std::string& n) { return enabled.count(n) > 0; };
     auto about = [](const char* n) { return nlohmann::json::array({{{"name", n}}}); };
-    Record r = parse(false, "");
-    check("the first start: what is there runs", r.first && decide(r, one, on) == Load::Run);
+    Record r;
     ran(r, one, about("One"));
-    r = parse(true, dump(r));
-    check("saved and read again", !r.first && names_of(r.plugins["one.js"]) == std::vector<std::string>{"One"});
+    r = parse(dump(r));
+    check("saved and read again", names_of(r.plugins["one.js"]) == std::vector<std::string>{"One"});
     check("allowed and off: not loaded", decide(r, one, on) == Load::Off);
     enabled = {"One"};
     check("allowed and on", decide(r, one, on) == Load::Run);
@@ -80,20 +79,112 @@ int main() {
     check("a change allowed while off runs once, to be switched on", decide(r, changed, on) == Load::Run);
     ran(r, two, nlohmann::json::array());
     check("a plugin that defines nothing is tried again", decide(r, two, on) == Load::Run);
-
     forget_missing(r, {"one.js"});
     check("a file that is gone is forgotten", !r.plugins.contains(two.key) && r.plugins.contains("one.js") && decide(r, two, on) == Load::Ask);
-
-    for (const char* broken : {"", "{", "[]", "{\"plugins\": 3}", "null"}) {
-        r = parse(true, broken);
-        check("a damaged file allows nothing", !r.first && decide(r, one, on) == Load::Ask);
-    }
-    r = parse(true, "{\"plugins\": {\"one.js\": 7, \"two/index.js\": {\"sha256\": 1, \"allowed\": \"yes\", \"about\": [3, {}]}}}");
+    r = parse("{\"plugins\": {\"one.js\": 7, \"two/index.js\": {\"sha256\": 1, \"allowed\": \"yes\", \"about\": [3, {}]}}}");
     check("damaged entries allow nothing", decide(r, one, on) == Load::Ask && decide(r, two, on) == Load::Ask);
-    Plugin none = one;
-    none.hash.clear();
+    Plugin big = one;
+    big.hash.clear();
     r.plugins["one.js"] = {{"sha256", ""}, {"allowed", true}};
-    check("no hash is never the same", decide(r, none, on) == Load::Ask);
+    check("no hash is never allowed", decide(r, big, on) == Load::Ask);
+    r.plugins["one.js"] = {{"big", true}};
+    check("too big: said once, then when it is switched on", decide(r, big, on) == Load::Waiting);
+
+    // ---- the note in settings.json
+    check("note: no settings yet", !noted(false, "") && !noted(true, "{}") && !noted(true, "{\"plugins\": {\"Cinder\": {\"welcomeSeen\": \"true\"}}}"));
+    check("note: there", noted(true, "{\"plugins\": {\"Cinder\": {\"asksUserPlugins\": true}}}"));
+    check("note: settings that can't be read may have it", noted(true, "") && noted(true, "{\"plugins\"") && noted(true, "[]"));
+
+    // ---- whole starts, one after the other, on a made-up disk
+    struct Machine {
+        std::map<std::string, std::string> files{{"/u/old.js", "old"}};
+        std::string record;
+        bool has_record = false, note = false, full = false, listed = true, ask = true;
+        std::vector<std::string> log;   // what was written and what ran, in order
+        std::set<std::string> enabled;
+        Start start() {
+            Disk d;
+            d.folder = "/u"; d.listed = listed; d.record_exists = has_record; d.record = record; d.noted = note; d.ask = ask;
+            for (const auto& [p, src] : files) d.keys.push_back(p.substr(3));
+            d.read = [&](const std::string& p, std::string& out) { auto it = files.find(p); if (it == files.end()) return false; out = it->second; return true; };
+            d.write_record = [&](const std::string& s) { return write(s); };
+            d.write_note = [&] { if (!full) note = true; log.push_back("note"); };
+            Start s = begin(d, [&](const std::string& n) { return enabled.count(n) > 0; });
+            for (auto& [p, what] : s.plugins)
+                if (what == Load::Run) { log.push_back("run " + p.key); ran(s.record, p, nlohmann::json::array({{{"name", p.key}}})); enabled.insert(p.key); }
+            if (s.keep) write(dump(s.record));
+            return s;
+        }
+        bool write(const std::string& s) {
+            if (full) return false;
+            record = s; has_record = true; log.push_back("record");
+            return true;
+        }
+    };
+    auto what = [](const Start& s, const char* key) { for (const auto& [p, w] : s.plugins) if (p.key == key) return w; return Load::Blocked; };
+
+    Machine m;
+    Start s = m.start();
+    check("both missing: the first start, what is there runs", what(s, "old.js") == Load::Run && m.note);
+    check("... and the record is written before it runs", m.log == (std::vector<std::string>{"record", "note", "run old.js", "record"}));
+    m.files["/u/new.js"] = "new";
+    s = m.start();
+    check("second start: the old one runs, the new one is asked about", what(s, "old.js") == Load::Run && what(s, "new.js") == Load::Ask);
+    m.files["/u/old.js"] = "old, changed";
+    s = m.start();
+    check("changed between two starts: asked, not run", what(s, "old.js") == Load::Ask);
+    s = m.start();
+    check("... and at the start after that as well", what(s, "old.js") == Load::Ask);
+
+    m = Machine(); m.start(); m.has_record = false; m.record = "";
+    s = m.start();
+    check("only the record missing: asks about everything", what(s, "old.js") == Load::Ask);
+    s = m.start();
+    check("... until there is an answer", what(s, "old.js") == Load::Ask);
+
+    for (const char* broken : {"", "{", "[]", "null", "{\"plugins\": 3"}) {
+        m = Machine(); m.start(); m.record = broken;
+        s = m.start();
+        check("record damaged: asks about everything, and leaves it as it is", what(s, "old.js") == Load::Ask && m.record == broken);
+        m.note = false;
+        check("... without the note as well", what(m.start(), "old.js") == Load::Ask && m.note);
+    }
+
+    m = Machine(); m.full = true;
+    s = m.start();
+    check("disk full at the first start: nothing runs, with the reason", what(s, "old.js") == Load::Blocked && s.problem == std::string("write") && m.log.empty() && !m.note);
+    s = m.start();
+    check("... still full: the same", what(s, "old.js") == Load::Blocked);
+    m.full = false;
+    s = m.start();
+    check("... space again: still the first start, nothing is lost", what(s, "old.js") == Load::Run && !*s.problem && m.note);
+
+    m = Machine(); m.start(); m.full = true; m.files["/u/new.js"] = "new";
+    s = m.start();
+    check("disk full later: what is allowed runs, the new one is asked about", what(s, "old.js") == Load::Run && what(s, "new.js") == Load::Ask && !*s.problem);
+
+    m = Machine(); m.listed = false;
+    s = m.start();
+    check("the folder can't be read at the first start: nothing runs or is written", what(s, "old.js") == Load::Blocked && s.problem == std::string("read") && !m.has_record && !m.note);
+    m = Machine(); m.start(); m.listed = false; m.files.clear();
+    m.start();
+    check("the folder can't be read later: no answer is forgotten", parse(m.record).plugins.contains("old.js"));
+
+    m = Machine(); m.start();
+    Machine gone = m;
+    gone.files.clear(); gone.start();
+    check("an empty folder that was read: forgotten", parse(gone.record).plugins.empty());
+    m = Machine(); m.files.clear(); m.start();
+    m.files["/u/new.js"] = "new";
+    check("nothing there at the first start: the first plugin is asked about", what(m.start(), "new.js") == Load::Ask);
+    m = Machine(); m.ask = false;
+    s = m.start();
+    check("working on Cinder: runs, and leaves no trace", what(s, "old.js") == Load::Run && !m.has_record && !m.note);
+
+    Question q;
+    q.looked(true); q.ask();
+    check("asked at the start: the switch that is on is no second reason", !q.looked(true) && q.count == 1);
+    check("off and on again: asked again", !q.looked(false) && q.looked(true) && !q.looked(true));
 
     printf("%d/%d passed\n", all - bad, all);
     return bad ? 1 : 0;

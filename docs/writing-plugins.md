@@ -211,7 +211,7 @@ the JavaScript and host contract. Native UI, permissions and device behavior nee
 **Cinder asks before a user plugin runs**, once for each new file and again whenever the file or one it
 imports has changed. A yes counts from the next start of Discord. The plugins that were in the folder
 when Cinder began to ask count as allowed. The answers are in `user-plugins.json` next to
-`settings.json`. A user plugin:
+`settings.json`; if that file is missing or damaged, Cinder asks again. A user plugin:
 - is on only when the user switched it on: `enabledByDefault`, `required` and `hidden` do nothing;
 - is not loaded at all while it is off. Switching it on loads it, switching it off stops it, and its
   code is gone after a restart;

@@ -1,6 +1,6 @@
 // Asks before a file of the user plugins folder runs for the first time, or again after it changed
 // (core/user_plugins.h decides, core/js.cpp keeps the answers). One question at a time. Closing it is
-// no answer: the plugin stays off and Cinder asks at the next start.
+// no answer: the plugin stays off, and Cinder asks at the next start or when it is switched on.
 import { FluxDispatcher, showToast, Toasts } from "@webpack/common";
 import { hasModalOpen, ModalRoot, ModalHeader, ModalContent, ModalFooter, openModal } from "@utils/modal";
 import { NoticeColors, showNotice } from "@api/Notices";
@@ -11,7 +11,8 @@ const { h } = C;
 const N = globalThis.__native;
 
 let connected = false, showing = false;
-const shown = new Set();   // asked in this session, by key and files
+const shown = new Set();   // asked in this session: count goes up when the user switches the plugin on again
+const idOf = q => `${q.key}|${q.sha256}|${q.problem}|${q.count}`;
 
 function questions() {
     try { return JSON.parse(N.userPluginQuestions?.() || "[]"); } catch { return []; }
@@ -31,14 +32,21 @@ export const POWERS = [
 ];
 export const TRUST = "Only allow it if you trust the person who made it. Nobody from Cinder has checked it.";
 
+// Not questions: why something in the folder doesn't run.
+export const PROBLEMS = {
+    write: () => "The plugins from your plugins folder are off for now: Cinder can't write user-plugins.json. Check if your disk is full, then restart Discord.",
+    read: () => "The plugins from your plugins folder are off for now, because Cinder can't read that folder. Restart Discord to try again.",
+    big: q => `${q.name} is too big for Cinder to check (more than 4,000 files or 64 MB), so it doesn't run.`,
+};
+
 function answer(q, yes) {
     const saved = N.userPluginAnswer(q.key, q.sha256, yes);
-    if (yes) showToast(saved ? `${q.name} starts the next time you open Discord.` : `Your answer about ${q.name} could not be saved.`, saved ? Toasts.Type.SUCCESS : Toasts.Type.FAILURE);
+    if (!saved) showToast(`Your answer about ${q.name} could not be saved, so it stays off. Check if your disk is full.`, Toasts.Type.FAILURE);
+    else if (yes) showToast(`${q.name} starts the next time you open Discord.`, Toasts.Type.SUCCESS);
 }
 
-function Question({ q, onClose }) {
+function Question({ q, reply }) {
     const t = texts(q);
-    const reply = yes => () => { answer(q, yes); onClose(); };
     return h(ModalRoot, {},
         h(ModalHeader, {}, h("span", { style: { fontSize: 22, fontWeight: 700 } }, t.title)),
         h(ModalContent, { style: { gap: 12 } },
@@ -48,20 +56,31 @@ function Question({ q, onClose }) {
                 ...POWERS.map(p => h("span", {}, "• " + p))),
             h("span", {}, TRUST)),
         h(ModalFooter, {},
-            h("button", { onClick: reply(true) }, "Allow"),
-            h("button", { onClick: reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
+            h("button", { onClick: () => reply(true) }, "Allow"),
+            h("button", { onClick: () => reply(false), style: { background: "#ffb76b", color: "#16182c" } }, "Keep it off")));
 }
 
 function next() {
     if (!connected || showing) return;
-    const q = questions().find(x => !shown.has(x.key + x.sha256));
+    const q = questions().find(x => !shown.has(idOf(x)));
     if (!q) return;
     // The first start's welcome goes first.
     if (hasModalOpen("cinder-welcome")) { setTimeout(next, 1000); return; }
+    shown.add(idOf(q));
+    if (PROBLEMS[q.problem]) {
+        showNotice({ message: PROBLEMS[q.problem](q), color: NoticeColors.WARNING });
+        setTimeout(next, 300);
+        return;
+    }
     showing = true;
-    shown.add(q.key + q.sha256);
     const done = () => { showing = false; setTimeout(next, 300); };
-    const key = openModal(props => h(Question, { q, onClose: props.onClose }), { modalKey: "cinder-user-plugin", onCloseCallback: done });
+    let replied = false;   // a double click is one answer
+    const key = openModal(props => h(Question, { q, reply(yes) {
+        if (replied) return;
+        replied = true;
+        answer(q, yes);
+        props.onClose();
+    } }), { modalKey: "cinder-user-plugin", onCloseCallback: done });
     if (hasModalOpen(key)) return;
 
     // macOS and builds without the modal layer: the notice bar, whose Dismiss is no answer.
@@ -71,7 +90,12 @@ function next() {
         // Without the bar it is a Windows notification: a click on one is no yes.
         onNotificationClick() { },
         buttonText: "Allow",
-        callback: ({ dismiss }) => { dismiss(); answer(q, true); },
+        callback: ({ dismiss }) => {
+            if (replied) return;
+            replied = true;
+            dismiss();
+            answer(q, true);
+        },
     });
     done();
 }

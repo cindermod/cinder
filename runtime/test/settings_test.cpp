@@ -197,6 +197,15 @@ int main(int argc, char** argv) {
     CHECK(file_json(path)["plugins"]["Outside"]["y"] == 2);
     CHECK(file_json(path)["plugins"]["Test"]["name"] == "pending");
 
+    // A plugin's settings dropped as a whole; the others stay.
+    CHECK(cinder_setting_set("Gone", "z", 1) && cinder_settings_flush());
+    unsigned gen = cinder_settings_generation();
+    cinder_plugin_settings_drop("Gone");
+    cinder_plugin_settings_drop("Never there");
+    CHECK(cinder_setting("Gone", "z").is_null() && cinder_settings_generation() == gen + 1);
+    CHECK(cinder_settings_flush());
+    CHECK(!file_json(path)["plugins"].contains("Gone") && file_json(path)["plugins"]["Outside"]["y"] == 2);
+
     std::error_code ec;
     fs::remove_all(dir, ec);
     if (ec) printf("could not delete %s: %s\n", dir.string().c_str(), ec.message().c_str());
