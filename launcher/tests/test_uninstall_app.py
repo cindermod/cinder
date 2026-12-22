@@ -88,6 +88,34 @@ def left(app):
     return sorted(p.relative_to(app).as_posix() for p in Path(app).rglob("*") if p.is_file())
 
 
+def test_foreign_files_a_junction_and_read_only_files(top, remove):
+    """The first one to run: everything at once, and the folder outside is the same afterwards."""
+    app = home(top, ["notes.txt", "my/x.txt", "_internal/mine.dll", "my/locked.txt"])
+    outside = tempfile.mkdtemp(dir=top)
+    for n in ("Cinder.exe", "vpcore.dll", "_internal/base_library.zip", "photos/a.jpg", "locked.txt"):
+        put(outside, n, "outside " + n)
+    locked = [os.path.join(outside, "locked.txt"), os.path.join(app, "my", "locked.txt")]
+    for p in [*locked, os.path.join(app, "vpcore.dll")]:
+        os.chmod(p, 0o444)
+
+    def state():
+        return {p.relative_to(outside).as_posix(): (p.is_dir() or p.read_bytes(), p.stat().st_mode, p.stat().st_mtime_ns)
+                for p in [Path(outside), *Path(outside).rglob("*")]}
+    before = state()
+    link = os.path.join(app, "link")
+    subprocess.run(["cmd", "/c", "mklink", "/J", link, outside], check=True, stdout=subprocess.DEVNULL)
+    try:
+        for _ in 1, 2:   # an uninstall, and a second one
+            assert remove(app) == "LEFT APP: " + ", ".join(sorted(["_internal\\mine.dll", "link", "my\\locked.txt", "my\\x.txt", "notes.txt"]))
+            assert state() == before and os.path.isdir(link)
+    finally:
+        os.rmdir(link)   # the link only
+        for p in locked:
+            if os.path.exists(p):
+                os.chmod(p, 0o666)
+    assert left(app) == ["_internal/mine.dll", "my/locked.txt", "my/x.txt", "notes.txt"] and len(before) == 8
+
+
 def test_nothing_else_in_it(top, remove):
     app = home(top)
     os.chmod(os.path.join(app, "vpcore.dll"), 0o444)
