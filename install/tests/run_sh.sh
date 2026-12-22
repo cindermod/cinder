@@ -255,7 +255,7 @@ au_got=$(sh -c '
    gui_note() { echo "NOTE: $1"; }
    pause_for() { echo "PAUSED $1"; }
    os=linux dry_run= verbose= state_dir=/x release=0.9.0 offered= target=2.0.7 DISPLAY= WAYLAND_DISPLAY=
-   installed_version=0.8.1+abc cp_cinder= paused_build=
+   installed_version=0.8.1+abc cp_cinder= paused_build= home=/h bindir=/h/.local/bin PATH=$PATH:/h/.local/bin
    tty_in= gui= yes= check_run_update; echo "--"
    tty_in= gui= yes=1 check_run_update; echo "--"
    tty_in= gui=1 yes=1 check_run_update; echo "--"

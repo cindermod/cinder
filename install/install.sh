@@ -2315,8 +2315,8 @@ do_check_update() {
                         write_file "$state_dir/update-request.json" 644 "$rq"
                         say "Discord $target needs Cinder $release: paused until the launcher's updater installs it."
                      else
-                        say "Not updated; Cinder stays paused for Discord $target. To update: cinder --update-now"
-                        [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run cinder --update-now to install it."
+                        say "Not updated; Cinder stays paused for Discord $target. To update: $(cinder_cmd) --update-now"
+                        [ "$su_rc" = 2 ] && gui_note "A Cinder update for this Discord build is available but was not installed. Run $(cinder_cmd) --update-now to install it."
                      fi ;;
                esac
             fi
@@ -2412,7 +2412,7 @@ install_offered() {
 # later is shown. TODO: may go ahead unasked again once the manifest's signature is verified (the
 # manifest-signing PR).
 check_run_update() {
-   if [ "$os" = linux ]; then cru_how="cinder --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
+   if [ "$os" = linux ]; then cru_how="$(cinder_cmd) --update"; else cru_how="sh $(tilde_cmd "$state_dir/install.sh") --update"; fi
    # the version comes from the unsigned manifest and goes into a window: version characters only
    case $release in '' | *[!0-9A-Za-z.+-]*) say "The manifest's version is not a version; not updated."; return 0 ;; esac
    ask_update "Update Cinder to $release${offered:+ (Phoenix $offered)} for Discord $target?"

@@ -61,6 +61,13 @@ def test_also_with_verbose_and_in_the_window(tmp_path):
     assert "To remove Cinder later, run ~/.local/bin/cinder --uninstall in a terminal." in out
 
 
+@pytest.mark.parametrize("folders,command", [([], "~/.local/bin/cinder"), (["HOME/.local/bin"], "cinder")])
+def test_an_update_that_was_not_wanted_names_it_too(tmp_path, folders, command):
+    then = "ask_update() { return 1; }\ntarget=2.0.200 offered= cp_cinder=\ncheck_run_update"
+    out, _ = ready(tmp_path, folders, then=then, installed_version="0.8.0+old")
+    assert out == f"Not updated. To update: {command} --update\n"
+
+
 def test_a_mac_keeps_its_own_lines(tmp_path):
     out, _ = ready(tmp_path, [], os="macos")
     assert "install.sh\" --update (or --uninstall)" in out and ".local/bin" not in out
