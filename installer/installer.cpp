@@ -553,23 +553,38 @@ constexpr const wchar_t* kOurFiles[] = {
     L"update.json", L"update.json.lock", L"update-request.json", L"update.lock", L"update-stage.lock",
     L"progress.txt", L"progress-detail.txt", L"install.log", L"install.log.1", L"cinder.ico",
     // written beside a file and renamed over it: left behind when that was cut short
-    L"launcher.json.*.tmp", L"launcher-state.*.tmp", L"update.json.*.tmp", L"update-request.json.*.tmp",
-    L"install.json.*.tmp", L"install.ps1.*.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
-    L"launcher.json.broken*", L"install.json.broken*", L".log-????????????????????????????????"};
+    L"launcher.json.tmp", L"launcher.json.<mkstemp>.tmp", L"launcher-state.<mkstemp>.tmp", L"update.json.<mkstemp>.tmp",
+    L"update-request.json.tmp", L"update-request.json.<mkstemp>.tmp", L"update-request.json.<seconds>.<guid>.taking",
+    L"install.json.<mkstemp>.tmp", L"install.ps1.<mkstemp>.tmp", L"progress.txt.tmp", L"launcher.json.new", L"install.json.new",
+    L".log-<guid>",
+    // one that could not be read, kept beside the new one
+    L"launcher.json.broken", L"launcher.json.broken-<n>", L"install.json.broken", L"install.json.broken-<n>"};
 // What the runtime keeps there, removed with "purge": the same names as install.ps1's $CinderData. Anything
 // else stays, and the result names it: Cinder's folder also has things that are not Cinder's, like the key
 // a developer's PC signs patch maps with (map-signing, tools/mapkey.py).
 constexpr const wchar_t* kOurData[] = {
-    L"settings.json", L"settings.json.*", L"datastore.json", L"datastore.json.*", L"msglog.jsonl", L"msglog.jsonl.*",
-    L"notification-log.json", L"notification-log.json.*", L"health.json", L"errors.json", L"import-vencord.json",
-    L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.*", L"launcher.log", L"launcher.log.*", L"core.lock",
-    L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
+    L"settings.json", L"settings.json.tmp", L"datastore.json", L"datastore.json.tmp", L"datastore.json.bad-<seconds>",
+    L"msglog.jsonl", L"notification-log.json", L"notification-log.json.tmp", L"health.json", L"health.json.tmp", L"errors.json",
+    L"import-vencord.json", L"import-vencord.imported.json", L"vpcore.log", L"vpcore.log.1", L"launcher.log", L"launcher.log.1",
+    L"core.lock", L"vp-symbols.json", L"dev-page", L"userplugins", L"themes"};
 
-// name matches pattern, where "*" is any text. (Not Windows' own matching, which also looks at short names.)
+// Whether name is the one in pattern. (Not Windows' own matching, which also looks at short names.)
+// What changes in a name is exactly as Cinder writes it, so that no name somebody gave a file matches: <mkstemp> 8
+// characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time, <n> a number up to 999. The same rules as
+// install.ps1's Is-CinderName. (No file on Windows has a "<" in its name.)
 bool matches(const wchar_t* pattern, const wchar_t* name) {
-    if (*pattern == L'*') return matches(pattern + 1, name) || (*name && matches(pattern, name + 1));
-    if (!*pattern || !*name) return *pattern == *name;
-    return (*pattern == L'?' || towlower(*pattern) == towlower(*name)) && matches(pattern + 1, name + 1);
+    struct Part { const wchar_t *token, *chars; size_t min, max; };
+    static constexpr Part kParts[] = {{L"<mkstemp>", L"0123456789abcdefghijklmnopqrstuvwxyz_", 8, 8}, {L"<guid>", L"0123456789abcdef", 32, 32},
+                                      {L"<seconds>", L"0123456789", 10, 10}, {L"<n>", L"0123456789", 1, 3}};
+    for (; *pattern && *pattern != L'<'; pattern++, name++)
+        if (towlower(*pattern) != towlower(*name)) return false;
+    if (!*pattern) return !*name;
+    for (const Part& p : kParts) {
+        size_t len = wcslen(p.token), n = wcsspn(name, p.chars);
+        if (wcsncmp(pattern, p.token, len) != 0) continue;
+        return n >= p.min && n <= p.max && !(p.min != p.max && *name == L'0') && matches(pattern + len, name + n);
+    }
+    return false;
 }
 
 // The names in dir, without "." and "..".
@@ -588,7 +603,7 @@ std::vector<std::pair<std::wstring, bool>> entries(const std::wstring& dir) {   
 
 std::wstring path_leaf(const std::wstring& p) { return p.substr(p.find_last_of(L'\\') + 1); }
 
-// Deletes the files (not folders) in dir that match name, which may have "*" and "?". Returns those it could not, one per line.
+// Deletes the files (not folders) in dir that match name, as matches() has it. Returns those it could not, one per line.
 std::wstring delete_files(const std::wstring& dir, const std::wstring& name) {
     std::wstring stuck;
     for (const auto& [entry, folder] : entries(dir)) {

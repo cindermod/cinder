@@ -8,7 +8,7 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'App-Names', 'Files-In', 'Remove-App'
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link', 'Is-CinderName', 'App-Names', 'Files-In', 'Remove-App'
 foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
@@ -30,8 +30,8 @@ $id = 'cinder-uninstall-test-' + [Guid]::NewGuid().ToString('N').Substring(0, 8)
 $top = Join-Path ([IO.Path]::GetTempPath()) $id
 $reg = "HKCU:\Software\$id"
 $ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\Cinder.exe', 'builds\phoenix-2.0.7\Discord.exe', 'updates\0.15.0\staged.json',
-    'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.a1b2.tmp', 'update.lock',
-    'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.a1b2.tmp', 'progress.txt',
+    'launcher.json', 'launcher-state.json', 'watch.lock', 'launcher.lock', 'update.json', 'update.json.ab_d3fgh.tmp', 'update.lock',
+    'update-stage.lock', 'install.json', 'install.log', 'install.ps1', 'install.ps1.ab_d3fgh.tmp', 'progress.txt',
     '.log-0123456789abcdef0123456789abcdef')
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
 $never = @('.log-notes.txt', 'notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
@@ -91,6 +91,18 @@ function Entry { $e = Get-ItemProperty -LiteralPath $script:UninstallKey -ErrorA
 function Kept { return ((('app', 'builds', 'launcher.json', 'install.json', 'install.ps1') | Where-Object { Test-Path -LiteralPath (Join-Path $script:CinderHome $_) }) -join ' ') }
 function Values([string]$Key) { return (((Get-Item -LiteralPath "$reg\$Key").Property | Sort-Object) -join ', ') }
 try {
+    # names that Cinder puts something changing into, and the closest ones somebody could give a file
+    $hex = '0123456789abcdef0123456789abcdef'
+    $yes = 'launcher.json.tmp', 'launcher.json.ab_d3fgh.tmp', 'launcher-state.ab_d3fgh.tmp', "update-request.json.1700000000.$hex.taking", ".log-$hex",
+        'launcher.json.broken', 'install.json.broken-1', 'launcher.json.broken-999', 'LAUNCHER.json'
+    $no = 'launcher.json.mine.tmp', 'launcher.json.my-notes.tmp', 'launcher.json.AB_D3FGH.tmp', 'launcher.json.bak', 'launcher.json.broken-mine', 'launcher.json.broken-0',
+        'launcher.json.broken-1000', 'launcher.json.broken.txt', 'update-request.json.mine.taking', '.log-notes.txt', ".log-$hex.txt", ".log-${hex}0", 'my launcher.json'
+    Check 'the names of Cinder''s files' (($yes | Where-Object { -not (Is-CinderName $_ $CinderFiles) }) -join ' ') ''
+    Check 'no name of somebody else''s' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
+    $yes = 'settings.json', 'settings.json.tmp', 'datastore.json.bad-1700000000', 'vpcore.log.1', 'launcher.log.1'
+    $no = 'settings.json.bak', 'settings.json.mine', 'datastore.json.bad-mine', 'datastore.json.bad-17000000001', 'msglog.jsonl.mine', 'vpcore.log.mine', 'vpcore.log.10'
+    Check 'the names of the settings' (($yes | Where-Object { -not (Is-CinderName $_ $CinderData) }) -join ' ') ''
+    Check 'and no copy somebody made of them' (($no | Where-Object { Is-CinderName $_ ($CinderFiles + $CinderData) }) -join ' ') ''
     Run 'stable' $false
     Check 'the settings, the log and what is not this Cinder stay' (Left) '.log-notes.txt canary datastore.json launcher.log map-signing notes.txt ptb settings.json takeover themes userplugins'
     Check 'its own sign-in entries go, others stay' "$(Values 'Run') | $(Values 'RunOnce')" 'Cinder PTB, Other | CinderUpdate-ptb, Other'

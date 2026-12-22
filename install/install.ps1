@@ -1956,16 +1956,29 @@ $CinderFiles = 'launcher.json', 'launcher-state.json', 'launcher-state.json.lock
     'update.json', 'update.json.lock', 'update-request.json', 'update.lock', 'update-stage.lock',
     'progress.txt', 'progress-detail.txt', 'install.log', 'install.log.1', 'cinder.ico',
     # written beside a file and renamed over it: left behind when that was cut short
-    'launcher.json.*.tmp', 'launcher-state.*.tmp', 'update.json.*.tmp', 'update-request.json.*.tmp',
-    'install.json.*.tmp', 'install.ps1.*.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
-    'launcher.json.broken*', 'install.json.broken*', '.log-????????????????????????????????'
+    'launcher.json.tmp', 'launcher.json.<mkstemp>.tmp', 'launcher-state.<mkstemp>.tmp', 'update.json.<mkstemp>.tmp',
+    'update-request.json.tmp', 'update-request.json.<mkstemp>.tmp', 'update-request.json.<seconds>.<guid>.taking',
+    'install.json.<mkstemp>.tmp', 'install.ps1.<mkstemp>.tmp', 'progress.txt.tmp', 'launcher.json.new', 'install.json.new',
+    '.log-<guid>',
+    # one that could not be read, kept beside the new one
+    'launcher.json.broken', 'launcher.json.broken-<n>', 'install.json.broken', 'install.json.broken-<n>'
 # What the runtime keeps there, removed with -Purge (as patcher/linux.py's DATA_NAMES). Anything else stays,
 # and the message names it: Cinder's folder also has things that are not Cinder's, like the key a developer's
 # PC signs patch maps with (map-signing, tools/mapkey.py).
-$CinderData = 'settings.json', 'settings.json.*', 'datastore.json', 'datastore.json.*', 'msglog.jsonl', 'msglog.jsonl.*',
-    'notification-log.json', 'notification-log.json.*', 'health.json', 'errors.json', 'import-vencord.json',
-    'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.*', 'launcher.log', 'launcher.log.*', 'core.lock',
-    'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
+$CinderData = 'settings.json', 'settings.json.tmp', 'datastore.json', 'datastore.json.tmp', 'datastore.json.bad-<seconds>',
+    'msglog.jsonl', 'notification-log.json', 'notification-log.json.tmp', 'health.json', 'health.json.tmp', 'errors.json',
+    'import-vencord.json', 'import-vencord.imported.json', 'vpcore.log', 'vpcore.log.1', 'launcher.log', 'launcher.log.1',
+    'core.lock', 'vp-symbols.json', 'dev-page', 'userplugins', 'themes'
+# Whether this is one of these names. What changes in a name is exactly as Cinder writes it, so that no name somebody
+# gave a file matches: <mkstemp> 8 characters (Python's tempfile), <guid> 32 hex digits, <seconds> a unix time,
+# <n> a number up to 999. The same rules as CinderInstaller.exe's matches().
+function Is-CinderName([string]$Name, [string[]]$Names) {
+    foreach ($n in $Names) {
+        $r = [regex]::Escape($n).Replace('<mkstemp>', '(?-i:[0-9a-z_]{8})').Replace('<guid>', '(?-i:[0-9a-f]{32})').Replace('<seconds>', '[0-9]{10}').Replace('<n>', '[1-9][0-9]{0,2}')
+        if ($Name -match "\A$r\z") { return $true }
+    }
+    return $false
+}
 $script:StayedBehind = ''
 $script:StayedInPhoenix = ''
 $script:StayedInApp = ''
@@ -2034,7 +2047,7 @@ function Remove-Cinder {
         if (Test-Path -LiteralPath $p -PathType Container) { Act "remove $p" { Remove-Item -LiteralPath $p -Recurse -Force } }
     }
     foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force -File -ErrorAction SilentlyContinue)) {
-        if (-not ($CinderFiles | Where-Object { $e.Name -like $_ })) { continue }
+        if (-not (Is-CinderName $e.Name $CinderFiles)) { continue }
         Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Force }
     }
     $bk = Join-Path $script:CinderHome 'takeover'
@@ -2042,7 +2055,7 @@ function Remove-Cinder {
     if (-not $DryRun -and (Test-Path -LiteralPath $bk)) { $script:StayedBehind = 'takeover' }
     if ($Purge -and (Test-Path -LiteralPath $script:CinderHome)) {
         foreach ($e in @(Get-ChildItem -LiteralPath $script:CinderHome -Force)) {
-            if (-not ($CinderData | Where-Object { $e.Name -like $_ })) { continue }
+            if (-not (Is-CinderName $e.Name $CinderData)) { continue }
             # (a folder called settings.json, or a file called themes, is somebody else's)
             if ($e.PSIsContainer -ne ($e.Name -in 'userplugins', 'themes')) { continue }
             Act "remove $($e.FullName)" { Remove-Item -LiteralPath $e.FullName -Recurse -Force }

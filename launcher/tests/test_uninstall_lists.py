@@ -25,6 +25,27 @@ def cpp_list(name):
     return re.findall(r'L"([^"]+)"', code(re.search(rf"\b{name}\[\] = \{{(.+?)\}};", CPP, re.S)[1], "//"))
 
 
+# what changes in a name: (as the lists have it, as a regular expression, an example)
+PARTS = (("<mkstemp>", "[0-9a-z_]{8}", "ab_d3fgh"), ("<guid>", "[0-9a-f]{32}", "0123456789abcdef" * 2),
+         ("<seconds>", "[0-9]{10}", "1700000000"), ("<n>", "[1-9][0-9]{0,2}", "12"))
+
+
+def is_name(name, names):
+    for n in names:
+        r = re.escape(n)
+        for part, expression, _ in PARTS:
+            r = r.replace(re.escape(part), expression)
+        if re.fullmatch(r, name, re.A):
+            return True
+    return False
+
+
+def example(name):
+    for part, _, one in PARTS:
+        name = name.replace(part, one)
+    return name
+
+
 FILES, DIRS, DATA = ps_list("CinderFiles"), ps_list("CinderDirs"), ps_list("CinderData")
 APPS, APP_FILES = ps_list("CinderApps"), ps_list("CinderAppFiles")
 
@@ -35,11 +56,20 @@ def test_both_uninstallers_remove_the_same():
     assert APPS == cpp_list("kOurApps") and "app" in APPS and not set(APPS) & set(DIRS)
     assert APP_FILES == cpp_list("kAppFiles") and APP_FILES[-1] == "cinder-files.txt"   # last: a second try needs it
     assert len(DATA) > 15 and sorted(DATA) == sorted(cpp_list("kOurData"))
-    linux = (ROOT / "patcher/linux.py").read_text(encoding="utf-8")
-    if "\nDATA_NAMES = (" in linux:   # the runtime's own files have the same names everywhere
-        lists = linux[linux.index("\nOURS_FILES = "):]
-        lists = lists[:lists.index("\ndef ")]
-        assert set(DATA) <= set(re.findall(r'"([^"\n]+)"', lists)), set(DATA) - set(re.findall(r'"([^"\n]+)"', lists))
+    sys.path.insert(0, str(ROOT / "patcher"))
+    import linux
+    if hasattr(linux, "DATA_NAMES"):   # the runtime's own files have the same names everywhere
+        names = [*linux.OURS_FILES, *linux.DATA_NAMES, *linux.DATA_FOLDERS]
+        assert [n for n in DATA if not any(fnmatch.fnmatchcase(example(n), p) for p in names)] == []
+
+
+def test_no_name_in_the_lists_takes_any_text():
+    assert [n for n in FILES + DIRS + DATA if re.search(r"[*?\[\]]", example(n)) or "<" in example(n)] == []
+    # both programs know the same parts, with the same characters
+    ps = PS[PS.index("function Is-CinderName("):]
+    cpp = CPP[CPP.index("bool matches("):]
+    for part, expression, _ in PARTS:
+        assert f"'{part}'" in ps[:ps.index("\n}\n")] and expression in ps[:ps.index("\n}\n")] and f'L"{part}"' in cpp[:cpp.index("\n}\n")]
 
 
 def test_the_name_of_a_file_never_deletes_a_folder():
@@ -85,7 +115,7 @@ def test_the_uninstall_entry_goes_last():
 
 
 def gone(name, purge=False):
-    return any(fnmatch.fnmatchcase(name, p) for p in [*FILES, *DIRS, *APPS, "install.json", "install.ps1", *(DATA if purge else ())])
+    return is_name(name, [*FILES, *DIRS, *APPS, "install.json", "install.ps1", *(DATA if purge else ())])
 
 
 def test_every_file_of_the_updater_and_launcher_is_removed():
@@ -93,8 +123,9 @@ def test_every_file_of_the_updater_and_launcher_is_removed():
     names = {os.path.basename(v) for k, v in vars(paths).items() if k != "home"}
     src = "".join((ROOT / "launcher" / f).read_text(encoding="utf-8") for f in ("updater.py", "cinder.py"))
     names |= set(re.findall(r'join\((?:CINDER_HOME|paths\.home|os\.path\.dirname\(STATE_PATH\)), "([^"]+)"\)', src))
-    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.failed", "update.json.a1b2.tmp",
-              "launcher-state.a1b2.tmp", "install.ps1.a1b2.tmp", "progress.txt.tmp"}
+    names |= {"update.json.lock", "launcher-state.json.lock", "app.new", "app.failed", "update.json.ab_d3fgh.tmp",
+              "launcher-state.ab_d3fgh.tmp", "install.ps1.ab_d3fgh.tmp", "progress.txt.tmp",
+              example("update-request.json.<seconds>.<guid>.taking")}
     assert len(names) > 20
     assert [n for n in sorted(names) if not gone(n)] == ["launcher.log"]   # kept without "purge"
 
@@ -110,6 +141,7 @@ def test_what_belongs_to_the_user_is_never_matched():
     for n in ("settings.json", "settings.json.bak", "datastore.json", "plugins", "themes", "vpcore.log", "launcher.log",
               "launcher.log.1", "ptb", "canary", "phoenix", "map-signing", "update.txt", "install.tmp", "my update.json"):
         assert not gone(n), n
-    for n in ("map-signing", "ptb", "canary", "phoenix", "notes.txt", "my settings.json", "settings.json2", "takeover"):
+    for n in ("map-signing", "ptb", "canary", "phoenix", "notes.txt", "my settings.json", "settings.json2", "takeover",
+              "settings.json.bak", "launcher.json.mine.tmp", "launcher.json.broken-mine", "launcher.json.broken-1000", "vpcore.log.10", "datastore.json.bad-mine"):
         assert not gone(n, purge=True), n
-    assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.bak", "userplugins", "themes", "vpcore.log", "launcher.log.1"))
+    assert all(gone(n, purge=True) for n in ("settings.json", "settings.json.tmp", "userplugins", "themes", "vpcore.log", "launcher.log.1"))
