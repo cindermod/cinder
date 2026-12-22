@@ -318,11 +318,29 @@ A map is a snapshot of what the finders knew when it was made. When a later Cind
 - **An older map never replaces a newer one.** `mapapply.supersedes`: a map takes another's place only if its `made` isn't earlier, it doesn't lack a symbol the other's finders looked for, and it is better in one of the two. Without `made` in either map, the one whose finders looked for more wins.
 - **What this doesn't see:**
   - A **field** finder that is new. Maps don't record the fields that weren't found, so a missing field can't be told from an unknown one. When a release adds a field for a plugin and no symbol, rebuild the maps by hand.
-  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update.
+  - A **better finder** for a symbol in `missing`. The map isn't stale, so nobody looks in the background, but a rebuilt map is newer and is taken at the next Cinder or Discord update. The check [before a release](#before-a-release) does see it, and a new field too.
 
 To see which published maps to rebuild, run `mappipeline.py stale <tree>`; the job writes the same list to `last-run.json`. How to rebuild one is in [map-schedule.md](map-schedule.md#rebuilding-stale-maps).
 
-Tests: `patcher/tests/test_stale_maps.py`.
+### Before a release
+
+A release must not go out while its maps are behind its finders: its new features would stay off for everybody. `tools/release.py --draft` therefore reads the published maps and stops when one is behind (`tools/mapbehind.py`). Both ways to be behind count: a symbol the map's finders never looked for, and finders that got better, which only a new scan shows.
+
+1. Make the maps again from the release's commit, for the builds below: `mappipeline.py build` or `fetch`, into a new folder. `finders.txt` in that folder says which finders made each map. Maps made by another commit's finders don't count, unless the finders are the same.
+2. `python tools/release.py --dist DIST --maps https://cinder.inimi.dev/maps --new-maps <that folder>` compares them with the published ones.
+3. A map that says the same stays as it is, with its signature. Each one that differs is signed and published first, then the release.
+
+| Map | Behind, or not there |
+| --- | --- |
+| The newest stable build, for every system the release has a file for | no draft |
+| The newest PTB build of those systems | no draft, unless `--allow-ptb-behind` is given |
+| Canary, and systems the release has no file for | only a note |
+
+On Linux, stable can be the same program as an earlier PTB and use its map. Without a map of its own, the newest PTB map up to the stable build of the other systems counts as stable's. The check knows only builds that have a map. It can't tell that Discord has released a newer one since.
+
+Any change to a finder file asks for a new scan, also one that changes nothing in the maps. If a map can't be read from the server, there is no draft either.
+
+Tests: `patcher/tests/test_stale_maps.py`, `tools/test_mapbehind.py`.
 
 ## Hosted maps
 
