@@ -455,6 +455,40 @@ final class RuntimeTests: XCTestCase {
         XCTAssertEqual(Bundled.info.plugins.first { $0.name == "AnonymiseFileNames" }?.protectsLine, "Protects: file names")
     }
 
+    /// In Discord's Phoenix client nothing is held back, so nothing may say that it is.
+    @MainActor func testNothingIsProtectedInPhoenix() async throws {
+        let store = try defaults(), runtime = CinderRuntime(defaults: store), host = runtime.host
+        func find(_ name: String) throws -> Bundled.Plugin { try XCTUnwrap(Bundled.info.plugins.first { $0.name == name }) }
+        let nothing = "Doesn’t protect anything in this version of Discord yet."
+        let names = try find("AnonymiseFileNames"), typing = try find("SilentTyping"), always = try find("NoTrack"), other = try find("TextReplace")
+        runtime.refresh()
+        for _ in 0..<200 where runtime.status.isEmpty { try await Task.sleep(nanoseconds: 50_000_000) }
+        XCTAssertFalse(runtime.isAvailable(names))
+        XCTAssertNil(runtime.protectionLine(names), "off")
+        XCTAssertFalse(runtime.isTheUsers(names))
+        runtime.setOn("AnonymiseFileNames", true)
+        XCTAssertEqual(runtime.protectionLine(names)?.hasSuffix("isn’t sent without asking you."), true, "React Native asks")
+        XCTAssertEqual(host.untold, [], "it is held there")
+
+        host.isPhoenix = true
+        for plugin in Bundled.info.plugins where plugin.protects != nil {
+            XCTAssertEqual(runtime.protectionLine(plugin), nothing, plugin.name)
+            XCTAssertTrue(runtime.isTheUsers(plugin), plugin.name)
+        }
+        XCTAssertNil(runtime.protectionLine(other))
+        XCTAssertFalse(host.protectsNothing(other))
+        // The one that is always on isn't the user's choice. Each other one is told about once.
+        XCTAssertTrue(host.isOn(always.name))
+        XCTAssertEqual(host.untold, ["AnonymiseFileNames"])
+        host.told(host.untold)
+        XCTAssertEqual(host.untold, [])
+        runtime.setOn(typing.name, true)
+        XCTAssertEqual(host.untold, ["SilentTyping"])
+        XCTAssertEqual(CinderHost(defaults: store).untold, [], "not before the client is known")
+        host.told(["SilentTyping"])
+        XCTAssertEqual(host.untold, [])
+    }
+
     @MainActor func testDrafts() async throws {
         let store = try defaults(), runtime = CinderRuntime(defaults: store)
         XCTAssertFalse(runtime.welcomeSeen)

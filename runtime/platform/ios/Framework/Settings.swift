@@ -90,7 +90,7 @@ public struct CinderSettings: View {
                             HStack {
                                 Text(plugin.name)
                                 Spacer()
-                                if runtime.isAvailable(plugin), runtime.isOn(plugin) { Text("On").foregroundStyle(.orange) }
+                                if runtime.isAvailable(plugin), runtime.isOn(plugin), !runtime.host.protectsNothing(plugin) { Text("On").foregroundStyle(.orange) }
                             }
                             Text(plugin.description).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
                         }
@@ -107,21 +107,26 @@ struct PluginPage: View {
     let plugin: Bundled.Plugin
 
     private var available: Bool { runtime.isAvailable(plugin) }
-    /// On, but it can't work here. What it protects is held back all the same, so the switch must say so and work.
-    private var holds: Bool { !available && plugin.protects != nil && runtime.host.isOn(plugin.name) }
+    private var isTheUsers: Bool { runtime.isTheUsers(plugin) }
+    @State private var warns = false
 
     var body: some View {
         Form {
             Section {
-                Toggle("Use this plugin", isOn: Binding(get: { holds || available && runtime.isOn(plugin) }, set: { runtime.setOn(plugin.name, $0) }))
-                    .disabled(!available && !holds || plugin.required && runtime.crashLine(plugin.name) == nil)
+                Toggle("Use this plugin", isOn: Binding(get: { isTheUsers ? runtime.host.isOn(plugin.name) : available && runtime.isOn(plugin) }, set: { on in
+                    runtime.setOn(plugin.name, on)
+                    guard on, runtime.host.protectsNothing(plugin) else { return }
+                    runtime.host.told([plugin.name])
+                    warns = true
+                }))
+                    .disabled(!available && !isTheUsers || plugin.required && runtime.crashLine(plugin.name) == nil)
                     .accessibilityIdentifier("enabled")
             } header: { Text(plugin.description).textCase(nil).font(.subheadline) } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     if let line = runtime.crashLine(plugin.name) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("crashLine") }
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
-                    if holds { Text("It is on, but it can’t work right now. What it protects isn’t sent without asking you.").foregroundStyle(.orange).accessibilityIdentifier("holds") }
-                    if let line = plugin.protectsLine { Text(line).accessibilityIdentifier("protects") }
+                    if let line = runtime.protectionLine(plugin) { Text(line).foregroundStyle(.orange).accessibilityIdentifier("protection") }
+                    if !runtime.host.protectsNothing(plugin), let line = plugin.protectsLine { Text(line).accessibilityIdentifier("protects") }
                     if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
                     if available, plugin.keeps == true {
                         Text("Switching it off keeps what it has saved. “Reset Cinder”, at the end of Cinder’s settings, deletes that.").accessibilityIdentifier("keeps")
@@ -138,6 +143,9 @@ struct PluginPage: View {
         }
         .navigationTitle(plugin.name)
         .navigationBarTitleDisplayMode(.inline)
+        .alert("Not protected", isPresented: $warns) { Button("OK", role: .cancel) {} } message: {
+            Text("\(plugin.name) doesn’t protect anything in this version of Discord yet. What it is there to hide still goes out.")
+        }
         .onAppear { if available { runtime.open(plugin.name, true) } }
         .onDisappear { runtime.open(plugin.name, false) }
     }
