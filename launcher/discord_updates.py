@@ -9,7 +9,8 @@ it ends: nobody is left on an old Discord because of a Cinder that isn't there a
 
 What is remembered (launcher-state.json "discord_update"): "checked", when the feed last answered;
 "build", the newest build it named; "supported" and "looked", whether a signed map for it exists and
-when that was asked; "noted" and "ready", what cinder.note_without_cinder said; "choice" and "at",
+when that was asked; "last" and "noted", the last build that was patched and the last one that cinder.note_without_cinder
+spoke about; "choice" and "at",
 what the user chose for that build and when; "asked" and "shown", when the question was first and last
 shown. decide() is the whole policy.
 """
@@ -144,7 +145,7 @@ def found(st, build, supported, now):
     """st after the feed answered. supported: None when no map was looked for this time. A newer build
     starts from nothing, whatever was chosen for the last one."""
     if st.get("build") != build:
-        st = {k: st[k] for k in ("noted", "ready") if k in st}
+        st = {k: st[k] for k in ("noted", "last") if k in st}
     st = {**st, "checked": int(now), "build": build}
     return st if supported is None else {**st, "supported": bool(supported), "looked": int(now)}
 

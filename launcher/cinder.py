@@ -1056,6 +1056,8 @@ def launch_once(a):
                 start_stock(src, a, "--stock")
             else:
                 start_stock(src, a, f"Cinder is paused for Discord {ver} until a Cinder release supports it", tell=True)
+        elif in_place and is_paused(cfg, name):     # Discord's own shortcut has to open it without Cinder too
+            return updater.EXIT_BUSY if discord_open(a.source) else in_place_exit(settle(in_place_build(src, a).make_stock)[0])
         return 0
     if in_place and not a.gate_only:
         return launch_in_place(a, src)
@@ -1343,7 +1345,7 @@ def watch(a):
                 cfg = load_config()
                 name = pick_build(a.source, cfg)
             current = name   # the update check wants it even while Cinder is paused for it
-            if name and is_paused(cfg, name):
+            if name and is_paused(cfg, name) and not in_place_on(a.source, cfg):
                 name = None
             if name:
                 phash = buildinfo.patcher_hash()
@@ -1405,13 +1407,15 @@ def needs_build(a, cfg, name):
     """None when Discord build `name` is ready to start with Cinder, else why not."""
     src = os.path.join(a.source, name)
     if in_place_on(a.source, cfg):
+        if is_paused(cfg, name):
+            return "paused: Discord's own files must go back" if in_place_build(src, a).maybe_changed() else None
         if not os.path.isfile(a.runtime):
             log.error("watch: %s is missing", a.runtime)
             return None     # nothing to patch with; the update round goes on, and can bring it back
         build, runtime_sha = in_place_build(src, a), buildinfo.sha256_file(a.runtime)
         if gave_up_on_cinder(in_place_crash_key(src, runtime_sha)) or build.held():
             return None if build.known_stock() else "Discord's own files must go back"
-        return None if build.current(runtime_sha) else "not patched in place yet"
+        return None if build.current(runtime_sha) else NOT_PATCHED
     return check_build(os.path.join(a.out, name), src, runtime=a.runtime, app_access=config_app_access(cfg),
                        patcher_hash=buildinfo.patcher_hash())
 
@@ -1876,17 +1880,25 @@ def running_build(a):
     return None
 
 
+NOT_PATCHED = "not patched in place yet"
+
+
 def note_without_cinder(a, name, reason):
     """Discord updated itself and was opened before Cinder could get the new build ready: said once per
-    build, and once more when it is ready."""
-    st = load_state()["discord_update"]
-    if reason and st.get("noted") != name and running_build(a) == name:
-        update_discord_state(lambda st: {**st, "noted": name, "ready": False})
-        say(f"Discord was updated to {name.removeprefix('phoenix-')} and runs without Cinder for now.\n\n"
-            "Cinder gets it ready the next time you close Discord, and tells you when it's done.")
-    elif not reason and st.get("noted") == name and not st.get("ready"):
-        update_discord_state(lambda st: {**st, "ready": True})
-        say(f"Discord {name.removeprefix('phoenix-')} is ready: it opens with Cinder again.")
+    build, and once more when it is ready. reason: needs_build's."""
+    st, number = load_state()["discord_update"], name.removeprefix("phoenix-")
+    if reason is None:
+        if st.get("last") != name:
+            update_discord_state(lambda st: {**st, "last": name})
+            if st.get("noted") == name:
+                say(f"Discord {number} is ready: it opens with Cinder again.")
+    # (without a "last" one this is the first build that Cinder patches in place, and no update)
+    elif reason == NOT_PATCHED and st.get("last") not in (None, name) and st.get("noted") != name and running_build(a) == name:
+        update_discord_state(lambda st: {**st, "noted": name})
+        there = in_place_build(os.path.join(a.source, name), a).signed_map()[0] is not None
+        say(f"Discord was updated to {number} and runs without Cinder for now.\n\n"
+            + ("Cinder gets it ready the next time you close Discord, and tells you when it's done." if there else
+               "Cinder doesn't support this version yet. It comes back by itself as soon as it does, and tells you."))
 
 
 def _diagnostic_options(options):

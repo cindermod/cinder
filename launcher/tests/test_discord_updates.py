@@ -304,17 +304,27 @@ def test_a_new_build_is_patched_as_soon_as_discord_is_closed(w):
     assert cinder.idle(60, lambda: True, step=0.01) == "discord"
 
 
-def test_a_session_without_cinder_is_said_once(w, monkeypatch):
+@pytest.mark.parametrize("there_is_a_map", [True, False])
+def test_a_session_without_cinder_is_said_once(w, monkeypatch, there_is_a_map):
     said = []
     monkeypatch.setattr(cinder, "say", said.append)
     a = cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime])
     note = lambda reason: cinder.note_without_cinder(a, BUILD, reason)
-    note("not patched in place yet")
+    w.procs = {1: exe_of(w)}
+    note(cinder.NOT_PATCHED)
+    assert said == []                                           # just switched to in place: that is no update
+    cinder.update_state(lambda st: st.__setitem__("discord_update", {"last": "phoenix-2.0.101652"}))
+    w.procs = {}
+    note(cinder.NOT_PATCHED)
     assert said == []                                           # Discord isn't open
     w.procs = {1: exe_of(w)}
-    note("not patched in place yet")
-    note("not patched in place yet")
+    note("Discord's own files must go back")
+    assert said == []                                           # paused, or left alone on purpose
+    w.maps = w.maps if there_is_a_map else []
+    note(cinder.NOT_PATCHED)
+    note(cinder.NOT_PATCHED)
     assert len(said) == 1 and "runs without Cinder for now" in said[0]
+    assert ("next time you close Discord" in said[0]) == there_is_a_map != ("doesn't support this version yet" in said[0])
     note(None)
     note(None)
     assert len(said) == 2 and "opens with Cinder again" in said[1]

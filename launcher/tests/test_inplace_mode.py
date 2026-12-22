@@ -1026,6 +1026,32 @@ def test_what_is_written_is_on_the_disk_before_it_gets_its_name(w, monkeypatch):
     assert order == ["disk", "x.json", "disk", "y.json"]
 
 
+def test_a_paused_build_goes_back_to_stock_by_itself(w, monkeypatch):
+    """Paused is paused, also for a click on Discord's own shortcut."""
+    class Stop(Exception):
+        pass
+    calls = []
+
+    def idle(*_):
+        if len(calls) > 3:
+            raise Stop
+        calls.append(None)
+    w.run()
+    w.config(in_place=True, paused="2.0.101989")
+    monkeypatch.setattr(cinder, "idle", idle)
+    monkeypatch.setattr(cinder.subprocess, "call", lambda cmd, **k: calls.append(1) or w.run("--build-only"))
+    monkeypatch.setattr(cinder, "refresh_map", lambda *a: None)
+    w.procs = {1: exe_of(w)}
+    a = cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    with pytest.raises(Stop):
+        cinder.watch(a)
+    assert w.kind() == "patched" and 1 not in calls             # Discord is open: nothing is touched
+    w.procs, calls[:] = {}, []
+    with pytest.raises(Stop):
+        cinder.watch(a)
+    assert w.kind() == "stock" and calls.count(1) == 1          # once, not in every round
+
+
 # --- found in the review of 601c81c9
 
 @pytest.mark.parametrize("lost", ["the record", "all but the second copy of it"])
