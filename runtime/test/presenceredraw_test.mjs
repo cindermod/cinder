@@ -41,5 +41,12 @@ check("only the activity changed", after(() => presence("5", "online", { activit
 check("only the device changed", after(() => presence("5", "online", { activities: [{ name: "a game", type: 0 }], client_status: { mobile: "online" } })), [1, 1]);
 check("many at once: drawn once", after(() => { for (let i = 0; i < 50; i++) presence(String(100 + i), "online"); }), [1, 1]);
 check("the store has the last one", [PresenceStore.getStatus("5"), PresenceStore.getClientStatus("5"), PresenceStore.getActivities("5")], ["online", { mobile: "online" }, [{ name: "a game", type: 0 }]]);
+// A presence that came another way is told with the next presence event, also when that one says the same.
+const list = status => C.flux("GUILD_MEMBER_LIST_UPDATE", JSON.stringify({ op: 0, t: "GUILD_MEMBER_LIST_UPDATE", d: { guild_id: "1", ops: [{ op: "SYNC", items: [{ member: {
+    user: { id: "7", username: "seven" }, roles: [], presence: { status, activities: [], client_status: { desktop: status } } } }] }] } }));
+presence("7", "online"); after(() => { });
+check("changed by the member list: not told by itself", after(() => list("idle")), [0, 0]);
+check("but with the next event, though that has nothing new", after(() => presence("7", "idle")), [1, 1]);
+check("once", after(() => presence("7", "idle")), [0, 0]);
 check("your own sessions always count", after(() => C.flux("SESSIONS_REPLACE", JSON.stringify({ op: 0, t: "SESSIONS_REPLACE", d: [] }))), [1, 1]);
 done();

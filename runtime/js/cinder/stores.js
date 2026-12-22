@@ -189,7 +189,10 @@ function* putGuildSteps(g) {
 // would otherwise wait for a hover or click). At most once per 300 ms, and drawing again only while a
 // plugin decorates rows: with many servers somebody's presence changes all the time.
 let presenceTimer = 0;
+// A presence isn't as it was last told: they also come with servers and member lists, which tell nobody.
+let presencesStale = false;
 function presencesChanged() {
+    presencesStale = false;
     if (presenceTimer) return;
     presenceTimer = setTimeout(() => {
         presenceTimer = 0;
@@ -202,10 +205,12 @@ function presencesChanged() {
 function putPresence(p) {
     const uid = p?.user?.id ?? p?.user_id;
     if (!uid) return;
+    const names = namesVersion;
     if (p.user?.username) putUser(p.user);
+    if (names !== namesVersion) presencesStale = true;
     const old = presences.get(uid), now = { status: p.status, activities: p.activities ?? [], clientStatus: p.client_status ?? {} };
     presences.set(uid, now);
-    return !old || JSON.stringify(old) !== JSON.stringify(now);
+    if (!old || JSON.stringify(old) !== JSON.stringify(now)) presencesStale = true;
 }
 
 function putMessage(m) {
@@ -631,7 +636,7 @@ const handlers = {
     },
     USER_UPDATE(d) { const u = putUser(d); if (u?.id === me?.id) me = u; },
     // Discord sends one per server you share with the user: the same news several times.
-    PRESENCE_UPDATE(d) { if (putPresence(d)) presencesChanged(); },
+    PRESENCE_UPDATE(d) { putPresence(d); if (presencesStale) presencesChanged(); },
     SESSIONS_REPLACE(d) { putSessions(d); presencesChanged(); },
     RELATIONSHIP_ADD(d) { if (d.user) putUser(d.user); setRelationship(d); },
     RELATIONSHIP_UPDATE: setRelationship,
