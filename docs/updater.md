@@ -10,7 +10,7 @@ The rule everything below follows: **when Cinder cannot run, Discord still start
 Cinder, and the user is told why and when Cinder will try again.** A failure is never silent and
 never a dead shortcut.
 
-## Where things stand (20 December 2026)
+## Where things stand (22 December 2026)
 
 What works on main:
 
@@ -18,9 +18,9 @@ What works on main:
   on every start; Linux: the launcher's stamp; macOS: the launcher) and patched or rescanned
   before it is used. Cinder's copies never update themselves ("updater: selected none") and
   Discord's own install is never written to (`docs/discord-updates.md`).
-- A Discord build no Cinder release lists in `compat.json` goes through the update gate
-  (`install.ps1 -CheckUpdate -Gui` / `install.sh --check-update --gui`): pause Cinder until a
-  release supports it, skip the Discord update, or uninstall (`docs/install.md`).
+- For an unlisted Discord build, the installer follows the platform’s compatibility policy.
+  It can try the build or offer [three choices](install.md#after-a-discord-update) when the
+  build is unsupported. You can pause Cinder, skip the Discord update or uninstall Cinder.
 - A build the patcher cannot finish is not started: Windows asks whether to start stock Discord;
   Linux (#86) starts Discord without Cinder and says so with a notification; macOS asks.
 - On a build Cinder has not checked, subsystems whose struct offsets are not verified stay off
@@ -51,17 +51,13 @@ What works on main:
 
 What is still missing (see "Work plan"):
 
-1. **Linux: no crash-loop fallback.** The launcher `exec`s Phoenix, so a runtime that makes a new
-   build crash at start crashes every start. A failed scan starts Discord without Cinder but is
-   run again at the next start (no memo), and stock Discord started that way keeps `discord://`.
-   Branch `feat/linux-crash-fallback`.
-2. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
-   installs a newer release only when a new Discord build arrives (before Discord starts),
+1. **Linux: no self-update.** Only `install.sh --update` by hand; `install.sh --check-update`
+   offers a newer release only when a new Discord build arrives (before Discord starts),
    without modes or rollback (`copy_app` removes `app.old` at once). Branch
-   `feat/linux-self-update`.
-3. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 2.
-   Branch `feat/linux-updater-page`.
-4. **macOS**: none of 1-3 yet (paused).
+   `feat/linux-self-update` (#206).
+2. **Linux: no Updater page** (`updater_native.cpp` says `supported: false` off Windows). Needs 1.
+   Branch `feat/linux-updater-page` (#207).
+3. **macOS**: no crash-loop fallback, self-update or Updater page yet (paused).
 
 ## The release manifest and channels
 
@@ -153,13 +149,14 @@ notice and the Updater page, and by `cinder --status` on Linux:
 - `checked_at`: the last check as a Unix time (the interval and the page's "stale" test use it).
 - `wanted`: the user asked for this release (the Updater page, or the watcher's question while
   Cinder is paused); in `notify` mode nothing is downloaded or installed without it.
-- `wanted_for`: what a yes to the watcher's question was for: `{"version", "build", "discord"}`.
-  While Cinder is paused for the installed Discord build (notify mode), `wanted` counts only when
-  this matches the release found and the Discord build; a wish without it (left by an older
-  Cinder) or for another release or build is dropped and the user is asked again. A scoped wish
-  is checked the same way in notify mode after the pause no longer matches (Discord moved on to
-  another build while the question was open); the Updater page's unscoped wish outside a pause is
-  unchanged. A stage counts only for the exact build `latest_build` names (at the check, the
+- `wanted_for`: what a yes was for: `{"version", "build"}` from the Updater page and its notices
+  (the release they showed), `{"version", "build", "discord"}` from the watcher's question. In
+  notify mode `wanted` counts only while this matches the release `update.json` names, exactly
+  its build (and the Discord build when it names one; while Cinder is paused for the installed
+  Discord build, a yes must name it). It is tested after every check, and a yes from this round's
+  request after that round's check (the first one, too). A wish without it (left by an older
+  Cinder) or for another release or build is dropped: the page shows the new offer and the user
+  asks again (or is asked again, while paused). A stage counts only for the exact build `latest_build` names (at the check, the
   ready test and the hand-off); a stage of another build of the same version is staged again.
 - `asked`: what the watcher last asked about while paused, in the same shape (one question per
   release, build and Discord build, also when the answer was no).
@@ -198,20 +195,25 @@ happens next depends on why it failed:
   the release is given up for that Discord build with `last.result` `not-installed` (it never got
   in, so the page does not say it could not patch Discord).
 
-**Modes** (`launcher.json` `updates`, set by the installer and the Updater page):
-`notify` (default until releases are signed: check every 6 hours and tell, install on request.
-When Cinder is paused for the installed Discord build, stock Discord has no Updater page, so the
-watcher asks in a window, once per release that supports the build; Yes is an `install` request
-naming that release (version and build) and Discord build, and counts only for them; No leaves
-Cinder paused. Until the release manifest is signed nothing installs without a yes;
-TODO: relax this once `manifest.json.sig` is verified), `auto` (check, download, install when
-Discord with Cinder is not running), `off` (no checks on its own and nothing installed; a `check`
-request from the page is still answered, `install` and `restart` are ignored; `-Update` still
-works).
+**Windows update settings** (`updates` in `launcher.json`)
+
+- **Notify** (`notify`, default) checks about every six hours. In **Plugins → Updater**,
+  **Check for Updates** looks for a release. **Update now** approves the displayed version
+  and build for download. Once ready, close Discord with Cinder or choose **Restart** to install.
+  While Cinder is paused, regular Discord has no Updater page. A separate window asks
+  **Install Cinder [version] now?** A **Yes** applies only to the displayed release, its build
+  and the Discord build shown. **No** leaves Cinder paused. Run the installer to update later.
+- **Automatically update** (`auto`) downloads releases in the background and installs them
+  when Discord with Cinder is closed.
+- **Off** (`off`) stops automatic checks and blocks installation through the Updater page.
+  Manual checks and PowerShell’s `-Update` still work.
 
 **Requests**: the runtime cannot install anything itself (it runs inside Discord). The Updater
-page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`),
-which the watcher reads within a few seconds. `restart` means: install now, Discord is about to
+page writes `<data dir>/update-request.json` (`{"action": "check" | "install" | "restart", "at": ...}`,
+with `"version"` and `"build"` of the release shown for install and restart), which the watcher
+reads within a few seconds: it renames the file to a name of its own first (atomic), so a request
+written meanwhile is kept for the next round. In notify mode an install or restart that names no
+release installs nothing and only starts a check. `restart` means: install now, Discord is about to
 close; the runtime then closes Discord, and the launcher starts it again when the update is done.
 A `restart` or `install` left over when nothing newer is available or staged is dropped at the
 next check, so it cannot keep the watcher busy.
@@ -339,18 +341,34 @@ stock while it has to.
 
 ## Linux
 
-From Ray (Linux owner): Linux never patches Phoenix (LD_PRELOAD plus a per-build scan), so a
+Linux never patches Phoenix (LD_PRELOAD plus a per-build scan), so a
 Discord update cannot break the install, only change what the scan finds. The launcher sees a new
 build by its stamp, runs `install.sh --check-update --gui`, rescans, and starts plain Discord on a
 failed scan or an unloadable runtime (#86). The `.deb` "cinder-setup" (#89) runs
 `install.sh --window` from its menu entry on first use.
 
-To follow this design on Linux: the same `update.json`, modes, channels and manifest fields; the
-check and stage in the launcher's slow path or a systemd user timer (`cinder --update --check`);
+Crash detection and the failed-scan memo (work plan 2) are in the launcher script
+(`patcher/linux.py` `LAUNCHER`): Phoenix runs as the script's child instead of the final `exec`
+(signals to the script go on to it, its exit status comes back; Ctrl+C becomes a SIGTERM, since a
+background child ignores SIGINT), and how it ended goes to `linux.py --exited STAMP RC SECS` when it
+was within 90 s and not 0, or when there is a count to clear. A crash is a crash signal (SIGSEGV,
+SIGABRT, SIGBUS, SIGILL, SIGFPE, SIGTRAP, SIGSYS) or a Rust panic's 101; SIGTERM, SIGINT, SIGHUP
+and SIGKILL are ended from outside. The key is the launcher's stamp (`stat` of Phoenix and the
+runtime), so a Discord or Cinder update starts counting anew. `launcher-state.json` holds `crashes`
+and `failed` (a `ScanFailed`: cinder-scan hung, exited with an error or wrote something unreadable;
+the scanner killed, missing or not runnable, and a runtime the system cannot load, are not
+remembered). At the limit (2 in a row) `linux.py` writes `runtime/stock` (the stamp and why), which
+the script reads without Python: Discord starts without Cinder, with one notification a day
+(`runtime/told`), until the stamp changes or `cinder --retry` deletes both. There is no question
+as on Windows (notify-send cannot ask); `cinder --status` shows it. Each start without Cinder
+(paused, a failed scan, the fallback) also runs `linux.py --relink` in the background, which for
+2 minutes puts Cinder's `discord://` handler entry back whenever stock Discord rewrites it.
+
+Still to follow this design on Linux: the same `update.json`, modes, channels and manifest fields;
+the check and stage in the launcher's slow path or a systemd user timer (`cinder --update --check`);
 apply by `install.sh --update` while Discord with Cinder is not running (the runtime is a file
 loaded at start, so the swap is a rename of `libcinder.so` and the patcher folder, with the old
-ones kept as `.prev`); crash detection in the launcher script (run Phoenix in the background,
-`wait` with a 90 second window, a signal exit counts as a crash) instead of the final `exec`.
+ones kept as `.prev`).
 
 ## macOS
 
@@ -374,7 +392,7 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
   rolled back. `launcher.log` and `update.json` hold the details for bug reports.
 - The runtime only reads `update.json` and writes `update-request.json` (atomically) and the mode
   in `launcher.json`: small native functions (`__native.updateInfo()`,
-  `__native.updateRequest(action)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
+  `__native.updateRequest(action, version?, build?)`, `__native.updateSetMode(mode)`, `__native.updateQuit()`), the
   rest is a JS plugin.
 
 ## Work plan (one PR each)
@@ -391,8 +409,8 @@ update and notify toggles, the list of changes, "Update" and "Restart". Cinder's
    work, notice and toast elsewhere).
 
 Done on Windows: 1-7 (#90, #93, #94, #96, #102, #108, #130). Linux and macOS
-follow 2, 6 and 7 with the same files and states: Linux in `feat/linux-crash-fallback`,
-`feat/linux-self-update` and `feat/linux-updater-page` (on top of the self-update); macOS paused.
+follow 2, 6 and 7 with the same files and states: on Linux 2 is done (#205), 6 is #206 and 7 is
+#207 (on top of the self-update); macOS paused.
 
 ## Testing
 
