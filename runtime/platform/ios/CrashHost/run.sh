@@ -10,23 +10,23 @@ H() { "$work/cinder-crash-host" "$work/data" "$@"; } 2>/dev/null
 bad=0
 expect() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "       want $2"; echo "       got  $3"; bad=1; fi; }
 crash() { H crash "$1"; r=$?; [ $r -gt 128 ] || { echo "FAIL $1 didn't crash ($r)"; bad=1; }; }
-# NoTrack and Settings are always on.
+# NoTrack and Settings are always on, and MessageLogger is by default.
 OFF="It is off until the next start." STAYS="It stays off until you switch it on again."
-all="runs: NoTrack,Settings,TextReplace,Unindent"
+all="runs: MessageLogger,NoTrack,Settings,TextReplace,Unindent"
 
 one() {   # name, how, verdict, what is off, what runs
     H forget; crash "$2"
     expect "$1" "$3 / $4 / $5" "$(H say)"
 }
 sure() { echo "suspect(plugin: Optional(\"$1\"), feature: nil, sure: $2)"; }
-one "a plugin's code" callback "$(sure TextReplace true)" "TextReplace: Discord closed while this plugin was running. $OFF" "runs: NoTrack,Settings,Unindent"
-one "the same, killed" kill-callback "$(sure TextReplace true)" "TextReplace: Discord closed while this plugin was running. $OFF" "runs: NoTrack,Settings,Unindent"
-one "a plugin inside another" inner "$(sure Unindent true)" "Unindent: Discord closed while this plugin was running. $OFF" "runs: NoTrack,Settings,TextReplace"
-one "back in the outer one" outer "$(sure TextReplace true)" "TextReplace: Discord closed while this plugin was running. $OFF" "runs: NoTrack,Settings,Unindent"
-one "a plugin that starts" start "$(sure Unindent true)" "Unindent: Discord closed while this plugin was running. $OFF" "runs: NoTrack,Settings,TextReplace"
-one "what it asked Discord to do" effect "$(sure Unindent true)" "Unindent: Discord closed while this plugin was running. $OFF" "runs: NoTrack,Settings,TextReplace"
-one "a moment later" after "$(sure Unindent false)" "Unindent: This plugin may have made Discord close. $OFF" "runs: NoTrack,Settings,TextReplace"
-one "just switched on" switched "$(sure TextReplace false)" "TextReplace: This plugin may have made Discord close. $OFF" "runs: NoTrack,Settings,Unindent"
+one "a plugin's code" callback "$(sure TextReplace true)" "TextReplace: Discord closed while this plugin was running. $OFF" "runs: MessageLogger,NoTrack,Settings,Unindent"
+one "the same, killed" kill-callback "$(sure TextReplace true)" "TextReplace: Discord closed while this plugin was running. $OFF" "runs: MessageLogger,NoTrack,Settings,Unindent"
+one "a plugin inside another" inner "$(sure Unindent true)" "Unindent: Discord closed while this plugin was running. $OFF" "runs: MessageLogger,NoTrack,Settings,TextReplace"
+one "back in the outer one" outer "$(sure TextReplace true)" "TextReplace: Discord closed while this plugin was running. $OFF" "runs: MessageLogger,NoTrack,Settings,Unindent"
+one "a plugin that starts" start "$(sure Unindent true)" "Unindent: Discord closed while this plugin was running. $OFF" "runs: MessageLogger,NoTrack,Settings,TextReplace"
+one "what it asked Discord to do" effect "$(sure Unindent true)" "Unindent: Discord closed while this plugin was running. $OFF" "runs: MessageLogger,NoTrack,Settings,TextReplace"
+one "a moment later" after "$(sure Unindent false)" "Unindent: This plugin may have made Discord close. $OFF" "runs: MessageLogger,NoTrack,Settings,TextReplace"
+one "just switched on" switched "$(sure TextReplace false)" "TextReplace: This plugin may have made Discord close. $OFF" "runs: MessageLogger,NoTrack,Settings,Unindent"
 one "a feature" hook 'suspect(plugin: nil, feature: Optional("menu.message"), sure: true)' "menu.message: Discord closed while this part of Cinder was running. $OFF" "$all"
 one "Discord's own crash" idle unknown "nothing is off" "$all"
 one "ended in the background" away fine "nothing is off" "$all"
@@ -37,13 +37,13 @@ one "an old note" old unknown "nothing is off" "$all"
 H forget; crash callback; H good >/dev/null
 expect "it is tried again after one start" "fine / nothing is off / $all" "$(H say)"
 crash callback
-expect "the second time it stays off" "$(sure TextReplace true) / TextReplace: Discord closed twice while this plugin was running. $STAYS / runs: NoTrack,Settings,Unindent" "$(H say)"
+expect "the second time it stays off" "$(sure TextReplace true) / TextReplace: Discord closed twice while this plugin was running. $STAYS / runs: MessageLogger,NoTrack,Settings,Unindent" "$(H say)"
 for i in 1 2 3 4 5 6; do H good >/dev/null; done
-expect "however often Discord starts" "fine / TextReplace: Discord closed twice while this plugin was running. $STAYS / runs: NoTrack,Settings,Unindent" "$(H say)"
+expect "however often Discord starts" "fine / TextReplace: Discord closed twice while this plugin was running. $STAYS / runs: MessageLogger,NoTrack,Settings,Unindent" "$(H say)"
 expect "one button" "nothing is off" "$(H try-again)"
 expect "and it runs" "fine / nothing is off / $all" "$(H say)"
 H forget; crash callback; for i in 1 2 3 4 5 6; do H good >/dev/null; done; crash callback
-expect "after five good starts the first time is forgotten" "$(sure TextReplace true) / TextReplace: Discord closed while this plugin was running. $OFF / runs: NoTrack,Settings,Unindent" "$(H say)"
+expect "after five good starts the first time is forgotten" "$(sure TextReplace true) / TextReplace: Discord closed while this plugin was running. $OFF / runs: MessageLogger,NoTrack,Settings,Unindent" "$(H say)"
 H forget
 [ $bad = 0 ] && echo "all fine"
 exit $bad
