@@ -31,8 +31,8 @@ const opt = (description: string, unavailable?: string) => ({
 
 const settings = definePluginSettings({
     showTimeouts: opt("Show member timeout icons in chat."),
-    showInvitesPaused: opt("Show the invites paused tooltip in the server list.", "Not on Cinder yet: the server list has no tooltip for it."),
-    showModView: opt("Show the member mod view context menu item in all servers.", "Not on Cinder yet: Discord has no such view here to open.")
+    showInvitesPaused: opt("Show the invites paused tooltip in the server list.", "Not on Cinder yet: Cinder can't add a tooltip there."),
+    showModView: opt("Show the member mod view context menu item in all servers.", "Not on Cinder yet: Cinder can't open that view.")
 });
 
 // A clock (Material "schedule", Apache-2.0), in Discord's danger red.
