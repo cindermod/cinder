@@ -17,8 +17,8 @@
  * oldest of a page after (the ones next to the message; pages are newest first). It is only short
  * at the real start (or end) of the channel, or when more than half of it was blocked (logged as
  * "filtered N from a full page"). Pages around a message are left at their size.
- * The bigger page is asked for through httpUrl (Windows only: Cinder rewrites no URLs on Linux or
- * macOS, where pages stay at their size and may come back short). The response handler here only
+ * The bigger page is asked for through httpUrl (not on macOS: Cinder rewrites no URLs
+ * there, so pages stay at their size and may come back short). The response handler here only
  * filters; Cinder itself cuts the page back to the limit Phoenix asked for (core/http.cpp), also
  * when this handler runs late or the plugin stopped mid-request.
  */
