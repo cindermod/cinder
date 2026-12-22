@@ -722,6 +722,47 @@ def test_shell_applies_then_starts_again_and_checks_in_the_background():
         assert calls.count("--apply-staged") == 2 and "--update-check" in calls, calls
 
 
+def _updates(h):
+    return sorted(os.listdir(h.paths.updates)) if os.path.isdir(h.paths.updates) else []
+
+
+def test_a_failed_download_leaves_no_folder():
+    # the bundle checks out, install.sh (downloaded after it) doesn't: nothing of either is left
+    for broken in ("size", "sha"):
+        h = Home("auto")
+        w = Web()
+        good = w.files["install.sh"]
+        w.files["install.sh"] = good + b"x" if broken == "size" else b"X" * len(good)
+        h.tick(w, now=1000)
+        st = h.state()
+        assert st["state"] == "failed", st
+        assert _updates(h) == [], (broken, _updates(h))
+
+
+def test_a_failed_download_leaves_the_staged_release_alone():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    assert LU.staged(h.paths, "0.15.0") and _updates(h) == ["0.15.0"]
+    w = Web(version="0.16.0")
+    w.files["install.sh"] = b"X"
+    try:
+        LU.stage(h.paths, w.manifest, BASE, w.open)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a bad download was staged")
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
+def test_the_next_start_cleans_a_download_cut_short():
+    h = Home("auto")
+    h.tick(Web(), now=1000)
+    for name in ("0.16.0.new", "0.14.0"):
+        os.makedirs(os.path.join(h.paths.updates, name, "files"))
+    h.tick(Web(), now=1001)
+    assert _updates(h) == ["0.15.0"] and LU.staged(h.paths, "0.15.0")
+
+
 if __name__ == "__main__":  # minimal runner when pytest is not installed
     failed = 0
     for name, fn in list(globals().items()):

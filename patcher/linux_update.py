@@ -280,36 +280,32 @@ def _safe_members(t, dest):
 
 def stage(paths, m, fbase, opener=U.open_url):
     """Download and check the bundle and install.sh into updates/<version>/, unpack the bundle in
-    bundle/ there. Returns the version staged; older stages go."""
+    bundle/ there. Returns the version staged; older stages go once it is in, and a failed
+    download leaves nothing (updater.new_stage)."""
     version = m["version"]
     files = assets(m)
     st = U.load_state(paths)
     st["state"] = "downloading"
     U.save_state(paths, st)
-    dest = paths.stage(version)
-    if os.path.isdir(paths.updates):
-        for name in os.listdir(paths.updates):
-            if name != version:
-                shutil.rmtree(os.path.join(paths.updates, name), ignore_errors=True)
-    shutil.rmtree(dest, ignore_errors=True)
-    dl = os.path.join(dest, "files")
-    for role in ("bundle", "script"):
-        f = files[role]
-        U.download(U.join(fbase, f["url"]), os.path.join(dl, f["name"]), f["size"], f["sha256"], opener)
-    bundle = os.path.join(dest, "bundle")
-    os.makedirs(bundle)
-    with tarfile.open(os.path.join(dl, files["bundle"]["name"]), "r:gz") as t:
-        kw = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}   # (Python 3.12+: checks it again)
-        t.extractall(bundle, members=_safe_members(t, bundle), **kw)
-    for n in ("libcinder.so", "cinder-scan", os.path.join("patcher", "linux.py")):
-        if not os.path.isfile(os.path.join(bundle, n)):
-            raise ValueError(f"{files['bundle']['name']} has no {n}")
-    shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.sh"))
-    os.remove(os.path.join(dl, files["bundle"]["name"]))   # unpacked: the archive is not needed again
-    d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
-    U.write_json(os.path.join(dest, "staged.json"), {"version": version, "build": m.get("build") or version,
-                                                      "staged": U.now_iso(), "discord_builds": sorted(d.get("builds") or {}),
-                                                      "unlisted": d.get("unlisted")})
+    with U.new_stage(paths, version) as dest:
+        dl = os.path.join(dest, "files")
+        for role in ("bundle", "script"):
+            f = files[role]
+            U.download(U.join(fbase, f["url"]), os.path.join(dl, f["name"]), f["size"], f["sha256"], opener)
+        bundle = os.path.join(dest, "bundle")
+        os.makedirs(bundle)
+        with tarfile.open(os.path.join(dl, files["bundle"]["name"]), "r:gz") as t:
+            kw = {"filter": "data"} if hasattr(tarfile, "data_filter") else {}   # (Python 3.12+: checks it again)
+            t.extractall(bundle, members=_safe_members(t, bundle), **kw)
+        for n in ("libcinder.so", "cinder-scan", os.path.join("patcher", "linux.py")):
+            if not os.path.isfile(os.path.join(bundle, n)):
+                raise ValueError(f"{files['bundle']['name']} has no {n}")
+        shutil.copyfile(os.path.join(dl, files["script"]["name"]), os.path.join(dest, "install.sh"))
+        os.remove(os.path.join(dl, files["bundle"]["name"]))   # unpacked: the archive is not needed again
+        d = (m.get("discord") or {}).get("-".join(OS_ARCH)) or {}
+        U.write_json(os.path.join(dest, "staged.json"), {"version": version, "build": m.get("build") or version,
+                                                          "staged": U.now_iso(), "discord_builds": sorted(d.get("builds") or {}),
+                                                          "unlisted": d.get("unlisted")})
     st = U.load_state(paths)
     st.update(state="staged", error=None)
     U.save_state(paths, st)
@@ -338,6 +334,9 @@ def tick(root, lx, opener=None, now=None, tell=None):
     st = U.load_state(paths)
     if st.get("state") in U.UNFINISHED:
         return 0
+    # At the start of Discord: what a download cut short or an old release left goes (never the
+    # stage update.json says is staged).
+    U.clean_stages(paths)
     # The release manifest is not signed yet, so in mode "notify" a yes counts only for the release
     # it was given for, exactly its build (wanted_for): the one the request names (the Updater page
     # and install.sh send the version and build they showed), or for `cinder --update-now` the one
