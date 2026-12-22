@@ -8,8 +8,8 @@ const C = bootCinder({
     now: () => now, toast: msg => { toasts.push(msg); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     modalOpen: () => windows, modalClose: key => C.modalClosed(key),
-});
-const [{ confirmAction }, { renderAll }] = await bundle(["@utils/discord", "cinder/ui"]);
+}, { allowErrors: /first/ });   // (the action that fails the first time)
+const [{ confirmAction }, { renderAll }, { openModal }, { ConfirmModal }] = await bundle(["@utils/discord", "cinder/ui", "@utils/modal", "@components/ConfirmModal"]);
 
 const nodes = (t, out = []) => { if (t) { out.push(t); for (const c of t.c ?? []) nodes(c, out); } return out; };
 const text = t => t.t === "text" ? t.s : (t.c ?? []).map(text).join("");
@@ -38,6 +38,35 @@ check("closing it is a no", [ran, answer], [[], false]);
 await ask({ onConfirm() { throw new Error("broken"); } });
 await press("Do it");
 check("an action that fails rejects", answer, "threw broken");
+
+// Clicks that come before the window is drawn again, and while the action runs.
+const at = t => nodes(tree()).find(x => x.click && text(x).trim() === t);
+const twice = async (a, b) => { const [x, y] = [at(a).click, at(b).click]; C.uiClick(x, 0); C.uiClick(y, 0); await settle(); };
+await ask(); await twice("Do it", "Do it");
+check("two quick clicks: once", [ran, answer], [["confirm"], true]);
+await ask(); await twice("Cancel", "Do it");
+check("Cancel and at once yes: a no", [ran, answer, tree()], [["cancel"], false, null]);
+await ask(); await twice("Do it", "Cancel");
+check("yes and at once Cancel: a yes", [ran, answer], [["confirm"], true]);
+let finish;
+const slow = { onConfirm: () => new Promise((ok, no) => { finish = { ok: () => { ran.push("done"); ok(); }, no }; }) };
+await ask(slow); await press("Do it");
+check("while it runs both buttons are off", [at("Do it"), at("Cancel"), answer], [undefined, undefined, "waiting"]);
+await press("\u2715");
+check("closed while it runs: no answer yet", [answer, tree()], ["waiting", null]);
+finish.ok(); await settle();
+check("... the answer is what was done", [ran, answer], [["done"], true]);
+await ask(slow); await press("Do it"); await press("\u2715"); finish.no(new Error("too late")); await settle();
+check("... or that it failed", answer, "threw too late");
+
+// ConfirmModal by itself: after a failure it can be tried again.
+let tries = 0;
+openModal(props => globalThis.__cinder.h(ConfirmModal, { ...props, title: "t", confirmText: "Go", onConfirm: async () => { if (++tries === 1) throw new Error("first"); } }));
+await settle(); await press("Go");
+check("failed: the window stays and says so", [tries, text(tree()).includes("Something went wrong")], [1, true]);
+await press("Go");
+check("... and it can be tried again", [tries, tree()], [2, null]);
+
 windows = false;
 await ask();
 check("without windows nothing runs, and it says so", [ran, answer, toasts.length], [[], false, 1]);
