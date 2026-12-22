@@ -395,8 +395,11 @@ def save_state(paths, st):
 
 
 def record_saved(paths, st):
-    """save_state, and "applying" reads back from the disk as it is in st: what a rollback goes by."""
-    return save_state(paths, st) and read_json(paths.state).get("applying") == st.get("applying")
+    """save_state, and what a rollback goes by ("state", "applying") reads back from the disk as it is in st."""
+    if not save_state(paths, st):
+        return False
+    disk = read_json(paths.state)
+    return all(disk.get(k) == st.get(k) for k in ("state", "applying"))
 
 
 def update_state(paths, fn):
@@ -985,8 +988,8 @@ def give_up(paths, st, version, discord_build, why, result="rolled-back"):
                                              "result": result, "discord": discord_build, "why": why})
     for k in ("attempts", "retry_after", "retry_for", "restart", "wanted", "wanted_for", "applying"):
         st.pop(k, None)
-    save_state(paths, st)
-    shutil.rmtree(paths.stage(version), ignore_errors=True)
+    if record_saved(paths, st):   # (else the record still offers it, so the download stays)
+        shutil.rmtree(paths.stage(version), ignore_errors=True)
     _warn("%s", why)
 
 
@@ -1134,9 +1137,17 @@ def roll_back(paths):
                 _rename(bad, paths.app)
         if os.path.isdir(paths.app):
             return False
-        shutil.copytree(paths.prev, paths.app)   # last resort: never no app\
+        copy_back(paths)   # last resort: never no app\
     shutil.rmtree(bad, ignore_errors=True)
     return True
+
+
+def copy_back(paths):
+    """app.prev, which cannot be renamed, copied to the app folder: beside it first, so app is never half a copy."""
+    new = paths.app + ".new"
+    shutil.rmtree(new, ignore_errors=True)
+    shutil.copytree(paths.prev, new)
+    _rename(new, paths.app)
 
 def recover(paths):
     """A swap cut short (power loss between the two renames): app missing, app.prev there."""
@@ -1192,9 +1203,10 @@ def unpause(paths, s, st):
 
 
 def repause(paths, raw):
-    """A rollback: the previous release does not support that build, so Cinder is paused again."""
+    """A rollback: the previous release does not support that build, so Cinder is paused again. False when
+    launcher.json could not be written now: the record must stay, for another try."""
     if not raw:
-        return
+        return True
     try:
         # unpause() removed one key from an existing object. A missing file or
         # a partial write during rollback is not an empty configuration.
@@ -1203,11 +1215,15 @@ def repause(paths, raw):
         if not isinstance(cfg, dict):
             raise ValueError("expected an object")
         if "paused" in cfg:  # someone changed it after unpause()
-            return
+            return True
         cfg["paused"] = raw
         write_json(paths.config, cfg)
-    except (OSError, ValueError) as e:
+    except (FileNotFoundError, ValueError) as e:   # nothing whole to put it back into, now or later
         _warn("could not restore the pause in launcher.json: %s", e)
+    except OSError as e:
+        _warn("could not restore the pause in launcher.json: %s; trying again later", e)
+        return False
+    return True
 
 def set_display_version(build):
     """Apps & Features shows the installed version (install.ps1 Register-Cinder wrote the key)."""
@@ -1256,7 +1272,7 @@ def apply_update(paths, version, *, run, start, wait=None, procs=None, restart=F
             except OSError as e:   # app.prev cannot be renamed: a copy, never no app\
                 _warn("could not put app.prev back (%s): copying it", e)
                 with contextlib.suppress(OSError):
-                    shutil.copytree(paths.prev, paths.app)
+                    copy_back(paths)
         try:
             start(app_exe, ["--watch"])
             if restart and not discord_open:
@@ -1316,16 +1332,16 @@ def _apply(paths, version, run, procs, discord_build):
     last = {"version": version, "from": old, "at": now_iso(), "discord": discord_build}
     final = True
     if rc == 0:
-        set_installed(paths, s.get("build") or version)
-        with contextlib.suppress(OSError):
+        try:
             _save_installer(paths, version, s["payload"]["install.ps1"])
+        except OSError as e:   # (the old one is still whole, and uninstalls this release too)
+            _warn("could not save the new install.ps1: %s", e)
         last.update(result="ok")
         st.update(state="idle", current=s.get("build") or version, error=None, last=last, confirm=True)
         for k in ("attempts", "retry_after", "retry_for"):
             st.pop(k, None)
-        _log("Cinder %s is installed (was %s)", version, old)
     else:
-        repause(paths, was_paused)
+        paused = repause(paths, was_paused)
         try:
             back = roll_back(paths)
         except OSError as e:
@@ -1337,6 +1353,8 @@ def _apply(paths, version, run, procs, discord_build):
             st.pop("restart", None)
             save_state(paths, st)
             _warn("%s", st["error"])
+            return 1, False
+        if not paused:   # the record keeps the pause: a later round puts it back and settles the rest
             return 1, False
         reported = rc == EXIT_REPORTED
         tries = attempts(st, version)
@@ -1359,7 +1377,15 @@ def _apply(paths, version, run, procs, discord_build):
     if final:
         st.pop("wanted", None)
         st.pop("wanted_for", None)
-    save_state(paths, st)
+    # Only this makes it final. Until it is on the disk the record says "applying", and a later round puts
+    # app.prev back: for that the staged copy stays, and nothing else says the new version is installed.
+    if not record_saved(paths, st):
+        _warn("could not record how the install of Cinder %s ended: %s", version,
+              "it works, but the previous release comes back and it is tried again" if rc == 0 else "looking at it again later")
+        return 1, False
+    if rc == 0:
+        set_installed(paths, s.get("build") or version)
+        _log("Cinder %s is installed (was %s)", version, old)
     if final:
         shutil.rmtree(paths.stage(version), ignore_errors=True)
     return (0 if rc == 0 else 1), False
@@ -1397,7 +1423,8 @@ def _finish_rollback(paths, version):
 
 def rolled_back(paths, st, version, a):
     """Record a cut-short install as rolled back: tried again after RETRY_EVERY."""
-    repause(paths, a.get("paused"))
+    if not repause(paths, a.get("paused")):
+        return   # the record stays as it is: the next round tries again
     why = f"installing Cinder {version} was cut short; the previous release is back"
     st.update(state="staged" if staged(paths, version) else "idle", current=installed_build(paths), error=why,
               last={"version": version, "from": a.get("from"), "at": now_iso(), "result": "retry", "why": why})
@@ -1435,6 +1462,9 @@ def confirmed(paths):
               and have is not None and parse_version(last.get("version")) == have)
         return bool(ok)
     if update_state(paths, take):
+        build = installed_build(paths)
+        if read_json(paths.record).get("version") not in (None, build):   # cut short just before it was written
+            set_installed(paths, build)
         shutil.rmtree(paths.prev, ignore_errors=True)
         return True
     return False
