@@ -388,7 +388,7 @@ Some features share functions: `gateway.send` and all of `http.*` are switched o
 | `links` | Open a web link. | `openUrl` | - | cinder |
 | `navigate` | Go to a channel, a message or a profile. | `navigate` | `paneChannel` | @webpack/common, cinder, plugin JumpToTop, plugin KeepCurrentChannel |
 | `links.hook` | See, change or stop a link Discord is about to open. | - | `openLink` | - |
-| `toast` | A short message on screen. | `toast` | - | @api/Notifications, @webpack/common |
+| `toast` | A short message on screen. | `toast` | - | @api/Notifications, @webpack/common, cinder |
 | `notice` | The bar across the top, with a button. | `noticeShow` `noticeClear` | `noticeEvent` | @api/Notices |
 | `notify` | A system notification while the app is open, and the notification log. | `notify` `appFocused` `notifLogAdd` `notifLogGet` | `notificationClick` | @api/Notifications |
 | `menu.message` | Entries in the menu of a message. | - | `messageMenu` `menuAction` | - |

@@ -10,8 +10,8 @@ This is a plan from reading the code. Nothing in it has been tested on a phone y
 | Also need a hook of their own in the phone client | 22 |
 | Need something phones don’t have for now | 7 |
 | Left out of the port | 5 |
-| Make no sense on a phone | 11 |
-| **All** | **118** |
+| Make no sense on a phone | 12 |
+| **All** | **119** |
 
 ## Order of the work
 
@@ -231,6 +231,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | FullSearchContext | A long press in search results should already open the full message sheet. Check it once on a phone. |
 | LoadingQuotes | Phones have no loading screen with quotes. |
 | NoF1 | There is no F1 key. |
+| PictureInPicture | It turns on Phoenix's floating player on Windows. Phones have the system's picture in picture. |
 | QuickReply | Made of keyboard shortcuts. Phones already reply and edit with a swipe. |
 | ShowAllMessageButtons | Phones have no hover bar. The message sheet always shows everything. |
 | Updater | An app on a phone can’t replace itself. Cinder’s screen shows the version. |
@@ -262,6 +263,7 @@ Nothing on phones works around paid features, DRM or Discord’s rollout. These 
 | NotificationVolume | Multiplies the volume of each sound Discord plays. | No. Each system plays sounds in its own way. |
 | NoTypingAnimation | Makes the dots’ animation answer “not running”. | No. Inside Discord’s drawing. |
 | OverrideForumDefaults | Answers Discord’s two questions for a forum’s defaults with the settings. | Yes. A call forum.defaults(channel) makes it one file. |
+| PictureInPicture | Asks core for the experiment that shows the floating player. | Not needed on phones. |
 | PinDMs | Changes the sort key of pinned chats and makes the list sort again. | Partly. A call dms.order(ids) leaves a few lines per client. |
 | ReplyTimestamp | Adds the time to the name in a reply’s preview. | Yes. A call text.replyName(message, name) makes it one file. |
 | ShikiCodeblocks | Recolours the text of code blocks while it is drawn. | No. Only the theme download is JavaScript already. |

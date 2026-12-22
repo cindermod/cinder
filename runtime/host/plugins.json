@@ -729,7 +729,11 @@
  "pictureInPicture": {
   "verdict": "no",
   "why": "It turns on Phoenix's floating player on Windows. Phones have the system's picture in picture.",
-  "android": "can't"
+  "android": "can't",
+  "cpp": {
+   "does": "Asks core for the experiment that shows the floating player.",
+   "shared": "Not needed on phones."
+  }
  },
  "pinDms": {
   "verdict": "hook",
