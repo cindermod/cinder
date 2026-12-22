@@ -539,3 +539,83 @@ def test_a_pin_without_a_newer_discord_stays(w):
     w.config(pin=BUILD)
     a = cinder.parse_args(["--source", w.source, "--out", w.out, "--runtime", w.runtime])
     assert cinder.end_of_skip(a, cinder.load_config(), now=NOW + 90 * DAY).get("pin") == BUILD
+
+
+# --- Cinder's Updater page: discord-update.json and what is clicked there
+
+def page_of(w, now=NOW):
+    a = cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    cinder.discord_page(a, cinder.load_config(), now=now)
+    d = updater.read_json(os.path.join(w.home, "discord-update.json"))
+    assert not d or d.pop("written") == now
+    return d
+
+
+def click(w, action, build=NEW):
+    updater.write_json(updater.Paths(w.home).request, {"action": action, "build": build})
+    a = cinder.parse_args(["--watch", "--source", w.source, "--out", w.out, "--runtime", w.runtime])
+    return cinder.discord_request(a, cinder.load_config())
+
+
+@pytest.mark.parametrize("st, want", [
+    ({"checked": NOW, "build": HERE}, {}),
+    ({**ASKING, "asked": NOW, "shown": NOW}, {"what": "asked", "build": NEW, "supported": False}),
+    ({**ASKING, "choice": "skip", "at": NOW - DAY}, {"what": "skipped", "build": NEW, "supported": False, "at": NOW - DAY, "again": NOW + 13 * DAY}),
+    ({**ASKING, "choice": "now", "at": NOW}, {"what": "coming", "build": NEW, "supported": False}),
+    ({**ASKING, "supported": True, "choice": "skip", "at": NOW}, {"what": "coming", "build": NEW, "supported": True}),
+])
+def test_the_page_says_what_the_watcher_does(w, st, want):
+    assert page_of(w) == {} and not os.path.exists(os.path.join(w.home, "discord-update.json"))     # nothing to say, no file
+    cinder.update_state(lambda s: s.__setitem__("discord_update", st))
+    assert page_of(w) == ({**want, "restart": False} if want else {})
+    if want:
+        cinder.update_state(lambda s: s.__setitem__("discord_update", {}))
+        assert page_of(w) == {"restart": False}             # over: the old text doesn't stay
+
+
+@pytest.mark.parametrize("supported", [True, False])
+def test_the_page_offers_a_restart_only_when_that_brings_cinder(w, monkeypatch, supported):
+    monkeypatch.setattr(cinder, "running_build", lambda a: "phoenix-2.0.101652")
+    cinder.update_state(lambda s: s.__setitem__("discord_update", {"checked": NOW, "build": HERE, "supported": supported}))
+    assert page_of(w) == ({"what": "installed", "build": HERE, "restart": False} if supported else {})
+    if supported:
+        assert click(w, "discord-restart")
+        assert page_of(w)["restart"] is True                # only now Discord may close: the watcher opens it again
+
+
+def test_what_is_clicked_on_the_page(w):
+    cinder.update_state(lambda s: s.__setitem__("discord_update", dict(ASKING)))
+    choice = lambda: cinder.load_state()["discord_update"].get("choice")
+    assert click(w, "discord-skip") and choice() == "skip"
+    assert click(w, "discord-now", "2.0.1") and choice() == "skip"          # the page showed another build
+    assert click(w, "discord-now") and choice() == "now"
+    assert not os.path.exists(updater.Paths(w.home).request)
+    assert not click(w, "install") and os.path.exists(updater.Paths(w.home).request)       # left for the update round
+
+
+def test_the_update_round_leaves_a_click_about_discord(w):
+    paths = updater.Paths(w.home)
+    updater.write_json(paths.request, {"action": "discord-skip", "build": NEW})
+    assert updater.take_request(paths) is None
+    assert updater.read_json(paths.request) == {"action": "discord-skip", "build": NEW}
+
+
+def test_a_skip_with_cinders_copy_on_the_page(w):
+    w.config(pin="phoenix-2.0.101652")
+    cinder.update_state(lambda s: s.__setitem__("skipped", {"pin": "phoenix-2.0.101652", "at": NOW - DAY}))
+    assert page_of(w) == {"what": "skipped", "build": HERE, "at": NOW - DAY, "again": NOW + 13 * DAY, "restart": False}
+    assert click(w, "discord-now", NEW) and cinder.load_config().get("pin")                 # another build was shown
+    assert click(w, "discord-now", HERE)
+    cfg = cinder.load_config()
+    assert "pin" not in cfg and cinder.is_paused(cfg, BUILD) and "skipped" not in cinder.load_state()     # as the installer's "update now"
+    assert page_of(w) == {"restart": False}
+
+
+def test_not_in_place_for_people_who_need_the_access_gate(w):
+    w.config(in_place=True, app_access=True)
+    assert not cinder.in_place_on(w.source)                 # its maps don't have that patch: they get a copy
+    w.config(in_place=True)
+    w.run()
+    assert w.kind() == "patched"
+    w.config(in_place=True, app_access=True)
+    assert cinder.in_place_on(w.source)                     # patched already: not forgotten

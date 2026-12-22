@@ -41,6 +41,7 @@ export interface UpdateInfo {
     requestedSince?: number; // when this page first saw it waiting (ms; readInfo)
     watcher?: boolean;       // while a request waits: a launcher watcher is running (busy, maybe)
     state: any;              // update.json (launcher/updater.py)
+    discord?: any;           // discord-update.json (launcher/cinder.py discord_page): Discord's own update
 }
 
 let requestedSince = 0;
@@ -60,6 +61,7 @@ export function readInfo(now = Date.now()): UpdateInfo | null {
 }
 
 export type Action = "check" | "install" | "restart" | null;
+export type DiscordAction = "discord-now" | "discord-skip" | "discord-restart";
 
 export interface View {
     status: string;          // one line: where the update is
@@ -142,6 +144,54 @@ export function describe(info: UpdateInfo | null, now = Date.now()): View {
             if (waiting) return { ...base, status: "Checking for updates...", action: null, busy: true };
             return { ...base, status: error && !last?.why ? "Cinder cannot check for updates yet." : "Cinder is up to date.", detail: error ?? (off ? OFF : undefined), action: check, busy: false };
     }
+}
+
+// ---- Discord's own updates --------------------------------------------------------------------
+
+export interface DiscordView { build: string; status: string; detail: string; actions: { action: DiscordAction; label: string; }[]; }
+// The launcher's watcher writes the file again every few minutes: an older one is from a watcher that
+// is gone, and with it the hold. Nothing is claimed then.
+export const DISCORD_STALE_MS = 45 * 60 * 1000;
+const day = (seconds: any) => typeof seconds === "number" && seconds > 0
+    ? new Date(seconds * 1000).toLocaleDateString(undefined, { year: "numeric", month: "long", day: "numeric" }) : undefined;
+
+// What the page says about an update of Discord. null: there is nothing to say. Pure: tested.
+export function describeDiscord(info: UpdateInfo | null, now = Date.now()): DiscordView | null {
+    const d = info?.discord;
+    if (!info?.installed || !d || typeof d.build !== "string" || !/^\d+(\.\d+)+$/.test(d.build)) return null;
+    if (typeof d.written !== "number" || Math.abs(now - d.written * 1000) > DISCORD_STALE_MS) return null;
+    const name = `Discord ${d.build}`, without = "Without Cinder until Cinder supports it; then Cinder comes back by itself.";
+    const update = { action: "discord-now" as const, label: "Update now" }, skip = { action: "discord-skip" as const, label: "Skip this update" };
+    switch (d.what) {
+        case "skipped": {
+            const at = day(d.at), again = day(d.again);
+            return { build: d.build, status: `You skipped ${name}${at ? ` on ${at}` : ""}.`, actions: [update],
+                detail: `It comes as soon as Cinder supports it.${again ? ` If that takes longer, Cinder asks again on ${again}.` : ""} Update now: ${without[0].toLowerCase()}${without.slice(1)}` };
+        }
+        case "asked":
+            return { build: d.build, status: `${name} is out, but Cinder doesn't support it yet.`, detail: `Update now: ${without[0].toLowerCase()}${without.slice(1)}`, actions: [update, skip] };
+        case "coming":
+            return { build: d.build, status: `${name} is out. Discord installs it by itself.`,
+                detail: d.supported ? "Cinder supports it, and gets it ready when you close Discord." : without, actions: d.supported ? [] : [skip] };
+        case "installed":
+            return { build: d.build, status: `${name} is installed.`, detail: "Cinder gets it ready when you close Discord, or now with a restart.",
+                actions: [{ action: "discord-restart", label: "Restart with Cinder" }] };
+        default:
+            return null;
+    }
+}
+
+export function requestDiscord(action: DiscordAction, build: string): boolean {
+    if (!N.updateRequest?.(action, build)) return false;
+    if (action === "discord-restart") quitDiscordSoon();
+    return true;
+}
+
+// Discord closes only once the watcher has taken the request: it is what opens Discord again.
+function quitDiscordSoon(tries = 10) {
+    N.updateQuit?.("discord");   // returns only if Discord is not closed
+    if (tries > 1) setTimeout(() => quitDiscordSoon(tries - 1), 2000);
+    else showToast("Cinder could not restart Discord now. Close Discord instead: Cinder gets it ready then.", Toasts.Type.MESSAGE);
 }
 
 const OFF_REFUSED = "Updates are off in launcher.json (\"updates\": \"off\"), so Cinder installs nothing. Set it to \"notify\" or \"auto\" to install updates.";
@@ -233,8 +283,27 @@ function Notes({ view }: { view: View; }) {
     );
 }
 
+function DiscordUpdate({ view }: { view: DiscordView; }) {
+    const act = (a: DiscordAction) => {
+        if (!requestDiscord(a, view.build)) showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+        else showToast(a === "discord-now" ? "Discord updates by itself in a while." : a === "discord-skip" ? "Skipped." : "Restarting Discord...", Toasts.Type.MESSAGE);
+        N.requestRedraw?.();
+    };
+    return (
+        <Card className={Margins.top16}>
+            <Heading tag="h5">Discord's update</Heading>
+            <Paragraph size="md" weight="medium" className={Margins.top8}>{view.status}</Paragraph>
+            <Paragraph size="sm" style={{ color: "var(--text-muted)" }}>{view.detail}</Paragraph>
+            <Flex gap={8} className={Margins.top8}>
+                {view.actions.map((x, i) => <Button key={x.action} size="small" variant={i ? "secondary" : undefined} onClick={() => act(x.action)}>{x.label}</Button>)}
+            </Flex>
+        </Card>
+    );
+}
+
 export function UpdaterPage() {
     const info = readInfo();
+    const discord = describeDiscord(info);
     const view = describe(info);
     poll(view.busy ? 2000 : 15000);
     const act = (a: Exclude<Action, null>) => {
@@ -263,6 +332,7 @@ export function UpdaterPage() {
                 {view.action && <Button size="small" onClick={() => act(view.action!)}>{label}</Button>}
                 {view.action === "restart" && <Button size="small" variant="secondary" onClick={() => act("check")}>Check for Updates</Button>}
             </Flex>
+            {discord && <DiscordUpdate view={discord} />}
             <Notes view={view} />
 
             <div className={Margins.top16}>
@@ -313,7 +383,7 @@ function stopPoll() {
 
 // ---- notices and toasts (always; the only UI where the settings pages are off) ----------------
 
-export interface Seen { result?: string; notice?: string; }
+export interface Seen { result?: string; notice?: string; discord?: string; }
 const readSeen = (): Seen => { try { return JSON.parse(settings.store.seen || "{}"); } catch { return {}; } };
 const writeSeen = (s: Seen) => { settings.store.seen = JSON.stringify(s); };
 
@@ -369,9 +439,27 @@ export function notificationClick(action: Action, pagesReady: boolean, offer?: O
         : "Cinder downloads the update; it installs when you close Discord.", Toasts.Type.MESSAGE);
 }
 
+// Once per build: Discord has installed an update, and a restart brings it with Cinder.
+function tellDiscord(info: UpdateInfo | null) {
+    const view = describeDiscord(info), seen = readSeen();
+    if (!view || info?.discord?.what !== "installed" || seen.discord === view.build) return;
+    writeSeen({ ...seen, discord: view.build });
+    showNotice({
+        message: `${view.status} ${view.detail}`,
+        buttonText: "Restart with Cinder",
+        callback: ({ dismiss }: any) => {
+            if (!requestDiscord("discord-restart", view.build)) showToast("Cinder could not ask the launcher (see Cinder's log).", Toasts.Type.FAILURE);
+            dismiss?.();
+        },
+        // (a Windows notification, clicked anywhere, never closes Discord)
+        onNotificationClick: () => showToast("Close Discord when it suits you: Cinder gets the update ready then.", Toasts.Type.MESSAGE),
+    });
+}
+
 let tellTimer: any = null;
 export function tellNow(given?: UpdateInfo | null) {
     const info = given !== undefined ? given : readInfo();
+    tellDiscord(info);
     const seen = readSeen();
     const t = tell(info, seen);
     if (soonTimer && t.notice?.action === "install") {   // Update now was just clicked: it is downloading

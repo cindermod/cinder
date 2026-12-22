@@ -442,6 +442,7 @@ def held_off(st, version, now):
     return until > now and (who is None or who == version)
 
 
+ABOUT_DISCORD = ("discord-now", "discord-skip", "discord-restart")     # requests for cinder.discord_request
 TAKING = ".taking"     # update-request.json.<time>.<id>.taking: a request a round has taken
 TAKING_STALE = 600    # seconds: one this old was left by a round that died while reading it
 
@@ -472,6 +473,9 @@ def take_request(paths, full=False, now=None):
             os.remove(mine)
     req = req if isinstance(req, dict) else {}
     a = req.get("action")
+    if a in ABOUT_DISCORD and not os.path.exists(paths.request):     # it came after this round had looked for one: the next round's
+        with contextlib.suppress(OSError):
+            write_json(paths.request, req)
     a = a if a in ("check", "install", "restart") else None
     return (a, req) if full else a
 

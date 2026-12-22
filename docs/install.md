@@ -314,7 +314,8 @@ it cannot be undone. `--keep-phoenix` always keeps it.
 
 ## Discord's access gate
 
-Phoenix shows "No Access" to accounts Discord has not let in.
+Phoenix shows "No Access" to accounts Discord has not let in. If you need Cinder's access-gate patch, you
+can't use the in-place install (docs/in-place.md): Cinder then works with its own copy of Discord.
 
 - Windows: `patcher/phxpatch.py patch_app_access` patches the experiment evaluators. The scripts
   write `"app_access": true` to `launcher.json` when the gate choice is Open; the launcher then

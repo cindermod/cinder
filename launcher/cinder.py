@@ -663,14 +663,20 @@ def retry_shortcut(on):
 
 def in_place_on(source, cfg=None):
     """launcher.json in_place, for a Discord in this Windows user's own %LOCALAPPDATA%. A folder
-    anywhere else may be shared with other users: patching it would change Discord for them too."""
+    anywhere else may be shared with other users: patching it would change Discord for them too.
+    Not together with app_access: the signed maps don't open Discord's access gate, and somebody who
+    needs that would only see "No Access". A Discord that is patched in place already stays looked after."""
     cfg = load_config() if cfg is None else cfg
     on = cfg.get("in_place") is True
-    if not on and not cfg and config_damaged():
+    gate = on and config_app_access(cfg)
+    if gate or not on and not cfg and config_damaged():
         # Unreadable is not "off": a Discord that Cinder has patched in place stays looked after.
         inside = os.path.normcase(os.path.abspath(source)) + os.sep
         on = any(m.get("patched") is True and os.path.normcase(os.path.abspath(d)).startswith(inside)
                  for d, m in load_state()["in_place"].items())
+        if gate and not on and "gate" not in _NOT_HERE:
+            _NOT_HERE.add("gate")
+            log.warning("in place: not possible together with the access-gate patch (app_access); using a copy of Discord instead")
     if not on:
         return False
     home = os.path.normcase(os.path.realpath(LOCAL)) + os.sep
@@ -1342,13 +1348,14 @@ def watch(a):
             if uninstall_as_chosen(a, cfg):
                 updates.end()
                 return 0
-            if in_place_on(a.source, cfg):
-                restart_with_cinder(a)
+            if discord_request(a, cfg):
+                cfg = load_config()
             updates.round(a, cfg)
             skipped = cfg.get("pin")
             cfg = end_of_skip(a, cfg)
             if skipped and not cfg.get("pin"):
                 asked.clear()       # the question comes again
+            discord_page(a, cfg)
             name = pick_build(a.source, cfg)
             # (in place, Discord's updates are asked about before they are there: DiscordUpdates)
             if name and name not in asked and cfg.get("check_update") and not in_place_on(a.source, cfg) and \
@@ -1713,19 +1720,68 @@ def take_open_wish():
         return None
 
 
-def restart_with_cinder(a):
-    """"Restart with Cinder" in Discord (update-request.json, action "discord-restart"): Discord quits by
-    itself after asking. Once it is closed, and patched where it needs that, it opens again."""
+def discord_request(a, cfg):
+    """What was clicked about Discord's update on Cinder's Updater page (update-request.json, "discord-now",
+    "discord-skip", "discord-restart"). After the last one Discord quits by itself: once it is closed, and
+    patched where it needs that, it opens again. True when there was such a request."""
     path = updater.Paths(CINDER_HOME).request
     try:
         with open(path, encoding="utf-8") as f:
-            asked = json.load(f)
+            req = json.load(f)
     except (OSError, ValueError):
-        asked = None
-    if isinstance(asked, dict) and asked.get("action") == "discord-restart":
-        with contextlib.suppress(OSError):
-            os.remove(path)
-        update_state(lambda st: st.__setitem__("open_after", {"at": time.time(), "args": []}))
+        return False
+    action = req.get("action") if isinstance(req, dict) else None
+    if action not in updater.ABOUT_DISCORD:
+        return False
+    with contextlib.suppress(OSError):
+        os.remove(path)
+    if action == "discord-restart":
+        if in_place_on(a.source, cfg):
+            update_state(lambda st: st.__setitem__("open_after", {"at": time.time(), "args": []}))
+    elif in_place_on(a.source, cfg):
+        choose_discord_update(req.get("build"), action.removeprefix("discord-"))
+    elif action == "discord-now":
+        end_skip_now(a, cfg, req.get("build"))
+    return True
+
+
+def end_skip_now(a, cfg, build):
+    """"Update now" for a skipped build, with Cinder's copy of Discord: what the installer's question does
+    for the same answer. build: the one the page showed; for another one the answer doesn't count."""
+    newest = buildinfo.pick_version(a.source)
+    if not cfg.get("pin") or not newest or build != newest.removeprefix("phoenix-"):
+        return
+    set_config(pin=None, paused=build)
+    update_state(lambda st: st.pop("skipped", None))
+    log.info("discord update: %s isn't skipped any more", build)
+
+
+def discord_page(a, cfg, now=None):
+    """discord-update.json: what Cinder's Updater page says about an update of Discord (runtime/plugins/
+    updater). Written again in every round: an older file is from a watcher that is gone."""
+    now, st, page = time.time() if now is None else now, load_state(), {}
+    name = pick_build(a.source, {})
+    here = name.removeprefix("phoenix-") if name else None
+    if here and in_place_on(a.source, cfg):
+        d, runs = st["discord_update"], running_build(a)
+        if runs and discord_updates.is_newer(here, runs.removeprefix("phoenix-")):
+            if d.get("build") == here and d.get("supported"):       # (else a restart wouldn't bring Cinder)
+                page = {"what": "installed", "build": here}
+        elif discord_updates.is_newer(d.get("build"), here):
+            wait, _, _ = discord_updates.decide(d, here, now)
+            page = {"what": "asked" if wait else "coming", "build": d["build"], "supported": bool(d.get("supported"))}
+            if wait and d.get("choice") == discord_updates.SKIP and discord_updates.since(d, "at", now) is not None:
+                page.update(what="skipped", at=d["at"], again=d["at"] + discord_updates.ASK_AGAIN)
+    elif here and isinstance(cfg.get("pin"), str) and discord_updates.is_newer(here, cfg["pin"].removeprefix("phoenix-")):
+        page, skip = {"what": "skipped", "build": here}, st.get("skipped")
+        if isinstance(skip, dict) and discord_updates.since(skip, "at", now) is not None:
+            page.update(at=skip["at"], again=skip["at"] + discord_updates.ASK_AGAIN)
+    path = os.path.join(CINDER_HOME, "discord-update.json")
+    if page or os.path.exists(path):
+        try:
+            updater.write_json(path, {**page, "restart": "open_after" in st, "written": int(now)})
+        except OSError as e:
+            log.info("discord update: the page can't be told: %s", e)
 
 
 def carry_out_wish(cmd):
@@ -1840,10 +1896,6 @@ def update_discord_state(fn):
 
 def choose_discord_update(build, choice):
     """The user's answer, from the window or Cinder's Updater page. False when it is about another build."""
-    if choice == discord_updates.NOW and load_config().get("pin") and build is None:       # a skip with Cinder's copy
-        set_config(pin=None)
-        update_state(lambda st: st.pop("skipped", None))
-        return True
     update_discord_state(lambda st: discord_updates.chosen(st, build, choice, time.time()))
     took = load_state()["discord_update"].get("choice") == choice and load_state()["discord_update"].get("build") == build
     log.info("discord update: %s: %s%s", build, choice, "" if took else " (ignored: another build is out by now)")
@@ -2234,6 +2286,10 @@ def main(argv=None):
         if a.ask_discord_update:
             return ask_discord_update(a.ask_discord_update)
         if a.discord_update:
+            if a.discord_update == discord_updates.NOW and a.config.get("pin") and not in_place_on(a.source, a.config):
+                newest = buildinfo.pick_version(a.source)
+                end_skip_now(a, a.config, newest.removeprefix("phoenix-") if newest else None)
+                return 0 if not load_config().get("pin") else 1
             return 0 if choose_discord_update(load_state()["discord_update"].get("build"), a.discord_update) else 1
         if a.apply_update:
             return apply_update(a)

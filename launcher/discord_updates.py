@@ -9,10 +9,9 @@ it ends: nobody is left on an old Discord because of a Cinder that isn't there a
 
 What is remembered (launcher-state.json "discord_update"): "checked", when the feed last answered;
 "build", the newest build it named; "supported" and "looked", whether a signed map for it exists and
-when that was asked; "last" and "noted", the last build that was patched and the last one that cinder.note_without_cinder
-spoke about; "choice" and "at",
-what the user chose for that build and when; "asked" and "shown", when the question was first and last
-shown. decide() is the whole policy.
+when that was asked; "last" and "noted", the last build that was patched and the last one that
+cinder.note_without_cinder spoke about; "choice" and "at", what the user chose for that build and when;
+"asked" and "shown", when the question was first and last shown. decide() is the whole policy.
 """
 import json
 import logging

@@ -219,6 +219,7 @@ reads within a few seconds: it renames the file to a name of its own first (atom
 written meanwhile is kept for the next round. In notify mode an install or restart that names no
 release installs nothing and only starts a check. `restart` means: install now, Discord is about to
 close; the runtime then closes Discord, and the launcher starts it again when the update is done.
+Requests that begin with `discord-` are about an update of Discord itself (docs/in-place.md).
 A `restart` or `install` left over when nothing newer is available or staged is dropped at the
 next check, so it cannot keep the watcher busy.
 

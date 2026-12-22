@@ -37,7 +37,7 @@ globalThis.__native = new Proxy({
     settingGet: (p, k) => stored.get(`${p}.${k}`), settingSet: (p, k, v) => stored.set(`${p}.${k}`, v),
     updateInfo: () => info && JSON.stringify(info),
     updateRequest: (...a) => { calls.push(["request", ...a]); return true; },
-    updateQuit: () => { calls.push(["quit"]); return false; },
+    updateQuit: (...a) => { calls.push(["quit", ...a]); return false; },
     updateSetMode: m => { calls.push(["mode", m]); return true; },
     uiSet: (slot, json) => uiSlots.set(slot, json),
     noticeShow: (id, text) => { shown.push(text); noticeIds.push(id); return true; },
@@ -232,6 +232,43 @@ calls.length = 0;
 C.noticeEvent(noticeIds[noticeIds.length - 1], "button");
 U.stopSoon();
 check("notice button: asks for the build the notice showed", calls, [["request", "install", "0.8.0", "0.8.0+a"]]);
+
+// ---- Discord's own update (discord-update.json) ----
+const T0 = 1_800_000_000, now0 = T0 * 1000;
+const disc = (d, extra = {}) => mk({ state: "idle" }, { discord: { build: "2.0.102000", written: T0, ...d }, ...extra });
+const dv = (d, extra) => { const v = U.describeDiscord(disc(d, extra), now0); return v && [v.status, v.actions.map(x => x.action)]; };
+check("discord: nothing to say", [dv({}), dv({ what: "none" }), U.describeDiscord(mk({}), now0), U.describeDiscord(null, now0)], [null, null, null, null]);
+const skipped = U.describeDiscord(disc({ what: "skipped", at: T0 - 86400, again: T0 + 13 * 86400 }), now0);
+check("discord: a skipped update says since when, and can be taken back",
+    [/^You skipped Discord 2\.0\.102000 on .*2027\.?$|2027/.test(skipped.status), /asks again on .*20(27|28)/.test(skipped.detail), skipped.actions], [true, true, [{ action: "discord-now", label: "Update now" }]]);
+check("discord: not answered yet", dv({ what: "asked" }), ["Discord 2.0.102000 is out, but Cinder doesn't support it yet.", ["discord-now", "discord-skip"]]);
+check("discord: on its way without Cinder can still be skipped", dv({ what: "coming", supported: false }), ["Discord 2.0.102000 is out. Discord installs it by itself.", ["discord-skip"]]);
+check("discord: a supported one needs nothing", dv({ what: "coming", supported: true }), ["Discord 2.0.102000 is out. Discord installs it by itself.", []]);
+check("discord: installed", dv({ what: "installed" }), ["Discord 2.0.102000 is installed.", ["discord-restart"]]);
+check("discord: a watcher that is gone holds nothing", [dv({ what: "skipped", written: T0 - 3600 }), dv({ what: "skipped", written: undefined }), dv({ what: "skipped", written: T0 + 7200 })], [null, null, null]);
+check("discord: a strange file", [dv({ what: "skipped", build: "<b>" }), dv({ what: "skipped", build: 5 }), dv({ what: "skipped" }, { installed: false })], [null, null, null]);
+calls.length = 0;
+check("discord: the buttons only ask the launcher", [U.requestDiscord("discord-now", "2.0.102000"), U.requestDiscord("discord-skip", "2.0.102000"), calls],
+    [true, true, [["request", "discord-now", "2.0.102000"], ["request", "discord-skip", "2.0.102000"]]]);
+{
+    const real = globalThis.setTimeout, soon = [];
+    globalThis.setTimeout = (f, ms) => { soon.push([f, ms]); return 0; };
+    globalThis.__native = new Proxy({ updateQuit: () => 0 }, {});   // (the plugin keeps the first one)
+    calls.length = 0;
+    U.requestDiscord("discord-restart", "2.0.102000");
+    for (let i = 0; i < 20 && soon.length; i++) soon.shift()[0]();
+    globalThis.setTimeout = real;
+    check("discord: Restart with Cinder asks first, then tries to close, and gives up", [calls[0], calls.filter(c => c[0] === "quit").length, soon.length],
+        [["request", "discord-restart", "2.0.102000"], 10, 0]);
+}
+for (let i = 0; i < 20 && noticeIds.length; i++) C.noticeEvent(noticeIds[noticeIds.length - 1], "close");
+shown.length = 0;
+const ready = () => disc({ what: "installed", written: Date.now() / 1000 });
+U.tellNow(ready());
+U.tellNow(ready());
+check("discord: one notice for a build that is ready", shown.filter(x => x.startsWith("Discord 2.0.102000 is installed.")).length, 1);
+U.tellNow(disc({ what: "asked", build: "2.0.102001", written: Date.now() / 1000 }));
+check("discord: the choices are not asked twice", shown.filter(x => x.includes("2.0.102001")).length, 0);
 
 process.stdout.write(`${n - bad} passed, ${bad} failed\n`);
 fs.rmSync(tmp, { recursive: true, force: true });

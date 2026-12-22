@@ -109,7 +109,9 @@ Patching needs free space for the new files (about 680 MB) until they replace th
 - **`Cinder.exe --unpatch`** turns in-place off for good and puts every build back to stock, for the uninstaller. It exits with 0 only when every build Cinder worked on is stock, and with 1 when some files aren't Discord's own yet. 3 means that Discord is running or a file is in use: in-place stays on, and it has to run again. A build it had already finished stays stock until then.
 - **Cinder's own updates** wait until a Discord patched in place is closed. If Discord is started in the middle of one, the update stays in and Discord is patched later.
 
-The access-gate patch is not in the signed maps, so an in-place install never has it. Today's uninstallers don't call `--unpatch` yet; that comes with the installer part, before any installer can turn in-place on.
+**If Discord shows you "No Access" and you need Cinder's access-gate patch, you can't use in place.** The patch is not in the signed maps, so Cinder uses its own copy of Discord as long as `launcher.json` has `"app_access": true`. A Discord that is patched in place already stays looked after when somebody adds that later, but without the gate patch.
+
+Today's uninstallers don't call `--unpatch` yet; that comes with the installer part, before any installer can turn in-place on.
 
 ### Discord's updates
 
@@ -132,7 +134,16 @@ Nobody is held on an old Discord for long:
 
 `--doctor` names an update that is held back. The installer's own question about new builds (`-CheckUpdate`) isn't asked in place.
 
-A request `{"action": "discord-restart"}` in `update-request.json` means "Restart with Cinder": Discord quits by itself, Cinder patches it if needed, and opens it again. Nothing in Discord sends it yet.
+**In Cinder's settings (Plugins > Updater)** the update of Discord is shown with what can be done about it. The watcher writes `discord-update.json` in every round, and the page reads it. A file older than 45 minutes is from a watcher that is gone, so nothing is shown.
+
+| The page says | Buttons |
+|---|---|
+| You skipped Discord X on *date*, and when Cinder asks again | Update now |
+| X is out, but Cinder doesn't support it yet | Update now, Skip this update |
+| X is out, and Discord installs it by itself | Skip this update, if Cinder doesn't support X |
+| X is installed, and Cinder supports it | Restart with Cinder |
+
+A skipped update is shown for a Discord with Cinder's own copy (`pin`) too. The buttons send `discord-now`, `discord-skip` or `discord-restart` in `update-request.json`, with the build the page showed; for any other build the click doesn't count. "Restart with Cinder" closes Discord only after the watcher has taken the request, because the watcher patches the new build and opens Discord again.
 
 If Discord updates itself and is opened before Cinder could get the new build ready, it runs without Cinder that once. The watcher says so, and says when the build is ready.
 

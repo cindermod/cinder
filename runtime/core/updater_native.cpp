@@ -1,6 +1,8 @@
 // See updater_native.h. Files (all in plat::data_dir(), written by launcher/updater.py unless said):
 //   update.json          the update state, read only here
 //   update-request.json  {"action", "at"}: written here, taken (and deleted) by the watcher
+//   discord-update.json  an update of Discord itself that Cinder holds back or gets ready (launcher/
+//                        cinder.py discord_page), read only here
 //   launcher.json        the launcher's settings; "updates" is changed here, everything else kept
 //   app\Cinder.exe       the installed launcher (absent in a dev setup: nothing to update)
 // Windows only for now: Linux and macOS have no self-update yet (docs/updater.md), so there the
@@ -159,6 +161,7 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
             {"pagesReady", native_page_widgets()},   // the pages need the widgets too
             {"mode", mode_of(cfg)},
             {"state", read_json(h.empty() ? h : h / "update.json")},
+            {"discord", read_json(h.empty() ? h : h / "discord-update.json")},
             {"requested", requested},
         };
 #ifdef _WIN32
@@ -175,14 +178,16 @@ JSValue cinder_n_update_info(JSContext* ctx, JSValueConst, int, JSValueConst*) {
 
 JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) try {
     std::string action = str_arg(ctx, argc, argv, 0);
-    if (action != "check" && action != "install" && action != "restart") return JS_FALSE;
+    // About Discord's own update (the launcher's discord_request). They have nothing to do with "updates".
+    const bool discord = action == "discord-now" || action == "discord-skip" || action == "discord-restart";
+    if (action != "check" && action != "install" && action != "restart" && !discord) return JS_FALSE;
     if (!installed()) {
         vp_log("updater ui: %s asked, but Cinder is not installed here (no app\\Cinder.exe)", action.c_str());
         return JS_FALSE;
     }
     // "off": the watcher drops install and restart requests (as updateQuit refuses to close Discord).
     fs::path h = home();
-    if (action != "check" && mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off") {
+    if (action != "check" && !discord && mode_of(read_json(h.empty() ? h : h / "launcher.json")) == "off") {
         vp_log("updater ui: %s refused, updates are off", action.c_str());
         return JS_FALSE;
     }
@@ -200,6 +205,7 @@ JSValue cinder_n_update_request(JSContext* ctx, JSValueConst, int argc, JSValueC
         req["version"] = version;
         req["build"] = build;
     }
+    if (discord && version_like(version)) req["build"] = version;     // the Discord build the page showed
     if (!plat::write_file_atomic(home() / "update-request.json", req.dump())) {
         vp_log("updater ui: could not write update-request.json");
         return JS_FALSE;
@@ -239,9 +245,22 @@ JSValue cinder_n_update_set_mode(JSContext* ctx, JSValueConst, int argc, JSValue
     return JS_ThrowInternalError(ctx, "updateSetMode: %s", e.what());
 }
 
-JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int, JSValueConst*) try {
+// "Restart with Cinder": the watcher has taken the request (it says so in discord-update.json), so it
+// opens Discord again once this one is closed, and patches the new build before that.
+JSValue cinder_n_update_quit(JSContext* ctx, JSValueConst, int argc, JSValueConst* argv) try {
 #ifdef _WIN32
     fs::path h = home();
+    if (str_arg(ctx, argc, argv, 0) == "discord") {
+        const bool taken = !h.empty() && bool_of(read_json(h / "discord-update.json"), "restart");
+        const bool watcher = watcher_running();
+        if (!installed() || !taken || !watcher || (g_watcher_in_our_job && job_kills_on_close())) {
+            vp_log("updater ui: restart of discord refused (%s, watcher %s)", taken ? "taken" : "not taken yet", watcher ? "running" : "not running");
+            return JS_FALSE;
+        }
+        vp_log("updater ui: closing Discord so that the launcher opens it again with Cinder");
+        cinder_settings_flush();
+        TerminateProcess(GetCurrentProcess(), 0);
+    }
     json st = read_json(h.empty() ? h : h / "update.json");
     bool asked = path_exists(h.empty() ? h : h / "update-request.json") || bool_of(st, "restart");
     std::string state = str_of(st, "state", "?");
