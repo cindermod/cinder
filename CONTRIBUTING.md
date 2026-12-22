@@ -46,6 +46,26 @@ node tools/commit-title.mjs "plugin(PinDMs): sort by last message"
 node tools/commit-title.mjs --range origin/main..HEAD
 ```
 
+## Nothing private
+
+Everything that goes to GitHub shows only what the change itself needs. This counts for branch names, code, comments, tests
+and example data, commit messages, titles, descriptions, reviews, screenshots, recordings and logs.
+
+- **Leave out:** names of private machines, servers, folders and users, real accounts, ids, messages, servers and friends,
+  mail and IP addresses, tokens, links to private pages, and where or on whose computer something was found.
+- **Make examples up:** `Alice`, `100000000000000001`, `C:\Users\you`, `example.com`. Never copy from your own Discord.
+- **Pictures** show only the part they are about. Crop everything else away: the server list, friends, DMs, other windows,
+  names. A blur can sometimes be undone, a crop can't.
+- **If something private has to be visible** to make the point, don't post it yet: ask the person it belongs to first. An AI
+  asks its owner, and the owner decides.
+- **Security problems** don't go into an issue, a pull request or a review. [SECURITY.md](SECURITY.md) says how to report them.
+- **It's there already?** Say so to a maintainer before you delete or rewrite anything: old commits and old versions of a text
+  can stay readable.
+
+`node tools/private-check.mjs --range origin/main..HEAD` looks for the most common slips (user folders, mail addresses, real
+Discord ids, private addresses). The `commit-msg` hook runs it on what you commit. It can't judge a picture or a sentence, so
+read your change once as a stranger would.
+
 ## Progress
 
 [PROGRESS.md](PROGRESS.md) lists every Vencord plugin (and the other parts of Cinder) with a status

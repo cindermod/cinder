@@ -1,4 +1,5 @@
 #!/bin/sh
-# Checks the commit title against CONTRIBUTING.md's style. Turn on once per clone:
+# Checks the commit title and looks for private details (CONTRIBUTING.md). Turn on once per clone:
 #   git config core.hooksPath .githooks
-exec node "$(git rev-parse --show-toplevel)/tools/commit-title.mjs" --file "$1"
+root=$(git rev-parse --show-toplevel)
+node "$root/tools/commit-title.mjs" --file "$1" && exec node "$root/tools/private-check.mjs" --staged --message "$1"
