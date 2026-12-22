@@ -131,6 +131,9 @@ int wmain() {
         put(L"Discord\\phoenix-2.0.9\\discord-packaging.json", manifest);
         refresh();
         check((std::string("discord-packaging.json: ") + manifest).c_str(), S.phoenix, std::wstring(want) + L" (installed by Discord)");
+        // (what an uninstall lets Discord's shortcuts start again: that build's exe)
+        check("and its exe is Discord's own", discord_own().target.substr(discord_dir(0).size()),
+              want == std::wstring(L"2.0.7") ? L"\\phoenix-2.0.7\\Discord.exe" : manifest == std::string("{\"runtime_executable\": \"NEXT.EXE\"}") ? L"\\phoenix-2.0.9\\NEXT.EXE" : L"\\phoenix-2.0.9\\Next.exe");
     }
     pc("2.0.7", nullptr, nullptr);
     put(L"Discord\\phoenix-2.0.9\\DiscordPTB.exe");

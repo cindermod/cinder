@@ -644,13 +644,13 @@ bool is_file(const std::wstring& p) {
 }
 
 // Discord's exe in a phoenix-<a.b.c> folder, as the launcher finds it (patcher/buildinfo.py app_exe): the one that
-// discord-packaging.json names, else any channel's. Empty when none is there: not a finished build.
-std::wstring app_exe(const std::wstring& dir) {
+// discord-packaging.json names, else ch's, else any channel's. Empty when none is there: not a finished build.
+std::wstring app_exe(const std::wstring& dir, int ch = 0) {
     bool all;
     std::string s = read_text(dir + L"\\discord-packaging.json", nullptr, &all);
     std::wstring name = all ? json_string(s, "runtime_executable") : L"";
     if (name.size() > 4 && name.find_first_of(L"\\/:") == std::wstring::npos && _wcsicmp(name.c_str() + name.size() - 4, L".exe") == 0 && is_file(dir + L"\\" + name)) return name;
-    for (const wchar_t* n : kDiscordExe)
+    for (const wchar_t* n : {kDiscordExe[ch], kDiscordExe[0], kDiscordExe[1], kDiscordExe[2]})
         if (is_file(dir + L"\\" + n)) return n;
     return {};
 }
@@ -992,8 +992,8 @@ Own discord_own() {
     if (!file(ico)) ico.clear();
     if (file(dir + L"\\" + exe)) return {dir + L"\\" + exe, L"", dir, ico};
     if (file(dir + L"\\Update.exe")) return {dir + L"\\Update.exe", L"--processStart " + exe, dir, ico};
-    std::wstring v = newest_phoenix(dir, S.channel, L""), build = dir + L"\\phoenix-" + v;
-    return !v.empty() && file(build + L"\\" + exe) ? Own{build + L"\\" + exe, L"", build, ico} : Own{};
+    std::wstring v = newest_phoenix(dir, L""), build = dir + L"\\phoenix-" + v;
+    return !v.empty() ? Own{build + L"\\" + app_exe(build, S.channel), L"", build, ico} : Own{};   // (it has one: newest_phoenix)
 }
 
 // Discord's own shortcuts that open Cinder now, whatever install.json says (it can be broken or gone).
