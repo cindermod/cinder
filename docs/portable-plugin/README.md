@@ -76,7 +76,7 @@ Keep the common case synchronous. A host that answers later gives the request ch
 
 At the deadline, completed changes survive. An unfinished ordinary handler loses its own changes. If a protective handler fails or times out, a host with cancellation support can stop the send. On a host without cancellation, Cinder can log the failure and the message can still go out.
 
-This runtime uses the presence of a feature list (`hostInfo()?.features` from `cinder/host`) to decide whether it can return a cancellation to the host. On the desktop fallback, returning `{ cancel: true }` from a send hook stops later listeners and sends the original text. Read the [cancellation tests](../../runtime/test/cancel_test.mjs) and verify that the target client actually stops delivery before promising that protection.
+Ask `hostHas("message.cancel")` from `cinder/host` before you promise that `{ cancel: true }` keeps a message from being sent. Without it, a send hook that cancels stops the listeners after it, and the message goes out as it was typed. On Windows the hook runs at Enter and the text stays in the box. A cancel that comes later is refused at Discord, and the message shows as failed. See [`onBeforeMessageSend`](../writing-plugins.md) and the [cancellation tests](../../runtime/test/cancel_test.mjs).
 
 ## 4. Check the behavior without a client
 

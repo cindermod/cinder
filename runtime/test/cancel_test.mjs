@@ -53,21 +53,23 @@ async function boot(hostInfo) {
         ["[RawStop] http res:GET /users/@me: a response can't be cancelled; left as it is"]);
 }
 
-// ---- the desktop core: it can't stop a request ---------------------------------------------------
+// ---- the desktop core: it can't stop a request, but refuses a message: "{}", which Discord turns down
 {
     const { C, asked, logs } = await boot();
     asked.length = 0;
     check("desktop: a message nobody cancels is changed", sent(C.http(SEND, "/channels/1/messages", 0, body("hi"))), "hi [E] [A] [B]");
     asked.length = 0;
-    check("desktop: cancelled: sent exactly as typed, no listener's changes (not half changed)", C.http(SEND, "/channels/1/messages", 0, body("please stop")), "");
+    // (as in Vencord a cancelled message isn't sent: nothing of it leaves, not even what the ones
+    // before the canceller changed)
+    check("desktop: a cancelled message is refused: its body becomes {}", C.http(SEND, "/channels/1/messages", 0, body("please stop")), "{}");
     check("desktop: cancelling is final: the listeners after it aren't asked", asked, ["Stopper"]);
-    check("desktop: and it says why", logs.filter(([l]) => l === "warn").map(([, t]) => t),
-        ["[interceptor] http req:POST /channels/:id/messages: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes"]);
-    check("desktop: an edit cancelled: as typed too", C.http(EDIT, "/channels/1/messages/2", 0, body("stop that")), "");
+    check("desktop: and it says why, naming the plugin", logs.filter(([l]) => l === "warn").map(([, t]) => t),
+        ["[Stopper] http req:POST /channels/:id/messages: cancelled; refused (an empty body, which Discord turns down)"]);
+    check("desktop: an edit cancelled: the same (not saved)", C.http(EDIT, "/channels/1/messages/2", 0, body("stop that")), "{}");
     logs.length = 0;
     check("desktop: an http handler's CANCEL leaves the body", C.http("req:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "");
     check("desktop: ... and says so", logs.filter(([l]) => l === "warn").map(([, t]) => t),
-        ["[RawStop] http req:POST /channels/:id/typing: cancelled, but this host can't stop a request yet; sent as it came, without any plugin's changes"]);
+        ["[RawStop] http req:POST /channels/:id/typing: cancelled, but this host can't stop a request yet; sent with the changes made before the cancel"]);
 }
 
 done();
