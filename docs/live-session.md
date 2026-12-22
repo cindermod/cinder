@@ -1,6 +1,6 @@
 # One Windows session for Cinder’s outstanding live checks
 
-Use Windows x64 with Phoenix `2.0.101989` and Cinder main `3f115bb8`. This plan records no live results. “Merged” describes the code in this build. Run pending PRs separately on their own test builds after the main checks. See [live checks](live-checks.md) for individual follow-ups. Skip a missing build and record the reason.
+Use Windows x64 with Phoenix `2.0.101989`. Sections 1 to 3 need Cinder main at `3f115bb8` or newer, section 4 needs main at `2493047d` or newer. This plan records no live results. “Merged” describes the code in main on 22 December 2026. Run pending PRs separately on their own test builds after the main checks. See [live checks](live-checks.md) for individual follow-ups. Skip a missing build and record the reason.
 
 Use two consenting test accounts with a shared private server. Start with no friendship or accepted DM thread. Prepare a forum, a video attachment, two empty voice channels, a stage and a text channel. Save the original settings. Record each result as pass, fail, blocked or inconclusive with the build and a short observation. Omit account details, message contents and raw logs.
 
@@ -67,16 +67,16 @@ Use two consenting test accounts with a shared private server. Start with no fri
 - **Expect** · Record whether the log says Phoenix kept or dropped the activity. Either verdict is useful. This option observes the transition. A missing baseline or automatic transition is inconclusive.
 - **Reset** · Stop playback and restore the setting and idle timer. Restart.
 
-## 4. Switch to each pending build separately
+## 4. Check what was merged later
 
-**VoiceChatDoubleClick · [#284](https://github.com/cindermod/cinder/pull/284) pending · Windows Narrator**
+**VoiceChatDoubleClick · [#284](https://github.com/cindermod/cinder/pull/284) merged · Windows Narrator**
 
 - **Setup** · Use empty test channels and a working Narrator configuration. With the plugin off, a single voice-channel click should join. Leave.
 - **Steps** · Enable the plugin. Try single clicks a second apart, then two clicks within 500 ms on the same voice or stage row. Leave between attempts. Click two different voice rows once each. Focus a voice row and press Enter. Leave voice, refocus the row and press Space. Leave again, then focus it with Narrator and activate once with Caps Lock + Enter.
 - **Expect** · For mouse input on an unjoined voice or stage channel, only the fast same-row pair joins. Keyboard and Narrator should each join immediately. Check that the current voice view, text channels and row buttons still open with one click. Record Narrator separately.
 - **Reset** · Leave voice and restore Narrator and plugin settings.
 
-**SecretRingToneEnabler · [#252](https://github.com/cindermod/cinder/pull/252) pending · second tester needed again**
+**SecretRingToneEnabler · [#252](https://github.com/cindermod/cinder/pull/252) merged · second tester needed again**
 
 - **Setup** · Use muted output and the same isolated recording setup. Seasonal event rings take priority. Defer this check during a Halloween or winter ringtone event. Restart after every setting change.
 - **Steps** · Record a normal incoming ring with the plugin off. Enable it and receive two calls in the same session. Repeat across several restarts. Enable **Only play the Snow Halation Theme** and test three fresh starts.
@@ -85,7 +85,7 @@ Use two consenting test accounts with a shared private server. Start with no fri
 
 ### Optional checks on the same fixtures
 
-Run each only when there is a reviewed candidate containing that change. Record the commit. Restore the plugin settings and delete the test content after each pass.
+StickerPaste and NoUnblockToJump are in main. Run the other two only when there is a reviewed candidate containing that change. Record the commit. Restore the plugin settings and delete the test content after each pass.
 
 | Candidate | Setup and steps | Expected result and cleanup |
 |---|---|---|

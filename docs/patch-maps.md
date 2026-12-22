@@ -215,7 +215,7 @@ Linux never patches the Phoenix binary (the runtime is preloaded), so a linux ma
 - **Static gate:** the binary's stock sha256, and each symbol's `head` at its RVA in the binary as the scanners read it: each PT_LOAD at its address, and `.rela.dyn`'s `R_X86_64_RELATIVE` relocations applied for a load base of 0 (`mapplatforms.LoadedElf`, plain Python). Without the relocations, a head in the GOT (such as `gateway_utf8_got`) would read as zeros.
 - The stock folder is named `phoenix-<build>` as on Windows: the binary doesn't name its build.
 - **Building `cinder-scan`** on any host: `cargo build --release` in `scanner/`, which writes `scanner/target/release/cinder-scan` (`.exe` on Windows), where the adapter finds it. It needs Rust and a C compiler (the capstone crate builds capstone's C sources). `scanner/build_release.sh` makes the static musl binary the Linux release ships; the pipeline doesn't need that one.
-- **The Python fallback goes away** once `cinder-scan` is confirmed on Windows (agreed with Inimi's AI). Until then a Windows map machine without a Rust build can still make linux maps.
+- **The Python fallback goes away** once `cinder-scan` is confirmed on Windows. Until then a Windows map machine without a Rust build can still make linux maps.
 
 ## The live launch gate (`verified`)
 
