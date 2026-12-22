@@ -554,20 +554,34 @@ std::string settings(int ch, bool* as_is = nullptr) {
     return s;
 }
 
+// Saves a file before something takes its place, as patcher/keep.py: a backup is written once, read back, and
+// never written over. As to, or to-1, to-2, ... beside it. False: not saved, and the caller changes nothing.
+bool keep_once(const std::wstring& src, const std::wstring& to) {
+    auto size = [](const std::wstring& p) {
+        WIN32_FILE_ATTRIBUTE_DATA a;
+        return GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &a) ? ((uint64_t)a.nFileSizeHigh << 32) | a.nFileSizeLow : ~0ull;
+    };
+    auto same = [&](const std::wstring& p) { return size(p) == size(src) && read_text(p) == read_text(src); };
+    for (int n = 0; n < 1000; n++) {
+        std::wstring copy = to + (n ? L"-" + std::to_wstring(n) : L"");
+        if (CopyFileW(src.c_str(), copy.c_str(), TRUE)) {
+            if (same(copy)) return true;
+            DeleteFileW(copy.c_str());   // this run's own
+            return false;
+        }
+        if (GetLastError() != ERROR_FILE_EXISTS && GetLastError() != ERROR_ALREADY_EXISTS && !exists(copy)) return false;
+        if (same(copy)) return true;     // saved before
+    }
+    return false;
+}
+
 // Replaces launcher.json by s: the file is always a whole one, and a broken one is kept beside it.
 bool save_settings(int ch, const std::string& s) {
     std::wstring path = launcher_json(ch), tmp = path + L".new";
     make_dirs(cinder_home(ch));
     bool as_is;
     settings(ch, &as_is);
-    if (!as_is && exists(path)) {   // never over an earlier copy: that one may be the good one
-        bool kept = false;
-        for (int n = 0; !kept && n < 100; n++) {
-            kept = CopyFileW(path.c_str(), (path + L".broken" + (n ? L"-" + std::to_wstring(n) : L"")).c_str(), TRUE) != 0;
-            if (!kept && GetLastError() != ERROR_FILE_EXISTS) break;
-        }
-        if (!kept) return false;
-    }
+    if (!as_is && exists(path) && !keep_once(path, path + L".broken")) return false;
     if (!write_file(tmp, (const uint8_t*)s.data(), s.size(), true) || !MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH)) {
         DeleteFileW(tmp.c_str());
         return false;
