@@ -15,6 +15,13 @@ enum Bundled {
         let folder: String, name: String, description: String, authors: [String]
         let enabledByDefault: Bool, required: Bool, hidden: Bool, verdict: String
         let options: [Option]
+        let hides: [String]?
+
+        /// Which of Discord's own rows it can hide in a menu. The menu itself doesn't say so.
+        var hidesLine: String? {
+            guard let hides, !hides.isEmpty else { return nil }
+            return "This plugin hides: " + hides.map { $0.replacingOccurrences(of: "-", with: " ") }.joined(separator: ", ")
+        }
     }
     struct Info: Decodable { let plugins: [Plugin]; let names: [String: String]; let features: [String] }
     private struct File: Decodable { let info: Info; let index: [String: [Int]] }

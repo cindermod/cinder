@@ -82,6 +82,7 @@ struct PluginPage: View {
             } header: { Text(plugin.description).textCase(nil).font(.subheadline) } footer: {
                 VStack(alignment: .leading, spacing: 4) {
                     ForEach(runtime.notes(plugin), id: \.self) { Text($0).foregroundStyle(.orange) }
+                    if let line = plugin.hidesLine { Text(line).accessibilityIdentifier("hides") }
                     if !plugin.authors.isEmpty { Text("By " + plugin.authors.joined(separator: ", ")) }
                 }
             }
