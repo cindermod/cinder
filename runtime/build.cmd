@@ -17,7 +17,7 @@ if errorlevel 1 (
   python tools\qjs_stamp.py write out\qjs --ext .obj --compiler cl --flags "%QF%" || exit /b 1
 )
 rem The QuickJS commit, for core\js.cpp's log line and tools\release.py's check.
-python tools\qjs_stamp.py header out\gen\qjs_commit.h || exit /b 1
+python tools\qjs_stamp.py header out\gen\qjs_commit.h --objects out\qjs --ext .obj || exit /b 1
 if not exist tools\node_modules\esbuild (pushd tools & call npm install --silent & popd)
 node tools\build_plugins.mjs || exit /b 1
 python tools\embed_js.py || exit /b 1
