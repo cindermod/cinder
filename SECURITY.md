@@ -151,7 +151,7 @@ Disable file logging to stop future writes.
 
 ## Where the signing key lives
 
-Maps are built and signed automatically on one build machine of Inimi's (docs/map-schedule.md). The
+Maps are built and signed automatically on one build machine (docs/map-schedule.md). The
 signing key is stored there for the job's user only: a DPAPI-protected file (CurrentUser) on
 Windows, a 0600 file of a dedicated user (or a systemd credential) on Linux. Nothing prints it, and
 the job signs only maps that passed the static gate. **Whoever controls that machine, or that

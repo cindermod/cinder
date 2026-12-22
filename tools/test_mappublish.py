@@ -210,7 +210,7 @@ def test_upload_refuses_a_tree_whose_index_does_not_check(tmp_path):
 
 
 def test_upload_checks_the_bytes_it_sends(tmp_path, monkeypatch):
-    # The reviewer, #200: the tree was checked, then copied; a publish rewriting a map in between got its new
+    # the tree was checked, then copied; a publish rewriting a map in between got its new
     # bytes sent unchecked. Now the staged copy is what gets checked.
     import shutil
     tree = published_tree(tmp_path)

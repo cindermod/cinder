@@ -22,7 +22,7 @@ def test_the_two_getters_in_any_order():
 
 
 def test_one_function_of_both_shapes_is_refused():
-    # The reviewer's case : it would be both hooks' target.
+    # It would be both hooks' target.
     assert pair([BOTH, MATCH_ALL, MATCH_ALL]) is None
     assert pair([BOTH, SORT, MATCH_ALL]) is None
     assert pair([BOTH, LAYOUT, MATCH_ALL]) is None

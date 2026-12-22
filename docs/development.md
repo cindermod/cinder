@@ -15,7 +15,7 @@ without a Discord installation.
 | [runtime/ui](../runtime/ui/) | The Cinder settings interface. |
 | [runtime/plugins](../runtime/plugins/) | One folder per plugin. Start with `index.ts` or `index.tsx`. Some plugins also have `native.cpp` and tests. The build picks up new plugin folders. |
 | [scanner](../scanner/) | The Rust scanner used on Linux. |
-| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. |
+| [sandbox](../sandbox/) | Windows Sandbox configurations for offline testing. They map `C:\cinder`: change it to your checkout. |
 | [tools](../tools/) | Build inspection tools, version management and commit title checks. |
 | [docs](./) | Design notes, compatibility information, testing and development guides. |
 

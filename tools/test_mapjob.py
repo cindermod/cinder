@@ -79,7 +79,7 @@ def test_a_failed_upload_is_exit_2(tmp_path, monkeypatch):
     monkeypatch.setattr(map_pubkey, "PUBLIC_KEY", PUB)
 
     def boom(tree, to):
-        raise OSError("ssh: connect to host example.com: timed out")
+        raise OSError("ssh: connect to host maps.example: timed out")
     code, s = mapjob.run(str(tmp_path / "job"), "0.39.0", key_store="", to="x:/y",
                          fetch=fake_fetch([a_map("2.0.1", "verified-static")]), load_key=lambda p: SEED, upload=boom)
     assert code == 2 and "timed out" in s["problems"][0]
@@ -91,7 +91,7 @@ def last_run(root):
 
 
 def test_a_fetch_that_raises_is_recorded(tmp_path):
-    # The reviewer, #202: the run used to write exit 0 / no problems to last-run.json and leave the
+    # the run used to write exit 0 / no problems to last-run.json and leave the
     # exception to whoever reads the log
     root = str(tmp_path / "job")
 
@@ -165,7 +165,7 @@ def test_the_lock_goes_even_if_last_run_cannot_be_written(tmp_path):
     logged = []
     code, s = mapjob.run(str(root), "0.39.0", key_store="", fetch=lambda *a, **k: [], load_key=lambda p: SEED,
                          log=logged.append)
-    assert code == 4 and s["exit"] == 4                     # the reviewer, #202: the summary said exit 0
+    assert code == 4 and s["exit"] == 4                     # the summary said exit 0
     assert any("last-run.json not written" in p for p in s["problems"])
     assert not (root / "job.lock").exists() and not (root / "last-run.json.part").exists()
     assert any("last-run.json not written" in line for line in logged)
