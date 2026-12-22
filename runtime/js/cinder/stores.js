@@ -316,6 +316,7 @@ async function spotifyAccessToken(force, gen) {
     return spotifyToken = body?.access_token ?? null;
 }
 async function lookupSpotifyTrack(id) {
+    if (!C.host.has("signin")) return;   // phones: a token is never even asked for
     const have = spotifyTracks.get(id);
     if (typeof have === "object" || (typeof have === "number" && Date.now() - have < 60_000)) return;
     spotifyTracks.set(id, Date.now());

@@ -356,8 +356,20 @@ const names = l => l.map(a => a.name);
     check("a copy, another order, one twice, one more", [onlyLess([a, b], [{ ...a }]), onlyLess([a, b], [b, a]), onlyLess([a, b], [a, a]), onlyLess([a], [a, b])], [false, false, false, false]);
 }
 {   // ---- another Discord ----
-    const q = await startPhone({ plugins: ["gameActivityToggle"], system: others(), discord: { ...makeDiscord().files, [STORE]: () => ({ default: { getActivities: () => [] } }) } });
+    const changed = async plugins => {
+        const d = makeDiscord(), q = await startPhone({ plugins, system: others(), discord: { ...d.files, [STORE]: () => ({ default: { getActivities: () => [] } }) } });
+        return { q, alerts: d.alerts };
+    };
+    const { q, alerts } = await changed(["gameActivityToggle"]);
     check("it says so, and the plugin doesn't run", [q.state("activity.hide"), q.status("GameActivityToggle").started], ["missing", false]);
+    check("nothing can be held back there, so the user is told", alerts.map(a => [a.title, a.text.includes("GameActivityToggle")]), [["Not protected", true]]);
+    check("nobody who has none of them on", (await changed([])).alerts, []);
+}
+{   // ---- switches that can't be read: in doubt they are on ----
+    const x = makePresence(), p = await startPhone({ system: others(), discord: { ...makeDiscord().files, ...x.files }, bridge: { isOn() { throw Error("no settings"); } } });
+    x.connect();
+    check("only the custom status goes out", x.wire, [["Custom Status"]]);
+    check("without an error", p.failed, []);
 }
 {   // ---- the lines on the plugin's page ----
     const { p } = await start(["ignoreActivities"]);

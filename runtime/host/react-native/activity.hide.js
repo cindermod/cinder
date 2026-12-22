@@ -15,6 +15,8 @@
 //     The user's way out is switching the plugin off, which the saved settings say also when the runtime doesn't.
 //   - A plugin that a crash switched off can't be asked, and the user never wanted it off. So no activity goes out
 //     until the user has decided about it, whatever other plugins say.
+import { missing } from "./lib/note.js";
+
 const STORE = "stores/SelfPresenceStore.tsx";
 const CUSTOM_STATUS = 4;   // the user's own words, not something they are doing
 const LIMIT = 500;         // ms for one question, and between two
@@ -33,6 +35,8 @@ export function onlyLess(all, less) {
 export const checked = (all, less) => less.length < all.length && onlyLess(all, less) ? less : all;
 
 export default cinder => {
+    // The plugins that hide activities and that the user has on, by the saved settings, and whether a crash switched one off.
+    const guards = () => cinder.protectors("activities"), off = () => guards().some(g => cinder.whyNot(g) === "off");
     let store, version = 0;
     let wanted = false, newest = -1;     // what the runtime said last: does any plugin hide something, and the number of the settings
     let ready = true;                    // false: a plugin is on in the saved settings, and hasn't been asked yet
@@ -116,7 +120,7 @@ export default cinder => {
     }
     // One is on in the saved settings, and the runtime hasn't said so: just switched on, or the runtime doesn't answer.
     function unsaid() {
-        if (!ready || wanted || crashed || !cinder.guarded().length) return;
+        if (!ready || wanted || crashed || !guards().length) return;
         ready = false;
         doubt(true);
         version++;
@@ -129,8 +133,8 @@ export default cinder => {
     function look() {
         if (looking !== undefined) clearTimeout(looking);
         looking = undefined;
-        const was = crashed, on = cinder.guarded().length > 0;
-        crashed = !!cinder.crashed("activities");
+        const was = crashed, on = guards().length > 0;
+        crashed = off();
         const free = !on && (slow || !ready);
         if (free) {
             turn++;
@@ -147,7 +151,11 @@ export default cinder => {
         module(exports, { path }) {
             if (path !== STORE) return;
             store = cinder.value(exports, "default");
-            if (!store || ["getLocalPresence", "getActivities", "getUnfilteredActivities", "emitChange"].some(name => typeof store[name] !== "function")) return cinder.missing();
+            if (!store || ["getLocalPresence", "getActivities", "getUnfilteredActivities", "emitChange"].some(name => typeof store[name] !== "function")) {
+                const names = guards().map(g => g.name);
+                if (names.length) missing(cinder, names);
+                return cinder.missing();
+            }
             const { getLocalPresence, getActivities } = store;
             cinder.replace(store, "getLocalPresence", function () {
                 const own = getLocalPresence.apply(this, arguments);
@@ -162,8 +170,8 @@ export default cinder => {
                 const own = getActivities.apply(this, arguments);
                 return safe(own, () => seen(own));
             });
-            ready = !cinder.guarded().length;
-            crashed = !!cinder.crashed("activities");
+            ready = !guards().length;
+            crashed = off();
             if (crashed) look(); else doubt(!ready);
             cinder.ready();
         },
@@ -174,11 +182,11 @@ export default cinder => {
                 if (on && !wanted && ready) for (const text of here()) answers.set(text, { number: -1, hide: false });
                 newest = number;
                 wanted = on;
-                crashed = !!cinder.crashed("activities");
+                crashed = off();
                 if (!on) {
                     answers.clear();
                     // Not yet, if the saved settings say that one is on: it is still starting.
-                    if (!cinder.guarded().length || crashed) ready = true;
+                    if (!guards().length || crashed) ready = true;
                 }
                 return ask();
             },

@@ -125,6 +125,6 @@ export default definePlugin({
     },
     // Phones ask this for each activity instead (runtime/host/features/activity.hide.js). protects: from the moment the
     // app starts, nothing is shown there before this has been asked.
-    protects: "what you are doing",
+    protects: ["activities"],
     hidesActivity: (a: { type: number; application_id?: string; name?: string; }) => !isActivityNotIgnored(a),
 });

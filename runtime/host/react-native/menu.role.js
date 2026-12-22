@@ -2,7 +2,7 @@
 // Discord's developer mode on: then its long press opens a simple sheet with the key "RoleItem", and the
 // entries are added to that one. Without it, the role gets a long press with a sheet of the same kind.
 import { edit, hook, ui } from "./lib/ui.js";
-import { group } from "./lib/menu.js";
+import { group, on } from "./lib/menu.js";
 
 const KEY = "CINDER-ROLE";
 
@@ -20,7 +20,7 @@ export default cinder => {
     let pressed = null;   // the role whose own long press runs now
 
     return {
-        late: true,
+        late: true, on,
         several: true,
         module(exports, { path }) {
             if (path === "modules/action_sheet/native/showSimpleActionSheet.tsx" || path === "design/components/Sheet/native/showSimpleActionSheet.native.tsx") {

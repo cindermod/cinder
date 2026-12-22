@@ -107,7 +107,7 @@ const plain = sent => () => ({ default: {
     p.host.from = () => undefined;
     actions.sendMessage("1", { content: "omw" }, undefined, file());
     await p.settle();
-    check("held back, and the user is told", [sent.length, toasts.length, p.reports.includes("held")], [0, 1, true]);
+    check("held back, and the user is told", [sent.length, toasts.length, p.reports.includes("held-message")], [0, 1, true]);
     p.host.from = from;
     const options = file();
     await actions.sendMessage("1", { content: "omw" }, undefined, options);
@@ -120,11 +120,11 @@ const plain = sent => () => ({ default: {
 }
 {   // ---- a fault of Cinder's own: the saved settings decide, whatever the runtime said ----
     const TOAST = "../discord_common/js/packages/design/components/Toast/toastUtils.shared.tsx";
-    const NOTE = "Not sent: Cinder didn't answer, and a plugin protects something in your messages. Try again, or switch that plugin off.";
+    const NOTE = "Not sent: AnonymiseFileNames protects file names, but Cinder didn't answer. You can switch it off in Cinder's settings.";
     const begin = async (options = {}) => {
         const sent = [], toasts = [];
         const p = await startPhone({ plugins: ["anonymiseFileNames", ...OMW.plugins], settings: OMW.settings, ...options, discord: { [ACTIONS]: plain(sent), [CHAT]: chatInput, [TOAST]: () => ({ showToast(t) { toasts.push(t.text); } }) } });
-        const send = async (text = "omw") => { const n = sent.length; p.discord.r(ACTIONS).default.sendMessage("1", { content: text }); await p.settle(); return sent.length > n ? sent.at(-1)[2].content : "held"; };
+        const send = async (text = "omw", files = [{ filename: "a.png" }]) => { const n = sent.length; p.discord.r(ACTIONS).default.sendMessage("1", { content: text }, undefined, files && { attachmentsToUpload: files }); await p.settle(); return sent.length > n ? sent.at(-1)[2].content : "held"; };
         return { p, sent, toasts, send };
     };
     const faults = {
@@ -133,7 +133,7 @@ const plain = sent => () => ({ default: {
         "nonsense": p => { p.host.from = () => "{not json"; },
     };
     for (const [what, fault] of Object.entries(faults)) {
-        const { p, toasts, send } = await begin();
+        const { p, toasts, send, sent: all } = await begin();
         fault(p);
         check(`${what}: held, and the user is told what to do`, [await send(), toasts], ["held", [NOTE]]);
         p.saved.set("Cinder.changeMessages", "false");
@@ -142,9 +142,13 @@ const plain = sent => () => ({ default: {
         check(`${what}: on again`, await send(), "held");
         p.setPlugin("AnonymiseFileNames", false);
         check(`${what}: the plugin is off, the same message goes out`, [await send(), toasts.length], ["omw", 2]);
-        check(`${what}: each is counted`, p.reports.filter(r => r === "held" || r === "unanswered"), ["held", "unanswered", "held", "unanswered"]);
+        check(`${what}: each is counted`, p.reports.filter(r => r === "held-message" || r === "unanswered"), ["held-message", "unanswered", "held-message", "unanswered"]);
         p.setPlugin("AnonymiseFileNames", true);
         check(`${what}: and on: held, although the runtime can't say so`, await send(), "held");
+        check(`${what}: a text without files is never held`, [await send("hello", null), toasts.length], ["hello", 3]);
+        const edited = all.length;
+        p.discord.r(ACTIONS).default.editMessage("1", "2", { content: "better" });
+        check(`${what}: nor is an edit`, all.length, edited + 1);
     }
     // The runtime isn't there yet, or never comes.
     const silent = { from: () => undefined, post() { }, receive() { } };
@@ -154,22 +158,23 @@ const plain = sent => () => ({ default: {
     check("and out once the plugin is off", await early.send(), "omw");
     const free = await begin({ plugins: OMW.plugins, bridge: silent });
     check("nothing protects anything: Discord isn't kept from sending", [await free.send(), free.toasts], ["omw", []]);
-    // One that can't run here protects nothing, and its settings say so.
+    // One that can't run here protects nothing, but the user has it on.
     const lacks = await begin({ bridge: silent, without: ["http.request"] });
-    check("a plugin that lacks something here", await lacks.send(), "omw");
+    check("a plugin that lacks something here: held, unless there is no file", [await lacks.send(), await lacks.send("hello", null)], ["held", "hello"]);
 
     // Two that wait: each has its own time.
     const { p, sent, toasts } = await begin({ plugins: ["anonymiseFileNames"] });
     const { addMessagePreSendListener } = p.shim("@api/MessageEvents"), actions = p.discord.r(ACTIONS).default;
     addMessagePreSendListener(() => new Promise(() => { }));
-    actions.sendMessage("1", { content: "one" });
+    const file = () => ({ attachmentsToUpload: [{ filename: "a.png" }] });
+    actions.sendMessage("1", { content: "one" }, undefined, file());
     p.discord.fire(4999);
-    actions.sendMessage("1", { content: "two" });
+    actions.sendMessage("1", { content: "two" }, undefined, file());
     await p.settle();
     check("both wait", [sent.length, toasts.length], [0, 0]);
     p.discord.fire(5000);
     for (let i = 0; i < 5; i++) await new Promise(r => setImmediate(r));
-    check("each is held once", [sent.length, toasts.length], [0, 2]);
+    check("each is held, and the user is told", [sent.length, toasts.length], [0, 2]);
 }
 {   // ---- message.cancel is there whenever message.send is ----
     const p = await startPhone({ client: ["message.send"] }), both = () => ["message.send", "message.cancel"].map(p.state);

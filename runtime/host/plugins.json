@@ -56,6 +56,9 @@
   "protects": {
    "name": "AnonymiseFileNames",
    "what": "file names",
+   "words": [
+    "file names"
+   ],
    "message.send": [
     "POST /channels/:id/messages"
    ],
@@ -390,7 +393,10 @@
   "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own.",
   "protects": {
    "name": "GameActivityToggle",
-   "what": "what you are doing",
+   "what": "activities",
+   "words": [
+    "activities"
+   ],
    "activity.hide": [
     "activities"
    ]
@@ -456,7 +462,10 @@
   "note": "Others don’t see on your profile what this hides. It is only about what this phone shows: a computer with your account shows its own.",
   "protects": {
    "name": "IgnoreActivities",
-   "what": "what you are doing",
+   "what": "activities",
+   "words": [
+    "activities"
+   ],
    "activity.hide": [
     "activities"
    ]
@@ -615,13 +624,12 @@
   "android": "can't"
  },
  "noMaskedUrlPaste": {
-  "verdict": "hook",
-  "hook": "pasteLink",
-  "phone": "Nothing in the phone client seems to make a masked link when pasting. To look at on a phone; if so, there is nothing to switch off.",
-  "android": "same",
+  "verdict": "no",
+  "why": "Discord’s React Native client doesn’t turn a pasted link and selected text into a masked link.",
+  "android": "can't",
   "cpp": {
    "does": "Answers “not a link” when pasting over a selection.",
-   "shared": "No. Inside Discord’s editor."
+   "shared": "Not needed on phones."
   }
  },
  "noPendingCount": {
@@ -702,7 +710,10 @@
   "android": "same",
   "protects": {
    "name": "NoTrack",
-   "what": "your activity from Discord's analytics",
+   "what": "tracking",
+   "words": [
+    "tracking"
+   ],
    "http.block": [
     "POST /science"
    ],
@@ -734,12 +745,8 @@
   "android": "same"
  },
  "openInApp": {
-  "verdict": "as-is",
-  "needs": [
-   "links.hook",
-   "fetch",
-   "toast"
-  ],
+  "verdict": "no",
+  "why": "Discord on iPhones already opens a link in its own app when that is installed, and uses the browser only if not.",
   "android": "different"
  },
  "overrideForumDefaults": {
@@ -924,23 +931,20 @@
  "reviewDB": {
   "verdict": "as-is",
   "needs": [
-   "signin",
-   "menu.user",
-   "menu.guild",
    "modal",
-   "fetch",
-   "links",
-   "toast",
-   "rest",
-   "settings.component",
-   "gateway.events"
+   "fetch"
+  ],
+  "oneOf": [
+   "menu.user",
+   "menu.guild"
   ],
   "also": [
-   "notice",
-   "notify"
+   "links",
+   "toast"
   ],
-  "phone": "Not available for now: it signs in to ReviewDB with the Discord account.",
-  "android": "same"
+  "phone": "Reading only. Writing needs a login, whose codes and tokens Cinder doesn’t handle on phones.",
+  "android": "same",
+  "note": "On phones, you can read reviews but not write them. When you open the reviews of a person or a server, ReviewDB’s own server is asked for them, so it learns whose you opened. It isn’t asked before that."
  },
  "roleColorEverywhere": {
   "verdict": "as-is",
@@ -1074,7 +1078,10 @@
   "android": "same",
   "protects": {
    "name": "SilentTyping",
-   "what": "that you are typing",
+   "what": "typing",
+   "words": [
+    "typing"
+   ],
    "http.block": [
     "POST /channels/:id/typing"
    ]
@@ -1108,14 +1115,17 @@
  "spotifyShareCommands": {
   "verdict": "as-is",
   "needs": [
-   "signin",
    "commands",
    "rest",
-   "gateway.inject",
    "gateway.events"
   ],
-  "phone": "Not available for now: it needs a sign-in token for Spotify.",
-  "android": "same"
+  "phone": "The track is in the activity your account shows. Answers that only you see are toasts until gateway.inject is there.",
+  "android": "same",
+  "also": [
+   "gateway.inject",
+   "toast"
+  ],
+  "note": "It shares what your account shows as “Listening to Spotify”, so that has to be on in Discord."
  },
  "textReplace": {
   "verdict": "as-is",
@@ -1317,6 +1327,7 @@
    "gateway.events"
   ],
   "also": [
+   "redraw",
    "notify"
   ],
   "android": "same"
