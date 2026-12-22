@@ -274,6 +274,14 @@ def test_what_proves_a_folder():
             assert (r.stdout == "yes\n") == want and not r.stderr, (names, r)
 
 
+def test_a_folder_with_only_empty_folders_gets_no_marker():
+    with made_up_home() as home:
+        root = os.path.join(home, "my data")
+        os.makedirs(os.path.join(root, "projects"))
+        assert uninstall(root, False)[0] == 0
+        assert os.listdir(root) == ["projects"]
+
+
 def test_the_shell_reads_the_folder_a_launcher_is_for():
     with made_up_home() as home:
         for name in ("plain", "with space", "it's", "'", "a$(x)`y`\"z\\"):

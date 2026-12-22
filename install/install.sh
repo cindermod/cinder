@@ -277,7 +277,7 @@ keep_run_log() {
 
 # Cinder is one user's: as root this would leave files in their home that they cannot change (linux.py says the same).
 refuse_sudo() {
-   [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] || return 0
+   [ "$(uname -s)" = Linux ] && [ "$(id -u)" = 0 ] && [ -z "${CINDER_TEST_HOME:-}" ] || return 0
    rs_by=${SUDO_USER:-${DOAS_USER:-root}}
    rs_owner=$(stat -Lc '%u' -- "${HOME:-/}" 2>/dev/null)
    [ "$rs_by" = root ] && [ "${rs_owner:-0}" = 0 ] || die "run this as yourself, without sudo. Nothing was changed."
@@ -2716,7 +2716,7 @@ do_uninstall() {
          die "$(tilde "$bindir/cinder") belongs to the Cinder in $(tilde "$du_other"), not to the one in $du_dir. Nothing was changed. Uninstall that one first (cinder --uninstall), then this one. To keep it, look into $du_dir and delete what you don't need there yourself."
       fi
       cinders_folder "$state_dir" || unproven=1
-      if [ -n "$unproven" ] && { [ -n "$installed_version" ] || [ -n "$(undo_lines)" ]; }; then
+      if [ -n "$unproven" ] && { [ -n "$installed_version" ] || cinders_launcher "$bindir/cinder" || [ -n "$(undo_lines)" ]; }; then
          du_dir=$state_dir; state_dir=   # (no install.log there either)
          die "Nothing in $(tilde "$du_dir") shows that it is Cinder's. Nothing was changed. If it is Cinder's, run this, then try again: touch -- $(sh_quote "$du_dir/.cinder-folder")"
       fi
@@ -2727,6 +2727,7 @@ do_uninstall() {
    # (install.conf can be missing too: anything still there of Cinder's is something to do)
    [ -n "$installed_version" ] || { [ "$os" = linux ] && cinders_launcher "$bindir/cinder"; } || { [ "$os" = macos ] && [ -f "$bindir/cinder" ]; } || [ -d "$home/Applications/Cinder.app" ] ||
       { [ "$os" = macos ] && mac_takeover_left; } || { [ "$os" = linux ] && [ -n "$(undo_lines)" ]; } ||
+      { [ "$os" = linux ] && [ -z "$unproven" ] && there "$state_dir/backup/bin/cinder"; } ||
       { section "Nothing to do"; say "  Cinder is not installed (no $conf)."; return 0; }
    # (linux.py refuses this too; here before the first step has changed anything)
    [ "$os" = linux ] && [ -n "$purge" ] && [ -L "$state_dir" ] &&
