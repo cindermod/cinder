@@ -78,7 +78,8 @@ const onlyFiles = words => words.includes("file names") && !words.includes("mess
 // What Discord's side has to know of them. plugins: runtime()'s info.plugins.
 function guardsOf(plugins) {
     const guards = plugins.filter(p => p.protects && !p.leftOut).map(({ name, needs, protects: words, holds }) =>
-        ({ name, what: words.join(", "), needs: needs.filter(n => !Array.isArray(n)), on: holds, files: onlyFiles(words) }));
+        ({ name, what: words.join(", "), needs: needs.filter(n => !Array.isArray(n)), on: holds,
+            files: onlyFiles(words), names: words.includes("file names"), messages: words.some(w => w === "file names" || w === "message text") }));
     // The runtime says of a route that what protects there runs, not which plugin does.
     for (const feature of ["http.block", "http.request"]) for (const route of guards.flatMap(g => g.on[feature] ?? []))
         if (guards.filter(g => g.on[feature]?.includes(route)).length > 1) throw new Error(`two plugins protect ${route}: let the client know which of them runs (lib/http.js)`);

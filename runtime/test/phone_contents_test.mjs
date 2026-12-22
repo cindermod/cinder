@@ -148,10 +148,12 @@ const clean = it => [it.p.failed, it.p.log.filter(l => /^(error|warn)/.test(l) &
 }
 {   // ---- the runtime starts later, or not at all ----
     const calls = [];
-    const it = await phone(["viewRaw"], { bridge: { receive() { }, from(...a) { calls.push(a.slice(1, 3).join(" ")); return undefined; }, post: (s, id, name, args) => { if (PRIVATE.test(args)) calls.push(`${id} ${name} PRIVATE`); } } });
+    const it = await phone(["viewRaw"], { bridge: { receive() { }, from(...a) { calls.push(`${a.slice(1, 3).join(" ")}${PRIVATE.test(a[3]) ? " PRIVATE" : ""}`); return undefined; }, post: (s, id, name, args) => { if (PRIVATE.test(args)) calls.push(`${id} ${name} PRIVATE`); } } });
     await use(it);
     check("until it says that somebody reads messages, nothing of them leaves Discord", calls.filter(c => c.endsWith("PRIVATE")), []);
     check("it is asked at the start", calls[0], ":host contents");
+    // Not even while a plugin that isn't about messages has it asked: what is typed goes out as it is.
+    check("a message that is sent is among them, and goes out", [calls.includes("message.send message"), it.sent.slice(0, 2)], [true, ["PRIVATE draft", "PRIVATE file"]]);
 }
 {   // ---- the build: whoever reads them has to say so ----
     const tmp = fs.mkdtempSync(path.join(R, "out-contents-"));
