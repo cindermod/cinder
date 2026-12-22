@@ -62,9 +62,23 @@ const [tests, { default: Anon }, { default: Translate }, { default: Typing }] = 
             if (m.content.includes("late")) return P.gate("guard").then(() => { m.content = m.content.replace("secret", "*****"); });
             m.content = m.content.replace("secret", "*****");
         } });
+    // An ordinary raw handler that stays pending (the reviewer's recheck), and a protecting raw handler.
+    export const ORaw = definePlugin({ name: "ORaw", description: "d", authors: [],
+        httpRequest: { "POST /channels/:id/messages"(body) { if (body.content.includes("oraw")) return P.gate("oraw").then(() => ({ ...body, content: body.content + " [oraw]" })); } } });
+    export const PRaw = definePlugin({ name: "PRaw", description: "d", authors: [], protects: "numbers",
+        httpRequest: { "POST /channels/:id/messages"(body) {
+            if (!body.content.includes("1234")) return;
+            if (body.content.includes("throw")) throw new Error("boom");
+            const out = { ...body, content: body.content.replace("1234", "####") };
+            if (body.content.includes("late")) return P.gate("praw").then(v => v === "cancel" ? globalThis.__cinder.CANCEL : out);
+            return out;
+        } } });
+    export const Canceller = definePlugin({ name: "Canceller", description: "d", authors: [],
+        onBeforeMessageSend(_, m) { if (m.content.includes("veto")) return { cancel: true }; } });
 ` }, "plugins/anonymiseFileNames/index.ts", "plugins/translate/index.tsx", "plugins/silentTyping/index.tsx"], { imports: BOOT_IMPORTS });
 const { Raw, First, Second, Third, Slowpoke, Guard } = tests;
-const only = (...names) => { for (const k of ["Raw", "First", "Second", "Third", "Slowpoke", "Guard", "Translate", "AnonymiseFileNames", "SilentTyping"]) enabled.set(k, names.includes(k)); C.sync(); };
+const ALL = ["Raw", "First", "Second", "Third", "Slowpoke", "Guard", "ORaw", "PRaw", "Canceller", "Translate", "AnonymiseFileNames", "SilentTyping"];
+const only = (...names) => { for (const k of ALL) enabled.set(k, names.includes(k)); C.sync(); };
 const reset = () => { answers.length = 0; toasts.length = 0; warns.length = 0; priv.asked.length = 0; };
 const msg = (content, extra) => JSON.stringify({ content, tts: false, nonce: "1", ...extra });
 const pend = text => { const v = JSON.parse(text); if (typeof v?.pending !== "number") throw new Error(`not pending: ${text}`); return v.pending; };
@@ -191,6 +205,71 @@ const timeout = () => { now += 4500; C.tick(); };
     Typing.httpBlock["POST /channels/:id/typing"] = () => { throw new Error("boom"); };
     check("4: a protecting block that fails: blocked", C.http("block:POST /channels/:id/typing", "/channels/1/typing", 0, ""), "BLOCK");
     Typing.httpBlock["POST /channels/:id/typing"] = real;
+}
+
+// ---- the whole table: protecting (P) and ordinary (O) handlers, raw and listener, each done,
+// pending at the time limit, failed, cancelled or switched off meanwhile -------------------------
+{
+    const content = a => a === "" ? "(original)" : a === "CANCEL" ? "CANCEL" : JSON.parse(a).content;
+    const row = async (name, enable, text, act, want) => {
+        only(); only(...enable); reset();
+        const out = C.http(SEND, "/channels/1/messages", 0, msg(text));
+        let got;
+        if (out === "" || out === "CANCEL" || !JSON.parse(out).pending) got = content(out);
+        else {
+            await settled();
+            await act?.();
+            await settled();
+            if (!answers.length) { timeout(); await settled(); }
+            got = answers.length === 1 ? content(answers[0][1]) : `(${answers.length} answers)`;
+            for (const g of Object.values(gates)) g.ok?.(); await settled();
+            if (answers.length > 1) got += ` (+${answers.length - 1} late)`;
+        }
+        check(`table: ${name}`, got, want);
+    };
+    const off = n => () => { enabled.set(n, false); C.syncOne(n); };
+    // all done
+    await row("P raw + P listener + O raw + O listener, all done", ["PRaw", "Guard", "ORaw", "Third"], "guard secret 1234 oraw",
+        () => gates.oraw.ok(), "guard ***** #### oraw [oraw] [3]");
+    // O pending at the limit: P stays (the reviewer: the ordinary raw handler stalls before the guard's turn)
+    await row("O raw pending, P listener done: P's change goes out", ["ORaw", "Guard"], "guard secret oraw", null, "guard ***** oraw");
+    await row("O listener pending, P raw done", ["PRaw", "Second"], "1234 slow", null, "#### slow");
+    // O failed: P and the other O stay
+    await row("O listener failed, P listener done", ["Guard", "Second", "Third"], "guard secret fail",
+        () => gates.second.no(new Error("x")), "guard ***** fail [3]");
+    // P pending or failed: never without it
+    await row("P listener pending at the limit, O raw pending too", ["Guard", "ORaw"], "guard late secret oraw", null, "CANCEL");
+    await row("P raw pending at the limit", ["PRaw", "Third"], "late 1234", null, "CANCEL");
+    await row("P raw failed", ["PRaw", "Third"], "throw 1234", null, "CANCEL");
+    await row("P listener failed", ["Guard", "Third"], "guard throw secret", null, "CANCEL");
+    // P switched off while it worked: the user's choice, the others go on
+    await row("P raw switched off while pending", ["PRaw", "Third"], "late 1234",
+        async () => { off("PRaw")(); gates.praw.ok(); }, "late 1234 [3]");
+    await row("P listener switched off while pending", ["Guard", "Third"], "guard late secret",
+        async () => { off("Guard")(); gates.guard.ok(); }, "guard late secret [3]");
+    // O switched off while pending: dropped
+    await row("O raw switched off while pending, P done", ["Guard", "ORaw", "Third"], "guard secret oraw",
+        async () => { off("ORaw")(); gates.oraw.ok(); }, "guard ***** oraw [3]");
+    // cancelled
+    await row("O cancels after P is done", ["Guard", "Canceller"], "guard secret veto", null, "CANCEL");
+    await row("P raw cancels (late)", ["PRaw", "Third"], "late 1234", () => gates.praw.ok("cancel"), "CANCEL");
+    // nothing protecting, nothing finished: the original
+    await row("only O raw, pending at the limit", ["ORaw"], "oraw", null, "(original)");
+}
+
+// ---- two uploads waiting at once, in two channels: each keeps its own name ----------------------
+{
+    only("AnonymiseFileNames"); reset();
+    Anon.settings.store.anonymiseByDefault = true;
+    Anon.settings.store.method = 0;   // Random: each file its own name
+    const slot = ch => parse(C.http(SLOT, `/channels/${ch}/attachments`, 0, JSON.stringify({ files: [{ filename: "me.png", id: "0" }] }))).files[0].filename;
+    const a = slot("1"), b = slot("2");
+    Anon.settings.store.anonymiseByDefault = false;
+    const sent = ch => parse(C.http(SEND, `/channels/${ch}/messages`, 0, msg("", { attachments: [{ id: "0", filename: "me.png" }] }))).attachments?.[0]?.filename;
+    const sa = sent("1"), sb = sent("2");
+    check("overlap: each message names its file as its own slot did", [sa === a, sb === b, sa !== "me.png", sb !== "me.png"], [true, true, true, true]);
+    Anon.settings.store.anonymiseByDefault = true;
+    Anon.settings.store.method = 1;
 }
 
 // ---- The reviewer 2: a host that can't wait or answer later: the answer is final at once ----------------
