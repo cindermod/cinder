@@ -8,12 +8,14 @@ $ErrorActionPreference = 'Stop'
 $script = Join-Path $PSScriptRoot '..\install.ps1'
 $err = $null
 $ast = [System.Management.Automation.Language.Parser]::ParseFile((Resolve-Path $script), [ref]$null, [ref]$err)
-foreach ($name in 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix') {
+$functions = 'Remove-Cinder', 'Remove-UninstallEntry', 'Remove-EmptyFolder', 'Remove-OwnedPhoenix', 'Is-Link'
+foreach ($name in $functions) {
     $fn = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true)
     . ([scriptblock]::Create($fn.Extent.Text))
 }
 $DryRun = $false
-foreach ($name in 'CinderDirs', 'CinderFiles', 'CinderData') {
+$lists = 'CinderDirs', 'CinderFiles', 'CinderData'
+foreach ($name in $lists) {
     $a = $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true)
     . ([scriptblock]::Create($a.Extent.Text))
 }
@@ -33,7 +35,8 @@ $ours = @('app\Cinder.exe', 'app.prev\Cinder.exe', 'app.old\x', 'builds\phoenix-
 $users = @('datastore.json', 'launcher.log', 'userplugins\mine\index.js', 'settings.json', 'themes\a.css')
 $never = @('notes.txt', 'takeover\not given back.lnk', 'canary\launcher.json', 'map-signing\key.dpapi', 'ptb\app\Cinder.exe')
 
-function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
+# (nothing, when the folder is gone)
+function Left { return ((Get-ChildItem -LiteralPath $script:CinderHome -Force -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object { $_.Name }) -join ' ') }
 function Run([string]$Side, [bool]$All) {
     $script:Side = $Side; $script:Purge = $All; $script:Record = @{ phoenix_owned = $null }
     $script:LnkName = $(if ($Side -eq 'stable') { 'Cinder' } else { 'Cinder PTB' })
@@ -53,6 +56,38 @@ function Run([string]$Side, [bool]$All) {
     $script:before = "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json')) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.ps1'))"
     Remove-UninstallEntry
 }
+# What a second try is in real life: a new process that Windows' settings start with the entry's own command. So
+# install.ps1 is really in the folder: the uninstall of the script under test, with the paths of this test and
+# without a window, and nothing that this process knows.
+function Put-Script {
+    $text = @('param([switch]$Uninstall)', 'Set-StrictMode -Version 2', "`$ErrorActionPreference = 'Stop'")
+    foreach ($name in 'Side', 'LnkName', 'CinderHome', 'ProgramsDir', 'DesktopDir', 'RunKey', 'RunOnceKey', 'UninstallKey') {
+        $text += "`$script:$name = '$((Get-Variable -Scope Script -Name $name -ValueOnly).Replace("'", "''"))'" }
+    $text += '$script:AppDir = "$script:CinderHome\app"; $script:RecordPath = "$script:CinderHome\install.json"'
+    $text += "`$script:ProtoRoot = '$reg\discord'; `$script:ProtoKey = `"`$script:ProtoRoot\shell\open\command`"; `$script:ProtoIcon = `"`$script:ProtoRoot\DefaultIcon`""
+    $text += '$DryRun = $false; $Purge = $false; $KeepPhoenix = $false; $TestHome = ""; $script:Record = @{}; $script:PhxOwned = $null; $script:InstalledVersion = $null'
+    $text += '$script:StayedBehind = ""; $script:StayedInApp = ""; $script:StayedInPhoenix = ""; $script:NotBack = @(); $script:Steps = New-Object Collections.ArrayList'
+    foreach ($name in $lists) { $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.AssignmentStatementAst] -and $n.Left.Extent.Text -eq "`$$name" }, $true).Extent.Text }
+    foreach ($name in $functions + 'Do-Uninstall', 'Proto-Now', 'Into-Cinder', 'Prop', 'Get-RegValue') {
+        $text += $ast.Find({ param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq $name }, $true).Extent.Text }
+    foreach ($name in 'Banner', 'Find-Phoenix', 'Show-Facts', 'Section', 'Say', 'Draw-Plan', 'End-Plan', 'Box', 'Close-Cinder', 'Restore-EntryPoints', 'Taken-Shortcuts') { $text += "function $name { }" }
+    $text += 'function Short([string]$Path) { $Path }', 'function Step([string]$Title) { $script:Steps.Add($Title) }', 'function Run-Step([int]$I, [scriptblock]$Body) { $null = & $Body }'
+    $text += 'function Act([string]$What, [scriptblock]$Do, [string]$Real) { & $Do }', 'try { Do-Uninstall; exit 0 } catch { Write-Output "$_"; exit 1 }'
+    [IO.File]::WriteAllText("$script:CinderHome\install.ps1", ($text -join "`r`n"), (New-Object Text.UTF8Encoding $true))
+    New-Item -Path $script:UninstallKey -Force | Out-Null
+    Set-ItemProperty -LiteralPath $script:UninstallKey -Name DisplayName -Value $script:LnkName
+    New-ItemProperty -LiteralPath $script:UninstallKey -Name NoModify -Value 1 -PropertyType DWord -Force | Out-Null
+    Set-ItemProperty -LiteralPath $script:UninstallKey -Name UninstallString -Value "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script:CinderHome\install.ps1`" -Uninstall"
+}
+# starts COMMAND; its exit code, and what it said when that isn't 0
+function Start-New([string]$Command) {
+    $si = New-Object Diagnostics.ProcessStartInfo 'powershell.exe', ($Command -replace '^powershell\.exe ', '')
+    $si.UseShellExecute = $false; $si.CreateNoWindow = $true; $si.RedirectStandardOutput = $true
+    $p = [Diagnostics.Process]::Start($si); $said = $p.StandardOutput.ReadToEnd(); $p.WaitForExit()
+    if ($p.ExitCode) { return "$($p.ExitCode) $said".Trim() }; return '0'
+}
+function Entry { $e = Get-ItemProperty -LiteralPath $script:UninstallKey -ErrorAction SilentlyContinue; if ($e) { return "$($e.DisplayName) $($e.NoModify) $($e.UninstallString)" }; return 'none' }
+function Kept { return ((('app', 'builds', 'launcher.json', 'install.json', 'install.ps1') | Where-Object { Test-Path -LiteralPath (Join-Path $script:CinderHome $_) }) -join ' ') }
 function Values([string]$Key) { return (((Get-Item -LiteralPath "$reg\$Key").Property | Sort-Object) -join ', ') }
 try {
     Run 'stable' $false
@@ -68,31 +103,45 @@ try {
     Check 'a file in use: stopped, the entry stays' "$said $(Test-Path -LiteralPath $script:UninstallKey)" 'stopped True'
     Remove-Cinder; Remove-UninstallEntry
     Check 'the second try finishes' "$(Test-Path -LiteralPath $script:UninstallKey) $(Test-Path -LiteralPath (Join-Path $script:CinderHome 'builds'))" 'False False'
-    # every step fails once, alone and with all later ones: the entry in Windows' settings is still there, and
-    # the second try finishes
+    # every step fails once, alone and with all later ones. Either the entry in Windows' settings is still there, and
+    # what it starts finishes the uninstall, or there is no entry. Act reads names of its own ($script:FailAt): it is
+    # called from the code under test, whose variables ($n in Remove-Cinder) PowerShell would find before the ones here.
     ${function:Act-Real} = ${function:Act}
     foreach ($rest in $false, $true) {
         $bad = @(); $n = 0
         while ($true) {
             $n++
-            foreach ($f in 'app\Cinder.exe', 'builds\phoenix-2.0.9\x.dll', 'install.json', 'install.ps1', 'launcher.json') {
+            foreach ($f in 'app\Cinder.exe', 'builds\phoenix-2.0.9\x.dll', 'install.json', 'launcher.json') {
                 $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
-            New-Item -Path $script:UninstallKey -Force | Out-Null
-            $script:Now1 = 0; $script:Names1 = @()
+            Put-Script; $entry = Entry
+            $script:Now1 = 0; $script:Names1 = @(); $script:FailAt = $n; $script:FailLater = $rest
             function Act([string]$What, [scriptblock]$Do, [string]$Real) {
                 $script:Now1++; $script:Names1 += $What
-                if ($script:Now1 -eq $n -or ($rest -and $script:Now1 -gt $n)) { throw "made up: $What" }
+                if ($script:Now1 -eq $script:FailAt -or ($script:FailLater -and $script:Now1 -gt $script:FailAt)) { throw "made up: $What" }
                 & $Do
             }
             $said = 'done'; try { $null = Remove-Cinder; $null = Remove-UninstallEntry } catch { $said = 'stopped' }
             ${function:Act} = ${function:Act-Real}
             if ($script:Now1 -lt $n) { break }
-            if ($said -ne 'stopped' -or -not (Test-Path -LiteralPath $script:UninstallKey)) { $bad += "$n $said ($($script:Names1[$n - 1]))" }
-            $null = Remove-Cinder; $null = Remove-UninstallEntry
-            if ((Test-Path -LiteralPath $script:UninstallKey) -or (Test-Path -LiteralPath (Join-Path $script:CinderHome 'app')) -or (Test-Path -LiteralPath (Join-Path $script:CinderHome 'install.json'))) { $bad += "$n afterwards" }
+            $step = "$n ($($script:Names1[$n - 1]))"
+            if ($said -ne 'stopped') { $bad += "$step $said" }
+            $command = "powershell.exe -NoProfile -ExecutionPolicy Bypass -File `"$script:CinderHome\install.ps1`" -Uninstall"
+            # (the script stayed, and its entry could not come back either: no entry, and the message names the script)
+            if ($rest -and $n -eq 7) { if ("$(Entry) $(Kept)" -ne 'none install.ps1') { $bad += "$step $(Entry) $(Kept)" } }
+            elseif ((Entry) -cne $entry) { $bad += "$step entry $(Entry)" }
+            else { $command = (Get-ItemProperty -LiteralPath $script:UninstallKey).UninstallString }
+            $code = Start-New $command
+            if ("$code $(Entry) $(Kept)" -ne '0 none ') { $bad += "$step afterwards $code $(Entry) $(Kept)" }
         }
-        Check "each of the $($n - 1) steps fails$(if ($rest) { ', with all later ones' })" ($bad -join '; ') ''
+        # (app, builds, launcher.json, takeover, install.json, the entry and install.ps1)
+        Check "each of the 7 steps fails$(if ($rest) { ', with all later ones' })" "$($n - 1) $($bad -join '; ')" '7 '
     }
+    # the same with a script that is really in use
+    Put-Script; $entry = Entry; $h = [IO.File]::Open("$script:CinderHome\install.ps1", 'Open', 'Read', 'Read'); $said = 'done'
+    try { $null = Remove-Cinder; $null = Remove-UninstallEntry } catch { $said = 'stopped' }
+    Check 'install.ps1 in use: stopped, and its entry is back as it was' "$said $((Entry) -ceq $entry)" 'stopped True'
+    $h.Dispose()
+    Check 'and what the entry starts finishes' "$(Start-New (Get-ItemProperty -LiteralPath $script:UninstallKey).UninstallString) $(Entry) $(Kept)" '0 none '
     Remove-Item -LiteralPath $script:CinderHome -Recurse -Force
     Run 'stable' $true
     Check 'purge: only what Cinder makes' (Left) 'canary map-signing notes.txt ptb takeover'
@@ -102,9 +151,19 @@ try {
     foreach ($f in 'phoenix-2.0.9\Discord.exe', 'phoenix-2.0.10.partial\x', 'install-state\phoenix.toml', '.cinder-phoenix', 'my films\a.mkv') {
         $p = Join-Path "$top\own" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x')
     }
+    # the user's: a file with the name of a build, and a link to a folder of theirs
+    [IO.File]::WriteAllText("$top\own\phoenix-2.0.9.txt", 'mine'); New-Item -ItemType Junction -Path "$top\own\phoenix-3.0.0" -Value "$top\outside" | Out-Null
+    function Own([string]$Name) { return ((Get-ChildItem -LiteralPath "$top\$Name" -Force | ForEach-Object { $_.Name } | Sort-Object) -join ' ') }
     Remove-OwnedPhoenix "$top\own"
-    Check 'and that is said' $script:StayedInPhoenix "$top\own: my films"
-    Check 'a downloaded Phoenix goes, what else is in its folder stays' ((Get-ChildItem -LiteralPath "$top\own" -Force | ForEach-Object { $_.Name }) -join ' ') 'my films'
+    Check 'and that is said' $script:StayedInPhoenix "$top\own: my films, phoenix-2.0.9.txt, phoenix-3.0.0"
+    Check 'a downloaded Phoenix goes, what else is in its folder stays' "$(Own 'own') $(Test-Path -LiteralPath "$top\outside\source.js")" 'my films phoenix-2.0.9.txt phoenix-3.0.0 True'
+    foreach ($f in 'phoenix-2.0.9\Discord.exe', 'install-state', '.cinder-phoenix\x') {
+        $p = Join-Path "$top\own2" $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'x') }
+    New-Item -ItemType Junction -Path "$top\own3" -Value "$top\own2" | Out-Null
+    Remove-OwnedPhoenix "$top\own3"
+    Check 'nothing is removed through a link' (Own 'own2') '.cinder-phoenix install-state phoenix-2.0.9'
+    Remove-OwnedPhoenix "$top\own2"
+    Check 'a file called install-state and a folder called .cinder-phoenix stay' (Own 'own2') '.cinder-phoenix install-state'
     # names of files that are folders, and the other way round: somebody else's, also with purge
     foreach ($f in 'settings.json\child.txt', 'launcher.log\child.txt', 'launcher.json\child.txt') {
         $p = Join-Path $script:CinderHome $f; New-Item -ItemType Directory -Force -Path (Split-Path $p) | Out-Null; [IO.File]::WriteAllText($p, 'mine')
