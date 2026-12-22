@@ -560,16 +560,49 @@ def login_items_apply(state, app, hosts=STOCK_HOSTS, agents=LAUNCH_AGENTS, backu
 
 def login_items_restore(state, app, agents=LAUNCH_AGENTS):
     """Put Discord's login items back, only where they still point at Cinder (if Discord removed
-    or rewrote one meanwhile, that stays)."""
-    restored = []
+    or rewrote one meanwhile, that stays). Returns (names restored, what could not be done); an item
+    that could not be restored stays in state, for the next try."""
+    restored, problems, left = [], [], {}
     for name, rec in (state.get("login_items") or {}).items():
-        path = os.path.join(agents, name)
-        if points_at(_read_plist(path), app) and os.path.isfile(rec.get("backup", "")):
-            with open(rec["backup"], "rb") as src, open(path, "wb") as dst:
-                dst.write(src.read())
+        path, backup = os.path.join(agents, name), rec.get("backup") or ""
+        if not os.path.lexists(path):
+            continue
+        d = _read_plist(path)
+        if d is not None and not points_at(d, app):
+            continue
+        try:
+            if d is None:
+                raise OSError(f"something else is at {path}: move it away")
+            if not os.path.isfile(backup):
+                raise OSError(f"its backup is gone ({backup}): turn Discord's own \"open at login\" setting off "
+                              "and on again")
+            with open(backup, "rb") as f:
+                _write_plist_file(path, f.read())
             restored.append(name)
-    state.pop("login_items", None)
-    return restored
+        except OSError as e:
+            problems.append(f"login item {name}: {e}")
+            left[name] = rec
+    if left:
+        state["login_items"] = left
+    else:
+        state.pop("login_items", None)
+    return restored, problems
+
+
+def _write_plist_file(path, data):
+    """data at path: a new file renamed over it, or, in a folder that takes no new files, the file itself."""
+    tmp = path + ".cinder-new"
+    try:
+        with open(tmp, "wb") as f:
+            f.write(data)
+        os.replace(tmp, path)
+    except OSError:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+        with open(path, "wb") as f:
+            f.write(data)
 
 
 # ---------------------------------------------------------------- on / off / status
@@ -635,8 +668,11 @@ def takeover_on(app=INSTALLED_APP, *, start_agent=True):
 
 
 def takeover_off(app=None):
-    """Undo takeover_on: watcher, discord:// handler, Dock tile, login items. Returns (ok, lines)."""
-    lines, ok = [], True
+    """Undo takeover_on: watcher, discord:// handler, Dock tile, login items. Returns (ok, lines);
+    a line for something that could not be undone starts with "! " and says what is left to do.
+    What was undone leaves the record, the rest stays in it (with its backups): safe to run again,
+    and the uninstaller removes nothing before this is ok (CinderInstaller.swift doUninstall)."""
+    lines, bad = [], []
     state = load_state()
     app = (app or state.get("app") or INSTALLED_APP).rstrip("/")
     agent_stop()
@@ -645,41 +681,74 @@ def takeover_off(app=None):
     except FileNotFoundError:
         pass
     except OSError as e:
-        ok = False
-        lines.append(f"redirect watcher: could not remove {AGENT_PATH}: {e}")
-    lines.append("redirect watcher: removed")
+        bad.append(f"redirect watcher: could not remove {AGENT_PATH}: {e}")
+    else:
+        lines.append("redirect watcher: removed")
 
-    try:
-        cur = url_handler()
-    except OSError:
-        cur = None
-    if (cur or "").lower() == LINK_ID:
-        prev = state.get("url_prev") or DISCORD_ID
-        rc = set_url_handler(prev)
-        lines.append(f"discord:// links: back to {prev}" + ("" if rc == 0 else f" (status {rc})"))
-        ok = ok and rc == 0
-    if os.path.isdir(os.path.join(app, LINK_REL)):
+    links = _links_restore(state, lines, bad)
+    if links and os.path.isdir(os.path.join(app, LINK_REL)):   # (else they still open Cinder, not nothing)
         _run([LSREGISTER, "-u", os.path.join(app, LINK_REL)])   # no Cinder Link left to pick
 
-    domain = dock_read()
-    if domain is not None and state.get("dock"):
-        items = domain.get("persistent-apps") or []
-        new = dock_restore(items, unpack(state["dock"]), app, STOCK_HOSTS)
-        if new != items:
-            domain["persistent-apps"] = new
-            if dock_write(domain):
-                lines.append("Dock: Discord's tile is back")
-            else:
-                ok = False
-                lines.append("Dock: could not put Discord's tile back")
-    restored = login_items_restore(state, app)
+    if state.get("dock"):
+        if _dock_restore_now(state, app, lines):
+            state.pop("dock")
+        else:
+            bad.append("Dock: could not put Discord's tile back: drag Discord into the Dock yourself")
+    restored, problems = login_items_restore(state, app)
+    bad += problems
     if restored:
         lines.append("login item: " + ", ".join(restored) + " opens Discord again")
     # The choice stays recorded ("off" is not "never chosen", which the installer ticks by
     # default). What is left to undo is kept only if something could not be undone.
     state["enabled"] = False
-    save_state(state if not ok else {"enabled": False})
-    return ok, lines
+    save_state(state if bad else {"enabled": False})
+    return not bad, lines + ["! " + b for b in bad]
+
+
+def _links_restore(state, lines, bad):
+    """discord:// back to what opened it before Cinder, else to Discord. True when it no longer opens
+    Cinder Link."""
+    def now():
+        try:
+            return (url_handler() or "").lower()
+        except OSError:
+            return LINK_ID if "url_prev" in state else ""   # not known: not done
+    if now() != LINK_ID:
+        state.pop("url_prev", None)
+        return True
+    rc = None
+    for prev in dict.fromkeys((state.get("url_prev") or DISCORD_ID, DISCORD_ID)):
+        try:
+            rc = set_url_handler(prev)
+        except OSError as e:
+            rc = e
+        if rc == 0 and now() != LINK_ID:
+            lines.append(f"discord:// links: back to {prev}")
+            state.pop("url_prev", None)
+            return True
+    if not any(os.path.isdir(h) for h in STOCK_HOSTS):
+        lines.append("discord:// links: there is no Discord to give them back to")   # they go with Cinder Link
+        state.pop("url_prev", None)
+        return True
+    bad.append(f"discord:// links: could not give them back to Discord (status {rc}): open Discord once, "
+               "then try again")
+    return False
+
+
+def _dock_restore_now(state, app, lines):
+    """Discord's Dock tile back (or already there). False: not done."""
+    domain, saved = dock_read(), unpack(state["dock"])
+    if domain is None:
+        return False
+    items = domain.get("persistent-apps") or []
+    new = dock_restore(items, saved, app, STOCK_HOSTS)
+    if new == items:   # Discord is there already, or the record cannot be read
+        return bool(saved) or any(dock_item_path(i) in STOCK_HOSTS for i in items)
+    domain["persistent-apps"] = new
+    if not dock_write(domain):
+        return False
+    lines.append("Dock: Discord's tile is back")
+    return True
 
 
 def takeover_status():

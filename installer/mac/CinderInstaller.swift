@@ -220,6 +220,13 @@ func takeoverChoice() -> Bool? {
 
 func takeoverEnabled() -> Bool { takeoverChoice() ?? false }
 
+/// Something of Discord's is still Cinder's, by the record (mac_takeover.py takeover_off empties it).
+func takeoverLeft() -> Bool {
+    guard let d = try? Data(contentsOf: URL(fileURLWithPath: takeoverState)),
+          let o = try? JSONSerialization.jsonObject(with: d) as? [String: Any] else { return false }
+    return o["enabled"] as? Bool == true || ["url_prev", "dock", "login_items"].contains { o[$0] != nil }
+}
+
 /// The redirect watcher runs from Cinder.app: stop it before the app is replaced or removed.
 func stopWatcher() { runTool("/bin/launchctl", ["bootout", "gui/\(getuid())/\(agentLabel)"]) }
 
@@ -399,10 +406,21 @@ func firstBuildOutcome(dock: Bool) -> String {
 func doUninstall(purge: Bool, _ r: Reporter) -> String {
     r.status("Giving Discord back its Dock tile, links and login item...")
     var failed: [String] = []
+    // First, and nothing is removed before it worked: only the installed Cinder can give these back,
+    // from its record (takeover.json) and backups (takeover/), all of which go below.
     // Only when it was ever switched on: an older Cinder has no --takeover.
     if exists(cinderExe) && (exists(takeoverState) || exists(agentPlist)) {
         let (ok, out) = setTakeover(false)
-        if !ok { failed.append("Open Cinder when Discord opens (\(out.split(separator: "\n").joined(separator: "; ")))") }
+        if !ok {
+            let lines = out.split(separator: "\n").map(String.init)
+            let left = lines.filter { $0.hasPrefix("! ") }.map { String($0.dropFirst(2)) }
+            return "!Cinder is still installed: not everything could be given back to Discord.\n"
+                + (left.isEmpty ? lines : left).map { "- " + $0 }.joined(separator: "\n")
+                + "\nThen uninstall again. Nothing was deleted."
+        }
+    } else if !exists(cinderExe) && takeoverLeft() {
+        return "!Discord's links, Dock tile or login item still belong to Cinder, and Cinder.app, which gives them "
+            + "back, is missing. Install Cinder again, then uninstall it. Nothing was deleted."
     }
     stopWatcher()   // also when Cinder.app is already gone
     if exists(agentPlist) { try? fm.removeItem(atPath: agentPlist) }

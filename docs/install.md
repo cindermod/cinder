@@ -242,11 +242,14 @@ with `--purge`; the lines that worked are removed. `install.sh` and `linux.py` u
 rules. A `remove` line deletes a file that still contains its marker, or a link whose own text
 contains it (dangling or not). A link to a file with the marker stays: the installer writes files,
 never such a link, so someone else made it. A `restore` line moves the backup back only when nothing
-is at the target, and a link there (dangling or not) counts as something. A `remove` that fails
+is at the target, and a link there (dangling or not) counts as something. In an uninstall, something
+at the target or a missing backup is a line that failed (an install goes on with what is there). A
+`remove` that fails
 also fails the `restore` lines for the same path. `linux_mode` writes the restore of the user's own
 `discord` before the remove of Cinder's, and undo runs last line first. Without this rule, the
 restore would see Cinder's file still there, drop its line, and leave the user's command only in
-`backup/`. When a line fails, the summary says so, naming `installer-undo` and `backup/`. A `--purge`
+`backup/`. When a line fails, the summary says why and what to do, naming `installer-undo` and
+`backup/`, and `install.sh` and `install.conf` stay too: run its `--uninstall` again afterwards. A `--purge`
 that cannot delete a file goes on with the rest and names what it kept. On Windows discord:// is handled in both modes: `install.json` `protocol_before` keeps the
 handler from before the first install (command, icon, whether there was one), and on a switch, a
 repair and `--uninstall` both values go back to it wherever they point into `%LOCALAPPDATA%\Cinder`,
@@ -553,6 +556,8 @@ CINDER_BASE_URL=OUT/release CINDER_FIXTURES=OUT/fixtures CINDER_TEST_OS=linux CI
 python install/tests/record.py OUT/run.cast [--at 28] -- sh install/install.sh --dry-run --yes   # asciicast + screen
 sh install/tests/run_sh.sh OUT                                                          # every sh scenario
 pwsh -File install/tests/run_windows.ps1 -Fixtures OUT [-Shell powershell.exe]          # console runs, screens saved
+sh install/tests/test_uninstall_keeps.sh                                                # what stays when something cannot be put back
+sh installer/mac/tests/uninstall_keeps.sh                                              # the same for Cinder Installer.app (macOS)
 pwsh -File install/tests/test_swap_recovery.ps1                                        # a cut-short app swap is put back
 ```
 

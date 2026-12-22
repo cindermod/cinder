@@ -271,6 +271,12 @@ The installer's Uninstall runs `Cinder --takeover off` first (it also works on i
 - `takeover.json` then only records `"enabled": false`, so Repair / Update keeps it off. The
   installer's Uninstall deletes it, the backups and `stock-allowed`.
 
+When one of these cannot be put back (a read-only folder, something else in its place, a missing
+backup), the uninstall stops there and deletes nothing: Cinder.app, `takeover.json` and the backups
+are what a second try needs. The message names each thing and what to do about it. What did work
+leaves `takeover.json`, so the second try only does the rest. The same goes when Cinder.app is gone
+while the record still has something to give back: install Cinder again, then uninstall.
+
 Unticking the option and clicking Repair / Update does the same and keeps Cinder installed. The
 checkbox is ticked unless the user switched the option off before, also when Repair / Update
 replaces a Cinder from before the option. On the command line, `--install` without `--takeover` /

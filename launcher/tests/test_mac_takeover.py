@@ -219,7 +219,7 @@ def test_login_items_apply_and_restore(tmp_path):
     assert not tk.points_at(plistlib.load(open(other, "rb")), CINDER)
     assert tk.login_items_apply(state, CINDER, HOSTS, agents, backups) == []   # again: nothing new
 
-    assert tk.login_items_restore(state, CINDER, agents) == ["com.discord.launcher.stable.plist"]
+    assert tk.login_items_restore(state, CINDER, agents) == (["com.discord.launcher.stable.plist"], [])
     assert open(path, "rb").read() == original
     assert "login_items" not in state
 
@@ -233,7 +233,7 @@ def test_login_items_restore_leaves_what_discord_changed(tmp_path):
     state = {}
     tk.login_items_apply(state, CINDER, HOSTS, agents, backups)
     os.remove(path)   # the user turned "Open Discord on startup" off in stock Discord
-    assert tk.login_items_restore(state, CINDER, agents) == []
+    assert tk.login_items_restore(state, CINDER, agents) == ([], [])
     assert not os.path.exists(path)
 
 
@@ -265,11 +265,141 @@ def test_takeover_off_records_the_choice(tmp_path, monkeypatch):
     monkeypatch.setattr(tk, "agent_stop", lambda: None)
     monkeypatch.setattr(tk, "url_handler", lambda *a: "com.hnc.discord")
     monkeypatch.setattr(tk, "dock_read", lambda: None)
-    monkeypatch.setattr(tk, "login_items_restore", lambda state, app: [])
+    monkeypatch.setattr(tk, "login_items_restore", lambda state, app: ([], []))
     tk.save_state({"enabled": True, "app": CINDER, "url_prev": None})
     ok, _ = tk.takeover_off()
     assert ok
     assert tk.load_state() == {"enabled": False}   # off, not "never chosen"
+
+
+RESTORE = tk.login_items_restore
+
+
+class Mac:
+    """A Mac where everything was taken over: the login item for real in temp folders, links and Dock faked."""
+
+    def __init__(self, tmp_path, monkeypatch):
+        self.agents, self.backups = str(tmp_path / "LaunchAgents"), str(tmp_path / "takeover")
+        self.app, self.discord = str(tmp_path / "Cinder.app"), str(tmp_path / "Discord.app")
+        os.makedirs(self.agents)
+        os.makedirs(self.discord)
+        self.plist = os.path.join(self.agents, "com.discord.launcher.stable.plist")
+        with open(self.plist, "wb") as f:
+            plistlib.dump(login_plist(self.discord), f)
+        self.original = open(self.plist, "rb").read()
+        self.handler, self.refuses = tk.LINK_ID, ()
+        self.dock = {"persistent-apps": [tile(self.app)]}
+        self.dock_item = lambda t, real=tk.dock_item_path: {tk.file_url(p): p for p in (self.app, self.discord)}.get(
+            t["tile-data"]["file-data"]["_CFURLString"], real(t))   # (Windows paths too)
+        for name, value in {
+            "STATE_PATH": str(tmp_path / "takeover.json"), "AGENT_PATH": str(tmp_path / "agent.plist"),
+            "STOCK_HOSTS": (self.discord,), "agent_stop": lambda: None, "url_handler": lambda *a: self.handler,
+            "set_url_handler": self.set_handler, "dock_item_path": self.dock_item, "dock_read": lambda: self.dock, "dock_write": lambda d: True,
+        }.items():
+            monkeypatch.setattr(tk, name, value)
+        monkeypatch.setattr(tk, "login_items_restore", lambda state, app: RESTORE(state, app, self.agents))
+        state = {"enabled": True, "app": self.app, "url_prev": "com.example.browser",
+                 "dock": tk.pack({"index": 0, "item": tile(self.discord)})}
+        tk.login_items_apply(state, self.app, (self.discord,), self.agents, self.backups)
+        tk.save_state(state)
+        self.backup = os.path.join(self.backups, os.path.basename(self.plist))
+
+    def set_handler(self, bundle, *a):
+        if bundle in self.refuses:
+            return -10814
+        self.handler = bundle
+        return 0
+
+    def off(self, *left):
+        """takeover_off, which must leave exactly these parts in the record; returns the "! " lines."""
+        ok, lines = tk.takeover_off()
+        bad = [line for line in lines if line.startswith("! ")]
+        assert ok == (not left) == (not bad), lines
+        assert set(tk.load_state()) - {"app"} == {"enabled", *left} and not tk.load_state()["enabled"]
+        return bad
+
+    def finish(self):
+        self.off()
+        assert open(self.plist, "rb").read() == self.original and self.handler != tk.LINK_ID
+
+
+def test_takeover_off_gives_everything_back(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    m.finish()
+    assert m.handler == "com.example.browser"
+    assert tk.dock_paths(m.dock) == [m.discord]
+
+
+def test_a_login_item_that_cannot_be_written_stays_in_the_record(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    real = tk._write_plist_file
+
+    def denied(path, data):
+        raise PermissionError(13, "Permission denied", path)
+    monkeypatch.setattr(tk, "_write_plist_file", denied)
+    assert "Permission denied" in m.off("login_items")[0]
+    assert os.path.isfile(m.backup)
+    monkeypatch.setattr(tk, "_write_plist_file", real)
+    m.finish()                                              # the second try, once it is writable
+
+
+def test_a_read_only_login_items_folder(tmp_path, monkeypatch):
+    if os.name == "nt" or os.geteuid() == 0:
+        return
+    m = Mac(tmp_path, monkeypatch)
+    os.chmod(m.plist, 0o444)
+    os.chmod(m.agents, 0o555)
+    try:
+        assert "Permission denied" in m.off("login_items")[0] and os.listdir(m.agents) == [os.path.basename(m.plist)]
+    finally:
+        os.chmod(m.agents, 0o755)
+    m.finish()
+
+
+def test_a_missing_login_item_backup_is_not_done(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    os.remove(m.backup)
+    assert "its backup is gone" in m.off("login_items")[0]
+    with open(m.plist, "wb") as f:                          # the user switches it off and on in Discord
+        f.write(m.original)
+    m.finish()
+
+
+def test_something_in_the_way_of_the_login_item(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    os.remove(m.plist)
+    os.mkdir(m.plist)
+    assert "something else is at" in m.off("login_items")[0] and os.path.isfile(m.backup)
+    os.rmdir(m.plist)
+    m.off()                                                 # gone, as when Discord removed it: nothing to do
+
+
+def test_links_that_cannot_be_given_back(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    unregistered = []
+    monkeypatch.setattr(tk, "_run", lambda cmd, inp=None: unregistered.append(cmd) or (0, b""))
+    os.makedirs(os.path.join(m.app, tk.LINK_REL))
+    m.refuses = ("com.example.browser", tk.DISCORD_ID)
+    assert "links" in m.off("url_prev")[0]
+    assert unregistered == []                               # they still open Cinder, not nothing
+    m.refuses = ("com.example.browser",)                    # the old one is gone for good: Discord then
+    m.finish()
+    assert m.handler == tk.DISCORD_ID and unregistered
+
+    m = Mac(tmp_path / "2", monkeypatch)                    # no Discord on this Mac any more: no dead end
+    os.rmdir(m.discord)
+    m.refuses = ("com.example.browser", tk.DISCORD_ID)
+    m.off()
+
+
+def test_a_dock_that_cannot_be_changed(tmp_path, monkeypatch):
+    m = Mac(tmp_path, monkeypatch)
+    monkeypatch.setattr(tk, "dock_write", lambda d: False)
+    assert "drag Discord into the Dock" in m.off("dock")[0]
+    monkeypatch.setattr(tk, "dock_read", lambda: None)
+    m.off("dock")
+    monkeypatch.setattr(tk, "dock_read", lambda: {"persistent-apps": [tile(m.discord)]})   # done by hand
+    m.finish()
 
 
 def test_dock_write_writes_again_when_the_dock_puts_its_tiles_back(monkeypatch):

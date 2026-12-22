@@ -391,6 +391,10 @@ if [ "$(uname -s)" = Linux ]; then
    has linux-real-undo "could not put back everything the installer changed"
 fi
 
+# ... with the script that can try again, and what is left to do
+if sh "$here/test_uninstall_keeps.sh" >"$out/uninstall-keeps.txt" 2>&1; then printf 'ok    %-26s nothing goes before it is put back\n' uninstall-keeps
+else printf 'FAIL  %-26s see %s\n' uninstall-keeps "$out/uninstall-keeps.txt"; fail=$((fail + 1)); fi
+
 # A remove that fails keeps the restore that goes with it, in linux_mode's real order (the restore of
 # the user's own `discord` first, then the remove of Cinder's; undone last line first). Here the
 # remove fails (a read-only bin folder): the restore must not count as done because "something is

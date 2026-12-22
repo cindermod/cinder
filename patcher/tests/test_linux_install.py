@@ -375,13 +375,43 @@ def test_undo_links():
                   f"restore\t{os.path.join(backup, 'taken')}\t{os.path.join(b, 'taken')}"]
         write(os.path.join(h.root, "installer-undo"), "".join(line + "\n" for line in lines))
         with contextlib.redirect_stderr(io.StringIO()):
-            assert linux.undo_installer_extras(h.root) == []
+            assert linux.undo_installer_extras(h.root) == [lines[-1]]   # the user's own is still in backup/
+        assert os.path.isfile(os.path.join(backup, "taken"))
         assert not os.path.lexists(os.path.join(h.home, "ours-file"))
         assert not os.path.lexists(os.path.join(b, "ours-link"))
         assert os.path.islink(os.path.join(b, "their-link"))
         assert os.path.isfile(os.path.join(b, "their-file"))
         assert os.readlink(os.path.join(b, "restored")) == os.path.join(h.home, "gone", "original")
         assert os.readlink(os.path.join(b, "taken")) == os.path.join(h.home, "gone", "theirs")
+
+
+def test_uninstall_keeps_what_a_second_try_needs():
+    """A file in the way of the user's own, or its backup gone: not done, so the line, the backup and
+    the script that can try again stay, also with --purge. The same as install/tests/test_uninstall_keeps.sh."""
+    for how, says in (("in the way", "something else is at"), ("backup gone", "is gone")):
+        for purge in (False, True):
+            with temp_home() as h:
+                cmd = os.path.join(h.home, ".local", "bin", "discord")
+                backup = os.path.join(h.root, "backup", "bin", "discord")
+                os.makedirs(os.path.dirname(backup))
+                write(cmd if how == "in the way" else os.path.join(h.home, "x"), "# newer\n")
+                if how == "in the way":
+                    write(backup, "# the user's own\n")
+                line = f"restore\t{backup}\t{cmd}\n"
+                write(os.path.join(h.root, "installer-undo"), line)
+                for f in ("install.sh", "install.conf", "linux.json"):
+                    write(os.path.join(h.root, f), "{}")
+                err = io.StringIO()
+                old = os.environ.get("CINDER_INSTALLER")
+                os.environ["CINDER_INSTALLER"] = "1"   # (else it hands over to install.sh)
+                try:
+                    with contextlib.redirect_stderr(err):
+                        linux.uninstall(h.root, purge=purge, force=True)
+                finally:
+                    os.environ.pop("CINDER_INSTALLER") if old is None else os.environ.__setitem__("CINDER_INSTALLER", old)
+                assert sorted(os.listdir(h.root)) == ["backup", "install.conf", "install.sh", "installer-undo"], (how, purge)
+                assert open(os.path.join(h.root, "installer-undo")).read() == line
+                assert os.path.isfile(backup) == (how == "in the way") and says in err.getvalue()
 
 
 def test_choose_phoenix_among_several():

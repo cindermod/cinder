@@ -1078,9 +1078,9 @@ def undo_installer_extras(root):
       remove<TAB>path<TAB>marker     delete path if it is still ours: a file that contains marker, or a
                                      link whose own text does (a link to a file with the marker is
                                      not the installer's, which writes files: it stays)
-      restore<TAB>backup<TAB>path    move the saved original back, unless something else is there now
-                                     (a link counts, dangling or not)
-    install.sh undo_extras follows the same rules.
+      restore<TAB>backup<TAB>path    move the saved original back. Something else there now (a link
+                                     counts, dangling or not), or no backup any more: that fails
+    install.sh undo_extras follows the same rules when it uninstalls.
     A remove that fails fails the restores of its path too (linux_mode writes the restore of the
     user's own file before the remove of Cinder's): Cinder's file is still there, and the user's
     would otherwise only be left in backup/ with no line pointing at it.
@@ -1106,12 +1106,17 @@ def undo_installer_extras(root):
                     log(f"removed {target}")
             elif parts[0] == "restore" and len(parts) == 3:
                 backup, target = parts[1], parts[2]
-                if os.path.lexists(backup) and not os.path.lexists(target):
+                if parts[2] in not_removed:
+                    raise OSError(f"{target} could not be removed, so {backup} cannot go back there")
+                if os.path.lexists(backup) and os.path.lexists(target):
+                    raise OSError(f"something else is at {target} now: move it away to get your own back, or "
+                                  f"delete {backup} to keep it")
+                if not os.path.lexists(backup) and not os.path.lexists(target):
+                    raise OSError(f"the backup of {target} is gone ({backup}): put it back yourself")
+                if os.path.lexists(backup):
                     os.makedirs(os.path.dirname(target), exist_ok=True)
                     shutil.move(backup, target)
                     log(f"restored {target}")
-            if parts[0] == "restore" and len(parts) == 3 and parts[2] in not_removed:
-                raise OSError(f"{parts[2]} could not be removed, so {parts[1]} cannot go back there")
         except OSError as e:
             log(f"could not undo {line!r}: {e}")
             failed.insert(0, line)
@@ -1139,8 +1144,8 @@ def uninstall(root, purge, force):
                    dict(os.environ, CINDER_INSTALLER="1", CINDER_DATA_DIR=root))
     owned = owned_phoenix(root)
     # What could not be undone keeps its line in installer-undo and its backup (the user's own
-    # files the installer moved aside), also with --purge.
-    keep = {"installer-undo", "backup"} if undo_installer_extras(root) else set()
+    # files the installer moved aside), and the script that can try again, also with --purge.
+    keep = {"installer-undo", "backup", "install.sh", "install.conf"} if undo_installer_extras(root) else set()
     if keep:
         log(f"could not put back everything the installer changed: see {os.path.join(root, 'installer-undo')} "
             f"(the originals are in {os.path.join(root, 'backup')})")
@@ -1169,7 +1174,7 @@ def uninstall(root, purge, force):
     else:
         for d in {"app", "runtime", "venv", "backup"} - keep:
             shutil.rmtree(os.path.join(root, d), ignore_errors=True)
-        for f in ("symbols-cache.json", HASH_CACHE, "linux.json", "launcher.log", "install.sh", "install.conf", "paused"):
+        for f in {"symbols-cache.json", HASH_CACHE, "linux.json", "launcher.log", "install.sh", "install.conf", "paused"} - keep:
             try:
                 os.remove(os.path.join(root, f))
             except OSError:

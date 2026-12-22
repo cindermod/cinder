@@ -1939,9 +1939,13 @@ ours() {
 # there PATH: something is at PATH, a link too (dangling or not).
 there() { [ -e "$1" ] || [ -L "$1" ]; }
 
+# undo_why TEXT: why a line stays, for the log and for undo_note.
+undo_why() { echo "$*"; printf '%s\n' "$*" >>"$work/undo.why"; }
+
 # Same rules as linux.py's undo_installer_extras, last line first: remove what is still ours (see
-# ours), restore a backup unless something is there now. A line that fails stays in the list (its
-# backup with it: linux.py --uninstall keeps backup/ then); the rest go.
+# ours), restore a backup. A line that fails stays in the list (its backup with it: linux.py
+# --uninstall keeps backup/ then); the rest go. In an uninstall (undo_all) that includes a restore
+# whose backup is gone or whose place is taken; an install goes on with what is there.
 undo_extras() {
    undo=$state_dir/installer-undo
    [ -f "$undo" ] || return 0
@@ -1955,10 +1959,16 @@ undo_extras() {
    sed -n '1!G;h;$p' "$undo" | while IFS='	' read -r what a b; do
       ue_rc=0
       case $what in
-         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; }; fi ;;
+         remove) if ours "$a" "$b"; then act rm -f "$a" || { ue_rc=1; printf '%s\n' "$a" >>"$not_removed"; undo_why "could not remove $a: check that its folder is writable"; }; fi ;;
          restore)
             if grep -qxF -- "$b" "$not_removed"; then ue_rc=1
-            elif there "$a" && ! there "$b"; then { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || ue_rc=1; fi ;;
+            elif there "$a" && ! there "$b"; then
+               { act mkdir -p "$(dirname "$b")" && act mv "$a" "$b"; } || { ue_rc=1; undo_why "could not put $b back from $a: check that its folder is writable"; }
+            elif [ -n "${undo_all:-}" ] && there "$a"; then
+               ue_rc=1; undo_why "something else is at $b now: move it away to get your own back, or delete $a to keep it"
+            elif [ -n "${undo_all:-}" ] && ! there "$b"; then
+               ue_rc=1; undo_why "$b was yours before Cinder, but its backup is gone ($a): put it back yourself"
+            fi ;;
       esac
       [ "$ue_rc" = 0 ] || printf '%s\t%s\t%s\n' "$what" "$a" "$b" >>"$left"
    done
@@ -1976,6 +1986,10 @@ undo_extras() {
 undo_note() {
    [ -f "$work/undo.failed" ] || return 0
    un_msg="could not put back everything the installer changed: what is left is listed in $(tilde "$(cat "$work/undo.failed")"), the originals are in $(tilde "$state_dir/backup")"
+   [ -s "$work/undo.why" ] && un_msg="$un_msg
+$(sed 's/^/  - /' "$work/undo.why")"
+   [ -n "${undo_all:-}" ] && [ -f "$state_dir/install.sh" ] && un_msg="$un_msg
+  Then run this again: sh $(tilde_cmd "$state_dir/install.sh") --uninstall"
    warn "$un_msg"
    win_result="${win_result:+$win_result
 }! $un_msg"
@@ -2086,6 +2100,7 @@ discord_build_now() {
 # ===================================================================== uninstall
 
 do_uninstall() {
+   undo_all=1
    banner "uninstall · $os"
    phoenix_leftovers
    find_phoenix
@@ -2135,7 +2150,12 @@ mac_uninstall() {
    ui="$home/Applications/Cinder.app/Contents/MacOS/CinderUI"
    set -- --uninstall --yes
    [ -n "$purge" ] && set -- "$@" --purge
+   # (a failure ends the uninstall here: the app, its record and this script stay)
    if [ -x "$ui" ] || [ -n "$dry_run" ]; then act "$ui" "$@" || { fail_step; return 1; }
+   elif grep -qE '"(url_prev|dock|login_items)":|"enabled": true' "$state_dir/takeover.json" 2>/dev/null; then
+      echo "Discord's links, Dock tile or login item still belong to Cinder, and Cinder.app, which gives them back, is gone."
+      echo "Install Cinder again (sh $(tilde_cmd "$state_dir/install.sh") --repair), then uninstall it. Nothing was deleted."
+      fail_step; return 1
    else echo "Cinder.app is gone; nothing for its uninstaller to do"; fi
 }
 
@@ -2152,10 +2172,14 @@ remove_owned_phoenix() {
 }
 
 remove_installer_files() {
-   # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras)
+   # (installer-undo is gone unless a line of it could not be undone: then it stays, see undo_extras,
+   # with this script and install.conf, which the next try needs)
    for f in install.sh install.conf paused install.log progress-detail.txt; do
+      case $f in install.sh|install.conf) [ -f "$work/undo.failed" ] && continue ;; esac
       [ -e "$state_dir/$f" ] && act rm -f "$state_dir/$f"
    done
+   # a second try, after the first one removed the app: only empty folders are left
+   if [ -z "$dry_run" ] && [ ! -d "$state_dir/app" ]; then rmdir "$state_dir/backup/bin" "$state_dir/backup" "$state_dir" 2>/dev/null; fi
    return 0
 }
 
